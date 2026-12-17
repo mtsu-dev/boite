@@ -191,6 +191,7 @@ test('each core job runs one shard of its CORE_ALL runner when coreRunners lists
       ? Array.from({ length: runner.shards }, (_, index) => ({ os: runner.os, name: `Core tests (${runner.name}) ${index + 1}/${runner.shards}`, shard: `${index + 1}/${runner.shards}` }))
       : [{ os: runner.os, name: `Core tests (${runner.name})`, shard: undefined }]));
   for (const [, job] of jobs) {
+    expect(job.env?.BOITE_MAC_QUEUE_TESTS).toBe(job['runs-on'] === 'macos-15' ? '${{ needs.changes.outputs.macTests }}' : undefined);
     expect(job.if).toBe(`needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"${job['runs-on']}"')`);
   }
   // The quoted label cannot match a longer one.

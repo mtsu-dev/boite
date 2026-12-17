@@ -190,6 +190,45 @@ export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nati
   };
 }
 
+// A queue base can itself be another pending group. Only narrow the Mac jobs
+// when both the event diff and every change since main are isolated test edits.
+export function queueTests(base: string, head = 'HEAD', main = 'refs/remotes/origin/main', cwd = process.cwd()): string[] | undefined {
+  function git(...args: string[]) {
+    const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+    return result.exitCode === 0 ? result.stdout.toString() : undefined;
+  }
+  if (git('merge-base', '--is-ancestor', base, head) === undefined) return;
+  const start = git('merge-base', '--all', main, base)?.trim();
+  if (!start || !/^[a-f0-9]{40}$/.test(start)) return;
+  const files = new Set<string>();
+  const ranges = [[base, head] as const];
+  if (start !== base) ranges.push([start, base]);
+  for (const [from, to] of ranges) {
+    // No rename detection: moves, additions, deletions and symlinks all fall back.
+    const raw = git('diff', '--raw', '--no-renames', '-z', from, to);
+    if (!raw?.endsWith('\0')) return;
+    const entries = raw.slice(0, -1).split('\0');
+    for (let i = 0; i < entries.length; i += 2) {
+      const file = entries[i + 1];
+      if (!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(entries[i]!) ||
+          !file || !/^(packages\/core\/test|tests\/e2e)\/[a-zA-Z0-9_-]+\.test\.ts$/.test(file)) return;
+      if (file.startsWith('packages/core/test/')) files.add(file.slice('packages/core/test/'.length));
+    }
+  }
+  return [...files];
+}
+
+export function queuePlan(checks: ReturnType<typeof affectedChecks>, nativeWindows: boolean, tests?: string[]) {
+  const jobs = plan(checks, 'queue', nativeWindows);
+  if (!tests || (checks.core && !tests.length)) return jobs;
+  // Neither the packaged sidecar nor the Tauri app consumes these test entry points.
+  return {
+    ...jobs,
+    portable: JSON.stringify(PORTABLE_QUEUE.filter(platform => platform !== MACOS_ARM64)),
+    macTests: JSON.stringify(tests),
+  };
+}
+
 type Run = { head_sha: string };
 
 /** The newest main commit whose CI passed, other than `head` and older than it. */
@@ -221,20 +260,25 @@ if (import.meta.main) {
   const mainPush = process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main';
   const base = force ? undefined : mainPush ? await mainBase(head) : process.env.BASE_SHA;
   if (mainPush && base) console.log(`Comparing with ${base}, the last main commit whose CI passed`);
+  const mode = ciMode(process.env.GITHUB_EVENT_NAME ?? '', force);
+  let tests: string[] | undefined;
   let checks = affectedChecks(['unknown']);
   let workflows = true;
   let nativeWindows = true;
   if (!force && base && /^[a-f0-9]{40}$/.test(base) && !/^0+$/.test(base)) {
     // A move between packages affects both its old and new runtime.
     const diff = Bun.spawnSync(['git', 'diff', '--no-renames', '--name-only', '-z', base, 'HEAD'], { stdout: 'pipe', stderr: 'pipe' });
-    if (diff.exitCode !== 0) throw new Error(diff.stderr.toString());
-    const files = diff.stdout.toString().split('\0').filter(Boolean);
-    checks = affectedChecks(files);
-    workflows = needsWorkflowLint(files);
-    nativeWindows = needsNativeWindows(files);
+    if (diff.exitCode !== 0) console.warn('::warning::Cannot read change history, running every check');
+    else {
+      const files = diff.stdout.toString().split('\0').filter(Boolean);
+      checks = affectedChecks(files);
+      workflows = needsWorkflowLint(files);
+      nativeWindows = needsNativeWindows(files);
+      if (mode === 'queue') tests = queueTests(base);
+    }
   }
-  const mode = ciMode(process.env.GITHUB_EVENT_NAME ?? '', force);
-  const output = Object.entries({ ...plan(checks, mode, nativeWindows), workflows, mode }).map(([key, value]) => `${key}=${value}\n`).join('');
+  const jobs = mode === 'queue' ? queuePlan(checks, nativeWindows, tests) : plan(checks, mode, nativeWindows);
+  const output = Object.entries({ ...jobs, workflows, mode }).map(([key, value]) => `${key}=${value}\n`).join('');
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output);
   process.stdout.write(output);
 }

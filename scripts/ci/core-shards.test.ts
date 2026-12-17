@@ -65,3 +65,18 @@ test('no recorded core file comes within a fifth of the file deadline on any run
     for (const [file, value] of Object.entries(record)) if (files.includes(file)) expect(value, `${key} ${file}`).toBeLessThan(240);
   }
 });
+
+test('Mac queue edits keep native regressions and shard order, with full coverage on an invalid selection', () => {
+  const files = coreFiles();
+  const split = (selection?: string) => coreShards(files, 2, 'darwin-arm64', readCoreDurations(), selection);
+  const all = split();
+  const selected = split('["teams.test.ts"]');
+  const kept = selected.flatMap(shard => shard.files);
+  for (const file of ['teams.test.ts', 'macos-memory-native.test.ts', 'window-capture-posix.test.ts', 'agents-runtime.test.ts', 'acp-compaction.test.ts']) expect(kept).toContain(file);
+  expect(kept.length).toBeLessThan(files.length);
+  for (const [i, shard] of selected.entries()) {
+    expect(shard.files.length).toBeGreaterThan(0);
+    expect(shard.files).toEqual(all[i]!.files.filter(file => kept.includes(file)));
+  }
+  for (const invalid of ['[]', 'broken', '["missing.test.ts"]']) expect(split(invalid)).toEqual(all);
+});

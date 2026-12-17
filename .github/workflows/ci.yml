@@ -83,6 +83,7 @@ jobs:
       e2eTypes: ${{ steps.filter.outputs.e2eTypes }}
       stress: ${{ steps.filter.outputs.stress }}
       portable: ${{ steps.filter.outputs.portable }}
+      macTests: ${{ steps.filter.outputs.macTests }}
       coreRunners: ${{ steps.filter.outputs.coreRunners }}
       nativeWindows: ${{ steps.filter.outputs.nativeWindows }}
     steps:
@@ -256,6 +257,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     env:
+      BOITE_MAC_QUEUE_TESTS: ${{ needs.changes.outputs.macTests }}
       BOITE_TEST_SHARD: 1/2
     steps: *core-steps
 
@@ -266,6 +268,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     env:
+      BOITE_MAC_QUEUE_TESTS: ${{ needs.changes.outputs.macTests }}
       BOITE_TEST_SHARD: 2/2
     steps: *core-steps
 

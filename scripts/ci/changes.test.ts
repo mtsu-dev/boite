@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { CI_WORKFLOWS, INSTALLER_SCRIPTS, REPOSITORY_SCRIPTS, affectedChecks, ciMode, lastGreen, needsCodeChecks, needsNativeWindows, needsWorkflowLint, plan } from './changes.ts';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CI_WORKFLOWS, INSTALLER_SCRIPTS, REPOSITORY_SCRIPTS, affectedChecks, ciMode, lastGreen, needsCodeChecks, needsNativeWindows, needsWorkflowLint, plan, queuePlan, queueTests } from './changes.ts';
 
 const none = { core: false, web: false, desktop: false, shellRust: false, server: false, androidServer: false, telemetry: false, e2eTypes: false, stress: false, browser: false };
 const allChecks = { core: true, web: true, desktop: true, shellRust: true, server: true, androidServer: true, telemetry: true, e2eTypes: true, stress: true, browser: true };
@@ -251,4 +254,88 @@ test('a main push compares with the last main commit whose CI passed, skipping c
 test('focused checks are covered by the full core and web jobs when both apply', () => {
   expect(plan(affectedChecks(['telemetry/src/index.ts', 'packages/core/src/main.ts']), 'warm'))
     .toMatchObject({ core: true, telemetry: false, web: true, e2eTypes: false });
+});
+
+test('only edits to existing test entries across the queue can narrow Mac jobs', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'queue-'));
+  function git(...args: string[]) {
+    const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return result.stdout.toString().trim();
+  }
+  function commit() {
+    git('add', '-A');
+    git('commit', '-qm', 'fixture');
+    return git('rev-parse', 'HEAD');
+  }
+  const a = 'packages/core/test/a.test.ts';
+  const b = 'packages/core/test/b.test.ts';
+  const e = 'tests/e2e/client.test.ts';
+  const edit = (file: string, value = 'edited') => writeFileSync(join(cwd, file), value);
+  try {
+    git('init', '-q');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    mkdirSync(join(cwd, 'packages/core/test'), { recursive: true });
+    mkdirSync(join(cwd, 'tests/e2e'), { recursive: true });
+    for (const path of [a, b, e, 'bun.lock']) edit(path, 'original');
+    const sharedInputs = ['tests/e2e/lib/client.ts', 'packages/core/test/harness.ts', 'packages/core/test/settle.ts',
+      'apps/shell/scripts/stage-sidecar.ts', 'scripts/ci/desktop-smoke.ts', 'packages/ui/src/App.svelte', 'packages/contracts/src/index.ts'];
+    for (const file of sharedInputs) {
+      mkdirSync(join(cwd, file, '..'), { recursive: true });
+      edit(file, 'original');
+    }
+    const inputs = commit();
+    edit(e);
+    const e2e = commit();
+    expect(queueTests(inputs, e2e, inputs, cwd)).toEqual([]);
+    for (const file of sharedInputs) {
+      edit(file);
+      const mixed = commit();
+      expect(queueTests(inputs, mixed, inputs, cwd), file).toBeUndefined();
+      edit(file, 'original');
+    }
+    edit(e, 'original');
+    const start = commit();
+    edit(a);
+    const first = commit();
+    edit(e);
+    edit(b);
+    const second = commit();
+    const tests = queueTests(first, second, start, cwd);
+    expect(tests).toEqual(['b.test.ts', 'a.test.ts']);
+    const checks = affectedChecks([e, b]);
+    const jobs = queuePlan(checks, false, tests);
+    expect(jobs).toMatchObject({ ...plan(checks, 'queue'), portable: jobs.portable, macTests: JSON.stringify(tests) });
+    expect(JSON.parse(jobs.portable).map((p: { id: string }) => p.id)).toEqual(['linux-x64']);
+    expect(queueTests(start, first, 'missing', cwd)).toBeUndefined();
+    expect(queueTests(second, first, start, cwd)).toBeUndefined();
+    edit('bun.lock');
+    const shared = commit();
+    edit(a, 'third');
+    const third = commit();
+    expect(queueTests(shared, third, start, cwd)).toBeUndefined();
+    git('mv', a, 'packages/core/test/c.test.ts');
+    const renamed = commit();
+    git('rm', b);
+    const removed = commit();
+    for (const [from, to] of [[third, renamed], [renamed, removed]] as const) {
+      expect(queueTests(from, to, from, cwd)).toBeUndefined();
+    }
+    expect(queuePlan(checks, true, undefined)).toEqual(plan(checks, 'queue', true));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('Core and E2E test entries are never imported as helpers or application inputs', () => {
+  const imports = grep(`(from |import[ (]|require[(])['"][^'"]*[.]test([.]ts)?['"]`);
+  expect(imports.filter(([file]) => /^(apps|packages|tests)\//.test(file))).toEqual([]);
+});
+
+test('an isolated E2E test edit keeps installer and browser checks', () => {
+  const checks = affectedChecks(['tests/e2e/inline-views.test.ts']);
+  const e2e = queuePlan(checks, false, []);
+  expect(e2e).toMatchObject({ desktop: true, e2e: true, browser: true });
+  expect(e2e.portable).not.toContain('macos');
 });

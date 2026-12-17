@@ -22,12 +22,28 @@ does not require an up-to-date branch, and requiring one would rerun every open
 pull request's CI after each merge.
 
 `ci` and `PR title` also run on `merge_group`. A group runs `ci` in `queue`
-mode against its `main` base: the same path rules as a pull request, with the
-diff covering every pull request ahead of it, and the Windows, macOS, desktop,
+mode against the event base, which can be another queued commit. It uses the
+same path rules as a pull request and adds the Windows, macOS, desktop,
 full E2E, stress, Docker and APK jobs
 ([pull request runs](#pull-request-runs)). `Bundle size` and `Thread transfer`
 skip there, since they compare a pull request with its base. A group's `PR
 title` checks the squash title of its last commit, the one `main` receives.
+
+Only in the queue, `queueTests` checks both the event diff and the diff from
+the common ancestor of main and the group base to that base. Both must contain
+only edits to existing top-level `*.test.ts` files in `packages/core/test` or
+`tests/e2e`. A missing history, rename, deletion, new file, shared fixture or
+any other input keeps the normal plan.
+
+These test entries feed neither the compiled sidecar nor the UI, Tauri build
+or installed application smoke test. Such groups skip the Mac bundle while
+keeping Linux, Windows and E2E selection unchanged. When Core runs, both Arm
+Mac shards keep their original order and run the changed files plus platform
+and Unix checks and the Mac profile and audio fixture consumers. Each file
+runs in a fresh process. The aggregate still requires both shards to succeed.
+A missing or invalid file selection runs the full shards. Main, manual runs
+and release builds never use this selection.
+
 The queue builds up to three groups at once, each on top of the ones ahead of
 it, without waiting to fill a group: with five, the full matrices shared the
 organization's 20 hosted runners and groups timed out (2026-10-28). Pull
