@@ -26,13 +26,53 @@ const silk = ({ w, h, paper, ink, accent, phone }) => {
   const arr = Array.from({ length: n + 1 }, () => new Float64Array(6));
   const gx = new Float64Array(n + 1),
     gy = new Float64Array(n + 1);
-  function line(c, q, width, alpha, color) {
+  function points(q) {
     const qq = q * q;
     for (let j = 0; j <= n; j++) {
       const a = arr[j];
       gx[j] = a[0] + q * a[1] + qq * a[2];
       gy[j] = a[3] + q * a[4] + qq * a[5];
     }
+  }
+
+  // The wide, overlapping strands all take the same gradient. Accumulate
+  // just their coverage, avoiding hundreds of wide strokes on a CPU canvas.
+  const mask = matte.createImageData(w, fibers.height);
+  const { data, height } = mask;
+  function segment(x0, y0, x1, y1, width, alpha) {
+    const slope = (y1 - y0) / (x1 - x0);
+    const span = width * Math.sqrt(1 + slope * slope);
+    const start = Math.max(0, Math.round(Math.min(x0, x1)));
+    const end = Math.min(w, Math.round(Math.max(x0, x1)));
+    let top = y0 + slope * (start + 0.5 - x0) - span / 2;
+    for (let x = start; x < end; x++, top += slope) {
+      const bottom = top + span;
+      const limit = Math.min(height, bottom);
+      for (let y = Math.max(0, Math.floor(top)); y < limit; y++) {
+        const i = (y * w + x) * 4 + 3;
+        const coverage = Math.min(1, y + 1 - top, bottom - y);
+        data[i] += (255 - data[i]) * coverage * alpha;
+      }
+    }
+  }
+  function ribbon(q, offset, width, alpha) {
+    points(q);
+    let x = gx[0], y = gy[0] - offset;
+    // Sample the same quadratic as the fine threads at its midpoint and end.
+    for (let j = 1; j < n; j++) {
+      const endX = (gx[j] + gx[j + 1]) / 2;
+      const endY = (gy[j] + gy[j + 1]) / 2 - offset;
+      const midX = (x + 2 * gx[j] + endX) / 4;
+      const midY = (y + 2 * (gy[j] - offset) + endY) / 4;
+      segment(x, y, midX, midY, width, alpha);
+      segment(midX, midY, endX, endY, width, alpha);
+      x = endX;
+      y = endY;
+    }
+    segment(x, y, gx[n], gy[n] - offset, width, alpha);
+  }
+  function line(c, q, width, alpha, color) {
+    points(q);
     c.globalAlpha = alpha;
     startPath(c, gx[0], gy[0]);
     for (let j = 1; j < n; j++) {
@@ -89,13 +129,14 @@ const silk = ({ w, h, paper, ink, accent, phone }) => {
       [1, ink, 0.26]
     ]);
     const offset = bottom ? h - fibers.height : 0;
-    matte.clearRect(0, 0, w, fibers.height);
-    saveAt(matte, 0, -offset);
+    data.fill(0);
     for (let i = 0; i < 72; i++) {
       const q = (i / 71) * 2 - 1,
         shine = (0.5 + 0.5 * cos(q * 8.15 + sin(tc))) ** 8;
-      line(matte, q, 4.8 * scale, energy * (0.044 + 0.106 * shine + 0.04 * q * q), solid);
+      ribbon(q, offset, 4.8 * scale, energy * (0.044 + 0.106 * shine + 0.04 * q * q));
     }
+    matte.putImageData(mask, 0, 0);
+    saveAt(matte, 0, -offset);
     for (const [q, a, b] of threads) line(matte, q, 0.46 + a * 0.6, energy * (0.064 + b * 0.25), solid);
     matte.globalAlpha = 1;
     matte.globalCompositeOperation = 'source-in';
