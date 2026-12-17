@@ -699,7 +699,7 @@ test('a checkout taken over after the cleanup starts keeps its new branch and fi
   const run = destination.core.worktrees.git.bind(destination.core.worktrees);
   let preparedPath = '';
   let switched = false;
-  let checkedBranch = false;
+  let checkedCheckout: string | undefined;
   let restored = false;
   destination.core.worktrees.git = async (...args) => {
     const result = await run(...args);
@@ -708,9 +708,14 @@ test('a checkout taken over after the cleanup starts keeps its new branch and fi
       switched = true;
       git(preparedPath, 'switch', '-qc', 'local-save');
     }
-    if (switched && command.includes('symbolic-ref') && result.stdout.trim() === 'refs/heads/local-save') checkedBranch = true;
-    // The directory reappears before Git finishes rewriting its .git file.
-    if (checkedBranch && command[0] === 'worktree' && command[1] === 'move' && command[3] === preparedPath && result.code === 0) restored = true;
+    if (switched && command[0] === '-C' && command[2] === 'symbolic-ref' && result.stdout.trim() === 'refs/heads/local-save') {
+      checkedCheckout = command[1];
+    }
+    // Git can spell the destination differently from the reservation. Follow the staged checkout
+    // until the move finishes rewriting .git, after the directory itself reappears.
+    if (checkedCheckout && command[0] === 'worktree' && command[1] === 'move' && command[2] === checkedCheckout && result.code === 0) {
+      restored = true;
+    }
     return result;
   };
   source.core.coordination.request = async (peer, operation, payload) => {
