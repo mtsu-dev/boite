@@ -50,6 +50,8 @@
   // The clock ticks every second while the grant is open; a waiting card turns to expired at its deadline.
   $effect(() => {
     if (shown.status === 'open') {
+      // From the moment it opens, not from when the waiting card was drawn.
+      now = Date.now();
       const timer = setInterval(() => (now = Date.now()), 1000);
       return () => clearInterval(timer);
     }
