@@ -203,7 +203,10 @@ real('desktop and phone reveal background browser tabs, and their taps reach the
         while (seen !== wanted && Date.now() < end) { await Bun.sleep(100); seen = await read(); }
         expect(seen).toBe(wanted);
       };
-      await owner.call('browser.command', { threadId: thread.id, tabId, action: { kind: 'navigate', url: `${site.url.href}type` } });
+      // The click above holds the tab for the person: the agent may not navigate it now, the address bar may.
+      const typeUrl = `${site.url.href}type`;
+      await expect(owner.call('browser.command', { threadId: thread.id, tabId, action: { kind: 'navigate', url: typeUrl } })).rejects.toThrow('the user is using browser tab');
+      await page.evaluate(`(() => { const box = document.querySelector('${id('remote-browser-address')}'); box.focus(); box.select(); document.execCommand('insertText', false, ${JSON.stringify(typeUrl)}); box.form.requestSubmit(); })()`);
       await page.waitFor(`document.querySelector('${id('remote-browser-address')}').value.endsWith('/type')`, 20_000);
       await Bun.sleep(600);
       const field = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector('${id('remote-browser-frame')}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 4 }; })()`);
