@@ -6,7 +6,8 @@
 import { matchSpeed, tierOf, providerEnabled, RpcErrorCode, SPEED_NEEDS_MODEL, speedRefusal, type DelegationModelChoice, type SettingMachine, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
-import { modelsOf, PROBED_PROTOCOLS, probe } from './provider-catalog';
+import { agentListsModels } from '../agent-listed';
+import { modelsOf, probe } from './provider-catalog';
 import { fakeMember } from './requests';
 import type { FakeContext } from './context';
 
@@ -80,7 +81,7 @@ export function chooseModel(choices: DelegationModelChoice[], caller: Pick<Threa
 export async function chooseHere(ctx: FakeContext, caller: Thread, request: ModelRequest): Promise<ModelPick> {
   const listed = (model: string) => modelChoices(ctx, caller).some(c => label(c) === model || c.model === model);
   if (request.model !== undefined && !listed(request.model)) {
-    await Promise.all(ctx.providers.filter(provider => provider.available && providerEnabled(provider) && PROBED_PROTOCOLS.includes(provider.protocol)).map(async provider => {
+    await Promise.all(ctx.providers.filter(provider => provider.available && providerEnabled(provider) && agentListsModels(provider.protocol)).map(async provider => {
       const account = accountFor(ctx, caller, provider.id);
       if (account && !ctx.modelCatalogs.has(provider.id + '::' + account.id)) await probe(ctx, provider.id, account.id).catch(() => undefined);
     }));

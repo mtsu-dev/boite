@@ -571,7 +571,8 @@ test('OpenCode ends a turn on a spent quota it would retry for hours, and leaves
   const before = Date.now();
   const spent = await startTurn(owner, threadId, '[quota-retry]');
   expect(await spent.finished).toMatchObject({ status: 'error', error: 'OpenCode Go usage limit reached (weekly, resets in 2d 18h).' });
-  await waitFor(() => trace().includes('interrupt\n'));
+  // OpenCode stopped retrying before the turn ended and the idle process was released.
+  expect(trace()).toContain('interrupt\nretry stopped\n');
   const retry = harness!.core.threads.list({ includeArchived: true }).find(thread => thread.id === threadId)?.retry;
   expect(retry?.kind).toBe('usage-limit');
   expect(retry?.resetsAt).toBeGreaterThanOrEqual(before + 66 * 3_600_000);

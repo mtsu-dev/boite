@@ -4,8 +4,8 @@ import { addCounts, countsOf, mapUsage, usageDelta, type CodexTokenCounts } from
 import type { CodexTokenUsage } from './protocol.ts';
 import type { CodexTurn } from './turn.ts';
 
-/** A terminal turn update does not mark the end of its usage notifications. */
-const USAGE_DRAIN_MS = 250;
+/** A terminal turn update does not mark the end of its usage notifications: how long a retired process waits for them. Tests change it. */
+export const USAGE_DRAIN = { ms: 250 };
 /** Totals kept to recognise token info sent again: a few turns' worth of notifications. */
 const SEEN_TOTALS = 32;
 
@@ -69,7 +69,7 @@ export class CodexUsageReports {
   finish(turn: CodexTurn): void {
     if (turn.turnId === null || !turn.ctx.openLateUsage) return;
     // A turn that ended without its native completion expects no late usage, and leaves an earlier turn's window open.
-    if (turn.nativeFinished) this.#drainUntil = performance.now() + USAGE_DRAIN_MS;
+    if (turn.nativeFinished) this.#drainUntil = performance.now() + USAGE_DRAIN.ms;
     this.#finished ??= turn.ctx.openLateUsage<Tally>();
     const { id, startedAt } = turn.ctx.turn;
     const { usageCounts, usageTotal, usageLast } = turn;

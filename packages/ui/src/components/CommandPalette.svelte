@@ -727,7 +727,8 @@
     --palette-heading: calc(var(--space-2) + var(--space-1) + 1lh);
     flex: 1;
     min-height: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     scrollbar-gutter: stable;
     padding: var(--overlay-pad) var(--overlay-pad) var(--space-6);
     scroll-padding-block: var(--palette-heading) var(--space-6);
@@ -889,6 +890,7 @@
     gap: var(--space-2);
     overflow-wrap: anywhere;
     max-height: 25vh;
+    overflow-x: hidden;
     overflow-y: auto;
     padding: var(--space-2) calc(var(--overlay-pad) + var(--overlay-row-pad));
     font-size: var(--text-sm);

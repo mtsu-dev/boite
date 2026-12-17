@@ -1,3 +1,4 @@
+import { fakeAgentModels } from './agent-model';
 import { secureId } from '../secure-id';
 import { FakeComposerState } from './composer';
 import { FakeImagePreviews } from './image-preview';
@@ -7,7 +8,7 @@ import type { FakeArchiveState, MergedPrFixture } from './merged-pr-archive';
 import { observeProgress } from './progress';
 import { observeSuggestion } from './prompt-suggestions';
 import type { FakeRoster } from './group';
-import { cancelSecretCards, type FakeSecretCard, type FakeSecretTransit } from './secrets';
+import { cancelSecretCards, sentPaste, type FakeSecretCard, type FakeSecretTransit, type FakePaste } from './secrets';
 import {
   type ClientPreferences,
   type ExperimentId,
@@ -167,6 +168,11 @@ export interface FakeClientOptions {
    * install finds it, and the test agent Echo stays. `?fake=1&uninstalled=1&free=1`.
    */
   freeAgent?: boolean;
+  /**
+   * With `uninstalled`: Claude is there and signed in, Codex is there and signed
+   * out, so it has no account (the core adopts no signed-out login). `?fake=1&uninstalled=1&found=1`.
+   */
+  foundAgents?: boolean;
   /** Adds a deterministic active team for visual checks on `?fake=1&team=1`. */
   delegationDemo?: boolean;
   /** That team's workflow is a fix and review loop in its second round instead, on `?fake=1&team=1&loop=1`. */
@@ -311,6 +317,8 @@ export class FakeContext {
   readonly removingThreads = new Set<ThreadId>();
   readonly coordination = new Map<ThreadId, CoordinationConfig>();
   readonly delegationConfigs = new Map<ThreadId, DelegationConfig>();
+  /** Children running here whose parent is on another machine. */
+  readonly remoteParentThreads = new Set<ThreadId>();
   readonly delegationAgents = new Map<ThreadId, DelegationRow[]>();
   readonly delegationLetters = new Map<ThreadId, AgentLetter[]>();
   readonly delegationTurns = new Map<ThreadId, number>();
@@ -342,6 +350,7 @@ export class FakeContext {
   readonly usage = new Map<ThreadId, Usage>();
   /** Moves asked for during a turn, applied when it ends, as the core's `ThreadMove.waiting`. Memory only. */
   readonly waitingMoves = new Map<ThreadId, { projectId: string; by: 'user' | 'agent'; stopBackground: boolean | undefined; at: number }>();
+  readonly agentModels = fakeAgentModels(this);
   /** Threads whose agent asked for Done during a turn, applied when it ends, as the core's `AgentDoneRequests`. Memory only. */
   readonly waitingDone = new Set<ThreadId>();
   /** The user's Mark done (`threads.archive` with `onlyIfIdle`), wired by `threadMethods`. */
@@ -390,6 +399,8 @@ export class FakeContext {
   readonly clientApps = new Map<string, ClientPreferences>();
   /** What the fake machine's desktop app chose, as `client.desktopExperiments` says in `chosen`; null before it reported. */
   desktopExperiments: ExperimentId[] | null = null;
+  /** Whether a Dexter pointer key is saved; the fake never keeps the key itself. */
+  dexterKeySaved = false;
 
   /**
    * The experiments in force on this fake core, as the real one gates on them:
@@ -445,6 +456,7 @@ export class FakeContext {
   /** The sockets of browser frames `browser.remoteStream` answers paths for (`browser.ts`). */
   browserFrames: { open(path: string): import('../client').FrameSocket; close(): void } | null = null;
   readonly secretTransits = new Map<string, FakeSecretTransit>();
+  readonly secretPastes = new Map<string, FakePaste>();
   readonly settledSecrets = new Map<string, { threadId: Thread['id']; result: RpcResult<'secrets.ask'> }>();
   readonly inFlight = new Map<ThreadId, { cancelled: boolean; done: Promise<void>; steered?: { prompt: string; attachments: Attachment[] }[] }>();
   private readonly toolBoundaries = new Set<string>();
@@ -739,8 +751,10 @@ export class FakeContext {
     if (event === 'thread.removed') cancelSecretCards(this, (payload as RpcEvents['thread.removed']).threadId);
     if (event === 'thread.updated') {
       const thread = payload as RpcEvents['thread.updated'];
+      this.agentModels.updated(thread);
       if (thread.archived) cancelSecretCards(this, thread.id);
     }
+    if (event === 'turn.started' || event === 'turn.finished') this.agentModels.observeTurn(event, payload as Turn);
     if (event === 'turn.finished') {
       const turn = payload as RpcEvents['turn.finished'];
       cancelSecretCards(this, turn.threadId, turn.id);
@@ -778,6 +792,7 @@ export class FakeContext {
   }
 
   emitToThread<E extends RpcEventName>(threadId: ThreadId, event: E, payload: RpcEvents[E]): void {
+    if (event === 'message.started') sentPaste(this, payload as RpcEvents['message.started']);
     observeProgress(this, threadId, event, payload);
     if (this.bus.subscribed.has(threadId)) this.emit(event, payload);
     else observeLog(this, event, payload);

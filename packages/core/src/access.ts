@@ -47,7 +47,7 @@
  * on or off; its kind, URLs and key stay owner-only (subscriptionProxy.configure).
  * push.kinds lets a paired device choose which kinds of notification its own
  * subscription receives; it reaches no other device's destination.
- * secrets.answer reaches a paired device only over an encrypted link
+ * secrets.answer and secrets.protect accept values only over an encrypted link
  * (`Connection.encrypted`): loopback, Tailscale, or HTTPS terminated on this
  * machine. Plain HTTP from the LAN is refused with the reason, so a key never
  * crosses the network in clear.

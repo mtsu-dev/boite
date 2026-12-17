@@ -128,7 +128,7 @@
   dialog::backdrop { background: var(--color-scrim); }
   header { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--color-border); }
   h2 { flex: 1; margin: 0; font-size: var(--text-md); } h3 { font-size: var(--text-sm); margin: 20px 0 8px; }
-  .body { overflow: auto; padding: 16px 18px; min-height: 0; }
+  .body { overflow-x: hidden; overflow-y: auto; padding: 16px 18px; min-height: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .actions .ui-chip { min-height: 36px; gap: 8px; padding: 8px 12px; text-decoration: none; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .actions .ui-chip { min-height: 44px; } }

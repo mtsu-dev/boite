@@ -1,6 +1,7 @@
 /** Owner and agent RPC entry points; coordination owns the permissions and delivery. */
 import type { Core } from './core.ts';
-import type { RpcParams, CoordinationBridgeResponse } from '@boite/contracts';
+import { archivedContacts, archiveReach, type RpcParams, type CoordinationBridgeResponse } from '@boite/contracts';
+import { threadsWhere } from './journal/thread-rows.ts';
 import { invalidParams, refused } from './errors.ts';
 import { boundedBody, MAX_ANSWER, MAX_BODY, ROUTE } from './coordination-wire.ts';
 
@@ -19,6 +20,20 @@ export function registerCoordination(core: Core): void {
   core.router.register('collaboration.get', p => core.coordination.get(p.threadId));
   core.router.register('collaboration.configure', p => core.coordination.configure(p.threadId, p.config));
   core.router.register('collaboration.directory', p => core.coordination.directory(p.threadId));
+  const canReopen = (threadId: string) => archiveReach(
+    core.threads.require(threadId), core.coordination.scope(threadId),
+    id => core.coordination.config(id), id => core.delegation.remote.parentOf(id) !== undefined,
+  );
+  core.router.register('collaboration.archived', ({ threadId }) => {
+    const rows = threadsWhere(core.journal.db, 'AND archived = 1 AND parent_thread_id IS NULL AND agent_session_id IS NULL');
+    return archivedContacts(rows.filter(canReopen(threadId)), core.journal.listProjects());
+  });
+  core.router.register('collaboration.unarchive', ({ threadId, target }) => {
+    if (typeof target !== 'string' || !target.trim()) throw invalidParams('target: expected a local thread id from boite threads --archived');
+    const thread = core.journal.getThread(target);
+    if (!thread || !canReopen(threadId)(thread)) throw refused('target: expected a reachable local Done or archived thread from boite threads --archived');
+    return { id: core.threads.archive(thread.id, false).id };
+  });
   core.router.register('collaboration.send', p => core.coordination.send(p));
   core.router.register('collaboration.search', (p, c) => core.coordination.search(p.threadId, p.query, c.signal));
   core.router.register('collaboration.read', p => core.coordination.read(p.threadId, p.target, p.limit, p.before, p.entry, p.offset, p.tool));

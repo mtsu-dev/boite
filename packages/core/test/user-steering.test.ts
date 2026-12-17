@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_DELEGATION_CONFIG } from '@boite/contracts';
+import { plannedFileReference } from '../src/attachments.ts';
 import { saveThread } from '../src/threads/records.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -53,6 +54,22 @@ test('a tool boundary reaches an unsubscribed client and follow-ups join the run
   expect(h.core.threads.require(threadId).status).toBe('running');
   const conflicting = await owner.call('turns.steer', { ...params, prompt: 'Different content' }).catch(error => error);
   expect(conflicting.message).toContain('different content');
+});
+
+test('a pasted key in live steering grants only the accepted message and a retry cannot regrant it', async () => {
+  const { owner, threadId, turn, inputs } = await running();
+  const { refs } = await owner.call('secrets.protect', { threadId, values: ['synthetic steering key'], lifetime: 'turn' });
+  const ref = refs[0]!;
+  const params = { threadId, turnId: turn.id, prompt: `Use ${ref}`, clientRequestId: 'steer_paste' };
+  expect(await owner.call('turns.steer', params)).toEqual({ accepted: true });
+  expect(h.core.secrets.held(threadId).map(row => row.ref)).toEqual([ref]);
+  await owner.call('secrets.revoke', { threadId, ref });
+  expect(await owner.call('turns.steer', params)).toEqual({ accepted: true });
+  expect(h.core.secrets.held(threadId)).toEqual([]);
+  const file = { kind: 'file' as const, mimeType: 'text/plain', data: 'c2FtcGxl', name: 'rejected.txt' };
+  expect(await thrown(owner.call('turns.steer', { ...params, attachments: [file], clientRequestId: 'steer_again' }))).toThrow('Paste it again');
+  expect(existsSync(JSON.parse(plannedFileReference(h.dataDir, file)).path)).toBe(false);
+  expect(inputs.map(input => input.text)).toEqual([params.prompt]);
 });
 
 test('shared upload policy rejects a steered attachment before admission or journaling', async () => {

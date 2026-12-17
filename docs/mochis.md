@@ -1,13 +1,12 @@
 # Mochis
 
-A mochi is a conversation that keeps its name, its memory and its routines. It
-works on its own, wakes on a schedule or when something happens in its
-projects, and tells you what matters. Teams put a few mochis and you in one
-chat.
+Create a mochi for work that repeats. Give it a role, a model and access to
+specific projects. It keeps its identity and memory across conversations. A
+routine runs on a schedule. A [trigger](#triggers) wakes it when an event
+occurs.
 
 On desktop, Mochis lists the mochis and teams of every machine above your
-projects. Until you have one, a line under it says what a mochi is. Boite
-remembers whether you left it open or closed. Even when closed, its header
+projects. Boite remembers whether you left it open or closed. Even when closed, its header
 shows To do for requests and failures and To read for unread replies. A mochi
 can appear in both. Opening either list leaves the replies unread. Pick a name
 to open the conversation.
@@ -38,12 +37,19 @@ order within their group, which this device keeps; with the keyboard, the
 arrow keys, Home and End move the one in focus. A phone shows a Mochis tab in
 its bottom bar.
 
+Before your first mochi or team, Mochis takes one row at the head of the sidebar.
+Click it to open the Mochis page. Only the owner sees the `+` to create a mochi or team.
+
 What a mochi asks you (a question, a permission, a change to approve) is
 listed in Activity with your other conversations, on every machine. Answer opens
 that mochi; Deny and Allow once settle a permission right in the list, and
 Review opens the mochi for a command too long to read there.
 
 ## Create a mochi
+
+![A mochi with a name, role and one assigned project in its settings](images/mochis.png)
+
+[See its Desk on a phone](images/mochis-phone.png).
 
 1. On the desktop, press the `+` beside Mochis at the head of the sidebar and
    pick New mochi (before your first project the sidebar is folded away:
@@ -196,17 +202,17 @@ General, and Restore there brings the mochi back to the sidebar.
 
 ## Triggers
 
-Open **Triggers** below a mochi's routines. Use **Add trigger** to choose
+Open Triggers below a mochi's routines. Use Add trigger to choose
 the event that should wake it and say what to do when it wakes.
 
-- **Webhook** gives another service a URL to POST to. Copy the secret when
-  you create the trigger. **Rotate secret** gives you a new one and disables
+- Webhook gives another service a URL to POST to. Copy the secret when
+  you create the trigger. Rotate secret gives you a new one and disables
   the old one immediately. Use the local app or an encrypted connection to
   create or rotate it. Use HTTPS when sending events over the internet.
   Boite's built-in Tailscale Funnel routes expose contacts and coordination
   only; to receive webhooks from the internet, configure a public URL or a
   Tailscale Funnel route to Boite's server.
-- **Project files** watches a project you granted to the mochi on this
+- Project files watches a project you granted to the mochi on this
   machine. Enter comma-separated paths or patterns such as `src/**/*.{ts,tsx}`,
   or leave them blank for all source paths. Boite groups changes before
   waking the mochi, skips ignored, dependency, build and Git folders, and
@@ -216,21 +222,21 @@ the event that should wake it and say what to do when it wakes.
   to their cooldown and daily budget).
   The trigger shows when Boite cannot watch the project (for example, if it
   has more than 512 watchable folders) and is retrying.
-- **Pull requests** listens to pull requests that Boite already watches in a
+- Pull requests listens to pull requests that Boite already watches in a
   granted project. Choose failed CI, review requests, requests for changes,
   merge conflicts or merges.
-- **Mail** wakes the mochi on each new mail of a Gmail or Google Workspace
-  mailbox, read through the **Gmail** server of MCP Servers, read-only.
-  Choose **All** or **All but Gmail's Promotions**, and whether **A small
-  model sorts first** so only the mails that may need the mochi wake it. Ask
+- Mail wakes the mochi on each new mail of a Gmail or Google Workspace
+  mailbox, read through the Gmail server of MCP Servers, read-only.
+  Choose All or All but Gmail's Promotions, and whether A small
+  model sorts first so only the mails that may need the mochi wake it. Ask
   the mochi to set it up: its built-in Mail trigger guide does the work and
   you answer two cards, or one when the Gmail server is already connected. See
   [Mail triggers](mail-trigger.md), including how to create your own Google
   client.
 
-Use **Test** to send a sample event without affecting real events or cooldowns.
+Use Test to send a sample event without affecting real events or cooldowns.
 The trigger shows when it received an event and whether the mochi woke, waited
-or skipped it. **Wakes at most every** (the cooldown, in seconds) limits how
+or skipped it. Wakes at most every (the cooldown, in seconds) limits how
 often a trigger wakes it: project file
 and pull request changes that arrive during cooldown wait and combine until it
 ends, while webhooks receive a retry delay (a webhook received while the mochi
@@ -382,9 +388,9 @@ and opens on the note.
 In its settings, What it may do holds three lists, one rule per line, eight
 lines at most:
 
-- **Alone**: what it does without asking you.
-- **Shows you and waits**: what it puts on a Your call card first.
-- **Never, even with your go**: set apart under the other two. It does not do
+- Alone: what it does without asking you.
+- Shows you and waits: what it puts on a Your call card first.
+- Never, even with your go: set apart under the other two. It does not do
   these, even if you say yes.
 
 A new mochi starts from proposed lists, shown on the creation form so you can
@@ -409,11 +415,11 @@ When something on Shows you and waits is ready, the mochi shows a Your call
 card: what it is about, Exactly what goes with up to six lines, what is not
 done, then Not yet, Review and Go ahead.
 
-- **Go ahead** is good once, for exactly those lines. Anything more needs a
+- Go ahead is good once, for exactly those lines. Anything more needs a
   new card.
-- **Not yet** sends nothing. The same card cannot come back for a day; a card
+- Not yet sends nothing. The same card cannot come back for a day; a card
   about something that changed can.
-- **Review** opens the file, the changes or the page the card names.
+- Review opens the file, the changes or the page the card names.
 - Only you answer it, in the app or on a paired phone. Another conversation,
   another mochi, a subagent or a plugin cannot.
 
@@ -427,9 +433,9 @@ Connectors, in its settings, lists the [MCP servers](mcp.md) installed on its
 machine: what each one reads, what it writes, and a switch for this mochi
 alone. A change applies from its next message, to the mochi and its
 subagents. Until you change it, a mochi gets the servers set to All projects.
-**All connectors** opens Settings, MCP Servers, where you add servers. A
+All connectors opens Settings, MCP Servers, where you add servers. A
 server turned off there is off for every mochi. A server that signs in, such
-as Notion or Linear, shows **Connect**: you sign in on a separate page, and the
+as Notion or Linear, shows Connect: you sign in on a separate page, and the
 mochi never sees your password.
 
 ## Cost and control
@@ -496,7 +502,7 @@ On the machine it left, its brain folder is renamed, not deleted.
 
 ## Merge mochis into one
 
-Right click a mochi in the sidebar and pick Merge into one…, or press and hold
+Right-click a mochi in the sidebar and pick Merge into one…, or press and hold
 it on a phone's Mochis screen. Check the mochis that go together, give the
 merged mochi a name and press Merge. The screen shows before the click what the
 merged mochi gets, and how many mochis you will have after. With a single
@@ -600,4 +606,4 @@ answers from its own conversation, in the group or privately to you.
 - [Subagents](subagents.md) and [Goals](goals.md).
 - [Coordination](coordination.md): how conversations message each other.
 - [Machines](machines.md): your group of machines.
-- Technical reference: [mochis](internals/mochis.md), [teams](internals/teams.md).
+- See the technical reference on [mochis](internals/mochis.md), [teams](internals/teams.md).

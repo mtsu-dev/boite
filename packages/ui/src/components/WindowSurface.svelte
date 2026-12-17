@@ -163,7 +163,7 @@
   /* A desktop panel's controls are its size; a finger gets the touch target (the rule at the end of this block). */
   .ui-chip { min-height: var(--control); min-width: var(--control); justify-content: center; }
   .muted, small { color: var(--color-muted-foreground); font-size: var(--text-sm); }
-  .error { margin: 0; padding: 0 16px 8px; max-height: 90px; overflow: auto; }
+  .error { margin: 0; padding: 0 16px 8px; max-height: 90px; overflow-x: hidden; overflow-y: auto; }
   .viewer { position: relative; flex: 1; min-height: 80px; display: flex; overflow: hidden; background: var(--color-background); }
   .cover { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; }
   .card { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 360px; width: 100%; padding: 20px; border-radius: var(--radius-lg); background: var(--color-surface-2); }

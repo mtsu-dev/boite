@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1300, height: 850 } });
   await page.waitFor(`document.querySelector('[data-thread-id]')`);
 }, 90000);
@@ -27,7 +27,7 @@ const fits = `(() => {
 
 test('a Claude thread shows what its last request carried, at desktop and phone widths', async () => {
   await page.evaluate(`(async () => {
-    const { workspace } = await import('/src/lib/workspace.svelte.ts');
+    const { workspace } = globalThis.__boiteTest;
     const store = workspace.active;
     const thread = await store.client.call('threads.create', { projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-opus-5-5', effort: 'high' });
     await store.client.call('turns.start', { threadId: thread.id, prompt: 'Show me what you start with.' });
@@ -37,9 +37,9 @@ test('a Claude thread shows what its last request carried, at desktop and phone 
   await page.waitFor(`document.querySelector('[data-thread-id="' + window.__shapeThread + '"]')`);
   // The fake core names the thread 200 ms after its first turn starts, often after the turn has ended, and that
   // summary carries the core's own context: set before it lands, the 75% below is replaced and the meter leaves the row.
-  await page.waitFor(`(async () => { const { workspace } = await import('/src/lib/workspace.svelte.ts'); const thread = workspace.active.openThread; return thread?.status === 'idle' && thread.titleSource === 'agent'; })()`);
+  await page.waitFor(`(async () => { const { workspace } = globalThis.__boiteTest; const thread = workspace.active.openThread; return thread?.status === 'idle' && thread.titleSource === 'agent'; })()`);
   // The row draws the meter once the context matters (from 70% used): this thread's is made 75% used.
-  await page.evaluate(`(async () => { const { workspace } = await import('/src/lib/workspace.svelte.ts'); workspace.active.openThread.context = { tokens: 150000, window: 200000, at: Date.now() }; })()`);
+  await page.evaluate(`(async () => { const { workspace } = globalThis.__boiteTest; workspace.active.openThread.context = { tokens: 150000, window: 200000, at: Date.now() }; })()`);
   await page.waitFor(`document.querySelector('[data-testid="context-trigger"]')`);
   await page.evaluate(`document.querySelector('[data-testid="context-trigger"]').click()`);
   await page.waitFor(`document.querySelector('[data-testid="context-agent-shape"]')`);

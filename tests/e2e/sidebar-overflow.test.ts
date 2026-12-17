@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { BrowserPage, freePort } from './lib/cdp';
+import { BrowserPage } from './lib/cdp';
 import { mobileAction } from './lib/mobile';
-import { startUi } from './lib/ui';
+import { suiteUi } from './lib/suite-ui.ts';
+
+const ui = suiteUi();
 
 /**
  * A project card's rows sit in a disclosure fold (app.css), a grid. Its column
@@ -11,11 +13,9 @@ import { startUi } from './lib/ui';
  * sideways under a horizontal scrollbar. The line here stands for that title.
  */
 test('a long line that does not wrap inside a project card leaves the thread list without a sideways scroll', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1`, windowSize: { width: 1300, height: 850 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1`, windowSize: { width: 1300, height: 850 } });
     await page.waitFor(`document.querySelector('[data-testid=project] .disclosure-fold > div')`);
     await page.evaluate(`(() => {
       const line = document.createElement('div');
@@ -31,16 +31,13 @@ test('a long line that does not wrap inside a project card leaves the thread lis
     expect(list.scroll).toBe(list.client);
   } finally {
     await page?.close();
-    await server.close();
   }
 });
 
 test('the mochis scroll with the threads under them, and the scroll leaves the list header clear', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&agents=1&working=20`, windowSize: { width: 1100, height: 520 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&agents=1&working=20`, windowSize: { width: 1100, height: 520 } });
     const mochis = `document.querySelector('[data-testid=sidebar] [data-testid=sidebar-mochis]')`;
     const threads = `document.querySelector('[data-testid=sidebar] .scroll')`;
     const header = `document.querySelector('[data-testid=sidebar] .views')`;
@@ -62,7 +59,6 @@ test('the mochis scroll with the threads under them, and the scroll leaves the l
     });
   } finally {
     await page?.close();
-    await server.close();
   }
 }, 60_000);
 
@@ -119,11 +115,9 @@ async function rest(page: BrowserPage, list: string): Promise<number> {
  * close to that card, so a wheel that stopped on the Working header was pulled down onto the card it had just left.
  */
 test('the project list stays where a wheel leaves it between the mochis and the first card, while rows redraw', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&agents=1&working=3`, windowSize: { width: 1100, height: 900 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&agents=1&working=3`, windowSize: { width: 1100, height: 900 } });
     const root = id('sidebar');
     await busyList(page, root, false);
     const list = `document.querySelector('${root} .scroll')`;
@@ -155,17 +149,14 @@ test('the project list stays where a wheel leaves it between the mochis and the 
     expect(page.errors()).toEqual([]);
   } finally {
     await page?.close();
-    await server.close();
   }
 }, 60_000);
 
 /** The phone's list snapped the same way (MobileNavigation.svelte): a drag that ends between two cards stays there too. */
 test('the phone project list stays where a drag leaves it, while rows redraw', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&working=3`, windowSize: { width: 390, height: 844 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&working=3`, windowSize: { width: 390, height: 844 } });
     const root = id('mobile-list');
     await busyList(page, root, true);
     const list = `document.querySelector('${root}')`;
@@ -200,6 +191,5 @@ test('the phone project list stays where a drag leaves it, while rows redraw', a
     expect(page.errors()).toEqual([]);
   } finally {
     await page?.close();
-    await server.close();
   }
 }, 60_000);

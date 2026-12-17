@@ -181,6 +181,10 @@ export interface CapturedProcessTree {
 export interface StaleDataBind { pid: number; unit: string | null; thread: string | null; mountPoint: string; source: string; live: string }
 
 export interface ProcessPlatform {
+  /** Mandatory filesystem confinement for agents that must never read the core's credential storage. */
+  isolateAgent?(input: import('./isolated-agent.ts').IsolatedAgent): { command: string; args: string[]; env?: Record<string, string> };
+  /** A restricted Bun CLI needs its own process-local read rule on Linux. */
+  isolateCli?: ProcessPlatform['isolateAgent'];
   /** Model tool execution only. Trusted account/control processes never gain authority from this descriptor. */
   protectedExecution?: NativeExecutionBoundary;
   /** Resolve a stdin-only recipient into the OS route of the core-owned thread checkout. */
@@ -215,6 +219,12 @@ export interface ProcessPlatform {
    * Wayland, no display, macOS. Absent reads as unavailable.
    */
   windowCapture?(): Promise<WindowCapture | { unavailable: string }>;
+  /**
+   * The mouse and frames of a private X display for `boite desktop point`,
+   * reached with its own Xauthority (`x11-pointer.ts`). Linux only; loaded on
+   * the first call.
+   */
+  x11Pointer?(target: { display: string; xauthority: string }): Promise<import('./x11-pointer.ts').X11PointerDesktop>;
   /** Hidden desktops of the user's session for `boite desktop`, loaded on first call; Windows only (`windows/hidden-desktop.ts`). */
   hiddenDesktops?(): Promise<HiddenDesktops>;
   /**

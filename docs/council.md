@@ -1,17 +1,12 @@
 # Council
 
-A council asks models from several providers to review one request. Each
-member reviews alone, read-only, without seeing the others, and gives a score
-out of 10 with its remarks. Use it for a second, third and fourth opinion on
-a diff, a plan or a design choice.
+Ask a council to review a plan, design or change. Members work independently
+with read-only access. Each returns comments and a score out of 10. Open the
+salon to read individual answers as they arrive.
 
-Nobody debates and nobody votes. The answers go back to the conversation that
-started the council, which can ask the same members for one more round. Each
-full pass is one round.
-
-Boite provides the mechanism only. Which members sit, at what level, what the
-request says, how many rounds run and what the agent does with the answers
-come from your instructions to the agent.
+Each pass counts as one round. The conversation that asked for the review
+receives the answers. Tell the agent which members to ask, how many rounds
+to run and what you want it to do with the results.
 
 ## Start a council
 
@@ -40,6 +35,10 @@ idea or a design choice as well as on a diff. A member reads the request and
 the project's folder, not your conversation.
 
 ## Follow it in the salon
+
+![A council in round two with earlier scores and individual replies](images/council.png)
+
+[See the salon on a phone](images/council-phone.png).
 
 Press Open the salon on the card or on a round's line. It opens in the right
 panel on a desktop and full screen on a phone. It shows each round, each
@@ -110,4 +109,4 @@ plan mode.
 
 - [Subagents](subagents.md): handing work to one child at a time.
 - [Workflows](workflows.md): plans of many steps.
-- Technical reference: [council](internals/council.md).
+- See the technical reference on [council](internals/council.md).

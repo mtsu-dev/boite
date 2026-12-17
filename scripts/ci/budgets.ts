@@ -175,11 +175,15 @@ export function mainRun(runs: Run[], sha: string, workflow = '.github/workflows/
     && run.head_sha === sha && run.head_repository?.id === run.repository.id);
 }
 
-/** Published releases newest first, keeping those whose target is a commit. */
-export function publishedCommits(releases: { draft: boolean; tag_name: string; target_commitish: string; published_at: string | null }[]): { tag: string; sha: string }[] {
+/**
+ * Published releases, newest build first, keeping those whose target is a
+ * commit. GitHub dates `created_at` from that commit: publishing order would
+ * put v2.1.0-nightly.20261215.1, published after the 16th's, first.
+ */
+export function publishedCommits(releases: { draft: boolean; tag_name: string; target_commitish: string; created_at: string; published_at: string | null }[]): { tag: string; sha: string }[] {
   return releases
     .filter((release) => !release.draft && release.published_at && /^[0-9a-f]{40}$/.test(release.target_commitish))
-    .sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!))
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
     .map((release) => ({ tag: release.tag_name, sha: release.target_commitish }));
 }
 

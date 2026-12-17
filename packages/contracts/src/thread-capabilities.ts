@@ -22,7 +22,7 @@ export interface ThreadControlsRpcMethods {
 
 /** Known protocol support; a live handle still decides whether a turn can accept input. */
 export function providerSupportsSteering(provider: Pick<ProviderSummary, 'protocol' | 'acpSteering'> | undefined): boolean {
-  return provider !== undefined && (provider.protocol === 'acp' ? provider.acpSteering === true : ['echo', 'claude-sdk', 'codex-appserver', 'pi', 'muse'].includes(provider.protocol));
+  return provider !== undefined && (provider.protocol === 'acp' ? provider.acpSteering === true : ['echo', 'claude-sdk', 'codex-appserver', 'pi', 'dsh', 'muse'].includes(provider.protocol));
 }
 
 export function acpSteeringKind(provider: Pick<ProviderDescriptor, 'id' | 'quirks' | 'protocol'>): 'opencode' | 'grok' | null {

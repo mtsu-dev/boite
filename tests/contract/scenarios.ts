@@ -233,6 +233,21 @@ export const SCENARIOS: Record<string, Scenario> = {
     same([part.status, part.exitCode, part.input], ['done', 0, { command: 'echo contract' }], 'the run part');
     same(await env.call('terminals.runStop', { threadId, runId: 'run-contract-gone' }), { stopped: false }, 'stopping a run that ended');
   },
+  'secrets.protect grants access only when a user sends the reference': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    for (const [scope, field] of [[{}, 'projectId'], [{ threadId: 7 }, 'threadId'], [{ projectId: false }, 'projectId']] as const) {
+      const malformed = { ...scope, lifetime: 'hour', values: ['synthetic'] } as unknown as RpcParams<'secrets.protect'>;
+      const data = await refusedWith(env.call('secrets.protect', malformed), RpcErrorCode.Refused, ['field', 'expected']);
+      same(data['field'], field, 'invalid key scope');
+    }
+    await refusedWith(env.call('secrets.protect', { threadId, lifetime: 'hour', values: Array(65).fill('synthetic') }), RpcErrorCode.Refused);
+    const { refs } = await env.call('secrets.protect', { threadId, lifetime: 'hour', values: ['synthetic key for this contract'] });
+    same(await env.call('secrets.held', { threadId }), { held: [] }, 'no grant before sending');
+    await env.call('turns.start', { threadId, prompt: `Use ${refs[0]}` });
+    const { held } = await env.call('secrets.held', { threadId });
+    same(held.map(entry => entry.ref), refs, 'only the sent key');
+    same(await env.call('secrets.revoke', { threadId, ref: refs[0]! }), { revoked: true }, 'take it back');
+  },
   'secrets.held and secrets.revoke answer for a conversation, refuse an unknown one and a malformed ref': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     same(await env.call('secrets.held', { threadId }), { held: [] }, 'keys a new conversation holds');
@@ -376,6 +391,27 @@ export const SCENARIOS: Record<string, Scenario> = {
     } finally {
       agent.disconnect();
     }
+  },
+  'agent.model holds the selection until the owner approves and never starts another turn': async env => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup);
+    const before = await env.call('agent.model', { threadId });
+    const effort = setup.levels.find(level => level !== before.effort);
+    check(effort !== undefined, 'echo has no other effort level');
+    await refusedWith(env.call('agent.model', { threadId, effort }), RpcErrorCode.Refused);
+    const turn = await env.call('turns.start', { threadId, prompt: '[question]' });
+    const questions = () => env.call('questions.list', { threadId });
+    await until('the echo question', async () => (await questions()).length === 1);
+    const question = (await questions())[0]!;
+    same((await env.call('agent.model', { threadId, effort })).when, 'turn-end', 'request held');
+    same(await env.call('agent.model', { threadId }), before, 'running selection');
+    await env.call('questions.answer', { threadId, questionId: question.id, optionIds: [question.options[0]!.id] });
+    await until('the model approval', async () => (await questions()).some(q => q.modelSwitch));
+    const approval = (await questions()).find(q => q.modelSwitch)!;
+    same(await env.call('agent.model', { threadId }), before, 'selection before approval');
+    await env.call('questions.answer', { threadId, questionId: approval.id, optionIds: ['once'] });
+    same(await env.call('agent.model', { threadId }), { ...before, effort }, 'approved selection');
+    same((await env.call('threads.get', { threadId })).turns.map(t => t.id), [turn.id], 'approval starts no turn');
   },
   'agent.done refuses another thread, puts an idle one in Done and refuses it there': async (env) => {
     const setup = await echo(env);
@@ -654,6 +690,23 @@ export const SCENARIOS: Record<string, Scenario> = {
     same([status.backend, status.computerUse], ['agent-desktop', undefined], 'the backend with Codex Computer Use off');
     await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: [] as never }), RpcErrorCode.InvalidParams);
     await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: {} }), RpcErrorCode.Refused);
+    // The Dexter pointer: off by default, its key only ever answered as saved or not.
+    same(status.pointer, undefined, 'the Dexter pointer off');
+    await refusedWith(env.call('desktop.point', { threadId, instruction: '' }), RpcErrorCode.InvalidParams);
+    await refusedWith(env.call('desktop.point', { threadId, instruction: 'Click OK', timeoutSeconds: 0 }), RpcErrorCode.InvalidParams);
+    await refusedWith(env.call('desktop.point', { threadId, instruction: 'Click OK' }), RpcErrorCode.Refused);
+    same(await env.call('desktop.pointerKey', {}), { keySaved: false }, 'no Dexter key saved');
+    await refusedWith(env.call('desktop.pointerKey', { key: 'has a space' }), RpcErrorCode.InvalidParams);
+    same(await env.call('desktop.pointerKey', { key: 'contract-test-key' }), { keySaved: true }, 'a Dexter key saved');
+    await env.call('settings.set', { dexterPointer: true });
+    try {
+      const on = await env.call('desktop.status', { threadId });
+      same([on.pointer?.available, on.pointer?.keySaved, JSON.stringify(on).includes('contract-test-key')], [false, true, false], 'the Dexter pointer on with no server address');
+      await refusedWith(env.call('desktop.point', { threadId, instruction: 'Click OK' }), RpcErrorCode.Refused);
+    } finally {
+      await env.call('settings.set', { dexterPointer: false });
+      same(await env.call('desktop.pointerKey', { key: null }), { keySaved: false }, 'the Dexter key removed');
+    }
     // An archived conversation gets no agent-desktop: refused before any download.
     await env.call('threads.archive', { threadId, archived: true });
     await refusedWith(env.call('desktop.tool', { threadId }), RpcErrorCode.Refused);
@@ -1172,6 +1225,23 @@ export const SCENARIOS: Record<string, Scenario> = {
     await until('the stopped turn', async () => (await env.call('threads.get', { threadId: created.id })).status === 'idle');
     check((await env.call('threads.archive', { threadId: created.id, onlyIfIdle: true })).archived, 'the idle thread was not put away');
     check(!(await env.call('threads.archive', { threadId: created.id, archived: false })).archived, 'the completed thread was not restored');
+  },
+  'collaboration.unarchive rechecks access and reopens both Done and archived threads': async (env) => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup, 'organizer');
+    const config = (await env.call('collaboration.get', { threadId })).config;
+    for (const done of [true, false]) {
+      const { id: target } = await thread(env, setup, done ? 'finished' : 'saved');
+      await env.call('threads.archive', { threadId: target, onlyIfIdle: done });
+      const listed = (await env.call('collaboration.archived', { threadId })).find(row => row.id === target);
+      check(listed?.archived === true && (listed.done ?? false) === done, 'missing or misclassified archive');
+      await env.call('collaboration.configure', { threadId, config: { ...config, mode: 'off' } });
+      await refusedWith(env.call('collaboration.unarchive', { threadId, target }), RpcErrorCode.Refused);
+      await env.call('collaboration.configure', { threadId, config });
+      same(await env.call('collaboration.unarchive', { threadId, target }), { id: target }, 'reopened thread');
+      const restored = await summary(env, target);
+      check(!restored.archived && restored.doneAt == null, 'the thread is still archived or Done');
+    }
   },
   'threads.remove hides conversations and undo restores history and the prior archive state': async (env) => {
     const setup = await echo(env);

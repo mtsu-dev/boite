@@ -20,6 +20,11 @@ let clicks: number[] = [], reloads = 0, unrelated = 0;
 let harness: TestCore, owner: CoreClient, agent: CoreClient, threadId: string, tabId: string;
 const real = findChromium().path ? test : test.skip;
 const url = (path: string) => `http://127.0.0.1:${site.port}${path}`;
+/**
+ * When a check page clears by itself: later than a loaded runner takes to load it and look, or the reply finds
+ * the page it gave way to and names no check; well inside the 12 s wait.
+ */
+const CLEARS_AFTER_MS = 3000;
 
 beforeAll(async () => {
   site = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => {
@@ -29,7 +34,7 @@ beforeAll(async () => {
     if (path === '/done') return html('<title>Shop</title><h1>Welcome to the shop</h1>');
     if (path === '/plain') return html('<title>Plain</title><h1>Nothing to pass</h1>');
     // Cloudflare's wait page, cleared by its own script.
-    if (path === '/cf-auto') return html('<title>Just a moment...</title><script>window._cf_chl_opt = { cType: "managed" }; setTimeout(() => location.replace("/done"), 900)</script><div id="challenge-running">Verifying you are human</div>');
+    if (path === '/cf-auto') return html(`<title>Just a moment...</title><script>window._cf_chl_opt = { cType: "managed" }; setTimeout(() => location.replace("/done"), ${CLEARS_AFTER_MS})</script><div id="challenge-running">Verifying you are human</div>`);
     // The same page with a Turnstile box, in a closed shadow root as Cloudflare builds it.
     if (path === '/cf-box') return html(`<title>Just a moment...</title><script>window._cf_chl_opt = {}</script><div style="margin-top:900px"><div id=host><input type=hidden name="cf-turnstile-response"></div></div><script>
       host.attachShadow({ mode: 'closed' }).innerHTML = ${JSON.stringify(frame(port, '/cdn-cgi/challenge-platform/turnstile', 65))};
@@ -48,11 +53,11 @@ beforeAll(async () => {
     if (path === '/px') return html('<title>Access to this page has been denied</title><script>window._pxAppId = "PX12345"</script><div id="px-captcha"></div><p>Press &amp; Hold to confirm you are a human</p>');
     if (path === '/datadome') return html(`<title>shop.example</title><iframe src="http://localhost:${port}/geo.captcha-delivery.com/captcha/" width=400 height=300></iframe>`);
     if (path === '/geo.captcha-delivery.com/captcha/') return html('slide the piece');
-    if (path === '/akamai') return html('<title>Challenge Validation</title><div id="sec-if-cpt-container"><iframe id="sec-cpt-if" src="about:blank"></iframe></div><script>setTimeout(() => location.replace("/done"), 700)</script>');
+    if (path === '/akamai') return html(`<title>Challenge Validation</title><div id="sec-if-cpt-container"><iframe id="sec-cpt-if" src="about:blank"></iframe></div><script>setTimeout(() => location.replace("/done"), ${CLEARS_AFTER_MS})</script>`);
     if (path === '/amazon') return html('<title>Amazon.com</title><form action="/errors/validateCaptcha"><h4>Type the characters you see in this image:</h4><input name="field-keywords"><button>Continue shopping</button></form>');
     if (path === '/blocked') return html('<title>Attention Required! | Cloudflare</title><div class="cf-wrapper cf-error-details"><h1>Sorry, you have been blocked</h1></div>');
     // A shop that asks for a check on its second load, as after a reload.
-    if (path === '/second') return ++reloads === 1 ? html('<title>Shop</title><h1>First visit</h1>') : html('<title>Just a moment...</title><script>window._cf_chl_opt = {}; setTimeout(() => location.replace("/done"), 1500)</script>');
+    if (path === '/second') return ++reloads === 1 ? html('<title>Shop</title><h1>First visit</h1>') : html(`<title>Just a moment...</title><script>window._cf_chl_opt = {}; setTimeout(() => location.replace("/done"), ${CLEARS_AFTER_MS})</script>`);
     return new Response('missing', { status: 404 });
   } });
   if (!findChromium().path) return;

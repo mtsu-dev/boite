@@ -330,7 +330,7 @@
   .title p { margin: 1px 0 0; font-size: var(--text-xs); color: var(--color-muted-foreground); }
 
   /* Not `.machines`: the rail's foot hides that class, its machine menu's. */
-  .hosts { min-height: 0; overflow-y: auto; padding: 0 6px 4px; }
+  .hosts { min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 0 6px 4px; }
   .host + .host { margin-top: 6px; }
   h3 { display: flex; align-items: center; gap: 6px; margin: 6px 8px 2px; font-size: var(--text-xs); font-weight: 500; color: var(--color-muted-foreground); }
   h3 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

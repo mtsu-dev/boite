@@ -1,8 +1,8 @@
 # Files and previews
 
-Files travel both ways in a conversation: you attach files to a message, and
-the agent sends files, links, diagrams and small interactive pages back. This
-page shows what each looks like and where its limits are.
+Attach files to give the agent examples or source material. When a reply
+includes a file, check whether you want the copy the agent sent or the
+current file in the project. Open a project link to see the current version.
 
 ## Attach files to a message
 
@@ -55,6 +55,9 @@ most 512 MB.
   open the image from its card.
 - A PDF has an inline preview while Chat files and previews is on (below):
   click its name or Preview. Other files are a download.
+- In the desktop app, the card shows the progress of a large download. Click
+  the folder icon to find the saved copy. Click a program's name to choose
+  Launch, Show in folder or Cancel. The download arrow only saves the file.
 - The file is a copy taken when the agent sent it. It stays downloadable after
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.
@@ -74,9 +77,16 @@ An image the agent only opens to look at, a screenshot it checks for
 instance, stays in the line that sums up its steps. Click that line to see the
 step and its image.
 
-![An image and a video sent by the agent](images/chat-media-desktop.png)
+![An image and a video in a reply](images/chat-media-desktop.png)
+
+[See the attachments on a phone](images/chat-media-phone.png).
 
 ## Links in answers
+
+Open a Markdown link to read the rendered page in the [panel](panel.md#changes-and-files).
+A link to a particular line shows the source and the page together.
+
+![The Files tab with a filter for loaded rows and a project README](images/panel-files-desktop.png)
 
 Settings, General, Chat files and previews is on by default. Each device keeps
 its own choice. With it on, a file path in an answer becomes a link. The path
@@ -126,13 +136,17 @@ An agent can draw a small page inside its answer: a chart, an animated
 diagram, a simulator with sliders. Ask for one when a picture explains better
 than text. The page takes the app's theme and colors, and nothing turns it off.
 
-![A page with sliders, placed between two paragraphs](images/inline-view-placed-desktop.png)
+![A pendulum with sliders for length and starting angle inside a reply](images/inline-view-placed-desktop.png)
+
+[See the same controls on a phone](images/inline-view-placed-phone.png).
 
 - A page written in the answer has the bar of a diagram: Code shows its HTML
   and Copy copies it.
 - A page the agent keeps as a file (`boite view`) shows Play again, View full
   size and Download over its corner when you point at it. On a phone the same
-  actions sit in a row under it.
+  actions sit in a row under it. Escape or the close button leaves full size,
+  even after a click inside the page, unless the page uses Escape itself.
+  Pages published before this change keep the close button only.
 - You can open Settings and return to the same conversation without losing
   your answers or slider positions. The page starts over if you select
   Play again or restart Boite.
@@ -147,15 +161,15 @@ Answers, plans and Markdown previews draw these blocks:
 | The agent writes | You see |
 | --- | --- |
 | A `mermaid` fenced block | A diagram |
-| `$$...$$`, `\[...\]` or a `math` block | A formula on its own line |
-| `\(...\)` | A formula in the line |
+| `$$x^2$$`, `\[x^2\]` or a `math` block | A formula on its own line |
+| `\(x^2\)` | A formula in the line |
 | A `view` fenced block | A small page, as above |
 | A `steps` fenced block | Numbered steps joined by a line |
 | An `options` fenced block | Choice cards that wrap across the column |
 | A `bars` fenced block | Horizontal bars measured against each other |
 | A `stats` fenced block | A grid of figures |
 | A `decisions` fenced block | The choices the agent made that you did not ask for, as a note under its answer |
-| `$...$` | Text, so a price or `$PATH` stays as written |
+| `$x$` | Text, so a price or `$PATH` stays as written |
 
 - A diagram has a bar with a copy button, a switch between Diagram and Code,
   and Enlarge. On a touch screen the bar sits above the diagram. Enlarge
@@ -204,6 +218,6 @@ Answers, plans and Markdown previews draw these blocks:
 - [The right panel](panel.md): edit and view project files beside the chat.
 - [Conversations](conversations.md): messages, turns and their history.
 - [Phone](phone.md): what a paired phone shows and downloads.
-- Technical reference: [chat files](internals/chat-files.md),
+- See the technical reference on [chat files](internals/chat-files.md),
   [diagrams and formulas](internals/diagrams-and-formulas.md),
   [view kit](internals/view-kit.md)

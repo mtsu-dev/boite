@@ -1,11 +1,12 @@
 import { accessSync, closeSync, constants, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, dirname, normalize, resolve, sep } from 'node:path';
-import type { ExecutableCandidate, Os, OsProfile, ProviderDescriptor } from '@boite/contracts';
+import { subscriptionProxyOnly, type ExecutableCandidate, type Os, type OsProfile, type ProviderDescriptor } from '@boite/contracts';
 import { currentOs } from '../paths.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
 import { substituteHome } from './expand.ts';
 import { globalRoots, resolveNpm } from './npm.ts';
 import { BOITEOS_AGENT_SHIM } from './opencode.ts';
+import { PROXY_KEY_ENV, PROXY_URL_ENV } from '../subscription-proxy/config.ts';
 import { prefixPackageOf } from './termux.ts';
 import { majorAt, pendingVersion } from './versions.ts';
 import { which } from './which.ts';
@@ -40,6 +41,11 @@ export const NPM_ROOT = '{npmRoot}';
  * minus the names the profile unsets, plus the account's own. `unsetEnv` is
  * matched without case, because Windows treats a variable name that way and an
  * alias would otherwise slip through.
+ *
+ * An agent that runs behind the gateway alone (`subscriptionProxyOnly`) never
+ * gets the gateway's address or key, whoever put them there: its driver reads
+ * them from the account's environment for the relay it runs in the core, and
+ * no process of that agent starts with them.
  */
 export function agentEnv(
   descriptor: ProviderDescriptor,
@@ -47,13 +53,19 @@ export function agentEnv(
   base: Record<string, string | undefined> = process.env,
 ): Record<string, string | undefined> {
   const unset = new Set((profileFor(descriptor)?.unsetEnv ?? []).map((name) => name.toUpperCase()));
+  if (subscriptionProxyOnly(descriptor)) for (const name of GATEWAY_ENV) unset.add(name);
   const env: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(base)) {
     if (unset.has(key.toUpperCase())) continue;
     env[key] = value;
   }
-  return { ...env, ...accountEnv };
+  if (!subscriptionProxyOnly(descriptor)) return { ...env, ...accountEnv };
+  for (const [key, value] of Object.entries(accountEnv)) if (!GATEWAY_ENV.has(key.toUpperCase())) env[key] = value;
+  return env;
 }
+
+/** The gateway's address and key as `subscriptionProxyEnv` hands them to a driver. */
+const GATEWAY_ENV: ReadonlySet<string> = new Set([PROXY_URL_ENV, PROXY_KEY_ENV]);
 
 /**
  * What a profile launches: the program, the arguments that belong to it before
