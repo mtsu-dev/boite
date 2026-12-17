@@ -49,6 +49,12 @@
   }
 </script>
 
+<!-- A submenu is placed once, beside its row: whatever moves that row closes it rather than leave it behind. -->
+<svelte:window
+  onresize={() => cascade.reset()}
+  onscrollcapture={(event) => { if (cascade.scrolls(event.target)) cascade.reset(); }}
+/>
+
 {#each cascade.levels as level, index (`${index}:${level.id}`)}
   <div
     class="cascade"
@@ -59,6 +65,7 @@
     data-depth={index + 1}
     use:place={{ level, depth: index + 1 }}
     onpointerover={(event) => cascade.over(event)}
+    onpointerleave={() => cascade.leave()}
     {onkeydown}
     oncontextmenu={(event) => event.preventDefault()}
   >

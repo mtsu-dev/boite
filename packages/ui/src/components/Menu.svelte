@@ -240,6 +240,7 @@
       onanimationend={popover.end}
       data-testid={popupTestid ?? (testid ? `${testid}-menu` : undefined)}
       onpointerover={(event) => { if (cascading) cascade.over(event); }}
+      onpointerleave={() => cascade.leave()}
     >
       {#snippet itemRows()}
         <MenuRows {ordered} {pick} {sheet} {switches} />

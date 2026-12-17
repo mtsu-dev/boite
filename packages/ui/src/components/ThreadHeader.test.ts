@@ -234,7 +234,8 @@ for (const phone of [true, false]) test(`the thread menu opens its pull request 
   document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
   // The folder group, beside the move.
   document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu] [data-value=more]')!.click(); await settle();
-  const row = document.querySelector<HTMLElement>('[data-testid=menu-cascade] [data-value=thread-pr]')!;
+  // A desktop opens the group beside its row; a phone's sheet swaps it in place.
+  const row = document.querySelector<HTMLElement>(`[data-testid=${phone ? 'thread-menu-trigger-menu' : 'menu-cascade'}] [data-value=thread-pr]`)!;
   const base = document.querySelector<HTMLElement>('[data-value=thread-base]')!;
   expect(base.textContent).toContain('main');
   expect(base.textContent).toContain('abc12345');

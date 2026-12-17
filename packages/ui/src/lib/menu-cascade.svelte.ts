@@ -82,6 +82,17 @@ export class MenuCascade {
     }, CASCADE_DELAY);
   }
 
+  /** A scroll that carries the row the first submenu hangs from: the menu's own list or what holds its trigger. A timeline following a stream elsewhere does not. */
+  scrolls(target: EventTarget | null): boolean {
+    const row = this.levels[0]?.row;
+    return !!row && target instanceof Node && target.contains(row);
+  }
+
+  /** The pointer left a panel: a submenu it was about to open stays shut, one already open stays. */
+  leave(): void {
+    this.#clear();
+  }
+
   /** Opens the row's submenu beside it, closing any deeper one; `focus` puts the keys on its first row. */
   open(depth: number, item: MenuItem, row: HTMLElement | null = this.#rowOf(depth, item.id), focus = true): void {
     this.#clear();
@@ -115,10 +126,11 @@ export class MenuCascade {
       this.open(depth, item, active, true);
       return true;
     }
-    if ((event.key === 'Escape' && this.levels.length > 0) || (event.key === 'ArrowLeft' && depth > 0)) {
+    if ((event.key === 'Escape' || event.key === 'ArrowLeft') && this.levels.length > 0) {
       event.preventDefault();
       event.stopPropagation();
-      const back = Math.max(0, (event.key === 'Escape' ? this.levels.length : depth) - 1);
+      // From a submenu holding the keys, its own level; from the menu under one opened by hover, the last.
+      const back = Math.max(0, (event.key === 'ArrowLeft' && depth > 0 ? depth : this.levels.length) - 1);
       const row = this.levels[back]?.row;
       this.#clear();
       this.close(back);
@@ -127,7 +139,8 @@ export class MenuCascade {
     }
     if (depth <= 0) return false;
     if (event.key === 'Enter' || event.key === ' ') return true;
-    moveMenuFocus(event, menuRows(this.panelAt(depth)));
+    // A long submenu scrolls: the row the keys reach comes into view.
+    moveMenuFocus(event, menuRows(this.panelAt(depth)), false);
     return true;
   }
 

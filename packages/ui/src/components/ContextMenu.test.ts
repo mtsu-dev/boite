@@ -85,7 +85,7 @@ test('ArrowRight opens a submenu from its row and ArrowLeft goes back from any r
 
 test('on a desktop a row with its own rows opens them beside it on hover, a click or ArrowRight, and only a leaf picks', async () => {
   running = mount(ContextMenu, { target: document.body }); await settle();
-  const row = document.body.appendChild(document.createElement('div'));
+  const row = document.body.appendChild(document.createElement('button'));
   const picked: string[] = [];
   const later = [{ id: 'back', label: 'Hide until later', back: true }, { id: 'snooze:hour', label: 'In an hour' }, { id: 'snooze:week', label: 'Next week' }];
   const main = [
@@ -114,6 +114,11 @@ test('on a desktop a row with its own rows opens them beside it on hover, a clic
   hover('archive'); await rest(); await settle();
   expect(panel()).toBeNull();
   expect(document.querySelector('[data-value=snooze]')!.hasAttribute('aria-expanded')).toBe(false);
+  // A pointer that only passed over the row on its way out of the menu opens nothing.
+  hover('snooze');
+  document.querySelector('[data-testid=context-menu]')!.dispatchEvent(new MouseEvent('pointerleave'));
+  await rest(); await settle();
+  expect(panel()).toBeNull();
 
   // A click opens it too, the keys on its first row; ArrowLeft goes back to the row that opened it.
   document.querySelector<HTMLButtonElement>('[data-value=snooze]')!.click(); await settle();
@@ -140,6 +145,8 @@ test('on a desktop a row with its own rows opens them beside it on hover, a clic
   expect(contextMenu.current).not.toBeNull();
   document.querySelector<HTMLButtonElement>('[data-value="snooze:week"]')!.click(); await settle();
   expect([picked, contextMenu.current, panel()]).toEqual([['snooze:week'], null, null]);
+  // The keys go back to what opened the menu, not to the page the submenu left them on.
+  expect(document.activeElement).toBe(row);
 });
 
 // The long-press sheet drew its first frame at the finger before docking, its own check and inset: one grammar now.

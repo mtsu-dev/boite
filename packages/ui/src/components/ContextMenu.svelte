@@ -28,13 +28,14 @@
   /** Opens at the pointer, then slides inside the viewport once its size is known. */
   $effect(() => {
     const current = contextMenu.current;
-    untrack(() => cascade.reset());
     if (!current) {
       popover.hide();
       if (opened) untrack(giveBack);
       opened = false;
+      untrack(() => cascade.reset());
       return;
     }
+    untrack(() => cascade.reset());
     opened = true;
     held = current;
     popover.show();
@@ -66,7 +67,7 @@
   function giveBack() {
     opened = false;
     const active = document.activeElement;
-    if (!active || active === document.body || root?.contains(active)) restoreFocus(contextMenu.returnTo);
+    if (!active || active === document.body || cascade.depthOf(active) >= 0) restoreFocus(contextMenu.returnTo);
     contextMenu.returnTo = null;
   }
 
@@ -141,6 +142,7 @@
     data-mobile-sheet={sheet ? 'true' : undefined}
     oncontextmenu={(event) => event.preventDefault()}
     onpointerover={(event) => { if (!sheet) cascade.over(event); }}
+    onpointerleave={() => cascade.leave()}
   >
     <MenuRows ordered={dangerLast(request.items)} {pick} {sheet} atPointer />
   </div>
