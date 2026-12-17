@@ -31,6 +31,10 @@ test('a protected paste stays private until its own prompt and grants the turn o
   const ref = refs[0]!;
   expect(h.core.secrets.held()).toEqual([]);
   await stopTurn(h, owner, threadId);
+  expect(() => h.core.threads.startTurn(threadId, ref, { kind: 'user' }, {
+    persistAdmission() { throw new Error('admission rolled back'); }
+  })).toThrow('admission rolled back');
+  expect(h.core.secrets.held()).toEqual([]);
   const draft = await owner.call('secrets.protect', { projectId, values: [secretValue()], lifetime: 'hour' });
   const other = await owner.call('threads.create', { projectId, providerId: 'echo', accountId });
   expect(await thrown(owner.call('turns.start', { threadId: other.id, prompt: `Use ${ref} ${draft.refs[0]}` }))).toThrow('Paste it again');

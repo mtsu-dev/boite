@@ -24,6 +24,15 @@ export const SECRET_PASTE_BATCH_LIMIT = 64;
 export const SECRET_PASTE_PENDING_LIMIT = 256;
 export const PASTE_UNAVAILABLE = 'This protected key expired or belongs to another conversation. Paste it again here.';
 
+export function secretScopeError(params: unknown) {
+  if (params && typeof params === 'object') {
+    if ('threadId' in params && typeof params.threadId !== 'string') return { field: 'threadId', expected: 'a thread id' };
+    if ('projectId' in params && typeof params.projectId !== 'string') return { field: 'projectId', expected: 'a project id' };
+    if ('threadId' in params || 'projectId' in params) return null;
+  }
+  return { field: 'projectId', expected: 'a thread id or a project id' };
+}
+
 /** Before Send a paste has no turn and a new conversation has no thread yet. */
 export interface StagedPaste {
   threadId: ThreadId | null;

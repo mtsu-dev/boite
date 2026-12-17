@@ -63,6 +63,7 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
   const handle = runner.handles.get(threadId);
   const submit = handle?.steerUser?.bind(handle) ?? handle?.steer?.bind(handle);
   if (userSteeringUnavailable(core, threads, threadId, turn) !== null || !handle || !submit) return { accepted: false };
+  const acceptPaste = plugin ? undefined : core.secrets.preparePaste(threadId, turnId, prompt);
   for (const file of attachments) uploadedCopy(core.dataDir, file);
   core.sharedAccess.uploads(threadId, attachments);
   const expanded = expandSlashPrompt(core, prompt, threads.agentState.commands.get(threadId));
@@ -80,7 +81,6 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
       ? { type: 'file', mimeType: attachment.mimeType, data: attachment.data, name: attachment.name }
       : { type: 'image', mimeType: attachment.mimeType, data: attachment.data, alt: attachment.name }),
   ] };
-  const acceptPaste = plugin ? undefined : core.secrets.preparePaste(threadId, turnId, prompt);
   const steering = runner.beginSteering(threadId, handle);
   if (!steering) return { accepted: false };
   threads.machineMoves.cancelForInput(threadId);

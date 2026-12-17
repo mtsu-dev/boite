@@ -235,6 +235,11 @@ export const SCENARIOS: Record<string, Scenario> = {
   },
   'secrets.protect grants access only when a user sends the reference': async env => {
     const { id: threadId } = await thread(env, await echo(env));
+    for (const [scope, field] of [[{}, 'projectId'], [{ threadId: 7 }, 'threadId'], [{ projectId: false }, 'projectId']] as const) {
+      const malformed = { ...scope, lifetime: 'hour', values: ['synthetic'] } as unknown as RpcParams<'secrets.protect'>;
+      const data = await refusedWith(env.call('secrets.protect', malformed), RpcErrorCode.Refused, ['field', 'expected']);
+      same(data['field'], field, 'invalid key scope');
+    }
     await refusedWith(env.call('secrets.protect', { threadId, lifetime: 'hour', values: Array(65).fill('synthetic') }), RpcErrorCode.Refused);
     const { refs } = await env.call('secrets.protect', { threadId, lifetime: 'hour', values: ['synthetic key for this contract'] });
     same(await env.call('secrets.held', { threadId }), { held: [] }, 'no grant before sending');

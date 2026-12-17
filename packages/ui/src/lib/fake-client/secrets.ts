@@ -8,7 +8,7 @@ import {
   SECRET_PASTE_BATCH_LIMIT, SECRET_PASTE_PENDING_LIMIT, PASTE_UNAVAILABLE,
   SECRET_NAME_PATTERN,
   SECRET_TRANSIT_TTL_MS,
-  parseSecretRef,
+  parseSecretRef, secretScopeError,
   pasteBelongsTo, pastedRefs, type StagedPaste,
   type Message,
   type MessagePart,
@@ -164,6 +164,8 @@ export function secretMethods(ctx: FakeContext) {
   const settled = ctx.settledSecrets;
   return {
     'secrets.protect': async params => {
+      const error = secretScopeError(params);
+      if (error) throw refused(`secrets.protect: ${error.field} expected ${error.expected}`, error);
       if (!encrypted(ctx)) throw refused('secrets.protect: expected an encrypted link');
       const thread = 'threadId' in params ? ctx.thread(params.threadId) : null;
       const projectId = 'threadId' in params ? thread!.projectId : params.projectId;
@@ -305,6 +307,8 @@ export function secretMethods(ctx: FakeContext) {
       return { revoked: true };
     },
     'secrets.list': async (params) => {
+      const error = secretScopeError(params);
+      if (error) throw refused(`secrets.list: ${error.field} expected ${error.expected}`, error);
       if ('projectId' in params) {
         if (!ctx.projects.some((project) => project.id === params.projectId)) throw ctx.notFound('project', params.projectId);
       } else ctx.thread(params.threadId);

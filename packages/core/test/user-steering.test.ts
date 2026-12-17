@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_DELEGATION_CONFIG } from '@boite/contracts';
+import { plannedFileReference } from '../src/attachments.ts';
 import { saveThread } from '../src/threads/records.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -65,7 +66,9 @@ test('a pasted key in live steering grants only the accepted message and a retry
   await owner.call('secrets.revoke', { threadId, ref });
   expect(await owner.call('turns.steer', params)).toEqual({ accepted: true });
   expect(h.core.secrets.held(threadId)).toEqual([]);
-  expect(await thrown(owner.call('turns.steer', { ...params, clientRequestId: 'steer_again' }))).toThrow('Paste it again');
+  const file = { kind: 'file' as const, mimeType: 'text/plain', data: 'c2FtcGxl', name: 'rejected.txt' };
+  expect(await thrown(owner.call('turns.steer', { ...params, attachments: [file], clientRequestId: 'steer_again' }))).toThrow('Paste it again');
+  expect(existsSync(JSON.parse(plannedFileReference(h.dataDir, file)).path)).toBe(false);
   expect(inputs.map(input => input.text)).toEqual([params.prompt]);
 });
 
