@@ -104,8 +104,8 @@ ones it started. Turn the switch off on the same page to stop it.
     The AppImage sets it for you; `WEBKIT_DISABLE_DMABUF_RENDERER=0` turns it
     back on.
   - `WEBKIT_DISABLE_COMPOSITING_MODE=1` draws without accelerated
-    compositing. It helps the AppImage about as much, and gains nothing with
-    the .deb.
+    compositing. It helps the AppImage about as much, but with the .deb it
+    costs more processor time and turns off accelerated drawing.
 - No built-in browser in the side panel: the Linux app offers your system
   browser instead.
 - Dictation says it is unavailable: the Linux app cannot use the microphone.

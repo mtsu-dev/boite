@@ -41,9 +41,9 @@ setting.
 - Send a message, or reply to one, and wait for the answer.
 - Wake an idle conversation with a message.
 - When you ask an agent to sort conversations, it can list and reopen
-  conversations in Done and Archived on this machine. Both conversations
-  must be ordinary conversations within its reach. Reopening cancels the
-  Done deletion date and sends no message.
+  conversations in Done and Archived on this machine. Each one it lists or
+  reopens must be an ordinary conversation within its reach. Reopening
+  cancels the Done deletion date and sends no message.
 - Start a new conversation in another project, whose first answer comes back
   as a message.
 
