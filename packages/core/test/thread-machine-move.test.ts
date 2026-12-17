@@ -179,6 +179,39 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   expect(git(back.cwd, 'status', '--short')).toBe(git(thread.cwd, 'status', '--short'));
 });
 
+test('a machine move waits for the first title to finish renaming the checked-out branch', async () => {
+  const { source, owner, remoteOwner, thread, move } = await repositories();
+  const renaming = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const run = source.core.worktrees.git.bind(source.core.worktrees);
+  source.core.worktrees.git = async (...args) => {
+    const [, cwd, [command, flag, before, after]] = args;
+    const result = await run(...args);
+    if (cwd === thread.cwd && command === 'branch' && flag === '-m' && result.code === 0) {
+      // Hold Git between moving the ref and updating the linked worktree's HEAD.
+      git(cwd, 'symbolic-ref', 'HEAD', `refs/heads/${before}`);
+      renaming.resolve();
+      await finish.promise;
+      git(cwd, 'symbolic-ref', 'HEAD', `refs/heads/${after}`);
+    }
+    return result;
+  };
+  source.core.threads.machineMoves.replyMs = 250;
+  await owner.call('threads.subscribe', { threadId: thread.id });
+  try {
+    const finished = owner.next('turn.finished', row => row.threadId === thread.id, 10_000);
+    await owner.call('turns.start', { threadId: thread.id, prompt: 'Name this guide' });
+    await Promise.all([renaming.promise, finished]);
+    const reply = await owner.call('threads.moveToMachine', move);
+    expect(reply.machineMove).toMatchObject({ status: 'moving' });
+  } finally { finish.resolve(); }
+  const { machineMove: result } = await owner.next('thread.updated', row => row.id === thread.id &&
+    (row.machineMove?.status === 'moved' || row.machineMove?.status === 'failed'), 15_000);
+  if (result?.status !== 'moved') throw Error(JSON.stringify(result));
+  const arrived = await remoteOwner.call('threads.get', { threadId: result.thread.threadId });
+  expect(git(arrived.cwd, 'branch', '--show-current').trim()).toBe('boite/name-this-guide');
+}, 25_000);
+
 test('a diverged clone with large shared history receives only the local commit, on its own branch beside a colliding one', async () => {
   const { source, destination, owner, remoteOwner, coreId, account } = await group();
   const here = join(source.dataDir, 'field-guide');
