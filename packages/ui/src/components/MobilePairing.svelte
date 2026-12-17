@@ -28,5 +28,5 @@
   strong { flex: 1; font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.4px; }
   button { position: relative; flex: none; width: var(--touch-target); height: var(--touch-target); color: var(--color-muted-foreground); }
   .dot { position: absolute; top: 9px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--color-muted-foreground); box-shadow: 0 0 0 2px var(--color-background); }
-  .pairing-page { grid-row: 2; grid-column: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); }
+  .pairing-page { grid-row: 2; grid-column: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 8px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); }
 </style>

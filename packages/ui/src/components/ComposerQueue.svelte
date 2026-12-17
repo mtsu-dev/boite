@@ -111,6 +111,7 @@
     max-width: var(--content);
     max-height: 35vh;
     margin: 0 auto 8px;
+    overflow-x: hidden;
     overflow-y: auto;
   }
 

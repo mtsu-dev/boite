@@ -156,6 +156,6 @@
 <style>
   /* The height of its first rows (measured above; a done row with its place line until then), then the list scrolls
      in place; its edges fade on the card's ground while rows run past them (app.css `.scroll-edges`). */
-  .capped { max-height: var(--cap-height, calc(var(--cap) * 54px)); overflow-y: auto; --scroll-edge: 22px; --scroll-edge-ground: var(--color-surface); }
+  .capped { max-height: var(--cap-height, calc(var(--cap) * 54px)); overflow-x: hidden; overflow-y: auto; --scroll-edge: 22px; --scroll-edge-ground: var(--color-surface); }
   .hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 10px; color: var(--color-subtle); font-size: var(--text-xs); }
 </style>

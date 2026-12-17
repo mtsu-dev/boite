@@ -523,9 +523,12 @@ the projects entrusted to it, then the threads on its desk that are not among
 them; each of those desk lines ends with `desk=started` (the mochi started it),
 `desk=entrusted` (the owner entrusted that thread to it) or `desk=followed`
 (it wrote to it, answered for it or watches it). With `--archived`, the owner
-and a mochi see the archived threads instead of the open ones. Any other thread
-sees the open threads coordination lets it reach, here and on linked machines,
-and its `--archived` is refused.
+and a mochi see the archived threads instead of the open ones. An ordinary
+thread lists open contacts here and on linked machines by default. With
+`--archived` it lists reachable local conversations marked `done` or
+`archived`. Read one with `boite threads read '@thread-id'` and reopen it
+with `boite thread unarchive <id>`. This clears its Done expiry without
+sending a message or restoring a deleted conversation.
 
 The old spellings still work and print nothing more: `boite agents <x>` is
 `boite threads <x>`; `boite bot <x>` and `boite agent <x>` are `boite mochi
@@ -558,7 +561,8 @@ boite threads [list] [--project <p>] [--archived]
 boite thread show <id>           state, pending questions and permissions, last answer
 boite thread send <id> <text> [--request-id <id>]
 boite thread done <id>           put a thread that is not at work in Done
-boite thread stop|archive|unarchive|remove <id>
+boite thread unarchive <id>      reopen a Done or archived thread
+boite thread stop|archive|remove <id>
 boite thread deleted             list conversations the owner can restore
 boite thread restore <id>       restore a conversation from that list
 boite thread rename <id> <title>

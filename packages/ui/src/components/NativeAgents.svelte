@@ -43,7 +43,7 @@
   .status { flex: none; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
   @container (max-width: 350px) { summary { gap: 6px; } .status { max-width: 105px; } }
   .status[data-status='error'] { color: var(--color-danger); }
-  .body { max-height: 240px; overflow-y: auto; font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .body { max-height: 240px; overflow-x: hidden; overflow-y: auto; font-size: var(--text-sm); overflow-wrap: anywhere; }
   .body p { white-space: pre-wrap; margin: 0 0 10px; }
   .result { padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-surface-2); }
 </style>

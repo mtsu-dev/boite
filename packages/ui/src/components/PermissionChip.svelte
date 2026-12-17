@@ -159,7 +159,7 @@
   /* Every menu's one edge, radius, shadow and insets. Wide enough for a mode's line to stay whole, and each row a
      block of two lines with more air around it than between its name and its line. As tall as the room above the
      chip (`cap: Infinity`), so a phone held sideways shows all four; shorter, the rows keep their height and scroll. */
-  .popover { display: flex; flex-direction: column; gap: var(--space-1); width: min(400px, calc(100vw - 24px)); padding: var(--overlay-pad); color: var(--color-foreground); background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overflow-y: auto; animation: pop var(--dur-2) var(--ease-out-quint); }
+  .popover { display: flex; flex-direction: column; gap: var(--space-1); width: min(400px, calc(100vw - 24px)); padding: var(--overlay-pad); color: var(--color-foreground); background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overflow-x: hidden; overflow-y: auto; animation: pop var(--dur-2) var(--ease-out-quint); }
   .popover.closing { animation-name: pop-out; pointer-events: none; }
   .row { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%; height: auto; min-height: 52px; padding: 10px var(--overlay-row-pad); border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-foreground); font-size: var(--text-body); font-weight: 400; text-align: left; white-space: normal; }
   .row:hover, .row:focus-visible { background: var(--color-hover); }

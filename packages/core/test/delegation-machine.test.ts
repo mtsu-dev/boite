@@ -1040,6 +1040,23 @@ test('delegation.get and delegate list show the child on the other machine with 
   expect(await thrown(pc.core.delegation.remote.peer(peer, 'delegation.read', { parentId: threadId, childId: child.thread.id, turnId: params.turnId, offset: '1' }))).toThrow('offset: expected a nonnegative integer');
 });
 
+test('a child with a parent on another machine cannot reopen local archives or be reopened by a local agent', async () => {
+  const { held } = answering();
+  const { pc, pcOwner, notes, spawn } = await setup();
+  const child = (await spawn('Read the index HOLD-ON', '--project', 'notes')).thread.id;
+  await waitFor(() => held.has(child));
+  const local = await pcOwner.call('threads.create', { projectId: notes.id, providerId: 'echo', accountId: pc.core.threads.require(child).accountId });
+  const check = async (threadId: string, target: string) => {
+    await pcOwner.call('threads.archive', { threadId: target });
+    expect(await pcOwner.call('collaboration.archived', { threadId })).not.toContainEqual(expect.objectContaining({ id: target }));
+    const { reason } = await rejection(pcOwner.call('collaboration.unarchive', { threadId, target }));
+    expect(reason).toMatchObject({ rpc: { code: RpcErrorCode.Refused } });
+  };
+  await check(child, local.id);
+  await pcOwner.call('threads.archive', { threadId: local.id, archived: false });
+  await check(local.id, child);
+});
+
 test('delegate send reaches the child there and starts a turn, delegate stop stops it, and archiving the parent archives it there', async () => {
   const { prompts, held } = answering();
   const { desk, pc, owner, threadId, cli, spawn } = await setup();

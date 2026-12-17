@@ -30,17 +30,22 @@ test('a graduated feature is on until this device switches it off, whatever the 
 test('a device that ran a graduated experiment keeps it after the Experiments page forgets the id', () => {
   window.localStorage.setItem(EXPERIMENTS_STORAGE_KEY, '["open-chat-links","whip"]');
   expect(isFeatureEnabled('open-chat-links')).toBe(true);
+  expect(isFeatureEnabled('whip')).toBe(true);
   // Saving the page again drops the id it no longer lists; the choice stays.
-  window.localStorage.setItem(EXPERIMENTS_STORAGE_KEY, '["whip"]');
+  window.localStorage.setItem(EXPERIMENTS_STORAGE_KEY, '["theme-grain"]');
   expect(isFeatureEnabled('open-chat-links')).toBe(true);
-  expect(JSON.parse(window.localStorage.getItem(FEATURES_STORAGE_KEY)!)).toEqual({ 'open-chat-links': true });
+  expect(isFeatureEnabled('whip')).toBe(true);
+  expect(JSON.parse(window.localStorage.getItem(FEATURES_STORAGE_KEY)!)).toEqual({ 'open-chat-links': true, whip: true });
   setFeature('open-chat-links', false);
   window.localStorage.setItem(EXPERIMENTS_STORAGE_KEY, '["open-chat-links"]');
   expect(isFeatureEnabled('open-chat-links')).toBe(false);
 
-  // Without the old switch, links keep Boite's preview; the other graduates are on.
+  // Without the old switch, links keep Boite's preview and the Whip stays hidden; the other graduates are on.
   window.localStorage.clear();
   expect(isFeatureEnabled('open-chat-links')).toBe(false);
+  expect(isFeatureEnabled('whip')).toBe(false);
+  setFeature('whip', true);
+  expect(isFeatureEnabled('whip')).toBe(true);
   expect(isFeatureEnabled('preview-comments')).toBe(true);
   expect(isFeatureEnabled('edge-scrollbars')).toBe(true);
 });

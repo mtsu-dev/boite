@@ -425,7 +425,7 @@
     .mobile-place { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 100%; font-size: var(--text-md); font-weight: 600; }
     .mobile-place :is(.on-machine, .machine) { gap: 6px; }
     .draft-body {
-      padding: 24px; align-items: center; min-height: 0; overflow-y: auto;
+      padding: 24px; align-items: center; min-height: 0; overflow-x: hidden; overflow-y: auto;
     }
     :global(html[data-keyboard='open']) .draft-body { align-items: flex-start; }
   }

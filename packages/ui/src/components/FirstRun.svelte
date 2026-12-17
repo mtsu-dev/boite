@@ -84,7 +84,7 @@
 </div>
 
 <style>
-  .first-run-scroll { flex: 1; min-height: 0; align-self: stretch; display: flex; flex-direction: column; overflow-y: auto; }
+  .first-run-scroll { flex: 1; min-height: 0; align-self: stretch; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
   .first-run-scroll :global(.empty-state) { flex-shrink: 0; flex-basis: auto; }
   @media (max-height: 680px) {
     .first-run-scroll :global(.mark) { width: 64px; height: 64px; margin-bottom: 0; }

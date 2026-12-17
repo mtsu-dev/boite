@@ -171,7 +171,7 @@
   .titles { flex: 1; min-width: 0; }
   h2 { font-size: var(--text-md); margin: 0 0 4px; }
   .muted { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
-  .body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 14px 18px 18px; }
+  .body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 14px 18px 18px; }
   section + section { margin-top: 18px; }
   h3 { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 8px; font-size: var(--text-sm); font-weight: 600; }
   .count { font-weight: 400; color: var(--color-muted-foreground); font-size: var(--text-xs); }
@@ -198,7 +198,7 @@
   .label { flex: none; }
   .preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); }
   .size { flex: none; font-size: var(--text-xs); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
-  pre { margin: 6px 0 4px; padding: 10px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); line-height: 1.5;
+  pre { margin: 6px 0 4px; padding: 10px 12px; max-height: 320px; overflow-x: hidden; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); line-height: 1.5;
     background: var(--color-code-background); color: var(--color-code-foreground); border-radius: var(--radius-md); }
   .tools-list li { display: grid; grid-template-columns: minmax(0, 11rem) 1fr 4.5rem; align-items: center; gap: 10px; min-height: 28px; padding: 0 8px; font-size: var(--text-xs); }
   .tools-list .size { text-align: right; }

@@ -166,6 +166,7 @@
     margin: 0;
     padding: 4px;
     list-style: none;
+    overflow-x: hidden;
     overflow-y: auto;
   }
 
