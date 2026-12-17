@@ -326,7 +326,7 @@
   .choices, .preset-options, .actions { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
   .choices label { min-height: var(--control); }
   .choices input, .project-picker input { accent-color: var(--color-accent); }
-  .project-picker { display: grid; gap: var(--space-1); max-height: 176px; overflow: auto; }
+  .project-picker { display: grid; gap: var(--space-1); max-height: 176px; overflow-x: hidden; overflow-y: auto; }
   .project-picker label { min-height: var(--control-sm); overflow-wrap: anywhere; }
   .preset-options a, .docs, button.ghost { display: inline-flex; gap: var(--space-1); align-items: center; justify-self: start; }
   .actions { justify-content: flex-end; }

@@ -248,7 +248,7 @@
   .team-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 
   /* A thread's timeline (MessageList.svelte): one column at the dock's width, its bubbles, prose and cards sharing it. */
-  .scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px; }
+  .scroller { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px; }
   .column { display: flex; flex-direction: column; width: 100%; max-width: var(--content); margin: 0 auto; padding: 20px 0 12px; --prose: var(--content); }
   .page { align-self: center; gap: 6px; margin: 0 0 12px; color: var(--color-muted-foreground); }
   .placeholder { margin: 32px auto; max-width: 420px; color: var(--color-muted-foreground); text-align: center; font-size: var(--text-sm); }

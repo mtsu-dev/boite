@@ -176,7 +176,7 @@
 {/if}
 
 <style>
-  .dialog { width: min(480px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); }
+  .dialog { width: min(480px, 100%); max-height: calc(100dvh - 32px); overflow-x: hidden; overflow-y: auto; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); }
   header, footer { display: flex; align-items: center; gap: 8px; padding: 12px 16px; }
   header { justify-content: space-between; border-bottom: 1px solid var(--color-border); }
   h2 { font-size: var(--text-md); font-weight: 600; }
@@ -186,7 +186,7 @@
   form { display: flex; gap: 6px; }
   input { width: 100%; min-width: 0; font-family: var(--font-mono); font-size: var(--text-sm); }
   form button { height: var(--input); flex: none; }
-  .folders { margin-top: 12px; height: 220px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 4px; }
+  .folders { margin-top: 12px; height: 220px; overflow-x: hidden; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 4px; }
   .folder { width: 100%; justify-content: flex-start; gap: 10px; height: var(--row); font-weight: 400; }
   .folder span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .folders p { padding: 12px; font-size: var(--text-sm); }

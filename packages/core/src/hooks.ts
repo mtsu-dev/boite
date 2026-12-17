@@ -26,7 +26,7 @@ import { hostAgentsEnabled, profileFor } from './providers/resolve.ts';
 const RECENT_MAX = 50;
 const MESSAGE_MAX = 500;
 /** The drivers that see each hook run. The others only have the configuration to show. */
-const REPORTING: ReadonlySet<Protocol> = new Set(['claude-sdk', 'codex-appserver']);
+const REPORTING: ReadonlySet<Protocol> = new Set(['claude-sdk', 'codex-appserver', 'dsh']);
 /** What a `modules` source counts: a script, or a directory holding a package. */
 const MODULE_FILE = /\.(?:[cm]?js|[cm]?ts)$/i;
 

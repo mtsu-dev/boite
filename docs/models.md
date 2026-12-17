@@ -4,6 +4,32 @@ Each conversation runs on one agent, account and model at a time. You can
 change any of them, along with the reasoning effort and the speed, in the
 middle of a conversation without losing it.
 
+## Let an agent request a change
+
+An agent can propose a different model or reasoning effort for future turns
+on the same account. The current turn and any turn running in the other
+conversation must finish successfully. You can also approve a change in
+a conversation that already stopped or failed. Approval starts no new work.
+
+- **Keep current settings** declines the request.
+- **Approve once** changes the selection until you or the agent change it again.
+- **Allow future model and effort changes** lets this agent make further changes
+  in this conversation or the specific subagent you approved. Picking a different
+  selection yourself, archiving the conversation or restarting Boite ends that permission.
+
+You can grant a subagent and its parent separate permissions to change the
+subagent's model. Picking the subagent's settings yourself ends both permissions.
+Other local conversations always need approval. Boite also asks again if a
+change could lose a large, recent prompt cache or the current speed.
+Changing the selection or starting another turn cancels a pending request.
+Compacting history cancels it too. A successful cache ping leaves the card
+open. If you approve during a ping, Boite waits for it to finish. Sending a
+message before it finishes cancels the change, even after approval. A failed
+or interrupted ping also cancels it.
+Changing the requesting conversation's selection also cancels its requests
+for other conversations and ends its permissions to change them. If you want
+to approve two requests, approve the other conversation first.
+
 ## Pick a model
 
 1. Open the agent chip under the message box (Provider and model).
@@ -75,6 +101,7 @@ request, when the agent allows it:
 | Codex | Yes | Yes |
 | ACP agents, such as OpenCode | As the agent applies it | Next turn |
 | pi | Yes | Next turn |
+| DeepSeek Harness | Yes | No speed setting |
 | Antigravity | Next turn for model variants. During the turn when the agent provides a separate effort control | Next turn |
 | Grok, Muse Code | Next turn | Next turn |
 

@@ -51,7 +51,10 @@ category at the head of the thread list (`SidebarMochis.svelte`, mounted by
 drawn for them before any project (`mochisListed`, `lib/sidebar-mochis.ts`).
 The category is a fold like the project sections (`FoldHeader`, fold
 `mochis` of `projectThreadView`, open by default and kept in the startup
-list's layout; a layout saved before it existed restores it open). Its header
+list's layout; a layout saved before it existed restores it open). With no mochi and no team on any connected machine it is one row instead, of
+the fold headers' height: the Mochis glyph and label as a button to the Mochis
+page (its tooltip is `sidebar.mochis.none`) and the owner's `+`, with no count,
+chevron or paragraph; the fold's open state is kept for when a card arrives. Its header
 counts the cards and carries, folded or open, a "Your turn N" chip for the
 cards that wait on the user or failed (`asksCount`). How each stands comes from
 `railBotState` (`lib/app-rail.ts`, which the phone's mochi list reads too); a
@@ -675,7 +678,8 @@ routines`; a single-date routine whose date passed is left out), its desk (one J
 state, stall, pull request and checks, under a line that says titles are data
 from other threads; a thread that linked no pull request shows one of the
 threads it delegated, read for the whole desk in one query), when it writes
-to the user, and its projects with the commands that reach them.
+to the user, its projects with the commands that reach them, and the other
+mochis ([below](#the-other-mochis)).
 After the third compaction of the conversation, the whole block ends with one
 more line ([A new conversation](#a-new-conversation)).
 
@@ -766,6 +770,46 @@ Each turn
 that carries either appends an `agent.context.sent` event to its thread
 (`turnId`, `kind` `block` or `memory`, `characters`, `hash`), in the same
 transaction as the record, so the size sent is measured, not guessed.
+
+### The other mochis
+
+A mochi reads the other mochis the way a thread reads its skills: one line
+each in its block, and the rest on demand (`roster.ts`). A line holds the
+name, the address in parentheses, the role (`domain`, one line of at most 200
+characters), up to five projects entrusted to it, and `Paused.` when it is:
+
+```
+- Iris (thr_k2v8): Keeps the household paperwork. Projects: Papers.
+- Bob (pc/thr_9xq1): Keeps the ledger. Paused.
+```
+
+The section's first line says to write to one only for work that is its own:
+`boite send <address> <text>` wakes it, and `boite threads read <address>`
+shows what it is doing, which is the detail a skill's file would hold. Handing work over stays an explicit letter: nothing routes work to a
+mochi by its role, and a team post still wakes no mochi
+([teams](teams.md#routing)). The mochi itself, archived mochis and mochis
+without a conversation are left out. The section stops at
+`ROSTER_TEXT_MAX` (3,000 characters), then counts the
+mochis it left out. A mochi alone has no section, and the hash leaves it out
+while it is empty, so its block and hash stay as they were. Like every section, a change goes to a warm session as that
+section alone.
+
+This machine's mochis come first, by name, then each other machine of the
+group, its address `<machine>/<thread-id>` as `boite send` takes it. The
+machines swap their lists with `bot.roster`
+([coordination](coordination.md)): each request carries the asker's mochis
+and the answer the other's, so one exchange updates both. A machine sends
+its list two seconds after it starts, when a machine it never heard from
+joins the group, and two seconds after a change to a mochi's name, role,
+status or projects, or after one moves to another machine. A project rename
+counts when the machine learns the new name, from the project here or the
+next lease answer for a project elsewhere. A burst of changes goes as one
+exchange. Each machine keeps the last list every member sent
+(`group-bots:mochis:<core-id>`), even while a member is away or too old to
+know `bot.roster`. When a member leaves the group, the others discard its
+list and exchange fresh lists if it rejoins. The exchange works with
+`groupBots` off because it opens no project. The sender's coordination
+reach still governs letters, as for any thread.
 
 ## A new conversation
 
@@ -960,6 +1004,7 @@ and deny rules, the mochi's connectors and MCP servers, and Boite's own guards.
 | Claude Code | every CLAUDE.md, `.claude/CLAUDE.md`, CLAUDE.local.md and rules file at any level (`claudeMdExcludes: ['**']`), the user's and project hooks (`disableAllHooks`), skills of the profile, the project and plugins (`skills: []`: the listing is empty and the Skill tool refuses them), the output style (`outputStyle: 'default'`) | managed policy files and managed hooks, which no setting excludes; permissions, deny rules, environment and sandbox of the same settings files (`settingSources` unchanged); MCP servers; Boite's SDK hooks and `canUseTool` |
 | Codex | hooks (`features.hooks=false`), project AGENTS.md files (`project_doc_max_bytes=0`) | the global `$CODEX_HOME/AGENTS.md` and Codex skills: no setting leaves them out; MCP servers, plugins and apps |
 | pi | context files, skills and prompt templates (`--no-context-files --no-skills --no-prompt-templates`) | extensions, which carry its MCP servers and the guards together with the hooks; `SYSTEM.md` and `APPEND_SYSTEM.md` if pi reads them without `--no-context-files` (unverified) |
+| dsh | instruction files, skills and user hooks | the SDK and the Boite compaction plugin |
 | ACP agents, Muse | the Boite brain only | their own instruction files, hooks and skills |
 
 `claude.mochi.test.ts` checks the options a mochi's turn opens with against a

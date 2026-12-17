@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { type ProviderDescriptor, type SubscriptionProxy } from '@boite/contracts';
+import { subscriptionProxyOnly, type ProviderDescriptor, type SubscriptionProxy } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, refused, unavailable, RpcFailure } from './errors.ts';
 import { isOpenCode } from './providers/opencode.ts';
@@ -56,6 +56,9 @@ export function subscriptionProxyEnv(core: Core, provider: ProviderDescriptor): 
   if (isOpenCode(provider.id)) return openCodeGatewayEnv(core, provider, proxy, key);
   if (provider.id === GROK) return grokGatewayEnv(core, proxy, key);
   if (provider.id === ANTIGRAVITY) return antigravityGatewayEnv(core, provider, proxy, key);
+  // DeepSeek Harness never sees the gateway: these two are for the relay its driver runs in the core, which
+  // takes them out of the account's environment before anything starts (`agentEnv` drops them as well).
+  if (subscriptionProxyOnly(provider)) return { [PROXY_URL_ENV]: proxyApiUrl(proxy), [PROXY_KEY_ENV]: key };
   if (provider.protocol === 'claude-sdk') return {
     ANTHROPIC_BASE_URL: proxyApiUrl(proxy).replace(/\/v1$/, ''),
     ANTHROPIC_AUTH_TOKEN: key, ANTHROPIC_API_KEY: '',

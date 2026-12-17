@@ -85,7 +85,9 @@ export interface QuestionAsk {
    * card outlives its turn, and the answer reaches the agent as a steer or as
    * the next prompt. The ticket still resolves, for a driver that cares.
    */
-  async?: boolean;  /** A settings card (`settings.request`), always asynchronous. */
+  async?: boolean;
+  modelSwitch?: true;
+  /** A settings card (`settings.request`), always asynchronous. */
   setting?: SettingCardAsk;
   /** An agent setting card (`agents.settings.request`), always asynchronous. */
   agentSetting?: AgentSettingAsk;
@@ -228,6 +230,8 @@ export interface LateUsageReports<T> {
 }
 
 export interface TurnContext {
+  /** Trusted roots for file-restricted native sessions, never supplied by the agent. */
+  launchPaths?: { project: string | null; cliDir: string | null };
   /** Immutable additional restriction for externally supplied work, never a provider/account replacement. */
   protectedExecution?: import('./protected.ts').ProtectedDriverExecution;
   /** The turn may not run outside the plan mode it asks: a council member's read-only rests on it. */
@@ -480,7 +484,7 @@ export interface NativeScheduledJob {
 
 /** Native session setup without a prompt, a turn or a message sink. */
 export type SessionContext = Pick<TurnContext,
-  'thread' | 'account' | 'provider' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
+  'thread' | 'account' | 'provider' | 'launchPaths' | 'sessionId' | 'resumeAt' | 'sessionBefore' |
   'accountEnv' | 'catalog' | 'readCatalogIdentity' | 'systemGuide' | 'mochi' | 'warmProcessMinutes' | 'toolSummaries' | 'shortAnswers' | 'promptSuggestions' | 'suggestion' | 'autoCompactTokens' | 'backgroundCompaction' | 'compactionSummary' | 'log' | 'diagnostic' | 'authenticationFailed' | 'commands' | 'context' | 'hook' |
   'background' | 'backgroundFinished' | 'backgroundLost' | 'wake' | 'notice' | 'loopWake' | 'spawnChild' | 'stopChild' | 'captureChildTree' | 'finishStartup' | 'killTree' | 'quota' | 'lazyMcp' | 'mcpRevision' | 'protectedExecution' | 'modeRequired'>;
 

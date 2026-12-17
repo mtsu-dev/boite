@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircleQuestionMark, Paperclip } from '@lucide/svelte';
+  import { Check, ChevronDown, ChevronRight, ChevronUp, Globe, MessageCircleQuestionMark, Paperclip } from '@lucide/svelte';
   import type { QuestionAnswer, QuestionOption } from '@boite/contracts';
   import { choiceDigit, keepFocus, stepChoice } from '../lib/focus';
   import { glides } from '../lib/motion';
@@ -312,7 +312,8 @@
     {#if pending && (skip || answers || page || (allowText && !replying && onwrite))}
       <DecisionActions>
         {#if page && onopen}
-          <button type="button" class="ghost" data-testid="question-open" title={page} onmousedown={keepFocus} onclick={onopen}><span class="ui-label">{strings.chat.questionOpenPage}</span></button>
+          <!-- The page the agent asks the user to act on is the card's way in: a button that reads as one, never a bare label. -->
+          <button type="button" class="secondary" data-testid="question-open" title={page} onmousedown={keepFocus} onclick={onopen}><Globe size={14} strokeWidth={2} aria-hidden="true" /><span class="ui-label">{strings.chat.questionOpenPage}</span></button>
         {/if}
         {#if allowText && !replying && onwrite}
           <button type="button" class="ghost" data-testid="question-write" disabled={sent} onclick={onwrite}><span class="ui-label">{strings.chat.questionWrite}</span></button>
@@ -356,9 +357,9 @@
   /* Pressed under its room, the choices alone give way and scroll: the
      question over them and the pair under them stay whole. */
   .question.docked { min-height: 0; }
-  .question.docked > .options { flex: 0 1 auto; min-height: calc(var(--touch-target) + 4px); overflow-y: auto; overscroll-behavior: contain; }
+  .question.docked > .options { flex: 0 1 auto; min-height: calc(var(--touch-target) + 4px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   /* A question of many lines gives way after the choices: it scrolls under its first line. */
-  .question.docked > :global(.decision-head) { flex: 0 1 auto; min-height: var(--dock-row, var(--control)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .question.docked > :global(.decision-head) { flex: 0 1 auto; min-height: var(--dock-row, var(--control)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   /* A list that runs past its edge fades it, whether the budget or a tighter cap cut it (app.css `.scroll-edges`). */
   .docked .options { --scroll-edge-ground: var(--decision-fill, var(--color-composer-surface)); }
   .docked .options.scroll-edges::before { margin-bottom: calc(-1 * var(--scroll-edge) - 2px); }

@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui';
+import { startUi } from './lib/ui';
 import { labelOffsets } from './lib/text-metrics';
 
 let page: BrowserPage;
 let server: { close(): Promise<void> };
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&updates=1&open=recent`, windowSize: { width: 1280, height: 900 } });
   // Updates waiting: Update shows only when there is something to update, and its icon is measured beside Check.
   // A loaded Windows runner kept the dev server's modules unanswered for 14 s, and the page sat on "Starting"
@@ -47,7 +47,7 @@ test('text and icons share a vertical centre across reading fonts, menus and pho
       expect(result.inkFits, `${font}: ${result.label} accents/descenders`).toBe(true);
     }
     await page.evaluate(`(async () => {
-      const { setLocaleSetting } = await import('/src/lib/i18n.svelte.ts');
+      const { setLocaleSetting } = globalThis.__boiteTest;
       await setLocaleSetting('fr');
       window.__alignmentEffort = __boiteTest.workspace.active.openThread.effort;
       __boiteTest.workspace.active.openThread.effort = 'high';
@@ -60,7 +60,7 @@ test('text and icons share a vertical centre across reading fonts, menus and pho
     }
     await page.evaluate(`(async () => {
       __boiteTest.workspace.active.openThread.effort = window.__alignmentEffort;
-      const { setLocaleSetting } = await import('/src/lib/i18n.svelte.ts'); await setLocaleSetting('en');
+      const { setLocaleSetting } = globalThis.__boiteTest; await setLocaleSetting('en');
     })()`);
     await page.evaluate(`__boiteTest.workspace.active.showSettings('accounts')`);
     await page.waitFor(`document.querySelector('[data-testid="settings"] h1.ui-label-box .ui-label')`);

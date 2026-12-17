@@ -322,7 +322,7 @@ export class AcpSession {
   }
 
   cancelForQueuedInput(turn: AcpTurn, attachments: Attachment[]): boolean {
-    if (this.#current !== turn || turn.isStopped || turn.stoppedForQueuedInput || turn.awaitingUser || turn.hasUnannouncedTools || turn.hasExecutionError || turn.activeCompactions.size > 0
+    if (this.#current !== turn || turn.isStopped || turn.stoppedForQueuedInput || turn.awaitingUser || turn.hasUnannouncedTools || turn.output?.suspect || turn.activeCompactions.size > 0
       || this.#holding === turn || this.#commands.outlived() || this.#hasDetachedWork || turn.mayHaveDetachedChildren()) return false;
     if (!this.#imagesSupported && attachments.some(attachment => nativeImage(turn.ctx.provider, attachment))) {
       throw refused(`${turn.ctx.provider.name} takes no images`);
@@ -457,6 +457,7 @@ export class AcpSession {
       turn.costBefore = connection.sessionCost ?? await connection.readSessionCost(turn);
     } else judged = this.#costBaseline(turn);
     if (this.#stopBeforePrompt(turn)) return;
+    if (this.#geminiHome !== null) turn.output?.begin(this.#geminiHome, sessionId);
     this.#current = turn;
     // What the meter learned since the last turn: a window read there, or a compaction this turn's first reading answers.
     if (this.#between !== null) turn.followBetween(this.#between);
@@ -470,13 +471,11 @@ export class AcpSession {
       });
       turn.ctx.inputReady?.();
       if (turn.isStopped) this.#cancel();
-      // The agent is up and holds the prompt. Until its first update the wait
-      // is the model's: OpenCode retries a refused provider for a minute and
-      // more without a word on the wire, which must not read as a start.
+      // The model owns the wait now. OpenCode can retry silently for over a minute.
       else turn.ctx.reportProgress?.('waiting');
       response = await pending;
       if (this.#canLoad) turn.ctx.sessionAccepted?.(sessionId);
-      if (turn.antigravity && response.stopReason === 'end_turn' && !turn.isStopped && !turn.hasExecutionError) await this.#holdForDetached(turn, sessionId);
+      if (turn.antigravity && response.stopReason === 'end_turn' && !turn.isStopped && !turn.output?.suspect) await this.#holdForDetached(turn, sessionId);
     } catch (error) {
       this.#current = null;
       if (turn.isStopped) {
@@ -514,7 +513,7 @@ export class AcpSession {
       this.#memory.costPerProcess.add(turn.ctx.provider.id);
       turn.ctx.log('info', `acp: ${turn.ctx.provider.id} reports a resumed session's cost from zero; its cold turns are charged their whole total`);
     }
-    this.#endTurn(turn, turn.isStopped);
+    this.#endTurn(turn, turn.isStopped || turn.reconnect);
   }
 
   #stopBeforePrompt(turn: AcpTurn, drop = true): boolean {
@@ -588,8 +587,8 @@ export class AcpSession {
     // Before any await: a tool the reply starts while the records are read is the reply's.
     const prompted = turn.toolCallIds();
     this.#holding = turn;
-    // The quiet counts from the last update or the last poll that found work.
-    let busyAt = Date.now();
+    // The quiet counts from the last update or the first poll that found no more work (a permission answered between polls).
+    let busyAt = Date.now(), wasBusy = false;
     try {
       const first = await readDetachedWork(home, sessionId, prompted).catch(() => null);
       if (first === null || first.launched === 0) return;
@@ -606,11 +605,10 @@ export class AcpSession {
         const busy = (work !== null && work.atWork.length > 0)
           || turn.awaitingUser
           || turn.hasRunningTool(prompted)
-          || (!turn.hasExecutionError && await readPendingReply(home, sessionId).catch(() => false));
-        if (busy) {
-          busyAt = Date.now();
-          continue;
-        }
+          || (!turn.output?.suspect && await readPendingReply(home, sessionId).catch(() => false) && !turn.output?.failedWake());
+        if (busy || wasBusy) busyAt = Date.now();
+        wasBusy = busy;
+        if (busy) continue;
         if (Date.now() - Math.max(this.#lastUpdateAt, busyAt) >= DETACHED_QUIET_MS) return;
       }
     } finally {

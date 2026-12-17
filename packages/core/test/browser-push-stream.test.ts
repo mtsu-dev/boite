@@ -4,6 +4,7 @@ import {
   motionScale, PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_DRIVEN_MS, SCREENCAST_DRIVEN_PACE_MS, SCREENCAST_MOTION_MIN_WIDTH, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
 } from '../src/browser/push-stream.ts';
 import { jpegWidth } from '../src/browser/shrink.ts';
+import { thrown } from './settle.ts';
 
 const JPEG = Buffer.from('picture').toString('base64');
 
@@ -32,6 +33,28 @@ function fakeCdp() {
 
 const text = (picture: Picture) => Buffer.from(picture.jpeg).toString();
 const settle = () => Bun.sleep(5);
+
+test.each(['still', 'frame', 'unavailable'])('a stream that misses its first capture recovers or asks to reconnect (%s)', async outcome => {
+  const chromium = fakeCdp(), taken: Picture[] = [];
+  let captures = 0;
+  const stream = new PushStream(chromium.cdp, 'target', { maxWidth: 400, quality: 70 }, async run => {
+    if (++captures === 1) {
+      if (outcome === 'frame') chromium.draw();
+      throw new Error('Unable to capture screenshot');
+    }
+    if (outcome === 'unavailable') throw new Error('No surface');
+    return run();
+  });
+  stream.attach(picture => taken.push(picture));
+  try {
+    if (outcome === 'unavailable') expect(await thrown(stream.start())).toThrow('first picture');
+    else {
+      await stream.start();
+      expect(taken.map(text)).toEqual([outcome === 'frame' ? 'picture' : 'still']);
+    }
+    expect(captures).toBe(outcome === 'frame' ? 1 : 2);
+  } finally { stream.close(); }
+});
 
 test('a stream opens with a still, hands on each picture and acknowledges it no sooner than the pace after it came', async () => {
   const chromium = fakeCdp(), taken: Picture[] = [];

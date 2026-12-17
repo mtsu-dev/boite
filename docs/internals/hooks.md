@@ -15,6 +15,7 @@ accounts, and the Claude and Codex drivers for the reports.
 | Codex | `hooks.json` under `CODEX_HOME`, each hook trusted in `config.toml` | events | yes |
 | Grok | `hooks/*.json` under `GROK_HOME`, and Claude's `~/.claude/settings.json` | events | no |
 | pi | extensions under `PI_CODING_AGENT_DIR/extensions` | modules | no |
+| dsh | `hooks/claude.json` and `hooks/codex.json` under `DSH_HOME` | events | yes, for in-turn `hook/result` events |
 | OpenCode | plugins under `XDG_CONFIG_HOME/opencode/plugins` | modules | no |
 | OpenCode 2 | `~/.config/opencode-v2/opencode/plugins`, with the version 2 plugin API | modules | no |
 
@@ -29,6 +30,14 @@ each package directory counts as one.
 When a profile sets an XDG home itself, source counting and isolated-account
 sharing use that home. OpenCode 2 therefore never loads version 1's plugins
 from an inherited `XDG_CONFIG_HOME`.
+
+For DeepSeek Harness install `@deepseek-ai/dsh-hooks-claude-code` or
+`@deepseek-ai/dsh-hooks-codex` beside the CLI, at the same version. Each
+configured file needs its corresponding package. The driver reports a missing
+bridge at launch. Boite copies only the two JSON files into the account.
+Hook commands run under the agent's file access rules. Keep any scripts they
+call in the project or isolated account. A context that excludes hooks loads
+neither bridge.
 
 ## Isolated accounts
 

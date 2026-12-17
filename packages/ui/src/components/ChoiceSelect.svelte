@@ -105,7 +105,7 @@
   .trigger[aria-expanded='true'] > :global(svg) { transform: rotate(180deg); }
   .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .trigger .name { flex: 1; }
-  .list { display: flex; flex-direction: column; gap: 1px; min-width: 260px; max-width: 360px; padding: var(--overlay-pad); overflow-y: auto; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); font-size: var(--text-base); z-index: 40; animation: pop var(--motion-duration) var(--motion-curve); }
+  .list { display: flex; flex-direction: column; gap: 1px; min-width: 260px; max-width: 360px; padding: var(--overlay-pad); overflow-x: hidden; overflow-y: auto; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); font-size: var(--text-base); z-index: 40; animation: pop var(--motion-duration) var(--motion-curve); }
   .list.closing { animation: pop-out var(--motion-duration) var(--motion-curve); pointer-events: none; }
   .list:focus { outline: none; }
   .list > * { flex: none; }

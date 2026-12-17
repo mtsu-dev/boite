@@ -38,7 +38,7 @@
 {/if}
 
 <style>
-  .fork { flex: none; max-height: 40%; overflow: auto; border-bottom: 1px solid var(--color-border); padding: 8px 20px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
+  .fork { flex: none; max-height: 40%; overflow-x: hidden; overflow-y: auto; border-bottom: 1px solid var(--color-border); padding: 8px 20px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .origin { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
   .origin button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; }
   summary { cursor: pointer; min-height: 32px; padding: 8px 0; }

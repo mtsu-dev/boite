@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 /*
  * A file or a conversation given to the message box with a real mouse drag in
@@ -22,7 +22,7 @@ async function capture(name: string) {
 }
 
 async function onStore(code: string) {
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(async ({ store }) => { ${code} })`);
+  await page.evaluate(`(async () => { const { store } = globalThis.__boiteTest; ${code} })()`);
 }
 
 async function phone(on: boolean) {
@@ -103,7 +103,7 @@ function buttonsUnderHint(hint: string): Promise<string[]> {
 beforeAll(async () => {
   mkdirSync(artifacts, { recursive: true });
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent&contactNotice=0`, windowSize: { width: 1310, height: 820 } });
   await page.waitFor(`document.querySelector('${id('timeline')}')`);
   await onStore(`await store.open('t-trace');`);
@@ -156,7 +156,7 @@ test('a conversation of the thread list dragged onto the box becomes @ and its i
   await onStore(`store.editComposerText('t-trace', 'compare with');`);
   const other = await page.evaluate<string>(`[...document.querySelectorAll('${id('thread-row')}')].map(row => row.dataset.threadId).find(id => id && id !== 't-trace')`);
   const row = `${id('thread-row')}[data-thread-id="${other}"]`;
-  const before = await page.evaluate<string>(`import('/src/lib/store.svelte.ts').then(({ store }) => store.threads.find(t => t.id === ${JSON.stringify(other)}).projectId)`);
+  const before = await page.evaluate<string>(`globalThis.__boiteTest.store.threads.find(t => t.id === ${JSON.stringify(other)}).projectId`);
   const end = await dragToBox(row);
   await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === 'armed'`);
   await page.waitFor(`document.querySelector('${id('thread-drag-hint')}')?.textContent.includes('Add to message')`);
@@ -164,9 +164,9 @@ test('a conversation of the thread list dragged onto the box becomes @ and its i
   await capture('mention-thread-drag-desktop.png');
   await dropTimed(end, `@${other}`);
   // The id with the conversation's title beside it, so the message reads without the list.
-  const title = await page.evaluate<string>(`import('/src/lib/store.svelte.ts').then(({ store }) => store.threads.find(t => t.id === ${JSON.stringify(other)}).title)`);
+  const title = await page.evaluate<string>(`globalThis.__boiteTest.store.threads.find(t => t.id === ${JSON.stringify(other)}).title`);
   expect(await page.evaluate(`document.querySelector('${INPUT}').value`)).toBe(`compare with @${other} (${title}) `);
-  expect(await page.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => [store.openThread.id, store.threads.find(t => t.id === ${JSON.stringify(other)}).projectId])`)).toEqual(['t-trace', before]);
+  expect(await page.evaluate(`[globalThis.__boiteTest.store.openThread.id, globalThis.__boiteTest.store.threads.find(t => t.id === ${JSON.stringify(other)}).projectId]`)).toEqual(['t-trace', before]);
 }, 30_000);
 
 test('in a narrow window, the panel lying over the chat lets a drag reach the box and steps aside for it', async () => {
@@ -187,7 +187,7 @@ test('in a narrow window, the panel lying over the chat lets a drag reach the bo
     await page.waitFor(`document.querySelector('${id('composer')}').dataset.mention === 'armed'`);
     await mouse('mouseReleased', end);
     await page.waitFor(`document.querySelector('${INPUT}').value === '@README.md '`);
-    await page.waitFor(`import('/src/lib/store.svelte.ts').then(({ store }) => !store.panel.state.isOpen)`);
+    await page.waitFor(`!globalThis.__boiteTest.store.panel.state.isOpen`);
   } finally {
     await onStore(`store.panel.closeAll();`);
     await phone(false);
@@ -206,7 +206,7 @@ test('on a phone, a file of the panel joins the message from its menu and the pa
     await capture('mention-menu-phone.png');
     await page.click(`${id('context-menu')} [data-value="add-to-message"]`);
     await page.waitFor(`document.querySelector('${INPUT}')?.value === 'read @docs '`);
-    await page.waitFor(`import('/src/lib/store.svelte.ts').then(({ store }) => !store.panel.state.isOpen)`);
+    await page.waitFor(`!globalThis.__boiteTest.store.panel.state.isOpen`);
     await capture('mention-added-phone.png');
   } finally {
     await phone(false);

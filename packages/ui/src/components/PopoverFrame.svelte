@@ -41,6 +41,6 @@
   h2 { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font-size: var(--text-sm); font-weight: 600; }
   h2 :global(svg) { flex: none; color: var(--color-muted-foreground); }
   .actions { flex: none; display: flex; gap: 2px; }
-  .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px var(--space-2); }
+  .body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 2px var(--space-2); }
   footer button { font-size: var(--text-sm); }
 </style>
