@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import type { HostGrantState } from '@boite/contracts';
+import type { HostAccessCard, HostGrantState } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { strings } from '../lib/strings';
 import AssistantMessage from './AssistantMessage.svelte';
+import HostAccessCardView from './HostAccessCard.svelte';
 import ThreadDecision from './ThreadDecision.svelte';
 
 const mounted: ReturnType<typeof mount>[] = [];
@@ -109,6 +111,11 @@ test('open: the time left, each command with its exit and output, and Close now;
   const commands = [...card.querySelectorAll<HTMLElement>('[data-testid=host-access-command]')];
   expect(commands.map(row => row.querySelector('.argv')?.textContent)).toEqual(['df -h /', 'du -sh /var/log/journal', 'journalctl --vacuum-size=200M']);
   expect(commands.map(row => query('[data-testid=host-access-exit]', row).textContent)).toEqual(['Exit 0', 'Exit 0', 'Exit 1']);
+  // The command and its exit name the button that unfolds its output: no label hides them.
+  const unfold = query('button', commands[2]!);
+  expect(unfold.hasAttribute('aria-label')).toBe(false);
+  expect(unfold.textContent).toContain('journalctl --vacuum-size=200M');
+  expect(unfold.textContent).toContain('Exit 1');
   expect(query('[data-testid=host-access-exit]', commands[2]!).classList.contains('failed')).toBe(true);
   expect(card.querySelector('[data-testid=host-access-tail]')).toBeNull();
   click('button', commands[2]!);
@@ -191,4 +198,33 @@ test('a withdrawal BoiteOS did not confirm shows on the waiting card; a command 
   expect(rows.map(row => query('[data-testid=host-access-exit]', row).textContent)).toEqual(['Not started', 'No result', 'Running']);
   expect(rows.map(row => row.querySelector('[data-testid=host-access-argv-cut]')?.textContent ?? null)).toEqual(['Shortened', null, null]);
   expect(query('[data-testid=host-access-argv-cut]', rows[0]!).title).toContain('keeps the whole command');
+});
+
+test('a waiting card whose time ran out reads expired, though the composer let it go first and its part still says pending', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  closers.push(() => { store.detach(); client.close(); });
+  await store.connect();
+  const at = Date.now();
+  const card: HostAccessCard = {
+    requestId: 'hreq_soon', threadId: 'thr_soon', hostId: 'h_soon', reason: 'The disk is full.', suggestedMinutes: 15,
+    facts: { thread: 'soon', project: 'demo', uid: 1000, diskUsedPercent: null, diskFreeBytes: 0, alerts: [], session: null },
+    status: 'pending', createdAt: at, expiresAt: at + 600, grant: null,
+  };
+  const call = client.call.bind(client);
+  client.call = (async (method: string, params: unknown) => method === 'host.status' ? { access: structuredClone(card) } : call(method as never, params as never)) as typeof client.call;
+  client.emitHostUpdate({ threadId: card.threadId, requestId: card.requestId, status: 'pending', grant: null });
+  await until(() => store.hostCards.length === 1);
+  const { threadId, ...part } = card;
+  const timeline = document.createElement('div');
+  document.body.append(timeline);
+  mounted.push(mount(HostAccessCardView, { target: timeline, props: { store, threadId, card: part } }));
+  await settle();
+  expect(query('[data-testid=host-access-docked]', timeline).dataset.state).toBe('pending');
+  // The store drops it at its deadline, before the card's own timer: the part alone must still turn.
+  await until(() => store.hostCards.length === 0);
+  await until(() => timeline.querySelector<HTMLElement>('[data-testid=host-access-card]')?.dataset.state === 'expired', 2000);
+  expect(timeline.querySelector('[data-testid=host-access-docked]')).toBeNull();
+  expect(query('[data-testid=host-access-outcome]', timeline).textContent).toBe(strings.hostAccess.expired);
 });

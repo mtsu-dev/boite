@@ -25,7 +25,6 @@ export const fr: Translation = {
     argvCut: 'Abrégée',
     argvCutTitle: 'Abrégée ici ; le journal de Boite garde la commande entière.',
     exitCode: 'Code {code}',
-    output: 'Sortie de la commande {n}',
     noOutput: 'Aucune sortie.',
     closeNow: 'Fermer maintenant',
     closeUnconfirmed: 'Impossible de confirmer la fermeture. L\'accès reste ouvert jusqu\'à ce que BoiteOS y mette fin.',

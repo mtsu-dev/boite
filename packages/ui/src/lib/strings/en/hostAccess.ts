@@ -24,7 +24,6 @@ export const strings = {
     argvCut: 'Shortened',
     argvCutTitle: 'Shown shortened here; Boite\'s journal keeps the whole command.',
     exitCode: 'Exit {code}',
-    output: 'Output of command {n}',
     noOutput: 'No output.',
     closeNow: 'Close now',
     closeUnconfirmed: 'Could not confirm the close. Access stays open until BoiteOS ends it.',

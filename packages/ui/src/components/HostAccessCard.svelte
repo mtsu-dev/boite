@@ -57,7 +57,8 @@
     }
     if (shown.status !== 'pending') return;
     const wait = shown.expiresAt - Date.now();
-    if (wait <= 0) return;
+    // Past its deadline the store drops the card before this timer fires: the part left must still turn expired.
+    if (wait <= 0) { now = Date.now(); return; }
     const timer = setTimeout(() => (now = Date.now()), Math.min(wait + 50, 2 ** 31 - 1));
     return () => clearTimeout(timer);
   });
@@ -106,7 +107,7 @@
       {#each grant.commands as command (command.n)}
         {@const failed = command.code !== undefined && command.code !== 0}
         <li data-testid="host-access-command" data-n={command.n} data-code={command.code} data-no-exit={command.noExit}>
-          <button type="button" class="ghost command" aria-expanded={!!unfolded[command.n]} aria-label={fill(s.output, { n: String(command.n) })}
+          <button type="button" class="ghost command" aria-expanded={!!unfolded[command.n]}
             onmousedown={keepFocus} onclick={() => (unfolded[command.n] = !unfolded[command.n])}>
             <code class="argv" title={argvText(command)}>{argvText(command)}</code>
             {#if command.argvCut}<span class="cut ui-label" data-testid="host-access-argv-cut" title={s.argvCutTitle}>{s.argvCut}</span>{/if}
