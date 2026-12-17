@@ -23,6 +23,9 @@ order.
 
 The chat shows Starting agent while the agent launches, then Working for once
 it starts working. The startup timer counts the current turn.
+The agent's words stay in place as commands appear below them. When the
+agent finishes, a bubble fades in around its answer. Updates before a
+command or reasoning step stay as plain text.
 Numbered lists in replies keep counting across blank lines between items and
 start at the first number written.
 A new message leaves room below it for the reply. The chat follows the

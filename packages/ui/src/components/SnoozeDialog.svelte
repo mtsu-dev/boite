@@ -113,7 +113,8 @@
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-overlay);
     animation: pop var(--motion-duration) var(--motion-curve);
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     overscroll-behavior: contain;
   }
   dialog.closing { animation-name: pop-out; }

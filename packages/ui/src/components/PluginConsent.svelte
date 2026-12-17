@@ -179,7 +179,7 @@
   }
   .scrim.closing { animation-name: fade-out; pointer-events: none; }
   .dialog {
-    display: grid; gap: 14px; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow-y: auto;
+    display: grid; gap: 14px; width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow-x: hidden; overflow-y: auto;
     padding: 18px 18px 14px; background: var(--color-surface); border: 1px solid var(--color-edge);
     border-radius: var(--radius-xl); box-shadow: var(--shadow-e3); animation: pop var(--dur-2) var(--ease-out-quint);
   }

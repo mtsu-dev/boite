@@ -351,6 +351,7 @@
     flex-direction: column;
     gap: 12px;
     padding: 16px 18px 18px;
+    overflow-x: hidden;
     overflow-y: auto;
   }
 

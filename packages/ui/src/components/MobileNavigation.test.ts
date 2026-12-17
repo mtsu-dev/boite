@@ -10,6 +10,7 @@ import MobileNavigation from './MobileNavigation.svelte';
 import { NARROW } from './MobileThreadRow.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
+import { resetFeatures, setFeature } from '../lib/features';
 import { whipEntry } from '../lib/whip-entry.svelte';
 import { contextMenu } from '../lib/context-menu.svelte';
 import { announcements } from '../lib/announcements.svelte';
@@ -27,6 +28,7 @@ afterEach(async () => {
   workspace.machines = []; workspace.active = previousActive;
   activityReturn.away = null; activityReturn.back = null;
   vi.restoreAllMocks(); document.body.innerHTML = ''; localStorage.clear();
+  resetFeatures();
 });
 
 /** A phone: every media query answers yes. `vi.restoreAllMocks` in the afterEach puts the window back. */
@@ -223,6 +225,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   // Activity answers what is asked: it creates nothing, the thread list's "+" is one tab away.
   expect(id('mobile-new')).toBeNull();
   // The Whip stays off the phone's headers, loaded and on: a bare icon there read as a list action.
+  setFeature('whip', true);
   whipEntry.need(error => { throw error; });
   await vi.waitFor(() => expect(whipEntry.feature).toBeDefined());
   await settle();
