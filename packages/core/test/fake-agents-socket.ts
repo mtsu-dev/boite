@@ -6,7 +6,9 @@ import { join } from 'node:path';
 /**
  * A BoiteOS agents socket for tests: a unix socket server that speaks the
  * `{"op":"host"}` contract. Each request line is kept; `follow` keeps its
- * connection open and `line` writes a stream line to it.
+ * connection open and `line` writes a stream line to it. As osd, it reads
+ * `{"ack":n}` lines back from the follower, drops a follower that sends
+ * anything else, and never sends `exit` for a command that was not acked.
  */
 export interface FakeAgentsSocket {
   path: string;
@@ -14,8 +16,12 @@ export interface FakeAgentsSocket {
   received: Record<string, unknown>[];
   /** A refusal for the next request with this `do`, as osd words it. */
   refuse(op: string, why: string): void;
-  /** Writes one line to the follower of `id`; false when none is attached. */
+  /** Writes one line to the follower of `id`; false when none is attached. Throws for an `exit` whose `run` the follower did not ack. */
   line(id: string, value: unknown): boolean;
+  /** The command numbers the follower of `id` acknowledged, in order. */
+  acks(id: string): number[];
+  /** Called as each ack arrives, before anything else reads it. */
+  onAck: ((id: string, n: number) => void) | null;
   /** Ends the follower of `id` without a close line. */
   drop(id: string): void;
   followers(): string[];
@@ -28,6 +34,7 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
   const received: Record<string, unknown>[] = [];
   const refusals = new Map<string, string>();
   const follows = new Map<string, Socket>();
+  const acks = new Map<string, number[]>();
   const sockets = new Set<Socket>();
   let next = 0;
   const write = (socket: Socket, value: unknown) => { if (!socket.destroyed) socket.write(`${JSON.stringify(value)}\n`); };
@@ -36,12 +43,30 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
     socket.on('close', () => sockets.delete(socket));
     socket.on('error', () => undefined);
     let buffer = '';
+    /** Set once the connection is a follower: every later line must be an ack. */
+    let following: string | null = null;
+    const followerLine = (id: string, text: string) => {
+      let value: unknown;
+      try { value = JSON.parse(text); } catch { value = null; }
+      const n = value !== null && typeof value === 'object' && Object.keys(value).length === 1 ? (value as { ack?: unknown }).ack : undefined;
+      if (typeof n !== 'number') { socket.destroy(); follows.delete(id); return; }
+      acks.get(id)!.push(n);
+      fake.onAck?.(id, n);
+    };
     socket.on('data', chunk => {
       buffer += chunk.toString('utf8');
+      if (following !== null) {
+        for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
+          const text = buffer.slice(0, end);
+          buffer = buffer.slice(end + 1);
+          followerLine(following, text);
+        }
+        return;
+      }
       const end = buffer.indexOf('\n');
       if (end < 0) return;
       const line = JSON.parse(buffer.slice(0, end)) as { op: string; host: Record<string, unknown>; accept: string };
-      buffer = '';
+      buffer = buffer.slice(end + 1);
       if (line.op !== 'host') { write(socket, { error: 'agent exec', why: `unknown op ${line.op}` }); socket.end(); return; }
       const host = line.host;
       received.push(host);
@@ -64,7 +89,9 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
         write(socket, { host: { id: host.id, until_unix: Math.floor(Date.now() / 1000) + Number(host.minutes) * 60 } });
         socket.end();
       } else if (op === 'follow') {
-        follows.set(String(host.id), socket);
+        following = String(host.id);
+        follows.set(following, socket);
+        if (!acks.has(following)) acks.set(following, []);
         socket.on('close', () => { if (follows.get(String(host.id)) === socket) follows.delete(String(host.id)); });
         write(socket, { ev: 'open', id: host.id, until_unix: Math.floor(Date.now() / 1000) + 900 });
       } else if (op === 'revoke') {
@@ -82,15 +109,19 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
     });
   });
   await new Promise<void>(resolve => server.listen(path, resolve));
-  return {
+  const fake: FakeAgentsSocket = {
     path, received,
     refuse: (op, why) => { refusals.set(op, why); },
     line: (id, value) => {
       const follower = follows.get(id);
       if (follower === undefined) return false;
+      const line = value as { ev?: unknown; n?: unknown };
+      if (line.ev === 'exit' && !(acks.get(id) ?? []).includes(Number(line.n))) throw new Error(`the fake agents socket sends no exit for command ${String(line.n)} of ${id}: its run line was not acked`);
       write(follower, value);
       return true;
     },
+    acks: id => [...(acks.get(id) ?? [])],
+    onAck: null,
     drop: id => { follows.get(id)?.destroy(); follows.delete(id); },
     followers: () => [...follows.keys()],
     close: async () => {
@@ -99,4 +130,5 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
       rmSync(dir, { recursive: true, force: true });
     },
   };
+  return fake;
 }

@@ -106,8 +106,10 @@ test('a request draws the card with osd\'s facts; the grant follows the stream, 
   await waitFor(() => told(threadId, 'Host access granted (h1) for 15 min, until ') && told(threadId, 'Run each command with: os host run -- <cmd>.'));
   expect(fake.followers()).toEqual(['h1']);
   fake.line('h1', { ev: 'run', n: 1, argv: ['journalctl', '--vacuum-size=200M'], cwd: '/', at_unix_ms: 1_000 });
+  await waitFor(() => fake.acks('h1').includes(1));
   fake.line('h1', { ev: 'exit', n: 1, code: 0, ms: 412, out_bytes: 12, out_sha256: 'x', tail: `${'a'.repeat(3000)}done` });
   fake.line('h1', { ev: 'run', n: 2, argv: ['false'], cwd: '/var', at_unix_ms: 2_000 });
+  await waitFor(() => fake.acks('h1').includes(2));
   fake.line('h1', { ev: 'exit', n: 2, code: 1, ms: 3, tail: '' });
   await waitFor(() => h.core.host.status(threadId)?.grant?.commands[1]?.code === 1);
   const open = await cardPart(threadId);
@@ -129,6 +131,41 @@ test('a request draws the card with osd\'s facts; the grant follows the stream, 
   expect(h.core.host.status(threadId)).toBeNull();
   expect(hostEvents().at(-1)).toBe('host.close');
   expect(updates.at(-1)).toMatchObject({ status: 'closed' });
+});
+
+test('a run line is acked only once its command is in the journal, and never when storing it failed', async () => {
+  const { threadId } = await granted();
+  const runStored = (n: number) => (h.core.journal.db.query("SELECT payload FROM events WHERE type = 'host.run'").all() as { payload: string }[])
+    .some(row => (JSON.parse(row.payload) as { n?: number }).n === n);
+  const storedAtAck: Array<[number, boolean]> = [];
+  fake.onAck = (_id, n) => storedAtAck.push([n, runStored(n)]);
+  fake.line('h1', { ev: 'run', n: 1, argv: ['df', '-h', '/'], cwd: '/', at_unix_ms: 1_000 });
+  await waitFor(() => fake.acks('h1').includes(1));
+  expect(storedAtAck).toEqual([[1, true]]);
+  fake.line('h1', { ev: 'exit', n: 1, code: 0, ms: 5, tail: 'ok' });
+  await waitFor(() => h.core.host.status(threadId)?.grant?.commands[0]?.code === 0);
+
+  // The journal refuses the next run line: no ack, so osd never starts it, and the card does not show it.
+  const journal = h.core.journal;
+  const append = journal.append.bind(journal);
+  journal.append = ((event, apply) => {
+    if (event.type === 'host.run') throw new Error('database or disk is full');
+    return append(event, apply);
+  }) as typeof journal.append;
+  try {
+    fake.line('h1', { ev: 'run', n: 2, argv: ['rm', '-rf', '/var/log/journal'], cwd: '/', at_unix_ms: 2_000 });
+    await Bun.sleep(300);
+  } finally { journal.append = append; }
+  expect(fake.acks('h1')).toEqual([1]);
+  expect(runStored(2)).toBe(false);
+  expect(() => fake.line('h1', { ev: 'exit', n: 2, code: 0, ms: 1, tail: '' })).toThrow('its run line was not acked');
+  expect(h.core.host.status(threadId)?.grant?.commands.map(command => command.n)).toEqual([1]);
+  expect(fake.followers()).toEqual(['h1']);
+
+  // The next run stores and is acked again.
+  fake.line('h1', { ev: 'run', n: 3, argv: ['df', '-h', '/'], cwd: '/', at_unix_ms: 3_000 });
+  await waitFor(() => fake.acks('h1').includes(3));
+  expect(storedAtAck).toEqual([[1, true], [3, true]]);
 });
 
 test('the agent closes its own grant from the CLI, and a stream that ends with no close line closes the grant on both sides', async () => {

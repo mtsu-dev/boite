@@ -297,7 +297,16 @@ export class HostAccess {
 
   #follow(held: Held): HostFollower {
     const requestId = held.card.requestId;
-    const follower = hostFollow(held.card.hostId, line => this.#line(requestId, held.card.threadId, line), () => {
+    const threadId = held.card.threadId;
+    const follower = hostFollow(held.card.hostId, line => {
+      let stored: number | null;
+      try { stored = this.#line(requestId, threadId, line); } catch (error) {
+        // Not in the journal, so not acked: osd refuses to start that command.
+        this.#core.log('warn', `host access ${held.card.hostId}: a ${String(line.ev)} line was not stored: ${messageOf(error)}`, { source: 'host', event: 'host.store.failed', threadId });
+        return;
+      }
+      if (stored !== null) follower.ack(stored);
+    }, () => {
       this.#followers.delete(requestId);
       const current = this.#cards.get(held.card.threadId);
       if (this.#stopped || current?.card.requestId !== requestId || current.card.status !== 'open') return;
@@ -314,28 +323,33 @@ export class HostAccess {
     this.#core.threads.deferred.deliverAnswer(threadId, text);
   }
 
-  /** One line of the follow stream: `open`, `run`, `exit` or `close`. */
-  #line(requestId: string, threadId: string, line: Line): void {
+  /**
+   * One line of the follow stream: `open`, `run`, `exit` or `close`. Returns
+   * the number of a `run` line once its command is in the journal, which the
+   * caller acks; throws when the journal refused it.
+   */
+  #line(requestId: string, threadId: string, line: Line): number | null {
     const held = this.#cards.get(threadId);
-    if (this.#stopped || held?.card.requestId !== requestId || held.card.status !== 'open' || held.card.grant === null) return;
+    if (this.#stopped || held?.card.requestId !== requestId || held.card.status !== 'open' || held.card.grant === null) return null;
     const grant = held.card.grant;
     if (line.ev === 'run') {
       const n = num(line.n);
-      if (n === null) return;
+      if (n === null) return null;
       const argv = Array.isArray(line.argv) ? line.argv.slice(0, ARGV_MAX).map(arg => (typeof arg === 'string' ? arg.slice(0, ARG_MAX) : String(arg))) : [];
       const command: HostCommand = { n, argv, cwd: str(line.cwd) ?? '/', atUnixMs: num(line.at_unix_ms) ?? Date.now() };
-      held.total += 1;
       this.#write(held, 'host.run', { ...held.card, grant: { ...grant, commands: [...grant.commands, command].slice(-HOST_COMMANDS_KEPT) } }, { n, argv, cwd: command.cwd });
+      held.total += 1;
+      return n;
     } else if (line.ev === 'exit') {
       const n = num(line.n);
       const code = num(line.code);
-      if (n === null) return;
-      if (code !== 0) held.failed += 1;
+      if (n === null) return null;
       const tail = str(line.tail, Number.MAX_SAFE_INTEGER);
       const done = (command: HostCommand): HostCommand => ({
         ...command, ...(code === null ? {} : { code }), ...(num(line.ms) === null ? {} : { ms: num(line.ms)! }), ...(tail === null ? {} : { tail: tail.slice(-HOST_TAIL_MAX) }),
       });
       this.#write(held, 'host.exit', { ...held.card, grant: { ...grant, commands: grant.commands.map(command => (command.n === n ? done(command) : command)) } }, { n, code, ms: num(line.ms) });
+      if (code !== 0) held.failed += 1;
     } else if (line.ev === 'close') {
       const reason = CLOSE_REASONS.find(known => known === line.reason) ?? 'revoked';
       this.#finish(held, reason, reportOf(line.report));
@@ -343,6 +357,7 @@ export class HostAccess {
       const untilUnix = num(line.until_unix);
       if (untilUnix !== null && untilUnix !== grant.untilUnix) this.#write(held, 'host.open', { ...held.card, grant: { ...grant, untilUnix } }, { untilUnix });
     }
+    return null;
   }
 
   /** The grant closed: the card says why with osd's report, and the agent is told. */
@@ -362,20 +377,30 @@ export class HostAccess {
     if (text !== null) this.#core.threads.deferred.deliverAnswer(card.threadId, text);
   }
 
-  /** Writes the card's new state into its message part and the journal, then tells the devices. */
+  /**
+   * Writes the card's new state into its message part and the journal, then
+   * tells the devices. A write the journal refuses throws and leaves the card
+   * as it was, so nothing shows what was not stored.
+   */
   #write(held: Held, event: string, card: HostAccessCard, payload: Record<string, unknown>, answer: string | null = null): void {
+    const before = held.card;
     held.card = card;
     const part = partOf(card);
     const journal = this.#core.journal;
-    this.#core.bus.afterCommit(() => journal.db.transaction(() => {
-      journal.append({ type: 'message.part', threadId: card.threadId, version: 1, payload: { messageId: held.messageId, partIndex: held.partIndex, part } }, () => journal.setMessagePart(held.messageId, held.partIndex, part));
-      journal.append({ type: event, threadId: card.threadId, version: 1, payload: { requestId: card.requestId, hostId: card.hostId, ...payload } }, () => {
-        this.#persist();
-        if (answer !== null) this.#core.threads.deferred.saveAnswer(card.threadId, answer);
-      });
-      this.#core.bus.emit('message.part', { threadId: card.threadId, messageId: held.messageId, partIndex: held.partIndex, part });
-      this.#emitUpdated(card);
-    })());
+    try {
+      this.#core.bus.afterCommit(() => journal.db.transaction(() => {
+        journal.append({ type: 'message.part', threadId: card.threadId, version: 1, payload: { messageId: held.messageId, partIndex: held.partIndex, part } }, () => journal.setMessagePart(held.messageId, held.partIndex, part));
+        journal.append({ type: event, threadId: card.threadId, version: 1, payload: { requestId: card.requestId, hostId: card.hostId, ...payload } }, () => {
+          this.#persist();
+          if (answer !== null) this.#core.threads.deferred.saveAnswer(card.threadId, answer);
+        });
+        this.#core.bus.emit('message.part', { threadId: card.threadId, messageId: held.messageId, partIndex: held.partIndex, part });
+        this.#emitUpdated(card);
+      })());
+    } catch (error) {
+      held.card = before;
+      throw error;
+    }
   }
 
   #emitUpdated(card: HostAccessCard): void {
