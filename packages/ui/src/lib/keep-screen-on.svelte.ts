@@ -23,7 +23,7 @@
  * that takes it back from a visible page (battery saver turned on meanwhile)
  * reads as a refusal.
  *
- * A delegated agent stopped on a card is the user's turn. A machine whose core
+ * A delegated agent stopped on a card or only watching a PR lets the screen sleep. A machine whose core
  * predates `WorkingChildren.blocked` reports its children without it: they
  * then count as working, and the screen stays lit while they wait.
  */
@@ -94,7 +94,7 @@ export function deviceScreenLock(): ScreenLock | null {
 export function conversationWorks(thread: Pick<ThreadSummary, 'status'> & Partial<Pick<ThreadSummary, 'backgroundWait'>> | null, children: WorkingChildren | null): boolean {
   if (thread === null) return false;
   return thread.status === 'running' || thread.status === 'queued' || thread.backgroundWait?.state === 'waiting'
-    || (children !== null && children.count - (children.blocked ?? 0) > 0);
+    || (children !== null && children.count - (children.blocked ?? 0) - (children.watching ?? 0) > 0);
 }
 
 /** `conversationWorks` for the conversation a machine's Store has open, its delegated agents counted. */
