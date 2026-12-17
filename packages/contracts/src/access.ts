@@ -497,6 +497,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agent.spawn', 'a new top-level thread in a project the owner added, on its own model, account and permission mode, within its communication settings and an hourly budget; a thread an agent started cannot start another until the user writes in it'],
   ['agent.move', 'its own thread into a project the owner already registered, applied when its turn ends; never another thread, never a folder the owner did not add'],
   ['agent.proposeMachineMove', 'a card in its own thread; only the owner can pick a destination and move the conversation'],
+  ['agent.model', 'a next-turn model request on its own thread or a local target, subject to owner approval and coordination reach'],
   ['agent.done', 'its own thread into Done once its turn ends, as the user\'s Mark done would; never another thread, and the user can restore it'],
   ['design.list', 'designs stored under .boite/designs/ in its working directory'],
   ['design.get', 'artboards, tokens and user pins of one design in its working directory'],
