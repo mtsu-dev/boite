@@ -1,9 +1,8 @@
 # Secrets
 
-Secret Drop lets an agent ask you for a key, a token or a password without
-the value ever appearing in the chat or reaching the agent. You type it on a
-masked card, choose how long the agent may use it, and Boite hands it to the
-files and commands the agent names until then.
+When an agent needs a key, ask it to open Secret Drop. Check the reason on
+the card and choose how long the key should last. Enter the value only in the
+masked field. Keep it out of the conversation.
 
 ## Paste a key into a message
 
@@ -51,6 +50,10 @@ When in doubt, ask the agent to open a Secret Drop card.
 
 The card waits ten minutes by default, up to an hour when the agent asks for
 longer. Stop, the end of the turn or the timeout close an unanswered card.
+
+![An empty Secret Drop card with the one-hour lifetime selected](images/secret-drop.png)
+
+[See the card on a phone](images/secret-drop-phone.png).
 
 ## Where the value goes
 
@@ -133,4 +136,4 @@ Boite runs. Masking works only inside Boite, and it has gaps:
 - [Permissions](permissions.md): what the agent may do without asking.
 - [Phone](phone.md): pair a phone and open Boite over HTTPS.
 - [Privacy](privacy.md): what leaves your machine.
-- Technical reference: [secrets](internals/secrets.md).
+- See the technical reference on [secrets](internals/secrets.md).

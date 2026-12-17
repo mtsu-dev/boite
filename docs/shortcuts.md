@@ -1,7 +1,8 @@
 # Keyboard shortcuts
 
-Most actions in Boite have a keyboard shortcut, and you can change any of
-them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
+Press Ctrl+K to find a command or conversation. Press F6 to move between
+areas of the window and Shift+F6 to go back. In this guide, use Cmd on macOS
+wherever a shortcut says Ctrl.
 
 ## Default shortcuts
 
@@ -92,6 +93,8 @@ beside it, as its tooltip does under the mouse. An
 
 ## Change a shortcut
 
+![Keyboard settings with Filter commands, shortcut scopes and Reset all](images/settings-keyboard.png)
+
 1. Open Settings, Keyboard. Filter commands finds a command by its name, its
    id or its keys.
 2. Click a shortcut, hold the modifiers and press the key. It applies at once
@@ -156,7 +159,7 @@ path when this device cannot open it. It maps command ids to keys, or to `null` 
 ```
 
 A list gives a command several shortcuts. A shortcut written as
-`{ "key": ..., "when": "terminal" }` works in a terminal only, and
+`{ "key": "mod+shift+p", "when": "terminal" }` works in a terminal only, and
 `"when": "outside-terminal"` everywhere but there; a plain string works
 everywhere.
 
@@ -197,5 +200,5 @@ The Keyboard page and the shortcuts file both refuse these keys.
 - [Context](context.md): queued messages and stopping a turn.
 - [Terminal](terminal.md): the terminal under the chat.
 - [Panel](panel.md): the surfaces beside the chat.
-- Technical reference: [keybindings](internals/keybindings.md),
+- See the technical reference on [keybindings](internals/keybindings.md),
   [interactions](internals/interactions.md).

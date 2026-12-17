@@ -1,14 +1,14 @@
 # Devices, windows and desktops
 
-An agent can show you more than web pages. It can boot an Android emulator or
-an iOS Simulator, capture a window of an app on your desktop, or run apps on a
-desktop of its own. You watch the first two in the panel.
+For a mobile app, open Device to use a simulator, emulator or connected
+Android phone. For a desktop app, decide whether the agent needs to see a
+window or interact with the app.
 
 | Need | What the agent uses |
 | --- | --- |
 | Test a mobile app | An emulator, a simulator or a plugged-in Android phone, shown in the Device panel |
 | Look at a desktop app you run, such as a game editor | A read-only capture of its window, shown in the Window panel |
-| Run and click through a desktop app itself | A virtual desktop of its own |
+| Run and interact with a desktop app | A virtual desktop, or [Codex Computer Use](#codex-computer-use) on a supported machine |
 
 ## Simulators, emulators and Android devices
 
@@ -32,7 +32,7 @@ then around an `adb` on your PATH.
 2. Press Show on the card "This agent controls a device on" your machine.
    Nothing is captured before that. Hide stops it again.
 3. To open one yourself, press Open on the device you want in the Device
-   surface. Once a device is open, **+** lists the others. A platform that is
+   surface. Once a device is open, + lists the others. A platform that is
    missing says what to install and names the machine that needs it, which
    matters on a paired phone; press Refresh once it is installed.
 4. On Android, tap or drag on the screen. The bar under it has Back, Home,
@@ -43,6 +43,10 @@ On a computer, click the screen, then type. Escape is Back, and the wheel
 scrolls. Press Escape twice to give the keyboard back to the app. A phone uses the text field under the screen instead.
 
 iOS Simulators are view only in the panel: the agent drives them itself.
+
+![An Android emulator and its controls in Device](images/devices.png)
+
+[See the same emulator on a phone](images/devices-phone.png).
 
 ### Live device stream
 
@@ -147,5 +151,5 @@ the virtual desktop.
 - [The right panel](panel.md): the Device and Window surfaces.
 - [The agent's browser](browser.md): web pages the agent drives.
 - [Phone](phone.md): watching a device from a paired phone.
-- Technical reference: [devices](internals/devices.md),
+- See the technical reference on [devices](internals/devices.md),
   [windows](internals/windows.md), [desktop](internals/desktop.md)
