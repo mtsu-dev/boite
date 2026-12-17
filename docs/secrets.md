@@ -5,6 +5,33 @@ the value ever appearing in the chat or reaching the agent. You type it on a
 masked card, choose how long the agent may use it, and Boite hands it to the
 files and commands the agent names until then.
 
+## Paste a key into a message
+
+When Boite recognizes an API key in pasted text, **API key detected** opens
+before the paste enters your draft. Check the masked preview. The eye button
+shows one key at a time. If you paste several keys, the list shows each
+distinct value once, in the order you pasted them.
+
+Pick a lifetime (1 hour by default) and choose **Protect the key** or
+**Protect the keys**. The same lifetime applies to the whole list, up to 64
+keys per paste. Boite replaces every occurrence it recognizes with a reference
+and leaves your other words intact. The agent chooses the variable name when
+it uses the key.
+
+Send or queue the message within ten minutes. While it waits, the key
+stays in memory and the agent cannot use it. The lifetime starts when
+the conversation receives the message. If the key expires or you switch
+projects, paste it again in the right conversation. You can
+revoke the key in **Keys for agents**.
+
+Escape or the close button discards the paste. **Paste anyway (not good)**
+inserts the original text, which can be saved on disk and sent to the agent.
+Boite checks common key formats, assignments such as `API_KEY=...`,
+authorization headers and some random-looking values on their own lines.
+Check the draft before sending it. A key with no distinctive format can
+look like an ordinary identifier, and typing a key bypasses the paste check.
+When in doubt, ask the agent to open a Secret Drop card.
+
 ## Give an agent a key
 
 1. The agent opens Secret Drop when it needs a secret or you tell it you're
