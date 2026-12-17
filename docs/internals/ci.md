@@ -23,9 +23,10 @@ pull request's CI after each merge.
 
 `ci` and `PR title` also run on `merge_group`. A group runs `ci` in `queue`
 mode against its `main` base: the same path rules as a pull request, with the
-diff covering every pull request ahead of it, and the Windows, macOS, desktop,
-full E2E, stress, Docker and APK jobs
-([pull request runs](#pull-request-runs)). `Bundle size` and `Thread transfer`
+diff covering every pull request ahead of it, and the Windows, Linux x64
+desktop, full E2E, stress, Docker and APK jobs
+([pull request runs](#pull-request-runs)). It runs no Mac and no Linux arm64
+job: those follow on `main` ([run modes](#run-modes-and-platforms)). `Bundle size` and `Thread transfer`
 skip there, since they compare a pull request with its base. A group's `PR
 title` checks the squash title of its last commit, the one `main` receives.
 The queue builds up to three groups at once, each on top of the ones ahead of
@@ -44,6 +45,29 @@ An agent merges with `gh pr merge <number> --squash --match-head-commit <sha>`:
 the pull request enters the queue once its own checks pass, and lands when its
 group passes. One the queue removes needs a fix or a rebase, then the same
 command. `--admin` bypasses the queue and its checks.
+
+Whoever queued a pull request owns it until it lands. When the queue removes
+it, they read the failed job and its test, fix the change or show that the
+test is flaky (the run and the test's name), and only then queue it again. A
+pull request queued again unread fails the same way and rebuilds every group
+behind it: on 2026-12-17, 23 removals were queued again within 5 seconds each.
+Nobody takes a pull request out and back in to move it ahead, since each
+removal rebuilds the groups behind it too.
+
+`bun scripts/ci/queue-health.ts` prints how many of the queue's last 10
+validations with a verdict passed, over 12 hours at most, and the failed ones.
+A group passed when its run did and failed when one of its jobs did, or went
+over its time limit: GitHub reports that job as cancelled, first of its run,
+with an annotation the script reads. Any other cancelled run, rebuilt behind
+another group's failure, has no verdict. Under 80 % the queue is frozen: only pull requests that fix a test or
+CI (`test:`, `ci:` or `fix(ci):` titles) enter it, and the others wait, green
+or not, until the rate is back. Fewer than 5 verdicts are no rate and leave it
+open. From 2026-12-15 to 2026-12-17, 53 of the 210 groups that reached a
+verdict passed, 83 % of the 47,495 runner minutes went to groups that did not
+merge, and feature pull requests kept entering. With `--flaky`, the script
+also lists the tests that passed on their [retry](#run-modes-and-platforms) in
+those validations, most frequent first: each is a test to fix. GitHub keeps
+ten warnings a step, so a shard with more of them counts short.
 
 ## Checks
 
@@ -197,13 +221,19 @@ CI passed, not with the previous push, so the changes of a cancelled or failed
 run are tested again. A green main commit therefore has every suite passing on
 a tree no later change affected, as far as the path rules above hold; the
 nightly publishes on that. Without an answer from the API, the run selects every
-check. Tags, reusable full calls and manual runs use `full`. Queue portable
-desktop legs are Linux x64 and macOS ARM64; warm/full runs use both
-architectures of each OS. The core suite follows the same rule for its Intel
-Mac: a group runs it on Linux x64/ARM64, Windows and macOS ARM64, and warm/full
-runs add `Core tests (macOS x64)` on `macos-15-intel` (`coreRunners` in
-`changes.ts`), in three shards. That job took 322 to 409 s a PR on a scarce runner (2026-10-17);
-an Intel-only core failure now shows on the main push.
+check. Tags, reusable full calls and manual runs use `full`. The queue's
+portable desktop leg is Linux x64; warm/full runs use both architectures of
+each OS. The core suite follows the same rule: a group runs it on Linux x64 and
+Windows, and warm/full runs add Linux ARM64, macOS ARM64 and `Core tests
+(macOS x64)` on `macos-15-intel` (`coreRunners` in `changes.ts`). The Intel
+job took 322 to 409 s a PR on a scarce runner (2026-10-17). The other Mac jobs
+left the queue on 2026-12-17: three groups asked for nine Mac jobs where the
+organization runs five at a time, so in the 36 groups that passed from
+2026-12-15 to 2026-12-17 the arm64 Mac core suite ended 21.5 minutes after the
+group started at the median and 70 at worst, for 10 minutes of tests, and it
+failed in 54 of the 210 groups that reached a verdict. A Mac-only or
+arm64-only failure now shows on the main push; the nightly publishes only
+from a green main commit, so it never ships.
 
 `desktop.yml` holds the desktop builds: the Windows installer job and one job
 per portable platform, named after it (`Desktop / macOS x64`). `ci.yml` calls
@@ -225,9 +255,9 @@ Only the core suite still runs on an Intel runner. On 2026-10-04 the Intel
 desktop leg took 14.0 minutes and the Apple Silicon one 8.1 (nightly run
 37234148865, the longest job of that run).
 
-Core changes run the full core suite on Windows, Linux x64/ARM64 and macOS
-ARM64 in the queue, on main and in full runs, and on Intel macOS outside the
-queue; a pull request runs it on Linux x64, plus Windows for protection
+Core changes run the full core suite on Windows and Linux x64 in the queue,
+and on Linux ARM64 and both Macs too on main and in full runs; a pull request
+runs it on Linux x64, plus Windows for protection
 inputs ([pull request runs](#pull-request-runs)). The Linux arm64 job and the
 first Linux x64 shard then install `xvfb` and `libxcomposite1` with apt and run
 `packages/core/test/window-capture-x11.test.ts` alone under `xvfb-run` at
@@ -270,6 +300,19 @@ crash, a timed-out file or any other failing test fails at once. The list
 started on 2026-10-18 from the 80 runs that passed on rerun since 2026-10-16:
 tests that failed at least three first attempts. A fixed test leaves the list;
 `flaky.test.ts` fails when an entry no longer exists in its file.
+In the merge queue (`BOITE_TEST_RETRY=failed`, set by `ci.yml` on
+`merge_group`), every failed test its runner names gets that one retry, listed
+or not: alone in a fresh process in the core suite and the E2E shards, in
+place in the UI suite (`retry` in `vitest.config.ts`). More than five failures
+in a core file or an E2E shard, a crash or a timed-out file still fail at
+once, and so does a test that fails its retry or that the retry did not run
+again: the job passes only when each one passed there. A test outside the list
+that passes it leaves a `Flaky test passed on retry` warning naming it, which
+`queue-health.ts --flaky` counts. Pull requests, main and full runs keep the
+quarantine rule alone, so a flaky test still fails there until it is fixed.
+From 2026-12-15 to 2026-12-17 the queue passed 25 % of its groups; without
+the Mac and arm64 jobs the same runs would have passed 42 % at most, the rest
+failing on Linux x64 or Windows, mostly on tests that pass alone.
 `scripts/ci/hdiutil-retry.ts` bundles the macOS application again,
 three attempts at most, when hdiutil reports `Resource busy`. That runner
 fault (actions/runner-images#7522) failed the Apple Silicon DMG of nightly
@@ -332,8 +375,9 @@ Changes to the UI, contracts, E2E fixtures or unknown inputs also run
 `E2E 1/5` on Windows. It covers Changes and keyboard focus at desktop and
 phone widths, and stopping a running Mochi on a phone. The job uploads its
 test log and available captures even if another job fails. The
-[merge queue](#merge-queue) runs all five shards, macOS, desktop packages,
-stress, Docker and APKs on top of `main`.
+[merge queue](#merge-queue) runs all five shards, the Windows and Linux x64
+desktop packages, stress, Docker and APKs on top of `main`; macOS and Linux
+arm64 wait for the main push.
 
 The SDK job also archives `windows-null-access-matrix`: a standalone,
 opt-in comparison of host and LPAC NUL opens with four requested access masks.
@@ -426,8 +470,9 @@ names on its own commit, and gates the merge on them. There only the path rules
 skip a job: `changes.ts` gives a group the `queue` plan whatever its pull
 requests' draft flags, and no job condition in `ci.yml` reads the event or the
 draft flag, `Bundle size`, `Thread transfer` and `Ruleset check names` aside
-(`required-checks.test.ts`). A Windows, macOS, desktop or E2E failure therefore
-shows first in the queue, which removes the pull request.
+(`required-checks.test.ts`). A Windows, desktop or E2E failure therefore shows
+first in the queue, which removes the pull request; a macOS or Linux arm64 one
+shows on `main`, after the merge.
 
 Marking a draft ready starts no run, nor does a conversion to draft: a draft's
 run already reports what a ready one would. mtsu-patrol reviews once the pull
@@ -1051,8 +1096,9 @@ its summary.
   it is already reviewing.
 - Diagnose a failed job before retrying it; with the head unchanged, rerun only
   the failed jobs. A merge-queue failure removes the PR
-  ([pull request runs](#pull-request-runs)): fix it like any failure, then
-  merge again.
+  ([merge queue](#merge-queue)): its owner fixes it like any failure, or shows
+  the test is flaky, then merges again; never unread, and only test and CI
+  fixes while the queue is frozen.
 - Merge the base only when a conflict or a dependency requires it.
 - Done means required checks pass, the automatic review of the current head
   has finished (or the head only answers a review with no critical or major

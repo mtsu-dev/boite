@@ -4,11 +4,11 @@ import { appendFileSync } from 'node:fs';
 export const CI_WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/desktop.yml', '.github/workflows/server-verify.yml', '.github/workflows/android-server.yml'];
 
 /**
- * Scripts only the nightly, a release or another workflow outside
- * CI_WORKFLOWS runs, or only their tests import. `changes.test.ts` fails when
+ * Scripts only the nightly, a release, another workflow outside CI_WORKFLOWS
+ * or a person runs, or only their tests import. `changes.test.ts` fails when
  * a job of CI_WORKFLOWS or a package starts using one.
  */
-export const REPOSITORY_SCRIPTS = ['changelog.ts', 'commit-ci.ts', 'feature-modules.ts', 'nightly-retry.ts', 'nightly.ts', 'pr-comment.ts', 'pr-title.ts', 'server-provenance.ts', 'version-note.ts'].map((name) => `scripts/ci/${name}`);
+export const REPOSITORY_SCRIPTS = ['changelog.ts', 'commit-ci.ts', 'feature-modules.ts', 'nightly-retry.ts', 'nightly.ts', 'pr-comment.ts', 'pr-title.ts', 'queue-health.ts', 'server-provenance.ts', 'version-note.ts'].map((name) => `scripts/ci/${name}`);
 
 /** The script tests the Windows installer job runs (desktop.yml), and the helper they share. */
 export const INSTALLER_SCRIPTS = ['installer-hooks.test.ts', 'installer-shortcuts.test.ts', 'installed-cli-windows.test.ts', 'stop-core.test.ts', 'installer-prerequisites.ts', 'installer-prerequisites.test.ts'].map((name) => `scripts/ci/${name}`);
@@ -115,12 +115,19 @@ const LINUX_X64: Platform = { id: 'linux-x64', name: 'Linux x64', runner: 'ubunt
 const LINUX_ARM64: Platform = { id: 'linux-arm64', name: 'Linux arm64', runner: 'ubuntu-22.04-arm' };
 const MACOS_ARM64: Platform = { id: 'macos-arm64', name: 'macOS arm64', runner: 'macos-15' };
 const MACOS_X64: Platform = { id: 'macos-x64', name: 'macOS x64', runner: 'macos-15', target: 'x86_64-apple-darwin' };
-const PORTABLE_QUEUE = [LINUX_X64, MACOS_ARM64];
+// The merge queue builds no Mac and no arm64 package: main does, after the merge.
+const PORTABLE_QUEUE = [LINUX_X64];
 export const PORTABLE_ALL = [LINUX_X64, LINUX_ARM64, MACOS_ARM64, MACOS_X64];
 
-// The core suite still needs a real Intel Mac, a scarce runner: 322 to 409 s a
-// PR on 2026-10-17. The merge queue skips it like the Intel desktop leg; main
-// pushes, releases and manual runs keep it.
+// The merge queue runs the core suite where every pull request's users are and
+// where its jobs start at once: Linux x64 and Windows. Three groups of the old
+// matrix asked for nine Mac jobs where the organization gets five at a time, so
+// a group's Mac suite ended up to 70 minutes after it started, and that suite
+// failed in 54 of the 210 groups that reached a verdict from 2026-12-15 to
+// 2026-12-17. Main pushes, releases and manual runs keep the Linux arm64 and
+// both Mac suites, the Intel one on a scarce runner (322 to 409 s a PR on
+// 2026-10-17): a failure only they can see shows on main, which the nightly
+// publishes from only when green.
 // `shards` splits a runner's files over that many jobs, cut on recorded seconds
 // (scripts/ci/core-shards.ts): Linux x64 gates every pull request and Windows
 // is the slowest suite; both Macs' ran out of their 15 minutes. Each shard
@@ -128,17 +135,22 @@ export const PORTABLE_ALL = [LINUX_X64, LINUX_ARM64, MACOS_ARM64, MACOS_X64];
 export type CoreRunner = { os: string; name: string; shards?: number };
 const CORE_QUEUE: CoreRunner[] = [
   { os: 'ubuntu-24.04', name: 'Linux x64', shards: 2 },
-  { os: 'ubuntu-24.04-arm', name: 'Linux arm64' },
   { os: 'windows-2025', name: 'Windows x64', shards: 2 },
-  { os: 'macos-15', name: 'macOS arm64', shards: 2 },
 ];
-export const CORE_ALL: CoreRunner[] = [...CORE_QUEUE, { os: 'macos-15-intel', name: 'macOS x64', shards: 3 }];
+export const CORE_ALL: CoreRunner[] = [
+  CORE_QUEUE[0]!,
+  { os: 'ubuntu-24.04-arm', name: 'Linux arm64' },
+  CORE_QUEUE[1]!,
+  { os: 'macos-15', name: 'macOS arm64', shards: 2 },
+  { os: 'macos-15-intel', name: 'macOS x64', shards: 3 },
+];
 
 // `queue` gates a merge in the merge queue, `warm` follows it on main, `full`
-// is a release or a manual run. Main runs the extra portable architectures,
-// the Intel Mac core suite, and refreshes caches. `pr`, a pull request draft
+// is a release or a manual run. Main runs the Mac and arm64 packages and core
+// suites the queue leaves out, and refreshes caches. `pr`, a pull request draft
 // or ready, normally runs the Linux checks; protection inputs add native
-// Windows. The queue runs the rest on top of main (docs/internals/ci.md#pull-request-runs).
+// Windows. The queue runs the Windows and Linux x64 rest on top of main
+// (docs/internals/ci.md#pull-request-runs).
 // A push event alone provides no proof that its tree passed PR tests, so every
 // mode runs the affected suites. A main push compares with the last main commit
 // whose CI passed, not the previous push: a cancelled or failed run's changes
@@ -157,7 +169,8 @@ export function ciMode(event: string, force: boolean): Mode {
 // A pull request keeps the Linux core suite, type checks, UI tests, focused
 // checks and its bundle sizes; protection inputs also select Windows
 // core/native tests and browser inputs add a focused desktop/phone shard.
-// macOS, desktop packages, full E2E, stress, Docker and APKs wait for the queue.
+// Desktop packages, full E2E, stress, Docker and APKs wait for the queue;
+// macOS and Linux arm64 for main.
 const CORE_PR: CoreRunner[] = CORE_QUEUE.slice(0, 1);
 
 type Plan = ReturnType<typeof affectedChecks> & {
