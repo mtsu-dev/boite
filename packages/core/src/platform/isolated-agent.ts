@@ -98,6 +98,9 @@ export function macosIsolatedAgent(input: IsolatedAgent) {
   const policy = ['(version 1)', '(allow default)', '(deny file-read-data file-write* process-info* mach-lookup)',
     '(deny network-outbound)', '(allow network-outbound (remote ip "localhost:*"))',
     '(allow file-read-data ' + parents.join(' ') + ')',
+    // Homebrew links Node against other packages. dyld may see the opt link
+    // or the resolved Cellar path. Keep configuration and service data private.
+    '(allow file-read-data (regex #"^/opt/homebrew/(Cellar/[^/]+/[^/]+/|opt/[^/]+/)?lib/[^/]+[.]dylib$"))',
     '(allow file-read-data (subpath "/System") (subpath "/Library/Apple") ' + grant(read) + ')',
     '(allow file-read-data file-write* ' + grant(write) + ')'].join('\n');
   return { command: '/usr/bin/sandbox-exec', args: ['-p', policy, input.executable, ...input.args] };

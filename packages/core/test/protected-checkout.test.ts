@@ -19,7 +19,7 @@ test.each([false, true])('a busy scratch directory is retried after revocation a
   const remove = fs.rmSync;
   const retry = promises.rm;
   const lock = spyOn(promises, 'rm').mockImplementation(async (path, options) => {
-    if (locked && path === view.scratch) throw Object.assign(new Error('still locked'), { code: 'EACCES' });
+    if (locked && path === view.scratch) throw Object.assign(new Error('still locked'), { code: 'EBUSY' });
     await retry(path, options);
   });
   const busy = spyOn(fs, 'rmSync').mockImplementation((path, options) => {
@@ -31,6 +31,7 @@ test.each([false, true])('a busy scratch directory is retried after revocation a
     expect(() => view.flush()).toThrow('private view is closed');
     if (locked) expect(await thrown(closing)).toThrow('directory still held');
     else await closing;
+    expect(lock.mock.calls.filter(([path]) => path === view.scratch)).toHaveLength(locked ? 20 : 1);
     expect(existsSync(view.scratch)).toBe(locked);
   } finally { busy.mockRestore(); lock.mockRestore(); rmSync(root, { recursive: true, force: true }); }
 });

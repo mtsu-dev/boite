@@ -134,7 +134,9 @@ test.skipIf(process.platform !== 'darwin' && !(bin && process.platform === 'linu
     mkdirSync(cwd);
     mkdirSync(scratch);
     daemon = Bun.listen({ unix: join(cwd, 'local.sock'), socket });
-    const node = Bun.which('node')!;
+    // Prefer Homebrew's dynamically linked Node even when CI prepends a standalone build.
+    const brew = '/opt/homebrew/bin/node';
+    const node = process.platform === 'darwin' && existsSync(brew) ? brew : Bun.which('node')!;
     const script = `
       const fs = require('node:fs'), net = require('node:net');
       if (process.platform === 'darwin') fs.readFileSync('/System/Library/CoreServices/SystemVersion.plist');
