@@ -1,7 +1,8 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, describe, it } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import ComposerMenu from './ComposerMenu.svelte';
 import type { PaletteItem } from '../lib/palette';
+import { fitMenu, MENU_GAP, MENU_MARGIN } from '../lib/menu-fit';
 
 /**
  * The slash menu hangs from the composer box. In the centred draft on a short
@@ -41,12 +42,6 @@ async function open(anchor: { top: number; bottom: number }, viewport: number): 
   return menu;
 }
 
-test('a composer low in a tall window keeps the whole list above it', async () => {
-  const menu = await open({ top: 700, bottom: 780 }, 800);
-  expect(menu.dataset.direction).toBe('up');
-  expect(menu.style.maxHeight).toBe('420px');
-});
-
 test('a composer high in a short window opens the list below, never past the top', async () => {
   const menu = await open({ top: 150, bottom: 260 }, 720);
   expect(menu.dataset.direction).toBe('down');
@@ -59,11 +54,26 @@ test('with room above but less than the cap, the list above is shortened to fit'
   expect(menu.style.maxHeight).toBe(`${340 - 6 - 8}px`);
 });
 
-test('a cut description keeps its whole text as its tooltip, and a list with more below says so', async () => {
+test('a full-height menu opens above the box, with tooltips and a scroll cue', async () => {
   const menu = await open({ top: 700, bottom: 780 }, 800);
+  expect(menu.dataset.direction).toBe('up');
+  expect(menu.style.maxHeight).toBe('420px');
   expect(menu.querySelector('.description')!.getAttribute('title')).toBe('Review the diff');
   Object.defineProperty(menu, 'scrollHeight', { configurable: true, value: 600 });
   Object.defineProperty(menu, 'clientHeight', { configurable: true, value: 300 });
   menu.dispatchEvent(new Event('scroll'));
   expect(menu.hasAttribute('data-more-below')).toBe(true);
+});
+
+describe('fitMenu', () => {
+  it('shortens the list above when the window is short but above still has room', () => {
+    // The centred draft on a 1366x768 screen: 300 px above the composer, less below.
+    const fit = fitMenu({ top: 340, bottom: 470 }, 768, 36, 420);
+    expect(fit.below).toBe(false);
+    expect(fit.maxHeight).toBe(340 - 36 - MENU_GAP - MENU_MARGIN);
+  });
+
+  it('never returns a negative height', () => {
+    expect(fitMenu({ top: 10, bottom: 790 }, 800, 36, 420).maxHeight).toBe(0);
+  });
 });

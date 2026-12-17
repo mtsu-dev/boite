@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1`, experiments: ['session-import'], windowSize: { width: 1300, height: 850 } });
   await page.waitFor(`document.querySelector('[data-testid=project-row]')`);
 }, 90000);
@@ -28,7 +28,7 @@ const fits = `(() => {
 
 test('the import list names the agent of each session when it holds Claude Code and Codex ones, at desktop and phone widths', async () => {
   await page.evaluate(`(async () => {
-    const { workspace } = await import('/src/lib/workspace.svelte.ts');
+    const { workspace } = globalThis.__boiteTest;
     await workspace.active.openImports('p-boite');
   })()`);
   await page.waitFor(`document.querySelectorAll('[data-testid=import-row]').length === 3`);

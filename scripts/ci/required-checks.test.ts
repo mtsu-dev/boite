@@ -48,7 +48,7 @@ test('a pull request reports the same fixed check names whichever jobs run', () 
   ].sort());
   // labeler.yml runs the base's workflow through pull_request_target.
   // An advisory name that no job reports any more is a stale exception.
-  const reported = ['ci.yml', 'mobile.yml'].flatMap((file) => workflowChecks(file));
+  const reported = ['ci.yml', 'mobile.yml', 'codeql.yml', 'codeql-android.yml'].flatMap((file) => workflowChecks(file));
   for (const name of ADVISORY) expect(reported).toContain(name);
 });
 

@@ -4,24 +4,11 @@ import { query, test, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 
-test('Add a device can be closed and a fresh link drawn', async ({ app: _app }) => {
+test('Add a device draws a QR link for the group and issues a fresh one after closing', async ({ app: _app }) => {
   store.showSettings('machines');
   await waitFor(() => document.querySelector('[data-testid=group-add-device]') !== null);
   query<HTMLButtonElement>('[data-testid=group-add-device]').click();
   await waitFor(() => document.querySelector('[data-testid=add-device]') !== null);
-  const first = store.deviceInvite!.url;
-  query<HTMLButtonElement>('[data-testid=add-device-close]').click();
-  await waitFor(() => document.querySelector('[data-testid=add-device]') === null);
-  expect(store.deviceInvite).toBeNull();
-  query<HTMLButtonElement>('[data-testid=group-add-device]').click();
-  await waitFor(() => document.querySelector('[data-testid=add-device]') !== null);
-  expect(store.deviceInvite!.url).not.toBe(first);
-});
-
-test('Add a device draws one QR code of the phone part, with no code to type', async ({ app: _app }) => {
-  store.showSettings('machines');
-  await waitFor(() => document.querySelector('[data-testid=group-add-device]') !== null);
-  query<HTMLButtonElement>('[data-testid=group-add-device]').click();
   await waitFor(() => document.querySelector('[data-testid=add-device-qr] svg') !== null);
   expect(document.querySelector('[data-testid=add-device-code]')).toBeNull();
   // The phone's link and the invitation a computer joins with: one link, copied whole.
@@ -30,6 +17,13 @@ test('Add a device draws one QR code of the phone part, with no code to type', a
   await waitFor(() => store.group !== null);
   expect(store.group!.cores.map(core => core.coreId)).toEqual([store.group!.self]);
   expect(document.querySelector('[data-testid=lan-reach]')).toBeNull();
+  const first = store.deviceInvite!.url;
+  query<HTMLButtonElement>('[data-testid=add-device-close]').click();
+  await waitFor(() => document.querySelector('[data-testid=add-device]') === null);
+  expect(store.deviceInvite).toBeNull();
+  query<HTMLButtonElement>('[data-testid=group-add-device]').click();
+  await waitFor(() => document.querySelector('[data-testid=add-device]') !== null);
+  expect(store.deviceInvite!.url).not.toBe(first);
 });
 
 test('the Tailscale switch serves the core over HTTPS, the Add a device link follows it, and off undoes both', async ({ app: _app }) => {
