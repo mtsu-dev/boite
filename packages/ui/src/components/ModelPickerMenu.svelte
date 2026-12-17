@@ -105,7 +105,7 @@
     try {
       const provider = owner.providerOf(instance.providerId);
       if (!provider) return;
-      const native = agentListed(provider.protocol);
+      const native = agentListsModels(provider.protocol);
       const select = (rows: ModelInfo[], id: string | null) => {
         const resolved = resolveModelSelection(rows, id, effort);
         // A level the landing model does not offer (another login's) leaves it on its default.
@@ -133,11 +133,6 @@
       apply(select(models, model));
       if (close) popover.close();
     } finally { if (epoch === pickEpoch) pickPending = false; }
-  }
-
-  /** The agent owns its list, so the core only accepts a model it read from it. */
-  function agentListed(protocol: string | undefined): boolean {
-    return agentListsModels(protocol);
   }
 
   function pickFavorite(entry: ResolvedFavorite) {
@@ -208,7 +203,7 @@
   // Nothing is asked of a provider whose executable is not on the machine.
   $effect(() => {
     if (!popover.open || favoritesOpen || !shown || needsInstall) return;
-    if (!agentListed(shown.protocol)) return;
+    if (!agentListsModels(shown.protocol)) return;
     const accountId = shownAccountId;
     if (accountId === null) return;
     const id = shown.id;
@@ -226,7 +221,7 @@
       const seen = new Set<string>();
       for (const entry of favorites) {
         const key = entry.providerId + '::' + entry.accountId;
-        if (seen.has(key) || !agentListed(store.providerOf(entry.providerId)?.protocol)) continue;
+        if (seen.has(key) || !agentListsModels(store.providerOf(entry.providerId)?.protocol)) continue;
         seen.add(key);
         store.lookModels(entry.providerId, entry.accountId);
       }
