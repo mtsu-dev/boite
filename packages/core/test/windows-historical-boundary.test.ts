@@ -7,9 +7,9 @@ import {captureExecutionPolicy} from '../src/execution-policy.ts';
 import {WindowsExecutionBoundary} from '../src/platform/windows/protected.ts';
 import {windowsHelperVersion} from '../src/platform/windows/protected-admission.ts';
 import {HistoricalWindowsExecutionBoundary} from './fixtures/windows-historical-boundary.ts';
-import {thrown} from './settle.ts';
+import {rejection, thrown} from './settle.ts';
 
-test('a failed Windows profile deletion still removes its private checkout and can be retried with launch closed', async () => {
+test.each([true, false])('failed profile deletion preserves setup errors and removes the checkout (setup failed: %s)', async setupFailed => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'boite-windows-cleanup-'))), oldRoot = process.env.SystemRoot;
   let privateRoot = '', attempts = 0, librariesClosed = 0;
   const library = spyOn(ffi, 'dlopen').mockImplementation(((name: string | URL | Bun.BunFile) => {
@@ -21,12 +21,25 @@ test('a failed Windows profile deletion still removes its private checkout and c
     mkdirSync(checkout); mkdirSync(windows); writeFileSync(helper, 'synthetic helper'); process.env.SystemRoot = windows;
     const policy = captureExecutionPolicy({scope: {kind: 'job', id: 'cleanup', associationId: 'synthetic', grantRevision: 1},
       checkout, credentialPaths: [], executables: [], expiresAt: Date.now() + 60000});
-    const session = await new WindowsExecutionBoundary(() => helper).open(policy, async (_command, args) => {
-      if (args[0] === 'setup') {privateRoot = args[2]!; return {code: 0, stdout: 'protected-native-prepared', stderr: ''};}
+    const opening = new WindowsExecutionBoundary(() => helper).open(policy, async (_command, args) => {
+      if (args[0] === 'setup') {
+        privateRoot = args[2]!;
+        if (setupFailed) return {code: 1, stdout: '', stderr: 'setup refused'};
+        return {code: 0, stdout: 'protected-native-prepared', stderr: ''};
+      }
       return {code: 0, stdout: windowsHelperVersion, stderr: ''};
     });
+    if (setupFailed) {
+      const {reason} = await rejection(opening);
+      expect(reason).toBeInstanceOf(AggregateError);
+      expect((reason as AggregateError).message).toContain('setup refused');
+      expect((reason as AggregateError).errors[1].message).toContain('DeleteAppContainerProfile failed');
+      expect(existsSync(privateRoot)).toBe(false);
+      return;
+    }
+    const session = await opening;
     expect(existsSync(privateRoot)).toBe(true);
-    expect(() => session.close()).toThrow('DeleteAppContainerProfile failed');
+    expect(await thrown(Promise.resolve(session.close()))).toThrow('DeleteAppContainerProfile failed');
     expect(existsSync(privateRoot)).toBe(false);
     expect(() => session.launch(helper, [], checkout)).toThrow('private view is closed');
     await session.close(); await session.close();
