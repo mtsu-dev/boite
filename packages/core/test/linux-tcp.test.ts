@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { LinuxTcp } from '../src/platform/linux-tcp.ts';
 import { LinuxTcpClient, type TcpWorkerHandle } from '../src/platform/linux-tcp-client.ts';
 import type { TcpWorkerCommand } from '../src/platform/linux-tcp-worker.ts';
@@ -34,6 +34,8 @@ test('TCP attribution requires an owned FD, stable PID birth and socket cookie; 
   const files = new Map([['/proc/10/stat', stat(10)], ['/proc/20/stat', stat(20)], ['/proc/10/fd', '3'], ['/proc/20/fd', '3']]);
   const links = new Map([['/proc/self/ns/net', 'net:[1]'], ['/proc/10/ns/net', 'net:[1]'], ['/proc/20/ns/net', 'net:[1]'], ['/proc/10/fd/3', 'socket:[700]']]);
   let now = 1000;
+  // Keep the /proc walk budget on the same clock as the synthetic samples.
+  using clock = spyOn(performance, 'now').mockImplementation(() => now);
   let loads = 0;
   let dumps = 0;
   let closes = 0;
@@ -41,10 +43,14 @@ test('TCP attribution requires an owned FD, stable PID birth and socket cookie; 
   const collector = new LinuxTcp(path => files.get(path) ?? null, path => links.get(path) ?? null, () => now,
     async () => { loads += 1; return { dump: async () => { dumps += 1; return counters; }, close: () => { closes += 1; } }; });
   const one = new Map([['one', [{ pid: 10, birth: 100 }]]]);
-  collector.finish(one);
+  await collector.finish(one);
   expect(loads).toBe(0);
   collector.watch(true);
-  const sample = async (members = one) => { collector.finish(members); await waitFor(() => collector.sample('one').sampledAt === now); now += 1000; };
+  const sample = async (members = one) => {
+    await collector.finish(members);
+    expect(collector.sample('one').sampledAt).toBe(now);
+    now += 1000;
+  };
   await sample();
   expect(collector.sample('one')).toMatchObject({ readBytes: 0, readBytesPerSecond: null });
   counters = null;
@@ -64,12 +70,12 @@ test('TCP attribution requires an owned FD, stable PID birth and socket cookie; 
   await sample();
   expect(collector.sample('one').readBytes).toBe(8192);
   files.set('/proc/10/stat', stat(10, 200));
-  collector.finish(one);
-  await waitFor(() => collector.sample('one').coverage === 'unavailable');
+  await collector.finish(one);
+  expect(collector.sample('one').coverage).toBe('unavailable');
   collector.watch(false);
   expect(closes).toBe(1);
   const previousDumps = dumps;
-  collector.finish(one);
+  await collector.finish(one);
   expect(dumps).toBe(previousDumps);
 });
 
