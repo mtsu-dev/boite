@@ -41,6 +41,20 @@ its journal; BoiteOS starts command `n` only after that ack. A line the
 journal refuses is not acked, so its command never starts. Acks are the only
 lines Boite sends back.
 
+The journal's `host.run` event holds the argv and the working directory
+whole, as BoiteOS runs them (it takes up to 1024 arguments and 32 KiB); a
+`run` line whose argv is not a list of strings is not stored, so not acked.
+Only the card shortens a command, to 200 arguments and 4000 characters, and
+marks it `argvCut` ("Shortened" on the card).
+
+`n` numbers each attempt and is never reused on a stream; numbers may skip.
+BoiteOS runs one command at a time and writes the exit of each that started,
+so a `run` with no `exit` before a later `run` never started: the card marks
+it `noExit: 'not_started'` ("Not started"). At the close, a command still
+without its exit is `not_started` when the report counts no more commands than
+the exits received, else `unknown` ("No result"). Neither counts in the
+commands the agent is told about.
+
 `open-request` facts carry up to 10 alerts and `alerts_more`, the count left
 out; the card shows it as "+N more" after the alerts.
 
@@ -52,7 +66,8 @@ the running turn, or under the last one. Its state (`HostAccessCard` in
 `expired`, `withdrawn` or `closed`. Each change rewrites the part
 (`message.part`), writes a `host.*` journal event (`host.request`,
 `host.grant`, `host.deny`, `host.run`, `host.exit`, `host.open`,
-`host.close`, `host.close_failed`, `host.expire`, `host.withdraw`) and emits `host.updated`. The
+`host.close`, `host.close_failed`, `host.expire`, `host.withdraw`,
+`host.withdraw_failed`) and emits `host.updated`. The
 card keeps the last 50 commands and the last 2000 characters of each output
 tail. The pending and open cards are kept in the `host:cards` setting.
 
@@ -70,6 +85,14 @@ commands and failures Boite saw.
   card shows "Could not confirm the close" (`grant.closeError`, journal event
   `host.close_failed`) and keeps Close now, and the agent is told nothing.
   The card closes when BoiteOS's close line comes or the stream ends.
+- A withdrawal BoiteOS refuses or leaves unanswered does not withdraw the
+  request either: `host.close` answers `closed: false` with the reason, the
+  pending card shows "Could not confirm taking this request back"
+  (`withdrawError`, also in `host.updated`; journal event
+  `host.withdraw_failed`), and the request waits for an answer or its 30
+  minutes again.
+- A request whose answer was under way when its time came, and failed,
+  expires at once.
 - A stream that ends with no close line: Boite revokes and closes the card as
   `stream_ended`.
 - A core that starts with a card still open revokes it and closes the card as

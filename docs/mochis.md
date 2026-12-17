@@ -431,15 +431,22 @@ machine** is on in its settings; only you turn it on or off.
 
 - The request waits over the message box: why it asks, the project, how full
   the disk is and the machine's alerts. The duration starts on what the mochi
-  suggested; pick 15, 30 or 60 minutes, then **Allow**, or **Refuse**.
+  suggested; pick 15, 30 or 60 minutes, then **Allow**, or **Refuse**. If the
+  mochi takes its request back and the machine does not confirm it, the card
+  says "Could not confirm taking this request back" and still waits for your
+  answer.
 - While it is open, the card shows the time left and every command, with its
-  exit code and the end of its output. **Close now** ends the access at once.
+  exit code and the end of its output. A command the machine never started
+  reads **Not started**, one it closed without a result reads **No result**,
+  and a very long command is shown **Shortened** (Boite keeps it whole).
+  **Close now** ends the access at once.
   If the machine does not confirm it, the card says "Could not confirm the
   close" and the access stays open; press **Close now** again.
 - Once closed, the conversation keeps a line with why it closed, how many
   commands ran and failed, and the watched files that changed while it was
   open.
-- A request nobody answers expires after 30 minutes.
+- A request nobody answers expires after 30 minutes, even one whose answer
+  failed.
 
 ## Connectors
 
