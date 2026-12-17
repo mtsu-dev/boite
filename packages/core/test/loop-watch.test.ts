@@ -20,7 +20,9 @@ test('a held event loop is reported with the labelled work that held it, and a s
     watch.run('rpc delegation.get', () => hold(200));
     const elapsed = performance.now() - start;
     // A handler that holds the loop then throws is named too.
+    const throwingStart = performance.now();
     expect(() => watch.run('rpc threads.get', () => { hold(60); throw new Error('refused'); })).toThrow('refused');
+    const throwingElapsed = performance.now() - throwingStart;
     watch.note('rpc agents.snapshot', 10);
     hold(120);
     await Bun.sleep(60);
@@ -30,11 +32,32 @@ test('a held event loop is reported with the labelled work that held it, and a s
     // Busy JavaScript spends CPU; how much depends on the machine's load.
     expect(stall!.cpuMs).toBeGreaterThan(0);
     // Named work only: the 120 ms nobody labelled and the 10 ms read below the floor are left out.
-    expect(stall!.held.map(entry => entry.label)).toEqual(['rpc delegation.get', 'rpc threads.get']);
-    // A busy runner can deschedule the process during hold(). Only count time inside this call.
-    expect(stall!.held[0]!.ms).toBeGreaterThanOrEqual(200);
-    expect(stall!.held[0]!.ms).toBeLessThanOrEqual(Math.round(elapsed));
-    expect(stall!.held[1]!.ms).toBeGreaterThanOrEqual(60);
+    const { held } = stall!;
+    expect(held.map(entry => entry.label).sort()).toEqual(['rpc delegation.get', 'rpc threads.get']);
+    // Descheduling can make either call longer. Check ranking separately from each call's bounds.
+    expect(held[0]!.ms).toBeGreaterThanOrEqual(held[1]!.ms);
+    const delegation = held.find(entry => entry.label === 'rpc delegation.get')!;
+    const threads = held.find(entry => entry.label === 'rpc threads.get')!;
+    expect(delegation.ms).toBeGreaterThanOrEqual(200);
+    expect(delegation.ms).toBeLessThanOrEqual(Math.round(elapsed));
+    expect(threads.ms).toBeGreaterThanOrEqual(60);
+    expect(threads.ms).toBeLessThanOrEqual(Math.round(throwingElapsed));
+  } finally { watch.stop(); }
+});
+
+test('a later label with more total time ranks first in a stall', async () => {
+  const reported = Promise.withResolvers<LoopStall>();
+  const watch = new LoopWatch(reported.resolve, 10, 10);
+  watch.start();
+  try {
+    watch.note('rpc delegation.get', 200);
+    watch.note('rpc threads.get', 120);
+    watch.note('rpc threads.get', 110);
+    hold(30);
+    expect((await reported.promise).held).toEqual([
+      { label: 'rpc threads.get', ms: 230 },
+      { label: 'rpc delegation.get', ms: 200 },
+    ]);
   } finally { watch.stop(); }
 });
 
