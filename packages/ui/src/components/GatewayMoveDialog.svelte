@@ -173,7 +173,7 @@
   h2 { font-size: var(--text-md); margin-bottom: 2px; }
   .origin { color: var(--color-muted-foreground); font-size: var(--text-sm); margin-bottom: 8px; overflow-wrap: anywhere; }
   .head .muted { font-size: var(--text-sm); }
-  .list { flex: 1; min-height: 0; overflow: auto; padding: 6px; }
+  .list { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 6px; }
   .row {
     display: flex; align-items: center; gap: 10px;
     min-height: var(--row); padding: 6px 10px;

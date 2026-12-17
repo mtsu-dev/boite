@@ -191,6 +191,7 @@
     flex-shrink: 1;
     min-height: calc(8px + 42px);
     max-height: calc(8px + 3.5 * 42px + 3 * 6px);
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
   }

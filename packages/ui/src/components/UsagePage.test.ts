@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { UsageHistory } from '@boite/contracts';
+import { resetFeatures, setFeature } from '../lib/features';
 import type { Store } from '../lib/store.svelte';
 import UsagePage from './UsagePage.svelte';
 import TitleBar from './TitleBar.svelte';
@@ -17,6 +18,7 @@ afterEach(async () => {
   if (band) await unmount(band);
   mounted = band = undefined;
   titleSlot.current = null;
+  resetFeatures();
   document.body.innerHTML = '';
 });
 
@@ -598,6 +600,7 @@ test('Open the conversation on a thread page leaves the phone list for the conve
 });
 
 test('the Whip button shows the cracks per day, the most whipped conversation and model, and opens the conversation', async () => {
+  setFeature('whip', true);
   const call = vi.fn(async (method: string, params: { edges: number[] }) => method === 'whips.stats' ? {
     edges: params.edges, buckets: params.edges.slice(1).map((_, index, all) => index === all.length - 1 ? 3 : index === 0 ? 5 : 0),
     total: 8, unattributed: 1, allTime: 21, lastAt: params.edges.at(-2)! + 5,
@@ -633,6 +636,7 @@ test('the Whip button shows the cracks per day, the most whipped conversation an
 });
 
 test('the Whip tally of one machine leaves out the machines the menu no longer reads', async () => {
+  setFeature('whip', true);
   const machine = (id: string, count: number) => {
     const call = vi.fn(async (method: string, params: { edges: number[] }) => method === 'whips.stats'
       ? { edges: params.edges, buckets: params.edges.slice(1).map((_, index) => index === 0 ? count : 0), total: count, unattributed: count, threads: [], models: [], allTime: count, lastAt: null }

@@ -146,6 +146,7 @@
     min-width: 200px;
     max-width: min(320px, calc(100vw - 12px));
     max-height: calc(100dvh - 12px);
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--overlay-pad);

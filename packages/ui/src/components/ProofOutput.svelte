@@ -42,5 +42,5 @@
   summary { cursor: pointer; }
   .failed { color: var(--color-danger); }
   span { margin-inline-start: var(--space-2); color: var(--color-foreground); text-decoration: underline; }
-  pre { margin: var(--space-2) 0; padding: var(--space-2); border-radius: var(--radius-md); background: var(--color-surface-2); max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre { margin: var(--space-2) 0; padding: var(--space-2); border-radius: var(--radius-md); background: var(--color-surface-2); max-height: 40vh; overflow-x: hidden; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

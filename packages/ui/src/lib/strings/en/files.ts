@@ -46,6 +46,11 @@ export const strings = {
     natural: '{width} x {height}',
     picture: 'The picture of this file',
     download: 'Download this file',
+    // A Markdown file opens as its page; the head switches to its source or shows both.
+    editSource: 'Edit the Markdown',
+    showSource: 'Show the Markdown',
+    showPage: 'Show the rendered page',
+    sideBySide: 'Markdown and page side by side',
     binary: 'Nothing here reads as text.',
     archive: 'A compressed file: download it to unpack it.'
   }

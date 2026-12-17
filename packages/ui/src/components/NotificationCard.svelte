@@ -28,6 +28,7 @@
     display: block;
     white-space: pre-wrap;
     max-height: min(40vh, 320px);
+    overflow-x: hidden;
     overflow-y: auto;
     user-select: text;
     overflow-wrap: anywhere;

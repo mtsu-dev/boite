@@ -390,7 +390,7 @@
   .titles { flex: 1; min-width: 0; }
   h2 { font-size: var(--text-md); margin: 0 0 4px; }
   .muted { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--color-muted-foreground); }
-  .body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 18px 18px;
+  .body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 4px 18px 18px;
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 12px; align-items: start; }
   .box { min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -437,7 +437,7 @@
   .foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
   .tally { font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .tally b { color: var(--color-foreground); font-weight: 600; }
-  .problem { margin: 0; font-size: var(--text-xs); color: var(--color-danger); }
+  .problem { margin: 0; overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--color-danger); }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scrim { padding-top: 0; align-items: flex-end; }
     .dialog { width: 100%; max-height: calc(100dvh - 24px); border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; border-bottom: none; }

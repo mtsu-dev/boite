@@ -55,6 +55,16 @@ export const strings = {
       body: 'Hand the task to another agent midway. It picks up the same conversation and its history.',
     },
 
+    /** Under the agents step's scenes: what the core really found, unlike the scenes. */
+    found: {
+      title: 'On this computer',
+      signedIn: 'Signed in',
+      signedOut: 'Not signed in',
+      none: 'No agent found yet',
+      more: '+{count}',
+      open: 'Open Settings, Providers'
+    },
+
     /** Dictation: what it does, and where this core stands on setting it up. */
     voice: {
       title: 'Talk instead of typing',

@@ -65,6 +65,41 @@ The native layout also runs after resize, scale and focus changes; macOS owns th
 sliding title bar in fullscreen. The multi-webview runtime does not apply the
 webview builder's traffic-light position, so the shell sets their AppKit frames.
 
+## WebKitGTK renderer on Linux
+
+Before the first webview, `before_webview` in
+`apps/shell/src-tauri/src/platform/posix.rs` sets
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` when `disable_dmabuf` says so: the NVIDIA
+proprietary driver is loaded (`/proc/driver/nvidia/version` exists, where the
+DMA-BUF renderer paints an empty window) or Boite runs from an AppImage
+(`APPIMAGE` or `APPDIR` is set). A value the user exported, `0` included, is
+left alone, so `WEBKIT_DISABLE_DMABUF_RENDERER=0` keeps the DMA-BUF renderer in
+an AppImage.
+
+The AppImage rule comes from a measurement on 2026-12-15: Debian 13, software
+GL driver, nightly 2.1.0-nightly.20261214.1, 1920x1080 window, the first-run tour
+open with its scene looping. Each figure is the `top` average over 20 s of the
+`WebKitWebProcess` (plus Xorg where given), in percent of one core. This
+nightly predates the AppImage change. It left DMA-BUF enabled unless overridden.
+
+| Build and environment | Web process | Xorg |
+|---|---|---|
+| AppImage, nightly default (DMA-BUF enabled) | 148 to 149 | 35 |
+| .deb, defaults | 25.5 | 32 |
+| AppImage, tour closed | 3.9 | |
+| .deb, tour closed | 1.6 | |
+| AppImage, `WEBKIT_DISABLE_DMABUF_RENDERER=1` (current default) | 12.0 | |
+| AppImage, `WEBKIT_DISABLE_COMPOSITING_MODE=1` | 11.2 | |
+| AppImage, `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` | 163.6 | |
+| .deb, `WEBKIT_DISABLE_COMPOSITING_MODE=1` | 34 | 20 |
+
+Turning compositing off helps the AppImage about as much but costs the .deb
+and drops accelerated CSS. The shell leaves compositing alone and disables
+DMA-BUF by default in AppImages and on the proprietary NVIDIA driver.
+The page also stills its animations by itself when frames come too slowly
+([development](development.md#slow-computers)) and loops the tour only while
+visible ([onboarding](onboarding.md#the-screens)).
+
 ## Remaining gaps
 
 | Area | Current behavior and consequence |
@@ -75,7 +110,7 @@ webview builder's traffic-light position, so the shell sets their AppKit frames.
 | Dictation on Linux | WebKitGTK ships with media capture off and Tauri answers no permission request, so the Linux app says dictation is unavailable. A browser client on the same core can dictate. |
 | macOS window | The window keeps the native frame and traffic lights over the title bar, and a menu bar with Edit items for copy and paste. Cmd+W and Cmd+Q belong to the page (`close-surface`, the held quit); Quit in the menu is a click. |
 | Linux window | The window manager draws the native title bar and chooses the window buttons, their order, resizing and title-bar actions. The app's toolbar contains navigation and thread actions without duplicate caption buttons. |
-| Environment | A desktop launch may have no locale: the core fills in a UTF-8 `LANG` when none of `LANG`, `LC_ALL` and `LC_CTYPE` is set. The macOS terminal starts a login shell, as Terminal.app does, so `~/.zprofile` (Homebrew) is read. An AppImage's runtime and GTK variables are removed from the core's environment, so agents run the system's GTK. On the NVIDIA proprietary driver the Linux shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`, unless the user set it either way, to avoid an empty window. |
+| Environment | A desktop launch may have no locale: the core fills in a UTF-8 `LANG` when none of `LANG`, `LC_ALL` and `LC_CTYPE` is set. The macOS terminal starts a login shell, as Terminal.app does, so `~/.zprofile` (Homebrew) is read. An AppImage's runtime and GTK variables are removed from the core's environment, so agents run the system's GTK. On the NVIDIA proprietary driver and inside an AppImage the Linux shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1`, unless the user set it either way ([WebKitGTK renderer](#webkitgtk-renderer-on-linux)). |
 | Notifications | Linux runs `notify-send --app-name=Boite` with the title and body as arguments. On macOS, the installed app sends through `UNUserNotificationCenter` under its bundle identity, with banners also available when Boite is focused. macOS asks for authorization on the first send and respects the system setting. A bare development executable skips delivery. A click on either platform does not open the thread. `notify_supported` is false on Linux without `notify-send`: the UI then turns the switch off and says so once. |
 | CLI discovery | Desktop startup adds common installation directories. It does not source shell configuration or discover arbitrary Node version-manager directories. A CLI available only in an interactive shell may remain unavailable. |
 | Provider installation | Install and login capabilities depend on each descriptor's OS profile. The bundled echo fixture does not prove a real provider's authentication or update command. See [providers](providers.md). |

@@ -134,7 +134,9 @@ than text. The page takes the app's theme and colors, and nothing turns it off.
   and Copy copies it.
 - A page the agent keeps as a file (`boite view`) shows Play again, View full
   size and Download over its corner when you point at it. On a phone the same
-  actions sit in a row under it.
+  actions sit in a row under it. Escape or the close button leaves full size,
+  even after a click inside the page, unless the page uses Escape itself.
+  Pages published before this change keep the close button only.
 - You can open Settings and return to the same conversation without losing
   your answers or slider positions. The page starts over if you select
   Play again or restart Boite.
