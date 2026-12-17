@@ -1,7 +1,14 @@
-import { expect } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { RpcErrorCode, USAGE_THREAD_TURNS_MAX } from '@boite/contracts';
 import { test } from '../../test/fake-client';
 import { dayEdges } from '../usage';
+
+// The fake ledger seeds its days from the wall clock: a run crossing midnight would compare two different ledgers.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 16, 12));
+});
+afterEach(() => vi.useRealTimers());
 
 test('usage.history filters one project, lists every project with removed ones, and names its rates', async ({ ready }) => {
   const { client } = await ready({ delayMs: 0 });
