@@ -434,6 +434,8 @@ machine** is on in its settings; only you turn it on or off.
   suggested; pick 15, 30 or 60 minutes, then **Allow**, or **Refuse**.
 - While it is open, the card shows the time left and every command, with its
   exit code and the end of its output. **Close now** ends the access at once.
+  If the machine does not confirm it, the card says "Could not confirm the
+  close" and the access stays open; press **Close now** again.
 - Once closed, the conversation keeps a line with why it closed, how many
   commands ran and failed, and the watched files that changed while it was
   open.

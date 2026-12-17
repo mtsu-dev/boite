@@ -35,7 +35,14 @@ out). Boite sends `open-request` (`boite_thread`, `minutes`, `reason`),
 `follow` stays open: `open`, then a `run` line before each command starts and
 an `exit` line when it ends, then `close` with the reason and the report of
 watched files changed. The follower attaches right after `grant`, before the
-agent is told, since BoiteOS runs no command without one.
+agent is told, since BoiteOS runs no command without one. Boite answers each
+`run` line with `{"ack":<n>}` on the same connection once the command is in
+its journal; BoiteOS starts command `n` only after that ack. A line the
+journal refuses is not acked, so its command never starts. Acks are the only
+lines Boite sends back.
+
+`open-request` facts carry up to 10 alerts and `alerts_more`, the count left
+out; the card shows it as "+N more" after the alerts.
 
 ## The card and the journal
 
@@ -45,7 +52,7 @@ the running turn, or under the last one. Its state (`HostAccessCard` in
 `expired`, `withdrawn` or `closed`. Each change rewrites the part
 (`message.part`), writes a `host.*` journal event (`host.request`,
 `host.grant`, `host.deny`, `host.run`, `host.exit`, `host.open`,
-`host.close`, `host.expire`, `host.withdraw`) and emits `host.updated`. The
+`host.close`, `host.close_failed`, `host.expire`, `host.withdraw`) and emits `host.updated`. The
 card keeps the last 50 commands and the last 2000 characters of each output
 tail. The pending and open cards are kept in the `host:cards` setting.
 
@@ -58,6 +65,11 @@ commands and failures Boite saw.
 - The owner, a paired device or the thread's own mochi calls `host.close`:
   a pending request is withdrawn, an open grant revoked. The card takes
   BoiteOS's close line and report when it comes within 5 seconds.
+- A revoke BoiteOS refuses, or a socket that does not answer, closes
+  nothing: `host.close` answers `closed: false` with the reason, the open
+  card shows "Could not confirm the close" (`grant.closeError`, journal event
+  `host.close_failed`) and keeps Close now, and the agent is told nothing.
+  The card closes when BoiteOS's close line comes or the stream ends.
 - A stream that ends with no close line: Boite revokes and closes the card as
   `stream_ended`.
 - A core that starts with a card still open revokes it and closes the card as
