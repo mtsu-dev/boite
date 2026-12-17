@@ -267,7 +267,16 @@
   function measureRoom(box: HTMLElement) {
     if (room && column && reservePrompt) {
       const row = anchors.nodes.get(reservePrompt);
-      const content = row ? column.getBoundingClientRect().bottom - row.getBoundingClientRect().top : box.clientHeight;
+      let content: number;
+      if (row) {
+        content = column.getBoundingClientRect().bottom - row.getBoundingClientRect().top;
+      } else {
+        // Scrolling into history unmounts the prompt. Keep its share of the
+        // scroll range until the real rows can be measured again.
+        const total = totals(rows);
+        const start = total[slots.indexOf(rows, reservePrompt)];
+        content = start === undefined ? box.clientHeight : (total[rows.length] ?? 0) - start - GAP;
+      }
       const height = Math.max(0, box.clientHeight - promptInset - (timelineEndRoom(box) ?? 20) - content);
       room.style.height = height + 'px';
     }
@@ -636,6 +645,7 @@
       untrack(markSeen);
     } else if (!glide.active) {
       behind = true;
+      if (reservePrompt) untrack(() => measureRoom(box));
       if (lastArrival !== before) untrack(() => unread.seeArrivalsIn(before, box, timelineEndRoom(box) ?? 20, id => anchors.nodes.get(id)));
     }
   });

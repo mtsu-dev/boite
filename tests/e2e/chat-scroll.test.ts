@@ -537,7 +537,7 @@ async function startTextReply() {
 }
 
 test('a reply that arrives in view is read, one that arrives below the fold is new', async () => {
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 844, deviceScaleFactor: 1, mobile: false });
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1024, deviceScaleFactor: 1, mobile: false });
   await page.navigate(url);
   await page.waitFor(`document.querySelector('${timeline}')`);
   await settled();
@@ -547,7 +547,7 @@ test('a reply that arrives in view is read, one that arrives below the fold is n
     const last = messages.findLast(message => message.role === 'assistant');
     messages.push({ ...JSON.parse(JSON.stringify(last)), id: '${id}', parts: [{ type: 'text', text: 'One more line.' }] });
   })()`);
-  const divider = `document.querySelector('[data-testid=unread-divider]')?.closest('article')?.dataset.mid ?? null`;
+  const divider = `(document.querySelector('[data-testid=unread-divider]')?.closest('article')?.dataset.mid ?? null)`;
   // A notch up leaves the live end, the room under the prompt still on screen: the reply lands in it, before the reader's eyes.
   await page.evaluate(`(() => {
     const box = document.querySelector('${timeline}');
@@ -561,18 +561,27 @@ test('a reply that arrives in view is read, one that arrives below the fold is n
   expect(await page.evaluate(divider)).toBeNull();
   expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('Jump to newest');
   // Far up the history, the next one comes in out of sight: it is new, and its line waits for the reader below.
-  await page.evaluate(`(() => { const box = document.querySelector('${timeline}'); box.dispatchEvent(new WheelEvent('wheel', { deltaY: -1500, bubbles: true })); box.scrollTop -= 1500; })()`);
+  await page.evaluate(`(() => { const box = document.querySelector('${timeline}'); box.dispatchEvent(new WheelEvent('wheel', { deltaY: -3000, bubbles: true })); box.scrollTop -= 3000; })()`);
+  await page.waitFor(`!document.querySelector('[data-mid="local:review"]')`);
   await settled();
+  // Unmounting the prompt must not shorten the scroll range and turn a
+  // partial scroll back down into a jump all the way to the live end.
+  expect(await page.evaluate<number>(`document.querySelector('[data-testid=prompt-room]').clientHeight`)).toBeGreaterThan(0);
   await arrive('m-below');
   await page.waitFor(`document.querySelector('${jump}')?.textContent.trim() === '1 new message'`);
-  // Short of the end, where reaching it would clear the line.
-  await page.evaluate(`document.querySelector('${timeline}').scrollTop += 1400`);
+  // Pages loaded above the reader can change the total height while away.
+  await settled();
+  await page.evaluate(`(() => {
+    const box = document.querySelector('${timeline}');
+    box.scrollTop = box.scrollHeight - box.clientHeight - 140;
+  })()`);
   await page.waitFor(`${divider} === 'm-below'`);
   // Once something is unread, a later reply landing in view adds to the count and leaves the line at the first one.
   await settled();
   await arrive('m-next');
   await page.waitFor(`document.querySelector('[data-mid="m-next"]')`);
   await settled();
+  expect(await page.evaluate(`document.querySelector('[data-mid="m-next"]').getBoundingClientRect().top < document.querySelector('${timeline}').getBoundingClientRect().bottom`)).toBe(true);
   expect(await page.evaluate(divider)).toBe('m-below');
   expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('2 new messages');
 }, 30_000);
