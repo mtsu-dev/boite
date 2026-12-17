@@ -358,7 +358,11 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
       await (await import('/src/lib/i18n.svelte.ts')).setLocaleSetting('fr');
       (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread.context = {tokens:190000, window:200000, at:Date.now()};
     })()`);
-    await page.waitFor('document.querySelector("[data-testid=context-trigger]")');
+    // The trigger already exists. The composer applies the wrapped bar height one frame after resize.
+    await page.waitFor(`(() => {
+      const bar = document.querySelector('[data-composer-bar]:has([data-testid=context-meter][data-level=full])');
+      return bar && parseFloat(getComputedStyle(bar).getPropertyValue('--bar-height')) === bar.offsetHeight;
+    })()`);
     await page.settleAnimations();
     expect(await page.evaluate<number>('document.querySelector("[data-testid=context-trigger]").getBoundingClientRect().bottom')).toBeLessThanOrEqual(520);
     // Wrapping and unwrapping the bar must not resize the field inside the observer callback.
