@@ -49,7 +49,7 @@ export function isolatedCli(ctx: SessionContext, env: Record<string, string>, di
           const isolated = launch({ ...ctx.launchPaths, cliDir, program: executable, executable, args: start.argv,
             cwd: root, home: env.HOME!, scratch });
           const cli = ws.data.child = ctx.spawnChild(isolated.command, isolated.args, {
-            cwd, agentRoot: false, env: { ...env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
+            cwd, agentRoot: false, env: { ...env, ...isolated.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
           });
           cli.stdin.on('error', () => {});
           cli.stdout.on('data', data => ws.send(Buffer.concat([Buffer.from([1]), data])));

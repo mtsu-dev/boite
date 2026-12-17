@@ -236,13 +236,42 @@ jobs:
       BOITE_TEST_SHARD: 2/2
     steps: *core-steps
 
-  core-linux-arm64:
-    name: Core tests (Linux arm64)
+  core-linux-arm64-1:
+    name: Core tests (Linux arm64) 1/2
     needs: changes
     if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"ubuntu-24.04-arm"')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 1/2
     steps: *core-steps
+
+  core-linux-arm64-2:
+    name: Core tests (Linux arm64) 2/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"ubuntu-24.04-arm"')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 2/2
+    steps: *core-steps
+
+  # The arm64 Linux job took 12 min 54 s to 14 min 41 s of its 15 on
+  # main and in the merge queue, then ran out of it there in the Xvfb step after
+  # it (run 50050747203, 2026-12-17): it runs in two shards under the name the
+  # ruleset requires.
+  linux-arm64-core:
+    name: Core tests (Linux arm64)
+    needs: [changes, core-linux-arm64-1, core-linux-arm64-2]
+    if: ${{ !cancelled() && needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"ubuntu-24.04-arm"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ needs.core-linux-arm64-1.result }} ${{ needs.core-linux-arm64-2.result }}
+        run: |
+          echo "Core tests (Linux arm64) 1/2 and 2/2: $RESULTS"
+          [ "$RESULTS" = 'success success' ]
 
   core-windows-x64-1:
     name: Core tests (Windows x64) 1/2

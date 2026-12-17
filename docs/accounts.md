@@ -1,14 +1,17 @@
 # Accounts
 
-An agent is the AI program that works in your conversations, such as Claude
-Code or Codex. Settings, Providers lists them, those to add under Add an agent.
-Boite runs each agent with your own sign-in. You can use the login you already
-have in a terminal, add a second account for the same agent, or send several
-agents through a subscription gateway.
+Open Settings, Providers on the machine that runs the agent. Expand its row
+to check the account before signing in. You can reuse [a command-line
+login](#your-command-line-login), [add another
+account](#add-a-second-account-for-the-same-agent) or use [a subscription
+proxy](#the-subscription-proxy).
 
 ## Sign in to an agent
 
-1. Open Settings, Providers.
+[See Providers on desktop](images/provider-connect.png) or [on a phone with owner access](images/provider-connect-phone.png).
+
+1. Find the agent in Providers. If it appears under Add an agent, follow
+   the [installation steps](supported-agents.md#connect-an-agent) first.
 2. On the agent's row, press Sign in.
 3. Press Open the sign-in page and finish in your browser. The row turns
    ready on its own.
@@ -175,5 +178,5 @@ path. Go accepts images in the current request only.
 - [Usage](usage.md): limits and quotas per account.
 - [Models](models.md): picking an agent, model and account.
 - [Plugins](plugins.md): the Douane plugin and account pools.
-- Technical reference: [accounts](internals/accounts.md),
+- See the technical reference on [accounts](internals/accounts.md),
   [providers](internals/providers.md#subscription-proxy).

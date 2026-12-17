@@ -1,17 +1,20 @@
 # Troubleshooting
 
-When something goes wrong, Boite keeps a log of its own problems on each
-machine. This page shows where to read it, how to send an anonymized report,
-and the known problems of each system.
+If the desktop app stops responding, [restart the local
+engine](#restart-an-unresponsive-desktop-app). If you can still open
+Settings, choose Diagnostics on the affected machine. Check Problems before
+exporting a report.
 
 ## Restart an unresponsive desktop app
 
 If Boite on this computer stops answering for 30 seconds, the desktop app can
-offer **Force restart**. Confirm to restart the local engine. Boite interrupts
+offer Force restart. Confirm to restart the local engine. Boite interrupts
 running turns and resumes those it can recover from their last saved state.
 An open incognito draft stays in the desktop app during the restart.
 
 ## Read the log
+
+![Diagnostics with grouped problems and the option to export anonymized logs](images/settings-diagnostics.png)
 
 Open Settings, Diagnostics. Each machine keeps its own log. The page works
 on the desktop and on a phone connected as the owner.
@@ -101,8 +104,8 @@ ones it started. Turn the switch off on the same page to stop it.
     The AppImage sets it for you; `WEBKIT_DISABLE_DMABUF_RENDERER=0` turns it
     back on.
   - `WEBKIT_DISABLE_COMPOSITING_MODE=1` draws without accelerated
-    compositing. It helps the AppImage about as much, and gains nothing with
-    the .deb.
+    compositing. It helps the AppImage about as much, but with the .deb it
+    costs more processor time and turns off accelerated drawing.
 - No built-in browser in the side panel: the Linux app offers your system
   browser instead.
 - Dictation says it is unavailable: the Linux app cannot use the microphone.
@@ -136,5 +139,5 @@ ones it started. Turn the switch off on the same page to stop it.
 - [Updates](updates.md): getting a fixed version.
 - [Privacy](privacy.md): what leaves your machine, reports included.
 - [Task manager](task-manager.md): processes and resources per machine.
-- Technical reference: [diagnostics](internals/diagnostics.md),
+- See the technical reference on [diagnostics](internals/diagnostics.md),
   [platform readiness](internals/portability.md).

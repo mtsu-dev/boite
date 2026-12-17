@@ -133,7 +133,7 @@ export const PORTABLE_ALL = [LINUX_X64, LINUX_ARM64, MACOS_ARM64, MACOS_X64];
 // publishes from only when green.
 // `shards` splits a runner's files over that many jobs, cut on recorded seconds
 // (scripts/ci/core-shards.ts): Linux x64 gates every pull request and Windows
-// is the slowest suite; both Macs' ran out of their 15 minutes. Each shard
+// is the slowest suite; both Macs' and Linux arm64's ran out of their 15 minutes. Each shard
 // is a job of its own in ci.yml.
 export type CoreRunner = { os: string; name: string; shards?: number };
 const CORE_QUEUE: CoreRunner[] = [
@@ -142,7 +142,7 @@ const CORE_QUEUE: CoreRunner[] = [
 ];
 export const CORE_ALL: CoreRunner[] = [
   CORE_QUEUE[0]!,
-  { os: 'ubuntu-24.04-arm', name: 'Linux arm64' },
+  { os: 'ubuntu-24.04-arm', name: 'Linux arm64', shards: 2 },
   CORE_QUEUE[1]!,
   { os: 'macos-15', name: 'macOS arm64', shards: 2 },
   { os: 'macos-15-intel', name: 'macOS x64', shards: 3 },

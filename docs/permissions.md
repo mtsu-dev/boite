@@ -1,8 +1,8 @@
 # Permissions
 
-A permission mode sets what the agent may do without asking you first. You
-pick it per conversation from the mode chip (Permissions) under the message
-box, and the agent asks in the chat for anything the mode does not cover.
+Choose Permissions below the message box. The button shows the current mode,
+such as Ask first. The modes and the actions that require approval depend on
+the agent. Check [your agent](#per-agent) before allowing unattended work.
 
 ## The modes
 
@@ -32,6 +32,8 @@ box, and the agent asks in the chat for anything the mode does not cover.
   still run.
 - A mode never answers a question for you. No limits does not fill in a form or
   complete a sign-in.
+
+![The permission menu for Claude with Ask first selected](images/permissions.png)
 
 ## Change the mode
 
@@ -122,4 +124,4 @@ account.
   ask before acting.
 - [Models](models.md): change the agent or model in a conversation.
 - [Secrets](secrets.md): give an agent a key without pasting it in the chat.
-- Technical reference: [providers](internals/providers.md#permission-modes).
+- See the technical reference on [providers](internals/providers.md#permission-modes).

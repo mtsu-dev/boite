@@ -2,6 +2,17 @@ import type { Translation } from '../../i18n.svelte';
 
 export const fr: Translation = {
   secrets: {
+    detected: 'Clé API détectée',
+    detectedMany: '{count} clés API détectées',
+    showKey: 'Afficher la clé {number}',
+    hideKey: 'Masquer la clé {number}',
+    tooMany: 'Seules les {max} premières clés sont affichées. Collez au maximum {max} clés à la fois pour les protéger.',
+    warning: "Les conversations des agents sont écrites en *CLAIR* sur le disque, et cette clé sera envoyée en *CLAIR* à l’agent. Vous feriez mieux de la protéger.",
+    warningMany: "Les conversations des agents sont écrites en *CLAIR* sur le disque, et ces clés seront envoyées en *CLAIR* à l’agent. Vous feriez mieux de les protéger.",
+    protect: 'Protéger la clé',
+    protectMany: 'Protéger les clés',
+    pasteAnyway: 'Coller quand même (pas bien)',
+    failed: 'Impossible de protéger la clé. Rien n’a été collé. Vérifiez la connexion et mettez Boite à jour sur la machine hôte.',
     cardLabel: "Secret demandé par l'agent",
     fieldLabel: 'Valeur de {name}',
     save: 'Envoyer',
@@ -11,6 +22,7 @@ export const fr: Translation = {
     neverShown: "Jamais montrée à l'agent",
     fieldPlaceholder: "Collez la valeur. Jamais montrée à l'agent.",
     decline: 'Refuser',
+    plainLinkPaste: 'Protégez la clé depuis le PC ou en HTTPS.',
     plainLink: 'Réponds depuis le PC ou en HTTPS',
     saved: '{name} envoyé pour un usage unique',
     keptUntil: "{name} gardé jusqu'à {time}",

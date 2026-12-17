@@ -1020,11 +1020,11 @@ test('file triggers anchor symlinked project roots, reject ancestor symlink esca
   symlinkSync(realRoot, linkedRoot, process.platform === 'win32' ? 'junction' : 'dir');
   const linkedProject = await owner.call('projects.add', { path: linkedRoot, name: 'Linked' });
   const { agent: linkedAgent, threadId: linkedThread } = await makeAgent(h, owner, { projectIds: [linkedProject.id] });
-  const { trigger: linkedTrigger } = await saveWatching(linkedRoot, linkedAgent.id, {
+  const { trigger: linkedTrigger, seen } = await saveWatching(linkedRoot, linkedAgent.id, {
     kind: 'file', projectId: linkedProject.id, patterns: ['*.txt'], debounceMs: 50,
   });
   expect(read(linkedTrigger).watchUnavailable).toBeUndefined();
-  writeFileSync(join(realRoot, 'hello.txt'), '');
+  await writeUntilSeen(seen, 'hello.txt', () => writeFileSync(join(realRoot, 'hello.txt'), ''));
   await waitFor(() => driver.prompts.get(linkedThread)?.length === 2 && settled(h, linkedThread));
   expect(driver.prompts.get(linkedThread)!.at(-1)).toContain('hello.txt');
 

@@ -1,3 +1,4 @@
+import { checkPaste } from './secrets';
 import { noteUserMessage } from './checklist';
 import { attachmentError, previewPrompt, previewReferencesError, providerSupportsSteering, type MessagePart, type Message, type RpcParams } from '@boite/contracts';
 import type { FakeContext } from './context';
@@ -25,6 +26,7 @@ export async function steerUser(ctx: FakeContext, params: RpcParams<'turns.steer
     if (previous.content !== content) throw refusal('clientRequestId was already used for different content');
     return { accepted: true };
   }
+  checkPaste(ctx, thread, params.prompt);
   const runs = thread.turns.find(turn => turn.id === params.turnId)?.execution ?? thread;
   const provider = ctx.providers.find(provider => provider.id === runs.providerId);
   if (!provider) throw ctx.notFound('provider', runs.providerId);

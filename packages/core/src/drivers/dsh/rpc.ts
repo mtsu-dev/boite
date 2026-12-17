@@ -32,7 +32,7 @@ export class DshPeer {
         executable: launch.executable, program, cwd, home: config.home, scratch: config.dir,
         args: [...launch.prefix, ...os?.launch?.args ?? [], '--profile', 'sdk', '--patch', config.patch],
       });
-      this.#child = ctx.spawnChild(isolated.command, isolated.args, { env: config.env, cwd, cliDir: config.cliDir });
+      this.#child = ctx.spawnChild(isolated.command, isolated.args, { env: { ...config.env, ...isolated.env }, cwd, cliDir: config.cliDir });
     } catch (error) { config.dispose(); throw error; }
     const child = this.#child;
     const exit = () => {

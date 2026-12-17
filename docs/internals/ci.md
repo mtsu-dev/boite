@@ -291,8 +291,8 @@ Core changes run the full core suite on Windows and Linux x64 in the queue.
 Only [isolated test edits](#merge-queue) narrow the Windows shards. Main and
 full runs also cover Linux ARM64 and both Macs. A pull request runs the suite
 on Linux x64, plus Windows for protection
-inputs ([pull request runs](#pull-request-runs)). The Linux arm64 job and the
-first Linux x64 shard then install `xvfb` and `libxcomposite1` with apt and run
+inputs ([pull request runs](#pull-request-runs)). The first Linux arm64 and
+Linux x64 shards then install `xvfb` and `libxcomposite1` with apt and run
 `packages/core/test/window-capture-x11.test.ts` alone under `xvfb-run` at
 1280x1024x24: the X11 backend of `boite window` lists, captures and fails on
 windows the test itself creates, through Composite and without it. The suite
@@ -599,9 +599,11 @@ even when old logs still mention them.
 
 The first record (2026-11-17) was rebuilt from three runs' logs before the
 runner printed seconds, replaying its four workers from each file's end time.
-The Linux arm64 suite stays single, off the longest path. The arm64 Mac runs
-two shards and the Intel Mac runs three, each with a 15-minute limit
-(see [Check names](#check-names)). The
+Linux arm64 and the arm64 Mac run two shards and the Intel Mac runs three,
+each with a 15-minute limit (see [Check names](#check-names)). The Linux arm64
+job took 12 min 54 s to 14 min 41 s of its 15 on main and in the merge queue,
+and ran out of it there in the Xvfb step after the suite (run 50050747203,
+2026-12-17). The
 arm64 Mac's took 13 min 23 s to 14 min 57 s of its job's 15 in the merge queue
 and ran out of it there, cut in its last file (run 46922391743, 2026-12-02).
 The Intel Mac's on 2026-11-20 took 13 min
@@ -739,7 +741,9 @@ A pull request is checked twice:
   a `## Bundle size` heading. The body is read when the job runs: after
   editing it, rerun the failed jobs (`gh run rerun <run-id> --failed`).
 - Against a ceiling: the sizes `bundle-size.yml` kept for the newest published
-  nightly or release, plus 2 %. A reason does not lift it; only publishing
+  nightly or release, plus 2 %. Newest means the latest build commit
+  (`created_at`), not the latest publication: the 2026-12-15 nightly,
+  published after the 16th's, held the ceiling one build back. A reason does not lift it; only publishing
   does. A pull request fails it only for what it adds: when its base is
   already above the ceiling, the measure fails only if the pull request grows
   it, and otherwise the job summary lists it under "Above the ceiling before

@@ -137,9 +137,13 @@ test.skipIf(process.platform !== 'darwin' && !(bin && process.platform === 'linu
     // Prefer Homebrew's dynamically linked Node even when CI prepends a standalone build.
     const brew = '/opt/homebrew/bin/node';
     const node = process.platform === 'darwin' && existsSync(brew) ? brew : Bun.which('node')!;
+    const config = '/opt/homebrew/etc/openssl@3/openssl.cnf';
     const script = `
       const fs = require('node:fs'), net = require('node:net');
       if (process.platform === 'darwin') fs.readFileSync('/System/Library/CoreServices/SystemVersion.plist');
+      if (${existsSync(config)}) require('node:assert').throws(
+        () => fs.openSync(${JSON.stringify(config)}, 'r'), e => ['EPERM', 'EACCES'].includes(e.code));
+      require('node:crypto').createHash('sha256').update('dsh').digest();
       fs.closeSync(fs.openSync(process.env.HOME + '/..', 'r'));
       net.connect(${relay.port}, '127.0.0.1').on('connect', function () {
         this.end();
@@ -147,8 +151,8 @@ test.skipIf(process.platform !== 'darwin' && !(bin && process.platform === 'linu
           .on('error', e => process.exit(['EPERM', 'EACCES'].includes(e.code) ? 0 : 2));
       });
     `;
-    const { command, args } = processPlatform.isolateAgent!({ executable: node, program: node, args: ['-e', script], home, cwd, scratch });
-    const result = Bun.spawnSync({ cmd: [command, ...args], cwd, env: { HOME: home }, stderr: 'pipe', timeout: 5000 });
+    const { command, args, env } = processPlatform.isolateAgent!({ executable: node, program: node, args: ['-e', script], home, cwd, scratch });
+    const result = Bun.spawnSync({ cmd: [command, ...args], cwd, env: { HOME: home, ...env }, stderr: 'pipe', timeout: 5000 });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
   } finally { daemon?.stop(true); relay.stop(true); await removeDir(root); }
 });

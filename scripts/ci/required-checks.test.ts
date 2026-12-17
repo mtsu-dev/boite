@@ -70,16 +70,17 @@ test('a sharded check reports through one job of its name, which fails unless ev
   const ci = loadWorkflow('ci.yml');
   const shards = shardJobs(ci.jobs);
   const suites = {
-    arm64: ['core-macos-arm64-1', 'core-macos-arm64-2'],
-    x64: ['core-macos-x64-1', 'core-macos-x64-2', 'core-macos-x64-3'],
+    'Linux arm64': ['core-linux-arm64-1', 'core-linux-arm64-2'],
+    'macOS arm64': ['core-macos-arm64-1', 'core-macos-arm64-2'],
+    'macOS x64': ['core-macos-x64-1', 'core-macos-x64-2', 'core-macos-x64-3'],
   };
   expect([...shards.keys()]).toEqual(Object.values(suites).flat());
   const names = requiredChecks(files);
-  for (const [arch, ids] of Object.entries(suites)) {
+  for (const [runner, ids] of Object.entries(suites)) {
     type Step = { run?: string; env?: Record<string, string> };
-    const check = `macos-${arch}-core`;
+    const check = `${runner.toLowerCase().replace(' ', '-')}-core`;
     const job = ci.jobs[check] as Job & { steps: Step[] };
-    expect(job.name).toBe(`Core tests (macOS ${arch})`);
+    expect(job.name).toBe(`Core tests (${runner})`);
     expect(names).toContain(job.name!);
     expect(job.needs).toEqual(['changes', ...ids]);
     for (const id of ids) {

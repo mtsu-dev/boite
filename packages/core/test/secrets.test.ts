@@ -177,6 +177,7 @@ test('project keys and replacement are unavailable, and an agent only reads comp
   try {
     expect(await agent.call('secrets.list', { threadId })).toMatchObject({ secrets: [], storage: 'memory', encrypted: true });
     expect(await thrown(agent.call('secrets.list', { projectId }))).toThrow();
+    expect(await thrown(agent.call('secrets.protect', { threadId, values: [secretValue()], lifetime: 'hour' }))).toThrow();
     expect(await thrown(agent.call('secrets.answer', { threadId, requestId: 'sreq_whatever', declined: true }))).toThrow();
     expect(await thrown(agent.call('secrets.ask', { threadId, name: 'API_KEY', reason: 'again', replace: true } as never))).toThrow('replace');
     expect(await thrown(agent.call('secrets.use', { threadId, ref: 'secret:project/API_KEY', use: { ...quiet, cwd: h.dataDir } }))).toThrow('temporary');
@@ -229,6 +230,7 @@ test('a phone answers over an encrypted link only, and declines over any', async
   const plain = await pair({ host: 'phone.example' });
   try {
     expect(await plain.call('secrets.list', { projectId })).toMatchObject({ encrypted: false, secrets: [] });
+    expect(await thrown(plain.call('secrets.protect', { threadId, values: [secretValue()], lifetime: 'hour' }))).toThrow('encrypted link');
     const card = await openCard(h, owner, threadId, 'API_KEY');
     expect(await thrown(plain.call('secrets.answer', { threadId, requestId: card.requestId, value: secretValue(), keep: false }))).toThrow('encrypted link');
     expect(cardPart(h, threadId, card.requestId)?.status).toBe('pending');

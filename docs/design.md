@@ -1,10 +1,15 @@
 # Design canvas
 
-Design canvas is an [experiment](experiments.md). In Settings, Experiments,
-turn on Design canvas.
+Use Design to compare screens and point out changes without describing their
+location in words. In a Nightly or Dev build, open Settings, Experiments and
+turn on [Design canvas](experiments.md).
 
 Open the [right panel](panel.md) and choose Design, or press G while the
 panel menu is open. Pick a design by name, create one or choose Import.
+
+![Two artboards, a minimap and shared design tokens](images/design.png)
+
+[See one artboard at a time on a phone](images/design-phone.png).
 
 ## Review a design
 
