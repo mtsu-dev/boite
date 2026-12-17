@@ -159,7 +159,7 @@
   h2 { margin: 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--text-md); overflow-wrap: anywhere; }
   .version { flex: none; font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 400; color: var(--color-muted-foreground); }
   .author { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
-  .body { flex: 1; min-height: 0; overflow: auto; padding: 4px 18px 16px; display: grid; gap: 4px; align-content: start; }
+  .body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 4px 18px 16px; display: grid; gap: 4px; align-content: start; }
   .description { margin: 10px 0 4px; font-size: var(--text-sm); line-height: 1.5; color: var(--color-muted-foreground); }
   .group { padding-top: 10px; }
   .group + .group { border-top: 1px solid var(--color-border); margin-top: 6px; }

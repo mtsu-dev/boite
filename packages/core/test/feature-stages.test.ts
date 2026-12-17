@@ -12,6 +12,8 @@ const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
 const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
 const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio'];
+/** The switches tagged `dev`: listed in a Dev build only. */
+const DEV_ONLY: ExperimentId[] = ['dexter-pointer'];
 /** The finished features: on in every build, with no switch. */
 const FINISHED = EXPERIMENT_IDS.filter(id => EXPERIMENT_STAGES[id] === 'release');
 const report = (experiments: ExperimentId[]): ClientPreferences => ({ app: 'app-desktop-0001', language: 'en', experiments, labels: {} });
@@ -36,7 +38,7 @@ test('a version without a prerelease part is a Release; Nightly and Dev list the
 
   // Every switch has a stage, and the sort is the one the docs state.
   expect(Object.keys(EXPERIMENT_STAGES).sort()).toEqual([...EXPERIMENT_IDS].sort());
-  expect([RELEASE, NIGHTLY, DEV].map(version => listedExperiments(version))).toEqual([[], NIGHTLY_SWITCHES, NIGHTLY_SWITCHES]);
+  expect([RELEASE, NIGHTLY, DEV].map(version => listedExperiments(version))).toEqual([[], NIGHTLY_SWITCHES, [...NIGHTLY_SWITCHES, ...DEV_ONLY]]);
 
   // Finished features are on whatever a device stored, in every build; the experiment only where chosen and listed.
   for (const version of [RELEASE, NIGHTLY, DEV]) expect(effectiveExperiments([], version), version).toEqual(FINISHED);
@@ -91,11 +93,14 @@ test('a dev feature exists in a Dev build only, a nightly one in a Nightly and a
 test('a build is compiled with one constant for its kind and one flag per tagged feature', () => {
   const dev = { ...EXPERIMENT_STAGES, 'resident-agents': 'dev' } as const;
   const nightly = { ...EXPERIMENT_STAGES, 'resident-agents': 'nightly' } as const;
-  const flags = (on: boolean) => Object.fromEntries(NIGHTLY_SWITCHES.map(id => [featureFlag(id), String(on)]));
+  const flags = (on: boolean, dev = false) => Object.fromEntries([
+    ...NIGHTLY_SWITCHES.map(id => [featureFlag(id), String(on)]),
+    ...DEV_ONLY.map(id => [featureFlag(id), String(dev)]),
+  ]);
   expect(featureDefines(RELEASE, dev)).toEqual({ __BOITE_BUILD_KIND__: '"release"', __BOITE_HAS_RESIDENT_AGENTS__: 'false', ...flags(false) });
   expect(featureDefines(NIGHTLY, dev)).toEqual({ __BOITE_BUILD_KIND__: '"nightly"', __BOITE_HAS_RESIDENT_AGENTS__: 'false', ...flags(true) });
   expect(featureDefines(NIGHTLY, nightly)).toEqual({ __BOITE_BUILD_KIND__: '"nightly"', __BOITE_HAS_RESIDENT_AGENTS__: 'true', ...flags(true) });
-  expect(featureDefines(DEV, dev)).toEqual({ __BOITE_BUILD_KIND__: '"dev"', __BOITE_HAS_RESIDENT_AGENTS__: 'true', ...flags(true) });
+  expect(featureDefines(DEV, dev)).toEqual({ __BOITE_BUILD_KIND__: '"dev"', __BOITE_HAS_RESIDENT_AGENTS__: 'true', ...flags(true, true) });
   expect(featureDefines(RELEASE)).toEqual({ __BOITE_BUILD_KIND__: '"release"', ...flags(false) });
   // From source nothing is compiled out, and a finished feature is in every bundle.
   expect(featureCompiled('resident-agents')).toBe(true);

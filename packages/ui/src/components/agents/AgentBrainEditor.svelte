@@ -111,5 +111,5 @@
   .agent-notebook summary code { flex: none; }
   .agent-notebook-about { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); }
   .agent-notebook-size { flex: none; margin-left: auto; font-size: var(--text-xs); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
-  .agent-notebook pre { max-height: 60vh; margin: 0; padding: 0 10px 10px; overflow: auto; font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .agent-notebook pre { max-height: 60vh; margin: 0; padding: 0 10px 10px; overflow-x: hidden; overflow-y: auto; font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

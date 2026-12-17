@@ -3,7 +3,12 @@ import { invalidParams, refused } from './errors.ts';
 import { shownAccount } from './account-login-revision.ts';
 
 export function registerAccountMethods(core: Core): void {
-  core.router.register('accounts.list', () => core.accounts.list().map(account => shownAccount(core, account)));
+  core.router.register('accounts.list', () => {
+    const accounts = core.accounts.list().map(account => shownAccount(core, account));
+    // A client is up and asking: the background identity read waits for that rather than slowing startup.
+    core.accounts.identities.start();
+    return accounts;
+  });
   core.router.register('accounts.threads', (params) => ({ count: core.accounts.threadCount(params.accountId) }));
   core.router.register('accounts.add', (params) => {
     if (typeof params.label !== 'string') throw refused('an account needs a label', { field: 'label' });

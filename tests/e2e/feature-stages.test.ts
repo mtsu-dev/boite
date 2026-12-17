@@ -7,7 +7,7 @@ import { startDevUi } from './lib/ui.ts';
 
 /*
  * The stages of `EXPERIMENT_STAGES` as a person meets them: a Dev build has
- * an Experiments page with the one experiment, off until chosen, a Release
+ * an Experiments page with device switches off until chosen, a Release
  * has no such page, the five features that were experiments have no gate
  * left, and Bots are there on a profile that stored nothing. The in-memory
  * core says its version (`?fake=1&version=`), the way a real hello does.
@@ -48,7 +48,7 @@ async function capture(name: string) {
 }
 
 for (const [name, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
-  test(`${name}: a Dev build lists the seven experiments, the app's off with nothing stored`, async () => {
+  test(`${name}: a Dev build lists the experiments, the app's off with nothing stored`, async () => {
     await open('', size);
     expect(await page.evaluate(`localStorage.getItem('boite.experiments')`)).toBeNull();
     await page.evaluate(`window.__boiteTest.workspace.active.showSettings('experiments')`);
@@ -67,6 +67,7 @@ for (const [name, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
       ['experiment-background-compaction', false],
       ['experiment-device-stream', false],
       ['experiment-codex-computer-use', false],
+      ['experiment-dexter-pointer', false],
     ]);
     await capture(`dev-settings-${name}.png`);
     await page.evaluate(`localStorage.removeItem('boite.experiments.build')`);

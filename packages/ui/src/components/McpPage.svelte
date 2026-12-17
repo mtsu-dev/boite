@@ -321,7 +321,7 @@
 </div>
 
 <style>
-  .mcp-page { flex: 1 1 auto; overflow: auto; align-content: start; padding: var(--space-4); }
+  .mcp-page { flex: 1 1 auto; overflow-x: hidden; overflow-y: auto; align-content: start; padding: var(--space-4); }
   .mcp-page.phone { overflow: visible; padding-top: var(--space-2); }
   @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .mcp-page:not(.phone) { padding: var(--space-5) max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)) var(--space-8); }

@@ -394,7 +394,7 @@
   .member { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 2px 8px 2px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-full); font-size: var(--text-xs); }
   .member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .timeline { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+  .timeline { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
   /* Under the member chips a line scrolled out fades whole, as the conversation's does (MessageList.svelte), never cut through its letters.
      The edges are flex items: they give back the gap the column puts after and before them. */
   .timeline { --scroll-edge-top: 12px; --scroll-edge-bottom: 12px; }
@@ -457,7 +457,7 @@
 
   /* A short window gives the answers no room of their own: the whole salon scrolls as one, nothing cut. */
   @media (max-height: 520px) {
-    .salon { overflow-y: auto; }
+    .salon { overflow-x: hidden; overflow-y: auto; }
     .timeline { flex: none; min-height: auto; overflow: visible; }
   }
 

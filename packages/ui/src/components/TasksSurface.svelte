@@ -443,6 +443,7 @@
     flex-direction: column;
     min-height: 0;
     height: 100%;
+    overflow-x: hidden;
     overflow-y: auto;
     padding-bottom: 12px;
   }

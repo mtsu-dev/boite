@@ -214,7 +214,7 @@
   header { padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); border-bottom: 1px solid var(--color-border); }
   header button, .time { margin-left: auto; }
   header button :global(svg) { color: var(--color-foreground); }
-  .scroll { padding: var(--space-3); overflow-y: auto; overscroll-behavior: contain; }
+  .scroll { padding: var(--space-3); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .current { padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-active); }
   .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .detail { margin-top: var(--space-1); }

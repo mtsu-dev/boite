@@ -19,6 +19,7 @@ import { AgentMailboxes } from './mail/mailboxes.ts';
 import { AgentProjects } from './projects.ts';
 import { AgentNewSessions } from './new-session.ts';
 import { GroupBots, remoteGrant } from './group-bots.ts';
+import { MochiRoster } from './roster.ts';
 import { GroupBotHost } from './group-host.ts';
 import { AgentSettingCards, registerAgentSettingMethods } from './setting-cards.ts';
 import { AgentDecisions } from './decisions.ts';
@@ -100,6 +101,8 @@ export class AgentStore {
   readonly group: GroupBots;
   /** The bots of the other machines of the group on this machine's projects (group-host.ts). */
   readonly groupHost: GroupBotHost;
+  /** Who the other mochis are, here and on the group's other machines (`roster.ts`). */
+  readonly roster: MochiRoster;
   readonly memory: MemoryKeeper;
   /** The passes of routines run apart, and their checkpoints (apart.ts). */
   readonly apart: ApartRuns;
@@ -145,7 +148,7 @@ export class AgentStore {
     });
     for (const session of this.records.list('session')) this.#threads.set(session.threadId, session.agentId);
     this.entrusted = new AgentEntrustments(core, this);
-    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.apart = new ApartRuns(core, this); this.settingCards = new AgentSettingCards(core, this); this.decisions = new AgentDecisions(core, this);
+    this.projects = new AgentProjects(core, this); this.group = new GroupBots(core, this); this.roster = new MochiRoster(core, this); this.groupHost = new GroupBotHost(core); this.memory = new MemoryKeeper(core, this); this.apart = new ApartRuns(core, this); this.settingCards = new AgentSettingCards(core, this); this.decisions = new AgentDecisions(core, this);
     this.newSessions = new AgentNewSessions(core);
     this.merges = new BotMerges(core, this, {
       createThread: (agent, lost) => this.#createThread(agent, lost),
@@ -178,7 +181,7 @@ export class AgentStore {
   close(): void {
     this.triggers.close();
     this.mail.close();
-    this.#off(); this.projects.close(); this.group.close(); this.groupHost.close(); this.memory.close(); this.apart.close(); this.settingCards.close();
+    this.#off(); this.projects.close(); this.group.close(); this.roster.close(); this.groupHost.close(); this.memory.close(); this.apart.close(); this.settingCards.close();
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }

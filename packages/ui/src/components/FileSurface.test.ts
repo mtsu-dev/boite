@@ -12,7 +12,7 @@ test.each([
   ['files.read path does not exist: run/agent.sock', strings.files.notFound, 'Boite looked for run/agent.sock in /work.']
 ])('a read refused with "%s" is named for what it is', async (error, title, detail) => {
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'run/agent.sock' },
     panel: { read: async () => ({ ok: false, error }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
@@ -33,7 +33,7 @@ test.each([
 ])('a .pdf holding %j is previewed: %s', async (text, previewed) => {
   const content = { kind: 'binary', path: 'docs/report.pdf', bytes: text.length, modifiedAt: 0, mime: 'application/pdf', url: '/file/abc', data: btoa(text) };
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'docs/report.pdf' },
     panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
@@ -55,7 +55,7 @@ test.each([[300, true], [0, false], [480, false]])('a head of %i px gives the fi
   head.room = room;
   const content = { kind: 'text', path: 'docs/README.md', bytes: 7, modifiedAt: 0, text: '# Notes', language: 'markdown' };
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'docs/README.md' },
     panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
@@ -78,7 +78,7 @@ test.each([[300, true], [0, false], [480, false]])('a head of %i px gives the fi
 test.each([['image/png', 100], ['image/svg+xml', 871]])('a 48 px %s in a 418 px panel opens at %i%%', async (mime, percent) => {
   const content = { kind: 'image', path: 'pixmaps/logo', bytes: 1000, modifiedAt: 0, mime, url: '/file/logo' };
   const props = {
-    store: { openThread: { id: 't', cwd: '/work' }, owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
     surface: { id: 'file-1', kind: 'file', path: 'pixmaps/logo' },
     panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
   } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
@@ -92,6 +92,43 @@ test.each([['image/png', 100], ['image/svg+xml', 871]])('a 48 px %s in a 418 px 
     Object.defineProperty(image, 'naturalHeight', { value: 48 });
     image.dispatchEvent(new Event('load'));
     await vi.waitFor(() => expect(document.querySelector('[data-testid=file-zoom]')?.textContent).toBe(`${percent}%`));
+  } finally {
+    await unmount(app);
+    document.body.innerHTML = '';
+  }
+});
+
+// A Markdown file read as raw text: it opens as its page, the head switches to the source and shows both side by side.
+test('a Markdown file opens as its page and switches to its source or both', async () => {
+  const content = { kind: 'text', path: 'docs/NOTES.md', bytes: 40, modifiedAt: 0, text: '# Notes\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n', language: 'markdown' };
+  const props = {
+    store: { openThread: { id: 't', cwd: '/work' }, threads: [], owner: true, readFile: vi.fn(), writeFile: vi.fn() },
+    surface: { id: 'file-md', kind: 'file', path: 'docs/NOTES.md' },
+    panel: { read: async () => ({ ok: true, value: content }), draft: () => null, disk: () => null, outgoing: () => null, edited: () => {}, save: vi.fn() }
+  } as unknown as NonNullable<Parameters<typeof FileSurface>[1]>;
+  const app = mount(FileSurface, { target: document.body, props });
+  const $ = (id: string) => document.querySelector<HTMLElement>(`[data-testid=${id}]`);
+  try {
+    await vi.waitFor(() => expect($('file-preview')?.querySelector('#notes')?.textContent).toBe('Notes'));
+    expect($('file-preview')!.querySelector('table')).not.toBeNull();
+    expect($('file-editor')).toBeNull();
+    expect($('file-markdown-toggle')!.getAttribute('aria-label')).toBe(strings.files.editSource);
+
+    $('file-markdown-toggle')!.click();
+    await vi.waitFor(() => expect($('file-editor')).not.toBeNull());
+    expect($('file-preview')).toBeNull();
+    expect($('file-markdown-toggle')!.getAttribute('aria-label')).toBe(strings.files.showPage);
+
+    $('file-markdown-split')!.click();
+    await vi.waitFor(() => expect($('file-split')).not.toBeNull());
+    expect($('file-split')!.querySelector('[data-testid=file-editor]')).not.toBeNull();
+    expect($('file-split')!.querySelector('[data-testid=file-preview] #notes')).not.toBeNull();
+    expect($('file-markdown-split')!.getAttribute('aria-pressed')).toBe('true');
+
+    // Leaving the split goes back to the view it came from, the source here.
+    $('file-markdown-split')!.click();
+    await vi.waitFor(() => expect($('file-split')).toBeNull());
+    expect($('file-editor')).not.toBeNull();
   } finally {
     await unmount(app);
     document.body.innerHTML = '';

@@ -49,14 +49,24 @@ holds the project; you follow them from your desktop or your phone.
 
 Boite is open source and in beta. The
 [download page](https://github.com/mtsu-dev/boite/releases) has builds for
-Windows, macOS and Linux, including Apple Silicon and Linux ARM64.
+Windows, macOS and Linux, including Apple Silicon and Linux ARM64. Or install
+the latest stable release with one command:
+
+```sh
+# Linux and macOS
+curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh
+```
+
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1 | iex
+```
 
 > [!WARNING]
-> Current downloads are nightly prereleases. They are unstable and may contain
-> bugs or unfinished changes. Back up your Boite data before installing or
-> switching channels.
+> Nightly prereleases are unstable and may contain bugs or unfinished changes.
+> Back up your Boite data before installing or switching channels.
 
-1. Download and install Boite for your system.
+1. Install Boite for your system.
 2. In Settings, Providers, connect your agents. Boite installs them when it
    can, and you sign in with your existing accounts.
 3. Open a project folder, pick a model and send a first message.
@@ -83,7 +93,15 @@ bun install --frozen-lockfile
 bun run dev:ui
 ```
 
-Open the local URL with `?fake=1` to use it without any agent.
+Open the local URL with `?fake=1` to use it without any agent. To build the
+desktop app, with Rust and the system packages in place:
+
+```sh
+bun run build:shell
+```
+
+[Build from source](docs/internals/building.md) gives the full sequence for
+each system and where the installers land.
 [Contributing](CONTRIBUTING.md) covers what we accept and the checks;
 [development](docs/internals/development.md) covers the real core, desktop
 builds and how the media on this page is recorded.

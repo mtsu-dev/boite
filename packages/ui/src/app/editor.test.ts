@@ -3,8 +3,10 @@ import { flushSync } from 'svelte';
 import type { ThreadId } from '@boite/contracts';
 import { restoreThread } from '../lib/archive';
 import { store } from '../lib/store.svelte';
-import { openWorkbench, query, test, treePaths, type, waitFor } from '../test/app';
+import { openWorkbench as openBench, query, test, treePaths, type, waitFor } from '../test/app';
 import { appViews } from '../lib/app-views';
+import { pickMarkdownView } from '../lib/markdown-view.svelte';
+import { rightPanel } from '../lib/right-panel.svelte';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 
@@ -12,6 +14,20 @@ vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 beforeAll(async () => {
   await appViews.RightPanel.load();
 }, 60_000);
+
+// These tests type in the editor: the Markdown files they open show their source, not their page.
+async function openWorkbench(): Promise<void> {
+  await openBench();
+  sourceFirst();
+}
+
+/** A panel is new again once its thread was archived: it takes the pick again. */
+function sourceFirst(): void {
+  for (const thread of ['t-trace', 't-bench']) {
+    const panel = rightPanel.for(store.threadKey(thread));
+    for (const path of ['README.md', 'docs/guide/tree.md', 'docs/guide/editor.md']) pickMarkdownView(panel, `file:${path}`, 'source');
+  }
+}
 
 test('the file tree lists the root, expands a directory on click and opens a file on its own tab', async () => {
   await openWorkbench();
@@ -383,6 +399,7 @@ test('a thread archived and restored while its save is out learns what that save
   await clickSave();
   await store.archive('t-trace');
   await restoreThread(store, 't-trace');
+  sourceFirst();
   await store.open('t-trace');
   store.panel.openFile('docs/guide/tree.md');
   await waitFor(() => document.querySelector<HTMLTextAreaElement>('[data-testid=file-text]')?.value === original);
@@ -518,6 +535,66 @@ test('the same path in two threads is two editors: a save in one never turns the
   expect(store.panel.draft(file.id)).toBeUndefined();
   await waitFor(() => document.querySelector<HTMLTextAreaElement>('[data-testid=file-text]')?.value === sent);
   store.panel.closeAll();
+});
+
+test('a Markdown tab keeps its own view per thread, its editor across the split, and shows a line asked for later', async () => {
+  await openWorkbench();
+  const path = 'docs/panel.md';
+  const button = (id: string) => query<HTMLButtonElement>(`[data-testid=file-markdown-${id}]`);
+  const view = () => document.querySelector<HTMLElement>('[data-testid=file-markdown-toggle]')?.dataset.view;
+  const text = () => query<HTMLTextAreaElement>('[data-testid=file-text]');
+  store.panel.openFile(path);
+  await waitFor(() => !!document.querySelector('[data-testid=file-preview]')?.textContent);
+
+  // The source, scrolled, then both: the same editor at the same place, its colors with it.
+  button('toggle').click();
+  flushSync();
+  await waitFor(() => !!document.querySelector('[data-testid=file-text]'));
+  await edit(`${text().value}${'line\n'.repeat(120)}`);
+  await waitFor(() => !!document.querySelector('[data-testid=file-syntax]'));
+  const editor = text();
+  editor.scrollTop = 300;
+  editor.dispatchEvent(new Event('scroll'));
+  flushSync();
+  button('split').click();
+  flushSync();
+  expect(text()).toBe(editor);
+  expect(editor.scrollTop).toBe(300);
+  expect(query('[data-testid=file-syntax]').style.transform).toContain('-300px');
+
+  // A tab switch and back keeps the split, and the split goes back to the source it came from.
+  store.panel.openFiles();
+  await waitFor(() => !document.querySelector('[data-testid=file-panel]'));
+  store.panel.openFile(path);
+  await waitFor(() => view() === 'split');
+  button('split').click();
+  flushSync();
+  expect(button('toggle').dataset.view).toBe('source');
+  store.panel.keepDraft(`file:${path}`, null);
+  store.panel.closeAll();
+
+  // Another thread showing the same file opens on its page, and a line asked for there brings the source beside it.
+  await store.open('t-bench');
+  store.panel.openFile(path);
+  await waitFor(() => !!document.querySelector('[data-testid=file-preview]')?.textContent);
+  expect(button('toggle').dataset.view).toBe('preview');
+  store.panel.openFile(path, 2);
+  await waitFor(() => document.querySelector<HTMLElement>('[data-testid=file-highlight]')?.dataset.line === '2');
+  expect(button('toggle').dataset.view).toBe('split');
+  // Back on the page: a line asked for from another tab splits it again, a mere return to the tab does not.
+  button('toggle').click();
+  flushSync();
+  store.panel.openFiles();
+  await waitFor(() => !document.querySelector('[data-testid=file-panel]'));
+  store.panel.activate(`file:${path}`);
+  await waitFor(() => view() === 'preview');
+  store.panel.openFiles();
+  await waitFor(() => !document.querySelector('[data-testid=file-panel]'));
+  store.panel.openFile(path, 3);
+  await waitFor(() => document.querySelector<HTMLElement>('[data-testid=file-highlight]')?.dataset.line === '3');
+  expect(view()).toBe('split');
+  store.panel.closeAll();
+  await store.open('t-trace');
 });
 
 test('the image viewer measures the picture and the zoom buttons move the percentage', async () => {

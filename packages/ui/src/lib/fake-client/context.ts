@@ -167,6 +167,11 @@ export interface FakeClientOptions {
    * install finds it, and the test agent Echo stays. `?fake=1&uninstalled=1&free=1`.
    */
   freeAgent?: boolean;
+  /**
+   * With `uninstalled`: Claude is there and signed in, Codex is there and signed
+   * out, so it has no account (the core adopts no signed-out login). `?fake=1&uninstalled=1&found=1`.
+   */
+  foundAgents?: boolean;
   /** Adds a deterministic active team for visual checks on `?fake=1&team=1`. */
   delegationDemo?: boolean;
   /** That team's workflow is a fix and review loop in its second round instead, on `?fake=1&team=1&loop=1`. */
@@ -311,6 +316,8 @@ export class FakeContext {
   readonly removingThreads = new Set<ThreadId>();
   readonly coordination = new Map<ThreadId, CoordinationConfig>();
   readonly delegationConfigs = new Map<ThreadId, DelegationConfig>();
+  /** Children running here whose parent is on another machine. */
+  readonly remoteParentThreads = new Set<ThreadId>();
   readonly delegationAgents = new Map<ThreadId, DelegationRow[]>();
   readonly delegationLetters = new Map<ThreadId, AgentLetter[]>();
   readonly delegationTurns = new Map<ThreadId, number>();
@@ -390,6 +397,8 @@ export class FakeContext {
   readonly clientApps = new Map<string, ClientPreferences>();
   /** What the fake machine's desktop app chose, as `client.desktopExperiments` says in `chosen`; null before it reported. */
   desktopExperiments: ExperimentId[] | null = null;
+  /** Whether a Dexter pointer key is saved; the fake never keeps the key itself. */
+  dexterKeySaved = false;
 
   /**
    * The experiments in force on this fake core, as the real one gates on them:

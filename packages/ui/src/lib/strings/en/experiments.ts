@@ -42,6 +42,10 @@ export const strings = {
       title: 'Raw audio',
       hint: 'A model that accepts audio gets your recording itself as a voice note, so it hears your tone as well as your words. Choose it per device with Raw audio in Settings, Voice. Not ready for everyday use'
     },
+    'dexter-pointer': {
+      title: 'Dexter pointer',
+      hint: 'Lets agents ask a Dexter-1 server you run to move the mouse on the private Linux desktop of boite desktop, for a target the accessibility tree does not reach. Frames of that desktop go to the server. Applies to this machine. Not ready for everyday use'
+    },
     design: {
       title: 'Design canvas',
       hint: 'A multi-artboard canvas in the right panel to review HTML screens, adjust shared CSS tokens, import from Figma or Claude Design, and pin feedback to chat. Not ready for everyday use'

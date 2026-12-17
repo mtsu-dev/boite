@@ -101,7 +101,8 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
     max-height: 320px;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-size: var(--text-sm);

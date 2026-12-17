@@ -97,7 +97,7 @@
   /* The chat's own column (MessageList.svelte): the same side room and gutters, then --content, so a thread and
      Activity read at one width, centred in the card. The page is the container its rows ask whether their
      decision pair fits beside their text. */
-  .activity-page { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 0 var(--outline-room); outline: none; container: activity / inline-size; }
+  .activity-page { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 0 var(--outline-room); outline: none; container: activity / inline-size; }
   /* The thread's own reading measure, centred in the card, so a thread and Activity read at one width and the
      decision pairs stand on one edge; anchored at the card's top as a thread starts at its top. Only the empty
      state sits in the middle, with the news under it. */

@@ -208,7 +208,7 @@
   .stop-mark::after { content: ''; position: absolute; inset: 3px; background: currentColor; }
   /* One row per run over the pill. Four and a half rows at most, or a quarter of the chat card on a short
      window, so the message box stays in view; the half row says the list scrolls. */
-  .runs { display: flex; flex-direction: column; max-height: min(calc(var(--control) * 4.5 + 4px), 25cqh); margin: 0; padding: 4px 0 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--color-background); list-style: none; }
+  .runs { display: flex; flex-direction: column; max-height: min(calc(var(--control) * 4.5 + 4px), 25cqh); margin: 0; padding: 4px 0 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--color-background); list-style: none; }
   li.foot-row.run { flex: none; height: auto; padding-left: 4px; }
   .open { display: flex; flex: 1 1 auto; gap: 8px; min-width: 0; height: var(--control); padding: 0 8px; align-items: center; justify-content: flex-start; border: none; border-radius: var(--radius-sm); color: var(--color-muted-foreground); font: inherit; }
   .open .logo { box-shadow: none; }
