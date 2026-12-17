@@ -39,6 +39,23 @@ async function cli(args: string[], threadId: string) {
   await Bun.sleep(5);
   return { code, out, err };
 }
+/** The owner's terminal: no thread of its own, the core named with its token. */
+async function ownerCli(args: string[]) {
+  let out = '', err = '';
+  const code = await runCli([...args, '--core', h.url], { out: s => { out += s; }, err: s => { err += s; }, env: { BOITE_TOKEN: h.token }, cwd: h.dataDir });
+  return { code, out, err };
+}
+
+test('the owner lists and closes from a terminal with no thread; a close that names none says to name it', async () => {
+  const driver = scripted(() => ({ text: 'Noted.' })); restore = driver.restore;
+  const { threadId } = await makeAgent(h, client, { hostAccess: true });
+  expect((await cli(['host', 'request', 'The data disk is full'], threadId)).code).toBe(0);
+  expect((await ownerCli(['host', 'list'])).out).toContain(`${threadId} h1 pending until`);
+  const unnamed = await ownerCli(['host', 'close']);
+  expect(unnamed.err).toContain('boite host close needs the thread id from a terminal: boite host close <thread>');
+  expect(fake.received.map(line => line.do)).toEqual(['open-request']);
+  expect((await ownerCli(['host', 'close', threadId])).out).toContain('closed: h1 withdrawn');
+});
 
 test('only the owner grants host access: the agent, a plugin and an indirect answer are refused, a paired phone grants', async () => {
   const driver = scripted(() => ({ text: 'Noted.' })); restore = driver.restore;

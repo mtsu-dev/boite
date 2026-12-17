@@ -71,8 +71,8 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
   if (command === 'threads' && action === 'job-wake') return true;
   // An outside event names its mochi: the owner's terminal or a paired device sends it with no thread.
   if (command === 'bot' && action === 'event') return true;
-  // The owner lists every host access request and closes one by its thread.
-  if (command === 'host' && (action === 'list' || (action === 'close' && parsed.positional.length === 3))) return true;
+  // The owner lists every host access request and closes one by its thread; `host close` naming none is told to name it.
+  if (command === 'host' && (action === 'list' || action === 'close')) return true;
   return command === 'thread' && action === 'new';
 }
 
