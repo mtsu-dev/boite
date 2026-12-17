@@ -522,8 +522,8 @@ Its 195 tests now run in five files sharing `pi-fixture.ts`: `pi.test.ts` keeps
 the catalogs, settings and launch checks, `pi-driver.test.ts` the prompts,
 dialogs and stops, `pi-effort.test.ts` and `pi-effort-reads.test.ts` the effort
 of a starting and of a warm pi, and `pi-reopen.test.ts` the reopens, warm images
-and shutdowns. The record gives them 17, 10, 28, 19 and 26 % of the old file's
-time on every runner, their shares of one local run each (2026-12-17), until a refresh.
+and shutdowns. The record gives them 17, 10, 25, 23 and 25 % of the old file's
+time on every runner, their mean shares over two local runs (2026-12-17), until a refresh.
 
 The UI tests run in two jobs; the first also runs the type checks. Vitest's
 own `--shard` cuts by file count in hash order and put 1218 s of tests on one
