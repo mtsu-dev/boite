@@ -10,7 +10,8 @@
  */
 
 import { delimiter } from 'node:path';
-import { AGENT_ENV, PANEL_SURFACE_KINDS, validDesignId, validDesignSlug, agentTaskLimitProblem, applyAgentTaskChange, experimentRefusal } from '@boite/contracts';
+import { callerAction } from './browser/user-hold.ts';
+import { AGENT_ENV, browserTabFor, PANEL_SURFACE_KINDS, validDesignId, validDesignSlug, agentTaskLimitProblem, applyAgentTaskChange, experimentRefusal } from '@boite/contracts';
 import type { AgentTask, AgentWhere, PanelSurface, RpcParams, ThreadActivity, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { refused } from './errors.ts';
@@ -274,7 +275,7 @@ export function registerAgentMethods(core: Core): void {
   core.router.register('windows.revoke', params => core.windows.revoke(params));
   core.router.register('browser.remoteWatch', (params, { connection }) => core.browser.remoteWatch(params, connection));
   core.router.register('browser.remoteStatus', (params, { connection }) => core.browser.remoteStatus(params, connection));
-  core.router.register('browser.command', (params, { signal }) => core.browser.command(params, signal));
+  core.router.register('browser.command', (params, { connection, signal }) => core.browser.command({ ...params, action: callerAction(params.action, connection.identity.principal) }, signal));
   core.router.register('browser.importCookies', params => core.browser.importCookies(params));
   core.router.register('browser.hostAttach', (_params, { connection }) => core.browser.hostAttach(connection));
   core.router.register('browser.hostDetach', (_params, { connection }) => core.browser.hostDetach(connection));
@@ -337,17 +338,18 @@ export function registerAgentMethods(core: Core): void {
       core.bus.emit('panel.requested', { threadId: thread.id, surface, at: Date.now() });
       return { ok: true } as const;
     }
-    const key = `${thread.id}:${params.questionId}`, opened = pageTabs.get(key);
-    if (opened !== undefined && core.browser.status({ threadId: thread.id }).tabs.some((tab) => tab.tabId === opened)) {
-      await core.browser.command({ threadId: thread.id, tabId: opened, action: { kind: 'activate' } });
-      return { ok: true } as const;
+    const key = `${thread.id}:${params.questionId}`, tabs = core.browser.status({ threadId: thread.id }).tabs;
+    // The tab Open showed before, wherever its sign-in led it; else the agent's tab already on that page.
+    const opened = pageTabs.get(key), found = tabs.find((tab) => tab.tabId === opened) ?? browserTabFor(tabs, surface.url);
+    const remember = (tabId: string) => { pageTabs.set(key, tabId); if (pageTabs.size > 500) pageTabs.delete(pageTabs.keys().next().value!); };
+    if (found !== undefined) {
+      await core.browser.command({ threadId: thread.id, tabId: found.tabId, action: { kind: 'activate' } });
+      remember(found.tabId);
+      return { ok: true, tabId: found.tabId } as const;
     }
     const reply = await core.browser.command({ threadId: thread.id, action: { kind: 'open', url: surface.url, manual: true } });
-    if (reply.tabId !== undefined) {
-      pageTabs.set(key, reply.tabId);
-      if (pageTabs.size > 500) pageTabs.delete(pageTabs.keys().next().value!);
-    }
-    return { ok: true } as const;
+    if (reply.tabId !== undefined) remember(reply.tabId);
+    return { ok: true, ...(reply.tabId !== undefined ? { tabId: reply.tabId } : {}) } as const;
   });
   core.router.register('threads.tasks.set', (params) => setTasks(core, params));
   core.router.register('threads.tasks.change', (params) => {
