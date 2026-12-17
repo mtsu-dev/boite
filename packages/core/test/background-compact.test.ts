@@ -686,9 +686,12 @@ describe('background compaction', () => {
       await Bun.sleep(150);
       expect(copies.length).toBe(1);
       expect(await compactions(client, threadId)).toEqual([]);
-      // The next answer measures the compacted session.
-      await turn(client, threadId, 'next request');
-      expect((await client.call('threads.get', { threadId })).context?.pending).toBeUndefined();
+      // The next answer measures this session. By the time threads.get returns,
+      // turn-end may already have swapped in another unmeasured copy.
+      const reading = client.next('thread.updated', t => t.id === threadId &&
+        t.sessionGeneration === swapped.sessionGeneration && (t.context?.tokens ?? 0) > 0);
+      const [measured] = await Promise.all([reading, turn(client, threadId, 'next request')]);
+      expect(measured.context?.pending).toBeUndefined();
     } finally { restore(); client.close(); }
   });
 
