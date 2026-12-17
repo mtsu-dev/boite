@@ -90,8 +90,8 @@ real('a viewer is pushed the page then its pictures on a socket of its own, at t
     await old.call('browser.remoteInput', { threadId, frameId: frame.id, input: { kind: 'key', key: 'Tab' } });
   } finally { old.close(); }
 
-  // The tab closes: so does the stream, saying why.
-  await agent.call('browser.command', { threadId, tabId, action: { kind: 'close' } });
+  // The tab closes, from the panel the viewer just drove it in: so does the stream, saying why.
+  await owner.call('browser.command', { threadId, tabId, action: { kind: 'close', manual: true } });
   await waitFor(() => viewer.closed !== undefined, 10_000);
   expect(viewer.closed).toBe(BrowserStreamClose.TabGone);
 }, 120_000);

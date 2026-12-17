@@ -36,6 +36,7 @@ import type { Core } from './core.ts';
 import type { MemoryRelief } from './memory-relief.ts';
 import type { Connection } from './router.ts';
 import { refused } from './errors.ts';
+import { keepOffUserTab } from './browser/user-hold.ts';
 import { machineName } from './paths.ts';
 import { findChromium } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
@@ -594,6 +595,7 @@ export class AgentBrowser {
         const current = action.reuse && action.profile === undefined ? this.#threads.get(threadId)?.active : null;
         const tab = current ? this.#tabs.get(current) : undefined;
         if (!tab) return this.#open(threadId, action, running);
+        keepOffUserTab(tab, action);
         return { ...await this.#command(tab, action, () => this.#navigate(tab, action.url, action.manual), running), profile: tab.engine.profile };
       }
       default: break;
@@ -602,6 +604,7 @@ export class AgentBrowser {
     const tab = this.#tabOf(threadId, tabId);
     const state = this.#thread(threadId);
     if (action.kind === 'profile-switch') return this.#switchProfile(tab, action.profile, running);
+    keepOffUserTab(tab, action); // Before the tab becomes the active one: the panel stays where the user works.
     if (state.active !== tab.id) { state.active = tab.id; this.#changed(threadId); }
     if (action.kind === 'show') { this.#changed(threadId, true, true); return { tabId: tab.id, value: { ok: true } }; }
     return this.#command(tab, action, () => this.#act(tab, action), running);

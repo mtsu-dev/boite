@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deviceAdmitInput } from '@boite/contracts';
@@ -718,7 +718,10 @@ test('a checkout taken over after the cleanup starts keeps its new branch and fi
     return request(peer, operation, payload);
   };
   expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
-  await waitFor(() => checkedBranch && existsSync(preparedPath));
+  // The cleanup puts the checkout back with `git worktree move`, which rewrites its .git file in place: wait until its
+  // staging folder is gone, or a read in between can find that file still empty.
+  const staging = () => readdirSync(dirname(preparedPath)).some(name => name.startsWith('.boite-removing-'));
+  await waitFor(() => checkedBranch && existsSync(preparedPath) && !staging());
   expect(git(preparedPath, 'branch', '--show-current').trim()).toBe('local-save');
   expect(readFileSync(join(preparedPath, 'guide.txt'), 'utf8')).toBe('Keep the imported file on this branch.\n');
 });

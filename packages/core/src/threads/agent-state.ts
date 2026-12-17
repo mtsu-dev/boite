@@ -1,5 +1,6 @@
 import type { AgentCommand, BackgroundTask, ContextUse, PromptSuggestion, RpcEvents, ThreadId, TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
+import { agentModelRequests } from './agent-model.ts';
 import { BackgroundHistory, type BackgroundOwner } from './background-history.ts';
 import { saveThread, withLoad } from './records.ts';
 
@@ -22,6 +23,7 @@ export class AgentState {
   /** Live native handles remain in memory; observed identities have separate durable history. */
   readonly background = new Map<ThreadId, BackgroundTask[]>();
 
+  readonly models: ReturnType<typeof agentModelRequests>;
   readonly backgroundHistory: BackgroundHistory;
   /**
    * The agent's predicted next message, the latest per thread and tied to the
@@ -31,6 +33,7 @@ export class AgentState {
   readonly suggestions = new Map<ThreadId, PromptSuggestion>();
 
   constructor(private readonly core: Core) {
+    this.models = agentModelRequests(core);
     this.backgroundHistory = new BackgroundHistory(core.journal);
     // A new turn, a message sent or the thread gone: the prediction no longer answers anything.
     core.bus.onCommitted((name, payload) => {

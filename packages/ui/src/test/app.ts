@@ -41,7 +41,7 @@ afterEach(() => {
   writeExperiments([]);
   // The store outlives the app: a link left open would keep Add a device from drawing the next test's own.
   store.closeDeviceInvite();
-  // So does the undo offer: an archive in one test would leave its toast over the next one.
+  // So does an undo offer, for eight seconds: the next test's app would draw its toast.
   undo.dismiss();
   rightPanel.floating = false;
   rightPanel.maximized = false;
