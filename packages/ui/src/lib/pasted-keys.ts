@@ -24,7 +24,7 @@ const assignment = new RegExp(
 // command or access key ID (itself detected above) surrounding it.
 const contextual = [
   /(?:\b|\/bot)(\d{6,12}:[\w-]{35})/g,
-  /\b(?:bearer|authorization["']?[ \t]*[:=][ \t]*["']?(?:basic|bot|token|apikey))[ \t]+([\w+~./=-]{8,})/gi,
+  /\b(?:bearer|authorization["']?[ \t]*[:=][ \t]*["']?(?:bearer|basic|bot|token|apikey))[ \t]+([\w+~./=-]{8,})/gi,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}["']?[\s,;:|]{1,4}["']?([a-zA-Z0-9/+]{40})(?![\w/+])/g,
   /\b[a-z][\w+.-]{0,30}:\/\/[^\s/:@]*:([^\s/@]+)(?=@)/gi,
   /(?:^|\s)(?:-u|--user)[ \t]+["']?[^\s:'"]+:([^\s'"]+)/g
@@ -55,6 +55,8 @@ export function pastedKeys(text: string) {
   }
   for (const pattern of contextual) for (const match of text.matchAll(pattern)) {
     const value = match[1]!;
+    // A short word after "Bearer" is often prose. An explicit header is enough context.
+    if (/^bearer[ \t]+[a-z]{8,19}\.?$/i.test(match[0])) continue;
     if (!literal(value, false)) continue;
     const end = match.index + match[0].length;
     spans.push({ start: end - value.length, end, value });

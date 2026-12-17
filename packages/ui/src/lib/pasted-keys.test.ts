@@ -82,6 +82,15 @@ test('protects webhook credentials and bot tokens inside URLs', () => {
   expect(keys?.replace(['a', 'b', 'c'])).toBe('Use a or b, https://api.telegram.org/botc/getMe');
 });
 
+test('Bearer prose stays intact without losing header credentials or opaque tokens', () => {
+  for (const text of ['uses Bearer authentication', 'Bearer authorization', 'Uses bearer authentication.']) {
+    expect(pastedKeys(text)).toBeNull();
+  }
+  for (const text of ['Authorization: Bearer alphabetic', 'Bearer opaque+sample/test==', 'Bearer ' + sample]) {
+    expect(pastedKeys(text)?.replace(['ref'])).toBe(text.slice(0, text.lastIndexOf(' ') + 1) + 'ref');
+  }
+});
+
 test('normal prose, identifiers, template variables and refs stay native pastes', () => {
   for (const text of [
     'const token = response.data.token;', 'password: process.env.DB_PASSWORD', 'secret: undefined',

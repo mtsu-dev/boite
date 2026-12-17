@@ -1,7 +1,7 @@
 import { afterEach, expect, onTestFinished, vi } from 'vitest';
 import { test as fixtureTest } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
-import { RpcErrorCode, type RpcParams } from '@boite/contracts';
+import { RpcErrorCode, SECRET_PASTE_BATCH_LIMIT, type RpcParams } from '@boite/contracts';
 import App from '../App.svelte';
 import { FakeClient } from '../lib/fake-client';
 import { fakeCore } from '../lib/fake-client/coordination';
@@ -1778,6 +1778,28 @@ test('pasted keys are previewed in order and revealed individually without enter
   expect(pasteText(first)).toBe(false);
   await waitFor(() => document.querySelectorAll('[data-testid=paste-key] li').length === 1);
   expect(query('[data-testid=paste-key]').innerHTML).not.toContain(first);
+});
+
+test('the paste limit allows a full batch and keeps an oversized batch out of the draft until override', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const max = SECRET_PASTE_BATCH_LIMIT;
+  const keys = Array.from({ length: max + 1 }, (_, i) => 'sk-' + 'sample'.repeat(6) + i);
+  expect(pasteText(keys.slice(0, max).join('\n'))).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=protect-key]') !== null);
+  expect(query<HTMLButtonElement>('[data-testid=protect-key]').disabled).toBe(false);
+  press('Escape');
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') === null);
+
+  const raw = keys.join('\n');
+  expect(pasteText(raw)).toBe(false);
+  await waitFor(() => document.activeElement?.matches('[data-testid=paste-key]') === true);
+  const dialog = query('[data-testid=paste-key]');
+  expect(dialog.querySelectorAll('li')).toHaveLength(max);
+  expect(dialog.querySelector('[role=alert]')?.textContent).toBe(fill(strings.secrets.tooMany, { max: String(max) }));
+  expect(query<HTMLButtonElement>('[data-testid=protect-key]').disabled).toBe(true);
+  expect(input().value).toBe('');
+  query('[data-testid=paste-anyway]').click();
+  expect(input().value).toBe(raw);
 });
 
 test('Escape discards the paste and only Paste anyway inserts the original text', async ({ app: _app }) => {
