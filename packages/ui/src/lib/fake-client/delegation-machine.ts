@@ -82,6 +82,7 @@ function placeThere(ctx: FakeContext, parent: Thread, config: DelegationConfig, 
     sessionId: null, sessionGeneration: 0, selectionVersion: 0, load: null, context: null, moveNote: null,
     createdAt: at, updatedAt: at, messagesBefore: null, messages: [], turns: [], commands: [], background: [], backgroundHistory: []
   };
+  there.remoteParentThreads.add(id);
   return { there, child, project, worktree, profileId: pick && params.model !== undefined ? `${pick.providerId}/${pick.model}` : base.id };
 }
 

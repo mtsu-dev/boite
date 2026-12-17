@@ -170,7 +170,7 @@
   .find { flex: none; margin: var(--space-1); }
   /* A row the window's height cuts fades out at the card's edge, so it reads as more below; the end padding is as
      tall as the fade, so scrolled down the last row sits whole above it (CommandPalette.svelte's list). */
-  .rows { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  .rows { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
     padding-bottom: var(--space-6); mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent); }
   .rows > * { flex: none; }
   .section { padding: var(--space-3) var(--overlay-row-pad) var(--space-2); font-size: var(--text-meta); font-weight: 600; color: var(--color-subtle); pointer-events: none; }

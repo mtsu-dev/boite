@@ -23,6 +23,7 @@ import { antigravitySubagentBatch, normalizeAntigravityTool, type AntigravityLau
 import { imageDocument } from '../documents.ts';
 import type { PromptCacheLife, TurnContext, TurnRefusal, TurnResult } from '../types.ts';
 import { stringify } from '../tool-text.ts';
+import { AntigravityOutput } from './antigravity-output.ts';
 import { TurnParts } from '../turn-parts.ts';
 
 /**
@@ -132,7 +133,8 @@ export class AcpTurn extends TurnParts {
   #error: string | null = null;
   #diagnosticError: string | undefined;
   #refusal: TurnRefusal | undefined;
-  #executionError: string | null = null;
+  readonly output: AntigravityOutput | undefined;
+  reconnect = false;
   #usage: Usage | null = null;
   #queuedInputCancelled = false;
   /** Antigravity's text after a cancel, held until it is known not to be its cancel notice. */
@@ -174,6 +176,7 @@ export class AcpTurn extends TurnParts {
   constructor(ctx: TurnContext) {
     super(ctx);
     this.antigravity = ctx.provider.quirks?.includes('antigravity') === true;
+    if (this.antigravity) this.output = new AntigravityOutput(ctx, text => this.writeText(text));
     this.sessionId = ctx.sessionId;
     if (ctx.thread.context?.pending === true) this.#compactedWindow = ctx.thread.context.window;
   }
@@ -211,21 +214,6 @@ export class AcpTurn extends TurnParts {
 
   noteSession(sessionId: string): void {
     this.sessionId = sessionId;
-  }
-
-  get hasExecutionError(): boolean {
-    return this.#executionError !== null;
-  }
-
-  noteExecutionError(text: string): void {
-    this.#executionError = text;
-  }
-
-  /** Output continued past the candidate error or the prompt ended for another reason. */
-  flushExecutionError(): void {
-    const text = this.#executionError;
-    this.#executionError = null;
-    if (text !== null && !this.isStopped) this.writeText(text);
   }
 
   /** The id of every tool call this turn drew. */
@@ -286,8 +274,10 @@ export class AcpTurn extends TurnParts {
    * error part; a turn that already failed stays failed.
    */
   stopNow(): void {
-    if (this.settled || this.#status === 'error') return;
-    this.#status = 'stopped';
+    if (this.settled) return;
+    // Cancellation can close or reject the prompt before finish() runs.
+    this.output?.finish(false);
+    if (this.#status !== 'error') this.#status = 'stopped';
   }
 
   /**
@@ -339,6 +329,7 @@ export class AcpTurn extends TurnParts {
 
   settle(): void {
     if (this.settled) return;
+    this.output?.flush();
     this.#releaseHeld();
     this.settled = true;
     this.wake();
@@ -369,15 +360,22 @@ export class AcpTurn extends TurnParts {
   /** The prompt response: the stop reason becomes the status, the usage the numbers. */
   finish(response: PromptResponse): void {
     this.#usage = mapUsage(response.usage ?? null, this.#turnCost());
-    if (response.stopReason !== 'end_turn') this.flushExecutionError();
-    switch (response.stopReason) {
-      case 'end_turn': {
-        const text = this.#executionError;
-        this.#executionError = null;
-        // A concurrent permission or update stop must keep the refusal so the queue can recover the input.
-        if (text !== null && (!this.isStopped || this.stoppedForQueuedInput)) this.fail(text.trim(), undefined, { kind: 'capacity' });
-        break;
+    if (this.output && this.isStopped && !this.stoppedForQueuedInput) {
+      this.stopNow();
+      return;
+    }
+    if (this.output && (response.stopReason === 'end_turn' || response.stopReason === 'refusal')) {
+      const error = this.output.finish(response.stopReason === 'refusal');
+      if (error) {
+        this.reconnect = error.reconnect === true;
+        this.fail(error.message, undefined, error.refusal);
       }
+      return;
+    }
+    this.output?.flush();
+    switch (response.stopReason) {
+      case 'end_turn':
+        break;
       case 'cancelled':
         // A compaction that already reported its failure stays failed unless
         // the user stopped it: the message queued behind it is held on it.
@@ -393,7 +391,7 @@ export class AcpTurn extends TurnParts {
 
   fail(reason: string, diagnostic?: string, refusal?: TurnRefusal): void {
     if (this.#status === 'error') return;
-    this.flushExecutionError();
+    this.output?.flush();
     this.#status = 'error';
     this.#error = reason;
     this.#diagnosticError = diagnostic;

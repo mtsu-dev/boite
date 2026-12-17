@@ -14,7 +14,50 @@ async function settled() {
   await page.settleAnimations();
 }
 
-test('sending from history respects reduced motion and preserves the prompt across navigation', async () => {
+const atEnd = `(() => {
+  const box = document.querySelector('${timeline}');
+  return !!box && box.scrollHeight - box.clientHeight - box.scrollTop < 2;
+})()`;
+const noRoom = `!document.querySelector('[data-testid=prompt-room]')`;
+
+test('reopening a changed thread reveals the first unread reply without scrolling', async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 844, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(url);
+  await page.waitFor(`document.querySelector('${timeline}')`);
+  await settled();
+  await page.evaluate(`window.__boiteTest.workspace.active.send('Review the layout')`);
+  await page.waitFor(`window.__boiteTest.workspace.active.openThread.status === 'idle'`);
+  await settled();
+  await page.evaluate(`(async () => {
+    const store = window.__boiteTest.workspace.active;
+    await store.open('t-trace');
+    store.threads = store.threads.map(t => t.id === 't-long' ? { ...t, unread: true, firstUnreadMessageId: 'update-0' } : t);
+    const call = store.client.call.bind(store.client);
+    store.client.call = async (method, params, options) => {
+      if (method !== 'threads.get' || params.threadId !== 't-long' || !params.open) return call(method, params, options);
+      const fresh = await call(method, { threadId: 't-long', open: params.open, limit: 80 }, options);
+      const last = fresh.messages.at(-1);
+      fresh.messages.push(...Array.from({ length: 100 }, (_, i) => ({
+        ...last, id: 'update-' + i, createdAt: last.createdAt + i + 1,
+        parts: [{ type: 'text', text: 'Progress report ' + i }]
+      })));
+      return fresh;
+    };
+  })()`);
+  await page.click('[data-thread-id="t-long"][data-preload-thread]');
+  await page.waitFor(`window.__boiteTest.workspace.active.openThread.messages.at(-1)?.id === 'update-99'`);
+  await settled();
+  await page.screenshot(join(artifacts, 'changed-thread.png'));
+  const offset = await page.evaluate<number>(`(() => {
+    const box = document.querySelector('${timeline}');
+    const row = box.querySelector('[data-mid="update-0"]');
+    return row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top : -1;
+  })()`);
+  expect(Math.abs(offset - 20)).toBeLessThan(2);
+  expect(page.errors()).toEqual([]);
+}, 30_000);
+
+test('sending from history follows the reply across navigation with reduced motion', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await page.navigate(url);
@@ -23,29 +66,18 @@ test('sending from history respects reduced motion and preserves the prompt acro
   await page.evaluate(`document.querySelector('${timeline}').scrollTop -= 1500`);
   await page.waitFor(`document.querySelector('${jump}')`);
   await page.evaluate(`window.__boiteTest.workspace.active.send('A prompt sent while reading history')`);
-  const aligned = `(() => {
-    const box = document.querySelector('${timeline}');
-    const prompt = window.__boiteTest.workspace.active.openThread.messages.findLast(message => message.role === 'user');
-    const row = box?.querySelector('[data-mid="' + prompt.id + '"]');
-    const inset = 20;
-    return !!row && Math.abs(row.getBoundingClientRect().top - box.getBoundingClientRect().top - inset) < 2;
-  })()`;
-  await page.waitFor(`${aligned} && window.__boiteTest.workspace.active.openThread.status === 'idle'`).catch(async error => {
-    console.error(await page.evaluate(`(() => { const box = document.querySelector('${timeline}'); return { top: box.scrollTop, height: box.clientHeight, total: box.scrollHeight, room: document.querySelector('[data-testid=prompt-room]')?.getBoundingClientRect().height, rows: [...box.querySelectorAll('[data-mid]')].map(row => ({id: row.dataset.mid, top: row.getBoundingClientRect().top - box.getBoundingClientRect().top, height: row.getBoundingClientRect().height})), focus: window.__boiteTest.workspace.active.promptFocus }; })()`));
-    await page.screenshot(join(artifacts, 'prompt-reduced-failure.png'));
-    throw error;
-  });
-  await page.waitFor(`${aligned} && document.querySelector('[data-testid=prompt-room]')`);
+  await page.waitFor(`window.__boiteTest.workspace.active.openThread.status === 'idle'`);
+  await settled();
+  await page.screenshot(join(artifacts, 'prompt-reduced-phone.png'));
+  expect(await page.evaluate(`${atEnd} && ${noRoom}`)).toBe(true);
   await page.evaluate(`window.__boiteTest.workspace.active.open('t-trace')`);
   await page.evaluate(`window.__boiteTest.workspace.active.open('t-long')`);
-  await page.waitFor(aligned);
-  await page.waitFor(`document.querySelector('[data-testid=prompt-room]')`);
+  await page.waitFor(atEnd);
   expect(await page.evaluate(`document.querySelector('${jump}') === null`)).toBe(true);
-  await page.screenshot(join(artifacts, 'prompt-reduced-phone.png'));
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
 }, 30_000);
 
-test('reader input cancels the lift and input from another client preserves the reading position', async () => {
+test('reader input stops following and input from another client preserves the reading position', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 844, deviceScaleFactor: 1, mobile: false });
   await page.navigate(url);
   await page.waitFor(`document.querySelector('${timeline}')`);
@@ -54,7 +86,7 @@ test('reader input cancels the lift and input from another client preserves the 
     const box = document.querySelector('${timeline}');
     const store = window.__boiteTest.workspace.active;
     box.scrollTop -= 1000;
-    await store.send('A cancellable lift [permission]');
+    await store.send('A long answer [permission]');
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     box.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }));
     box.scrollTop -= 300;
@@ -122,6 +154,27 @@ for (const phone of [false, true]) {
     }
   }, 30_000);
 
+  test(`a follow-up during a running turn stays at the live end on ${name}`, async () => {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
+    await page.navigate(url);
+    await page.waitFor(`document.querySelector('${timeline}')`);
+    await settled();
+    await page.evaluate(`window.__boiteTest.workspace.active.send('Review the layout [sleep:15000]')`);
+    await page.waitFor(`window.__boiteTest.workspace.active.openThread.messages.at(-1).parts.some(p => p.type === 'thinking')`);
+    await settled();
+    const accepted = await page.evaluate<boolean>(`(() => {
+      const store = window.__boiteTest.workspace.active, thread = store.openThread;
+      return store.steer('Also check the header', thread.id, thread.turns.at(-1).id, [], []);
+    })()`);
+    expect(accepted).toBe(true);
+    await page.waitFor(`document.querySelector('${timeline}').textContent.includes('Also check the header')`);
+    await settled();
+    await page.screenshot(join(artifacts, `follow-up-${name}.png`));
+    const followed = await page.evaluate(`${atEnd} && ${noRoom} && !document.querySelector('${jump}')`);
+    await page.evaluate('window.__boiteTest.workspace.active.stop()');
+    expect(followed).toBe(true);
+  }, 30_000);
+
   test(`a second send moves straight to the new prompt before delivery on ${name}`, async () => {
     await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
     await page.navigate(url);
@@ -134,7 +187,7 @@ for (const phone of [false, true]) {
       return [row.getBoundingClientRect().top - top, row.previousElementSibling.getBoundingClientRect().bottom - top];
     })()`;
     await page.evaluate(`window.__boiteTest.workspace.active.send('Review the layout')`);
-    await page.waitFor(`document.querySelector('[data-testid=prompt-room]') && Math.abs(${geometry}[0] - 20) < 2 && window.__boiteTest.workspace.active.openThread.status === 'idle'`);
+    await page.waitFor(`${atEnd} && ${noRoom} && window.__boiteTest.workspace.active.openThread.status === 'idle'`);
     await settled();
     await page.type('[data-testid=composer-input]', 'Show the next change');
     const positions = await page.evaluate<number[]>(`new Promise(resolve => {
@@ -167,16 +220,17 @@ for (const phone of [false, true]) {
     await page.waitFor(`!document.querySelector('[data-mid^="local:"]') && window.__boiteTest.workspace.active.openThread.status === 'idle'`);
     await settled();
     const delivered = await page.evaluate<number[]>(geometry);
+    expect(await page.evaluate(`${atEnd} && ${noRoom}`)).toBe(true);
     expect(positions.every((top, i) => !i || top <= positions[i - 1]! + 1)).toBe(true);
     expect(Math.abs(pending[0]! - 20)).toBeLessThan(2);
     // The browser snaps scrolling to whole pixels.
     expect(pending[1]).toBeLessThan(1);
-    expect(Math.abs(delivered[0]! - pending[0]!)).toBeLessThan(2);
-    expect(delivered[1]).toBeLessThan(1);
+    // Once work starts the previous exchange can share the screen again.
+    expect(delivered[0]).toBeGreaterThan(20);
   }, 30_000);
 
   for (const history of ['empty', 'short', 'windowed']) {
-    test(`a sent prompt rises smoothly and its response takes the reserved space on ${name}, ${history} history`, async () => {
+    test(`a response follows the live end through card and viewport changes on ${name}, ${history} history`, async () => {
       await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
       await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
       await page.navigate(history === 'windowed' ? url : url.replace('&long=1', ''));
@@ -188,64 +242,33 @@ for (const phone of [false, true]) {
       })()`);
       await settled();
       await page.type('[data-testid=composer-input]', 'Start a fresh view [permission]');
-      // Observe real frames from the send button through the end of the lift.
-      const positions = await page.evaluate<number[]>(`new Promise(resolve => {
+      await page.click('[data-testid=composer-send]');
+      await page.waitFor(`document.querySelector('[data-testid=permission-card]') && ${atEnd} && ${noRoom}`);
+      await settled();
+      const lastVisible = `(() => {
         const box = document.querySelector('${timeline}');
-        const positions = []; const started = performance.now();
-        document.querySelector('[data-testid=composer-input]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        const sample = () => {
-          positions.push(box.scrollTop);
-          if (performance.now() - started < 600) requestAnimationFrame(sample);
-          else resolve(positions);
-        }; requestAnimationFrame(sample);
-      })`);
-      const offset = `(() => {
-        const box = document.querySelector('${timeline}');
-        const store = window.__boiteTest.workspace.active;
-        const prompt = store.openThread.messages.findLast(message => message.role === 'user');
-        const row = box.querySelector('[data-mid="' + prompt.id + '"]');
-        const inset = 20;
-        return row ? Math.abs(row.getBoundingClientRect().top - box.getBoundingClientRect().top - inset) : Infinity;
+        const row = [...box.querySelectorAll('article.message')].at(-1);
+        const area = box.getBoundingClientRect();
+        return row && row.getBoundingClientRect().bottom > area.top && row.getBoundingClientRect().top < area.bottom;
       })()`;
-      // The answer and its permission card (Allow once, Always allow) can outgrow the room under the prompt on a
-      // phone: the list then follows their end, the prompt still in sight above its inset.
-      const risen = `(${offset} < 2 || (() => {
-        const box = document.querySelector('${timeline}');
-        const store = window.__boiteTest.workspace.active;
-        const prompt = store.openThread.messages.findLast(message => message.role === 'user');
-        const row = box.querySelector('[data-mid="' + prompt.id + '"]');
-        const inset = Math.min(96, Math.max(48, box.clientHeight * 0.12));
-        const top = row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top : -1;
-        return box.scrollHeight - box.clientHeight - box.scrollTop < 2 && top >= 0 && top < inset;
-      })())`;
-      await page.waitFor(`${risen} && document.querySelector('[data-testid=permission-card]')`).catch(async error => {
-        const state = await page.evaluate(`(() => {
-          const box = document.querySelector('${timeline}');
-          return { offset: ${offset}, height: box.clientHeight, top: box.scrollTop, content: box.scrollHeight,
-            leading: box.style.paddingTop, focus: window.__boiteTest.workspace.active.promptFocus };
-        })()`);
-        throw new Error(`Sent prompt failed to align: ${JSON.stringify(state)}`, { cause: error });
-      });
-      expect(await page.evaluate<boolean>(risen)).toBe(true);
+      expect(await page.evaluate(lastVisible)).toBe(true);
       // A phone has no room for the message rail.
       if (phone) expect(await page.evaluate(`document.querySelector('[data-testid=message-marker]') === null`)).toBe(true);
       else if (history !== 'empty') expect(await page.evaluate(`document.querySelector('[data-testid=message-marker][aria-current=location]')?.dataset.messageId === window.__boiteTest.workspace.active.openThread.messages.findLast(message => message.role === 'user').id`)).toBe(true);
-      if (history !== 'empty') expect(new Set(positions.map(position => Math.round(position))).size).toBeGreaterThan(3);
       expect(await page.evaluate(`document.querySelector('${jump}') === null`)).toBe(true);
-      await page.screenshot(join(artifacts, `prompt-top-${name}-${history}.png`));
+      await page.screenshot(join(artifacts, `prompt-card-${name}-${history}.png`));
 
       await page.evaluate(`(() => {
         const message = window.__boiteTest.workspace.active.openThread.messages.findLast(message => message.role === 'assistant');
         message.parts = [{ type: 'text', text: 'Here is the first part of the answer.\\n\\n' }];
       })()`);
-      await page.waitFor(`${offset} < 2 && document.querySelector('[data-testid=prompt-room]')`);
-      // Keep the answer reserve in sync with the prompt when the viewport changes. A phone shrinks to 600 px: its
-      // composer card keeps its chips on two rows, and at 480 px the 172 px of timeline left had no room to reserve.
+      await page.waitFor(`${atEnd} && ${lastVisible} && ${noRoom}`);
+      // Resizing and collapsing the answer must leave real content above the composer.
       await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: phone ? 600 : 1300, deviceScaleFactor: 1, mobile: phone });
-      await page.waitFor(`${offset} < 2 && document.querySelector('[data-testid=prompt-room]')`);
+      await page.waitFor(`${atEnd} && ${lastVisible} && ${noRoom}`);
       await page.screenshot(join(artifacts, `prompt-resized-${name}-${history}.png`));
       await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
-      await page.waitFor(`${offset} < 2 && document.querySelector('[data-testid=prompt-room]')`);
+      await page.waitFor(`${atEnd} && ${lastVisible} && ${noRoom}`);
       await page.evaluate(`(() => {
         const message = window.__boiteTest.workspace.active.openThread.messages.findLast(message => message.role === 'assistant');
         message.parts[0].text = Array.from({length: 60}, (_, i) => 'Response paragraph ' + i + ': the answer fills the available screen.').join('\\n\\n') + '\\n\\n';
@@ -493,6 +516,111 @@ test('cancelling Find keeps the first unread reply in view as the conversation n
   expect(Math.abs(await page.evaluate<number>(offset) - 20)).toBeLessThan(2);
 }, 30_000);
 
+// A text-only turn still has room for replies. The fake driver's normal
+// thinking block would release it before the reader could scroll up.
+async function startTextReply() {
+  await page.evaluate(`(() => {
+    const thread = window.__boiteTest.workspace.active.openThread;
+    const turnId = 'turn-text';
+    thread.turns.push({ ...thread.turns.at(-1), id: turnId, status: 'running', finishedAt: null });
+    thread.messages.push({ id: 'local:review', role: 'user', threadId: thread.id, turnId,
+      state: 'complete', createdAt: Date.now(), parts: [{ type: 'text', text: 'Review the layout' }] });
+  })()`);
+  await page.waitFor(`document.querySelector('[data-testid=prompt-room]')`);
+  await page.evaluate(`(() => {
+    const thread = window.__boiteTest.workspace.active.openThread;
+    thread.messages.push({ id: 'm-text', role: 'assistant', threadId: thread.id, turnId: 'turn-text',
+      state: 'complete', createdAt: Date.now(), parts: [{ type: 'text', text: 'First line.' }] });
+  })()`);
+  await page.waitFor(`document.querySelector('[data-mid="m-text"]')`);
+  await settled();
+}
+
+test('a reply that arrives in view is read, one that arrives below the fold is new', async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1024, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(url);
+  await page.waitFor(`document.querySelector('${timeline}')`);
+  await settled();
+  await startTextReply();
+  const arrive = (id: string) => page.evaluate(`(() => {
+    const messages = window.__boiteTest.workspace.active.openThread.messages;
+    const last = messages.findLast(message => message.role === 'assistant');
+    messages.push({ ...JSON.parse(JSON.stringify(last)), id: '${id}', parts: [{ type: 'text', text: 'One more line.' }] });
+  })()`);
+  const divider = `(document.querySelector('[data-testid=unread-divider]')?.closest('article')?.dataset.mid ?? null)`;
+  // A notch up leaves the live end, the room under the prompt still on screen: the reply lands in it, before the reader's eyes.
+  await page.evaluate(`(() => {
+    const box = document.querySelector('${timeline}');
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+    box.scrollTop -= 40;
+  })()`);
+  await page.waitFor(`document.querySelector('${jump}')`);
+  await arrive('m-in-view');
+  await page.waitFor(`document.querySelector('[data-mid="m-in-view"]')`);
+  await settled();
+  expect(await page.evaluate(divider)).toBeNull();
+  expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('Jump to newest');
+  // Far up the history, the next one comes in out of sight: it is new, and its line waits for the reader below.
+  await page.evaluate(`(() => { const box = document.querySelector('${timeline}'); box.dispatchEvent(new WheelEvent('wheel', { deltaY: -3000, bubbles: true })); box.scrollTop -= 3000; })()`);
+  await page.waitFor(`!document.querySelector('[data-mid="local:review"]')`);
+  await settled();
+  // Unmounting the prompt must not shorten the scroll range and turn a
+  // partial scroll back down into a jump all the way to the live end.
+  expect(await page.evaluate<number>(`document.querySelector('[data-testid=prompt-room]').clientHeight`)).toBeGreaterThan(0);
+  await arrive('m-below');
+  await page.waitFor(`document.querySelector('${jump}')?.textContent.trim() === '1 new message'`);
+  // Pages loaded above the reader can change the total height while away.
+  await settled();
+  await page.evaluate(`(() => {
+    const box = document.querySelector('${timeline}');
+    box.scrollTop = box.scrollHeight - box.clientHeight - 140;
+  })()`);
+  await page.waitFor(`${divider} === 'm-below'`);
+  // Once something is unread, a later reply landing in view adds to the count and leaves the line at the first one.
+  await settled();
+  await arrive('m-next');
+  await page.waitFor(`document.querySelector('[data-mid="m-next"]')`);
+  await settled();
+  expect(await page.evaluate(`document.querySelector('[data-mid="m-next"]').getBoundingClientRect().top < document.querySelector('${timeline}').getBoundingClientRect().bottom`)).toBe(true);
+  expect(await page.evaluate(divider)).toBe('m-below');
+  expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('2 new messages');
+}, 30_000);
+
+for (const phone of [false, true]) test(`two replies arriving together in view are both read (${phone ? 'phone' : 'desktop'})`, async () => {
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: phone });
+  await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
+  try {
+    await page.navigate(url);
+    await page.waitFor(`document.querySelector('${timeline}')`);
+    await settled();
+    await startTextReply();
+    // Far enough up that the second reply starts a few pixels above the end room: the divider drawn on the first one must not push it out.
+    await page.evaluate(`(() => {
+      const box = document.querySelector('${timeline}');
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      const room = document.querySelector('[data-testid=prompt-room]').clientHeight;
+      const line = document.querySelector('[data-mid="m-text"]').clientHeight;
+      const gap = parseFloat(getComputedStyle(box.querySelector('.column')).rowGap);
+      box.scrollTop -= room - line - 2 * gap - 10;
+    })()`);
+    await page.waitFor(`document.querySelector('${jump}')`);
+    await settled();
+    await page.evaluate(`(() => {
+      const messages = window.__boiteTest.workspace.active.openThread.messages;
+      const last = messages.findLast(message => message.role === 'assistant');
+      messages.push(...[0, 1].map(i => ({ ...JSON.parse(JSON.stringify(last)), id: 'm-pair' + i, parts: [{ type: 'text', text: 'Row ' + i }] })));
+    })()`);
+    await page.waitFor(`document.querySelector('[data-mid="m-pair1"]')`);
+    await settled();
+    const second = await page.evaluate<number>(`(() => { const box = document.querySelector('${timeline}'); return document.querySelector('[data-mid="m-pair1"]').getBoundingClientRect().top - box.getBoundingClientRect().bottom; })()`);
+    expect(second).toBeLessThan(0);
+    expect(await page.evaluate(`document.querySelector('[data-testid=unread-divider]')`)).toBeNull();
+    expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('Jump to newest');
+  } finally {
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  }
+}, 30_000);
+
 test('a row growing above a reader just off the bottom leaves the reader there', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 844, deviceScaleFactor: 1, mobile: false });
   await page.navigate(url);
@@ -566,3 +694,43 @@ test('the way back to the latest message stands under the timeline, never over i
     expect(await page.evaluate<number>(`document.querySelector('[data-testid=composer-strip]').getBoundingClientRect().height`)).toBe(0);
   }
 }, 60_000);
+
+// A touchpad stroke is never perfectly vertical and its sideways events reach the list: lists that only
+// scroll down must not drift sideways, even when a child is wider than the list.
+for (const phone of [false, true]) {
+  const name = phone ? 'phone' : 'desktop';
+  test(`a diagonal wheel never scrolls the conversation or the project list sideways on ${name}`, async () => {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
+    await page.navigate(url);
+    await page.waitFor(`document.querySelector('${timeline}')`);
+    await settled();
+    const lists = phone ? [timeline] : [timeline, '[data-testid=sidebar] .scroll'];
+    for (const list of lists) {
+      const point = await page.evaluate<{ x: number; y: number }>(`(() => {
+        const list = document.querySelector('${list}');
+        const wide = document.createElement('div');
+        wide.dataset.wide = '';
+        wide.style.cssText = 'width: 3000px; height: 3000px; flex: none';
+        (list.querySelector('.column') ?? list).append(wide);
+        // The conversation follows its latest message when the content grows.
+        list.scrollTop = list.scrollHeight;
+        const r = list.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      // Draw the new scroll range before sending input, as in the Windows wheel test above.
+      await page.send('Page.captureScreenshot', { format: 'jpeg', quality: 1 });
+      const top = await page.evaluate<number>(`document.querySelector('${list}').scrollTop`);
+      // Scrolling up confirms the same diagonal stroke reached the list.
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 120, deltaY: -240 });
+      await page.waitFor(`document.querySelector('${list}').scrollTop < ${top}`);
+      const left = await page.evaluate<number>(`(() => {
+        const list = document.querySelector('${list}');
+        const left = list.scrollLeft;
+        // Read before removing: a narrower list clamps its offset back to zero.
+        list.querySelector('[data-wide]').remove();
+        return left;
+      })()`);
+      expect({ list, left }).toEqual({ list, left: 0 });
+    }
+  }, 30_000);
+}

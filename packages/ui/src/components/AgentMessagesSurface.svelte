@@ -113,7 +113,7 @@
   .split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .split.detail { grid-template-columns: minmax(220px, 0.42fr) minmax(0, 1fr); }
   .split.detail .discussions { border-right: 1px solid var(--color-border); }
-  .discussions { min-height: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; }
+  .discussions { min-height: 0; padding: 6px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .row { width: 100%; height: auto; padding: 9px 8px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-muted-foreground); text-align: left; font-size: var(--text-xs); }
   .row + .row { margin-top: 2px; }
   .row:hover { background: var(--color-hover); }

@@ -690,6 +690,7 @@
     gap: 1px;
     padding: 6px;
     min-height: 0;
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
     touch-action: pan-y;
@@ -716,7 +717,7 @@
   .main-models .provider-head:has(:global(.accounts)) { flex-direction: column; align-items: stretch; }
   .head-search { flex: 1 1 120px; min-width: 0; }
   .head-search :global(.search-bar) { position: static; margin: 0; padding: 0; background: none; }
-  .model-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 6px; }
+  .model-list { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 6px; }
   /* One provider: its model list is the whole popover, the refresh sits in the list's head. */
   .popover.single { grid-template-columns: minmax(0, 1fr); width: min(320px, calc(100vw - 32px)); height: auto; max-height: min(360px, 45dvh); }
   .single .main-models { grid-area: 1 / 1; border-left: none; }

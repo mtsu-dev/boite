@@ -91,6 +91,8 @@
       const message = readViewMessage(event.data);
       if (message === null) return;
       if (message.type === 'ready') ready = true;
+      // Full screen, a click in the page takes the keyboard into the frame, and with it the Escape that closes the popover.
+      else if (message.type === 'escape') { if (expanded && document.activeElement === frame) collapse(); }
       // Full size, the frame is the screen's and not the page's: only the size in the thread is kept.
       else if (message.type === 'size') { if (!expanded) { reported = message.height; rememberViewHeight(part.id, message.height); } }
       // A page can post without a click: the link opens only from the frame the reader just acted in.

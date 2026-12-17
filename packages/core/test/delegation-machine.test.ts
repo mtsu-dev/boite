@@ -98,7 +98,7 @@ const TWIN_MODELS: ModelInfo[] = [
 
 test('a parent row counts its remote subagent before opening the conversation and clears when it finishes', async () => {
   const { held } = answering();
-  const { desk, owner, pcOwner, threadId, spawn } = await setup();
+  const { desk, pc, owner, pcOwner, deskId, threadId, spawn } = await setup();
   const updates: ThreadSummary[] = [];
   owner.on('thread.updated', row => { if (row.id === threadId) updates.push(row); });
   const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
@@ -130,6 +130,45 @@ test('a parent row counts its remote subagent before opening the conversation an
   await waitFor(() => !desk.core.delegation.remote.busy(threadId));
   expect((await owner.call('threads.list', {})).find(row => row.id === threadId)?.remoteSubagents).toBeNull();
   await waitFor(() => updates.at(-1)?.remoteSubagents === null);
+
+  // Entering the merge queue changes only the watch. No turn wakes to refresh the parent.
+  const row = pc.core.threads.require(child.thread.id);
+  const seen = { checkedAt: Date.now(), head: 'abc1234', base: 'main', checks: { total: 1, running: 0, failed: 0 }, conflicting: false };
+  const watches = spyOn(pc.core.pullRequestWatches, 'of');
+  try {
+    const update = (queue: { position: number } | null) => {
+      const watch = { url: 'https://github.com/example/app/pull/7', repository: 'example/app', number: 7, since: seen.checkedAt, paused: null, seen: { ...seen, queue } };
+      watches.mockImplementation(id => id === row.id ? [watch] : []);
+      pc.core.bus.emit('thread.updated', { ...row, pullRequestWatches: [watch] });
+    };
+    update({ position: 1 });
+    await waitFor(() => updates.at(-1)?.remoteSubagents?.count === 1);
+    expect(updates.at(-1)?.remoteSubagents?.watching).toBe(1);
+    update(null);
+    await waitFor(() => updates.at(-1)?.remoteSubagents === null);
+
+    // Older members send watches with turn results but never report a watch-only change.
+    const peer = pc.core.group.peers().find(peer => peer.coreId === deskId)!;
+    const watch = { ...pc.core.pullRequestWatches.of(row.id)[0]!, seen: { ...seen, queue: { position: 1 } } };
+    const thread = { ...row, title: 'Legacy result', pullRequestWatches: [watch] };
+    const remote = desk.core.delegation.remote;
+    const { lastTurn, result } = remote.members(threadId)[0]!;
+    let at = Date.now() + 1000;
+    const report = (reportsWatchChanges?: true) => pc.core.coordination.request(peer, 'delegation.report', { reports: [{
+      key: `state:${row.id}`, parentId: threadId, childId: row.id, requestId: pc.core.delegation.remote.parentOf(row.id)!.requestId,
+      at: at++, state: { thread, lastTurn, result, reportsWatchChanges },
+    }] });
+    await report();
+    expect(remote.members(threadId)[0]?.thread.title).toBe(thread.title);
+    expect((await owner.call('threads.list', {})).find(row => row.id === threadId)?.remoteSubagents).toBeNull();
+
+    // A retirement ends the wait before the remote machine acknowledges it.
+    await report(true);
+    const counting = () => workingChildren(remote.members(threadId).map(agent => agent.thread)).get(threadId);
+    expect(counting()?.count).toBe(1);
+    remote.retire(threadId);
+    expect(counting()).toBeUndefined();
+  } finally { watches.mockRestore(); }
 });
 
 test('the subagents of an incognito conversation, here and on another machine, are marked and leave the public token total', async () => {
@@ -1038,6 +1077,23 @@ test('delegation.get and delegate list show the child on the other machine with 
   // A sealed request must reject malformed pages too, even when it bypasses the caller's validation.
   const peer = pc.core.group.peers().find(member => member.coreId === desk.core.coordination.card().coreId)!;
   expect(await thrown(pc.core.delegation.remote.peer(peer, 'delegation.read', { parentId: threadId, childId: child.thread.id, turnId: params.turnId, offset: '1' }))).toThrow('offset: expected a nonnegative integer');
+});
+
+test('a child with a parent on another machine cannot reopen local archives or be reopened by a local agent', async () => {
+  const { held } = answering();
+  const { pc, pcOwner, notes, spawn } = await setup();
+  const child = (await spawn('Read the index HOLD-ON', '--project', 'notes')).thread.id;
+  await waitFor(() => held.has(child));
+  const local = await pcOwner.call('threads.create', { projectId: notes.id, providerId: 'echo', accountId: pc.core.threads.require(child).accountId });
+  const check = async (threadId: string, target: string) => {
+    await pcOwner.call('threads.archive', { threadId: target });
+    expect(await pcOwner.call('collaboration.archived', { threadId })).not.toContainEqual(expect.objectContaining({ id: target }));
+    const { reason } = await rejection(pcOwner.call('collaboration.unarchive', { threadId, target }));
+    expect(reason).toMatchObject({ rpc: { code: RpcErrorCode.Refused } });
+  };
+  await check(child, local.id);
+  await pcOwner.call('threads.archive', { threadId: local.id, archived: false });
+  await check(local.id, child);
 });
 
 test('delegate send reaches the child there and starts a turn, delegate stop stops it, and archiving the parent archives it there', async () => {

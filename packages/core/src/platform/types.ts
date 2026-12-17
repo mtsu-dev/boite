@@ -215,6 +215,12 @@ export interface ProcessPlatform {
    * Wayland, no display, macOS. Absent reads as unavailable.
    */
   windowCapture?(): Promise<WindowCapture | { unavailable: string }>;
+  /**
+   * The mouse and frames of a private X display for `boite desktop point`,
+   * reached with its own Xauthority (`x11-pointer.ts`). Linux only; loaded on
+   * the first call.
+   */
+  x11Pointer?(target: { display: string; xauthority: string }): Promise<import('./x11-pointer.ts').X11PointerDesktop>;
   /** Hidden desktops of the user's session for `boite desktop`, loaded on first call; Windows only (`windows/hidden-desktop.ts`). */
   hiddenDesktops?(): Promise<HiddenDesktops>;
   /**

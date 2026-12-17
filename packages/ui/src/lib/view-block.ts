@@ -99,7 +99,8 @@ function heard(event: MessageEvent): void {
     sendFonts(frame);
     state.events.ready();
   // A page can post without a click: the link opens only from the frame the reader just acted in.
-  } else if (document.activeElement === frame && navigator.userActivation?.isActive !== false) {
+  // A block has no full screen for Escape to leave.
+  } else if (message.type === 'link' && document.activeElement === frame && navigator.userActivation?.isActive !== false) {
     void openExternal(message.url).catch(() => {});
   }
 }

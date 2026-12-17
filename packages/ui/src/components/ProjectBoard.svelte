@@ -506,6 +506,7 @@
     flex-direction: column;
     gap: 6px;
     min-height: 0;
+    overflow-x: hidden;
     overflow-y: auto;
     mask-image: linear-gradient(to bottom, black calc(100% - 10px), transparent);
   }
