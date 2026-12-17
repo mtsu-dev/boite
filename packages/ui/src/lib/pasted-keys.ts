@@ -55,8 +55,8 @@ export function pastedKeys(text: string) {
   }
   for (const pattern of contextual) for (const match of text.matchAll(pattern)) {
     const value = match[1]!;
-    // A short word after "Bearer" is often prose. An explicit header is enough context.
-    if (/^bearer[ \t]+[a-z]{8,19}\.?$/i.test(match[0])) continue;
+    // Only skip short lowercase words after a standalone Bearer scheme.
+    if (/^bearer[ \t]/i.test(match[0]) && /^[a-z]{8,19}\.?$/.test(value)) continue;
     if (!literal(value, false)) continue;
     const end = match.index + match[0].length;
     spans.push({ start: end - value.length, end, value });

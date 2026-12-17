@@ -83,10 +83,13 @@ test('protects webhook credentials and bot tokens inside URLs', () => {
 });
 
 test('Bearer prose stays intact without losing header credentials or opaque tokens', () => {
-  for (const text of ['uses Bearer authentication', 'Bearer authorization', 'Uses bearer authentication.']) {
+  for (const text of ['uses Bearer authentication', 'Bearer authorization', 'Uses bearer authentication.', 'BEARER authentication']) {
     expect(pastedKeys(text)).toBeNull();
   }
-  for (const text of ['Authorization: Bearer alphabetic', 'Bearer opaque+sample/test==', 'Bearer ' + sample]) {
+  for (const text of [
+    'Authorization: Bearer alphabetic', 'Bearer opaque+sample/test==', 'Bearer ' + sample,
+    'Bearer aBcDeFgHiJkLmN', 'bearer ABCDEFGH', 'BEARER AbCdEfGh'
+  ]) {
     expect(pastedKeys(text)?.replace(['ref'])).toBe(text.slice(0, text.lastIndexOf(' ') + 1) + 'ref');
   }
 });
