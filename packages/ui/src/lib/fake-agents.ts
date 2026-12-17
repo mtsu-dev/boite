@@ -542,7 +542,7 @@ export class FakeAgents {
     if (typeof p.value.avatar === 'string' && isAgentPicture(p.value.avatar) && p.value.avatar !== previous?.avatar && !this.pictures.has(p.value.avatar.trim())) {
       this.refuse(`avatar: ${p.value.avatar} is no picture this machine holds; import it with agents.picture.put first`);
     }
-    const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, notify: sentNotify, watchMinutes: sentWatch, rights: sentRights, ...rest } = p.value as AgentProfile;
+    const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, notify: sentNotify, watchMinutes: sentWatch, rights: sentRights, hostAccess: sentHost, ...rest } = p.value as AgentProfile;
     if (sentPin !== undefined && typeof sentPin !== 'boolean') this.refuse('pinned: expected a boolean');
     // As the core's `writingFields`: an omitted field keeps its value, a default leaves the record.
     const notify = sentNotify === undefined ? previous?.notify : sentNotify;
@@ -550,7 +550,7 @@ export class FakeAgents {
     if (notify !== undefined && !AGENT_NOTIFY.includes(notify)) this.refuse(`notify: expected ${AGENT_NOTIFY.join(', ')}`);
     if (watch != null && (!Number.isSafeInteger(watch) || watch < AGENT_WATCH_MINUTES.min || watch > AGENT_WATCH_MINUTES.max)) this.refuse(`watchMinutes: expected an integer from ${AGENT_WATCH_MINUTES.min} to ${AGENT_WATCH_MINUTES.max}`);
     const rights = savedRights(sentRights, previous ?? null, !morning); if (!rights.ok) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: rights.message });
-    const written = { ...rest, ...(notify === undefined || notify === AGENT_NOTIFY[0] ? {} : { notify }), ...(watch == null ? {} : { watchMinutes: watch }), ...(rights.value === null ? {} : { rights: rights.value }) };
+    const written = { ...rest, ...(notify === undefined || notify === AGENT_NOTIFY[0] ? {} : { notify }), ...(watch == null ? {} : { watchMinutes: watch }), ...(rights.value === null ? {} : { rights: rights.value }), ...((sentHost ?? previous?.hostAccess) === true ? { hostAccess: true } : {}) };
     // As the core: a save that omits the pin keeps it; only a pinned bot carries the field.
     const value = (sentPin ?? previous?.pinned) === true ? { ...written, pinned: true } : written;
     // A save never makes or unmakes a built-in bot, and a built-in keeps Boite's domain and instructions.

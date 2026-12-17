@@ -70,7 +70,7 @@ import { RELEASES } from './fake-client/providers';
 import { clearRequestsOf, requestMethods } from './fake-client/requests';
 import { stateMethods } from './fake-client/state';
 import { closeSecrets, secretMethods, seedSecretDemo } from './fake-client/secrets';
-import { hostAccessMethods } from './fake-client/host-access';
+import { closeHostDemo, hostAccessMethods, seedHostDemo } from './fake-client/host-access';
 import { refuseTeamChats, teamMethods } from './fake-client/teams';
 import { councilMethods, seedCouncilDemo } from './fake-client/council';
 import { resourceMethods } from './fake-client/resources';
@@ -171,6 +171,7 @@ export class FakeClient implements ObservableClient {
     if (options.windowsDemo) seedWindowsDemo(ctx);
     if (options.suggestDemo) seedSuggestion(ctx);
     if (options.secretDemo) seedSecretDemo(ctx);
+    if (options.hostDemo) seedHostDemo(ctx);
     if (options.councilDemo) seedCouncilDemo(ctx);
     if (options.folderGoneDemo) seedFolderGoneDemo(ctx);
     if (options.pluginArchiveDemo) {
@@ -390,6 +391,7 @@ export class FakeClient implements ObservableClient {
     this.#stopWorking();
     closeSideQuestions(ctx);
     closeSecrets(ctx);
+    closeHostDemo(ctx);
     ctx.browserFrames?.close();
     this.#stopLoad();
     ctx.agents.close();

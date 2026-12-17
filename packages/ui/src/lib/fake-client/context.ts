@@ -190,6 +190,8 @@ export interface FakeClientOptions {
   watchDemo?: boolean;
   /** A Secret Drop card waiting on the trace thread, on `?fake=1&secret=1`. */
   secretDemo?: boolean;
+  /** Keeper, a mochi allowed to ask for access to this machine, with its request waiting, on `?fake=1&host=1`. */
+  hostDemo?: boolean;
   /** Window captures, consent cards in each state and a watched Unity window on the trace thread, on `?fake=1&windows=1`. */
   windowsDemo?: boolean;
   /** A thread that started a finished council, one under way and an older debate, with their salons, on `?fake=1&council=1`. */
