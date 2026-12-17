@@ -8,6 +8,7 @@ import { BUILD_STORAGE_KEY, writeExperiments } from '../lib/experiments';
 import { closeTour } from '../lib/onboarding.svelte';
 import { work } from '../lib/work-prefs.svelte';
 import { rightPanel } from '../lib/right-panel.svelte';
+import { undo } from '../lib/undo.svelte';
 import { openUrl } from './opener';
 import { mockPhoneViewport } from './phone-width';
 
@@ -40,6 +41,8 @@ afterEach(() => {
   writeExperiments([]);
   // The store outlives the app: a link left open would keep Add a device from drawing the next test's own.
   store.closeDeviceInvite();
+  // So does the undo offer: an archive in one test would leave its toast over the next one.
+  undo.dismiss();
   rightPanel.floating = false;
   rightPanel.maximized = false;
   window.localStorage.clear();
