@@ -13,6 +13,7 @@ Look at the machine name before changing a setting for its agents.
 | [Session import](conversations.md#import-a-claude-code-or-codex-session) opens an existing Claude Code or Codex session. | [Background compaction](context.md#automatic-compaction) can summarize a copy while you work. |
 | [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
 | [Design canvas](design.md) opens artboards in the panel. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
+| | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 
 ## Where they exist
 
@@ -63,6 +64,23 @@ apps through its Codex Computer Use instead of a virtual desktop. Turn on
 Computer Use in the ChatGPT app first, then Codex Computer Use here. Each app
 an agent uses asks you on a card first. On Windows the agent takes the mouse
 and keyboard while it acts. Details: [devices](devices.md#codex-computer-use).
+
+## Dexter pointer
+
+In Boite Dev on Linux, agents can ask a Dexter-1 server you run to move the
+mouse of their private desktop, for a button or a drag their usual tools do not
+reach. The server needs a computer with an NVIDIA graphics card. Frames of the
+agent's desktop go to that server while it works, never your own screen.
+
+1. Start the server on the graphics card computer and let only this machine
+   reach its port ([how](internals/desktop.md#running-the-server)).
+2. In Settings, Experiments, turn on Dexter pointer.
+3. Under it, type the Server address, such as `ws://192.0.2.10:8765/ws`.
+4. Type the Server key and choose Save key. It stays on this machine and no
+   agent can read it. Remove key deletes it.
+
+Scrolling stays with the agents' usual tools. On Windows and macOS the agents
+are told it is Linux only for now.
 
 ## Finished experiments
 
