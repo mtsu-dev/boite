@@ -41,6 +41,7 @@ keeping Linux, Windows and E2E selection unchanged. When Core runs, both Arm
 Mac shards keep their original order and run the changed files plus platform
 and Unix checks and the Mac profile and audio fixture consumers. Each file
 runs in a fresh process. The aggregate still requires both shards to succeed.
+If filtering would leave a shard empty, it runs every file assigned to it.
 A missing or invalid file selection runs the full shards. Main, manual runs
 and release builds never use this selection.
 
@@ -192,7 +193,7 @@ and blocks nothing.
 ### Run modes and platforms
 
 PRs against any branch use `pr` mode and compare with their base; merge queue
-groups use `queue` mode against their `main` base. Main pushes
+groups use `queue` mode against their event base. Main pushes
 use `warm`: they run affected core and E2E suites too, add Linux ARM64 and macOS
 Intel desktop legs, and save caches. A push event does not prove that an
 equivalent PR tree passed. A main push compares with the last main commit whose
@@ -201,7 +202,8 @@ run are tested again. A green main commit therefore has every suite passing on
 a tree no later change affected, as far as the path rules above hold; the
 nightly publishes on that. Without an answer from the API, the run selects every
 check. Tags, reusable full calls and manual runs use `full`. Queue portable
-desktop legs are Linux x64 and macOS ARM64; warm/full runs use both
+desktop legs are Linux x64 and macOS ARM64, except that [isolated test
+edits](#merge-queue) skip the Mac bundle. Warm/full runs use both
 architectures of each OS. The core suite follows the same rule for its Intel
 Mac: a group runs it on Linux x64/ARM64, Windows and macOS ARM64, and warm/full
 runs add `Core tests (macOS x64)` on `macos-15-intel` (`coreRunners` in
@@ -229,8 +231,9 @@ desktop leg took 14.0 minutes and the Apple Silicon one 8.1 (nightly run
 37234148865, the longest job of that run).
 
 Core changes run the full core suite on Windows, Linux x64/ARM64 and macOS
-ARM64 in the queue, on main and in full runs, and on Intel macOS outside the
-queue; a pull request runs it on Linux x64, plus Windows for protection
+ARM64 in the queue, on main and in full runs. Only [isolated test edits](#merge-queue)
+narrow the Arm Mac shards in the queue. Main and full runs add Intel macOS.
+A pull request runs it on Linux x64, plus Windows for protection
 inputs ([pull request runs](#pull-request-runs)). The Linux arm64 job and the
 first Linux x64 shard then install `xvfb` and `libxcomposite1` with apt and run
 `packages/core/test/window-capture-x11.test.ts` alone under `xvfb-run` at
@@ -514,6 +517,10 @@ last. The runner prints each file's seconds (`=== jobs.test.ts (exit 0, 3.21 s)
 ```sh
 bun scripts/ci/core-shards.ts refresh <run id> [<run id> ...]
 ```
+
+A refresh averages the new samples for each file and runner. A filtered log
+keeps earlier times for files it did not run. Deleted files leave the record
+even when old logs still mention them.
 
 The first record (2026-11-17) was rebuilt from three runs' logs before the
 runner printed seconds, replaying its four workers from each file's end time.

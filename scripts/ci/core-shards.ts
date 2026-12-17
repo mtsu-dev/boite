@@ -99,19 +99,35 @@ export function fileDurations(log: string): Record<string, number> {
 }
 
 /** The mean of each file over the logs it appears in, per runner key. */
-export function mergeDurations(logs: { key: string; seconds: Record<string, number> }[]): Record<string, Record<string, number>> {
+export function mergeDurations(
+  logs: { key: string; seconds: Record<string, number> }[],
+  previous: CoreDurations['seconds'] = {}, current?: ReadonlySet<string>,
+): CoreDurations['seconds'] {
   const all: Record<string, Record<string, number[]>> = {};
   for (const { key, seconds } of logs) {
     for (const [file, value] of Object.entries(seconds)) ((all[key] ??= {})[file] ??= []).push(value);
   }
-  return Object.fromEntries(Object.keys(all).sort().map((key) => [key, Object.fromEntries(Object.keys(all[key]!).sort().map((file) => {
-    const values = all[key]![file]!;
-    return [file, Math.round(values.reduce((sum, value) => sum + value, 0) / values.length * 10) / 10];
-  }))]));
+  // A queue log may cover only part of a runner. Old samples fill gaps
+  // without contributing to the new mean. Ignore deleted tests in either source.
+  for (const [key, seconds] of Object.entries(previous)) {
+    for (const [file, value] of Object.entries(seconds)) ((all[key] ??= {})[file] ??= [value]);
+  }
+  const merged: CoreDurations['seconds'] = {};
+  for (const key of Object.keys(all).sort()) {
+    const times = all[key]!;
+    const record: Record<string, number> = {};
+    for (const file of Object.keys(times).sort()) {
+      if (current && !current.has(file)) continue;
+      const values = times[file]!;
+      record[file] = Math.round(values.reduce((sum, value) => sum + value, 0) / values.length * 10) / 10;
+    }
+    merged[key] = record;
+  }
+  return merged;
 }
 
 function runLogs(run: string): { key: string; log: string }[] {
-  return readShardJobLogs(run, 'core', job => Boolean(jobKey(job.name)) && job.conclusion !== 'skipped')
+  return readShardJobLogs(run, 'core', job => Boolean(jobKey(job.name)) && job.conclusion !== 'skipped', true)
     .map(({ name, log }) => ({ key: jobKey(name)!, log }));
 }
 
@@ -123,22 +139,24 @@ if (import.meta.main) {
     const logs = rest.flatMap((source) => existsSync(source)
       ? [{ key: /([a-z0-9]+-(?:x64|arm64))[^/\\]*\.log$/.exec(source)?.[1] ?? runnerKey(), log: readFileSync(source, 'utf8') }]
       : runLogs(source));
-    const seconds = mergeDurations(logs.map(({ key, log }) => ({ key, seconds: fileDurations(log) })));
-    if (Object.keys(seconds).length === 0) throw new Error('refresh: no core file timings in those logs');
+    const samples = logs.map(({ key, log }) => ({ key, seconds: fileDurations(log) }));
+    const files = coreFiles();
+    const current = new Set(files);
+    if (!samples.some(sample => Object.keys(sample.seconds).some(file => current.has(file)))) {
+      throw new Error('refresh: no timings for current core files in those logs');
+    }
     const previous = existsSync(DURATIONS) ? readCoreDurations().seconds : {};
-    // Runners absent from these runs keep their earlier record.
     const durations: CoreDurations = {
       refreshed: new Date().toISOString().slice(0, 10),
       runs: rest.map((source) => existsSync(source) ? 'log' : source),
-      seconds: Object.fromEntries(Object.entries({ ...previous, ...seconds }).sort(([a], [b]) => a < b ? -1 : 1)),
+      seconds: mergeDurations(samples, previous, current),
     };
     writeFileSync(DURATIONS, `${JSON.stringify(durations, null, 2)}\n`);
-    const files = coreFiles();
-    for (const key of Object.keys(seconds).sort()) {
-      const missing = files.filter((file) => seconds[key]![file] === undefined);
+    for (const key of [...new Set(samples.map(sample => sample.key))].sort()) {
+      const missing = files.filter((file) => durations.seconds[key]![file] === undefined);
       const count = CORE_ALL.find(runner => jobKey(`Core tests (${runner.name})`) === key)?.shards ?? 2;
       const split = coreShards(files, count, key, durations).map((shard) => `${shard.files.length} files, ${Math.round(shard.seconds)} s`).join(' | ');
-      console.log(`${key}: ${Object.keys(seconds[key]!).length} files recorded${missing.length ? `, ${missing.length} without a time` : ''}; ${count} shards: ${split}`);
+      console.log(`${key}: ${Object.keys(durations.seconds[key]!).length} files recorded${missing.length ? `, ${missing.length} without a time` : ''}; ${count} shards: ${split}`);
     }
   } else {
     const { index, count } = parseShard(`${command}/${rest[0]}`);

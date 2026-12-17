@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CI_WORKFLOWS, INSTALLER_SCRIPTS, REPOSITORY_SCRIPTS, affectedChecks, ciMode, lastGreen, needsCodeChecks, needsNativeWindows, needsWorkflowLint, plan, queuePlan, queueTests } from './changes.ts';
@@ -304,6 +304,20 @@ test('only edits to existing test entries across the queue can narrow Mac jobs',
     const second = commit();
     const tests = queueTests(first, second, start, cwd);
     expect(tests).toEqual(['b.test.ts', 'a.test.ts']);
+    git('update-ref', 'refs/remotes/origin/main', start);
+    const output = join(cwd, '.git', 'plan');
+    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, 'changes.ts')], {
+      cwd, env: { ...process.env, GITHUB_EVENT_NAME: 'merge_group', BASE_SHA: first, GITHUB_OUTPUT: output, FORCE_CHECKS: 'false' },
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(readFileSync(output, 'utf8').split('\n')).toContain('macTests=["b.test.ts","a.test.ts"]');
+    // Build the trees in the index so this also works without native symlink privileges.
+    for (const mode of ['100755', '120000']) {
+      git('update-index', '--cacheinfo', mode, git('rev-parse', 'HEAD:' + a), a);
+      const changed = git('commit-tree', git('write-tree'), '-p', second, '-m', 'mode');
+      expect(queueTests(second, changed, second, cwd), mode).toBeUndefined();
+    }
+    git('restore', '--staged', a);
     const checks = affectedChecks([e, b]);
     const jobs = queuePlan(checks, false, tests);
     expect(jobs).toMatchObject({ ...plan(checks, 'queue'), portable: jobs.portable, macTests: JSON.stringify(tests) });

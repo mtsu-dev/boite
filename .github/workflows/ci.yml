@@ -166,7 +166,8 @@ jobs:
   # `shards`, not a matrix: a skipped job then reports its own fixed name
   # (docs/internals/ci.md#check-names). Each runs when coreRunners lists its
   # label; the quotes keep `ubuntu-24.04` from matching `ubuntu-24.04-arm`. The
-  # merge queue leaves out the Intel Mac; pull requests run Linux x64, plus
+  # merge queue leaves out the Intel Mac. For isolated test edits macTests
+  # narrows the Arm shards (an empty shard keeps all its files). PRs run Linux x64, plus
   # Windows and its native fixtures for protection inputs.
   core-linux-x64-1:
     name: Core tests (Linux x64) 1/2

@@ -19,6 +19,18 @@ test('a core job log gives each file the seconds the runner printed, Windows pat
     .toEqual({ 'linux-x64': { 'a.test.ts': 5 }, 'win32-x64': { 'a.test.ts': 9 } });
 });
 
+test('a filtered Mac refresh updates measured files, retains unmeasured ones and drops deleted tests', () => {
+  const previous = {
+    'darwin-arm64': { 'changed.test.ts': 9, 'kept.test.ts': 5, 'deleted.test.ts': 7 },
+    'linux-x64': { 'kept.test.ts': 4, 'deleted.test.ts': 8 },
+  };
+  const logs = [{ key: 'darwin-arm64', seconds: { 'changed.test.ts': 2, 'deleted.test.ts': 3 } }];
+  expect(mergeDurations(logs, previous, new Set(['changed.test.ts', 'kept.test.ts']))).toEqual({
+    'darwin-arm64': { 'changed.test.ts': 2, 'kept.test.ts': 5 },
+    'linux-x64': { 'kept.test.ts': 4 },
+  });
+});
+
 test('a shard lists its files longest first, with the unrecorded ones last', () => {
   const durations = { refreshed: '', runs: [], seconds: { 'linux-x64': { 'a.test.ts': 1, 'b.test.ts': 9, 'c.test.ts': 4, 'd.test.ts': 3 } } };
   const shards = coreShards(['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts', 'new.test.ts'], 2, 'linux-x64', durations);

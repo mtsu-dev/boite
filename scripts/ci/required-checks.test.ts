@@ -185,7 +185,9 @@ test('matrix jobs and computed names are refused', () => {
 // changes.ts picks the runners and platforms; each written-out job must run
 // on the one it names, or a selected leg would skip without a failure.
 test('each core job runs one shard of its CORE_ALL runner when coreRunners lists it', () => {
-  const jobs = Object.entries(loadWorkflow('ci.yml').jobs).filter(([id]) => id.startsWith('core-'));
+  const workflow = loadWorkflow('ci.yml');
+  expect(workflow.jobs.changes).toMatchObject({ outputs: { macTests: '${{ steps.filter.outputs.macTests }}' } });
+  const jobs = Object.entries(workflow.jobs).filter(([id]) => id.startsWith('core-'));
   expect(jobs.map(([, job]) => ({ os: job['runs-on'], name: job.name, shard: job.env?.BOITE_TEST_SHARD })))
     .toEqual(CORE_ALL.flatMap((runner) => runner.shards
       ? Array.from({ length: runner.shards }, (_, index) => ({ os: runner.os, name: `Core tests (${runner.name}) ${index + 1}/${runner.shards}`, shard: `${index + 1}/${runner.shards}` }))
