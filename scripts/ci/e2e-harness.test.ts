@@ -53,8 +53,12 @@ test('every E2E shard stops a hung run before its job limit and uploads the repo
   const run = e2e.get('Browser and core end-to-end tests') ?? '';
   const minutes = /bun scripts\/ci\/flaky\.ts --job-started \$env:BOITE_JOB_STARTED_MS --job-minutes (\d+) @files/.exec(run)?.[1];
   expect(minutes).toBeDefined();
+  expect(run).toContain('bun scripts/ci/e2e-shards.ts $env:E2E_SHARD 5');
+  const { jobs } = Bun.YAML.parse(workflow) as { jobs: Record<string, { if: string }> };
+  expect(jobs.changes).toMatchObject({ outputs: { skipE2E: '${{ steps.filter.outputs.skipE2E }}' } });
   for (const job of ['e2e-1', 'e2e-2', 'e2e-3', 'e2e-4', 'e2e-5']) {
     const start = workflow.indexOf(`\n  ${job}:\n`);
+    expect(jobs[job]!.if).toContain(`needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '${job.at(-1)}')`);
     expect(/timeout-minutes: (\d+)/.exec(workflow.slice(start))?.[1], job).toBe(minutes);
   }
   const upload = workflow.slice(workflow.indexOf('name: e2e-${{ env.E2E_SHARD }}-failure-captures') - 300);

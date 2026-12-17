@@ -1,4 +1,5 @@
 import { appendFileSync } from 'node:fs';
+import { assignShards, e2eFiles, readDurations } from './e2e-shards.ts';
 
 /** The workflows a `ci` run executes: itself and the ones it calls. */
 export const CI_WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/desktop.yml', '.github/workflows/server-verify.yml', '.github/workflows/android-server.yml'];
@@ -167,6 +168,7 @@ type Plan = ReturnType<typeof affectedChecks> & {
   e2ePr: boolean;
   portable: string;
   coreRunners: string;
+  skipE2E?: string;
 };
 
 export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nativeWindows = false): Plan {
@@ -190,7 +192,7 @@ export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nati
   };
 }
 
-// A queue base can itself be another pending group. Only narrow the Mac jobs
+// A queue base can itself be another pending group. Only narrow queue jobs
 // when both the event diff and every change since main are isolated test edits.
 export function queueTests(base: string, head = 'HEAD', main = 'refs/remotes/origin/main', cwd = process.cwd()): string[] | undefined {
   function git(...args: string[]) {
@@ -212,20 +214,39 @@ export function queueTests(base: string, head = 'HEAD', main = 'refs/remotes/ori
       const file = entries[i + 1];
       if (!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(entries[i]!) ||
           !file || !/^(packages\/core\/test|tests\/e2e)\/[a-zA-Z0-9_-]+\.test\.ts$/.test(file)) return;
-      if (file.startsWith('packages/core/test/')) files.add(file.slice('packages/core/test/'.length));
+      files.add(file);
     }
   }
   return [...files];
 }
 
+// A native shell test runs in the installer job. If any entry has no
+// browser owner, leave all five jobs enabled. An absent output does the same.
+function skippedBrowserShards(entries: string[]): string {
+  if (!entries.length) return '';
+  const files = e2eFiles();
+  if (entries.some(file => !files.includes(file))) return '';
+  return assignShards(files, readDurations().seconds, 5)
+    .flatMap((shard, index) => shard.files.some(file => entries.includes(file)) ? [] : [index + 1]).join(',');
+}
+
 export function queuePlan(checks: ReturnType<typeof affectedChecks>, nativeWindows: boolean, tests?: string[]) {
-  const jobs = plan(checks, 'queue', nativeWindows);
-  if (!tests || (checks.core && !tests.length)) return jobs;
-  // Neither the packaged sidecar nor the Tauri app consumes these test entry points.
+  if (!tests?.length) return plan(checks, 'queue', nativeWindows);
+  // A preceding group may own the other suite or a native protection test.
+  const jobs = plan(checks, 'queue', nativeWindows || (checks.core && needsNativeWindows(tests)));
+  const browser = tests.filter(file => file.startsWith('tests/e2e/'));
+  const core = tests.filter(file => file.startsWith('packages/core/test/')).map(file => file.slice('packages/core/test/'.length));
+  // Core test entries feed neither the sidecar nor browser fixtures. Keep
+  // both UI shards (one type-checks Core), and the installer for native E2E.
   return {
     ...jobs,
+    desktop: browser.length > 0,
+    e2e: browser.length > 0,
+    skipE2E: skippedBrowserShards(browser),
+    stress: false,
+    server: false,
     portable: JSON.stringify(PORTABLE_QUEUE.filter(platform => platform !== MACOS_ARM64)),
-    macTests: JSON.stringify(tests),
+    queueCoreTests: JSON.stringify(core),
   };
 }
 

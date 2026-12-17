@@ -35,12 +35,19 @@ only edits to existing top-level `*.test.ts` files in `packages/core/test` or
 `tests/e2e`. A missing history, rename, deletion, new file, shared fixture or
 any other input keeps the normal plan.
 
-These test entries feed neither the compiled sidecar nor the UI, Tauri build
-or installed application smoke test. Such groups skip the Mac bundle while
-keeping Linux, Windows and E2E selection unchanged. When Core runs, both Arm
-Mac shards keep their original order and run the changed files plus platform
-and Unix checks and the Mac profile and audio fixture consumers. Each file
-runs in a fresh process. The aggregate still requires both shards to succeed.
+These groups skip the Mac bundle. If neither diff touches E2E, the queue
+also skips the other desktop packages, the browser suite and its UI build.
+Core and E2E test entries feed neither the server images nor the stress
+fixtures, so both jobs stay off. An E2E edit keeps the Windows installer with its
+native test and each complete browser shard containing a changed entry.
+The plan uses the same file list and recorded durations as the runner. A
+native shell edit or an unassigned entry keeps all five shards. Core edits
+keep both UI shards (including type checks) and the full Linux x64 Core suite.
+
+On Windows x64, Linux Arm and Mac Arm, Core runs changed entries and platform
+checks in their original shards and order. The Windows and Linux Arm filter
+also keeps native and protection checks. Native Windows jobs and X11 steps
+keep their existing gates. Each file runs in a fresh process.
 If filtering would leave a shard empty, it runs every file assigned to it.
 A missing or invalid file selection runs the full shards. Main, manual runs
 and release builds never use this selection.
@@ -232,7 +239,7 @@ desktop leg took 14.0 minutes and the Apple Silicon one 8.1 (nightly run
 
 Core changes run the full core suite on Windows, Linux x64/ARM64 and macOS
 ARM64 in the queue, on main and in full runs. Only [isolated test edits](#merge-queue)
-narrow the Arm Mac shards in the queue. Main and full runs add Intel macOS.
+narrow Windows and Arm shards in the queue. Main and full runs add Intel macOS.
 A pull request runs it on Linux x64, plus Windows for protection
 inputs ([pull request runs](#pull-request-runs)). The Linux arm64 job and the
 first Linux x64 shard then install `xvfb` and `libxcomposite1` with apt and run

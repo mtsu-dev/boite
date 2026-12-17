@@ -92,3 +92,21 @@ test('Mac queue edits keep native regressions and shard order, with full coverag
   }
   for (const invalid of ['[]', 'broken', '["missing.test.ts"]']) expect(split(invalid)).toEqual(all);
 });
+
+test('Windows and Linux Arm retain platform checks and changed tests on their original shards', () => {
+  const files = coreFiles();
+  for (const key of ['win32-x64', 'linux-arm64', 'linux-x64']) {
+    const split = (selection: string) => coreShards(files, key === 'linux-arm64' ? 1 : 2, key, readCoreDurations(), selection);
+    const all = split('');
+    const selected = split('["teams.test.ts","background-compact.test.ts"]');
+    const kept = selected.flatMap(shard => shard.files);
+    for (const file of ['teams.test.ts', 'background-compact.test.ts', 'windows.test.ts', 'linux-launcher.test.ts', 'protected-windows.test.ts', 'window-capture-x11.test.ts']) expect(kept).toContain(file);
+    if (key === 'linux-x64') expect(selected).toEqual(all);
+    else expect(kept.length).toBeLessThan(files.length);
+    for (const [i, shard] of selected.entries()) {
+      expect(shard.files.length).toBeGreaterThan(0);
+      expect(shard.files).toEqual(all[i]!.files.filter(file => kept.includes(file)));
+    }
+    for (const invalid of ['[]', 'broken', '["missing.test.ts"]']) expect(split(invalid)).toEqual(all);
+  }
+});

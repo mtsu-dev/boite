@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CI_WORKFLOWS, INSTALLER_SCRIPTS, REPOSITORY_SCRIPTS, affectedChecks, ciMode, lastGreen, needsCodeChecks, needsNativeWindows, needsWorkflowLint, plan, queuePlan, queueTests } from './changes.ts';
+import { assignShards, e2eFiles, readDurations } from './e2e-shards.ts';
 
 const none = { core: false, web: false, desktop: false, shellRust: false, server: false, androidServer: false, telemetry: false, e2eTypes: false, stress: false, browser: false };
 const allChecks = { core: true, web: true, desktop: true, shellRust: true, server: true, androidServer: true, telemetry: true, e2eTypes: true, stress: true, browser: true };
@@ -256,7 +257,7 @@ test('focused checks are covered by the full core and web jobs when both apply',
     .toMatchObject({ core: true, telemetry: false, web: true, e2eTypes: false });
 });
 
-test('only edits to existing test entries across the queue can narrow Mac jobs', () => {
+test('only edits to existing test entries across the queue can narrow queue jobs', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'queue-'));
   function git(...args: string[]) {
     const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
@@ -288,7 +289,7 @@ test('only edits to existing test entries across the queue can narrow Mac jobs',
     const inputs = commit();
     edit(e);
     const e2e = commit();
-    expect(queueTests(inputs, e2e, inputs, cwd)).toEqual([]);
+    expect(queueTests(inputs, e2e, inputs, cwd)).toEqual([e]);
     for (const file of sharedInputs) {
       edit(file);
       const mixed = commit();
@@ -303,14 +304,21 @@ test('only edits to existing test entries across the queue can narrow Mac jobs',
     edit(b);
     const second = commit();
     const tests = queueTests(first, second, start, cwd);
-    expect(tests).toEqual(['b.test.ts', 'a.test.ts']);
+    expect(tests).toEqual([b, e, a]);
+    const isolated = queuePlan(affectedChecks([a]), false, queueTests(start, first, start, cwd));
+    expect(isolated).toMatchObject({ core: true, web: true, desktop: false, e2e: false, stress: false, server: false, queueCoreTests: '["a.test.ts"]' });
+    // The event may only mention one of the two suites.
+    for (const file of [e, b]) {
+      expect(queuePlan(affectedChecks([file]), false, tests)).toMatchObject({ core: file === b, desktop: true, e2e: true, stress: false, server: false });
+    }
+    expect(queuePlan(affectedChecks([a]), false, [a, 'packages/core/test/protected-windows.test.ts'])).toMatchObject({ nativeWindows: true });
     git('update-ref', 'refs/remotes/origin/main', start);
     const output = join(cwd, '.git', 'plan');
     const result = Bun.spawnSync([process.execPath, join(import.meta.dir, 'changes.ts')], {
       cwd, env: { ...process.env, GITHUB_EVENT_NAME: 'merge_group', BASE_SHA: first, GITHUB_OUTPUT: output, FORCE_CHECKS: 'false' },
     });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
-    expect(readFileSync(output, 'utf8').split('\n')).toContain('macTests=["b.test.ts","a.test.ts"]');
+    expect(readFileSync(output, 'utf8').split('\n')).toContain('queueCoreTests=["b.test.ts","a.test.ts"]');
     // Build the trees in the index so this also works without native symlink privileges.
     for (const mode of ['100755', '120000']) {
       git('update-index', '--cacheinfo', mode, git('rev-parse', 'HEAD:' + a), a);
@@ -320,7 +328,7 @@ test('only edits to existing test entries across the queue can narrow Mac jobs',
     git('restore', '--staged', a);
     const checks = affectedChecks([e, b]);
     const jobs = queuePlan(checks, false, tests);
-    expect(jobs).toMatchObject({ ...plan(checks, 'queue'), portable: jobs.portable, macTests: JSON.stringify(tests) });
+    expect(jobs).toMatchObject({ ...plan(checks, 'queue'), portable: jobs.portable, server: false, stress: false, queueCoreTests: '["b.test.ts","a.test.ts"]' });
     expect(JSON.parse(jobs.portable).map((p: { id: string }) => p.id)).toEqual(['linux-x64']);
     expect(queueTests(start, first, 'missing', cwd)).toBeUndefined();
     expect(queueTests(second, first, start, cwd)).toBeUndefined();
@@ -349,7 +357,21 @@ test('Core and E2E test entries are never imported as helpers or application inp
 
 test('an isolated E2E test edit keeps installer and browser checks', () => {
   const checks = affectedChecks(['tests/e2e/inline-views.test.ts']);
-  const e2e = queuePlan(checks, false, []);
+  const e2e = queuePlan(checks, false, ['tests/e2e/inline-views.test.ts']);
   expect(e2e).toMatchObject({ desktop: true, e2e: true, browser: true });
   expect(e2e.portable).not.toContain('macos');
+});
+
+test('only skip browser shards without a changed entry, including earlier queue edits', () => {
+  const tests = ['tests/e2e/inline-views.test.ts', 'tests/e2e/phone-stop.test.ts'];
+  const checks = affectedChecks(tests);
+  const shards = assignShards(e2eFiles(), readDurations().seconds, 5);
+  const selected = queuePlan(checks, false, tests);
+  expect(selected.skipE2E?.length).toBeGreaterThan(0);
+  for (const [i, shard] of shards.entries()) {
+    expect(selected.skipE2E?.includes(String(i + 1))).toBe(!tests.some(file => shard.files.includes(file)));
+  }
+  for (const file of ['tests/e2e/shell.test.ts', 'tests/e2e/unknown.test.ts']) {
+    expect(queuePlan(checks, false, [...tests, file]).skipE2E).toBe('');
+  }
 });

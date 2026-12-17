@@ -47,16 +47,16 @@ export function readCoreDurations(path = DURATIONS): CoreDurations {
  */
 export function coreShards(
   files: string[], count: number, key: string, durations = readCoreDurations(),
-  queueTests = process.env.GITHUB_EVENT_NAME === 'merge_group' ? process.env.BOITE_MAC_QUEUE_TESTS : undefined,
+  queueTests = process.env.GITHUB_EVENT_NAME === 'merge_group' ? process.env.BOITE_QUEUE_CORE_TESTS : undefined,
 ): Shard[] {
   const seconds = durations.seconds[key] ?? Object.values(durations.seconds)[0] ?? {};
   const shards = assignShards(files, seconds, count);
   // An unrecorded file, new since the last refresh, runs after the recorded ones.
   const known = (file: string) => seconds[file] ?? -1;
   for (const shard of shards) shard.files.sort((a, b) => known(b) - known(a) || (a < b ? -1 : a > b ? 1 : 0));
-  // Keep the normal order and shard ownership, including every explicit Mac
+  // Keep the normal order and shard ownership, including every explicit platform
   // regression. The runner starts each file in its own process.
-  if (key === 'darwin-arm64' && queueTests) {
+  if (queueTests && ['darwin-arm64', 'win32-x64', 'linux-arm64'].includes(key)) {
     let changed: unknown;
     try {
       changed = JSON.parse(queueTests);
@@ -66,9 +66,12 @@ export function coreShards(
     if (!Array.isArray(changed) || !changed.length || changed.some(file => !files.includes(file))) return shards;
     // Also keep platform branches (including Windows skips), POSIX tests
     // and consumers of the Mac profile and native audio fixtures.
-    const platform = /darwin|macos|posix|unix|process\.platform|os\.platform|scripted-provider|acp-fixture|silent-tone/i;
+    const platform = key === 'darwin-arm64'
+      ? /darwin|macos|posix|unix|process\.platform|os\.platform|scripted-provider|acp-fixture|silent-tone/i
+      : /win32|windows|linux|arm64|x64|x11|platform|process\.arch|posix|unix|native|protected|scripted-provider|acp-fixture|silent-tone/i;
     for (const shard of shards) {
-      const selected = shard.files.filter(file => changed.includes(file) || platform.test(readFileSync(join(TESTS, file), 'utf8')));
+      const selected = shard.files.filter(file => changed.includes(file) ||
+        (key !== 'darwin-arm64' && platform.test(file)) || platform.test(readFileSync(join(TESTS, file), 'utf8')));
       if (selected.length) {
         shard.files = selected;
         shard.seconds = assignShards(selected, seconds, 1)[0]!.seconds;
