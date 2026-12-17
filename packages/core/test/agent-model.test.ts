@@ -264,27 +264,32 @@ async function ping(id = threadId) {
 
 for (const outcome of ['stopped', 'error', 'yield'] as const) {
   test(`an interrupted cache ping cancels only the outstanding approval (${outcome})`, async () => {
-    const target = (await echoThread(h, owner, 'Other')).threadId;
-    await start(target);
-    await finish(target);
+    const other = (await echoThread(h, owner, 'Other')).threadId;
     await start();
-    await request(target);
+    await request();
     await finish();
-    await ping(target);
-    await answer('once');
-    if (outcome === 'error') await finish(target, 'error');
+    await ping();
+    await answer('allow');
+    if (outcome === 'error') await finish(threadId, 'error');
     else {
-      const ended = owner.next('turn.finished', t => t.threadId === target);
-      if (outcome === 'yield') expect(h.core.threads.cacheKeepalive.yieldTo(target)).toBe(true);
-      else await owner.call('turns.stop', { threadId: target });
+      const ended = owner.next('turn.finished', t => t.threadId === threadId);
+      if (outcome === 'yield') expect(h.core.threads.cacheKeepalive.yieldTo(threadId)).toBe(true);
+      else await owner.call('turns.stop', { threadId });
       expect((await ended).status).toBe('stopped');
     }
-    expect(read(target).model).toBe('echo');
+    expect(read().model).toBe('echo');
+    // A turn in the original conversation would clear a stale request and hide the bug.
+    await start(other);
+    expect((await owner.call('agent.model', { threadId: other, target: threadId, model: 'echo/slow' })).when).toBe('turn-end');
+    await finish(other);
+    const question = h.core.threads.listQuestions(other)[0]!;
+    await owner.call('questions.answer', { threadId: other, questionId: question.id, optionIds: ['refuse'] });
     await start();
-    await request(target);
+    await request();
     await finish();
+    expect(card()?.modelSwitch).toBe(true);
     await answer('once');
-    expect(read(target).model).toBe('vendor/next');
+    expect(read().model).toBe('vendor/next');
   });
 }
 
