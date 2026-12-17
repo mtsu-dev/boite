@@ -47,6 +47,10 @@ usage. It starts in the parent's project, folder and permission mode.
   elapsed time, with the known model and reasoning level when they fit, and an
   orange dot on a child that waits on you. Narrow rows hide the reasoning level
   first, then the model. A long list scrolls.
+- A child watching a pull request stays in the count while checks run or
+  the pull request waits in the merge queue. Once both finish, the child
+  leaves the count even if it still listens for new reviews. For a child on
+  another machine, update both machines so the parent can follow these waits.
 - Click a child to open its conversation. Its header reads "parent title /
   child title"; the parent's title takes you back. On a phone the parent's
   title is the line under the child's, and the back arrow returns to it.

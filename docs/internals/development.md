@@ -1,8 +1,8 @@
 # Development
 
 Run commands from the repository root after `bun install --frozen-lockfile`.
-Use the Bun version in `package.json`. Desktop builds also need Rust and the
-[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+[Build from source](building.md) owns the setup of a fresh machine (Git, Rust,
+the pinned Bun, the system packages) and the desktop build.
 [AGENTS.md](../../AGENTS.md) defines code boundaries;
 [CI](ci.md) defines automated check selection and
 [portability](portability.md) records platform coverage and gaps.
@@ -1070,15 +1070,12 @@ bun run apps/shell/scripts/stage-sidecar.ts
 bun run e2e
 ```
 
-On Linux, `test:shell` and the shell builds need the WebKitGTK headers first;
-without them `glib-sys` stops at `pkg-config` and no test runs. CI installs the
-same list in `.github/workflows/desktop.yml`:
-`sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf`.
-
-Use Tauri to build the executable, including a no-bundle development build:
-`bun run --cwd apps/shell tauri build --no-bundle`. A plain Cargo build is useful
-for compile errors but does not establish the shell's packaged UI/IPC behavior.
-See [releasing](releasing.md) for bundle configurations and installed layouts.
+[Build from source](building.md) lists the system packages these need (on
+Linux, without the WebKitGTK headers `glib-sys` stops at `pkg-config` and no
+test runs), where the executable and bundles land and the no-bundle build. A
+plain Cargo build is useful for compile errors but does not establish the
+shell's packaged UI/IPC behavior. See [releasing](releasing.md) for bundle
+configurations and installed layouts.
 
 The Windows suite defaults to
 `apps/shell/src-tauri/target/release/boite-shell.exe`, or

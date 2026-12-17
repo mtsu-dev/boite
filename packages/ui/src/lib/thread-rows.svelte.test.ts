@@ -116,6 +116,14 @@ test('mounted parent rows share move eligibility work and track child lifecycle 
     flushSync();
     expect(blocked.get(child.parentThreadId)).toBe(true);
     expect(moveBlocked(other, child.parentThreadId)).toBe(false);
+    // A watch alone keeps the parent visible as delegating, but does not hold a move.
+    const row = store.threads.at(-1)!;
+    row.status = 'idle';
+    row.pullRequestWatches = [{ url: 'https://github.com/example/app/pull/7', repository: 'example/app', number: 7, since: Date.now(), paused: null, seen: null }];
+    flushSync();
+    expect(store.subagents(child.parentThreadId)?.count).toBe(1);
+    expect(blocked.get(child.parentThreadId)).toBe(false);
+    row.pullRequestWatches = [];
     for (const status of ['idle', 'queued', 'waiting', 'error'] as const) {
       store.threads.at(-1)!.status = status;
       flushSync();
