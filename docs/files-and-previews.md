@@ -55,6 +55,9 @@ most 512 MB.
   open the image from its card.
 - A PDF has an inline preview while Chat files and previews is on (below):
   click its name or Preview. Other files are a download.
+- In the desktop app, the card shows the progress of a large download. Click
+  the folder icon to find the saved copy. Click a program's name to choose
+  Launch, Show in folder or Cancel. The download arrow only saves the file.
 - The file is a copy taken when the agent sent it. It stays downloadable after
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.
@@ -141,7 +144,9 @@ than text. The page takes the app's theme and colors, and nothing turns it off.
   and Copy copies it.
 - A page the agent keeps as a file (`boite view`) shows Play again, View full
   size and Download over its corner when you point at it. On a phone the same
-  actions sit in a row under it.
+  actions sit in a row under it. Escape or the close button leaves full size,
+  even after a click inside the page, unless the page uses Escape itself.
+  Pages published before this change keep the close button only.
 - You can open Settings and return to the same conversation without losing
   your answers or slider positions. The page starts over if you select
   Play again or restart Boite.

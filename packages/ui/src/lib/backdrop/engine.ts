@@ -12,6 +12,7 @@
  */
 
 import { markFeature } from '@boite/contracts';
+import { glides } from '../motion';
 import { Batch, STRIDE, TEX } from './batch';
 import { themeTints, type Rgb } from './math';
 import { GLYPH_SHADES, GLYPHS, RELIEF_CAP, RELIEF_FADE, SCENES, type Frame, type SceneId } from './scenes';
@@ -271,7 +272,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   const core = { x: 0, y: 0 };
   const atRest = () => document.documentElement.hasAttribute('data-at-rest');
   // Asleep, the frozen frame is drawn again when a resize or a restyle clears it.
-  const staticVisible = () => !document.hidden && (asleep || still.matches || atRest());
+  const staticVisible = () => !document.hidden && (asleep || !glides() || atRest());
   const syncBox = () => {
     const box = canvas.getBoundingClientRect();
     boxLeft = box.left;
@@ -497,7 +498,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     raf = 0;
     last = 0;
     if (stopped || !seen || document.hidden || context.isContextLost()) return;
-    if (still.matches) { draw(); return; }
+    if (!glides()) { draw(); return; }
     if (atRest()) {
       if (dirty) draw();
       return;
@@ -550,12 +551,13 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     if (density !== sharp()) fit();
   };
   rescale();
-  // The theme, the accent and the faces are stamped on the root element, as is `data-at-rest`.
+  // The theme, the accent and the faces are stamped on the root element, as are `data-at-rest` and `data-motion`.
   const onRoot = (records: MutationRecord[]) => {
     let themeChanged = false;
     let restChanged = false;
     for (const record of records) {
-      if (record.attributeName === 'data-at-rest') restChanged = true;
+      // A computer that cannot keep up (lib/pace.ts) stills the scene the same way the system setting does.
+      if (record.attributeName === 'data-at-rest' || record.attributeName === 'data-motion') restChanged = true;
       else themeChanged = true;
     }
     if (themeChanged) repaint();

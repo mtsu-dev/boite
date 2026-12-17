@@ -126,6 +126,7 @@ export class GroupBots {
     const kept = Object.fromEntries(Object.entries(follows).filter(([key, follow]) => this.#holds(saved, key, follow)));
     if (Object.keys(kept).length !== Object.keys(follows).length) this.#writeFollows(saved.id, kept);
     for (const coreId of machines) this.#schedule(coreId, 0);
+    this.#store.roster.changed(previous, saved);
   }
 
   // -- the desk ----------------------------------------------------------------
@@ -321,6 +322,7 @@ export class GroupBots {
       if (Array.isArray(answer?.projects)) {
         const projects = answer.projects.filter((p): p is { id: string; name: string } => typeof p?.id === 'string' && typeof p?.name === 'string').slice(0, 500).map(p => ({ id: p.id.slice(0, 128), name: p.name.slice(0, 200) }));
         this.#core.journal.setSetting(`${NAMES}${coreId}`, { projects, at: Date.now() });
+        this.#store.roster.projectsRefreshed(coreId);
       }
       if (Array.isArray(answer?.rows)) for (const entry of answer.rows.slice(0, 500)) { const row = rowOf(entry); if (row !== null) this.#seen(coreId, row); }
       // Threads a bot started there whose answer never came back: its desk takes them now.
@@ -371,6 +373,8 @@ export class GroupBots {
     // A bot moved here comes whatever `groupBots` says: that switch is about projects, not bots.
     if (operation === 'bot.move') return this.#store.moves.receive(peer, payload);
     if (operation === 'bot.move.files') return this.#store.moves.receiveFiles(peer, payload);
+    // Who the mochis are, not what they may touch: `groupBots` does not gate it either.
+    if (operation === 'bot.roster') return this.#store.roster.received(peer, payload);
     if (operation !== 'bot.event') return this.#core.workforce.groupHost.handle(peer, operation, payload);
     const events = (payload as { events?: unknown } | null)?.events;
     if (!Array.isArray(events) || events.length > OUTBOX_MAX) throw invalidParams(`bot.event.events: expected at most ${OUTBOX_MAX} events`);

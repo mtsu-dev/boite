@@ -70,7 +70,7 @@
   .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 600; }
   .head button { flex: none; }
   .head .home { flex: 1; }
-  .scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 10px 6px; }
+  .scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 10px 6px; }
   @media (prefers-reduced-motion: reduce) { .contacts-rail, .contacts-rail.collapsed { transition: none; } }
   :global(html[data-motion='reduced']) .contacts-rail, :global(html[data-motion='reduced']) .contacts-rail.collapsed { transition: none; }
 </style>

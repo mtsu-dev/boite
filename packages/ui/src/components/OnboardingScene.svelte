@@ -3,6 +3,7 @@
   import ProviderLogo from './ProviderLogo.svelte';
   import BoiteMark from './BoiteMark.svelte';
   import { strings } from '../lib/strings';
+  import { stilled } from '../lib/motion';
   import { untrack, type Snippet } from 'svelte';
 
   type Scene = 'welcome' | 'agents' | 'voice' | 'panel' | 'usage' | 'reach' | 'quiet';
@@ -19,11 +20,14 @@
   let figure = $state<HTMLElement>();
   let stage = $state<HTMLDivElement>();
   /**
-   * On screen in a shown window. Off it the scene holds where it is, so a tour
-   * opened behind the window's reveal or scrolled past starts when it is seen
-   * and costs nothing while nobody looks.
+   * On screen in a shown window someone is using (`data-at-rest`, lib/at-rest.ts:
+   * not hidden, not behind another application, not left alone). Off it the
+   * scene holds where it is and its loop waits, so it costs nothing while
+   * nobody looks and starts where it stopped when seen again.
    */
   let seen = $state(false);
+  /** A computer that cannot keep up (lib/pace.ts): the scene shows its last frame and never replays by itself. */
+  let still = $state(stilled());
   /** The last animation ended: the final frame rests, then the scene plays again, like a GIF. */
   let finished = $state(false);
   const REST_MS = 2400;
@@ -43,15 +47,21 @@
     const node = figure;
     if (!node) return;
     let onScreen = typeof IntersectionObserver !== 'function';
-    const update = () => { seen = onScreen && document.visibilityState === 'visible'; };
+    const root = document.documentElement;
+    const update = () => {
+      seen = onScreen && document.visibilityState === 'visible' && !root.hasAttribute('data-at-rest');
+      still = stilled();
+    };
     const observer = onScreen ? null : new IntersectionObserver((entries) => { onScreen = entries.some((entry) => entry.isIntersecting); update(); });
     observer?.observe(node);
+    const stamps = new MutationObserver(update);
+    stamps.observe(root, { attributes: true, attributeFilter: ['data-at-rest', 'data-motion'] });
     update();
     document.addEventListener('visibilitychange', update);
-    return () => { observer?.disconnect(); document.removeEventListener('visibilitychange', update); };
+    return () => { observer?.disconnect(); stamps.disconnect(); document.removeEventListener('visibilitychange', update); };
   });
   $effect(() => {
-    if (!finished || !seen || paused) return;
+    if (!finished || !seen || paused || still) return;
     const next = onend;
     const timer = next ? setTimeout(next, CHAPTER_REST_MS) : setTimeout(() => { replay++; }, REST_MS);
     return () => clearTimeout(timer);
@@ -157,7 +167,7 @@
       {/if}
 {/snippet}
 
-<figure data-testid="onboarding-scene" data-scene={scene} bind:this={figure} class:paused class:held={!seen} class:playing={seen && !paused && !finished}>
+<figure data-testid="onboarding-scene" data-scene={scene} bind:this={figure} class:paused class:still class:held={!seen && !still} class:playing={seen && !paused && !finished && !still}>
   <!-- A chained demo stacks its other parts, unseen, in the same cell: the tallest sets the height, so the segments never move. -->
   <div class="hold" class:chained={!!chapters}>
   <!-- Each other part, still and unseen, only lends its height. -->
@@ -182,27 +192,34 @@
         {/each}
       </div>
     {/if}
+    {#if !still}
     <button class="ghost icon" aria-pressed={paused} aria-label={paused ? t.resume : t.pause} title={paused ? t.resume : t.pause} data-testid="onboarding-animation-pause" onclick={() => paused = !paused}>{#if paused}<Play size={14} />{:else}<Pause size={14} />{/if}</button>
     <button class="ghost icon" aria-label={t.play} title={t.play} data-testid="onboarding-animation-replay" onclick={() => { paused = false; replay++; }}><RotateCcw size={14} /></button>
+    {/if}
   </div>
 </figure>
 
 <style>
   /* The frame's padding leaves room for the glow without moving the scene off the text column. */
-  figure { position: relative; margin: 8px -10px 0; padding: 8px 10px 4px; border-radius: calc(var(--radius-lg) + 6px); container-type: inline-size; }
-  /* An inner accent glow while the scene plays, so it reads as an animation and not a picture. */
-  figure::after { content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px var(--color-edge); opacity: 0; transition: opacity var(--dur-3) var(--ease-out-quint); }
+  figure { position: relative; margin: 8px -10px 0; padding: 8px 10px 0; container-type: inline-size; }
+  /*
+   * An inner accent ring while the scene plays, so it reads as an animation and not a picture.
+   * It rings the picture alone: around the whole figure it also took in the playback row,
+   * empty while the pointer is elsewhere, and its foot ran into the row under the scene.
+   */
+  .hold { position: relative; }
+  .hold::after { content: ''; position: absolute; inset: -8px -10px; z-index: 3; border-radius: calc(var(--radius-lg) + 6px); pointer-events: none; box-shadow: inset 0 0 0 1px var(--color-edge); opacity: 0; transition: opacity var(--dur-3) var(--ease-out-quint); }
   /* It holds still: pulsing over the whole picture, it repainted it on every frame and kept WebKit near a core. */
-  figure.playing::after { opacity: 1; }
-  /* Reserve a small row for playback so controls never cover the illustration: hidden, they rise no further than their margin. */
-  .controls { position: relative; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 28px; margin-top: 2px; opacity: 0; transform: translateY(-2px); transition: opacity var(--dur-2) var(--ease-out-quint), transform var(--dur-2) var(--ease-out-quint); }
+  figure.playing .hold::after { opacity: 1; }
+  /* Reserve a small row for playback, under the ring, so controls never cover the illustration: hidden, they rise no further than their margin. */
+  .controls { position: relative; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 28px; margin-top: 10px; opacity: 0; transform: translateY(-2px); transition: opacity var(--dur-2) var(--ease-out-quint), transform var(--dur-2) var(--ease-out-quint); }
   .controls > button { width: 28px; height: 28px; color: var(--color-muted-foreground); }
   .controls > button:hover { color: var(--color-foreground); }
   figure:hover .controls, figure:focus-within .controls, figure.paused .controls { opacity: 1; transform: none; }
   /* Without a pointer that hovers, the controls stay in view. */
   @media (hover: none) { .controls { opacity: 1; transform: none; } }
   /* A chained demo's parts stay in view: they are its progress, the pause and replay beside them still wait for the pointer. */
-  .controls:has(.chapters) { opacity: 1; transform: none; height: auto; margin-top: 6px; }
+  .controls:has(.chapters) { opacity: 1; transform: none; height: auto; }
   .controls:has(.chapters) > button { opacity: 0; transition: opacity var(--dur-2) var(--ease-out-quint); }
   figure:hover .controls > button, figure:focus-within .controls > button, figure.paused .controls > button { opacity: 1; }
   @media (hover: none) { .controls:has(.chapters) > button { opacity: 1; } }
@@ -227,7 +244,9 @@
   .stage :global(svg) { flex: none; }
   .hold.chained { display: grid; }
   .hold.chained > * { grid-area: 1 / 1; min-width: 0; }
-  .hold.chained .body { display: flex; flex-direction: column; gap: 10px; align-self: center; }
+  .hold.chained .body { display: flex; flex-direction: column; gap: var(--space-2); align-self: center; }
+  /* Reserve the gap and two lines of dictation status while another part plays. */
+  .measure-scene.voice { padding-bottom: calc(var(--space-2) + 3em); }
   .measure-scene { visibility: hidden; pointer-events: none; align-self: center; }
   .measure-scene, .measure-scene :global(*) { animation: none !important; transition: none !important; }
   .stage p { margin: 0; }
@@ -235,7 +254,7 @@
   .chrome { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 12px; border-bottom: 1px solid var(--color-border); color: var(--color-muted-foreground); }
   .chrome-end { margin-left: auto; display: flex; }
   .author { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; }
-  .conversation { display: grid; gap: 6px; padding: 8px 14px 0; }
+  .conversation { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3) 0; }
   .message p { margin-top: 2px; }
   .user { justify-self: end; background: var(--color-active); border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg); padding: 5px 10px; max-width: 88%; }
   .assistant { padding-left: 3px; }
@@ -270,7 +289,7 @@
   .recording-live { animation: first var(--demo-duration) both; color: var(--color-accent); }
   .recording-done { position: absolute; inset: 8px 0 auto; animation: second var(--demo-duration) both; color: var(--color-success); }
   .record-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-  .waveform { width: 100%; height: 44px; margin-top: 4px; overflow: visible; }
+  .waveform { display: block; width: 100%; height: var(--space-8); margin-top: var(--space-1); overflow: visible; }
   .waveform rect { fill: var(--color-accent); transform-box: fill-box; transform-origin: center; animation: waveform calc(var(--demo-step) * 3) 5 alternate both; animation-delay: var(--beat); }
   .wave-axis { stroke: var(--color-edge); stroke-width: 1; }
   .draft-label { font-size: var(--text-xs); color: var(--color-muted-foreground); }
@@ -350,6 +369,8 @@
   .notification strong { font-size: var(--text-xs); }
   .notification > :global(svg:last-child) { color: var(--color-success); }
   :is(.paused, .held) .stage, :is(.paused, .held) .stage :global(*) { animation-play-state: paused !important; }
+  /* Stilled by lib/pace.ts: every part jumps to where it ends, the picture a GIF shows on its last frame. */
+  .still .stage, .still .stage :global(*), .still .fill { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
   @keyframes first { 0%, 45% { opacity: 1; } 53%, 100% { opacity: 0; } }
   @keyframes second { 0%, 48% { opacity: 0; } 58%, 100% { opacity: 1; } }
   @keyframes later { 0%, 65% { opacity: 0; transform: translateY(4px); } 76%, 100% { opacity: 1; transform: none; } }
@@ -383,7 +404,7 @@
   }
   /*
    * The scenes are the tour's pictures, played like a GIF even when the system
-   * asks for less motion: they move only on screen and the pause stays one
-   * click away.
+   * asks for less motion: they move only while seen and the pause stays one
+   * click away. Only a computer that cannot keep up stills them (lib/pace.ts).
    */
 </style>

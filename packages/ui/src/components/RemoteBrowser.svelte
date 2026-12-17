@@ -692,7 +692,7 @@
   /* Only an enlarged preview scrolls: at Fit a scrollbar would change the panel's size the page follows. */
   .screen-area.zoomed { overflow: auto; }
   .zoomed .screen { touch-action: pan-x pan-y; }
-  .display-settings { position: absolute; z-index: 3; top: 6px; right: 8px; width: min(320px, calc(100% - 16px)); max-height: calc(100% - 12px); overflow: auto; padding: 12px; display: grid; gap: 8px; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); }
+  .display-settings { position: absolute; z-index: 3; top: 6px; right: 8px; width: min(320px, calc(100% - 16px)); max-height: calc(100% - 12px); overflow-x: hidden; overflow-y: auto; padding: 12px; display: grid; gap: 8px; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); }
   .display-settings strong { font-size: var(--text-xs); font-weight: 600; color: var(--color-muted-foreground); }
   .options { display: flex; flex-wrap: wrap; gap: 4px; }
   .display-settings label { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
@@ -710,7 +710,7 @@
   /* The page has the keyboard: a ring the whole time, until a click elsewhere or Escape twice. */
   .screen-area.page-keys { outline: var(--focus-ring); outline-offset: -2px; }
   canvas { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-select: none; user-select: none; }
-  .picker { position: absolute; z-index: 4; overflow: auto; padding: 4px; display: flex; flex-direction: column; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overscroll-behavior: contain;
+  .picker { position: absolute; z-index: 4; overflow-x: hidden; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overscroll-behavior: contain;
     /* Placed under the page's select: reduced motion's blanket transition would slide it there. */
     transition-property: none; }
   .picker button { flex: none; justify-content: flex-start; min-height: var(--control-sm); padding: 4px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; box-shadow: none; color: var(--color-foreground); font-size: var(--text-sm); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -729,7 +729,7 @@
   @media (pointer: coarse) { .keys button, .display-settings button { min-height: var(--touch-target); } .keys button.icon { min-width: var(--touch-target); } }
   footer form { display: flex; gap: 4px; align-items: center; margin: 0; }
   footer input { min-width: 0; flex: 1; height: var(--control); border-radius: var(--radius-full); padding: 0 12px; font-size: var(--text-md); }
-  .error { padding: 6px 12px; border-bottom: 1px solid var(--color-border); } .error p { margin: 0; font-size: var(--text-sm); color: var(--color-danger); max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
+  .error { padding: 6px 12px; border-bottom: 1px solid var(--color-border); } .error p { margin: 0; font-size: var(--text-sm); color: var(--color-danger); max-height: 90px; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
   .empty { margin: auto; padding: 24px; }
   @media (max-width: 720px), (pointer: coarse) { .display-settings input { font-size: var(--text-md); } .picker button { min-height: var(--control); font-size: var(--text-md); } }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { footer .hint { display: none; } }

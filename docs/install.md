@@ -1,9 +1,59 @@
 # Install Boite
 
-For everyday use, choose the [latest stable release](https://github.com/mtsu-dev/boite/releases/latest).
+Boite is in beta. For everyday use, choose the [latest stable release](https://github.com/mtsu-dev/boite/releases/latest).
 Choose [Nightly](https://github.com/mtsu-dev/boite/releases) if you need an
 [experiment](experiments.md) or want to test upcoming changes. Nightly builds
 can contain unfinished work. Back up your data before switching channels.
+
+## Install with one command
+
+Linux and macOS, in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1 | iex
+```
+
+What the command does:
+
+1. Finds the latest stable release, or the newest nightly when you ask for it.
+2. Picks the file for your system and processor, downloads it and checks it
+   against the release's `SHA256SUMS.txt`; a mismatch stops before anything runs.
+3. Debian and Ubuntu: installs the `.deb` with apt, asking for your password
+   through `sudo`. Other Linux: puts the AppImage in `~/.local/bin` with a menu
+   entry. macOS: copies Boite to Applications. Windows: runs the installer.
+4. Prints each step before it runs it.
+
+Read the scripts first if you like: [install.sh](../scripts/install/install.sh)
+and [install.ps1](../scripts/install/install.ps1).
+
+Options go after `sh -s --` on Linux and macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh -s -- --nightly --dry-run
+```
+
+| Option | Effect |
+| --- | --- |
+| `--nightly`, `-Nightly` | The newest nightly instead of the latest stable release |
+| `--appimage` | Linux: the AppImage in your home folder even where apt could install the `.deb` |
+| `--dry-run`, `-DryRun` | Downloads and checks the file, prints the steps and installs nothing |
+| `-Silent` | Windows: runs the installer without its pages |
+
+On Windows, options need this form:
+
+```powershell
+iex "& { $(irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1) } -Nightly"
+```
+
+On Linux the command stops when the system's glibc is older than 2.35 and
+warns when the AppImage would lack FUSE 3 (see
+[system requirements](#system-requirements)).
 
 ## Download
 
@@ -109,6 +159,8 @@ pair the phone again, then uninstall the old app.
 - [Troubleshooting](troubleshooting.md): problems specific to macOS and Linux.
 - [Phone](phone.md) and [server](server.md): Boite on a phone or a machine
   without a screen.
+- [Build from source](internals/building.md): build Boite yourself on Linux,
+  macOS or Windows.
 - See the technical reference on [desktop updates](internals/updates.md),
   [platform readiness](internals/portability.md),
   [Android app](internals/android-native.md).

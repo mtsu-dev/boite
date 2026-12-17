@@ -146,8 +146,46 @@ test('an agent reads and drives only the threads of the projects entrusted to it
   const reached = await cli(['threads'], outside);
   expect([reached.code, reached.err]).toEqual([0, '']);
   expect(reached.out).toContain(`${self}  "Ada"`);
-  expect((await cli(['threads', '--archived'], outside)).err).toContain('threads --archived lists archived threads for the owner and for mochis');
+  expect((await cli(['threads', '--archived'], outside)).out).toBe('threads: none\n');
   expect(notes.name).toBe('Notes');
+});
+
+test('an ordinary agent sorts local Done and archived threads without starting work or changing unreachable threads', async () => {
+  const { h, owner, worker, outside, notes, cli, thread, off } = await setup();
+  const done = (await thread('Finished', notes.id)).id;
+  const saved = (await thread('For later', notes.id)).id;
+  const hidden = (await thread('Private', notes.id)).id;
+  await off(hidden);
+  await owner.call('settings.set', { coordinationReach: 'project' });
+  for (const id of [worker, done, saved, hidden]) await owner.call('threads.archive', { threadId: id, onlyIfIdle: id === done });
+  const list = () => cli(['threads', '--archived'], outside);
+  const reopen = (id: string) => cli(['thread', 'unarchive', id], outside);
+  const listed = await list();
+  expect(listed.err).toBe('');
+  expect(listed.out).toContain(`${done} idle,done "Finished"`);
+  expect(listed.out).toContain(`${saved} idle,archived "For later"`);
+  expect(listed.out).not.toContain(hidden);
+  expect(listed.out).not.toContain(worker);
+  expect((await cli(['threads'], outside)).out).not.toContain(done);
+  expect((await cli(['threads', 'read', `@${done}`], outside)).code).toBe(0);
+  for (const id of [worker, hidden, `away/${done}`]) expect((await reopen(id)).code).not.toBe(0);
+  expect(h.core.threads.require(worker).archived).toBe(true);
+  expect(h.core.threads.require(hidden).archived).toBe(true);
+  for (const id of [done, saved]) {
+    expect((await reopen(id)).out.trim()).toBe(`unarchived: ${id}`);
+    const restored = h.core.threads.require(id);
+    expect(restored.archived).toBe(false);
+    expect(restored.doneAt ?? null).toBeNull();
+    expect(h.core.journal.listTurns(id)).toHaveLength(0);
+  }
+  expect((await list()).out).toBe('threads: none\n');
+  expect((await reopen(done)).code).not.toBe(0);
+  await owner.call('settings.set', { coordinationReach: 'machine' });
+  expect((await list()).out).toContain(worker);
+  expect((await cli(['threads', '--archived', '--project', 'Notes'], outside)).out).toBe('threads: none\n');
+  await off(outside);
+  expect((await reopen(worker)).code).not.toBe(0);
+  expect(h.core.threads.require(worker).archived).toBe(true);
 });
 
 test('its messages reach a thread as the agent\'s whatever that thread\'s settings, and the thread\'s turns come back as events', async () => {

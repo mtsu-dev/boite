@@ -182,12 +182,12 @@ export class FakeClient implements ObservableClient {
     }
     if (options.uninstalled) {
       // A fresh install that found OpenCode 2: the agent is there, its default account holds no login and runs free models.
-      const kept = (id: string) => options.freeAgent === true && (id === 'echo' || id === 'opencode-v2');
+      const kept = (id: string) => (options.freeAgent === true && (id === 'echo' || id === 'opencode-v2')) || (options.foundAgents === true && (id === 'claude' || id === 'codex'));
       ctx.providers = ctx.providers.filter(provider => provider.id !== 'echo' || kept(provider.id)).map(provider => kept(provider.id) ? provider : ({
         ...provider, available: false, executable: null,
         install: RELEASES[provider.id] ? { state: 'absent', ...RELEASES[provider.id]! } : null,
       }));
-      ctx.accounts = ctx.accounts.filter(account => kept(account.providerId))
+      ctx.accounts = ctx.accounts.filter(account => kept(account.providerId) && account.id !== 'a-codex' && account.id !== 'a-claude-side')
         .map(account => account.providerId === 'opencode-v2' ? { ...account, status: 'unknown' as const, identity: null } : account);
       // A first launch: no folder opened yet, so the app lands in the drafts.
       ctx.projects = [];
@@ -707,7 +707,7 @@ export class FakeClient implements ObservableClient {
   #answer(ctx: FakeContext): FakeMethods {
     const threads = threadMethods(ctx);
     const projects = projectMethods(ctx);
-    const coordination = coordinationMethods(ctx);
+    const coordination = coordinationMethods(ctx, threads['threads.archive']);
     const methods: FakeMethods = {
       'core.restart': async () => ({ ok: true as const }),
       'core.shutdown': async () => { ctx.agents.close(); await Promise.all([...ctx.threads.keys()].map(id => ctx.stopTurn(id))); setTimeout(() => this.close(), 25); return { ok: true }; },
@@ -729,7 +729,7 @@ export class FakeClient implements ObservableClient {
       ...capabilityMethods(ctx),
       ...threadStatsMethods(ctx),
       ...agentShapeMethods(ctx),
-      ...forkReturnMethods(ctx),
+      ...forkReturnMethods(ctx, coordination['collaboration.send']),
       ...journalInspectionMethods(ctx),
       ...threadMoveMethods(ctx),
       ...fakeMachineMoveMethods(ctx, threads),

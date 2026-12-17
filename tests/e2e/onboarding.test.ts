@@ -29,6 +29,8 @@ beforeAll(async () => {
   server = await startDevUi(port);
   // The one profile in the suite that has never seen the tour.
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1`, showTour: true });
+  // The tour rests when another window has focus. A headless window needs a foreground tab for playback.
+  await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
 }, 60_000);
 afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 /** Whether the message box is drawn whole, beside the tour and not under it. */

@@ -54,6 +54,7 @@
   .launcher {
     flex: 1;
     min-height: 0;
+    overflow-x: hidden;
     overflow-y: auto;
     padding: var(--space-4);
     display: flex;

@@ -606,7 +606,8 @@
     --empty-inline-padding: 6px;
     flex: 1;
     min-height: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 6px;
   }
 

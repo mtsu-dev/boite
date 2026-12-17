@@ -340,19 +340,25 @@ test('ACP delivers queued input after two completed tools arrive in one write', 
   expect(core.composer.storage.get('inputs', threadId).value?.input.queued ?? []).toEqual([]);
 }, 20_000);
 
-test.each(['a stop', 'a queued message'] as const)("Antigravity's cancel notice after %s is not drawn as its answer", async (cause) => {
+test.each([
+  ['a stop', '[cancel-notice]'],
+  ['a queued message', '[cancel-notice]'],
+  ['a stop racing an outage', '[failure-on-stop]'],
+  ['a stop followed by a rejected prompt', '[failure-on-stop] [internal]'],
+] as const)("Antigravity's notice after %s is not drawn as its answer", async (cause, directives) => {
   const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
   const core = harness!.core;
   core.providers.require('acp-fake').quirks = ['antigravity'];
-  const { id: turnId } = await client.call('turns.start', { threadId, prompt: '[tool] [cancel-notice] working' });
+  const prompt = `[tool] ${directives} working`;
+  const { id: turnId } = await client.call('turns.start', { threadId, prompt });
   await waitFor(() => fakeLog().includes('waiting for cancel'));
-  if (cause === 'a stop') expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
+  if (cause !== 'a queued message') expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
   else {
     const { accepted } = await client.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0,
       value: { input: { text: '', attachments: [], paused: false, queued: [{ id: 'notice-follow-up', text: 'Use the new instructions', attachments: [] }] } } });
     expect(accepted).toBe(true);
   }
-  await waitFor(() => core.journal.listTurns(threadId).at(-1)?.finishedAt != null && core.journal.listTurns(threadId).length === (cause === 'a stop' ? 1 : 2));
+  await waitFor(() => core.journal.listTurns(threadId).at(-1)?.finishedAt != null && core.journal.listTurns(threadId).length === (cause === 'a queued message' ? 2 : 1));
   expect(core.journal.listTurns(threadId)[0]?.status).toBe('stopped');
   const text = core.journal.listMessages(threadId).filter(message => message.turnId === turnId && message.role === 'assistant')
     .flatMap(message => message.parts).map(part => part.type === 'text' ? part.text : '').join('');
