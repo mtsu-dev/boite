@@ -7,6 +7,7 @@ import type { SpawnedChild } from '../../procs.ts';
 import { isRecord } from '../stdio.ts';
 import { releaseChild } from '../session-close.ts';
 import type { SessionContext } from '../types.ts';
+import nodeClient from './cli.node.js' with { type: 'text' };
 
 // Bun needs its own /proc/self/maps at startup. A Landlock file rule follows
 // one inode, so an ordinary descendant cannot use its parent's rule. Launch
@@ -68,24 +69,7 @@ export function isolatedCli(ctx: SessionContext, env: Record<string, string>, di
     },
   });
   try {
-    writeFileSync(join(dir, 'boite'), `#!/usr/bin/env node
-const socket = new WebSocket('ws://127.0.0.1:${server.port}${path}');
-socket.binaryType = 'arraybuffer';
-socket.onopen = () => {
-  socket.send(JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }));
-  process.stdin.on('data', chunk => socket.send(chunk));
-  process.stdin.on('end', () => socket.send('eof'));
-};
-socket.onmessage = ({ data }) => {
-  const bytes = Buffer.from(data);
-  (bytes[0] === 1 ? process.stdout : process.stderr).write(bytes.subarray(1));
-};
-socket.onclose = ({ code, reason }) => {
-  process.stdin.pause();
-  process.exitCode = code === 1000 ? Number(reason) : 1;
-  if (code !== 1000) console.error(reason || 'The isolated Boite CLI disconnected');
-};
-`, { flag: 'wx', mode: 0o700 });
+    writeFileSync(join(dir, 'boite'), nodeClient.replace('BOITE_CLI_ENDPOINT', `ws://127.0.0.1:${server.port}${path}`), { flag: 'wx', mode: 0o700 });
     return { close: () => server.stop(true) };
   } catch (error) { void server.stop(true); throw error; }
 }

@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { DSH_GATEWAY_ROUTE, type ContextRequest } from '@boite/contracts';
 import { processPlatform } from '../src/platform/index.ts';
 import { profileFor } from '../src/providers/resolve.ts';
-import { removeDir, startTestCore } from './harness.ts';
+import { removeDir, startTestCore, type TestCore } from './harness.ts';
+
+/** Give only the fake driver a profile on a host without native isolation. */
+export function fixtureDshProvider(h: TestCore) {
+  const provider = h.core.providers.require('dsh');
+  if (process.platform === 'win32') provider.profiles.windows = { ...provider.profiles.linux! };
+  return provider;
+}
 
 /** Use only the explicitly supplied program. Never probe a developer's installation or login. */
 export async function dshHarness(baseUrl: string, bin?: string, context?: ContextRequest) {
@@ -24,7 +31,8 @@ export async function dshHarness(baseUrl: string, bin?: string, context?: Contex
     await removeDir(dir);
   };
   try {
-    const os = profileFor(h.core.providers.require('dsh'))!;
+    const os = profileFor(bin ? h.core.providers.require('dsh') : fixtureDshProvider(h));
+    if (!os) throw Error('The installed dsh SDK requires an OS profile with credential isolation');
     os.executable = [{ kind: 'path', value: 'node' }];
     os.launch = { args: [bin ?? join(import.meta.dir, 'fixtures', 'dsh-agent.mjs')] };
     const client = await h.connect();

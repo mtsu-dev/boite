@@ -6,6 +6,7 @@ import { agentEnv } from '../src/providers/resolve.ts';
 import { updaterEnv } from '../src/providers/update-program.ts';
 import { PROXY_KEY_ENV, PROXY_URL_ENV } from '../src/subscription-proxy/config.ts';
 import { subscriptionProxyEnv } from '../src/subscription-proxy.ts';
+import { fixtureDshProvider } from './dsh-harness.ts';
 import { startTestCore, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -42,6 +43,8 @@ test('the shipped descriptor runs one fixed model, behind Douane alone, in a hom
   expect(subscriptionProxyOnly(provider)).toBe(true);
   expect(subscriptionProxyServes(provider, 'douane')).toBe(true);
   expect(subscriptionProxyServes(provider, 'cliproxyapi')).toBe(false);
+  // An empty executable list advertises an in-process provider, even without a CLI.
+  expect(provider.profiles.windows).toBeUndefined();
   // The relay's two variables are unset like every key the CLI would read on its own.
   const linux = provider.profiles.linux!;
   for (const name of ['DEEPSEEK_API_KEY', 'DEEPSEEK_BASE_URL', 'OPENAI_API_KEY', PROXY_URL_ENV, PROXY_KEY_ENV]) expect(linux.unsetEnv).toContain(name);
@@ -54,7 +57,7 @@ test('without Douane the account is signed out, lists nothing and reads no quota
   const url = douane(() => [DSH_GATEWAY_ROUTE]);
   harness = await startTestCore();
   const owner = await harness.connect();
-  const provider = harness.core.providers.require('dsh');
+  const provider = fixtureDshProvider(harness);
   const account = await owner.call('accounts.add', { providerId: 'dsh', label: 'DeepSeek' });
   expect(account.status).toBe('unauthenticated');
   expect(subscriptionProxyEnv(harness.core, provider)).toEqual({});
@@ -78,7 +81,7 @@ test('behind Douane it lists its one route, whatever the gateway and the agent a
     harness = await startTestCore({ settings: { subscriptionProxy: config(url) } });
     const owner = await harness.connect();
     await owner.call('subscriptionProxy.configure', { subscriptionProxy: config(url), key: 'gateway-key' });
-    const provider = harness.core.providers.require('dsh');
+    const provider = fixtureDshProvider(harness);
     const account = await owner.call('accounts.add', { providerId: 'dsh', label: 'DeepSeek' });
     expect(account.status).toBe('ok');
     expect((await owner.call('providers.probe', { providerId: 'dsh', accountId: account.id, refresh: true })).models).toEqual(dshModels());
