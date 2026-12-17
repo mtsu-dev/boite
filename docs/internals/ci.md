@@ -516,7 +516,15 @@ Mac cut `acp.test.ts` at its 300 s deadline after 188 of its 191 tests (run
 47236302185, attempt 1), and the rerun passed in 296 s. `acp-paused-queue.test.ts`
 took the paused-queue family, 45 tests and 131 s of those 296 s (44 to 51 % of
 the old file on every runner), with the helpers both files use in `acp-fixture.ts`;
-the record splits the same way until a refresh.
+the record splits the same way until a refresh. On 2026-12-16 the Intel Mac
+reached the deadline in `pi.test.ts`, recorded at 198 s there (run 49931743876).
+Its 195 tests now run in five files sharing `pi-fixture.ts`: `pi.test.ts` keeps
+the catalogs, settings and launch checks, `pi-driver.test.ts` the prompts,
+dialogs and stops, `pi-effort.test.ts` and `pi-effort-reads.test.ts` the effort
+of a starting and of a warm pi, and `pi-reopen.test.ts` the reopens, warm images
+and shutdowns. The record holds each file's seconds from the first green run of the split on
+every runner (49950765424, 2026-12-17): 23 to 70 s on the Intel Mac, 10 to 61 s
+elsewhere.
 
 The UI tests run in two jobs; the first also runs the type checks. Vitest's
 own `--shard` cuts by file count in hash order and put 1218 s of tests on one

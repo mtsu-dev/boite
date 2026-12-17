@@ -2,9 +2,11 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BROWSER_USER_HOLD_MS } from '@boite/contracts';
 import { Cdp } from '../src/browser/cdp.ts';
 import { findChromium } from '../src/browser/chromium.ts';
 import { pageRuntime, readsConsole } from '../src/browser/page-runtime.ts';
+import { userHold } from '../src/browser/user-hold.ts';
 import { createBrowserFixture, picture } from './browser/fixture.ts';
 import { thrown } from './settle.ts';
 
@@ -210,6 +212,8 @@ browserFixture.real('on the desktop app too, a public page cannot tell DevTools 
 
     const { owner, threadId } = browserFixture;
     await owner.call('threads.subscribe', { threadId });
+    // The agent and the panel take turns on one tab here, which the user's hold would refuse (browser/user-hold.ts).
+    userHold.ms = 0;
     for (const driver of ['agent', 'panel']) {
       let lastFrameAt = 0;
       const navigate = async (url: string) => {
@@ -246,5 +250,5 @@ browserFixture.real('on the desktop app too, a public page cannot tell DevTools 
     expect(await evaluate('location.hostname')).toBe('shop.example');
     expect(await evaluate('probe()')).toBe(false);
     await heard({ billing: 'false', captcha: 'false' });
-  } finally { await host.close(); }
+  } finally { userHold.ms = BROWSER_USER_HOLD_MS; await host.close(); }
 }, 60_000);

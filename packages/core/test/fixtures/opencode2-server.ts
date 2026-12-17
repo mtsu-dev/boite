@@ -16,13 +16,14 @@ if (!process.argv.includes('serve')) {
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ended = false;
-  let retryingQuota = false;
   let failedCostReadsLeft = 0;
   let holdCostReload = false;
   let inboxSequence = 0;
   let lateAdmission = false;
   let cancelAdmission = false;
   let admitAfterInterrupt: (() => void) | undefined;
+  // A spent quota's retry: OpenCode answers the interrupt once the cost read the turn's end makes is answered, and a little later.
+  let quotaRetry: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   const traceFile = process.env['OPENCODE_FIXTURE_TRACE'];
   const trace = (line: string) => { if (traceFile) appendFileSync(traceFile, `${line}\n`); };
   if (costFile) trace('cost server started');
@@ -59,6 +60,7 @@ if (!process.argv.includes('serve')) {
         trace('cost reload waiting');
         await new Promise<void>(resolve => request.signal.addEventListener('abort', () => resolve(), { once: true }));
       }
+      quotaRetry?.resolve();
       return Response.json({ data: session() });
     }
     if (url.pathname === '/api/session') return Response.json({ data: session() });
@@ -116,7 +118,7 @@ if (!process.argv.includes('serve')) {
       if (instructions.includes('[quota-retry]') || instructions.includes('[rate-retry]')) {
         // OpenCode's retry of a provider error: a spent quota retries until interrupted, a passing rate limit then answers.
         const quota = instructions.includes('[quota-retry]');
-        retryingQuota = quota;
+        if (quota) quotaRetry = Promise.withResolvers<void>();
         event('session.execution.started', {});
         event('session.retry.scheduled', { assistantMessageID: 'msg_answer', attempt: 2, at: Date.now() + 900_000, error: quota
           ? { type: 'provider.rate-limit', message: 'OpenCode Go usage limit reached (weekly, resets in 2d 18h).', status: 429, retryAfterMs: 237_600_000 }
@@ -207,9 +209,14 @@ if (!process.argv.includes('serve')) {
       return Response.json({ data: inbox });
     }
     if (url.pathname.endsWith('/interrupt')) {
-      // Let the final cost read finish while the quota interrupt is still in flight.
-      if (retryingQuota) await Bun.sleep(75);
       trace('interrupt');
+      const retry = quotaRetry;
+      if (retry) {
+        await retry.promise;
+        quotaRetry = undefined;
+        await Bun.sleep(200);
+        trace('retry stopped');
+      }
       clearTimeout(timer);
       if (!ended) event('session.execution.interrupted', {});
       const admit = admitAfterInterrupt;

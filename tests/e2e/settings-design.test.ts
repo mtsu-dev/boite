@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { BrowserPage, freePort } from "./lib/cdp";
-import { startUi } from "./lib/ui.ts";
+import { BrowserPage } from "./lib/cdp";
+import { suiteUi } from "./lib/suite-ui";
+
+const ui = suiteUi();
 
 test("settings reveal sections and protection switches persist across navigation", async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   const page = await BrowserPage.launch({
-    url: `http://127.0.0.1:${port}/?fake=1&open=recent`,
+    url: `${ui.origin}/?fake=1&open=recent`,
     windowSize: { width: 1440, height: 1000 },
   });
   async function settled() {
@@ -94,7 +94,6 @@ test("settings reveal sections and protection switches persist across navigation
     ).toBe(true);
   } finally {
     await page.close();
-    await server.close();
   }
 }, 60_000);
 
@@ -102,10 +101,8 @@ test("settings reveal sections and protection switches persist across navigation
 // spill over the next one, and the page hugged the left of a wide window. The
 // desktop's home is the nav, its search over the first page's cards.
 test("settings nav keeps every entry's words inside it and centres the page's column", async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   const page = await BrowserPage.launch({
-    url: `http://127.0.0.1:${port}/?fake=1&open=recent&machines=1`,
+    url: `${ui.origin}/?fake=1&open=recent&machines=1`,
     windowSize: { width: 1440, height: 900 },
   });
   try {
@@ -160,6 +157,5 @@ test("settings nav keeps every entry's words inside it and centres the page's co
     expect(Math.abs(edges[0] - edges[1])).toBeLessThanOrEqual(2);
   } finally {
     await page.close();
-    await server.close();
   }
 }, 60_000);

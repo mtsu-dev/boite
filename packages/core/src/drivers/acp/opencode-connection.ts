@@ -222,7 +222,7 @@ export class OpenCodeConnection {
 
   #path(): string { return `/api/session/${encodeURIComponent(this.#sessionId)}`; }
 
-  #interrupt(signal?: AbortSignal): Promise<unknown> { return this.#call(`${this.#path()}/interrupt`, 'POST', {}, signal); }
+  #interrupt(): Promise<unknown> { return this.#call(`${this.#path()}/interrupt`, 'POST', {}); }
 
   async #submit(pending: Pending, prompt: ContentBlock[], initial: boolean, onAccepted?: () => void, signal?: AbortSignal): Promise<void> {
     this.#inputCommitted = new Promise(resolve => { this.#commitInput = resolve; });
@@ -497,11 +497,11 @@ export class OpenCodeConnection {
         // again for each queued input, with nothing to show: the turn fails now
         // and the core resumes it at the reset. The retry is of this execution,
         // so no inbox entry waits for it, and its interruption is not a Stop.
+        // The turn ends once OpenCode answered the interrupt: its end can
+        // release the idle process, and closing the connection cancels a
+        // request still in flight, so the retry would only stop with a kill.
         turn.fail(message, undefined, refusal);
-        // A cold session closes as soon as the prompt resolves. Give the
-        // interrupt the same bounded grace as the final cost read, in parallel.
-        const interrupted = this.#interrupt(AbortSignal.timeout(EXIT_GRACE_MS)).catch(() => undefined);
-        void this.#finish('end_turn', interrupted);
+        void this.#finish('end_turn', this.#interrupt().catch(() => undefined));
         break;
       }
       case 'permission.asked': {
@@ -562,7 +562,8 @@ export class OpenCodeConnection {
     void this.#finish(terminal.stopReason);
   }
 
-  async #finish(stopReason: 'end_turn' | 'cancelled', interrupted?: Promise<unknown>): Promise<void> {
+  /** Ends the prompt once `answered`, a request the turn's end must not cut, has settled too. */
+  async #finish(stopReason: 'end_turn' | 'cancelled', answered?: Promise<unknown>): Promise<void> {
     const pending = this.#pending;
     if (!pending) return;
     this.#pending = null;
@@ -573,7 +574,7 @@ export class OpenCodeConnection {
       const cost = await this.readSessionCost(turn);
       if (this.#current() === turn) this.#sessionCost = turn.costUsdEquivalent = cost;
     }
-    if (interrupted) await interrupted;
+    await answered;
     pending.resolve({ stopReason: turn?.isStopped ? 'cancelled' : stopReason, usage: this.#tokens });
   }
 }

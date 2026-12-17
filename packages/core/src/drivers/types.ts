@@ -85,7 +85,9 @@ export interface QuestionAsk {
    * card outlives its turn, and the answer reaches the agent as a steer or as
    * the next prompt. The ticket still resolves, for a driver that cares.
    */
-  async?: boolean;  /** A settings card (`settings.request`), always asynchronous. */
+  async?: boolean;
+  modelSwitch?: true;
+  /** A settings card (`settings.request`), always asynchronous. */
   setting?: SettingCardAsk;
   /** An agent setting card (`agents.settings.request`), always asynchronous. */
   agentSetting?: AgentSettingAsk;

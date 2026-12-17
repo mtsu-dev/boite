@@ -75,6 +75,8 @@ export interface Tab {
   frames: Set<string>;
   /** An agent command is running: the dialogs it raises follow `page.dialogPolicy`. */
   acting: boolean;
+  /** When a viewer last clicked, typed or scrolled in it: the agent keeps off it for a while (`browser/user-hold.ts`). */
+  userAt?: number;
   /** The command `acting` belongs to: the late end of a given-up one leaves it set. */
   actor: object | null;
   /** An action given up past its bound whose work still runs on this tab; `by` is its command. */

@@ -218,3 +218,21 @@ test('a child question reaches the windows that have its parent open, and no oth
     await s.stop();
   }
 });
+
+test('a delegated model request stays with the owner and never sends the parent a question', async () => {
+  const s = await setup();
+  try {
+    s.h.core.providers.require('echo').models.push({ id: 'alternate', name: 'Alternate' });
+    await s.client.call('agent.model', { threadId: s.childId, model: 'echo/alternate' });
+    const ended = s.client.next('turn.finished', t => t.threadId === s.childId);
+    s.turns.get(s.childId)!.finish('Storage format chosen');
+    await ended;
+    const card = s.h.core.threads.listQuestions(s.childId).find(q => q.modelSwitch);
+    expect(card).toBeDefined();
+    expect(s.letters()).toHaveLength(0);
+    expect(s.h.core.delegation.get(s.threadId).agents[0]!.needsInput).toBeUndefined();
+    expect(s.turns.get(s.threadId)?.ctx.prompt ?? '').not.toContain('Approve once');
+    await s.client.call('questions.answer', { threadId: s.childId, questionId: card!.id, optionIds: ['once'] });
+    expect(s.h.core.threads.require(s.childId).model).toBe('alternate');
+  } finally { await s.stop(); }
+});

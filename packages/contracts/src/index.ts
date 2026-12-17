@@ -116,6 +116,8 @@ export * from './imports';
 export * from './transcripts';
 export * from './core';
 export * from './agent-door';
+export * from './agent-model';
+export * from './switch-warning';
 export * from './state';
 export * from './activity';
 export * from './harness-updates';

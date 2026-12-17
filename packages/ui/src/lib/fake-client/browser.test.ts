@@ -1,6 +1,8 @@
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import type { RemoteBrowserFrame, RpcEvents } from '@boite/contracts';
 import { FakeClient } from '../fake-client';
+
+afterEach(() => { vi.useRealTimers(); });
 
 test('the agent opens, drives and closes its tabs; subscribed viewers hear each change and watch any tab', async () => {
   const client = new FakeClient({ delayMs: 0 }), threadId = 't-trace';
@@ -22,14 +24,15 @@ test('the agent opens, drives and closes its tabs; subscribed viewers hear each 
       [['https://example.com/docs', true]],
       [['https://example.com/docs', false], ['https://shop.example/', true]],
     ]);
+    vi.useFakeTimers({ toFake: ['Date'] });
     // The active tab without a tabId, any tab with one.
     expect((await client.call('browser.remoteFrame', { threadId, maxWidth: 780, quality: 40 })).tabId).toBe(shop.tabId);
-    await new Promise(resolve => setTimeout(resolve, 230));
+    vi.setSystemTime(Date.now() + 230);
     const frame = await client.call('browser.remoteFrame', { threadId, tabId: docs.tabId }) as RemoteBrowserFrame;
     expect(frame).toMatchObject({ tabId: docs.tabId, url: 'https://example.com/docs', width: 1280, height: 800 });
     await expect(client.call('browser.remoteFrame', { threadId })).rejects.toThrow('wait before');
     // A viewer naming the frame it shows hears that the page did not change.
-    await new Promise(resolve => setTimeout(resolve, 230));
+    vi.setSystemTime(Date.now() + 230);
     expect(await client.call('browser.remoteFrame', { threadId, tabId: docs.tabId, after: frame.id })).toMatchObject({ unchanged: true, id: frame.id, tabId: docs.tabId });
     await expect(client.call('browser.remoteFrame', { threadId, maxWidth: 99 })).rejects.toThrow('maxWidth');
 
@@ -74,8 +77,9 @@ test('back and forward follow the tab position when a page was visited twice', a
     await client.call('browser.command', { threadId, action: { kind: 'open', url: 'https://a.example/' } });
     await client.call('browser.command', { threadId, action: { kind: 'navigate', url: 'https://b.example/' } });
     await client.call('browser.command', { threadId, action: { kind: 'navigate', url: 'https://a.example/' } });
+    vi.useFakeTimers({ toFake: ['Date'] });
     const step = async (direction: 'back' | 'forward') => {
-      await new Promise(resolve => setTimeout(resolve, 230));
+      vi.setSystemTime(Date.now() + 230);
       const frame = await client.call('browser.remoteFrame', { threadId });
       await client.call('browser.remoteInput', { threadId, frameId: frame.id, input: { kind: 'history', direction } });
       return (await client.call('browser.remoteStatus', { threadId })).tabs[0]!.url;
