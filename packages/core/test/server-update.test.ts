@@ -1176,7 +1176,7 @@ test('a core that starts while a rollback restores never holds a directory the r
   };
   // A starting core in another process: it pauses once prepared, and again once it holds the data lock.
   const script = `
-    const { existsSync, mkdirSync, writeFileSync } = await import('node:fs');
+    const { existsSync, mkdirSync, renameSync, writeFileSync } = await import('node:fs');
     const { openDataDir } = await import(${JSON.stringify(join(import.meta.dir, '../src/server-update/restore.ts'))});
     const { lockDataDir } = await import(${JSON.stringify(join(import.meta.dir, '../src/data-lock.ts'))});
     const signal = (name) => ${JSON.stringify(f.root)} + '/signal-' + name;
@@ -1188,7 +1188,9 @@ test('a core that starts while a rollback restores never holds a directory the r
         (dir) => { const release = lockDataDir(dir); writeFileSync(signal('locked'), ''); wait('finished'); return release; });
       result = 'admitted';
     } catch (error) { result = error.message; }
-    writeFileSync(signal('result'), result);
+    // The parent treats the file's existence as proof the entire result is ready.
+    writeFileSync(signal('result.tmp'), result);
+    renameSync(signal('result.tmp'), signal('result'));
     setInterval(() => {}, 1000);`;
   const child = Bun.spawn([process.execPath, '-e', script], { stdout: 'ignore', stderr: 'inherit', windowsHide: true });
   try {
