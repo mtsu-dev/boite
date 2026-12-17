@@ -744,6 +744,7 @@ export class FakeContext {
       this.agentModels.updated(thread);
       if (thread.archived) cancelSecretCards(this, thread.id);
     }
+    if (event === 'turn.started' || event === 'turn.finished') this.agentModels.observeTurn(event, payload as Turn);
     if (event === 'turn.finished') {
       const turn = payload as RpcEvents['turn.finished'];
       cancelSecretCards(this, turn.threadId, turn.id);

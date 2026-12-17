@@ -22,8 +22,10 @@ subagent's model. Picking the subagent's settings yourself ends both permissions
 Other local conversations always need approval. Boite also asks again if a
 change could lose a large, recent prompt cache or the current speed.
 Changing the selection or starting another turn cancels a pending request.
-Compacting history cancels it too. Keeping the cache warm leaves the card
-open. If you approve during a cache ping, Boite waits for it to finish.
+Compacting history cancels it too. A successful cache ping leaves the card
+open. If you approve during a ping, Boite waits for it to finish. Sending a
+message before it finishes cancels the change, even after approval. A failed
+or interrupted ping also cancels it.
 Changing the requesting conversation's selection also cancels its requests
 for other conversations and ends its permissions to change them. If you want
 to approve two requests, approve the other conversation first.

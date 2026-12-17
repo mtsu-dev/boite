@@ -128,10 +128,17 @@ export class AgentModelRequests {
       grant.sources.delete(id);
       if (!grant.sources.size) this.#grants.delete(target);
     }
-    this.cancel(id);
+    this.#cancel(id);
   }
 
-  cancel(id: string): void {
+  observeTurn(event: 'turn.started' | 'turn.finished', turn: Turn): void {
+    // A ping is absent from the conversation stamp. Only its successful completion preserves a request.
+    if (turn.execution?.operation === 'keepalive') {
+      if (event === 'turn.finished' && turn.status !== 'done') this.#cancel(turn.threadId);
+    } else if (event === 'turn.started') this.#cancel(turn.threadId);
+  }
+
+  #cancel(id: string): void {
     for (const change of this.#pending.values()) if (change.source === id || change.target === id) this.#drop(change);
   }
 

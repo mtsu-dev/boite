@@ -257,11 +257,38 @@ test('a queued target remains readable but cannot receive a model change', async
   expect(card()).toBeUndefined();
 });
 
+async function ping(id = threadId) {
+  h.core.threads.startTurn(id, { prompt: KEEPALIVE_PROMPT, display: KEEPALIVE_LABEL }, { kind: 'keepalive' });
+  await waitFor(() => held.has(id) && h.core.threads.runner.handles.has(id));
+}
+
+for (const outcome of ['stopped', 'error', 'yield'] as const) {
+  test(`an interrupted cache ping cancels only the outstanding approval (${outcome})`, async () => {
+    const target = (await echoThread(h, owner, 'Other')).threadId;
+    await start(target);
+    await finish(target);
+    await start();
+    await request(target);
+    await finish();
+    await ping(target);
+    await answer('once');
+    if (outcome === 'error') await finish(target, 'error');
+    else {
+      const ended = owner.next('turn.finished', t => t.threadId === target);
+      if (outcome === 'yield') expect(h.core.threads.cacheKeepalive.yieldTo(target)).toBe(true);
+      else await owner.call('turns.stop', { threadId: target });
+      expect((await ended).status).toBe('stopped');
+    }
+    expect(read(target).model).toBe('echo');
+    await start();
+    await request(target);
+    await finish();
+    await answer('once');
+    expect(read(target).model).toBe('vendor/next');
+  });
+}
+
 test('cache pings preserve one card and defer an answer until the ping finishes', async () => {
-  const ping = async () => {
-    h.core.threads.startTurn(threadId, { prompt: KEEPALIVE_PROMPT, display: KEEPALIVE_LABEL }, { kind: 'keepalive' });
-    await waitFor(() => held.has(threadId));
-  };
   await start();
   await request();
   await finish();

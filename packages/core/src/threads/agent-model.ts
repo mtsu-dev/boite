@@ -51,10 +51,7 @@ export function agentModelRequests(core: Core): AgentModelRequests {
   });
   core.bus.onCommitted((name, payload) => {
     if (name === 'thread.updated') requests.updated(payload as RpcEvents['thread.updated']);
-    if (name === 'turn.started') {
-      const turn = payload as RpcEvents['turn.started'];
-      if (turn.execution?.operation !== 'keepalive') requests.cancel(turn.threadId);
-    }
+    if (name === 'turn.started' || name === 'turn.finished') requests.observeTurn(name, payload as RpcEvents[typeof name]);
     if (name === 'thread.removed') requests.forget((payload as RpcEvents['thread.removed']).threadId);
     if (name === 'question.answered') {
       const { questionId, answer } = payload as RpcEvents['question.answered'];
