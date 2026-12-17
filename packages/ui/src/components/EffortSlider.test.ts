@@ -92,7 +92,7 @@ test('the popover holds one word: the picked level, or in a lighter ink the dot 
   flushSync();
   // The heading names the hovered dot as a preview, rolling up from the name it replaces; the fill stays on the pick.
   expect(level().textContent).toBe('High');
-  expect(level().classList.contains('previewing')).toBe(true);
+  expect(level().hasAttribute('data-previewing')).toBe(true);
   expect(level().querySelector('.word')?.getAttribute('data-from')).toBe('Low');
   expect(level().querySelector('.word')?.classList.contains('down')).toBe(false);
   expect(query('[data-dot=high]').classList.contains('hovered')).toBe(true);
@@ -101,7 +101,7 @@ test('the popover holds one word: the picked level, or in a lighter ink the dot 
   track.dispatchEvent(new MouseEvent('pointerleave'));
   flushSync();
   expect(level().textContent).toBe('Low');
-  expect(level().classList.contains('previewing')).toBe(false);
+  expect(level().hasAttribute('data-previewing')).toBe(false);
   expect(level().querySelector('.word')?.classList.contains('down')).toBe(true);
   // A finger has no hover: it previews nothing.
   track.dispatchEvent(Object.assign(new MouseEvent('pointermove', { bubbles: true, clientX: 199 }), { pointerType: 'touch' }));

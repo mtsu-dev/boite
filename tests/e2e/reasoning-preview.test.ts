@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 // A finished reasoning step reaches the page as its title and first words; the
 // rest loads on open. The fake seeds `t-reasoning` behind `&reasoning=1`.
@@ -13,7 +13,7 @@ const LAST_LINE = 'An odd count means the closing one is gone.';
 
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   // The contact request loads independently and could arrive after the capture dismissed the other notices.
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&reasoning=1&contactNotice=0`, windowSize: { width: 1300, height: 850 } });
   await page.waitFor(`globalThis.__boiteTest?.workspace?.active?.client`);

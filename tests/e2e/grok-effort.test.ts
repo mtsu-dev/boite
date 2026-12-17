@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { grokEffortOf } from '../../packages/core/src/drivers/grok.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
@@ -14,7 +14,7 @@ const effort = grokEffortOf({
 
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1` });
   await page.waitFor(`document.querySelector('[data-testid=nav-settings]')`);
   // Feed the real Grok adapter's catalog into the in-memory host's UI store.

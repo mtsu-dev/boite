@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui';
+import { startUi } from './lib/ui';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
@@ -76,7 +76,7 @@ test('reader input cancels the lift and input from another client preserves the 
 
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   url = `http://127.0.0.1:${port}/?fake=1&open=recent&long=1&contactNotice=0`;
   page = await BrowserPage.launch({ url });
 }, 60_000);

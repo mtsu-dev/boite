@@ -750,7 +750,7 @@ test('the reasoning chip remembers the level a draft picks', async ({ app: _app 
   await waitFor(() => chipText('composer-effort') === 'Effort Extra high');
 });
 
-test('the reasoning slider draws one dot per level, the arrows move it and a hovered dot previews its level under it', async ({ app: _app }) => {
+test('the reasoning slider draws one dot per level and saves keyboard changes', async ({ app: _app }) => {
   await store.open('t-trace');
   await waitFor(() => store.openThread?.id === 't-trace' && !store.busy);
   await waitFor(() => effortChip() !== null);
@@ -776,17 +776,6 @@ test('the reasoning slider draws one dot per level, the arrows move it and a hov
   expect(update).toHaveBeenCalledWith('t-trace', { accountId: 'a-echo', model: 'echo-1', effort: 'high', speed: null, expectedSelectionVersion: 1 });
   expect(document.querySelector('[data-testid=composer-effort-menu]')).not.toBeNull();
   await waitFor(() => chipText('composer-effort') === 'Effort High');
-
-  // A mouse over the low dot names it in the heading before any pick; leaving puts the live level back.
-  const line = query('[data-testid=effort-track] .line');
-  line.getBoundingClientRect = () => ({ left: 0, width: 100, top: 0, height: 24, right: 100, bottom: 24, x: 0, y: 0, toJSON() {} });
-  track().dispatchEvent(new PointerEvent('pointermove', { clientX: 2, pointerType: 'mouse', bubbles: true }));
-  await waitFor(() => query('[data-testid=effort-level]').textContent === 'Low');
-  expect(query('[data-testid=effort-level]').hasAttribute('data-previewing')).toBe(true);
-  expect(store.openThread?.effort).toBe('high');
-  track().dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
-  await waitFor(() => query('[data-testid=effort-level]').textContent === 'High');
-  expect(query('[data-testid=effort-level]').hasAttribute('data-previewing')).toBe(false);
 
   press('Home');
   await waitFor(() => track().getAttribute('aria-valuenow') === '0');

@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'vitest';
 import { drawnProjects, drawnRows, stepAround } from './sidebar-rows.svelte';
+import { collapseMs, collapseRow } from './row-collapse';
+import { listAbsent } from './list-absent';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -39,4 +41,34 @@ test('a folded section stays mounted inert: its projects and rows are out of the
     </aside>`;
   expect(drawnRows().map(row => row.threadId)).toEqual(['t3']);
   expect(drawnProjects().map(project => [project.projectId, project.rows.length])).toEqual([['p1', 0], ['p3', 1]]);
+});
+
+afterEach(() => { delete document.documentElement.dataset['motion']; document.documentElement.style.removeProperty('--dur-3'); });
+
+test('a row closes in place only when its thread left the list, in the app\'s --dur-3, and reduced motion is a cut', () => {
+  document.documentElement.style.setProperty('--dur-3', '220ms');
+  const row = document.createElement('div');
+  // Folded away, moved, a page change: the thread is still listed, so the row goes at once.
+  expect(collapseRow(row, () => false).duration).toBe(0);
+  const closing = collapseRow(row, () => true);
+  expect(closing.duration).toBe(220);
+  expect(closing.css?.(0, 1)).toContain('height: 0px');
+  expect(closing.css?.(0, 1)).toContain('opacity: 0');
+  document.documentElement.dataset['motion'] = 'reduced';
+  expect(collapseRow(row, () => true).duration).toBe(0);
+  expect(collapseMs()).toBe(0);
+});
+
+const machine = (over: Partial<{ connection: string; projects: unknown[]; draftEntries: unknown[]; threadListIssue: string }> = {}) =>
+  ({ connection: 'ready', projects: [], draftEntries: [], threadListIssue: null, ...over }) as never;
+
+test('the desktop list column is absent only before the first project, once every machine answered', () => {
+  expect(listAbsent([machine()], false)).toBe(true);
+  // A phone keeps its drawer; a project, a draft or a machine still connecting keeps the column.
+  expect(listAbsent([machine()], true)).toBe(false);
+  expect(listAbsent([machine(), machine({ projects: [{}] })], false)).toBe(false);
+  expect(listAbsent([machine({ draftEntries: [{}] })], false)).toBe(false);
+  expect(listAbsent([machine({ connection: 'connecting' })], false)).toBe(false);
+  expect(listAbsent([machine({ threadListIssue: 'failed' })], false)).toBe(false);
+  expect(listAbsent([], false)).toBe(false);
 });
