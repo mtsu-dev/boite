@@ -633,7 +633,9 @@ A pull request is checked twice:
   a `## Bundle size` heading. The body is read when the job runs: after
   editing it, rerun the failed jobs (`gh run rerun <run-id> --failed`).
 - Against a ceiling: the sizes `bundle-size.yml` kept for the newest published
-  nightly or release, plus 2 %. A reason does not lift it; only publishing
+  nightly or release, plus 2 %. Newest means the latest build commit
+  (`created_at`), not the latest publication: the 2026-12-15 nightly,
+  published after the 16th's, held the ceiling one build back. A reason does not lift it; only publishing
   does. A pull request fails it only for what it adds: when its base is
   already above the ceiling, the measure fails only if the pull request grows
   it, and otherwise the job summary lists it under "Above the ceiling before
