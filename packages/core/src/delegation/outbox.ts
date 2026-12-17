@@ -56,7 +56,8 @@ export function receiveOutboxBatch<T>(entries: T[], receive: (entry: T) => void,
 export class Outbox<T extends { key: string }> {
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #attempts = new Map<string, number>();
-  readonly #sending = new Set<string>();
+  /** Each machine a batch is on its way to, with that send, settled either way. */
+  readonly #sending = new Map<string, Promise<void>>();
   #closed = false;
 
   readonly #core: Core;
@@ -100,20 +101,35 @@ export class Outbox<T extends { key: string }> {
     this.#schedule(coreId, 0);
   }
 
+  /** Sends what waits for that machine now, after a send already on its way there settles. */
   async flush(coreId: string): Promise<void> {
-    if (this.#closed || this.#core.journal.isClosed() || this.#sending.has(coreId)) return;
+    const sending = this.#sending.get(coreId);
+    if (sending !== undefined) await sending;
+    return this.#flush(coreId);
+  }
+
+  /** A send in flight wins: what it does not carry goes on its own timer. */
+  #flush(coreId: string): Promise<void> {
+    if (this.#closed || this.#core.journal.isClosed() || this.#sending.has(coreId)) return Promise.resolve();
+    const send = this.#send(coreId);
+    const settled = send.then(() => undefined, () => undefined);
+    this.#sending.set(coreId, settled);
+    void settled.then(() => { if (this.#sending.get(coreId) === settled) this.#sending.delete(coreId); });
+    return send;
+  }
+
+  async #send(coreId: string): Promise<void> {
     const batch = batchOf(this.entries(coreId));
     if (batch.length === 0) return;
     const peer = this.#core.group.peers().find(member => member.coreId === coreId);
     // A machine that left the group hears nothing more.
     if (peer === undefined) { this.#core.journal.deleteSetting(`${this.#prefix}${coreId}`); return; }
-    this.#sending.add(coreId);
     let away = false;
     try { await this.#deliver(peer, batch); }
     catch (error) {
       away = !(error instanceof PeerRefusal);
       if (!away) this.#core.log('warn', `${this.#prefix}${peer.name} refused ${batch.length} entries: ${messageOf(error)}`);
-    } finally { this.#sending.delete(coreId); }
+    }
     if (this.#closed || this.#core.journal.isClosed()) return;
     if (away) return this.#retry(coreId);
     // An entry replaced while it was on its way stays, and goes next.
@@ -149,7 +165,7 @@ export class Outbox<T extends { key: string }> {
 
   #schedule(coreId: string, delay: number): void {
     if (this.#closed || this.#timers.has(coreId)) return;
-    const timer = setTimeout(() => { this.#timers.delete(coreId); void this.flush(coreId).catch(error => this.#core.log('warn', `${this.#prefix}${coreId}: ${messageOf(error)}`)); }, delay);
+    const timer = setTimeout(() => { this.#timers.delete(coreId); void this.#flush(coreId).catch(error => this.#core.log('warn', `${this.#prefix}${coreId}: ${messageOf(error)}`)); }, delay);
     timer.unref?.();
     this.#timers.set(coreId, timer);
   }

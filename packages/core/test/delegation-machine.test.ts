@@ -1389,6 +1389,34 @@ test('an outbox retries pending mail after the acknowledgement write fails', asy
   }
 });
 
+test('a flush waits for the send already on its way to that machine', async () => {
+  const { pc, deskId } = await setup();
+  const delivered = Promise.withResolvers<void>();
+  const sent: string[][] = [];
+  const outbox = new Outbox(pc.core, 'test-stop:', (_peer, entries) => {
+    sent.push(entries.map(entry => entry.key));
+    return delivered.promise;
+  });
+  jest.useFakeTimers();
+  try {
+    outbox.push(deskId, { key: 'stop:child' });
+    jest.advanceTimersByTime(1_000);
+    expect(sent).toEqual([['stop:child']]);
+    // The caller's flush finds the timer's send in flight: it ends with that send, not before.
+    let flushed = false;
+    const flush = outbox.flush(deskId).then(() => { flushed = true; });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(flushed).toBe(false);
+    delivered.resolve();
+    await flush;
+    expect(sent).toEqual([['stop:child']]);
+    expect(outbox.entries(deskId)).toEqual([]);
+  } finally {
+    outbox.close();
+    jest.useRealTimers();
+  }
+});
+
 test('retrying Stop cleanup keeps the result already owed to a paused parent', async () => {
   const { held, wakes } = answering();
   const { desk, pc, owner, pcOwner, threadId, deskId, pcId, spawn } = await setup();

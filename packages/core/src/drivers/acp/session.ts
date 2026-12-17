@@ -588,8 +588,11 @@ export class AcpSession {
     // Before any await: a tool the reply starts while the records are read is the reply's.
     const prompted = turn.toolCallIds();
     this.#holding = turn;
-    // The quiet counts from the last update or the last poll that found work.
+    // The quiet counts from the last update or the first poll that found no
+    // more work: work that ended between two polls, such as a permission
+    // answered just after one, ran until the second as far as the quiet knows.
     let busyAt = Date.now();
+    let wasBusy = false;
     try {
       const first = await readDetachedWork(home, sessionId, prompted).catch(() => null);
       if (first === null || first.launched === 0) return;
@@ -607,10 +610,9 @@ export class AcpSession {
           || turn.awaitingUser
           || turn.hasRunningTool(prompted)
           || (!turn.hasExecutionError && await readPendingReply(home, sessionId).catch(() => false));
-        if (busy) {
-          busyAt = Date.now();
-          continue;
-        }
+        if (busy || wasBusy) busyAt = Date.now();
+        wasBusy = busy;
+        if (busy) continue;
         if (Date.now() - Math.max(this.#lastUpdateAt, busyAt) >= DETACHED_QUIET_MS) return;
       }
     } finally {
