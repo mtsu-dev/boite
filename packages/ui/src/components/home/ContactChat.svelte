@@ -269,7 +269,7 @@
   .chat { display: grid; min-width: 0; gap: 8px; padding: 12px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-e1); }
   .topic, .stamp, form { display: flex; align-items: center; gap: 6px; }
   .topic { justify-content: space-between; padding-left: 6px; overflow-wrap: anywhere; }
-  .history { min-height: 160px; max-height: min(45dvh, 500px); overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 4px; }
+  .history { min-height: 160px; max-height: min(45dvh, 500px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; padding: 4px; }
   .note, .empty, .stamp, .letter strong { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .note { margin: 0 6px; overflow-wrap: anywhere; }
   .empty { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 30px 6px; }

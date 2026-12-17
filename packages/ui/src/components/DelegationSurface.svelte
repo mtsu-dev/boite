@@ -365,9 +365,9 @@
 </section>
 
 <style>
-  .delegation { container-type: inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+  .delegation { container-type: inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
   /* The bar stays put above it (issue 1318): its actions, and a row the keyboard reaches, are never under the other. A run's detail scrolls the surface as before. */
-  .scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+  .scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
   h2 { min-width: 0; margin: 0; color: var(--color-foreground); font-size: inherit; font-weight: 500; }
   /* Its head stays out of the panel's strip (issue 1318): there the French count wrapped over the window's caption
      buttons, then took the tabs' room and the close's. Under a desktop strip its bar keeps one line, "1 at work"
@@ -399,7 +399,7 @@
   .profile > input { min-width: 0; }
   .pause { margin-top: 10px; }
   .team { flex: none; display: grid; grid-template-columns: 1fr; }
-  .members { min-height: 0; padding: 4px 8px 10px; overflow-y: auto; }
+  .members { min-height: 0; padding: 4px 8px 10px; overflow-x: hidden; overflow-y: auto; }
   .group + .group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--color-border); }
   .group-head { padding: 10px 9px 6px; display: flex; align-items: center; gap: 6px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; }
   .group-head .count { color: var(--color-subtle); font-variant-numeric: tabular-nums; font-weight: 500; }

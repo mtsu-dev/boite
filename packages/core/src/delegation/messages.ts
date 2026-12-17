@@ -9,8 +9,8 @@ export function questionWake(child: ThreadSummary, question: QuestionRequest): s
   return [
     `${child.title} (${child.id}) asks: ${clip(question.text, 2500)}${clip(options, 800)}`,
     question.async === true
-      ? `It keeps working meanwhile. ${question.options.length ? `boite delegate send ${child.id} "<option>" with an option label answers it; any other text reaches it as an ordinary message.` : `It reads boite delegate send ${child.id} "<text>" as an ordinary message.`}`
-      : `It is blocked until it gets an answer. Your next boite delegate send ${child.id} "<answer>" answers it (${delegationAnswerForm(question)}).`,
+      ? `It keeps working meanwhile. ${question.options.length ? `boite send ${child.id} "<option>" with an option label answers it; any other text reaches it as an ordinary message.` : `It reads boite send ${child.id} "<text>" as an ordinary message.`}`
+      : `It is blocked until it gets an answer. Your next boite send ${child.id} "<answer>" answers it (${delegationAnswerForm(question)}).`,
     'Answer only if the task and the user\'s instructions settle it. Otherwise leave it open: the user can open this subagent from its parent\'s chatbar alert and answer there. Do not ask the user again in the parent conversation.',
   ].join('\n');
 }
@@ -27,7 +27,7 @@ export function permissionWake(child: ThreadSummary, request: PermissionRequest)
 export function needLine(childId: string, need: DelegationInput): string {
   if (need.kind === 'permission') return `  needs the user's approval: ${need.toolName}${need.description ? ` (${clip(need.description.replace(/\s+/g, ' '), 160)})` : ''}; only the user can approve it, in its conversation`;
   const options = need.options.length ? ` options: ${need.options.map(label => JSON.stringify(label)).join(' | ')}` : '';
-  return `  asks${need.blocking ? ' (blocked)' : ''}: ${JSON.stringify(clip(need.text.replace(/\s+/g, ' '), 300))}${clip(options, 300)}; answer: boite delegate send ${childId} "<answer>"`;
+  return `  asks${need.blocking ? ' (blocked)' : ''}: ${JSON.stringify(clip(need.text.replace(/\s+/g, ' '), 300))}${clip(options, 300)}; answer: boite send ${childId} "<answer>"`;
 }
 
 /** Where the child's work is: the branch to merge, or that nothing was left to merge. */

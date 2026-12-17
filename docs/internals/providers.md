@@ -315,6 +315,20 @@ lacks is `{ disabled: true }`; a model that takes none gets no map and no
 scale. The stored catalog keeps the levels (at most 12 ids), and
 `providers.models` returns them before any session has probed the model.
 
+OpenCode has no speed control of its own, so each speed tier a catalog row
+lists (`capabilities.speed.options`, as Douane lists `priority` and `flex` on
+OpenRouter's base models) becomes a twin of the injected model under the key
+`<id>@<tier>`, with the same name, limits and variants. On OpenCode 1 the twin
+carries `id: <id>` and `options: { service_tier }`; on OpenCode 2 it carries
+`modelID: <id>` and `body: { service_tier }`. Both versions list the twin and
+send the real id with `service_tier` (1.19.6 and 2.5.1, probed 2026-12-15).
+The picker gets the tiers as the model's `speeds`, and `mergeProxyModels`
+drops the twins from OpenCode's own list, so they show as the model's Speed
+row and never as models. At each turn `applyConfig` sends the twin
+(`openCodeSpeedModel`) when the thread has a speed and the provider block this
+process was given names that twin, and the model itself otherwise; a change
+of speed moves the session at the next turn, like a change of model.
+
 OpenCode 1.19 sends `x-opencode-session-id` on every model request and
 `X-Session-Id` for custom providers, using its own conversation ID. A gateway
 can use that ID for signed-thinking replay between tool turns without a
@@ -921,8 +935,8 @@ the driver reads `.muse-version` beside it and runs the `muse-bin-<version>.exe`
 it names; a launcher with no such binary beside it is refused with a sentence
 saying to install Muse Code from Providers.
 OpenCode 2 ships on Windows x64 as the tarball of its npm platform package,
-`@opencode/cli-windows-x64` (`format: "tgz"`), since it publishes no GitHub
-release. Grok and pi have no archive Boite can pin, so their row links to the
+`@opencode/cli-windows-x64` (`format: "tgz"`), the package its standalone
+update reads. Grok and pi have no archive Boite can pin, so their row links to the
 agent's own install guide.
 
 Settings > Providers offers the next install or sign-in step. Install adopts
@@ -2006,6 +2020,14 @@ fresh session whose prompt carries the conversation, the path a refused resume
 takes. A second miss fails the turn with "Claude Code did not start within
 90 s". The deadline is not a setting: a user's `MCP_TIMEOUT` longer than 90 s
 is cut short.
+
+A resumed session whose context passed the CLI's own compaction threshold
+compacts before it says `system/init`: CLI 2.1.346 sends `system/status`
+`compacting` within a second, again every 30 s, and `init` only once the
+summary is written (67 s and 71 s on a large session, measured on
+2026-12-14). While that status says `compacting`, the deadline is held, and
+it starts again in full when the status clears, so a long summary is not
+taken for a CLI that never started.
 
 ## Claude's MCP servers on demand
 

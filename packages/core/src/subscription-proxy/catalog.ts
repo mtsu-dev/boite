@@ -9,7 +9,7 @@ import { fillModelCapabilities, modelCapabilities, publicModel, type DiscoveredM
 import { activeSubscriptionProxy, proxyApiUrl } from './config.ts';
 import { antigravityOnly, proprietaryFamily, ANTIGRAVITY } from './routes.ts';
 import { boundedJson, MAX_BYTES } from '../subscription-proxy-quotas/decode.ts';
-import { openCodeModels } from './opencode.ts';
+import { openCodeModels, speedTwinIds } from './opencode.ts';
 
 const MAX_MODEL_BYTES = 4 * MAX_BYTES;
 
@@ -45,7 +45,9 @@ export function mergeProxyModels(native: ModelInfo[], proxy: ModelInfo[], protoc
   if (!claude && !native.length) return (proxy as DiscoveredModel[]).some(row => row.capabilityRefusals) ? proxy.map(publicModel) : proxy;
   const canonical = claude ? canonicalClaudeModel : (model: ModelInfo) => model;
   const models = new Map<string, DiscoveredModel>();
-  for (const row of native.map(canonical)) {
+  // OpenCode lists the speed twins the core gave it as models of their own: they are the Speed row of the model they copy.
+  const twins = speedTwinIds(proxy);
+  for (const row of native.filter(row => !twins.has(row.id)).map(canonical)) {
     const first = models.get(row.id);
     models.set(row.id, first ? fillModelCapabilities(first, row) : row);
   }

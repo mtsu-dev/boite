@@ -8,6 +8,7 @@ import { connect } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { EVENT_HEADER } from '../src/agents/runtime.ts';
+import { agentContext } from '../src/agents/context.ts';
 import { batchOf, OUTBOX_MAX, type BotEvent } from '../src/agents/group-host.ts';
 import { MAX_BODY } from '../src/coordination-wire.ts';
 import { makeAgent, settled } from './agent-fixture.ts';
@@ -343,7 +344,7 @@ test('a mochi starts a thread in a project another machine entrusted to it, and 
   const id = /^thread: (\S+)$/m.exec(started.out)![1]!;
   const ref = `${machine}/${id}`;
   expect(started.out).toContain(`machine: ${machine}`);
-  expect(started.out).toContain(`It is on your desk; each turn it ends wakes you with an event, so do not poll. boite thread send ${ref} <text> steers it.`);
+  expect(started.out).toContain(`It is on your desk; each turn it ends wakes you with an event, so do not poll. boite send ${ref} <text> steers it.`);
 
   // The machine of the project holds it, marked as the bot's.
   expect(pc.core.threads.require(id)).toMatchObject({ projectId: notes.id, title: 'Sort', providerId: 'echo' });
@@ -566,3 +567,84 @@ test('a full outbox goes in requests a member accepts, oldest first, none left b
   }
   expect(sent.map(event => event.key)).toEqual(events.map(event => event.key));
 });
+
+test('the mochis of two machines of a group read each other in their blocks, whatever groupBots says, and a letter to the address crosses', async () => {
+  answering();
+  const { desk, pc, pcOwner, deskId, self, cli, agent, machine } = await setup(false);
+  const bob = await makeAgent(pc, pcOwner, { name: 'Bob', domain: 'Keeps the ledger' });
+  const block = (h: TestCore, id: string) => agentContext(h.core, h.core.workforce.records.get('profile', id) as AgentProfile).text;
+  // pc keeps groupBots off: the roster is who is there, not what may be touched.
+  await waitFor(() => block(desk, agent().id).includes(`- Bob (${machine}/${bob.threadId}): Keeps the ledger.`), 10_000);
+  await waitFor(() => block(pc, bob.agent.id).includes(`- Ada (${deskId.slice(0, 8)}/${self}): Open source.`), 10_000);
+
+  // A rename there reaches this block without a restart.
+  const saved = pc.core.workforce.records.get('profile', bob.agent.id) as AgentProfile;
+  const { id, revision, createdAt: _c, updatedAt: _u, ...value } = saved;
+  await pcOwner.call('agents.profile.save', { id, expectedRevision: revision, value: { ...value, name: 'Bobby' } });
+  await waitFor(() => block(desk, agent().id).includes(`- Bobby (${machine}/${bob.threadId})`), 10_000);
+
+  // The roster head names `boite send`, which takes this `<machine>/<thread-id>` address as listed.
+  const sent = await cli(['send', `${machine}/${bob.threadId}`, 'The ledger is due Friday.']);
+  expect(sent.err).toBe('');
+  expect(sent.code).toBe(0);
+  await waitFor(() => pc.core.journal.db.query("SELECT 1 FROM coordination_letters WHERE thread_id = ? AND direction = 'in' AND data LIKE ?").get(bob.threadId, '%due Friday%') !== null, 10_000);
+});
+
+test('a mochi that moves to another machine leaves the roster of a third one, even with no project', async () => {
+  answering();
+  const { desk, pc, owner, pcId, deskId, self, agent } = await setup(false);
+  pc.core.workforce.setLimits({ paused: true });
+  // The two machines of the move swap rosters on their own; a third hears only what each sends it.
+  const third = await startTestCore();
+  cores.push(third);
+  await third.core.group.join((await desk.core.group.invite()).invite);
+  await waitFor(() => [desk, pc, third].every(h => h.core.group.peers().length === 2), 10_000);
+  const watcher = await makeAgent(third, await third.connect(), { name: 'Watcher' });
+  third.core.workforce.setLimits({ paused: true });
+  const seen = () => agentContext(third.core, third.core.workforce.records.get('profile', watcher.agent.id) as AgentProfile).text;
+  const old = `${deskId.slice(0, 8)}/${self}`;
+  await waitFor(() => seen().includes(`- Ada (${old}): Open source.`), 10_000);
+  expect(agent().projectIds ?? []).toEqual([]);
+
+  // Past the pushes the joins scheduled, so only the move can send desk's roster again.
+  await Bun.sleep(2_500);
+  const moved = await owner.call('agents.move', { agentId: agent().id, machine: pcId, requestId: 'roster-move' });
+  await waitFor(() => seen().includes(`- Ada (${pcId.slice(0, 8)}/${moved.threadId}): Open source.`), 10_000);
+  await waitFor(() => !seen().includes(old), 10_000);
+  expect(desk.core.workforce.roster.local()).toEqual([]);
+}, 30_000);
+
+test('a machine rejoining the group exchanges the mochis that changed while it was away', async () => {
+  answering();
+  const { desk, pc, pcOwner, agent } = await setup(false);
+  const roster = () => desk.core.workforce.roster.text(agent());
+  await waitFor(() => pc.core.workforce.roster.remote().length === 1, 10_000);
+  await pc.core.group.leave();
+  await waitFor(() => desk.core.group.peers().length === 0);
+  const bob = await makeAgent(pc, pcOwner, { name: 'Bob' });
+  // Let the save and startup pushes finish while neither machine has a peer.
+  await Bun.sleep(2_500);
+  await pc.core.group.join((await desk.core.group.invite()).invite);
+  await waitFor(() => roster().includes(bob.threadId), 8_000);
+  expect(pc.core.workforce.roster.remote()).toHaveLength(1);
+}, 25_000);
+
+test('a renamed project reaches the other machine without saving the mochi again', async () => {
+  answering();
+  const { desk, pc, pcOwner, pcId, notes, accounts, machine, agent } = await setup();
+  await pcOwner.call('settings.set', { groupBots: true });
+  const bob = await makeAgent(pc, pcOwner, { name: 'Bob', projectIds: [accounts.id] });
+  const roster = () => desk.core.workforce.roster.text(agent());
+  const other = () => pc.core.workforce.roster.text(bob.agent);
+  await waitFor(() => roster().includes('Projects: Accounts.') && other().includes(`Projects: ${machine}/Notes.`), 10_000);
+  // Only the rename can push the new name once the initial exchanges have settled.
+  await Bun.sleep(2_500);
+  await pcOwner.call('projects.rename', { projectId: accounts.id, name: 'Memo' });
+  await waitFor(() => roster().includes('Projects: Memo.'), 8_000);
+  expect(roster()).not.toContain('Projects: Accounts.');
+  // Ada's project is on another machine. Its new name comes in the next lease answer.
+  await pcOwner.call('projects.rename', { projectId: notes.id, name: 'Diary' });
+  await desk.core.workforce.group.sync(pcId);
+  await waitFor(() => other().includes(`Projects: ${machine}/Diary.`), 8_000);
+  expect(other()).not.toContain(`Projects: ${machine}/Notes.`);
+}, 35_000);

@@ -1612,6 +1612,10 @@ limits expensive work while streaming, typing and scrolling:
 - A closed fold's body skips its content once the close transition has run
   (`content-visibility: hidden`), so a group opened once no longer weighs on
   every layout of its row.
+- A long finished tool output is drawn in its card's one `pre` as chunks of
+  whole lines, each `content-visibility: auto` with its line count in `lh` as
+  its estimated height, so a log arriving lays out only the chunks near the
+  view. Short, live or unbroken output stays one text node.
 - Entrance animations run for arriving messages, rather than history remounts.
 - The outline rail updates once per frame and animates transforms. Message
   heights come from `ResizeObserver`; reading anchors are captured after the
@@ -1843,11 +1847,12 @@ long animation frames of the window and their total.
   bubble joins it. In a turn that published a page, the slice's first and last
   runs of text join the slices around it, except at a cut with a page's line on
   either side of it: the page stands there between two closed bubbles.
-- A slice only draws its characters; what the answer means is read on the
-  whole text and carried by the row (`TextSlice` in `lib/timeline-rows.ts`). A
-  cut text is never a plan card (plans are left whole) nor narration (it is
-  longer than `NARRATION_MAX`), whatever its slice opens on or however short its
-  last slice is. Each slice carries the pages placed by the lines at its two
+- Each slice draws only its own characters. Plans stay whole, so a heading
+  inside a slice cannot turn it into a plan card. All slices of a text part
+  share its position in the message. While the message streams, or if a call
+  or reasoning step follows the part, the slices keep the answer's spacing
+  with a transparent background and border. Each slice (`TextSlice` in
+  `lib/timeline-rows.ts`) carries the pages placed by the lines at its two
   cuts (`textSlice`). A long system message is not cut. Text left out of a long
   answer is said once, under its last slice. A `#heading` link to a heading
   another slice draws finds the heading in the whole answer (`headingAt` in

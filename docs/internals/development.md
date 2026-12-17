@@ -1,8 +1,8 @@
 # Development
 
 Run commands from the repository root after `bun install --frozen-lockfile`.
-Use the Bun version in `package.json`. Desktop builds also need Rust and the
-[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+[Build from source](building.md) owns the setup of a fresh machine (Git, Rust,
+the pinned Bun, the system packages) and the desktop build.
 [AGENTS.md](../../AGENTS.md) defines code boundaries;
 [CI](ci.md) defines automated check selection and
 [portability](portability.md) records platform coverage and gaps.
@@ -109,6 +109,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&activity=1` | Activity holds a failure, "Review the descriptor loader" put toward Done by its agent and not read yet, a question and a permission |
 | `?fake=1&uninstalled=1` | No connected provider |
 | `?fake=1&uninstalled=1&free=1` | A fresh install that found OpenCode 2 with nobody signed in: it runs its free models, beside the test agent Echo |
+| `?fake=1&uninstalled=1&found=1` | A fresh install that found Claude signed in and Codex signed out, as the tour's "On this computer" rows show them ([onboarding](onboarding.md)) |
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |
 | `?fake=1&os=linux` | A Linux core: the Windows-only switches and the CPU cap are greyed out; `macos` also reads no agent CPU |
 | `?fake=1&awake=missing` | A machine with no sleep inhibitor: Keep awake says so under its name |
@@ -943,6 +944,10 @@ closing menus in the same tick ([jsdom#4347](https://github.com/jsdom/jsdom/issu
 Since 30.1.2 `focus()` refuses an element hidden by `display`, and jsdom never
 matches `:popover-open`, so its own sheet hides every `[popover]`. `test-setup.ts`
 shows them again; the app mounts a popover only while it is open.
+Since 31.1 `setPointerCapture` throws for any pointer but jsdom's mouse, so
+`test-setup.ts` ignores that refusal for dispatched touch and pen events. 31.3
+no longer ships `lib/generated/idl/utils.js`, which Vitest 5.1.2 reads for a
+Blob's bytes, so the UI stays on jsdom 31.2.
 
 `test-setup.ts` also loads the parts the app fetches at idle (`lib/deferred-parts.ts`,
 `lib/nested-parts.ts`, the phone's navigation and the composer's idle cards) before a file's first
@@ -1065,15 +1070,12 @@ bun run apps/shell/scripts/stage-sidecar.ts
 bun run e2e
 ```
 
-On Linux, `test:shell` and the shell builds need the WebKitGTK headers first;
-without them `glib-sys` stops at `pkg-config` and no test runs. CI installs the
-same list in `.github/workflows/desktop.yml`:
-`sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf`.
-
-Use Tauri to build the executable, including a no-bundle development build:
-`bun run --cwd apps/shell tauri build --no-bundle`. A plain Cargo build is useful
-for compile errors but does not establish the shell's packaged UI/IPC behavior.
-See [releasing](releasing.md) for bundle configurations and installed layouts.
+[Build from source](building.md) lists the system packages these need (on
+Linux, without the WebKitGTK headers `glib-sys` stops at `pkg-config` and no
+test runs), where the executable and bundles land and the no-bundle build. A
+plain Cargo build is useful for compile errors but does not establish the
+shell's packaged UI/IPC behavior. See [releasing](releasing.md) for bundle
+configurations and installed layouts.
 
 The Windows suite defaults to
 `apps/shell/src-tauri/target/release/boite-shell.exe`, or
@@ -1247,6 +1249,7 @@ Real-provider tests use CLI logins and spend tokens. Run selected cases from
 | `BOITE_E2E_COUNCIL=1` | `test/council.live.test.ts`: one [council](council.md) round with real models behind a Douane gateway, in a folder without git; `BOITE_E2E_COUNCIL_PROXY_URL` is the gateway's API URL, `BOITE_E2E_COUNCIL_PROXY_KEY` its key, `BOITE_E2E_COUNCIL_MODELS` the members |
 | `BOITE_E2E_COLD_WAKE=1` | `test/cold-wake.live.test.ts`: one [cold wake of a mochi](context.md#a-mochis-cold-wake) on Claude behind a Douane gateway, more than an hour long; `BOITE_E2E_COLD_WAKE_PROXY_URL` and `BOITE_E2E_COLD_WAKE_PROXY_KEY` as for the council, `BOITE_E2E_COLD_WAKE_VARIANT` `plain` or `compact`, one process each, run together |
 | `BOITE_E2E_CODEX=1` | `test/codex.live.test.ts`: app-server turn and resume |
+| `BOITE_E2E_CODEX_CU=1` | `test/codex-computer-use.live.test.ts`, Windows and macOS: the ChatGPT app's [Codex Computer Use](desktop.md#codex-computer-use) lists apps, opens Calculator (Notepad on Windows), reads its state, clicks one button and stops; it acts on the real screen |
 | `BOITE_E2E_PI=1` | `test/pi.live.test.ts`: turn and resume |
 | `BOITE_E2E_INSTALLS=1` | `test/shipped-installs.live.test.ts`: pinned Codex/OpenCode downloads and versions |
 | `BOITE_E2E_PLUGIN_INSTALL=1` | `test/plugins.install.live.test.ts`: native plugin install/version/uninstall |
@@ -1505,6 +1508,26 @@ chord. A view marked `data-wheel-zoom` (the image viewer, a picture in the
 file panel) keeps every wheel whatever the chord, and the edge scrollbars
 leave alone a wheel the zoom takes. The panel browser has separate zoom; plain
 browsers keep their native shortcut behavior.
+
+### Slow computers
+
+There is no motion setting. `watchPace` (`lib/pace.ts`, started by
+`App.svelte`) times the frames of the 2 seconds that follow an
+`animationstart`. A measure whose median frame took more than 50 ms, under 20
+frames a second, is slow; two slow measures in a row stamp
+`<html data-motion='reduced'>` and end the watch. A measure that kept up
+rests the watch for 10 seconds. A measure that crosses a hidden page, a
+window at rest or a gap of more than a second is thrown away, and a driven
+browser (`navigator.webdriver`) is never judged. Nothing is stored: the next
+start measures afresh.
+
+`styles/motion.css` gives the attribute the cuts of
+`prefers-reduced-motion`: zero durations, no transitions and
+`--loops: paused` for every endless animation (`render-cost.test.ts`).
+`glides()` reads both, so scripted motion follows: the new conversation
+background (`lib/backdrop/engine.ts`) draws one still frame. Unlike the
+system setting, the stamp also stills the tour's scenes on their last frame
+([onboarding](onboarding.md#the-screens)).
 
 ### File attachments
 

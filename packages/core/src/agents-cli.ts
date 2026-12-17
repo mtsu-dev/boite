@@ -273,9 +273,9 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
     const contacts = await client.call('collaboration.contacts', { threadId });
     // Each thread this one is in relation with is a destination it writes to now, with no new request.
     const lines = contacts.flatMap(contact => [`${contact.name}  (${contact.link}${contact.projects.length ? `, opened to you: ${contact.projects.join(', ')}` : ''})`,
-      ...(contact.relations ?? []).map(relation => `  in touch: ${JSON.stringify(relation.title)}, write with boite threads send ${relation.address} <text>`)]);
+      ...(contact.relations ?? []).map(relation => `  in touch: ${JSON.stringify(relation.title)}, write with boite send ${relation.address} <text>`)]);
     if (lines.length === 0) lines.push('no contact available; in Nightly and Dev builds the owner can turn on Contacts in Settings > Experiments');
-    else lines.push('Ask with boite threads ask <what you need> [--contact <name>] [--to <contact>/<thread-id>] [--new]: name the contact and it goes straight to its Contacts mochi, which finds the thread or starts one, after its owner\'s Accept when they do not trust this owner; the answer names the thread to write to with threads send. Asking --to a thread you are already in touch with sends your text there at once.');
+    else lines.push('Ask with boite threads ask <what you need> [--contact <name>] [--to <contact>/<thread-id>] [--new]: name the contact and it goes straight to its Contacts mochi, which finds the thread or starts one, after its owner\'s Accept when they do not trust this owner; the answer names the thread to write to with boite send. Asking --to a thread you are already in touch with sends your text there at once.');
     print(lines, contacts);
   } else if (action === 'ask') {
     const { text: body, contact, target, want: wanted, wait, timeout } = askArgs(rest.slice(1));
@@ -283,7 +283,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
     if (request.followUp) {
       // Already in touch with that thread: the text went there as a message, no request.
       const to = `${request.contact.replace(/\s+/g, '-')}/${request.target?.threadId ?? ''}`;
-      const lines = request.status === 'accepted' ? [`already in touch: message ${request.followUp.letterId} for ${to} (${request.followUp.status ?? 'status unknown'}); its replies come here. Next time write with boite threads send ${to} <text>.`]
+      const lines = request.status === 'accepted' ? [`already in touch: message ${request.followUp.letterId} for ${to} (${request.followUp.status ?? 'status unknown'}); its replies come here. Next time write with boite send ${to} <text>.`]
         : [`not sent to ${to}: ${request.reason ?? 'rejected'}`];
       if ((wait || options.wait) && request.status === 'accepted' && request.target) {
         const from = { coreId: request.coreId, threadId: request.target.threadId };
@@ -298,7 +298,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
         : wanted === 'share' ? `Sent to ${request.contact}'s Operator, which asks its owner to open a project; opening a project always waits for their Accept.`
         : `Sent to ${request.contact}'s Operator, which finds the thread or starts one; when ${request.contact} does not trust this owner yet, it waits for their Accept.`];
     if (wait || options.wait) lines.push(...await waitFor(undefined, (await view()).self, timeout ?? options.timeout));
-    else lines.push('The answer comes back to this thread as a message: the thread to write to with threads send, or the reason for a refusal.');
+    else lines.push('The answer comes back to this thread as a message: the thread to write to with boite send, or the reason for a refusal.');
     print(lines, request);
   } else throw new AgentsUsage('threads expects list, find, read, send, reply, log, wait, inbox, contacts or ask');
 }

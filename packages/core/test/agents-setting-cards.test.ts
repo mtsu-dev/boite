@@ -496,7 +496,7 @@ test('a discussion creates the mochi the user asked for, without a card, and rea
   expect(h.core.threads.listQuestions(worker)).toHaveLength(0);
   const botThread = h.core.workforce.sessionOf(bot.id)!.threadId;
   expect(created.out).toContain(`created: Herald (${bot.id})`);
-  expect(created.out).toContain(`boite threads send ${botThread} <text>`);
+  expect(created.out).toContain(`boite send ${botThread} <text>`);
   // Its first turn introduces it, as a bot made on the Bots page.
   await waitFor(() => (prompts.get(botThread) ?? []).length > 0);
   expect((await run(['settings', 'bot', 'create', 'herald'], worker)).err).toContain('a mochi named "Herald" already exists');

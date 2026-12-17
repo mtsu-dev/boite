@@ -15,9 +15,9 @@
  * A bot also names a thread of a project another machine of the group
  * entrusted to it as `<machine>/<thread-id>`; that machine checks it again.
  */
-import type { AgentContact, AgentSpawn, AgentWatch, PermissionRequest, Project, ProjectThreadDetail, ProjectThreadRow, QuestionRequest, RpcParams, RpcResult, ThreadSummary, ThreadWake } from '@boite/contracts';
+import type { ArchivedContact, AgentContact, AgentSpawn, AgentWatch, PermissionRequest, Project, ProjectThreadDetail, ProjectThreadRow, QuestionRequest, RpcParams, RpcResult, ThreadSummary, ThreadWake } from '@boite/contracts';
 import { isMethodNotFound, type CoreClient } from './client.ts';
-import { contactLine, INACTIVE_CONTACT_WARNING, inactiveContact, NO_CONTACT, resolveAgent } from './agents-cli.ts';
+import { contactLine, INACTIVE_CONTACT_WARNING, inactiveContact, NO_CONTACT, resolveAgent, threadArgument } from './agents-cli.ts';
 import { requiredText, Usage, type Parsed } from './cli-args.ts';
 import { THREAD_ACTIONS } from './cli-commands.ts';
 
@@ -34,8 +34,8 @@ export function spawnedLines(spawned: AgentSpawn, machine: string | undefined, p
     `agent: ${spawned.thread.providerId} ${spawned.thread.model ?? 'default'}`,
     `address: ${spawned.address.coreId}/${spawned.address.threadId}`,
     persistent
-      ? `It is on your desk; each turn it ends wakes you with an event, so do not poll. boite thread send ${ref} <text> steers it.`
-      : 'Its first answer comes back to you as a message; do not poll. boite threads send <address> <text> steers it.',
+      ? `It is on your desk; each turn it ends wakes you with an event, so do not poll. boite send ${ref} <text> steers it.`
+      : 'Its first answer comes back to you as a message; do not poll. boite send <address> <text> steers it.',
   ];
 }
 
@@ -80,7 +80,9 @@ function statusOf(row: { status: string; archived: boolean; done?: true }): stri
   return row.archived ? `${row.status},${row.done ? 'done' : 'archived'}` : row.status;
 }
 
-function threadLine(row: ProjectThreadRow): string {
+type ListedThread = ArchivedContact & Partial<ProjectThreadRow>;
+
+function threadLine(row: ListedThread): string {
   const facts = [
     row.project ? `project=${JSON.stringify(row.project)}` : null,
     row.branch ? `branch=${row.branch}` : null,
@@ -98,7 +100,7 @@ function recoveredLines(gone: string | null, cwd: string | null): string[] {
   return cwd === null ? ['folder: in place'] : [`cwd: ${cwd}`];
 }
 
-function listLine(row: ProjectThreadRow): string {
+function listLine(row: ListedThread): string {
   return `${threadLine(row)} machine=${row.machine ?? 'here'}`;
 }
 
@@ -306,7 +308,12 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
         print([...(lines.length === 0 ? ['threads: none'] : lines), ...listed.unavailable.map(reason => `unavailable: ${reason}`)], listed);
         return;
       }
-      if (parsed.archived) throw new Error('threads --archived lists archived threads for the owner and for mochis; another thread sees the open ones it may reach');
+      if (parsed.archived) {
+        const rows = await client.call('collaboration.archived', { threadId });
+        const shown = project === undefined ? rows : rows.filter(row => row.project?.toLowerCase() === project.toLowerCase());
+        print(shown.length === 0 ? ['threads: none'] : shown.map(listLine), shown);
+        return;
+      }
       const [{ self }, result] = await Promise.all([client.call('collaboration.get', { threadId }), client.call('collaboration.directory', { threadId })]);
       const shown = project === undefined ? result.agents : result.agents.filter(contact => contact.project?.toLowerCase() === project.toLowerCase());
       const now = Date.now();
@@ -438,6 +445,12 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
       }
       if (!owner) {
         if (action === 'remove') ownerOnly('deleting a thread');
+        if (action === 'unarchive' && (await client.call('resident.view', { threadId })).agentId === null) {
+          if (machine !== undefined) throw new Usage('thread unarchive needs a local id from boite threads --archived');
+          const result = await client.call('collaboration.unarchive', { threadId, target: threadArgument(target) });
+          print([`unarchived: ${result.id}`], result);
+          return;
+        }
         const result = await client.call('resident.act', { threadId, target, action: action as Exclude<typeof action, 'remove'>, ...remote });
         print([threadLine(result.thread)], result);
         return;

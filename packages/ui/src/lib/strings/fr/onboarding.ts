@@ -50,6 +50,16 @@ export const fr: Translation = {
       body: "Passez la main à un autre agent en cours de route. Il reprend la même conversation et son historique.",
     },
 
+    /** Under the agents step's scenes: what the core really found, unlike the scenes. */
+    found: {
+      title: 'Sur cet ordinateur',
+      signedIn: 'Connecté',
+      signedOut: 'Non connecté',
+      none: 'Aucun agent trouvé pour l’instant',
+      more: '+{count}',
+      open: 'Ouvrir Réglages, Fournisseurs'
+    },
+
     voice: {
       title: 'Parler au lieu de taper',
       body: "Appuyez sur le micro et parlez. Vous relisez le texte avant qu'il parte.",

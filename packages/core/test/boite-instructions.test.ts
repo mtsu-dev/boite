@@ -38,7 +38,7 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
     expect(before).toContain('check that the returned file exists before use');
     expect(before).toContain(CHAT_VISUALS);
     expect(before).toContain(SHORT_ANSWERS);
-    expect(before).toContain('Boite coordination: `boite threads` (state/completion/pause/archive)');
+    expect(before).toContain('Boite coordination: `boite threads` lists the threads you can reach');
 
     await owner.call('settings.set', { boiteInstructions: { 'agent.intro': 'You run in Boite, my way.', 'agent.visuals': '', 'every.shortAnswers': 'Answer in one line.', 'coordination.guide': 'Coordinate my way.' } });
     const edited = await fresh();
@@ -48,7 +48,7 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
     expect(edited).not.toContain(SHORT_ANSWERS);
     expect(edited).toContain('Answer in one line.\n\n');
     expect(edited).toContain('\nBoite coordination: Coordinate my way.');
-    expect(edited).not.toContain('`boite threads` (state/completion/pause/archive)');
+    expect(edited).not.toContain('`boite threads` lists the threads you can reach');
     expect(edited.indexOf('Answer in one line.')).toBeLessThan(edited.indexOf('User request:'));
 
     // Resetting one block keeps the others edited.

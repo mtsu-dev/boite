@@ -10,10 +10,12 @@ import MobileNavigation from './MobileNavigation.svelte';
 import { NARROW } from './MobileThreadRow.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
+import { resetFeatures, setFeature } from '../lib/features';
 import { whipEntry } from '../lib/whip-entry.svelte';
 import { contextMenu } from '../lib/context-menu.svelte';
 import { announcements } from '../lib/announcements.svelte';
 import { takePaletteKeys } from '../lib/palette-typeahead';
+import { answerBack } from '../lib/mobile-history';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -26,6 +28,7 @@ afterEach(async () => {
   workspace.machines = []; workspace.active = previousActive;
   activityReturn.away = null; activityReturn.back = null;
   vi.restoreAllMocks(); document.body.innerHTML = ''; localStorage.clear();
+  resetFeatures();
 });
 
 /** A phone: every media query answers yes. `vi.restoreAllMocks` in the afterEach puts the window back. */
@@ -61,6 +64,59 @@ test('a phone row shows its linked pull request under its title, a link outside 
   expect(badge?.textContent).toContain('#9951');
   expect(badge?.closest('button')).toBeNull();
   expect(row.querySelector('[data-testid=thread-headline] [data-testid=thread-pr], .headline [data-testid=thread-pr]')).toBeNull();
+});
+
+test('Limits marks the only gateway account serving the open conversation', async () => {
+  await onPhone();
+  await store.saveSettings({ subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/' } });
+  await store.open(store.threads[0]!.id);
+  store.openThread = { ...store.openThread!, providerId: 'codex', accountId: 'a-codex' };
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'limits' } });
+  const account = '[data-testid=quota-provider][data-account-id="proxy:codex:codex-1"]';
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector(account)).not.toBeNull(); });
+  expect(document.querySelector(`${account} [data-testid=quota-current]`)).not.toBeNull();
+});
+
+test('Contacts is the header\'s button beside the gear, a page with its way back to the list it covered', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const header = (id: string) => document.querySelector<HTMLElement>(`[data-testid=mobile-header] [data-testid=${id}]`);
+  expect(document.querySelector('[data-testid=mobile-tabs] [data-testid=mobile-contacts]')).toBeNull();
+  // Beside the gear, before it.
+  expect(header('mobile-contacts')!.nextElementSibling?.getAttribute('data-testid')).toBe('mobile-settings');
+  header('mobile-contacts')!.click(); await settle();
+  expect(store.page).toBe('home');
+  expect(header('mobile-contacts')).toBeNull();
+  expect(document.querySelector('[data-testid=mobile-tabs] [aria-current=page]')).toBeNull();
+  header('mobile-contacts-leave')!.click(); await settle();
+  expect(store.page).toBe('chat');
+  expect(document.querySelector('[data-testid=mobile-tabs] [data-testid=mobile-activity]')!.getAttribute('aria-current')).toBe('page');
+});
+
+for (const back of ['arrow', 'system'] as const) test(`Contacts goes back to the place it covered, Mochis included, by the ${back} back`, async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const button = (id: string) => document.querySelector<HTMLElement>(`[data-testid=mobile-${id}]`)!;
+  const current = () => document.querySelector('[data-testid=mobile-tabs] [aria-current=page]')?.getAttribute('data-testid');
+  for (const [place, viaSettings] of [['conversations'], ['activity'], ['limits'], ['agents'], ['agents', true]] as const) {
+    button(place).click(); await settle();
+    expect(current()).toBe(`mobile-${place}`);
+    button('contacts').click(); await settle();
+    expect([store.page, current()]).toEqual(['home', undefined]);
+    if (viaSettings) {
+      button('settings').click(); await settle();
+      expect(store.page).toBe('settings');
+      store.showHome(); await settle(); // App.leaveSettings returns to Contacts.
+    }
+    if (back === 'system') expect(answerBack()).toBe(true);
+    else button('contacts-leave').click();
+    await settle();
+    expect(current()).toBe(`mobile-${place}`);
+  }
 });
 
 test('Activity gives each row its reason and its time, a sub-agent under its parent', async () => {
@@ -169,6 +225,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   // Activity answers what is asked: it creates nothing, the thread list's "+" is one tab away.
   expect(id('mobile-new')).toBeNull();
   // The Whip stays off the phone's headers, loaded and on: a bare icon there read as a list action.
+  setFeature('whip', true);
   whipEntry.need(error => { throw error; });
   await vi.waitFor(() => expect(whipEntry.feature).toBeDefined());
   await settle();

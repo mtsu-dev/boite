@@ -2,6 +2,8 @@ import { subscriptionProxyOf, type ProviderDescriptor, type SubscriptionProxy } 
 import type { Core } from '../core.ts';
 
 export const PROXY_KEY_ENV = 'BOITE_SUBSCRIPTION_PROXY_KEY';
+/** The proxy's address in an agent's environment, set only while a route sends it there. */
+export const PROXY_URL_ENV = 'BOITE_SUBSCRIPTION_PROXY_URL';
 /** Prefix of an OpenCode provider injected by the core. */
 export const PROXY_PREFIX_ENV = 'BOITE_SUBSCRIPTION_PROXY_PREFIX';
 

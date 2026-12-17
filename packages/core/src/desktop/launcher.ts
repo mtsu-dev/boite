@@ -11,6 +11,7 @@ import { messageOf } from '../errors.ts';
 import { processPlatform } from '../platform/index.ts';
 
 export const DESKTOP_EXEC = '--desktop-exec';
+export const CODEX_COMPUTER_USE_HOST = '--codex-computer-use-host';
 
 /** A compiled boite-core embeds its sources; a checkout runs main.ts with bun. */
 function compiled(url = import.meta.url): boolean {
@@ -23,8 +24,22 @@ function compiled(url = import.meta.url): boolean {
  * the bundle an installed Boite runs.
  */
 export function desktopExecCommand(path: string, argv: string[], execPath = process.execPath, isCompiled = compiled()): string[] {
+  return [...coreCommand(execPath, isCompiled), DESKTOP_EXEC, path, ...argv];
+}
+
+/** This core again, as a child: the executable, and under bun the entry it runs. */
+function coreCommand(execPath = process.execPath, isCompiled = compiled()): string[] {
   const entry = isCompiled ? null : ['../main.ts', './main.js'].map(file => fileURLToPath(new URL(file, import.meta.url))).find(existsSync) ?? null;
-  return [execPath, ...(entry ? [entry] : []), DESKTOP_EXEC, path, ...argv];
+  return [execPath, ...(entry ? [entry] : [])];
+}
+
+/**
+ * Windows Codex Computer Use: `boite-core --codex-computer-use-host <package>
+ * <helper> <codex>`, the child that loads the official `@oai/sky` client
+ * (codex-computer-use/sky-host.ts) so its code never runs inside the core.
+ */
+export function codexHostCommand(argv: string[], execPath = process.execPath, isCompiled = compiled()): string[] {
+  return [...coreCommand(execPath, isCompiled), CODEX_COMPUTER_USE_HOST, ...argv];
 }
 
 /** `boite-core --desktop-exec <path> <program> [args...]`: runs it there and exits with its code. */

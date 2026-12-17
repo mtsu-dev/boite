@@ -15,7 +15,7 @@ stays editable in Settings afterwards.
 | --- | --- | --- |
 | Welcome | One conversation per task, agents working in the background; on a computer, Ctrl+K and where the shortcuts are | Language and theme |
 | First, which one are you? | Two plain answers | A preset of settings (below) |
-| Conversation | One short demo in three parts: switching agent, dictating, reviewing changes | Optional local dictation download (not in the Linux app, which has no microphone access) |
+| Conversation | One short demo of switching agents, dictating and reviewing changes. Under it, On this computer lists the agents Boite found. Ready means the agent can run free models without signing in. | Optional local dictation download (unavailable in the Linux app, which has no microphone access). Click an agent marked Not signed in to open Settings, Providers. |
 | Usage | A subscription limit and when it resets | Nothing |
 | Reach | Following a conversation from your phone | Nothing |
 | Quiet | Agents that do not take over the screen or speakers | Notifications, close to tray, focus guard, mute |
@@ -92,15 +92,27 @@ Any other reason the desktop app gives stays in English.
 Boite supplies missing archive and computer symbols automatically, including
 in messages you already sent.
 
+### Animations on a slow computer
+
+Boite follows the reduced motion setting of your system, which stills
+everything but the Getting started pictures. There is no setting for it in
+Boite. On a computer that cannot keep up, Boite also stills its animations by
+itself: after a few seconds under 20 frames a second, spinners and pulses
+stand still, panels open without sliding, the background scene of a new
+conversation shows a still picture and the Getting started pictures show
+their last frame. This lasts until you start Boite again, when it measures
+afresh.
+
 ### The whip
 
-The Whip button sits with the buttons at the foot of the sidebar; a phone
-does not show it. Press it and an animated whip follows your pointer or
+The Whip is off until you turn on Whip in Settings, Appearance. Its button
+then sits with the buttons at the foot of the sidebar; a phone does not show
+it. Press it and an animated whip follows your pointer or
 finger: flick to crack it, click or tap to drop it. With reduced motion
 turned on in your system settings, the button is greyed and does nothing.
 
-To hide the button, turn off Whip in Settings, Appearance. The switch belongs
-to this device.
+To hide the button again, turn the switch off. The switch belongs to this
+device.
 
 Every crack is counted, for the conversation open at that moment. Settings,
 Usage, Whip shows the cracks per day, conversation and model

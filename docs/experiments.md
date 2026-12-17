@@ -3,7 +3,7 @@
 Experiments are features that are not finished yet. They can change or
 disappear, so each one has a switch in Settings, Experiments.
 
-The nine experiments include [Work details](conversations.md#follow-work-as-it-happens),
+The ten experiments include [Codex Computer Use](#codex-computer-use), [Work details](conversations.md#follow-work-as-it-happens),
 the [new conversation background](#new-conversation-background),
 [Design canvas](design.md),
 [Contacts](contacts.md), [Teams](mochis.md#teams),
@@ -36,8 +36,8 @@ Dev only.
 
 ## How the switches work
 
-- Contacts, automatic goals, background compaction and the live device
-  stream run on a machine, not in a window: their switch belongs to the
+- Contacts, automatic goals, background compaction, the live device stream
+  and Codex Computer Use run on a machine, not in a window: their switch belongs to the
   machine picked at the top of the page, like the settings in System, and
   every window connected to it sees the same state.
 - The other switches belong to the device you flip them on. They start off
@@ -68,12 +68,20 @@ The pick belongs to the device. A device that asks for reduced motion gets a
 still picture. On a device whose browser cannot draw it, the screen stays as
 it was.
 
+## Codex Computer Use
+
+On a Windows or macOS machine with the ChatGPT desktop app, agents drive your
+apps through its Codex Computer Use instead of a virtual desktop. Turn on
+Computer Use in the ChatGPT app first, then Codex Computer Use here. Each app
+an agent uses asks you on a card first. On Windows the agent takes the mouse
+and keyboard while it acts. Details: [devices](devices.md#codex-computer-use).
+
 ## Finished experiments
 
 | Feature | Where it is now |
 | --- | --- |
 | Mochis, the Grain theme, the prompt cache timer, pinned model quotas, actions shown in recordings | On, with no switch |
-| Whip | On, with a switch in Settings, Appearance ([first steps](first-steps.md#the-whip)) |
+| Whip | Off by default, with a switch in Settings, Appearance ([first steps](first-steps.md#the-whip)) |
 | Council | On ([council](council.md)) |
 | Keep the prompt cache warm | Off by default, in Settings, System ([usage](usage.md)) |
 | Discord rich presence | Off by default, in every build, in Settings, General ([Discord rich presence](discord.md)) |

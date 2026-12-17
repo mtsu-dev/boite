@@ -1,4 +1,5 @@
 import type { ThreadId } from '@boite/contracts';
+import { asyncThresholdPercent } from './codex/async-compaction.ts';
 import { sessionKey } from './codex/mapping.ts';
 import { forkSession } from './codex/fork.ts';
 import { readModels } from './codex/models.ts';
@@ -31,7 +32,8 @@ export function createCodexDriver(): Driver {
   function acquire(ctx: SessionContext): CodexSession {
     const threadId = ctx.thread.id;
     const warmMs = Math.max(0, ctx.warmProcessMinutes) * MINUTE_MS;
-    const key = sessionKey(ctx);
+    const percent = asyncThresholdPercent(ctx);
+    const key = sessionKey(ctx, percent);
     let session = sessions.current.get(threadId) ?? null;
     let previousClosed = Promise.resolve();
     const usable = session?.usable(key, warmMs) === true;
@@ -43,7 +45,7 @@ export function createCodexDriver(): Driver {
       session = null;
     }
     if (session === null) {
-      session = new CodexSession(key, warmMs, ended => sessions.ended(threadId, ended), previousClosed);
+      session = new CodexSession(key, percent, warmMs, ended => sessions.ended(threadId, ended), previousClosed);
       if (sessions.viewed.has(threadId)) session.setViewed(true);
       sessions.current.set(threadId, session);
     }
@@ -53,7 +55,7 @@ export function createCodexDriver(): Driver {
   return {
     protocol: 'codex-appserver',
     // Declared again in `drivers/index.ts`, which the core reads before this module loads.
-    capabilities: { media: CODEX_MEDIA },
+    capabilities: { media: CODEX_MEDIA, ownBackgroundCompaction: threadId => sessions.current.get(threadId)?.ownsBackgroundCompaction() === true },
     forkSession,
 
     probe: (context) => probes.probe(context),

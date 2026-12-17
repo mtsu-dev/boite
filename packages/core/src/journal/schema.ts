@@ -639,6 +639,9 @@ export function ensureIndexes(db: Database): void {
   db.exec('CREATE INDEX IF NOT EXISTS threads_project ON threads (project_id)');
   db.exec('CREATE INDEX IF NOT EXISTS threads_cwd_branch ON threads (cwd, branch)');
   db.exec('CREATE INDEX IF NOT EXISTS threads_status ON threads (status)');
+  // The agent directory reads the newest live threads, of one project or all (`contact-rows.ts`).
+  db.exec('CREATE INDEX IF NOT EXISTS threads_live_recent ON threads (updated_at DESC) WHERE archived = 0');
+  db.exec('CREATE INDEX IF NOT EXISTS threads_live_project_recent ON threads (project_id, updated_at DESC) WHERE archived = 0');
   db.exec('CREATE INDEX IF NOT EXISTS processes_by_started ON processes (thread_id, started_at DESC)');
   // The few rows still open, which each startup closes (`closeLiveProcesses`).
   db.exec('CREATE INDEX IF NOT EXISTS processes_live ON processes (thread_id) WHERE exited_at IS NULL');

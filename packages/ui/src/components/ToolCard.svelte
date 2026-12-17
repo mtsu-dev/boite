@@ -1,3 +1,32 @@
+<script lang="ts" module>
+  /** Past this many characters a finished output is drawn in chunks the engine lays out only near the view. */
+  const CHUNKED_FROM = 65_536;
+  /** A chunk ends on the first line feed past this many characters. */
+  const CHUNK_CHARS = 8_000;
+
+  type Chunk = { text: string; lines: number };
+
+  /**
+   * A long output as runs of whole lines, each keeping its line feed, or null
+   * to draw it as one text node: short, no line feed to cut at, or an engine
+   * that would lay out every chunk anyway.
+   */
+  function chunksOf(text: string): Chunk[] | null {
+    if (text.length <= CHUNKED_FROM) return null;
+    if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || !CSS.supports('content-visibility', 'auto')) return null;
+    const chunks: Chunk[] = [];
+    for (let start = 0; start < text.length;) {
+      const cut = text.indexOf('\n', start + CHUNK_CHARS);
+      const end = cut < 0 ? text.length : cut + 1;
+      let lines = 1;
+      for (let at = text.indexOf('\n', start); at >= 0 && at < end - 1; at = text.indexOf('\n', at + 1)) lines += 1;
+      chunks.push({ text: text.slice(start, end), lines });
+      start = end;
+    }
+    return chunks.length > 1 ? chunks : null;
+  }
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
@@ -220,6 +249,11 @@
   });
 </script>
 
+{#snippet outputBody()}
+  {@const chunks = status === 'running' || streaming || output === null ? null : chunksOf(output)}
+  <pre class="mono" data-testid="tool-output">{#if chunks}{#each chunks as chunk}<span class="chunk" style:contain-intrinsic-block-size="auto {chunk.lines}lh">{chunk.text}</span>{/each}{:else}{output ?? strings.chat.noOutput}{/if}</pre>
+{/snippet}
+
 <div class="tool" data-testid="tool-card" data-status={status} data-streaming={streaming} data-family={family}>
   <button
     type="button"
@@ -276,7 +310,7 @@
           {:else if diffs.length > 0}
             <!-- A file change reads as its diff: the input only restates it. -->
             {#if failed}
-              {#if !outputDeferred}<pre class="mono" data-testid="tool-output">{output ?? strings.chat.noOutput}</pre>{/if}
+              {#if !outputDeferred}{@render outputBody()}{/if}
             {/if}
             <div class="diffs">
               {#each diffs as doc, index (index)}
@@ -310,7 +344,7 @@
               {/if}
             {/if}
             <div class="section-label">{strings.chat.toolOutput}</div>
-            {#if !outputDeferred}<pre class="mono" data-testid="tool-output">{output ?? strings.chat.noOutput}</pre>{/if}
+            {#if !outputDeferred}{@render outputBody()}{/if}
             {#if documents.length > 0}
               <div class="section-label">{strings.chat.toolDocuments}</div>
               <div class="documents">
@@ -466,9 +500,16 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
     max-height: 260px;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-word;
+  }
+
+  /* Off screen, a chunk skips its layout and stands at its lines' height. */
+  .chunk {
+    display: block;
+    content-visibility: auto;
   }
 
   pre:last-child {

@@ -34,6 +34,9 @@ test('sidebar shortcuts preserve the prompt and file edits, and toggle both pane
     await workspace.active.setKeybinding('panel', 'default');
     workspace.active.panel.openFile('docs/guide/editor.md');
   })()`);
+  // A Markdown file opens as its page; the head button turns it to its source.
+  await page.waitFor(`document.querySelector('${id('file-markdown-toggle')}')?.dataset.view === 'preview'`);
+  await page.click(id('file-markdown-toggle'));
   await page.waitFor(`document.querySelector('${id('file-text')}')`);
   await page.type(id('file-text'), '# Unsaved file');
   await page.waitFor(`document.querySelector('${id('file-dirty')}')`);

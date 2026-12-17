@@ -128,6 +128,13 @@ export interface StepDecision {
     sessionId: string;
     /** The first message to send on it, ending with a request to go on. */
     tail: string;
+    /**
+     * What came after the copy's fork as transcript entries: a driver that
+     * appends them to the compacted session's transcript, as
+     * `DriverCapabilities.spliceTail` does, sends `prompt` alone instead of
+     * `tail` and its attachments.
+     */
+    splice?: { from: SpliceFrom; prompt: string };
     attachments: import('@boite/contracts').ImageAttachment[];
     /** The context the compacted session holds, when the copy reported it. */
     postTokens: number | null;
@@ -182,7 +189,19 @@ export interface DriverCapabilities {
    * pause (`threads/auto-compact.ts`).
    */
   stepSwap?: boolean;
+  /** The running session owns background compaction from the start of the band. */
+  ownBackgroundCompaction?(threadId: ThreadId): boolean;
+  /**
+   * Appends what came after `from` in the source session's own transcript to
+   * session `into`'s, entries whole (`drivers/claude/splice.ts`), for a swap
+   * at a pause. True when `into` holds it; false leaves the text tail to the
+   * core. A swap inside a turn asks the same through `StepDecision.swap.splice`.
+   */
+  spliceTail?(accountEnv: Record<string, string>, cwd: string, from: SpliceFrom, into: string): boolean;
 }
+
+/** The entry of a session's transcript a background copy forked at. */
+export interface SpliceFrom { sessionId: string; entry: string }
 
 /**
  * The background compaction policy of a thread, for a driver whose agent

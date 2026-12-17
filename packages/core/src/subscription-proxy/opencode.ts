@@ -15,11 +15,19 @@ interface GatewayModel {
   reasoning?: true;
   /** The effort levels the gateway lists for the model, in its order. Empty: it takes none. Absent: the gateway did not say. */
   efforts?: string[];
+  /** The speed tiers the gateway lists for the model (`priority`, `flex`), each offered to OpenCode as a twin model. */
+  speeds?: string[];
   limit?: { context?: number; output?: number };
 }
 
 const EFFORT_ID = /^[a-zA-Z0-9_-]{1,40}$/;
 const MAX_EFFORTS = 12;
+/**
+ * Joins a gateway model's id to one of its speed tiers in the key of its twin:
+ * OpenCode 1.19.6 and 2.5.1 both take `<id>@<tier>` as a model key and list it,
+ * and the twin sends the real id with `service_tier` (probed 2026-12-15).
+ */
+const SPEED_MARK = '@';
 /** The levels OpenCode 1 gives a reasoning model by itself: the ones a model does not take are switched off by name. */
 const OPENCODE_OWN_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -70,7 +78,9 @@ function openCodeGatewayModels(core: Core): GatewayModel[] {
     .map(row => {
       const limit = gatewayModelLimits(row.limit?.context, row.limit?.output);
       const efforts = storedEfforts(row.efforts);
-      return { id: row.id, name: row.name, ...(row.reasoning === true ? { reasoning: true as const } : {}), ...(efforts ? { efforts } : {}), ...(limit ? { limit } : {}) };
+      const speeds = storedEfforts(row.speeds);
+      return { id: row.id, name: row.name, ...(row.reasoning === true ? { reasoning: true as const } : {}), ...(efforts ? { efforts } : {}),
+        ...(speeds?.length ? { speeds } : {}), ...(limit ? { limit } : {}) };
     });
 }
 
@@ -93,16 +103,23 @@ export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, pro
   const collection = provider.id === OPENCODE_V2 ? 'providers' : 'provider';
   const declaredProviders = base[collection];
   const others = declaredProviders !== null && typeof declaredProviders === 'object' && !Array.isArray(declaredProviders) ? declaredProviders as Record<string, unknown> : {};
-  const models = Object.fromEntries(openCodeGatewayModels(core).map((model) => [model.id, {
-    name: model.name,
-    ...(model.limit && (provider.id === OPENCODE_V2 || (model.limit.context !== undefined && model.limit.output !== undefined))
-      ? { limit: model.limit } : {}),
-    ...(model.reasoning ? provider.id === OPENCODE_V2
-      ? { compatibility: { reasoningField: 'reasoning_content' } }
-      : { reasoning: true, interleaved: { field: 'reasoning_content' } } : {}),
-    ...effortVariants(model.efforts, provider.id === OPENCODE_V2),
-  }]));
-  const integration = provider.id === OPENCODE_V2 ? {
+  const v2 = provider.id === OPENCODE_V2;
+  const models = Object.fromEntries(openCodeGatewayModels(core).flatMap((model) => {
+    const entry = {
+      name: model.name,
+      ...(model.limit && (v2 || (model.limit.context !== undefined && model.limit.output !== undefined)) ? { limit: model.limit } : {}),
+      ...(model.reasoning ? v2
+        ? { compatibility: { reasoningField: 'reasoning_content' } }
+        : { reasoning: true, interleaved: { field: 'reasoning_content' } } : {}),
+      ...effortVariants(model.efforts, v2),
+    };
+    // Each twin is the same model under another key, sending its tier with the real id.
+    const twins = (model.speeds ?? []).map(tier => [`${model.id}${SPEED_MARK}${tier}`, v2
+      ? { ...entry, modelID: model.id, body: { service_tier: tier } }
+      : { ...entry, id: model.id, options: { service_tier: tier } }] as const);
+    return [[model.id, entry] as const, ...twins];
+  }));
+  const integration = v2 ? {
     package: '@opencode/ai/providers/openai-compatible', name: subscriptionProxyName(proxy.kind),
     settings: { baseURL: proxyApiUrl(proxy) }, env: [PROXY_KEY_ENV], models,
   } : {
@@ -132,7 +149,8 @@ function injectedModel(row: CatalogRow): GatewayModel {
   const efforts = storedEfforts(levels?.length ? levels : capabilities.capabilityRefusals?.effort && !budget ? [] : undefined);
   const reasoning = !!efforts?.length || budget;
   const limit = gatewayModelLimits(positiveTokenLimit(raw.context_length) ?? raw.context_window, raw.max_output_tokens);
-  return { id, name, ...(reasoning ? { reasoning: true } : {}), ...(efforts ? { efforts } : {}), ...(limit ? { limit } : {}) };
+  const speeds = storedEfforts(capabilities.speeds?.map(tier => tier.id));
+  return { id, name, ...(reasoning ? { reasoning: true } : {}), ...(efforts ? { efforts } : {}), ...(speeds?.length ? { speeds } : {}), ...(limit ? { limit } : {}) };
 }
 
 function openCodeOffered(row: CatalogRow): boolean {
@@ -147,5 +165,30 @@ export function openCodeModels(core: Core, proxy: SubscriptionProxy, rows: Catal
   return catalog.map(model => ({
     id: `${proxy.kind}/${model.id}`, name: model.name,
     ...(model.efforts?.length ? { effort: { levels: model.efforts.map(level => ({ id: level, label: effortLabel(level) })) } } : {}),
+    ...(model.speeds?.length ? { speeds: model.speeds.map(tier => ({ id: tier, label: effortLabel(tier) })) } : {}),
   }));
+}
+
+/**
+ * The model id an OpenCode session takes for a thread's model at its speed:
+ * the twin the gateway's provider block names for that tier, read from the
+ * configuration this account's process was given, or the model itself when
+ * there is none (no gateway, no speed, or a tier the model does not offer).
+ */
+export function openCodeSpeedModel(env: Record<string, string>, model: string | null, speed: string | null): string | null {
+  const prefix = env[PROXY_PREFIX_ENV];
+  if (model === null || speed === null || !prefix || !model.startsWith(prefix)) return model;
+  let config: unknown;
+  try { config = JSON.parse(env['OPENCODE_CONFIG_CONTENT'] ?? 'null'); }
+  catch { return model; }
+  const root = config !== null && typeof config === 'object' ? config as Record<string, Record<string, { models?: Record<string, unknown> }> | undefined> : {};
+  const kind = prefix.slice(0, -1);
+  const models = (root['providers'] ?? root['provider'])?.[kind]?.models;
+  const twin = `${model.slice(prefix.length)}${SPEED_MARK}${speed}`;
+  return models && Object.hasOwn(models, twin) ? `${prefix}${twin}` : model;
+}
+
+/** The ids of the twins of `models` at their speeds: a picker shows each as its model's Speed row, not as a model. */
+export function speedTwinIds(models: ModelInfo[]): Set<string> {
+  return new Set(models.flatMap(model => (model.speeds ?? []).map(tier => `${model.id}${SPEED_MARK}${tier.id}`)));
 }

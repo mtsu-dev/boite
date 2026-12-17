@@ -42,7 +42,7 @@ const AFTER_EVERY_RESULT = '${{ !cancelled() && ';
 /**
  * The shards a check reports through, each mapped to that check's job: a job
  * that runs after every result of its needs and bears their name without the
- * `<i>/<n>`, `Core tests (macOS x64)` for `Core tests (macOS x64) 1/2`. Its
+ * `<i>/<n>`, `Core tests (macOS x64)` for `Core tests (macOS x64) 1/3`. Its
  * step fails unless each shard passed, so the ruleset requires it alone, and
  * its name stays the one of the single job it replaced.
  */

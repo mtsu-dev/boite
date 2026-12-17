@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { gatewayReader, quotaReader, shownQuotas } from '../lib/quota-reader.svelte';
+  import { currentQuotaAccount, gatewayReader, quotaReader, shownQuotas } from '../lib/quota-reader.svelte';
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
   import { MediaQuery } from 'svelte/reactivity';
@@ -24,17 +24,7 @@
   let reader = $derived(quotaReader(store.endpointUrl ?? 'here', store.core));
   let gateway = $derived(gatewayReader(store.endpointUrl ?? 'here'));
   let rows = $derived(reader.rows === null ? null : shownQuotas(reader.rows, store.accounts, store.providers));
-  /**
-   * The row the open thread spends: its account's own, or, when a gateway stands in for that provider with one
-   * row, that one. Several gateway rows of the provider: Douane picks per call, so none is named.
-   */
-  let current = $derived.by(() => {
-    const thread = store.openThread;
-    if (!thread || !rows) return null;
-    if (rows.some((row) => row.accountId === thread.accountId)) return thread.accountId;
-    const same = rows.filter((row) => row.gateway && row.providerId === thread.providerId);
-    return same.length === 1 ? same[0]!.accountId : null;
-  });
+  let current = $derived(currentQuotaAccount(rows, store.openThread));
   /** A paired device reads what the core holds: forcing the providers is the owner's. */
   function read(refresh = false) {
     if (store.client) void reader.read(store.client, refresh && store.owner).catch(() => {});

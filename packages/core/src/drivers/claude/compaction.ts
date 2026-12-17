@@ -7,6 +7,8 @@ const MIN_WINDOW = 100_000;
 const MAX_WINDOW = 1_000_000;
 
 type OpenQuery = { query: Query; prompts: PromptQueue };
+/** `threshold`: the native threshold the CLI confirmed, the requested tokens; null when it keeps its own. */
+type Opened = OpenQuery & { threshold: number | null };
 
 /**
  * Claude Code 2.1.310 adds a PreCompact hook's `systemMessage` to the summary
@@ -33,11 +35,11 @@ export async function openWithCompaction(
   cancelled: () => boolean,
   warn: (reason: string) => void,
   initialPrompts?: PromptQueue,
-): Promise<OpenQuery | null> {
+): Promise<Opened | null> {
   if (tokens === null) {
     if (cancelled()) return null;
     const prompts = initialPrompts ?? new PromptQueue();
-    return { prompts, query: create({ prompt: prompts.stream(), options }) };
+    return { prompts, query: create({ prompt: prompts.stream(), options }), threshold: null };
   }
   const open = (settings?: Settings, probe = false): OpenQuery => {
     const prompts = new PromptQueue();
@@ -71,14 +73,14 @@ export async function openWithCompaction(
       throw new Error(`the CLI reports ${applied.autoCompactThreshold ?? 'no'} tokens instead of ${tokens}`);
     }
     if (cancelled()) { close(); return null; }
-    return active;
+    return { ...active, threshold: tokens };
   } catch (error) {
     // Never leave a guessed or clamped policy active. A fresh unmodified query
     // preserves the user's files, model policy and native defaults.
     close();
     if (cancelled()) return null;
     warn(`claude: native compaction cannot use the exact ${tokens}-token threshold (${messageOf(error)}); keeping the native policy and between-turn fallback`);
-    return open();
+    return { ...open(), threshold: null };
   }
 }
 

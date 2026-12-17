@@ -4,11 +4,12 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Nine experiments exist today, all tagged `nightly`: a Nightly and a Dev
+Ten experiments exist today, all tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
 [Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
-[Design canvas](../design.md) (`design`) and six
+[Design canvas](../design.md) (`design`),
+[Codex Computer Use](#codex-computer-use) (`codex-computer-use`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
 `session-import`, `background-compaction` and `device-stream`.
@@ -21,7 +22,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design` |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use` |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | none today |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -73,10 +74,11 @@ and on a phone. A Nightly lists one tag and shows none.
 
 ## Setting experiments
 
-Four experiments are switched by a machine setting the core stores, not by
+Five experiments are switched by a machine setting the core stores, not by
 the list an app reports (`EXPERIMENT_SETTINGS`): `contacts` by `contacts`,
 `auto-goal` by `autoGoals`, `background-compaction` by
-`backgroundCompaction` and `device-stream` by `deviceStream`. The core reads
+`backgroundCompaction`, `device-stream` by `deviceStream` and
+`codex-computer-use` by `codexComputerUse`. The core reads
 them itself, so a restart or an app that has not connected yet changes
 nothing. In a build below their tag:
 
@@ -110,7 +112,7 @@ run": the version in the hello (`info.version`) is enough.
   `effectiveExperiments` for the core's version. `threads/cards.ts` uses
   `checkSettingRequest` to refuse change cards for experiments unavailable
   in that build. The core runs the Council in every build. Teams, session
-  import and Design follow the core's version, and the four setting experiments read
+  import and Design follow the core's version, and the five setting experiments read
   the machine settings in force. These gates work before any app reports.
 - The app (`packages/ui/src/lib/experiments.ts`) follows the version of its
   primary machine's core: the Store `followDesktopOf` names says it on every
@@ -340,8 +342,8 @@ timer, click markers and navigation keys in native browser recordings
 [Council](#council) are finished. See
 [placement and behavior](development.md#ui-spacing-and-motion) for pinned quotas.
 [Mochis](#mochis) still read the finished id `resident-agents`.
-The [Whip](#whip) has its own switch in Settings > Appearance, on by default
-(`whip` in `lib/features.ts`).
+The [Whip](#whip) has its own switch in Settings > Appearance, off by default
+(`whip` in `lib/features.ts`); a device that had turned on its experiment keeps it.
 
 ## New thread background
 
@@ -411,7 +413,7 @@ On a phone, drag the rope with a finger and release to drop it. Escape also drop
 The foot's control remains available to drop or rethrow while the previous rope falls.
 After release, Escape resumes its usual app action.
 The opening arc uses unstretched links and fits the available side of the screen.
-Its switch is in Settings > Appearance, on by default (`whip` in
+Its switch is in Settings > Appearance, off by default (`whip` in
 `lib/features.ts`, kept on the device). The physics and canvas load only
 while it is on; the animation loop and audio context close when it is turned
 off.
@@ -474,7 +476,7 @@ the sidebar's foot unfolds and folds it, remembered on the device,
 and shows a dot while a folded column hides a request. It slides in when
 unfolded, not when the app starts or another machine is picked. The right panel leaves the column its width. A phone
 has no right edge: its list shows the contacts as a section under the
-projects, and the Contacts tab in the bottom navigation opens the page with no contact picked.
+projects, and the Contacts button beside the list header's gear opens the page with no contact picked.
 
 A contact's page shows what it asks, the projects each side shares with the
 other with their read switch, then trust, the eight check words and Remove. With
@@ -520,6 +522,15 @@ settings. See [Background compaction](context.md#background-compaction).
 The `deviceStream` machine switch allows live video from Android phones and
 emulators in Nightly and Dev. With the switch off, the panel polls for frames.
 See [Live stream](devices.md#live-stream).
+
+## Codex Computer Use
+
+The `codexComputerUse` machine switch, off by default, runs in Nightly and
+Dev. With it on and the ChatGPT app's Computer Use on a Windows or macOS
+machine, `boite desktop` drives apps through that official broker instead of
+agent-desktop; on Windows it takes the mouse and keyboard while an agent acts.
+Turning it off stops every running broker. See
+[Codex Computer Use](desktop.md#codex-computer-use).
 
 ## Verification
 

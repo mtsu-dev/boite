@@ -188,9 +188,13 @@ async function runTurn(client: CoreClient, threadId: ThreadId, prompt: string, a
 }
 
 test.each([
-  ['scenario:transient-error', 0, ['tool', 'error', 'text']],
-  ['scenario:swarm-error', 5, ['tool', 'text', 'error', 'text']],
-] as const)('Antigravity retries a temporary account failure from %s in the same session', async (prompt, warmProcessMinutes, partTypes) => {
+  ['scenario:transient-error', 0, ['tool', 'error', 'text'], 'temporarily unavailable'],
+  ['scenario:swarm-error', 5, ['tool', 'text', 'error', 'text'], 'temporarily unavailable'],
+  ['scenario:connection-lost', 5, ['text', 'error', 'text'], 'connection was lost'],
+  ['scenario:split-outage', 5, ['tool', 'error', 'text'], 'Backend busy'],
+  ['scenario:stream-drop', 5, ['text', 'error', 'text'], 'timed out'],
+  ['scenario:network-drop', 5, ['text', 'error', 'text'], 'network connection'],
+] as const)('Antigravity retries %s in the same session', async (prompt, warmProcessMinutes, partTypes, reason) => {
   const delays = CAPACITY_RETRY.delaysMs;
   CAPACITY_RETRY.delaysMs = [40, 40, 40];
   try {
@@ -206,15 +210,63 @@ test.each([
     expect(thread.turns.map(turn => turn.id)).toEqual([turn.id]);
     const parts = thread.messages.filter(message => message.role === 'assistant').flatMap(message => message.parts);
     expect(parts.map(part => part.type)).toEqual([...partTypes]);
-    expect(parts.at(-2)).toMatchObject({ message: expect.stringContaining('temporarily unavailable') });
+    expect(parts.at(-2)).toMatchObject({ message: expect.stringContaining(reason) });
+    if (partTypes[0] === 'text') expect(parts[0]).toMatchObject({ text: 'Partial reply.' });
     expect(parts.at(-1)).toMatchObject({ text: 'pong' });
     const prompts = fakeLog().match(/^prompt:.*$/gm) ?? [];
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).toBe(prompts[1]!);
+    if (prompt === 'scenario:connection-lost') expect(fakeLog()).toContain('load:');
   } finally {
     CAPACITY_RETRY.delaysMs = delays;
   }
 }, 20_000);
+
+test('Antigravity keeps its own notices out of the answer and preserves ordinary warnings', async () => {
+  const client = await startCore();
+  const { threadId } = await agyThread(client);
+  const notices: string[] = [];
+  client.on('thread.updated', thread => {
+    if (thread.id === threadId && thread.progress?.detail) notices.push(thread.progress.detail);
+  });
+  await runTurn(client, threadId, 'scenario:notices');
+  expect(notices).toContain('gemini-old is no longer available. Using gemini-new.');
+  expect(notices.some(detail => detail.startsWith('Note: browser automation'))).toBe(true);
+  const thread = await client.call('threads.get', { threadId });
+  expect(thread.messages.filter(m => m.role === 'assistant').flatMap(m => m.parts))
+    .toEqual([{ type: 'text', text: 'Python is no longer available. Using Node.\n\nWarning: the build is slow.\nStatus: running.\npong' }]);
+});
+
+test('Antigravity checks only this prompt for a native failure and keeps a quoted failure as text', async () => {
+  const client = await startCore();
+  const { threadId } = await agyThread(client);
+  const finished = client.next('turn.finished', t => t.threadId === threadId);
+  await client.call('turns.start', { threadId, prompt: 'scenario:invalid' });
+  expect(await finished).toMatchObject({ status: 'error', error: 'Bad input.' });
+  await runTurn(client, threadId, 'ordinary reply');
+  await runTurn(client, threadId, 'scenario:planner-quote');
+  const thread = await client.call('threads.get', { threadId });
+  expect(thread.messages.filter(m => m.role === 'assistant').flatMap(m => m.parts)).toEqual([
+    { type: 'text', text: 'Plan B' }, { type: 'error', message: 'Bad input.' },
+    { type: 'text', text: 'pong' }, { type: 'text', text: expect.stringContaining('temporarily unavailable') },
+  ]);
+});
+
+test.each(['quota', 'quota-text', 'refusal'])('Antigravity reports %s through usage limit recovery', async scenario => {
+  const client = await startCore({ autoResumeLimitedThreads: false });
+  const { threadId } = await agyThread(client);
+  const started = Date.now();
+  const finished = client.next('turn.finished', t => t.threadId === threadId);
+  await client.call('turns.start', { threadId, prompt: `scenario:${scenario}` });
+  expect(await finished).toMatchObject({ status: 'error', error: expect.stringContaining('quota') });
+  const thread = await client.call('threads.get', { threadId });
+  expect(thread.recovery?.kind).toBe('usage-limit');
+  if (scenario.startsWith('quota')) {
+    expect(thread.recovery?.resetsAt).toBeGreaterThanOrEqual(started + 3_720_000);
+    expect(thread.recovery?.resetsAt).toBeLessThanOrEqual(Date.now() + 3_720_000);
+  } else expect(thread.recovery?.resetsAt).toBeNull();
+  expect(thread.messages.filter(m => m.role === 'assistant').flatMap(m => m.parts.map(p => p.type))).toEqual(['error']);
+});
 
 test.each([
   ['scenario:other-session-error', 'done', null],

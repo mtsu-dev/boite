@@ -12,8 +12,11 @@ as a snapshot of `@ref` elements, then clicks, fills and reads them.
 - macOS: the apps run in the background among the user's own, and
   agent-desktop reaches only them.
 
-On Windows and macOS input is semantic only: see
-[Windows and macOS](#windows-and-macos).
+On [Windows and macOS](#windows-and-macos), agent-desktop uses only
+accessibility actions for input.
+
+On Windows and macOS the owner can turn on a second backend instead, the
+official [Codex Computer Use](#codex-computer-use) of the ChatGPT desktop app.
 
 [`boite window`](windows.md) is the other way to see an app: it captures windows
 of the user's real session and never sends them input.
@@ -135,8 +138,8 @@ Apps on the desktop get this environment, which `env` prints:
 
 ## Windows and macOS
 
-Both share the user's session, so `boite desktop` keeps the agent to what an
-accessibility action does on the conversation's own apps:
+Both share the user's session. With agent-desktop, `boite desktop` limits
+input to accessibility actions on the conversation's own apps.
 
 - Passed: `snapshot`, `find`, `get`, `is`, `screenshot`, `click`,
   `right-click`, `set-value`, `clear`, `select`, `toggle`, `check`,
@@ -250,14 +253,191 @@ launches it: Boite, or the terminal running the core.
 `boite desktop permissions` says what is missing. The user grants it, or runs
 `agent-desktop permissions --guide` from a terminal of their own.
 
+## Codex Computer Use
+
+OpenAI's Codex Computer Use is the broker the ChatGPT desktop app ships to
+drive apps on Windows and macOS. With the `codexComputerUse` setting on
+(Settings > Experiments, Nightly and Dev builds, off by default, see
+[experiments.md](experiments.md#codex-computer-use)) and the broker installed,
+`boite desktop` uses it instead of agent-desktop. Off, or with no broker, the
+desktop is exactly the agent-desktop one above; Linux always is. The broker
+runs no model: each `boite desktop` command is one of its tools, chosen by the
+calling agent.
+
+The port follows the reference MCP server
+[jellyfish-p/codex-computer-use-mcp](https://github.com/jellyfish-p/codex-computer-use-mcp)
+(a fork of tmustier/codex-computer-use-mcp, MIT), without its zod schemas and
+without its MCP server; its notice is in `THIRD_PARTY_NOTICES.md`. The code is
+in `packages/core/src/desktop/codex-computer-use/`, the arguments of each tool
+in `packages/contracts/src/codex-computer-use.ts`.
+
+### Commands
+
+`boite desktop help` lists the active backend's commands and names it, and
+`boite desktop status` (`--json` too) prints `backend:`. While the setting is
+on but the broker cannot run, status keeps agent-desktop and adds
+`Codex Computer Use unavailable: <reason>`.
+
+| Command | macOS tool | Windows tool |
+| --- | --- | --- |
+| `list-apps` | `list_apps` | `list_apps` |
+| `list-windows`, `window --window <id>` | refused | `list_windows`, `get_window` |
+| `app-state --app <app>` | `get_app_state` | refused, use `window-state` |
+| `window-state --app <app> --window <id> [--text] [--no-screenshot]` | refused, use `app-state` | `get_window_state` |
+| `click [@N] [--x X --y Y] [--button] [--count]` | `click` | `click` |
+| `type "text"`, `key <key>` | `type_text`, `press_key` | `type_text`, `press_key` |
+| `set-value @N "value"`, `secondary-action @N <action>` | `set_value`, `perform_secondary_action` | the same |
+| `scroll` | `@N --direction --pages` | `--x --y --dx --dy` |
+| `drag --from X,Y --to X,Y` | `drag` | `drag` |
+| `select-text @N "text"` | `select_text` | refused |
+| `launch <app>`, `activate` | refused, use `run` | `launch_app`, `activate_window` |
+
+macOS commands take `--app`, Windows ones `--app` and `--window`. `@N` is an
+element index from the last state. `--json-args '<json>'` gives the tool's own
+arguments, over the flags. `--json` prints the whole answer. `status`, `stop`
+and `run` stay: `run` starts an app on the user's own session (on Windows no
+hidden desktop is made, on macOS `open -n -g` as before). An agent-desktop word
+(`snapshot`, `screenshot`, `press`, `find`, `wait`, `focus`) is refused with the
+command to use instead.
+
+Arguments are checked in the core before the broker sees them; a bad one is
+refused naming the field and what it expects. Screenshots and other images
+are written as files (0600) to `<tmp>/boite-computer-use/<thread>/`, and the
+command prints their paths; base64 never reaches the agent's output. The
+folder goes when the conversation is archived.
+
+### Detection
+
+`desktop/codex-computer-use/detect.ts` answers `{available: true, platform,
+version}` or `{available: false, reason}` in words for the owner. The answer
+is cached and checked again when a watched file or one of the found broker's
+files changes (a few stats) or after ten minutes. The signature checks sit behind `ProcessPlatform.codeSignature`
+(`platform/code-signature.ts`).
+
+- macOS: the codex bundled in `/Applications/ChatGPT.app`, and the
+  `SkyComputerUseClient` of `~/.codex/computer-use/Codex Computer Use.app`
+  (or the older location inside ChatGPT.app). Both must be signed for Team ID
+  `2DC432GLL2` (`codesign --verify --strict`, then `codesign -dv`), reached
+  through no link, and the codex must report a `codex-cli` version.
+- Windows: two sources, and the one with the higher `@oai/sky` version
+  wins (the Store package on a tie). The Microsoft Store (MSIX) package
+  `OpenAI.Codex`, whose install folder Windows PowerShell's
+  `Get-AppxPackage` reports, holds
+  `app\resources\cua_node\bin\node_modules\@oai\sky` and
+  `app\resources\codex.exe`. The per-user install holds the newest runtime
+  under
+  `%LOCALAPPDATA%\OpenAI\Codex\runtimes\cua_node\<version>\bin\node_modules\@oai\sky`
+  and the newest `OpenAI\Codex\bin\<dir>\codex.exe`; the Store app can
+  leave an old one there. The chosen `@oai/sky` needs its `package.json`, its
+  two Windows modules and the helper for the processor
+  (`codex-computer-use.exe` or `codex-computer-use-arm64.exe`). The helper and
+  codex.exe must pass Authenticode (`Valid`) with `O="OpenAI OpCo, LLC"` in
+  the signer.
+
+The home folder comes from the account (`os.userInfo()`), never from `HOME`
+or `USERPROFILE`, which an agent could set.
+
+### Broker
+
+The broker runs in the core's process tree, never in the agent's shell, one
+per conversation, started by its first command and registered with the
+process registry (`procs.spawnPiped`).
+
+- macOS: the ChatGPT app's `codex app-server --stdio`, with a temporary
+  `CODEX_HOME` that holds no credential and a `-c mcp_servers=` table whose only
+  server is `SkyComputerUseClient mcp`; model, shell, plugins, memories,
+  history and analytics are off. The core sends `initialize`, `initialized`, an
+  ephemeral `thread/start`, then one `mcpServer/tool/call` with
+  `server: "computer-use"` per command. Any `turn/` or `item/` message means
+  a model turn and ends the broker.
+- Windows: the core starts itself as a child,
+  `boite-core --codex-computer-use-host <package> <helper> <codex>`
+  (`sky-host.ts`), which loads the official `computer_use_client.js` and
+  `helper_transport.js` and serves the core over JSON lines. The official
+  modules never load in the core. It installs the `nodeRepl` host the modules
+  expect, and sends `x-oai-cua-approved-app` for an app approved in this
+  session.
+
+### Approvals
+
+The broker asks before it uses an app (an MCP elicitation on macOS, the
+`nodeRepl` elicitation on Windows). Boite shows each request as a permission
+card on the conversation (`mcp:computer-use`). Allowed, the broker gets the
+shortest approval it offers (`session` before `once`); declined, unanswered
+within five minutes, or asked while no turn of the conversation runs, the
+command fails and says why. Nothing is accepted without the card. Approvals
+last until the conversation's broker stops.
+
+### Input on Windows
+
+The Windows helper sends real input to the user's own desktop: while a
+command runs, it holds the mouse and keyboard. Boite ends the helper's turn,
+which gives them back, 15 seconds after the agent's last command, when the
+agent's turn finishes, and when the broker stops. On both Windows and macOS,
+the broker refuses a second command while one runs in the same conversation.
+On macOS the broker's turn ends the same way, through the client's own
+`turn-ended` command, with the component's CODEX_HOME; for an app inside an
+older ChatGPT bundle, a private CODEX_HOME in the broker's temporary folder
+whose `computer-use/` links to the verified app.
+
+While Codex Computer Use is the backend on Windows, `boite desktop run`
+starts apps on the user's own desktop (session kind `session`). A desktop
+made for the other backend goes before `status`, `start` or `run` use it:
+turned off, the user's desktop is dropped before agent-desktop could act on
+it without an approval card; turned on, a hidden desktop the broker cannot
+see is dropped. A stop, the setting turned off or the core stopping while
+detection runs closes the conversation's broker entry, and the command fails
+before any broker starts.
+
+### Limits
+
+- Windows and macOS only, with the ChatGPT desktop app and its Computer Use
+  turned on; Boite never installs or starts ChatGPT.
+- The broker sees and acts on the user's real apps, not a private desktop:
+  the macOS [target checks](#macos) of agent-desktop do not apply, the
+  approval card does.
+- A command waits at most ten minutes, its approval card five.
+- A conversation under an execution policy is refused, and the admin policy
+  key `agentDesktop: false` refuses it and stops running brokers.
+- `desktop.computerUse` is an agent method for the agent's own conversation;
+  a paired device cannot call it.
+
+### Lifetime and tests
+
+The broker stops, ending its turn and its processes (registry tree stop only,
+never by name), on `boite desktop stop`, when the conversation is archived,
+when the setting is turned off, when the policy turns the desktop off, and when
+the core stops.
+
+`packages/core/test/codex-computer-use.test.ts` runs on any machine with
+fakes: detection per platform on a fake disk and fake signatures, the cache,
+the argument checks, the CLI words and help per backend, images written as
+files with no base64 on stdout, backend selection (off, on and available, on
+and unavailable, the policy), the app-server protocol against a fake
+`codex app-server` (initialize, thread, tool call, an approval allowed and one
+declined on the card, a model turn refused, stop), and the Windows host
+against a fake `@oai/sky` package (approval, session memory, end of turn,
+archive). The live test drives the real broker on Windows or macOS:
+
+```sh
+cd packages/core && BOITE_E2E_CODEX_CU=1 bun test test/codex-computer-use.live.test.ts --timeout 600000
+```
+
+It lists apps, opens Calculator (Notepad on Windows), reads its state, clicks
+one button and stops; the test answers the approval cards. Elsewhere it is
+skipped.
+
 ## Security
 
 - Linux: the display takes only clients that hold its cookie, a random
   MIT-MAGIC-COOKIE-1 in a 0600 file. Another account on the machine cannot
   open it, read its apps or type into them. Xvfb listens on no TCP port.
 - Linux: the session bus listens on a socket in the desktop's 0700 folder.
-- Windows and macOS: input stays semantic and macOS commands stay on the
-  conversation's apps, as [above](#windows-and-macos).
+- On [Windows and macOS](#windows-and-macos), agent-desktop limits input to
+  accessibility actions. On macOS it targets only the conversation's apps.
+- [Codex Computer Use](#codex-computer-use) acts on the user's own apps.
+  On Windows it sends mouse and keyboard input to the user's desktop.
+  Boite shows the broker's app access requests on [permission cards](#approvals).
 - A conversation under an execution policy is refused: what its desktop starts
   would run outside that policy. A desktop already open when the policy comes
   is stopped first, its apps with it.
@@ -266,9 +446,10 @@ launches it: Boite, or the terminal running the core.
   conversation first.
 - An archived conversation can read its status and stop its desktop, but not
   start one or run a program.
-- The [admin policy](enterprise.md) key `agentDesktop: false` refuses starting
-  a desktop, running a program and the agent-desktop download. `status` says
-  so, and `stop` still ends a desktop started before the file.
+- The [admin policy](enterprise.md) key `agentDesktop: false` blocks desktop
+  starts, program launches, the agent-desktop download and Codex Computer Use
+  commands. It also stops running brokers. `status` reports the restriction,
+  and `stop` can still close an existing desktop.
 
 ## Lifetime
 

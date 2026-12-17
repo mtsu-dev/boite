@@ -10,10 +10,19 @@ import type {
   ThreadId,
 } from '@boite/contracts';
 import { unavailable } from '../errors.ts';
+import { claudePrecomputes } from './claude/precompute.ts';
+import { spliceClaudeTail } from './claude/splice.ts';
 import { CODEX_MEDIA } from './codex/protocol.ts';
 import { echoDriver } from './echo.ts';
 import { lazyDriver } from './lazy.ts';
 import type { Driver, ProbeContext, ProbeFilter, ProbeResult } from './types.ts';
+
+// The media list is static, but only a running Codex session can own a compaction.
+let codex: Driver | undefined;
+async function loadCodex(): Promise<Driver> {
+  codex = (await import('./codex.ts')).createCodexDriver();
+  return codex;
+}
 
 const DRIVERS = new Map<Protocol, Driver>([
   ['echo', echoDriver],
@@ -22,7 +31,7 @@ const DRIVERS = new Map<Protocol, Driver>([
     lazyDriver('claude-sdk', () => import('./claude.ts').then(module => module.createClaudeDriver({
       loadQuery: () => import('@anthropic-ai/claude-agent-sdk/core').then(sdk => sdk.query),
     // Declared here, not read from the module: the core checks it before the driver loads.
-    })), { titles: true, prepare: true, sideQuestion: true, capabilities: { stepSwap: true } }),
+    })), { titles: true, prepare: true, sideQuestion: true, capabilities: { stepSwap: true, ownBackgroundCompaction: claudePrecomputes, spliceTail: spliceClaudeTail } }),
   ],
   [
     'acp',
@@ -32,7 +41,7 @@ const DRIVERS = new Map<Protocol, Driver>([
   ],
   [
     'codex-appserver',
-    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA } }),
+    lazyDriver('codex-appserver', loadCodex, { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA, ownBackgroundCompaction: threadId => codex?.capabilities?.ownBackgroundCompaction?.(threadId) === true } }),
   ],
   ['muse', lazyDriver('muse', () => import('./muse.ts').then((module) => module.createMuseDriver()), { prepare: true })],
   ['pi', lazyDriver('pi', () => import('./pi.ts').then((module) => module.createPiDriver()), { titles: true, prepare: true, sideQuestion: true, forkSession: true })],

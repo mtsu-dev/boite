@@ -237,6 +237,30 @@ export interface ProjectThreadRow {
    */
   machine?: string;
 }
+/** Only the fields an ordinary agent needs to sort local archives. */
+export type ArchivedContact = Pick<ProjectThreadRow, 'id' | 'title' | 'project' | 'status' | 'branch' | 'archived' | 'done'>;
+
+/** Recheck the same local reach for a named restore as for the list. Mochis use resident.act. */
+export function archiveReach(
+  source: ThreadSummary, scope: CoordinationConfig & { projects: boolean },
+  config: (id: ThreadId) => CoordinationConfig, hasRemoteParent: (id: ThreadId) => boolean,
+) {
+  const ordinary = (t: ThreadSummary) => !t.agentSessionId && !t.parentThreadId && !t.teamId && !t.councilId && !t.incognito && !t.incognitoParent && !hasRemoteParent(t.id);
+  return (target: ThreadSummary): boolean => {
+    if (source.archived || scope.mode === 'off' || !ordinary(source) || !target.archived || !ordinary(target)) return false;
+    const other = config(target.id);
+    return other.mode !== 'off' && ((source.projectId !== null && source.projectId === target.projectId) || (scope.projects && other.remote));
+  };
+}
+
+export function archivedContacts(threads: ThreadSummary[], projects: readonly { id: ProjectId; name: string }[]): ArchivedContact[] {
+  const names = new Map(projects.map(p => [p.id, p.name]));
+  return threads.sort((a, b) => b.updatedAt - a.updatedAt).map(t => ({
+    id: t.id, title: t.title, status: t.status, branch: t.branch, project: t.projectId === null ? null : names.get(t.projectId) ?? null,
+    archived: true, ...(t.doneAt != null ? { done: true as const } : {}),
+  }));
+}
+
 export interface ProjectThreadDetail {
   thread: ProjectThreadRow;
   questions: QuestionRequest[];
@@ -457,7 +481,7 @@ export const CONTACT_REQUEST_WANTS = ['talk', 'thread', 'share'] as const;
 export type ContactRequestWant = typeof CONTACT_REQUEST_WANTS[number];
 /**
  * Two threads, one on each side, the Contacts bots put in touch: each may
- * write to the other with `boite threads send` for as long as it lasts,
+ * write to the other with `boite send` for as long as it lasts,
  * whatever projects are opened. A relation lets letters through, never files,
  * reads or commands: the local thread does the work in its own checkout.
  * Either side ends it (`contacts.bot.cut`, `contacts.cutRelation`).
@@ -504,9 +528,9 @@ export function contactFlagNeedsOwner(flag: Pick<ContactFlag, 'kind' | 'letterId
   return flag.letterId !== undefined && (flag.kind === 'secret' || flag.kind === 'injection');
 }
 
-/** Host tools and secret cards require a conversation free of contact instructions. */
+/** Reopening threads, host tools and secret cards require a conversation free of contact instructions. */
 export function contactToolMethod(method: string): boolean {
-  return /^(windows|desktop|browser|devices|secrets)\./.test(method);
+  return method === 'collaboration.unarchive' || /^(windows|desktop|browser|devices|secrets)\./.test(method);
 }
 
 export function contactToolRefusal(method: string): string {
@@ -655,6 +679,8 @@ export interface CoordinationRpcMethods {
   'collaboration.get': { params: { threadId: ThreadId }; result: CoordinationView };
   'collaboration.configure': { params: { threadId: ThreadId; config: CoordinationConfig }; result: CoordinationView };
   'collaboration.directory': { params: { threadId: ThreadId }; result: { agents: AgentContact[]; unavailable: string[] } };
+  'collaboration.archived': { params: { threadId: ThreadId }; result: ArchivedContact[] };
+  'collaboration.unarchive': { params: { threadId: ThreadId; target: ThreadId }; result: { id: ThreadId } };
   'collaboration.send': { params: { threadId: ThreadId; to: AgentAddress; text: string; replyTo?: string; requestId: string }; result: AgentLetter };
   /** Contacts on this core and linked cores whose title, project, branch, model, resources or chat contain every word of `query`. */
   'collaboration.search': { params: { threadId: ThreadId; query: string }; result: { matches: AgentMatch[]; unavailable: string[] } };
@@ -778,7 +804,7 @@ export interface CoordinationRpcMethods {
   /**
    * The contacts this thread's agent may write to, with the projects each opened to this core.
    * `relations`: the contact's threads this thread is in relation with, at the `<contact>/<thread-id>`
-   * address it writes to now with `boite threads send`. Absent from older cores.
+   * address it writes to now with `boite send`. Absent from older cores.
    */
   'collaboration.contacts': { params: { threadId: ThreadId }; result: { name: string; coreId: string; projects: string[]; link: Contact['link']; relations?: { address: string; title: string }[] }[] };
   /**

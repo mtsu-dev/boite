@@ -2,7 +2,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tauri::ipc::JavaScriptChannelId;
 use tauri::Webview;
 use crate::attachments::{finish_save, safe_name, Saved};
 
@@ -44,7 +45,10 @@ fn reserve(directory: &Path, name: &str) -> Result<(PathBuf, File), String> {
     Err("download file: no available name".into())
 }
 
-async fn download(directory: &Path, name: &str, url: reqwest::Url, idle_timeout: Duration) -> Result<PathBuf, String> {
+async fn download(directory: &Path, name: &str, url: reqwest::Url, idle_timeout: Duration, mut progress: impl FnMut(u64)) -> Result<PathBuf, String> {
+    // rustls 0.23.49 deprecates ring's provider for lacking post-quantum key
+    // exchange; moving the shell to aws-lc-rs is a change of its own.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -61,13 +65,21 @@ async fn download(directory: &Path, name: &str, url: reqwest::Url, idle_timeout:
     let (path, mut file) = reserve(directory, name)?;
     let result: Result<(), String> = async {
         let mut total = 0u64;
+        let mut last = None::<Instant>;
         while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url().to_string())? {
             total += chunk.len() as u64;
             if total > MAX_BYTES { return Err("download: expected at most 512 MB".into()); }
             file.write_all(&chunk).map_err(|e| format!("download file: {e}"))?;
+            // A fast connection can deliver thousands of chunks per second.
+            if last.is_none_or(|at| at.elapsed() >= Duration::from_millis(100)) {
+                progress(total);
+                last = Some(Instant::now());
+            }
         }
         if expected.is_some_and(|size| size != total) { return Err("download: incomplete file".into()); }
-        file.sync_all().map_err(|e| format!("download file: {e}"))
+        file.sync_all().map_err(|e| format!("download file: {e}"))?;
+        progress(total);
+        Ok(())
     }.await;
     drop(file);
     if let Err(error) = result {
@@ -78,11 +90,16 @@ async fn download(directory: &Path, name: &str, url: reqwest::Url, idle_timeout:
 }
 
 #[tauri::command]
-pub async fn save_attachment_url(webview: Webview, name: String, url: String, open: bool) -> Result<Saved, String> {
+pub async fn save_attachment_url(webview: Webview, name: String, url: String, open: bool, progress: Option<JavaScriptChannelId>) -> Result<Saved, String> {
     crate::browser::only_main(&webview)?;
     let url = ticket_url(&url)?;
     let directory = crate::attachments::downloads_dir(&webview)?;
-    finish_save(download(&directory, &name, url, Duration::from_secs(60)).await?, open)
+    let channel = progress.map(|id| id.channel_on(webview));
+    let path = download(&directory, &name, url, Duration::from_secs(60), |received| {
+        if let Some(channel) = &channel { let _ = channel.send(received); }
+    }).await?;
+    tauri::async_runtime::spawn_blocking(move || finish_save(path, open))
+        .await.map_err(|error| format!("save task: {error}"))?
 }
 
 #[cfg(test)]
@@ -105,7 +122,7 @@ mod tests {
                 for _ in 0..if truncated { 1 } else { 768 } { stream.write_all(&[73; 8192]).unwrap(); }
             });
             let url = ticket_url(&format!("http://{address}/file/{}", "a".repeat(64))).unwrap();
-            let result = tauri::async_runtime::block_on(download(&dir, "clip.mp4", url, Duration::from_secs(60)));
+            let result = tauri::async_runtime::block_on(download(&dir, "clip.mp4", url, Duration::from_secs(60), |_| {}));
             server.join().unwrap();
             if truncated {
                 assert!(result.is_err());
@@ -147,17 +164,22 @@ mod tests {
             });
             let url = ticket_url(&format!("http://{address}/file/{}", "a".repeat(64))).unwrap();
             let started = std::time::Instant::now();
-            let result = tauri::async_runtime::block_on(download(&dir, "clip.mp4", url, idle_timeout));
+            let mut received = Vec::new();
+            let result = tauri::async_runtime::block_on(download(&dir, "clip.mp4", url, idle_timeout, |n| received.push(n)));
             let elapsed = started.elapsed();
             let _ = release.send(());
             let server_finished = server.join().unwrap();
             if stalled {
                 assert!(result.is_err());
+                assert_eq!(received, [1]);
                 assert!(server_finished, "the client must time out before the server closes the socket");
                 assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
             } else {
                 let path = result.expect("regular progress must keep the download alive");
                 assert!(elapsed > idle_timeout);
+                assert!(received.iter().any(|&n| n > 0 && n < 12));
+                assert!(received.is_sorted());
+                assert_eq!(received.last(), Some(&12));
                 assert!(server_finished);
                 assert_eq!(fs::read(&path).unwrap(), b"xxxxxxxxxxxx");
                 fs::remove_file(path).unwrap();

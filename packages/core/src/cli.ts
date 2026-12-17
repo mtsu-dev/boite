@@ -207,6 +207,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
   const agentCaller = Boolean(io.env[AGENT_ENV.coreUrl] && io.env[AGENT_ENV.token] && io.env[AGENT_ENV.threadId]);
   /** `--rules-file`, read from where the command runs. */
   const readRules = (path: string): string => readFileSync(absolute(io.cwd, path), 'utf8');
+  const agentsOptions = () => ({ ...(parsed.requestId === undefined ? {} : { requestId: parsed.requestId }), wait: parsed.wait, ...(parsed.timeout === undefined ? {} : { timeout: parsed.timeout }), ...(parsed.last === undefined ? {} : { last: parsed.last }), ...(parsed.before === undefined ? {} : { before: parsed.before }), ...(parsed.entry === undefined ? {} : { entry: parsed.entry }), ...(parsed.offset === undefined ? {} : { offset: parsed.offset }), ...(parsed.tool === undefined ? {} : { tool: parsed.tool }) });
   const commands: Record<string, () => Promise<void | number>> = {
     'journal-check': async () => {
       if (rest.length !== 0 && rest.length !== 2) throw new Usage('journal-check expects no arguments or a cursor table and rowid');
@@ -357,7 +358,19 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       }
       const { agentsCommand, AgentsUsage } = await families();
       try {
-        await agentsCommand(client, threadId, rest, { ...(parsed.requestId === undefined ? {} : { requestId: parsed.requestId }), wait: parsed.wait, ...(parsed.timeout === undefined ? {} : { timeout: parsed.timeout }), ...(parsed.last === undefined ? {} : { last: parsed.last }), ...(parsed.before === undefined ? {} : { before: parsed.before }), ...(parsed.entry === undefined ? {} : { entry: parsed.entry }), ...(parsed.offset === undefined ? {} : { offset: parsed.offset }), ...(parsed.tool === undefined ? {} : { tool: parsed.tool }) }, print);
+        await agentsCommand(client, threadId, rest, agentsOptions(), print);
+      } catch (error) {
+        if (error instanceof AgentsUsage) throw new Usage(error.message);
+        throw error;
+      }
+    },
+    // One verb for every message an agent writes; the address picks the channel (send-cli.ts). The owner's queues a prompt.
+    send: async () => {
+      const { agentsCommand, AgentsUsage, controlCommand, sendCommand } = await families();
+      const thread = (words: string[]) => controlCommand(client, caller, threadId, { ...parsed, positional: ['thread', ...words] }, print);
+      if (caller === 'owner') return thread(['send', ...rest]);
+      try {
+        await sendCommand(client, threadId, rest, parsed.requestId ?? crypto.randomUUID(), print, { thread, threads: words => agentsCommand(client, threadId, words, agentsOptions(), print) });
       } catch (error) {
         if (error instanceof AgentsUsage) throw new Usage(error.message);
         throw error;
@@ -535,7 +548,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
             `created: ${bot.name} (${bot.id})`,
             `route: ${selection.providerId}/${selection.model ?? 'default'}${selection.effort === null ? '' : ` (${selection.effort})`}`,
             ...(bot.projectIds?.length ? [`projects: ${bot.projectIds.join(', ')}`] : []),
-            ...(conversation === null ? [] : [`conversation: ${conversation}; boite threads send ${conversation} <text> writes to it`]),
+            ...(conversation === null ? [] : [`conversation: ${conversation}; boite send ${conversation} <text> writes to it`]),
             'It introduces itself and schedules what its instructions call for.',
           ], created);
           return;
@@ -698,14 +711,16 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     if (help) {
       // Device help describes the host's capabilities. It remains available
       // with the bundled version when run from a terminal or a core is down.
-      if (help[0] === 'device' && (io.env[AGENT_ENV.threadId] || parsed.thread || parsed.core)) {
+      if ((help[0] === 'device' || help[0] === 'desktop') && (io.env[AGENT_ENV.threadId] || parsed.thread || parsed.core)) {
         try {
           const target = targetOf(parsed, io.env);
           const { connect } = await families();
           client = await connect(target.url, target.token, { timeoutMs: 1000, client: { name: 'cli', version: CORE_VERSION } });
         } catch { /* Help is also available offline. */ }
       }
-      const text = await cliHelp(help, client?.core.version);
+      // Desktop help names the backend the conversation's next command uses.
+      const desktopThread = help[0] === 'desktop' && client ? (() => { try { return targetOf(parsed, io.env).threadId; } catch { return null; } })() : null;
+      const text = client && desktopThread ? await (await import('./desktop-cli.ts')).desktopHelp(client, desktopThread) : await cliHelp(help, client?.core.version);
       if (!help.length && !parsed.json) io.err(text + '\n');
       else print([text], { help: text });
       return 0;
@@ -719,11 +734,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const target = targetOf(parsed, io.env);
     // An agent waiting for an answer holds its call up to five minutes; a secret card or command up to an hour.
     // A window capture may wait ten minutes for the owner's consent.
-    const waits = parsed.positional[0] === 'threads' && (parsed.wait || parsed.positional[1] === 'wait');
+    const waits = (parsed.positional[0] === 'threads' && (parsed.wait || parsed.positional[1] === 'wait')) || (parsed.positional[0] === 'send' && parsed.wait);
     const requestTimeoutMs = waits ? ((await families()).WAIT_MAX_S + 30) * 1000
       : isPluginCommandWord(parsed.positional[0]) ? PLUGIN_COMMAND_TIMEOUT_MS + 60_000
       : parsed.positional[0] === 'secret' ? 3_660_000
-      : parsed.positional[0] === 'window' ? (await families()).WINDOW_REQUEST_TIMEOUT_MS : undefined;
+      : parsed.positional[0] === 'window' ? (await families()).WINDOW_REQUEST_TIMEOUT_MS
+      // A Codex Computer Use command may wait on the owner's approval card (desktop/codex-computer-use/service.ts CALL_TIMEOUT_MS).
+      : parsed.positional[0] === 'desktop' ? 11 * 60_000 : undefined;
     const { connect } = await families();
     try {
       client = await connect(target.url, target.token, { client: { name: 'cli', version: CORE_VERSION }, ...(requestTimeoutMs === undefined ? {} : { requestTimeoutMs }) });

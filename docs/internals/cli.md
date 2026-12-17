@@ -297,6 +297,17 @@ agent's own tools and `stop` ends it; archiving the conversation stops it too.
 Nothing reaches the user's screen, keyboard or speakers. Details and limits are
 in [desktop.md](desktop.md).
 
+On Windows and macOS, with the owner's `codexComputerUse` setting on (an
+experiment) and the ChatGPT app's Computer Use installed, the backend is
+[Codex Computer Use](desktop.md#codex-computer-use) instead: `status` and
+`help` name it, the words become its tools (`list-apps`, `app-state` or
+`window-state`, `click`, `type`, `key`, `scroll`, `drag`, `set-value`,
+`secondary-action`, `launch`, `activate`, each with `--json-args '<json>'`),
+screenshots are saved as files whose paths are printed, and each app it uses
+asks the owner on a permission card. On Windows it takes the mouse and
+keyboard while a command runs. A command may wait on that card, so desktop
+requests time out after 11 minutes.
+
 ## Pull requests linked to a conversation
 
 `boite pr link <url>` verifies a GitHub pull request and saves its link in the
@@ -512,9 +523,12 @@ the projects entrusted to it, then the threads on its desk that are not among
 them; each of those desk lines ends with `desk=started` (the mochi started it),
 `desk=entrusted` (the owner entrusted that thread to it) or `desk=followed`
 (it wrote to it, answered for it or watches it). With `--archived`, the owner
-and a mochi see the archived threads instead of the open ones. Any other thread
-sees the open threads coordination lets it reach, here and on linked machines,
-and its `--archived` is refused.
+and a mochi see the archived threads instead of the open ones. An ordinary
+thread lists open contacts here and on linked machines by default. With
+`--archived` it lists reachable local conversations marked `done` or
+`archived`. Read one with `boite threads read '@thread-id'` and reopen it
+with `boite thread unarchive <id>`. This clears its Done expiry without
+sending a message or restoring a deleted conversation.
 
 The old spellings still work and print nothing more: `boite agents <x>` is
 `boite threads <x>`; `boite bot <x>` and `boite agent <x>` are `boite mochi
@@ -547,7 +561,8 @@ boite threads [list] [--project <p>] [--archived]
 boite thread show <id>           state, pending questions and permissions, last answer
 boite thread send <id> <text> [--request-id <id>]
 boite thread done <id>           put a thread that is not at work in Done
-boite thread stop|archive|unarchive|remove <id>
+boite thread unarchive <id>      reopen a Done or archived thread
+boite thread stop|archive|remove <id>
 boite thread deleted             list conversations the owner can restore
 boite thread restore <id>       restore a conversation from that list
 boite thread rename <id> <title>
@@ -590,6 +605,7 @@ boite goal track
 boite threads inbox
 boite threads find <words>
 boite threads read <thread> [--last <n>] [--before <ms>] [--entry <id> [--tool <id>] [--offset <n>]]
+boite send <thread>|<message-id>|<subagent>|<parent> <text> [--wait] [--timeout <s>]
 boite threads send <thread> <text> [--wait] [--timeout <s>]
 boite threads reply <message-id> <text> [--wait] [--timeout <s>]
 boite threads log <thread>
@@ -651,6 +667,10 @@ machine's thread of the same id. `threads read` reads a finished thread under
 the same project and settings rules as a live one, on this machine or on
 another that lets this one read its conversations; a message to it is still
 refused.
+
+With `boite send`, `--wait` waits for a coordination reply and `--timeout`
+limits that wait in seconds. Delegation and mochi steering return immediately.
+Use `boite delegate wait <thread-id>` for a child's result.
 
 `answer` accepts option IDs or labels alone, free text alone, or options
 followed by `--text <note>`. To attach files to an answer, use the conversation

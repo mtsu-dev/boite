@@ -227,6 +227,8 @@ fn bounded(builder: tauri_plugin_updater::UpdaterBuilder, read: Duration) -> tau
 fn release_client(read: Duration) -> Result<reqwest::Client, String> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         // Fails only when another thread installed one meanwhile.
+        // ring stays the provider: see attachment_download::download.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     reqwest::Client::builder().user_agent("boite-desktop-updater")

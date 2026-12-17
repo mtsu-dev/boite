@@ -10,6 +10,8 @@ import { createHash, randomBytes } from 'node:crypto';
 export interface OAuthFixtureOptions {
   /** `expires_in` of the tokens in the order they are issued; the last one repeats. */
   expiresIn?: number[];
+  /** What a refresh answer leaves out: without `refresh_token` the old one stays valid, without `expires_in` the end is not told. */
+  refreshOmits?: ('refresh_token' | 'expires_in')[];
   registration?: boolean;
   cimd?: boolean;
   /** Whether the metadata announce `iss` in the authorization response. */
@@ -46,6 +48,8 @@ export interface OAuthFixture {
   expireAccess(): void;
   /** Every grant is withdrawn: a refresh answers invalid_grant. */
   revokeGrants(): void;
+  /** The next `count` token requests answer 503 temporarily_unavailable. */
+  failTokens(count: number): void;
   /** The next read of the protected resource metadata, and only that one, waits for `release`; `held` tells whether it came. */
   holdMetadata(): { held: () => boolean; release: () => void };
   /** Plays the user who consents: the address the browser is sent back to. */
@@ -61,6 +65,7 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
   const grants: Grant[] = [];
   const expiries = options.expiresIn ?? [3600];
   let issuedCount = 0;
+  let failing = 0;
   let metadataHold: { held: boolean; done: Promise<void> } | null = null;
   const state = {
     requests: [] as string[],
@@ -148,6 +153,7 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
         const client = basicId ?? form.get('client_id');
         const given = basicSecret ?? form.get('client_secret') ?? '';
         state.tokenRequests.push({ grant: form.get('grant_type') ?? '', client, basic: basic !== undefined, resource: form.get('resource') });
+        if (failing > 0) { failing -= 1; return json({ error: 'temporarily_unavailable' }, 503); }
         const known = client === null ? undefined : clients.get(client);
         const cimd = options.cimd === true && client?.startsWith('https://');
         if ((!known && !cimd) || (known && known.secret !== given)) return json({ error: 'invalid_client' }, 401);
@@ -164,9 +170,14 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
         if (form.get('grant_type') === 'refresh_token') {
           const old = grants.find(grant => grant.refresh === form.get('refresh_token') && grant.client === client);
           if (!old) return json({ error: 'invalid_grant' }, 400);
-          // Rotation: the old pair stops working.
+          // Rotation: the old pair stops working, unless the answer names no new refresh token.
           grants.splice(grants.indexOf(old), 1);
-          return tokenAnswer(issue(client!, old.scope));
+          const next = issue(client!, old.scope);
+          const omits = options.refreshOmits ?? [];
+          if (omits.length === 0) return tokenAnswer(next);
+          if (omits.includes('refresh_token')) next.refresh = old.refresh;
+          const { refresh_token, expires_in, ...body } = await tokenAnswer(next).json() as Record<string, unknown>;
+          return json({ ...body, ...(omits.includes('refresh_token') ? {} : { refresh_token }), ...(omits.includes('expires_in') ? {} : { expires_in }) });
         }
         return json({ error: 'unsupported_grant_type' }, 400);
       }
@@ -218,6 +229,7 @@ export function startOAuthFixture(options: OAuthFixtureOptions = {}): OAuthFixtu
     current: () => grants.at(-1),
     expireAccess: () => { for (const grant of grants) grant.expiresAt = 0; },
     revokeGrants: () => { grants.splice(0); },
+    failTokens: count => { failing = count; },
     holdMetadata: () => {
       const { promise, resolve } = Promise.withResolvers<void>();
       const gate = { held: false, done: promise };

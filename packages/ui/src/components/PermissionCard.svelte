@@ -185,7 +185,7 @@
   .state { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--color-muted-foreground); font-size: var(--text-sm); white-space: nowrap; }
   .dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--color-live); }
   .state :global(.info-tip) { flex: none; }
-  .state :global(.info-bubble) { font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; }
+  .state :global(.info-bubble) { font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-x: hidden; overflow-y: auto; }
   /* A subagent's ask over its parent's composer: who asks, and the way in. */
   .asker { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px 4px 14px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .asker > :global(svg) { flex: none; }

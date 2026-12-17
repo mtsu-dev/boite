@@ -5,7 +5,9 @@ two on a phone ([below](#on-a-phone)). It is a card beside the workspace, not
 a modal ([below](#beside-the-workspace)), and asks nothing about analytics:
 that question comes later, on its own ([analytics.md](analytics.md)).
 It waits for a connected core. Animated miniatures with SVG controls explain the features without
-calling live providers, reading quotas or navigating away from the tour.
+calling live providers, reading quotas or navigating away from the tour. The
+scenes never show real data; the one real block is kept apart from them
+([below](#on-this-computer)).
 
 Tour controls use the same settings functions as the Settings page. Choices
 persist immediately and remain editable there.
@@ -23,11 +25,20 @@ persist immediately and remain editable there.
 
 Localized miniatures use real provider marks and theme tokens. Scenes play
 within four seconds, conversation demos within five, then rest 2.4 s on their
-last frame and play again, like a GIF. A scene runs only while it is on screen
-in a shown window: one scrolled out of view or behind a hidden window holds its
-frame and starts where it stopped. Reduced motion does not stop the scenes,
-which are the tour's pictures; their timing comes from
-`--dur-demo-step` and `--dur-demo-word`, which reduced motion leaves alone. The conversation screen chains three parts,
+last frame and play again, like a GIF, while seen (owner's verdict of
+2026-10-16). A scene and its loop run only while the scene is on screen
+(`IntersectionObserver`), the page is visible and the window is not at rest:
+`<html data-at-rest>` (`lib/at-rest.ts`) marks a window behind another
+application, as the shell reports it, or left alone for two minutes. One
+scrolled out of view, behind a hidden or unfocused window, or left alone holds
+its frame, schedules no `REST_MS` or `CHAPTER_REST_MS` timer and starts where
+it stopped once seen again (`OnboardingScene.test.ts`, with fake timers). The
+system's reduced motion setting does not stop the scenes, which are the tour's
+pictures; their timing comes from `--dur-demo-step` and `--dur-demo-word`,
+which reduced motion leaves alone. A page that stilled itself on a slow
+computer (`lib/pace.ts`, `data-motion='reduced'`) does stop them: each scene shows its last
+frame, offers no pause or replay, and runs no timer, so a chained demo stays on
+its part until a segment is picked. The conversation screen chains three parts,
 agent switching, dictation and diffs, as one demonstration: under the scene a
 segment per part fills while it plays, the part's sentence replaces the one
 under the title, and 1.4 s after a part ends the next one starts, the last
@@ -36,12 +47,31 @@ read as progress, not as answers, and stay in view. The scene holds the height
 of the tallest part seen at its width, so the segments do not move between
 parts. A local voice download in progress keeps the demonstration on dictation.
 Dictation ends with a draft to review; switching shows the next provider's
-answer. While playing, a scene has a still inner accent ring (a pulse over the
-whole picture repainted it every frame and held WebKit near a core) and
+answer. While playing, a scene has a still inner accent ring around the
+picture alone, not the playback row under it (a pulse over the whole picture
+repainted it every frame and held WebKit near a core) and
 hover/focus pause/replay controls; touch always shows controls. Pause holds the
 scene and its loop until resumed. Step dots provide progress.
 
 The last screen's button, "Let's Boite", closes the tour.
+
+## On this computer
+
+Under the Conversation screen's scene, `OnboardingFound.svelte` lists what the
+connected core found, from the `providers.list` and `accounts.list` the Store
+already holds: no call of its own. One row per turned-on agent that is
+installed or has an account, signed-in agents first, at most four, then "+N".
+A row is signed in when an account reads `ok`. It shows the account's identity
+through `PrivateText` (blurred until pointed at), the agent's own login before
+an isolated one, else "Signed in". Next come installed agents that can run free
+models without a login (`freeOnly`). They show "Ready" without an address or a
+button. The remaining rows read "Not signed in". For the owner each is a button to
+Settings, Providers. An absent agent has no row. With none found, one line says
+so and opens the same page. A paired device reads the rows without buttons.
+The core reads a missing identity in the background once a client lists the
+accounts ([accounts](accounts.md#what-the-core-checks)), so the address
+arrives on its own. `?fake=1&uninstalled=1&found=1` shows one signed-in and one
+signed-out agent.
 
 In the shell the card starts under the title bar, so the window can be dragged,
 minimized or closed during the tour.
