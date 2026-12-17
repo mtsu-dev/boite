@@ -47,15 +47,33 @@ function factsOf(raw: unknown, reply: Line): HostFacts {
     diskUsedPercent: num(facts.disk_used_pct),
     diskFreeBytes: num(facts.disk_free_bytes),
     alerts: Array.isArray(facts.alerts) ? facts.alerts.flatMap(alert => (typeof alert === 'string' ? [alert.slice(0, 500)] : [])).slice(0, 50) : [],
-    session: str(facts.session, 200),
+    session: str(facts.agent, 200) ?? str(facts.session, 200),
   };
+}
+
+/**
+ * The changed watch-list entries as lines: BoiteOS sends `{path, change}` objects
+ * (`added`, `removed`, `modified`) and counts the ones it left out in `changed_more`.
+ * An entry in a shape this does not know is still shown, never dropped.
+ */
+function changedOf(report: Line): string[] {
+  const entries = Array.isArray(report.changed) ? report.changed : [];
+  const lines = entries.map(entry => {
+    if (typeof entry === 'string') return entry;
+    const change = entry !== null && typeof entry === 'object' ? entry as Line : {};
+    const path = str(change.path, 400);
+    if (path === null) return JSON.stringify(entry) ?? 'unreadable entry';
+    return `${str(change.change, 40) ?? 'changed'} ${path}`;
+  }).map(line => line.slice(0, 500)).slice(0, CHANGED_MAX);
+  const more = (num(report.changed_more) ?? 0) + Math.max(0, entries.length - CHANGED_MAX);
+  return more > 0 ? [...lines, `+${more} more`] : lines;
 }
 
 function reportOf(raw: unknown): HostCloseReport | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const report = raw as Line;
   return {
-    changed: Array.isArray(report.changed) ? report.changed.flatMap(entry => (typeof entry === 'string' ? [entry.slice(0, 500)] : [])).slice(0, CHANGED_MAX) : [],
+    changed: changedOf(report),
     commands: num(report.commands) ?? 0,
     failed: num(report.failed) ?? 0,
     freeBytesBefore: num(report.free_bytes_before),

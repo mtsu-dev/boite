@@ -125,7 +125,7 @@ test('a request draws the card with osd\'s facts; the grant follows the stream, 
   expect(closed.closed).toBe(true);
   expect(fake.received.map(line => line.do)).toEqual(['open-request', 'grant', 'follow', 'revoke']);
   await waitFor(() => told(threadId, 'Host access closed (h1): revoked. 2 commands, 1 failed.'));
-  expect((await cardPart(threadId)).grant!.closed).toEqual({ reason: 'revoked', report: { changed: ['/root/.ssh/authorized_keys'], commands: 1, failed: 0, freeBytesBefore: null, freeBytesAfter: null } });
+  expect((await cardPart(threadId)).grant!.closed).toEqual({ reason: 'revoked', report: { changed: ['modified /root/.ssh/authorized_keys'], commands: 1, failed: 0, freeBytesBefore: null, freeBytesAfter: null } });
   expect(h.core.host.status(threadId)).toBeNull();
   expect(hostEvents().at(-1)).toBe('host.close');
   expect(updates.at(-1)).toMatchObject({ status: 'closed' });

@@ -57,7 +57,7 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
         next += 1;
         write(socket, { host: {
           id: `h${next}`, thread: 'osd-thread-1', project: 'ops', minutes: host.minutes, reason: host.reason,
-          facts: { thread: 'osd-thread-1', project: 'ops', uid: 1000, disk_used_pct: 97, disk_free_bytes: 1_048_576, alerts: ['disk almost full'], session: 'a12' },
+          facts: { thread: 'osd-thread-1', project: 'ops', uid: 1000, disk_used_pct: 97, disk_free_bytes: 1_048_576, alerts: ['disk almost full'], alerts_more: 0, agent: 'a12' },
         } });
         socket.end();
       } else if (op === 'grant') {
@@ -72,7 +72,7 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
         socket.end();
         const follower = follows.get(String(host.id));
         if (follower !== undefined) {
-          write(follower, { ev: 'close', reason: 'revoked', report: { changed: ['/root/.ssh/authorized_keys'], commands: 1, failed: 0 } });
+          write(follower, { ev: 'close', reason: 'revoked', report: { changed: [{ path: '/root/.ssh/authorized_keys', change: 'modified', before: { sha256: 'aa' }, after: { sha256: 'bb' } }], changed_more: 0, commands: 1, failed: 0 } });
           follower.end();
         }
       } else {
