@@ -117,26 +117,6 @@ export class BottomEdge {
   }
 }
 
-/** Re-read the destination every frame as the local prompt lands and rows are measured. */
-export function liftPrompt(box: HTMLElement, target: () => number, moved: (top: number, finished: boolean) => void) {
-  let from = box.scrollTop;
-  const token = getComputedStyle(box).getPropertyValue('--dur-3').trim();
-  const duration = parseFloat(token) * (token.endsWith('ms') ? 1 : 1000) || 0;
-  let started: number | undefined;
-  const step = (now: number) => {
-    started ??= now;
-    const progress = duration > 1 ? Math.min(1, (now - started) / duration) : 1;
-    box.scrollTop = from + (target() - from) * (1 - (1 - progress) ** 5);
-    moved(box.scrollTop, progress === 1);
-    if (progress < 1) frame = requestAnimationFrame(step);
-  };
-  let frame = requestAnimationFrame(step);
-  return {
-    shift(delta: number) { from += delta; },
-    stop() { cancelAnimationFrame(frame); }
-  };
-}
-
 const GLIDE_MS = 380;
 
 /** The glide "Jump to latest" starts, on the app's ease-out-quint. */
@@ -205,7 +185,7 @@ export function watchOutsideFocus(box: HTMLElement | undefined, onLeave: () => v
  * What lies under the last row inside the viewport: its bottom padding and
  * the fade at its end, which takes its own room in the flow (MessageList's
  * styles). Read from the styles, which give it 18 px where scroll timelines
- * exist and 20 px elsewhere: a fixed 20 left a sent prompt 2 px under its
+ * exist and 20 px elsewhere: a fixed 20 left a new prompt 2 px under its
  * inset. Null with no layout to read (a test DOM).
  */
 export function timelineEndRoom(box: HTMLElement): number | null {
