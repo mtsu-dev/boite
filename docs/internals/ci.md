@@ -1057,10 +1057,11 @@ its summary.
 
 ## Security and labels
 
-The hosted security policy uses CodeQL default setup for Actions,
-JavaScript/TypeScript and Rust, secret scanning with push protection, and
-Dependabot alerts/security updates. Vulnerability reports use the private
-channel in [SECURITY.md](../../SECURITY.md). Actions are pinned to full commit SHAs.
+The [CodeQL workflows](#check-names) use advanced setup so the scanner can
+trace both Android builds. GitHub also runs secret scanning with push
+protection and Dependabot alerts and security updates. Vulnerability reports
+use the private channel in [SECURITY.md](../../SECURITY.md). Actions are
+pinned to full commit SHAs.
 Hosted rulesets and security settings are managed separately from these files.
 
 Dependabot runs monthly for the Bun workspace, `docker/agents`, Cargo, Docker
