@@ -10,7 +10,7 @@ import { stripAnsi } from './ansi.ts';
 import { invalidParams, messageOf, notFound, refused } from './errors.ts';
 import { runAcpLogin, type AcpLoginRun } from './drivers/acp/login.ts';
 import { antigravityCertificates } from './drivers/antigravity.ts';
-import { loginFolders, publishLoginCatalog } from './account-login.ts';
+import { loginCommand, loginFolders, publishLoginCatalog, pumpLoginLines } from './account-login.ts';
 import { AccountOperations } from './account-operations.ts';
 import { IdentityReads, readsIdentity } from './account-identity.ts';
 import { openCodeBackgroundCompaction } from './providers/opencode.ts';
@@ -518,7 +518,7 @@ export class AccountStore {
 
     const [first, ...args] = command;
     if (first === undefined) throw refused('the login command is empty', { accountId, field: 'login.command' });
-    const [executable, ...launchArgs] = this.#loginCommand(provider, first, args);
+    const [executable, ...launchArgs] = loginCommand(provider, first, args);
 
     let spawned: SpawnedPipedProcess;
     this.#core.providers.installs.acquire(provider.id);
@@ -583,7 +583,7 @@ export class AccountStore {
         env,
         cols,
         rows,
-        type: this.#loginCommand(provider, first, args),
+        type: loginCommand(provider, first, args),
         onExit: () => {
           this.#core.providers.installs.release(provider.id);
           if (this.#core.journal.isClosed()) return;
@@ -824,20 +824,6 @@ export class AccountStore {
     this.#emitLogin(accountId, 'running', line, run);
   }
 
-  /**
-   * A descriptor names its executable the way a shell would (`claude`). When the
-   * OS profile names it, use the resolved launch. An npm install may only have
-   * a package script, so the command also needs its runtime and script prefix.
-   */
-  #loginCommand(provider: ProviderDescriptor, first: string, args: string[]): [string, ...string[]] {
-    const profile = profileFor(provider);
-    const named = profile?.executable.some((candidate) =>
-      (candidate.kind === 'path' && candidate.value === first)
-      || (candidate.kind === 'npm' && candidate.value.endsWith(`#${first}`)));
-    const launch = named ? resolveLaunch(profile) : null;
-    return launch === null ? [first, ...args] : [launch.executable, ...launch.prefix, ...args];
-  }
-
   #emitLogin(
     accountId: AccountId,
     state: 'running' | 'done' | 'failed',
@@ -855,7 +841,7 @@ export class AccountStore {
     const spawned = run.spawned;
     if (spawned === null) return;
     const onLine = (line: string): void => this.#onLoginLine(accountId, line);
-    await Promise.all([pumpLines(spawned.proc.stdout, onLine), pumpLines(spawned.proc.stderr, onLine)]);
+    await Promise.all([pumpLoginLines(spawned.proc.stdout, onLine), pumpLoginLines(spawned.proc.stderr, onLine)]);
     const exitCode = await spawned.exited;
     if (this.#core.journal.isClosed()) { this.#logins.delete(accountId); return; }
     let failure = exitCode === 0 ? null : run.lastLine;
@@ -884,25 +870,4 @@ export class AccountStore {
   defaultLocation(provider: ProviderDescriptor): string | null {
     return providerLoginHome(provider).path;
   }
-}
-
-/** A stream read line by line, CRLF and LF alike, the tail counted as one more line. */
-async function pumpLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
-  const decoder = new TextDecoder();
-  let buffer = '';
-  try {
-    for await (const chunk of stream) {
-      buffer += decoder.decode(chunk, { stream: true });
-      let index = buffer.indexOf('\n');
-      while (index >= 0) {
-        onLine(buffer.slice(0, index).replace(/\r$/, ''));
-        buffer = buffer.slice(index + 1);
-        index = buffer.indexOf('\n');
-      }
-    }
-  } catch {
-    // the process died mid-read; the exit code is what reports that
-  }
-  const tail = buffer.trim();
-  if (tail.length > 0) onLine(tail);
 }
