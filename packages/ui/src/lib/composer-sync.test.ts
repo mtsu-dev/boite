@@ -91,13 +91,17 @@ function queue(store: Store, threadId: string, text: string) {
   state.text = '';
 }
 
-/** Longer than the sync's pause between keystrokes, so a put that would go has gone. */
-const quiet = () => new Promise(resolve => setTimeout(resolve, 900));
+// Allow edits to coalesce before checking local state, then cross the retry
+// boundary in store/composer-sync.svelte.ts, including the deferred flush.
+const SETTLE_MS = 900;
+const RETRY_MS = 5000;
+const quiet = () => new Promise(resolve => setTimeout(resolve, SETTLE_MS));
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
   for (const store of stores.splice(0)) { store.client?.close(); store.detach(); }
   for (const client of clients.splice(0)) client.close();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -630,11 +634,14 @@ test('a put the core keeps failing is tried again after a pause, not on every ti
     if (method === 'composer.put' && full) throw new RpcFailure({ code: RpcErrorCode.Internal, message: 'disk full' });
     return desk.original(method, params);
   });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   desk.store.editComposerText('t-trace', 'Stored once the disk has room');
-  await new Promise(resolve => setTimeout(resolve, 2000));
+  // A persistent failure must stay quiet for at least two seconds.
+  await vi.advanceTimersByTimeAsync(2000);
   expect(putsOf(desk, 't-trace')).toHaveLength(1);
   full = false;
-  await vi.waitFor(async () => expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value?.input.text).toBe('Stored once the disk has room'), { timeout: 8000 });
+  await vi.advanceTimersByTimeAsync(RETRY_MS + SETTLE_MS);
+  expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value?.input.text).toBe('Stored once the disk has room');
   expect(putsOf(desk, 't-trace')).toHaveLength(2);
 }, 15_000);
 
@@ -753,12 +760,14 @@ test('a prompt queued through repeated conflicting writes stays queued and reach
     }
     return phone.original(method, params);
   });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   queue(phone.store, 't-trace', 'Do not lose this');
-  await vi.waitFor(() => expect(conflicts).toBe(3));
-  await quiet();
+  await vi.advanceTimersByTimeAsync(SETTLE_MS);
+  expect(conflicts).toBe(3);
   expect(phone.store.composerStates['t-trace']?.queued.map(entry => entry.text)).toEqual(['Do not lose this']);
-  await vi.waitFor(async () => expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value?.input.queued.map(entry => entry.text)).toEqual(['Do not lose this']), { timeout: 8000 });
-  await vi.waitFor(() => expect(desk.store.composerStates['t-trace']?.queued.map(entry => entry.text)).toEqual(['Do not lose this']));
+  await vi.advanceTimersByTimeAsync(RETRY_MS + SETTLE_MS);
+  expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value?.input.queued.map(entry => entry.text)).toEqual(['Do not lose this']);
+  expect(desk.store.composerStates['t-trace']?.queued.map(entry => entry.text)).toEqual(['Do not lose this']);
 }, 15_000);
 
 test('an attachment a restarted core dropped goes up again from the device that holds its bytes', async () => {
@@ -786,9 +795,11 @@ test('a list that fails on a live link is asked again later, and what was typed 
     if (isComposerList(method) && lists++ === 0) throw new RpcFailure({ code: RpcErrorCode.Internal, message: 'list timed out' });
     return desk.original(method, params);
   });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   await desk.store.connect();
   desk.store.editComposerText('t-trace', 'Typed after a failed list');
-  await vi.waitFor(async () => expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value?.input.text).toBe('Typed after a failed list'), { timeout: 8000 });
+  await vi.advanceTimersByTimeAsync(RETRY_MS + SETTLE_MS);
+  expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value?.input.text).toBe('Typed after a failed list');
 }, 15_000);
 
 test('a resync on the same link while a put is out leaves the record free for the next edit', async () => {
@@ -834,15 +845,16 @@ test('a permanently deleted thread clears its offline input and journal without 
     }
     return desk.original(method, params);
   });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   await desk.client.restore();
-  await vi.waitFor(() => expect(refused).toBe(1));
-  await vi.waitFor(() => {
-    expect(desk.store.composerStates['t-trace']?.text ?? '').toBe('');
-    expect(desk.store.composerStates['t-trace']?.queued ?? []).toEqual([]);
-  });
-  await new Promise(resolve => setTimeout(resolve, 5300));
+  await vi.advanceTimersByTimeAsync(SETTLE_MS);
+  expect(refused).toBe(1);
+  expect(desk.store.composerStates['t-trace']?.text ?? '').toBe('');
+  expect(desk.store.composerStates['t-trace']?.queued ?? []).toEqual([]);
+  await vi.advanceTimersByTimeAsync(RETRY_MS + SETTLE_MS);
   expect(refused).toBe(1);
   desk.store.detach();
+  vi.useRealTimers();
   const reloaded = await device('desk', new FakeClient({ delayMs: 0, composerState: core }));
   await quiet();
   expect(reloaded.store.composerStates['t-trace']?.text ?? '').toBe('');

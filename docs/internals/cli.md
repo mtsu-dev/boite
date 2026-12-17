@@ -760,6 +760,16 @@ active tab of `boite browser`. A client watching the conversation brings it
 forward; one that opens the conversation later finds it among the tabs without
 the panel opening on it.
 
+`boite thread model [provider/model] [--effort <level>] [--thread <local-id>]`
+reads the target selection with no model or effort. During a turn it requests
+a change for future turns. Use the exact provider/model from `boite delegate models`.
+The MCP tool `boite_thread_model` takes optional `model`, `effort` and `target`.
+Both use `agent.model` with the authenticated thread as source. Only this
+command interprets the agent's `--thread` as a target. During the same turn,
+a valid new request from the same agent replaces its previous request for that
+target. Selecting the current settings withdraws it. Finish the turn without
+waiting for approval. See [model switching](model-switching.md#agent-requests).
+
 `thread done` without an id, or with the agent's own, calls `agent.done`: the
 thread goes to Done when the current turn ends, or at once when idle, through
 the same checks as the user's Mark done. Done never hides an answer the user

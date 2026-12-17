@@ -678,14 +678,15 @@ test('in the app, Download on a PDF the panel shows saves it into Downloads and 
     const link = query<HTMLAnchorElement>('[data-testid=file-download]');
     // The webview would hand the link to the system browser: the app saves the file itself.
     expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false);
-    await waitFor(() => link.textContent?.includes('Saved in Downloads') === true);
+    // The panel may draw the link again meanwhile: read the one it shows now.
+    await waitFor(() => query('[data-testid=file-download]').textContent?.includes('Saved in Downloads') === true);
     // Other parts of the app can call the shell while this download is in flight.
     const saves = invoke.mock.calls.filter(([command]) => command === 'save_attachment_url' || command === 'save_attachment');
     expect(saves).toHaveLength(1);
     const [command, args] = saves[0]!;
     expect(command).toBe('save_attachment_url');
     expect(args).toEqual({ name: 'handbook.pdf', url: link.getAttribute('href'), open: false });
-    expect(link.title).toBe('/home/ada/Downloads/handbook.pdf');
+    expect(query<HTMLAnchorElement>('[data-testid=file-download]').title).toBe('/home/ada/Downloads/handbook.pdf');
   } finally {
     delete window.__TAURI_INTERNALS__;
   }

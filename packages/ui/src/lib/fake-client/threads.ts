@@ -80,6 +80,7 @@ export async function putAway(ctx: FakeContext, thread: Thread): Promise<void> {
   cancelSide(ctx, thread.id);
   // A waiting move or Done goes with the thread, before its turn ends and would apply it.
   dropWaitingMove(ctx, thread);
+  ctx.agentModels.forget(thread.id);
   ctx.waitingDone.delete(thread.id);
   await ctx.stopTurn(thread.id);
   for (const [questionId, pending] of [...ctx.pendingQuestions]) {
@@ -787,6 +788,7 @@ export function threadMethods(ctx: FakeContext) {
       };
       return where;
     },
+    'agent.model': async params => ctx.agentModels.request(params),
     ...agentDoneMethods(ctx),
   } satisfies Partial<FakeMethods>;
   // `agent.done` goes through the user's Mark done, as the core's does.

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
@@ -14,7 +14,7 @@ async function capture(name: string) {
 
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1310, height: 820 } });
   await page.waitFor(`document.querySelector('${id('timeline')}')`);
 }, 60_000);
@@ -22,7 +22,7 @@ afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
 test('the drafts header switches incognito on, and leaving the conversation erases it', async () => {
   await page.evaluate(`(async () => {
-    const { setLocaleSetting } = await import('/src/lib/i18n.svelte.ts');
+    const { setLocaleSetting } = globalThis.__boiteTest;
     await setLocaleSetting('fr');
     __boiteTest.workspace.active.startDraft(null);
   })()`);

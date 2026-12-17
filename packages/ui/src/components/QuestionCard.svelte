@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircleQuestionMark, Paperclip } from '@lucide/svelte';
+  import { Check, ChevronDown, ChevronRight, ChevronUp, Globe, MessageCircleQuestionMark, Paperclip } from '@lucide/svelte';
   import type { QuestionAnswer, QuestionOption } from '@boite/contracts';
   import { choiceDigit, keepFocus, stepChoice } from '../lib/focus';
   import { glides } from '../lib/motion';
@@ -312,7 +312,8 @@
     {#if pending && (skip || answers || page || (allowText && !replying && onwrite))}
       <DecisionActions>
         {#if page && onopen}
-          <button type="button" class="ghost" data-testid="question-open" title={page} onmousedown={keepFocus} onclick={onopen}><span class="ui-label">{strings.chat.questionOpenPage}</span></button>
+          <!-- The page the agent asks the user to act on is the card's way in: a button that reads as one, never a bare label. -->
+          <button type="button" class="secondary" data-testid="question-open" title={page} onmousedown={keepFocus} onclick={onopen}><Globe size={14} strokeWidth={2} aria-hidden="true" /><span class="ui-label">{strings.chat.questionOpenPage}</span></button>
         {/if}
         {#if allowText && !replying && onwrite}
           <button type="button" class="ghost" data-testid="question-write" disabled={sent} onclick={onwrite}><span class="ui-label">{strings.chat.questionWrite}</span></button>

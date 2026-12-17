@@ -271,25 +271,12 @@ test('goal track starts once on the last prompt, then refuses; refuses with the 
   held.release();
 });
 
-test('the card of an automatic goal is claimed once its review passes', async () => {
-  h = await startTestCore();
-  roles();
-  const { client, threadId } = await desktop();
-  await client.call('turns.start', { threadId, prompt: prompt(1500) });
-  await waitFor(() => goalOf(threadId)?.status === 'complete', 10_000);
-  expect(goalOf(threadId)!.review!.verdicts.at(-1)).toMatchObject({ verdict: 'pass' });
-  const stored = () => h.core.journal.getSetting(`todos:${h.core.threads.require(threadId).projectId}`) as { status: string }[] | undefined;
-  await waitFor(() => stored()?.[0]?.status === 'claimed');
-  const list = await cards(client, threadId);
-  expect(list[0]).toMatchObject({ status: 'claimed', goalThreadId: threadId });
-});
-
 test('the agent guide names goal track only while automatic goals are on', () => {
   expect(agentGuide(true, false, [], false, true)).toContain('`boite goal track`');
   expect(agentGuide(true, false, [], false, false)).not.toContain('goal track');
 });
 
-test('the prompt that starts an automatic goal is its first goal turn: one turn claims it, then the review runs', async () => {
+test('the first prompt completes a reviewed goal and its card stays claimed when the goal is replaced', async () => {
   h = await startTestCore();
   const prompts: string[] = [];
   roles({ prompts });
@@ -303,6 +290,15 @@ test('the prompt that starts an automatic goal is its first goal turn: one turn 
   expect(prompts[0]).toContain('[BOITE_GOAL_COMPLETE]');
   expect(goalOf(threadId)).toMatchObject({ iterations: 1, review: { verdicts: [{ verdict: 'pass' }] } });
   expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
+
+  const stored = () => h.core.journal.getSetting(`todos:${h.core.threads.require(threadId).projectId}`) as { status: string; goalThreadId: string | null }[] | undefined;
+  await waitFor(() => stored()?.[0]?.status === 'claimed');
+  const list = await cards(client, threadId);
+  expect(list[0]).toMatchObject({ status: 'claimed', goalThreadId: threadId });
+
+  // Replacing a completed goal keeps the claimed card but breaks its link.
+  await client.call('threads.activity.set', { threadId, goal: { objective: 'Something else' } });
+  expect(stored()![0]).toMatchObject({ status: 'claimed', goalThreadId: null });
 });
 
 test('a queued long prompt starts its goal from the machine\'s setting, whatever experiments its item names', async () => {
@@ -339,17 +335,6 @@ test('goal track takes the user\'s last prompt, a steer included', async () => {
   expect(await boite(threadId, ['goal', 'track'])).toMatchObject({ code: 0, err: '' });
   expect(goalOf(threadId)).toMatchObject({ objective: 'Fix the login and the signup', auto: true });
   held.release();
-});
-
-test('a goal that replaces an automatic one unlinks its cards, a claimed one included', async () => {
-  h = await startTestCore();
-  roles();
-  const { client, threadId } = await desktop();
-  await client.call('turns.start', { threadId, prompt: prompt(1500) });
-  const stored = () => h.core.journal.getSetting(`todos:${h.core.threads.require(threadId).projectId}`) as { status: string; goalThreadId: string | null }[] | undefined;
-  await waitFor(() => stored()?.[0]?.status === 'claimed', 10_000);
-  await client.call('threads.activity.set', { threadId, goal: { objective: 'Something else' } });
-  expect(stored()![0]).toMatchObject({ status: 'claimed', goalThreadId: null });
 });
 
 test('an automatic goal keeps the prompt verbatim, its surrounding spaces included', async () => {

@@ -46,9 +46,10 @@ test('a zoom walks the ladder and stops at its ends', () => {
   expect(stepZoom(1, 1)).toBe(1.1);
   expect(stepZoom(1, -1)).toBe(0.9);
   expect(stepZoom(ZOOM_STEPS[0]!, -1)).toBe(ZOOM_STEPS[0]);
-  expect(stepZoom(ZOOM_STEPS.at(-1)!, 1)).toBe(ZOOM_STEPS.at(-1));
+  expect(stepZoom(ZOOM_STEPS.at(-1)!, 1)).toBe(2);
   // Off the ladder, the walk starts from 100 %.
   expect(stepZoom(1.33, 1)).toBe(1.1);
+  expect(stepZoom(1.33, -1)).toBe(0.9);
 });
 
 test('Ctrl with plus, minus or zero zooms, whatever the keyboard layout', () => {

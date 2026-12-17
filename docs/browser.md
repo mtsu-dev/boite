@@ -76,6 +76,10 @@ conversation and leaves the tabs open.
   word, scroll with the wheel. Copy, cut and paste use your own clipboard.
   A ring around the page shows it has your keyboard. Press Escape twice, or
   click elsewhere, to give the keyboard back to the app; Tab then moves on.
+- While you use a page, the agent keeps its hands off it: for 15 seconds
+  after your last click, key or scroll there, it can read the page but not
+  click, type or scroll in it. The panel stays on your tab while the agent
+  works in another one, even when the agent asks to show its own.
 - On a touch screen, tap to click and drag to scroll. Use the keyboard button
   to show or hide the typing controls. Double-tap a word, then press Copy.
 - A list opens on your screen, and your pick reaches the page.
@@ -125,7 +129,8 @@ To sign the agent in to a site:
 2. Open the site in a new tab and sign in there.
 
 When an agent meets a sign-in page, it may ask you in the chat. The question
-card's Open button opens the page in the conversation's browser.
+card's Open the page button shows the agent's tab already on that page, or
+opens the page in a new tab of the conversation's browser when there is none.
 
 Settings, Browser, Browser profiles lists the profiles:
 
