@@ -100,7 +100,12 @@ async function intoWorktree(core: Core, thread: ThreadSummary): Promise<ThreadSu
   if (project.kind === 'drafts' || !(await stat(join(project.path, '.git')).then(() => true, () => false))) {
     throw refused(`${project.path} is not a git repository: a worktree needs one; choose another folder instead`, { threadId: thread.id, projectId: project.id, field: 'projectId', expected: 'a project in a git repository' });
   }
-  const { placed, made } = await freshWorktree(core, thread, project);
+  const { placed, made } = await freshWorktree(core, thread, project).catch(error => {
+    // Archiving stops the thread's Git processes. Recheck the row on interruption
+    // just as relocate does after success, preserving Git errors for a current row.
+    stillWaiting(core, thread);
+    throw error;
+  });
   try {
     return relocate(core, thread, project, placed.path, placed.branch, placed.namingPending ?? false, made ? worktreeStart(placed) : thread.worktreeStart);
   } catch (error) {

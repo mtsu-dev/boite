@@ -1,3 +1,4 @@
+import { linuxIsolatedAgent, macosIsolatedAgent } from './isolated-agent.ts';
 import type { X11PointerTarget } from './x11-pointer.ts';
 import { keepAwakeAvailable, keepAwakeCommands, posixKeepAwake } from './posix-keep-awake.ts';
 import { macosCodeSignature } from './code-signature.ts';
@@ -48,6 +49,7 @@ export function createPosixPlatform(
 ): ProcessPlatform {
   const cgroups = os === 'linux' ? new CgroupMemoryReader() : null;
   return {
+    ...(os === 'linux' ? { isolateAgent: linuxIsolatedAgent, isolateCli: input => linuxIsolatedAgent(input, true) } : os === 'macos' ? { isolateAgent: macosIsolatedAgent } : {}),
     ...(os === 'linux' ? { protectedExecution: new LinuxExecutionBoundary(), secretPipeRecipient: linuxSecretPipeRecipient } : {}),
     ...(os === 'linux' ? { serverUpdates: linuxServerUpdates(), androidServerUpdates: androidServerUpdates(), staleDataBinds: linuxStaleDataBinds } : {}),
     ...(os === 'macos' ? { codeSignature: macosCodeSignature } : {}),

@@ -6,6 +6,7 @@ import { PeerBusy, THREAD_MOVE_WORK_MS } from '../coordination-wire.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
+import { withRegistration } from '../worktree.ts';
 import { requireAgent } from './agentless.ts';
 import { memberNamed, peerRefusal } from './group-spawn.ts';
 import { moveHistory } from './move-history.ts';
@@ -274,15 +275,18 @@ export class ThreadMachineMoves {
       const { thread, project } = this.#source(threadId, true);
       this.#settled(thread);
       const { identity } = await inspectMoveProject(this.core, project, threadId);
-      // The destination may have advanced past what this checkout fetched: it
-      // names the newest of these commits it holds, and the bundle starts there.
-      const candidates = identity.kind === 'git' ? await moveCandidates(this.core, threadId, thread.cwd) : [];
+      // The first title can still rename the branch after the turn ends.
+      // Git moves its ref before updating HEAD. Guard both local reads against
+      // that gap, releasing the lock while the peer picks a shared commit.
+      const candidates = identity.kind === 'git'
+        ? await withRegistration(thread.cwd, () => moveCandidates(this.core, threadId, thread.cwd)) : [];
       const match = (await this.#matches(peer, identity, candidates, THREAD_MOVE_WORK_MS)).find(item => item.projectId === target.projectId);
       if (!match) throw refused('The destination no longer has a matching project');
       target = { ...target, project: match.project };
       this.#save(threadId, id, { status: 'moving', target });
       this.threads.releaseAgent(threadId);
-      const packed = identity.kind === 'git' ? await packMoveWorkspace(this.core, threadId, project, thread.cwd, match.base ?? match.head) : null;
+      const packed = identity.kind === 'git'
+        ? await withRegistration(thread.cwd, () => packMoveWorkspace(this.core, threadId, project, thread.cwd, match.base ?? match.head)) : null;
       if (packed) await this.#sendWorkspace(peer, id, packed.data);
       const { providerId, model, effort, speed } = thread;
       const offer: MoveOffer = {

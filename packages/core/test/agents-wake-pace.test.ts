@@ -122,9 +122,14 @@ test('a turn after which the thread goes on by itself is not told: next turn sen
   hurry();
   await Bun.sleep(700);
   expect(wakes()).toHaveLength(before);
+  // The replacement inherits the overdue deadline. Hold delivery so a scheduler
+  // tick cannot consume it between the worker finishing and the assertion.
+  h.core.workforce.setLimits({ paused: true });
   driver.release();
   await waitFor(() => settled(h, worker) && turnFacts().some(fact => fact.key === `turn:${second.id}`));
   expect(turnFacts()).toHaveLength(1);
+  expect(turnFacts()[0]!.notBefore).toBe(0);
+  h.core.workforce.setLimits({ paused: false });
   hurry();
   await waitFor(() => wakes().length === before + 1 && settled(h, self));
   const prompt = driver.prompts.get(self)!.at(-1)!;

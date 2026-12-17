@@ -83,6 +83,7 @@ provider, and `resolveContextFor` applies it.
 | --- | --- | --- | --- | --- |
 | Claude | all | all | all | any list |
 | pi | part: `SYSTEM.md` stays | all | all, or part when its launch arguments name an `--extension` | any list |
+| dsh | all | all | all | any list |
 | OpenCode 1 | part: AGENTS.md and config `instructions` stay | all | all | any list of its own names |
 | OpenCode 2 | part: AGENTS.md and config `instructions` stay | all | all | none: every tool stays |
 | Codex | part: the global `AGENTS.md` stays | all | all | `light`: its optional tools go, no list |

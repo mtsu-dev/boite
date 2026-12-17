@@ -11,7 +11,7 @@ import { PLUGIN_PERMISSIONS, pluginClosedReason, pluginPermissionFor, type Plugi
 
 /** Dedicated stores can sit inside an otherwise legitimate project root. */
 export const DEVICE_HOME_CREDENTIAL_STORES: readonly string[] = [
-  '.codex', '.claude', '.gemini', '.grok', '.hermes', '.pi', '.vibe', '.password-store', '.mozilla',
+  '.codex', '.claude', '.dsh', '.gemini', '.grok', '.hermes', '.pi', '.vibe', '.password-store', '.mozilla',
   '.config/gh', '.config/rclone', '.config/google-chrome', '.config/chromium',
   '.config/muse', '.local/share/muse', '.local/state/muse',
   '.config/opencode', '.local/share/opencode',

@@ -101,6 +101,7 @@ request, when the agent allows it:
 | Codex | Yes | Yes |
 | ACP agents, such as OpenCode | As the agent applies it | Next turn |
 | pi | Yes | Next turn |
+| DeepSeek Harness | Yes | No speed setting |
 | Antigravity | Next turn for model variants. During the turn when the agent provides a separate effort control | Next turn |
 | Grok, Muse Code | Next turn | Next turn |
 

@@ -148,6 +148,7 @@ A member keeps to read-only by its provider's strongest means.
 | Claude, Codex, Muse, Grok, OpenCode, OpenCode v2 | The plan permission mode |
 | Antigravity, Hermes, Mistral Vibe, echo | Boite refuses every permission it asks, and a warning says so |
 | pi | Nothing: no plan mode and no approvals, and a warning says so |
+| dsh | Read-only sandbox. Boite denies approval requests in plan mode. |
 
 The members' prompt also tells each to change nothing, start no subagent and not
 write to the parent. A member's guide lists none of `boite-council`,
