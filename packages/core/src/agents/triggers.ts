@@ -726,6 +726,9 @@ export class AgentTriggers {
     this.#core.workforce.changed();
   }
 
+  /** The event waiting for the trigger's cooldown or its busy mochi, with what joined it since. */
+  queued(id: string): AgentTriggerEvent | undefined { return this.#pending.get(id)?.event; }
+
   nextTickAt(now = Date.now()): number | null {
     if (this.#watches.size > 0 || this.#pending.size > 0 || this.#pendingTests.size > 0) return now + 500;
     if (this.#watchRetries.size === 0) return null;

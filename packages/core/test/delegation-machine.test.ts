@@ -1409,6 +1409,9 @@ test.each([
     .run(`Queued for provider turn ${turnId}`, letter.id);
   await owner.call('delegation.stop', { threadId, agentId: child.id });
   await desk.core.delegation.remote.flush(pcId);
+  // flush leaves a send already on its way, as when an answer from that machine
+  // started one: the Stop is applied there once it leaves this outbox.
+  await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
   expect(stored()).toEqual({ status, error });
 });
 
