@@ -29,7 +29,7 @@
    * bubble above it and another under it.
    */
   let { text, live = false, typing = false, bubble = false, joined, anchor: elsewhere, store, threadId, views, revision }: {
-    text: string; live?: boolean; typing?: boolean; bubble?: boolean; store?: Store; threadId?: string; views?: readonly Message[]; revision?: object;
+    text: string; live?: boolean; typing?: boolean; bubble?: boolean | 'plain'; store?: Store; threadId?: string; views?: readonly Message[]; revision?: object;
     /** Set on one slice of a long answer cut in rows: its bubble continues the row above, the row below, or both. */
     joined?: { above: boolean; below: boolean };
     /** Set on one slice of a long answer: goes to the heading `id` when another slice draws it. */
@@ -225,7 +225,7 @@
         {/if}
       {:else}
         <!-- A slice of a cut answer joins the slices around it at its continuous ends: its first and its last run of text. -->
-        <div class="prose" class:live class:answer-bubble={bubble} class:joined-above={joined?.above && group === groups[0]} class:joined-below={joined?.below && group === end} data-testid="text-run">
+        <div class="prose" class:live class:answer-plain={bubble === 'plain'} class:answer-bubble={bubble === true} class:joined-above={joined?.above && group === groups[0]} class:joined-below={joined?.below && group === end} data-testid="text-run">
           {#each group.blocks as piece (piece.key)}
             <div class="paragraph" data-testid="paragraph">{@html renderBlock(piece.block, rich, copyLabel)}</div>
           {/each}{#if group === end}{@render writing()}{/if}
@@ -233,12 +233,12 @@
       {/if}
     {/each}
     {#if end?.kind !== 'text' && (hasPending || (typing && text.trim().length > 0))}
-      <div class="prose" class:live class:answer-bubble={bubble && hasPending} data-testid="text-run">{@render writing()}</div>
+      <div class="prose" class:live class:answer-plain={bubble === 'plain' && hasPending} class:answer-bubble={bubble === true && hasPending} data-testid="text-run">{@render writing()}</div>
     {/if}
   </div>
 {:else}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="prose" class:live class:answer-bubble={bubble && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} onclick={follow} oncontextmenu={linkMenu}>
+  <div class="prose" class:live class:answer-plain={bubble === 'plain' && (blocks.length > 0 || hasPending)} class:answer-bubble={bubble === true && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} onclick={follow} oncontextmenu={linkMenu}>
     {#each blocks as block, index (index)}
       <!-- Completed Markdown blocks stay mounted while the pending paragraph changes. -->
       <div class="paragraph" data-testid="paragraph">{@html renderBlock(block, rich, copyLabel)}</div>
@@ -503,15 +503,15 @@
      own blocks, and a short last slice drew narrower than the slices above
      it. A text long enough to be cut has a paragraph that fills the measure,
      so the whole answer was that wide unsplit. */
-  .answer-bubble:is(.joined-above, .joined-below) { width: auto; }
-  .answer-bubble.joined-above {
+  .prose:is(.joined-above, .joined-below) { width: auto; }
+  .prose.joined-above {
     margin-top: calc(-1 * var(--chat-block-gap));
     padding-top: var(--chat-block-gap);
     border-top: 0;
     border-top-left-radius: 0;
     border-top-right-radius: 0;
   }
-  .answer-bubble.joined-below {
+  .prose.joined-below {
     padding-bottom: 0;
     border-bottom: 0;
     border-bottom-left-radius: 0;

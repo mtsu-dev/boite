@@ -158,10 +158,7 @@ afterEach(async () => { await page?.close(); }, 15_000);
 afterAll(async () => { await server?.close(); }, 30_000);
 
 async function enableWhip() {
-  // The Whip is on by default: start from a device that turned it off, then turn it on in Appearance.
-  await page.evaluate(`localStorage.setItem('boite.features', JSON.stringify({ whip: false }))`);
-  await page.navigate(url);
-  await page.waitFor('document.querySelector("[data-testid=nav-settings]")');
+  // The Whip is off by default: a fresh device has no button until it is turned on in Appearance.
   expect(await page.evaluate(`document.querySelector('${button}') === null`)).toBe(true);
   await page.click('[data-testid=nav-settings]');
   await page.click('[data-testid=settings-tab-appearance]');

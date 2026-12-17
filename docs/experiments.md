@@ -81,7 +81,7 @@ and keyboard while it acts. Details: [devices](devices.md#codex-computer-use).
 | Feature | Where it is now |
 | --- | --- |
 | Mochis, the Grain theme, the prompt cache timer, pinned model quotas, actions shown in recordings | On, with no switch |
-| Whip | On, with a switch in Settings, Appearance ([first steps](first-steps.md#the-whip)) |
+| Whip | Off by default, with a switch in Settings, Appearance ([first steps](first-steps.md#the-whip)) |
 | Council | On ([council](council.md)) |
 | Keep the prompt cache warm | Off by default, in Settings, System ([usage](usage.md)) |
 | Discord rich presence | Off by default, in every build, in Settings, General ([Discord rich presence](discord.md)) |

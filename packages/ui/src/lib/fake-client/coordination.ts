@@ -1,5 +1,5 @@
 /** Coordination between threads, on this core and on the other fake cores it trusts. */
-import { contactFlagNeedsOwner, contactToolRefusal, coordinationReach, defaultCoordinationConfig, fitTranscript, reachRefusal, RpcErrorCode, TRANSCRIPT_ENTRY_PAGE, TRANSCRIPT_ENTRY_TEXT, TRANSCRIPT_READ_ENTRIES, transcriptStretch, type AgentAddress, type AgentContact, type AgentLetter, type AgentMatch, type AgentRelation, type Contact, type ContactRelation, type ContactRequest, type ContactsState, type CoordinationConfig, type HeldContactLetter, type CoordinationPeer, type CoordinationView, type Thread, type ThreadId } from '@boite/contracts';
+import { archivedContacts, archiveReach, contactFlagNeedsOwner, contactToolRefusal, coordinationReach, defaultCoordinationConfig, fitTranscript, reachRefusal, RpcErrorCode, TRANSCRIPT_ENTRY_PAGE, TRANSCRIPT_ENTRY_TEXT, TRANSCRIPT_READ_ENTRIES, transcriptStretch, type AgentAddress, type AgentContact, type AgentLetter, type AgentMatch, type AgentRelation, type Contact, type ContactRelation, type ContactRequest, type ContactsState, type CoordinationConfig, type HeldContactLetter, type CoordinationPeer, type CoordinationView, type Thread, type ThreadId } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { archiveProject } from './project-archive';
 import { approveContactMail, contactHistory, contactMailRoute, contactToolsHeld, holdContactMail, recordContactDelivery } from './contact-hold';
@@ -438,7 +438,10 @@ function deliverPending(ctx: FakeContext, threadId: ThreadId): void {
   }
 }
 
-export function coordinationMethods(ctx: FakeContext) {
+export function coordinationMethods(ctx: FakeContext, archive: FakeMethods['threads.archive']) {
+  const canReopen = (threadId: string) => archiveReach(
+    ctx.thread(threadId), scope(ctx, threadId), id => coordinationConfig(ctx, id), id => ctx.remoteParentThreads.has(id),
+  );
   return {
     'collaboration.get': async (params) => {
       const { threadId } = params;
@@ -456,6 +459,13 @@ export function coordinationMethods(ctx: FakeContext) {
       deliverPending(ctx, threadId);
       ctx.emit('collaboration.changed', { threadId });
       return coordinationView(ctx, threadId);
+    },
+    'collaboration.archived': async ({ threadId }) => archivedContacts([...ctx.threads.values()].filter(canReopen(threadId)), ctx.projects),
+    'collaboration.unarchive': async ({ threadId, target }) => {
+      if (typeof target !== 'string' || !target.trim()) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'target: expected a local thread id from boite threads --archived' });
+      const thread = ctx.threads.get(target);
+      if (!thread || !canReopen(threadId)(thread)) throw rejected('target: expected a reachable local Done or archived thread from boite threads --archived');
+      return { id: (await archive({ threadId: target, archived: false })).id };
     },
     'collaboration.directory': async (params) => {
       const { threadId } = params;

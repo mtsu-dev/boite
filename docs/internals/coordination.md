@@ -53,14 +53,21 @@ printed at the moment it applies. JSON contacts expose `lastCompletedAt`,
 Threads in an archived project remain reachable. When coordination actually
 delivers work, the recipient's core restores that project and announces the
 change to connected clients. A paused or expired message leaves the project
-archived. Archiving a thread still makes that thread unavailable.
+archived. Archiving a thread removes it from the open directory and stops
+messages to it.
+
+`collaboration.archived` lists ordinary top-level conversations on this
+machine under the caller's coordination reach. `collaboration.unarchive`
+checks that reach again before restoring one through the usual archive
+operation. Both exclude incognito conversations, subagents, teams, councils
+and mochis. Mochis manage their entrusted conversations through `resident.act`.
 
 Open the conversation title menu and choose Communication between conversations
 to turn communication off or restrict it to the current project. The settings
 open in a dialog and remain available in the Agents panel. Explicit owner
 settings are preserved; a conversation saved in the former Brief or Team mode
 is on. Describe what the agent is working on in Resources so another agent can
-find the right contact. Archived conversations are unavailable. A mochi's
+find the right contact. A mochi's
 thread starts with coordination on like any other, so it finds, reads and
 messages threads with `boite threads` and they reach it the same way; the
 owner may turn it off. Its letters to the threads of its projects still go
@@ -259,6 +266,9 @@ look after the projects of another that its owner entrusted to it:
 that holds the project, each with the mochi's lease, and `bot.event` comes back with a turn, a question or a failure. The
 holding member refuses all of them while its own `groupBots` setting is off
 ([mochis](mochis.md#projects-of-the-other-machines-of-the-group)).
+`bot.roster` is the exception: it carries the asker's list of mochis and
+answers with the member's, whatever `groupBots` says, since it tells who is
+there and opens nothing ([the other mochis](mochis.md#the-other-mochis)).
 
 The `team.*` operations, also sealed and group-only, carry a team between the
 machines of its members: `team.sync` from the machine holding it, `team.post`,

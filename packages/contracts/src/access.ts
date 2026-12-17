@@ -457,6 +457,8 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['sharedCompute.cancel', 'only its captured job; no parent or sibling control'],
   ['sharedAccess.get', 'sanitized activity of its own association, never host overrides, paths or credentials'],
   ['collaboration.directory', 'opted-in contacts in this project and explicitly trusted machines'],
+  ['collaboration.archived', 'local Done and archived conversations this ordinary thread may already read, with only their list fields'],
+  ['collaboration.unarchive', 'reopen one reachable local archived conversation without sending a message or granting any other thread controls'],
   ['threads.mergeBack', 'returning bounded conclusions only from this authenticated fork to its recorded origin, under existing coordination permissions'],
   ['collaboration.send', 'authenticated delivery as this thread to a separately authorized recipient'],
   ['collaboration.search', 'contacts it may already reach, found by their title, project, branch, model, resources or chat'],
