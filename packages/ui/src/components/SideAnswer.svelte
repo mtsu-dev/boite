@@ -44,7 +44,7 @@
 <style>
   .side-answer { position: relative; border-radius: var(--radius-lg); background: var(--color-activity-surface); margin-bottom: 8px; overflow: hidden; }
   .close { position: absolute; top: 6px; right: 8px; }
-  .content { padding: 8px 42px 8px 10px; max-height: 40dvh; overflow: auto; overflow-wrap: anywhere; }
+  .content { padding: 8px 42px 8px 10px; max-height: 40dvh; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
   footer { display: flex; justify-content: flex-end; padding: 0 8px 6px; }
   footer button { display: flex; align-items: center; gap: 4px; min-height: 28px; font-size: var(--text-meta); }
   .question { min-height: 28px; margin: 0 0 6px; font-size: var(--text-meta); color: var(--color-muted-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }

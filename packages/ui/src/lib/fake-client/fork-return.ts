@@ -1,11 +1,9 @@
 import { RpcErrorCode, type AgentLetter } from '@boite/contracts';
 import { RpcFailure } from '../client';
-import { coordinationMethods } from './coordination';
 import type { FakeContext, FakeMethods } from './context';
 
-export function forkReturnMethods(ctx: FakeContext): Pick<FakeMethods, 'threads.mergeBack'> {
+export function forkReturnMethods(ctx: FakeContext, send: FakeMethods['collaboration.send']): Pick<FakeMethods, 'threads.mergeBack'> {
   const receipts = new Map<string, { fingerprint: string; letter: Promise<AgentLetter> }>();
-  const send = coordinationMethods(ctx)['collaboration.send'];
   const refuse = (message: string): never => { throw new RpcFailure({ code: RpcErrorCode.Refused, message }); };
   return {
     'threads.mergeBack': async ({ threadId, summary, requestId }) => {

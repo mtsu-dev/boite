@@ -1,3 +1,4 @@
+import { fakeAgentModels } from './agent-model';
 import { secureId } from '../secure-id';
 import { FakeComposerState } from './composer';
 import { FakeImagePreviews } from './image-preview';
@@ -316,6 +317,8 @@ export class FakeContext {
   readonly removingThreads = new Set<ThreadId>();
   readonly coordination = new Map<ThreadId, CoordinationConfig>();
   readonly delegationConfigs = new Map<ThreadId, DelegationConfig>();
+  /** Children running here whose parent is on another machine. */
+  readonly remoteParentThreads = new Set<ThreadId>();
   readonly delegationAgents = new Map<ThreadId, DelegationRow[]>();
   readonly delegationLetters = new Map<ThreadId, AgentLetter[]>();
   readonly delegationTurns = new Map<ThreadId, number>();
@@ -347,6 +350,7 @@ export class FakeContext {
   readonly usage = new Map<ThreadId, Usage>();
   /** Moves asked for during a turn, applied when it ends, as the core's `ThreadMove.waiting`. Memory only. */
   readonly waitingMoves = new Map<ThreadId, { projectId: string; by: 'user' | 'agent'; stopBackground: boolean | undefined; at: number }>();
+  readonly agentModels = fakeAgentModels(this);
   /** Threads whose agent asked for Done during a turn, applied when it ends, as the core's `AgentDoneRequests`. Memory only. */
   readonly waitingDone = new Set<ThreadId>();
   /** The user's Mark done (`threads.archive` with `onlyIfIdle`), wired by `threadMethods`. */
@@ -395,6 +399,8 @@ export class FakeContext {
   readonly clientApps = new Map<string, ClientPreferences>();
   /** What the fake machine's desktop app chose, as `client.desktopExperiments` says in `chosen`; null before it reported. */
   desktopExperiments: ExperimentId[] | null = null;
+  /** Whether a Dexter pointer key is saved; the fake never keeps the key itself. */
+  dexterKeySaved = false;
 
   /**
    * The experiments in force on this fake core, as the real one gates on them:
@@ -744,8 +750,10 @@ export class FakeContext {
     if (event === 'thread.removed') cancelSecretCards(this, (payload as RpcEvents['thread.removed']).threadId);
     if (event === 'thread.updated') {
       const thread = payload as RpcEvents['thread.updated'];
+      this.agentModels.updated(thread);
       if (thread.archived) cancelSecretCards(this, thread.id);
     }
+    if (event === 'turn.started' || event === 'turn.finished') this.agentModels.observeTurn(event, payload as Turn);
     if (event === 'turn.finished') {
       const turn = payload as RpcEvents['turn.finished'];
       cancelSecretCards(this, turn.threadId, turn.id);

@@ -588,13 +588,17 @@ them without doubt; any other failure ends the turn as before.
 | Codex | `codexErrorInfo` `serverOverloaded`, or "Selected model is at capacity" | `usageLimitExceeded`; the reset is the latest spent window of `account/rateLimits/updated` |
 | Claude | assistant error `overloaded` (HTTP 529, after the CLI's own retries) | assistant error `rate_limit`; the reset is the `rate_limit_event` marked `rejected` |
 | OpenCode 2 | None | A `session.retry.scheduled` or `session.execution.failed` error that is OpenCode Go's "usage limit reached" or a subscription gateway's spent pool (`isGatewayUsageLimitText`); the reset is parsed from the sentence, else its `retryAfterMs` |
-| Antigravity | The ACP execution error says the account that signed the conversation is temporarily unavailable | None |
+| Antigravity | Temporary account outage, HTTP 5xx, lost connection or stream timeout | ACP refusal, exhausted quota or HTTP 429, with the reset time or delay when available |
 | echo | `[capacity:n]` | `[usage-limit:<ms>]` |
 
-Antigravity can send this refusal as a text update followed by `end_turn`. At
-the end of the prompt or a detached reply, the driver records the refusal as
-an error and uses the capacity retry schedule. The `Retry-After` placeholder
-comes with no delay value.
+Antigravity can send an error as an ordinary text update followed by `end_turn`.
+The driver holds the last chunk and checks the final new step in the session's
+SQLite log under `GEMINI_HOME/antigravity-acp/conversations`. It reads only
+the start of an error payload. A planner response can quote an error.
+Without a readable log, only known terminal notices and ACP stop reasons
+identify failures. A lost harness connection also retires the process so
+the next attempt loads the session again. Browser and model replacement
+notices go to progress and the provider log.
 
 ### Model at capacity
 

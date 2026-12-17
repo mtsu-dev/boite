@@ -12,7 +12,7 @@ function makeCanvas() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   Object.defineProperty(canvas, 'getContext', { value: (kind: string) => kind === '2d' ? context : null });
   document.body.append(canvas);
-  return { canvas, getBoundingClientRect };
+  return { canvas, context, getBoundingClientRect };
 }
 
 afterEach(() => {
@@ -200,7 +200,8 @@ test('a backdrop whose Canvas 2D context restores or resizes while hidden redraw
 
 test('a backdrop nobody stirs eases to a stop and holds its last frame, and a key or the mouse sets it going again', () => {
   const draw = vi.fn<Draw>();
-  makeCanvas();
+  const { canvas, context } = makeCanvas();
+  const fill = vi.spyOn(context, 'fillRect');
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const pending = new Map<number, FrameRequestCallback>();
   let nextId = 1;
@@ -223,7 +224,7 @@ test('a backdrop nobody stirs eases to a stop and holds its last frame, and a ke
     return (now - from) / 1000;
   };
 
-  const running = startBackdrop(document.querySelector('canvas')!, () => draw, {});
+  const running = startBackdrop(canvas, () => draw, {});
   // Typing keeps it going: only a quiet page lets it stop.
   play(20);
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
@@ -233,6 +234,8 @@ test('a backdrop nobody stirs eases to a stop and holds its last frame, and a ke
   expect(ran).toBeLessThan(60);
   expect(pending.size).toBe(0);
   const drawn = draw.mock.calls.length;
+  expect(drawn).toBeGreaterThan(0);
+  expect(fill.mock.invocationCallOrder.at(-1)).toBeLessThan(draw.mock.invocationCallOrder.at(-1)!);
 
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
   expect(pending.size).toBe(1);
@@ -240,8 +243,11 @@ test('a backdrop nobody stirs eases to a stop and holds its last frame, and a ke
   expect(draw.mock.calls.length).toBeGreaterThan(drawn);
   play(120);
   expect(pending.size).toBe(0);
+  const beforeMove = draw.mock.calls.length;
   window.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 200 }));
   expect(pending.size).toBe(1);
+  play(1);
+  expect(draw.mock.calls.length).toBeGreaterThan(beforeMove);
 
   running!.stop();
 });

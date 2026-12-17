@@ -3,7 +3,7 @@
 Experiments are features that are not finished yet. They can change or
 disappear, so each one has a switch in Settings, Experiments.
 
-The ten experiments include [Codex Computer Use](#codex-computer-use), [Work details](conversations.md#follow-work-as-it-happens),
+The eleven experiments include [Codex Computer Use](#codex-computer-use), the [Dexter pointer](#dexter-pointer) (Boite Dev only), [Work details](conversations.md#follow-work-as-it-happens),
 the [new conversation background](#new-conversation-background),
 [Design canvas](design.md),
 [Contacts](contacts.md), [Teams](mochis.md#teams),
@@ -36,8 +36,8 @@ Dev only.
 
 ## How the switches work
 
-- Contacts, automatic goals, background compaction, the live device stream
-  and Codex Computer Use run on a machine, not in a window: their switch belongs to the
+- Contacts, automatic goals, background compaction, the live device stream,
+  Codex Computer Use and the Dexter pointer run on a machine, not in a window: their switch belongs to the
   machine picked at the top of the page, like the settings in System, and
   every window connected to it sees the same state.
 - The other switches belong to the device you flip them on. They start off
@@ -76,12 +76,29 @@ Computer Use in the ChatGPT app first, then Codex Computer Use here. Each app
 an agent uses asks you on a card first. On Windows the agent takes the mouse
 and keyboard while it acts. Details: [devices](devices.md#codex-computer-use).
 
+## Dexter pointer
+
+In Boite Dev on Linux, agents can ask a Dexter-1 server you run to move the
+mouse of their private desktop, for a button or a drag their usual tools do not
+reach. The server needs a computer with an NVIDIA graphics card. Frames of the
+agent's desktop go to that server while it works, never your own screen.
+
+1. Start the server on the graphics card computer and let only this machine
+   reach its port ([how](internals/desktop.md#running-the-server)).
+2. In Settings, Experiments, turn on Dexter pointer.
+3. Under it, type the Server address, such as `ws://192.0.2.10:8765/ws`.
+4. Type the Server key and choose Save key. It stays on this machine and no
+   agent can read it. Remove key deletes it.
+
+Scrolling stays with the agents' usual tools. On Windows and macOS the agents
+are told it is Linux only for now.
+
 ## Finished experiments
 
 | Feature | Where it is now |
 | --- | --- |
 | Mochis, the Grain theme, the prompt cache timer, pinned model quotas, actions shown in recordings | On, with no switch |
-| Whip | On, with a switch in Settings, Appearance ([first steps](first-steps.md#the-whip)) |
+| Whip | Off by default, with a switch in Settings, Appearance ([first steps](first-steps.md#the-whip)) |
 | Council | On ([council](council.md)) |
 | Keep the prompt cache warm | Off by default, in Settings, System ([usage](usage.md)) |
 | Discord rich presence | Off by default, in every build, in Settings, General ([Discord rich presence](discord.md)) |

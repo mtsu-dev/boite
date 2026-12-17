@@ -2,7 +2,7 @@ import { mobileAction, toMobileList } from './lib/mobile.ts';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort, SETTLE_ANIMATIONS } from './lib/cdp.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 // Vite belongs to the UI workspace, not the repository root.
 let server: { close(): Promise<void> };
 let uiUrl: string;
@@ -16,7 +16,7 @@ async function capture(name: string) { await settled(); await page.screenshot(jo
 beforeAll(async () => {
   // The fake client is deliberately absent from production bundles.
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   uiUrl = `http://127.0.0.1:${port}`;
   page = await BrowserPage.launch({ url: `${uiUrl}/?fake=1&open=recent` });
   // A loaded Windows runner kept the dev server's modules unanswered for 14 s, and the page sat on "Starting"
@@ -32,7 +32,7 @@ test('the install splash and prepaint page share the light palette background', 
   expect(manifest.background_color).toBe(palette);
   expect(manifest.theme_color).toBe(palette);
   const html = await fetch(uiUrl).then((response) => response.text());
-  expect(html).toContain(`var(--color-background, ${palette})`);
+  expect(html).toMatch(new RegExp(String.raw`var\(--color-background,\s*${palette}\)`));
 });
 
 test('model picker account tooltips keep emails private on desktop and phone', async () => {
@@ -46,10 +46,16 @@ test('model picker account tooltips keep emails private on desktop and phone', a
     // Claude has several accounts: they open from the dropdown on its name.
     await page.click(id('picker-account'));
     await page.waitFor(`document.querySelector('[data-instance="claude::a-claude-main"]')`);
-    expect(await page.evaluate(`document.querySelector('[data-instance="claude::a-claude-main"]').title`)).toBe('Default');
-    expect(await page.evaluate(`document.querySelector('[data-testid="composer-picker-menu"]').textContent.includes('you@example.com')`)).toBe(false);
-    const point = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector('[data-instance="claude::a-claude-main"]').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    // Read the label and the hover target from the same render of the account list.
+    const { title, showsEmail, x, y } = await page.evaluate<{ title: string; showsEmail: boolean; x: number; y: number }>(`(() => {
+      const account = document.querySelector('[data-instance="claude::a-claude-main"]');
+      const menu = document.querySelector('[data-testid="composer-picker-menu"]');
+      const r = account.getBoundingClientRect();
+      return { title: account.title, showsEmail: menu.textContent.includes('you@example.com'), x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    expect(title).toBe('Default');
+    expect(showsEmail).toBe(false);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     await capture(mobile ? 'model-account-private-phone.png' : 'model-account-private-desktop.png');
     await page.click(id('composer-picker'));
   }
@@ -61,16 +67,16 @@ test('owner phone opens Plugins from the chat card and turns a provider back on 
   try {
     await page.navigate(`${uiUrl}/?fake=1&open=recent`);
     await page.waitFor(`document.querySelector('${id('composer-input')}')`);
-    await page.evaluate(`import('/src/lib/workspace.svelte.ts').then(async ({workspace}) => {
+    await page.evaluate(`(async () => { const { workspace } = globalThis.__boiteTest;
       const store = workspace.active;
       await store.client.call('settings.request', { threadId: store.openThread.id, reason: 'Review installed plugins', page: 'plugins' });
       await store.setProviderEnabled(store.openThread.providerId, false);
-    })`);
+    })()`);
     await page.waitFor(`document.querySelector('${id('setting-card')}') && document.querySelector('${id('composer-provider-off')}')`);
     expect(await page.evaluate(`!!document.querySelector('button${id('setting-open')}')`)).toBe(true);
     await page.click(id('setting-open'));
     await page.waitFor(`document.querySelector('.mobile-settings ${id('plugins-page')}')`);
-    await page.evaluate(`import('/src/lib/workspace.svelte.ts').then(({workspace}) => workspace.select(workspace.active, workspace.active.openThread.id))`);
+    await page.evaluate(`globalThis.__boiteTest.workspace.select(globalThis.__boiteTest.workspace.active, globalThis.__boiteTest.workspace.active.openThread.id)`);
     await page.click(`button${id('composer-provider-off')}`);
     await page.waitFor(`!document.querySelector('${id('composer-provider-off')}')`);
   } finally {
@@ -100,10 +106,10 @@ test('provider settings show login controls, and quota monitoring lives on the L
 }, 30_000);
 
 test('missing agents offer desktop setup while phone settings show providers', async () => {
-  await page.evaluate(`import('/src/lib/workspace.svelte.ts').then(({workspace}) => {
+  await page.evaluate(`(() => { const { workspace } = globalThis.__boiteTest;
     workspace.active.providers = workspace.active.providers.map(p => ({...p, available: false, executable: null}));
     workspace.active.accounts = [];
-  })`);
+  })()`);
   await page.waitFor(`document.querySelector('[data-provider-id="claude"] a')`);
   expect(await page.evaluate(`document.querySelectorAll('${id('accounts-page')} button:disabled').length`)).toBe(0);
   expect(await page.evaluate(`!!document.querySelector('[data-provider-id="antigravity"] [data-testid="install-start"]')`)).toBe(true);
@@ -163,8 +169,8 @@ test('installing a missing agent goes on to its sign-in without a second click o
   await page.type('[data-testid="account-login-input"]', 'fake-code');
   await page.evaluate(`document.querySelector('[data-testid="account-login-input"]').closest('form').requestSubmit()`);
   await page.waitFor(`document.querySelector('[data-provider-id="claude"][data-step="ready"]')`);
-  await page.evaluate(`import('/src/lib/workspace.svelte.ts').then(({workspace}) => workspace.active.reloadProviders())`);
-  expect(await page.evaluate(`import('/src/lib/workspace.svelte.ts').then(({workspace}) => workspace.active.accountsOf('claude').map(({label,status}) => ({label,status})))`)).toEqual([{ label: 'Claude', status: 'ok' }]);
+  await page.evaluate(`globalThis.__boiteTest.workspace.active.reloadProviders()`);
+  expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.accountsOf('claude').map(({label,status}) => ({label,status}))`)).toEqual([{ label: 'Claude', status: 'ok' }]);
   await page.click('[data-provider-id="claude"] [data-testid="provider-details-toggle"]');
   await capture('connect-single-account.png');
 }, 30_000);

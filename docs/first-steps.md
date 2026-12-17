@@ -105,13 +105,14 @@ afresh.
 
 ### The whip
 
-The Whip button sits with the buttons at the foot of the sidebar; a phone
-does not show it. Press it and an animated whip follows your pointer or
+The Whip is off until you turn on Whip in Settings, Appearance. Its button
+then sits with the buttons at the foot of the sidebar; a phone does not show
+it. Press it and an animated whip follows your pointer or
 finger: flick to crack it, click or tap to drop it. With reduced motion
 turned on in your system settings, the button is greyed and does nothing.
 
-To hide the button, turn off Whip in Settings, Appearance. The switch belongs
-to this device.
+To hide the button again, turn the switch off. The switch belongs to this
+device.
 
 Every crack is counted, for the conversation open at that moment. Settings,
 Usage, Whip shows the cracks per day, conversation and model

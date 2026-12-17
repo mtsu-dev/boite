@@ -1,24 +1,22 @@
 /*
  * Finished features this device can still switch off: former experiments that
- * graduated. They are on by default and their switches live in the Settings
+ * graduated. Most are on by default and their switches live in the Settings
  * page they belong to, not on the Experiments page. A finished experiment
  * needs no switch here: it is on in every build (tagged `release` in
  * contracts' `EXPERIMENT_STAGES`, or gone from it). It gets one only when a person would want it off.
- * Only explicit choices are
- * stored, in `localStorage` under `boite.features` as a JSON object of ids to
- * booleans, so a feature nobody touched follows its default.
+ * Choices live in `localStorage` under `boite.features` as a JSON object of
+ * ids to booleans. Flipping one switch stores every feature's state at that
+ * moment, so a feature follows its default only while no switch was flipped.
  *
  * Like `experiments.ts`, nothing here reaches the core and nothing here
  * imports a feature it gates.
  *
- * `open-chat-links` is the one that starts off: a click on a file link opens
- * the file's own app instead of Boite's preview, which is a taste, not a fix.
- * A device that turned on its experiment keeps it on: the first read stores
+ * Two start off, as a taste rather than a fix. `open-chat-links`: a click on
+ * a file link opens the file's own app instead of Boite's preview. `whip`: the
+ * Whip's button beside the other controls, switched on from Appearance.
+ * A device that turned on their experiment keeps it on: the first read stores
  * that as its choice, since the Experiments page drops ids it no longer lists
  * the next time it saves.
- *
- * `whip` is the Whip's button beside the other controls, switched from
- * Appearance: on by default, for a person who would rather not see it.
  */
 
 import { EXPERIMENTS_STORAGE_KEY } from './experiments';
@@ -29,7 +27,7 @@ export const FEATURES_STORAGE_KEY = 'boite.features';
 
 const FEATURE_IDS: FeatureId[] = ['chat-artifacts', 'preview-comments', 'open-chat-links', 'edge-scrollbars', 'whip'];
 
-const DEFAULTS: Record<FeatureId, boolean> = { 'chat-artifacts': true, 'preview-comments': true, 'open-chat-links': false, 'edge-scrollbars': true, whip: true };
+const DEFAULTS: Record<FeatureId, boolean> = { 'chat-artifacts': true, 'preview-comments': true, 'open-chat-links': false, 'edge-scrollbars': true, whip: false };
 
 /** The experiments this device turned on before they graduated, read from their old array. */
 function formerExperiments(): string[] {

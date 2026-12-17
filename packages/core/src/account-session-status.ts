@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Account, ProviderDescriptor } from '@boite/contracts';
+import { subscriptionProxyOnly, type Account, type ProviderDescriptor } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { activeSubscriptionProxy } from './subscription-proxy.ts';
 import { sqliteHasRows } from './providers/sqlite-login.ts';
@@ -18,6 +18,8 @@ export function accountSessionStatus(core: Core, account: Pick<Account, 'isolati
 
 function loginStatus(core: Core, account: Pick<Account, 'isolationDir'>, provider: ProviderDescriptor, defaultLocation: (provider: ProviderDescriptor) => string | null): Account['status'] {
   if (activeSubscriptionProxy(core, provider)) return 'ok';
+  // No sign-in of its own: without the gateway it has nothing to run on, whatever files it keeps.
+  if (subscriptionProxyOnly(provider)) return 'unauthenticated';
   if (provider.auth.kind === 'none') return 'ok';
   const { session, sqlite, mayBeExternal } = providerSessionFiles(provider);
   if (session.length === 0 && sqlite === undefined) return 'unknown';

@@ -40,6 +40,10 @@ General, What agents may do alone, under Other conversations an agent reaches:
   cross.
 - Send a message, or reply to one, and wait for the answer.
 - Wake an idle conversation with a message.
+- When you ask an agent to sort conversations, it can list and reopen
+  conversations in Done and Archived on this machine. Both conversations
+  must be ordinary conversations within its reach. Reopening cancels the
+  Done deletion date and sends no message.
 - Start a new conversation in another project, whose first answer comes back
   as a message.
 
@@ -82,7 +86,7 @@ Open the side panel's menu and choose Linked conversations.
   exchanged messages with another one.
 - A pause Boite set by itself, after a restart or a failed turn, ends with
   your next message.
-- An archived conversation is left out of the list and receives no message.
+- An archived conversation stays out of the open list and receives no message.
   An agent allowed to reach it can still read it.
 - Only the owner changes these settings. A paired device can look at them.
 - A mochi's conversation starts with coordination on like any other. Its letters to

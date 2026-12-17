@@ -23,12 +23,15 @@ order.
 
 The chat shows Starting agent while the agent launches, then Working for once
 it starts working. The startup timer counts the current turn.
+The agent's words stay in place as commands appear below them. When the
+agent finishes, a bubble fades in around its answer. Updates before a
+command or reasoning step stay as plain text.
 Numbered lists in replies keep counting across blank lines between items and
 start at the first number written.
-When you send a message, the chat scrolls straight to it and leaves the
-previous exchange just above the screen. Scroll up to read it again.
-Your message stays at the top while the reply fits below it. When the reply
-outgrows that space, the chat follows the latest text until you scroll up.
+A new message leaves room below it for the reply. The chat follows the
+latest text as soon as the agent starts thinking, uses a tool or finishes.
+A follow-up during the same turn stays with the conversation. Scroll up to
+read earlier messages without losing your place as new ones arrive.
 Scrolled up, the chat shows Jump to newest, or how many messages arrived
 meanwhile, between the conversation and the message box, never over its last
 lines. Press it to go back to the end.
@@ -227,8 +230,9 @@ Failures, stopped turns, questions and permissions stay in Activity.
 Mark news as read applies only to News from Boite.
 
 In a conversation the New messages line marks where unread replies start.
-It stays at the first one as more arrive. Scroll to the end or jump to the
-latest message to clear it.
+A reply that arrives on screen is read: only one that comes in out of sight
+gets the line. It stays at the first one as more arrive. Scroll to the end or
+jump to the latest message to clear it.
 
 When an agent shares a verification, the result and what remains unchecked
 appear together. Choose **Show command** to inspect or copy the exact command

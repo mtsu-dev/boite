@@ -43,7 +43,7 @@ function fileAt(path: string): string | null {
  * The instruction files the harness of `protocol` reads from the user's own
  * profile and a mochi's turn now leaves out: Claude Code's global CLAUDE.md
  * and those it found walking up from the mochi's folder, pi's global
- * AGENTS.md. Codex and the agents behind ACP still read theirs, so they are
+ * AGENTS.md, DeepSeek Harness's in its home and in the shared `~/.agents`. Codex and the agents behind ACP still read theirs, so they are
  * not named.
  */
 export function harnessInstructionFiles(protocol: Protocol, cwd: string, env: Record<string, string | undefined> = process.env, home = homePath()): string[] {
@@ -56,6 +56,7 @@ export function harnessInstructionFiles(protocol: Protocol, cwd: string, env: Re
     return [join(env['CLAUDE_CONFIG_DIR'] || join(home, '.claude'), 'CLAUDE.md'), ...above];
   }
   if (protocol === 'pi') return [join(env['PI_CODING_AGENT_DIR'] || join(home, '.pi', 'agent'), 'AGENTS.md')];
+  if (protocol === 'dsh') return [join(env['DSH_HOME'] || join(home, '.dsh'), 'AGENTS.md'), join(env['DSH_AGENTS_HOME'] || join(home, '.agents'), 'AGENTS.md')];
   return [];
 }
 

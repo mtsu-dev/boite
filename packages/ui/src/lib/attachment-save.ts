@@ -22,10 +22,16 @@ export async function saveAttachment(name: string, bytes: Uint8Array<ArrayBuffer
 }
 
 /** Download a ticketed file without copying its entire body through the webview's IPC. */
-export async function saveAttachmentUrl(name: string, url: string, open: boolean): Promise<SavedAttachment | null> {
+export async function saveAttachmentUrl(name: string, url: string, open: boolean, onProgress?: (received: number) => void): Promise<SavedAttachment | null> {
   if (!desktopShell()) return null;
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<SavedAttachment>('save_attachment_url', { name, url, open });
+  const { invoke, Channel } = await import('@tauri-apps/api/core');
+  const progress = onProgress ? new Channel<number>(onProgress) : undefined;
+  try {
+    return await invoke<SavedAttachment>('save_attachment_url', { name, url, open, ...(progress && { progress }) });
+  } finally {
+    // A queued notification must not repaint a completed or retried download.
+    if (progress) progress.onmessage = () => {};
+  }
 }
 
 /** The browser's own download, from a click the user made. */

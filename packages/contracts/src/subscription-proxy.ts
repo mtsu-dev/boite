@@ -36,11 +36,25 @@ export const SUBSCRIPTION_PROXY_PROVIDERS: readonly ProviderId[] = ['opencode', 
  * reads it: xAI's ids in xAI's order, each with its window and efforts.
  * Antigravity's gateway mode speaks the Gemini API (`/v1beta/models`), which
  * Douane serves from its pooled Google accounts and CLIProxyAPI does not.
+ * DeepSeek Harness spends one route of Douane's OpenCode Go subscription.
  */
 export const SUBSCRIPTION_PROXY_KIND_PROVIDERS: Readonly<Record<SubscriptionProxy['kind'], readonly ProviderId[]>> = {
-  douane: ['grok', 'antigravity'],
+  douane: ['grok', 'antigravity', 'dsh'],
   cliproxyapi: [],
 };
+
+/**
+ * The providers that run behind a gateway or not at all: they have no sign-in
+ * in Boite and never call an API of their own. Without an enabled gateway of
+ * the kind that serves them, their accounts read signed out, they list no
+ * model and no turn starts. DeepSeek Harness is the case (`dsh.ts`).
+ */
+export const SUBSCRIPTION_PROXY_ONLY_PROVIDERS: readonly ProviderId[] = ['dsh'];
+
+/** Whether this provider runs only behind a gateway (`SUBSCRIPTION_PROXY_ONLY_PROVIDERS`). */
+export function subscriptionProxyOnly(provider: Pick<SubscriptionProxyTarget, 'id'> | null | undefined): boolean {
+  return provider !== null && provider !== undefined && SUBSCRIPTION_PROXY_ONLY_PROVIDERS.includes(provider.id);
+}
 
 /** What tells whether a proxy serves a provider: its id and its protocol, as a descriptor and a summary both carry them. */
 export type SubscriptionProxyTarget = { id: ProviderId; protocol: Protocol };
