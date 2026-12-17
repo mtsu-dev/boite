@@ -16,14 +16,17 @@ export function agentModelRequests(core: Core): AgentModelRequests {
         || core.sharedAccess.bound(id) || core.delegation.remote.parentOf(id)) {
         throw refused('threadId: expected an open local conversation or delegate');
       }
-      const turn = core.journal.lastTurn(id);
+      const latest = core.journal.lastTurn(id);
+      const ping = latest?.execution?.operation === 'keepalive';
+      const pinging = ping && (latest.status === 'running' || latest.status === 'queued');
+      const turn = ping ? core.journal.lastTurn(id, true) : latest;
       if (turn?.status === 'running' && core.journal.stopRequested(turn.id)) {
         throw refused('threadId: wait for a regular turn');
       }
       const user = turn && core.journal.db.query<{ id: string }, [string, string]>(
         "SELECT id FROM messages WHERE thread_id = ? AND turn_id = ? AND role = 'user' ORDER BY rowid DESC LIMIT 1",
       ).get(id, turn.id)?.id;
-      return { thread, turn, user: user ?? null };
+      return { thread, turn, pinging, user: user ?? null };
     },
     reachable: (source, target) => core.coordination.localReach(source).some(contact => contact.threadId === target),
     catalog(thread) {
@@ -48,7 +51,10 @@ export function agentModelRequests(core: Core): AgentModelRequests {
   });
   core.bus.onCommitted((name, payload) => {
     if (name === 'thread.updated') requests.updated(payload as RpcEvents['thread.updated']);
-    if (name === 'turn.started') requests.cancel((payload as RpcEvents['turn.started']).threadId);
+    if (name === 'turn.started') {
+      const turn = payload as RpcEvents['turn.started'];
+      if (turn.execution?.operation !== 'keepalive') requests.cancel(turn.threadId);
+    }
     if (name === 'thread.removed') requests.forget((payload as RpcEvents['thread.removed']).threadId);
     if (name === 'question.answered') {
       const { questionId, answer } = payload as RpcEvents['question.answered'];

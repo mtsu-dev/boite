@@ -6,6 +6,7 @@ import { setDriver } from '../src/drivers/index.ts';
 import type { TurnResult } from '../src/drivers/types.ts';
 import { newId } from '../src/ids.ts';
 import { dispatchMcpTool } from '../src/mcp/tools.ts';
+import { KEEPALIVE_LABEL, KEEPALIVE_PROMPT } from '../src/threads/cache-keepalive.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -223,8 +224,11 @@ test('the requester can revise or withdraw its own pick before the turn ends', a
   await finish();
   expect(card()?.text).toContain('echo/slow');
   await answer('refuse');
+  await owner.call('threads.update', { threadId, speed: 'fast' });
   await start();
   await request();
+  h.core.providers.require('echo').models[0]!.speeds = [{ id: 'priority', label: 'Fast' }];
+  expect(read().speed).toBe('fast');
   expect((await agent.call('agent.model', { threadId, model: 'echo/echo' })).when).toBe('unchanged');
   await finish();
   expect(card()).toBeUndefined();
@@ -251,4 +255,50 @@ test('a queued target remains readable but cannot receive a model change', async
   expect(await thrown(request(target))).toThrow('regular turn');
   await finish();
   expect(card()).toBeUndefined();
+});
+
+test('cache pings preserve one card and defer an answer until the ping finishes', async () => {
+  const ping = async () => {
+    h.core.threads.startTurn(threadId, { prompt: KEEPALIVE_PROMPT, display: KEEPALIVE_LABEL }, { kind: 'keepalive' });
+    await waitFor(() => held.has(threadId));
+  };
+  await start();
+  await request();
+  await finish();
+  const id = card()!.id;
+  await ping();
+  expect(card()?.id).toBe(id);
+  await finish();
+  expect(h.core.threads.listQuestions(threadId).map(q => q.id)).toEqual([id]);
+  await ping();
+  await answer('once');
+  expect(read().model).toBe('echo');
+  await finish();
+  expect(read().model).toBe('vendor/next');
+  expect(card()).toBeUndefined();
+});
+
+test('a child and its parent keep independent grants until the owner picks for the child', async () => {
+  const parent = read();
+  const child = h.core.threads.create({ projectId: parent.projectId!, providerId: 'echo', accountId: parent.accountId, title: 'Child', cwd: parent.cwd },
+    { id: newId('thr_'), branch: null, parentThreadId: threadId });
+  async function pick(source: string, choice?: 'allow' | 'refuse') {
+    // The child's result starts the parent's next turn.
+    if (source === threadId && h.core.journal.lastTurn(child.id)) await waitFor(() => held.has(source));
+    else await start(source);
+    const model = source === threadId ? 'vendor/next' : 'echo';
+    await owner.call('agent.model', { threadId: source, target: child.id, model: 'echo/' + model });
+    await finish(source);
+    const questions = h.core.threads.listQuestions(source);
+    expect(questions).toHaveLength(choice ? 1 : 0);
+    if (choice) await owner.call('questions.answer', { threadId: source, questionId: questions[0]!.id, optionIds: [choice] });
+    expect(read(child.id).model).toBe(choice === 'refuse' ? 'slow' : model);
+  }
+  await pick(threadId, 'allow');
+  await pick(child.id, 'allow');
+  await pick(threadId);
+  await pick(child.id);
+  await owner.call('threads.update', { threadId: child.id, model: 'slow' });
+  await pick(threadId, 'refuse');
+  await pick(child.id, 'refuse');
 });

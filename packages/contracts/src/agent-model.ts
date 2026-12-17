@@ -23,6 +23,7 @@ interface Snapshot {
   thread: ThreadSummary;
   turn: Turn | null;
   user: string | null;
+  pinging: boolean;
 }
 interface ModelHost {
   read(id: string): Snapshot;
@@ -43,7 +44,7 @@ interface Change {
   sourceVersion: number;
   targetVersion: number;
   pick: Picked;
-  card?: { id: string; warned: boolean; reusable: boolean };
+  card?: { id: string; warned: boolean; reusable: boolean; choice?: 'once' | 'allow' };
 }
 
 // A steering message can join the same turn without moving the selection revision.
@@ -60,7 +61,7 @@ function label(provider: string, pick: Picked): string {
 /** One pending choice per target. Nothing here survives a core restart. All host calls are synchronous. */
 export class AgentModelRequests {
   readonly #pending = new Map<string, Change>();
-  readonly #grants = new Map<string, { source: string; sourceVersion: number; targetVersion: number }>();
+  readonly #grants = new Map<string, { targetVersion: number; sources: Map<string, number> }>();
 
   constructor(private readonly host: ModelHost) {}
 
@@ -84,8 +85,8 @@ export class AgentModelRequests {
     const current = { threadId: target, providerId: t.providerId, model: t.model, effort: t.effort, speed: t.speed ?? null };
     if (model === undefined && effort === undefined) return { ...current, when: 'current' };
     if (from.turn?.status !== 'running') throw this.host.refused('threadId: request a model during a running turn');
-    for (const { thread, turn } of [from, to]) {
-      if (turn?.status === 'queued' || (turn?.status === 'running' && (turn.execution?.operation === 'keepalive' || turn.execution?.operation === 'compact'))) {
+    for (const { thread, turn, pinging } of [from, to]) {
+      if (pinging || turn?.status === 'queued' || (turn?.status === 'running' && turn.execution?.operation === 'compact')) {
         throw this.host.refused('threadId: wait for a regular turn');
       }
       if (turn?.status === 'running' && turn.execution?.selectionVersion !== (thread.selectionVersion ?? 0)) {
@@ -102,7 +103,7 @@ export class AgentModelRequests {
     if (held && (held.source !== source || held.card)) throw this.host.refused('target: another model request is pending');
     // Only a valid replacement can displace our earlier request. Re-selecting the current pick withdraws it.
     if (held) this.#drop(held);
-    if (pick.model === t.model && pick.effort === t.effort && pick.speed === current.speed) return { ...current, when: 'unchanged' };
+    if (pick.model === t.model && pick.effort === t.effort) return { ...current, when: 'unchanged' };
     this.#pending.set(target, { source, target, stamp, pick, sourceVersion: from.thread.selectionVersion ?? 0, targetVersion: t.selectionVersion ?? 0 });
     return { ...current, ...pick, when: 'turn-end' };
   }
@@ -123,7 +124,10 @@ export class AgentModelRequests {
 
   forget(id: string): void {
     this.#grants.delete(id);
-    for (const [target, grant] of this.#grants) if (grant.source === id) this.#grants.delete(target);
+    for (const [target, grant] of this.#grants) {
+      grant.sources.delete(id);
+      if (!grant.sources.size) this.#grants.delete(target);
+    }
     this.cancel(id);
   }
 
@@ -142,18 +146,22 @@ export class AgentModelRequests {
   answer(id: string, choice?: string): void {
     for (const change of this.#pending.values()) {
       if (change.card?.id !== id) continue;
-      if (choice === 'once' || (choice === 'allow' && change.card.reusable)) this.#advance(change, choice);
-      else this.#pending.delete(change.target);
+      if (choice === 'once' || (choice === 'allow' && change.card.reusable)) {
+        change.card.choice = choice;
+        this.#advance(change);
+      } else this.#pending.delete(change.target);
       return;
     }
   }
 
-  #advance(change: Change, choice?: 'once' | 'allow'): void {
-    const { source, target, pick } = change;
+  #advance(change: Change): void {
+    const { source, target, pick, card } = change;
+    const choice = card?.choice;
+    if (card && !choice) return;
     try {
       const { from, to, direct, stamp } = this.#read(source, target);
       if (stamp !== change.stamp) return this.#drop(change);
-      if (from.turn?.status === 'running' || to.turn?.status === 'running') return;
+      if (from.pinging || to.pinging || from.turn?.status === 'running' || to.turn?.status === 'running') return;
       const t = to.thread;
       const { protocol, models } = this.host.catalog(t);
       const entry = models.find(m => m.id === pick.model && !m.legacy);
@@ -164,7 +172,8 @@ export class AgentModelRequests {
       const warm = switchResetsCache(t, before, { ...before, ...pick });
       const losesSpeed = !!t.speed && !pick.speed;
       const grant = this.#grants.get(target);
-      const trusted = direct && grant?.source === source && grant.sourceVersion === change.sourceVersion && grant.targetVersion === change.targetVersion;
+      const sources = grant?.targetVersion === change.targetVersion ? grant.sources : new Map<string, number>();
+      const trusted = direct && sources.get(source) === change.sourceVersion;
       if (!choice && (!trusted || warm || losesSpeed)) {
         const reusable = direct && !warm && !losesSpeed;
         const options: QuestionOption[] = [{ id: 'refuse', label: 'Keep current settings' }, { id: 'once', label: 'Approve once' }];
@@ -187,7 +196,10 @@ export class AgentModelRequests {
       this.#pending.delete(target);
       const version = (t.selectionVersion ?? 0) + 1;
       this.host.apply(t, pick);
-      if (choice === 'allow' || trusted) this.#grants.set(target, { source, sourceVersion: source === target ? version : change.sourceVersion, targetVersion: version });
+      // An agent change preserves both approvals for this target. A manual selection breaks the version match.
+      if (choice === 'allow') sources.set(source, change.sourceVersion);
+      if (sources.has(target)) sources.set(target, version);
+      if (sources.size) this.#grants.set(target, { targetVersion: version, sources });
     } catch (error) {
       this.#drop(change);
       this.host.dropped(source, error);

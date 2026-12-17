@@ -17,10 +17,13 @@ a conversation that already stopped or failed. Approval starts no new work.
   in this conversation or the specific subagent you approved. Picking a different
   selection yourself, archiving the conversation or restarting Boite ends that permission.
 
+You can grant a subagent and its parent separate permissions to change the
+subagent's model. Picking the subagent's settings yourself ends both permissions.
 Other local conversations always need approval. Boite also asks again if a
 change could lose a large, recent prompt cache or the current speed.
 Changing the selection or starting another turn cancels a pending request.
-This includes automatic turns that compact history or keep the cache warm.
+Compacting history cancels it too. Keeping the cache warm leaves the card
+open. If you approve during a cache ping, Boite waits for it to finish.
 Changing the requesting conversation's selection also cancels its requests
 for other conversations and ends its permissions to change them. If you want
 to approve two requests, approve the other conversation first.

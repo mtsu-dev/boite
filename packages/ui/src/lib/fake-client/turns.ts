@@ -108,7 +108,7 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
     ctx.emitToThread(threadId, 'message.completed', { threadId, messageId: user.id, state: 'complete' });
   }
 
-  ctx.agentModels.cancel(threadId);
+  if (turn.execution?.operation !== 'keepalive') ctx.agentModels.cancel(threadId);
   thread.status = 'running';
   // As the core's lifecycle: new work takes back the Done its agent asked for while it was unread.
   thread.agentDoneAt = null;

@@ -83,9 +83,10 @@ approval. A restart drops requests and grants.
 
 At settlement and again at approval, the core checks reach, account,
 selection revision, latest turn and last user message on both sides.
-A later turn (including keepalive or compaction), a correction within the
-same turn or a stop cancels the request. Even background turns replace the
-snapshot the owner was asked to approve. An already stopped or failed
+A later conversation turn (including compaction), a correction within the
+same turn or a stop cancels the request. A cache keepalive leaves the
+conversation snapshot intact. An approval during a ping waits for settlement
+and goes through the checks again. An already stopped or failed
 target can receive a new request without resuming its last turn.
 The synchronous write uses the thread store without automatic quota resume.
 The card answer never enters the prompt queue. The next turn records the
