@@ -103,5 +103,7 @@ export function macosIsolatedAgent(input: IsolatedAgent) {
     '(allow file-read-data (regex #"^/opt/homebrew/(Cellar/[^/]+/[^/]+/|opt/[^/]+/)?lib/[^/]+[.]dylib$"))',
     '(allow file-read-data (subpath "/System") (subpath "/Library/Apple") ' + grant(read) + ')',
     '(allow file-read-data file-write* ' + grant(write) + ')'].join('\n');
-  return { command: '/usr/bin/sandbox-exec', args: ['-p', policy, input.executable, ...input.args] };
+  // Homebrew Node loads openssl.cnf before running any JS. Give it and its
+  // children an empty config without granting access to the host's settings.
+  return { command: '/usr/bin/sandbox-exec', args: ['-p', policy, input.executable, ...input.args], env: { OPENSSL_CONF: '/dev/null' } };
 }

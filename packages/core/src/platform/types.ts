@@ -182,7 +182,7 @@ export interface StaleDataBind { pid: number; unit: string | null; thread: strin
 
 export interface ProcessPlatform {
   /** Mandatory filesystem confinement for agents that must never read the core's credential storage. */
-  isolateAgent?(input: import('./isolated-agent.ts').IsolatedAgent): { command: string; args: string[] };
+  isolateAgent?(input: import('./isolated-agent.ts').IsolatedAgent): { command: string; args: string[]; env?: Record<string, string> };
   /** A restricted Bun CLI needs its own process-local read rule on Linux. */
   isolateCli?: ProcessPlatform['isolateAgent'];
   /** Model tool execution only. Trusted account/control processes never gain authority from this descriptor. */
