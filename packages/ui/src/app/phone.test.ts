@@ -3,7 +3,7 @@ import { flushSync } from 'svelte';
 import { confirm } from '../lib/confirm.svelte';
 import { store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
-import { OWNER_ONLY_COMMANDS, OWNER_ONLY_IN_ADVANCED, OWNER_ONLY_IN_SETTINGS, menuValues, mountOnFake, paletteIds, press, query, showMobileThreads, test, waitFor } from '../test/app';
+import { OWNER_ONLY_COMMANDS, OWNER_ONLY_IN_ADVANCED, OWNER_ONLY_IN_SETTINGS, cascadeValues, menuValues, mountOnFake, paletteIds, press, query, showMobileThreads, test, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 
@@ -85,8 +85,10 @@ test('a paired device is offered none of the affordances the core refuses it', a
   await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
   expect(menuValues()).toEqual(['new', 'copy', 'rename', 'manage']);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=archive-project]') !== null);
-  expect(menuValues()).toEqual(['back', 'secrets', 'archive-project']);
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=archive-project]') !== null);
+  expect(cascadeValues()).toEqual(['secrets', 'archive-project']);
+  // The first Escape closes the submenu, the second the menu.
+  press('Escape');
   press('Escape');
   await waitFor(() => document.querySelector('[data-testid=context-menu]') === null);
   // Mobile navigation loads only once the window is narrow.
@@ -129,9 +131,9 @@ test('the desktop still has every one of them', async ({ viewport }) => {
   await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
   expect(menuValues()).toEqual(['new', 'copy', 'rename', 'manage']);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=archive-project]') !== null);
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=archive-project]') !== null);
   // Importing sessions is an experiment, off here: `import.test.ts` turns it on.
-  expect(menuValues()).toEqual(['back', 'worktree-default', 'worktrees', 'auto-archive-merged-pr', 'auto-remove-worktrees', 'windows', 'refresh-icon', 'secrets', 'archive-project', 'remove']);
+  expect(cascadeValues()).toEqual(['worktree-default', 'worktrees', 'auto-archive-merged-pr', 'auto-remove-worktrees', 'windows', 'refresh-icon', 'secrets', 'archive-project', 'remove']);
   const policyProjectId = query('[data-testid=project-row]').getAttribute('data-project-id')!;
   const policy = query<HTMLButtonElement>('[data-value=auto-archive-merged-pr]');
   expect(policy.getAttribute('role')).toBe('menuitemcheckbox');
@@ -173,8 +175,8 @@ test('the desktop still has every one of them', async ({ viewport }) => {
   const preference = query<HTMLButtonElement>('[data-value=worktree-default]');
   expect(preference.getAttribute('role')).toBe('menuitemcheckbox');
   expect(preference.getAttribute('aria-checked')).toBe('false');
-  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=back]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=new]') !== null);
+  press('ArrowLeft');
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade]') === null);
   expect(menuValues()).toEqual(['new', 'copy', 'rename', 'manage']);
   press('Escape');
   await waitFor(() => document.querySelector('[data-testid=context-menu]') === null);

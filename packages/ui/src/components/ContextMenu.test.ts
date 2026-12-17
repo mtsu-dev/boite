@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import ContextMenu from './ContextMenu.svelte';
 import { contextMenu } from '../lib/context-menu.svelte';
+import { CASCADE_DELAY } from '../lib/menu-cascade.svelte';
 
 let running: Record<string, unknown> | null = null;
 
@@ -80,6 +81,65 @@ test('ArrowRight opens a submenu from its row and ArrowLeft goes back from any r
   key('ArrowLeft'); await settle();
   expect(picked).toEqual(['manage', 'back']);
   expect(document.querySelector('[data-value=manage]')).not.toBeNull();
+});
+
+test('on a desktop a row with its own rows opens them beside it on hover, a click or ArrowRight, and only a leaf picks', async () => {
+  running = mount(ContextMenu, { target: document.body }); await settle();
+  const row = document.body.appendChild(document.createElement('div'));
+  const picked: string[] = [];
+  const later = [{ id: 'back', label: 'Hide until later', back: true }, { id: 'snooze:hour', label: 'In an hour' }, { id: 'snooze:week', label: 'Next week' }];
+  const main = [
+    { id: 'rename', label: 'Rename' },
+    { id: 'snooze', label: 'Hide until later', submenu: true, items: later },
+    { id: 'archive', label: 'Archive' }
+  ];
+  row.addEventListener('contextmenu', event => contextMenu.open(event, main, id => picked.push(id)));
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
+  await settle();
+  const hover = (id: string) => document.querySelector(`[data-value="${id}"]`)!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+  const rest = () => new Promise(resolve => setTimeout(resolve, CASCADE_DELAY + 30));
+  const panel = () => document.querySelector<HTMLElement>('[data-testid=menu-cascade]');
+  const values = (node: ParentNode | null) => [...(node?.querySelectorAll<HTMLElement>('[data-value]') ?? [])].map(item => item.dataset['value']);
+  const key = (name: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+
+  // Resting on the row opens its rows in a second panel, without its way back, and the menu stays whole.
+  hover('snooze'); await rest(); await settle();
+  expect(values(panel())).toEqual(['snooze:hour', 'snooze:week']);
+  expect(values(document.querySelector('[data-testid=context-menu]'))).toEqual(['rename', 'snooze', 'archive']);
+  expect(document.querySelector('[data-value=snooze]')!.getAttribute('aria-expanded')).toBe('true');
+  expect(picked).toEqual([]);
+  // Crossing into the submenu keeps it; resting on another row of the menu closes it.
+  hover('archive'); hover('snooze:hour'); await rest(); await settle();
+  expect(panel()).not.toBeNull();
+  hover('archive'); await rest(); await settle();
+  expect(panel()).toBeNull();
+  expect(document.querySelector('[data-value=snooze]')!.hasAttribute('aria-expanded')).toBe(false);
+
+  // A click opens it too, the keys on its first row; ArrowLeft goes back to the row that opened it.
+  document.querySelector<HTMLButtonElement>('[data-value=snooze]')!.click(); await settle();
+  expect(document.activeElement?.getAttribute('data-value')).toBe('snooze:hour');
+  key('ArrowDown');
+  expect(document.activeElement?.getAttribute('data-value')).toBe('snooze:week');
+  key('ArrowLeft'); await settle();
+  expect([panel(), document.activeElement?.getAttribute('data-value')]).toEqual([null, 'snooze']);
+  // ArrowRight opens it from its row, Escape closes the submenu alone, a second Escape the menu.
+  key('ArrowRight'); await settle();
+  expect(document.activeElement?.getAttribute('data-value')).toBe('snooze:hour');
+  key('Escape'); await settle();
+  expect([panel(), contextMenu.current !== null]).toEqual([null, true]);
+  key('Escape'); await settle();
+  expect(contextMenu.current).toBeNull();
+  expect(picked).toEqual([]);
+
+  // A press in the submenu is the menu's own: a leaf there picks and closes everything.
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
+  await settle();
+  document.querySelector<HTMLButtonElement>('[data-value=snooze]')!.click(); await settle();
+  document.querySelector('[data-value="snooze:week"]')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  await settle();
+  expect(contextMenu.current).not.toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-value="snooze:week"]')!.click(); await settle();
+  expect([picked, contextMenu.current, panel()]).toEqual([['snooze:week'], null, null]);
 });
 
 // The long-press sheet drew its first frame at the finger before docking, its own check and inset: one grammar now.
