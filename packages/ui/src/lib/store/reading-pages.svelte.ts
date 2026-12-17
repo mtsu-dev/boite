@@ -33,8 +33,6 @@ export interface ReadingPosition {
    */
   anchor?: { id: string; offset: number; row?: string };
   height?: number;
-  reservePrompt?: string | null;
-  followPrompt?: string | null;
   slots?: SlotIndex;
   rows?: WeakRef<TimelineRow[]>;
   order?: ReturnType<typeof readingOrder> | undefined;
