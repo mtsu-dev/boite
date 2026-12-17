@@ -52,7 +52,9 @@ has no command-line login in Boite: each of its accounts is a Boite account.
 pi can also use API keys from the environment or from the account's own
 `models.json`. Then open its terminal once and close it: the account is ready.
 
-Settings shows each account's name and its email. Emails stay blurred until
+Settings shows each account's name and its email. Boite asks Claude and
+Codex for the email of a signed-in account on its own, a few seconds after
+opening, so you do not need to press Check connection. Emails stay blurred until
 you hover them, tap them on a phone, or press Reveal email.
 Everywhere else in the app, in the limits, menus and dialogs, an email in an
 account's name is blurred the same way and shows when you point at it. A system

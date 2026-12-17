@@ -30,7 +30,8 @@
   }
 }
 
-/* The same, forced from the page: the tests set it, since jsdom has no media
+/* The same, forced from the page: lib/pace.ts sets it on a computer that
+   cannot keep up, and so do the tests, since jsdom has no media
    queries. Components that loop forever guard both. */
 html[data-motion='reduced'] {
   --dur-1: 0.01ms;
@@ -42,8 +43,9 @@ html[data-motion='reduced'] {
 
 /* The same cut for every animation and transition a component wrote with its own
    duration: reduced motion asked for no in-between frames, not for shorter ones.
-   The tour's pictures keep playing (they are the content, `--dur-demo-*`); loops
-   stand still through `--loops` below. */
+   The tour's pictures keep playing (they are the content, `--dur-demo-*`) unless
+   the page stilled itself (OnboardingScene.svelte); loops stand still through
+   `--loops` below. */
 @media (prefers-reduced-motion: reduce) {
   *:not([data-testid='onboarding-animation'], [data-testid='onboarding-animation'] *),
   *:not([data-testid='onboarding-animation'] *)::before,
