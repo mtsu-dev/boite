@@ -173,11 +173,13 @@ export class WorktreeCleanup {
   /** One pass, shared with a pass already under way. */
   run(): Promise<WorktreeCleanupResult[]> {
     if (this.#closed || this.#core.journal.isClosed()) return Promise.resolve([]);
-    this.#pending ??= this.#pass(PERIODIC).catch((error: unknown) => {
+    if (this.#pending !== null) return this.#pending;
+    const held: Promise<WorktreeCleanupResult[]> = this.#pass(PERIODIC).catch((error: unknown) => {
       this.#core.log('warn', `worktree cleanup pass failed: ${messageOf(error)}`, { source: 'worktree-cleanup', event: 'worktrees.cleanupFailed' });
       return [];
-    }).finally(() => { this.#pending = null; });
-    return this.#pending;
+    }).finally(() => { if (this.#pending === held) this.#pending = null; });
+    this.#pending = held;
+    return held;
   }
 
   /**
@@ -187,10 +189,12 @@ export class WorktreeCleanup {
    */
   async sweepAll(apply: boolean): Promise<StorageCleanupItem[]> {
     if (this.#closed || this.#core.journal.isClosed()) return [];
-    await this.#pending?.catch(() => undefined);
+    while (this.#pending !== null) await this.#pending.catch(() => undefined);
     const report: StorageCleanupItem[] = [];
     const work = this.#pass({ apply, bounded: false, report });
-    this.#pending = work.finally(() => { if (this.#pending === work) this.#pending = null; });
+    // What `run` hands out never rejects: the caller of this sweep gets the error.
+    const held: Promise<WorktreeCleanupResult[]> = work.catch(() => []).finally(() => { if (this.#pending === held) this.#pending = null; });
+    this.#pending = held;
     await work;
     return report;
   }

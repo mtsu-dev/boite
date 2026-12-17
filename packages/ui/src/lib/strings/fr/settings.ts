@@ -484,6 +484,7 @@ export const fr: Translation = {
       scratchFolders: 'Dossiers temporaires',
       scratchFoldersHint: 'Un dossier absolu par ligne. Boite supprime ce qui s’y trouve directement une fois resté intact assez longtemps, sauf si une conversation, un processus ou du travail git non poussé s’y trouve.',
       scratchDays: 'Supprimer les dossiers temporaires après',
+      scratchDaysHint: 'Une entrée d’un dossier temporaire inchangée depuis ce nombre de jours est supprimée.',
       scratchKeep: 'Ne jamais supprimer',
       scratchKeepHint: 'Noms de dossiers dans un dossier temporaire, un par ligne.',
       cleanupInvalid: 'Vérifiez les valeurs : de 0 à 3650 jours (1 pour les dossiers temporaires), dossiers absolus, noms sans barre oblique.',

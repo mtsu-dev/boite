@@ -171,6 +171,8 @@ export class ScratchCleanup {
       if (entry.name.startsWith(TRASH_PREFIX) && entry.isDirectory() && apply) await rm(join(real, entry.name), { recursive: true, force: true }).catch(() => undefined);
     }
     const items: StorageCleanupItem[] = [];
+    // Read once per pass; the deletion reads it again just before it acts.
+    const running = await processFolders();
     for (const entry of entries) {
       if (this.#closed || this.#core.stopping) break;
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
@@ -183,7 +185,7 @@ export class ScratchCleanup {
       let why: string | null;
       const linked = new Set<string>();
       try {
-        why = await this.#keeps(path, afterDays, linked);
+        why = await this.#keeps(path, afterDays, linked, running);
       } catch (error) {
         why = `it could not be checked: ${messageOf(error)}`;
       }
@@ -202,8 +204,8 @@ export class ScratchCleanup {
   }
 
   /** Why a scratch folder stays, or null when it may go. */
-  async #keeps(path: string, afterDays: number, linked: Set<string>): Promise<string | null> {
-    const busy = await this.#busy(path);
+  async #keeps(path: string, afterDays: number, linked: Set<string>, running: readonly string[]): Promise<string | null> {
+    const busy = await this.#busy(path, running);
     if (busy !== null) return busy;
     const scan = await scanScratch(path);
     if (scan.truncated) return `over ${SCRATCH_SCAN_MAX} files: too many to date it and check it for git work; delete it by hand or keep it by name`;
@@ -218,14 +220,14 @@ export class ScratchCleanup {
   }
 
   /** A project, a conversation not put away or a process in it; null when none. */
-  async #busy(path: string): Promise<string | null> {
+  async #busy(path: string, running?: readonly string[]): Promise<string | null> {
     const key = keyOf(await realpath(path));
     const project = this.#core.journal.listProjects().find(project => inside(key, keyOf(project.path)));
     if (project) return `the Boite project ${project.name} is inside it`;
     const thread = this.#core.threads.list({}).find(thread => !thread.archived && inside(key, keyOf(thread.cwd)));
     if (thread) return `the conversation "${thread.title}" (${thread.id}) works in it`;
-    const running = (await processFolders()).find(folder => inside(key, folder));
-    if (running) return `a process works in ${running}`;
+    const working = (running ?? await processFolders()).find(folder => inside(key, folder));
+    if (working) return `a process works in ${working}`;
     return null;
   }
 

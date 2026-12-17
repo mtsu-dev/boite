@@ -106,9 +106,11 @@ describe('scratch folders', () => {
     git(origin, 'worktree', 'add', '-q', '-b', 'side', join(root, 'linked'));
     // A Boite project inside one, and a process working in another.
     await client.call('projects.add', { path: folder('project'), name: 'inside scratch' });
-    const busy = folder('busy');
+    // Only Linux reads other processes' folders (`processFolders`).
+    const linux = process.platform === 'linux';
+    const busy = linux ? folder('busy') : null;
     for (const name of readdirSync(root)) if (name !== 'fresh') age(join(root, name), 10);
-    const sleeper = Bun.spawn({ cmd: ['sleep', '60'], cwd: busy, stdout: 'ignore', stderr: 'ignore' });
+    const sleeper = busy === null ? null : Bun.spawn({ cmd: ['sleep', '60'], cwd: busy, stdout: 'ignore', stderr: 'ignore' });
     try {
       await client.call('settings.set', { storageCleanup: { scratchFolders: [root], scratchAfterDays: 7, scratchKeep: ['kept-by-name'] } });
 
@@ -123,7 +125,7 @@ describe('scratch folders', () => {
         dirty: ['keep', 'uncommitted changes in .'],
         stashed: ['keep', 'commits not pushed in .'],
         project: ['keep', 'the Boite project inside scratch is inside it'],
-        busy: ['keep', process.platform === 'linux' ? expect.stringContaining('a process works in') : expect.any(String)],
+        ...(linux ? { busy: ['keep', expect.stringContaining('a process works in')] } : {}),
       });
       for (const name of Object.keys(listed)) expect(existsSync(join(root, name))).toBe(true);
 
@@ -131,12 +133,12 @@ describe('scratch folders', () => {
       const applied = await scratch.sweep(true);
       expect(byName(applied)).toEqual(listed);
       expect(applied.filter(item => item.action === 'remove').every(item => item.done === true)).toBe(true);
-      expect(readdirSync(root).sort()).toEqual(['busy', 'dirty', 'fresh', 'kept-by-name', 'project', 'stashed', 'unpushed']);
+      expect(readdirSync(root).sort()).toEqual([...(linux ? ['busy'] : []), 'dirty', 'fresh', 'kept-by-name', 'project', 'stashed', 'unpushed']);
       // The linked worktree's registration went with it; its branch did not.
       expect(git(origin, 'worktree', 'list', '--porcelain')).not.toContain('linked');
       expect(git(origin, 'branch', '--format=%(refname:short)')).toContain('side');
     } finally {
-      sleeper.kill();
+      sleeper?.kill();
     }
   });
 

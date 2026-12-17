@@ -510,6 +510,7 @@ export const strings = {
       scratchFolders: 'Scratch folders',
       scratchFoldersHint: 'One absolute folder per line. Boite deletes what sits directly inside once it has been untouched long enough, unless a conversation, a process or unpushed git work is in it.',
       scratchDays: 'Delete scratch after',
+      scratchDaysHint: 'An entry of a scratch folder untouched for this many days is deleted.',
       scratchKeep: 'Never delete',
       scratchKeepHint: 'Folder names inside a scratch folder, one per line.',
       cleanupInvalid: 'Check the values: days from 0 to 3650 (1 for scratch), absolute folders, names without a slash.',

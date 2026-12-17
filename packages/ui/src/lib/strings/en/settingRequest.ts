@@ -70,7 +70,9 @@ export const strings = {
     none: 'None',
     worktreeProject: 'Inside each project',
     worktreeShared: 'In {dir}',
-    cleanupSummary: 'Keeps {keep}; retires after {idle} days; scratch {folders} after {scratch} days',
+    cleanupSummary: 'Keeps {keep}; {idle}; scratch {folders} after {scratch} days',
+    cleanupIdleAfter: 'retires idle worktrees after {days} days',
+    cleanupIdleNever: 'never retires idle worktrees',
     compactAt: 'From {tokens} tokens',
     compactAny: 'At any size',
     keys: {

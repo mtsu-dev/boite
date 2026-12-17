@@ -101,7 +101,7 @@ export function settingHelp(key: RequestableKey): string | null {
     threadDoneRetentionDays: [s.archived.doneRetentionHint],
     threadDeletionRetentionDays: [s.deleted.retentionHint],
     transcriptStorage: [s.transcripts.help],
-    storageCleanup: [worktrees.cleanupHint, worktrees.keepWhenHint, worktrees.idleDaysHint, worktrees.scratchFoldersHint],
+    storageCleanup: [worktrees.cleanupHint, worktrees.keepWhenHint, worktrees.idleDaysHint, worktrees.scratchFoldersHint, worktrees.scratchDaysHint, worktrees.scratchKeepHint],
     worktreeStorage: [`${worktrees.storageProject}: ${worktrees.storageProjectHint} .boite/worktrees`, `${worktrees.storageShared}: ${worktrees.storageSharedHint}`, worktrees.storageNewOnly],
     focusGuard: [effects.focusGuard],
     muteAgents: [effects.muteAgents],
@@ -165,7 +165,7 @@ export function settingValueText(key: RequestableKey, value: unknown, providers:
     const worktrees = strings.settings.worktrees;
     return fill(words.cleanupSummary, {
       keep: cleanup.worktreeKeepWhen === 'any-local-files' ? worktrees.keepAnyFile : worktrees.keepUncommitted,
-      idle: String(cleanup.worktreeIdleDays),
+      idle: cleanup.worktreeIdleDays === 0 ? words.cleanupIdleNever : fill(words.cleanupIdleAfter, { days: String(cleanup.worktreeIdleDays) }),
       folders: cleanup.scratchFolders.length === 0 ? words.none : cleanup.scratchFolders.join(', '),
       scratch: String(cleanup.scratchAfterDays),
     });

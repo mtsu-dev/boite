@@ -69,7 +69,9 @@ export const fr: Translation = {
     none: 'Aucun',
     worktreeProject: 'Dans chaque projet',
     worktreeShared: 'Dans {dir}',
-    cleanupSummary: 'Garde : {keep} ; retire après {idle} jours ; temporaires {folders} après {scratch} jours',
+    cleanupSummary: 'Garde : {keep} ; {idle} ; temporaires {folders} après {scratch} jours',
+    cleanupIdleAfter: 'retire les worktrees inactifs après {days} jours',
+    cleanupIdleNever: 'ne retire jamais les worktrees inactifs',
     compactAt: 'À partir de {tokens} jetons',
     compactAny: 'Quelle que soit la taille',
     keys: {

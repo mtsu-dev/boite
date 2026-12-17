@@ -1409,6 +1409,12 @@ describe('what Boite deletes by itself', () => {
     expect(readFileSync(join(dirty.cwd, 'notes.txt'), 'utf8')).toBe('unsaved\n');
     expect(git(project.path, 'rev-parse', unpushed.branch!)).toBe(sha);
     expect(branches(project)).not.toContain(clean.branch!);
+    // The periodic pass still starts its own after the RPC's.
+    const later = await worktreeThread(project, 'Later');
+    await client.call('threads.archive', { threadId: later.id });
+    journal.putThread({ ...journal.getThread(later.id)!, archivedAt: Date.now() - 2 * 3_600_000 });
+    expect(await harness.core.worktreeCleanup.run()).toContainEqual(expect.objectContaining({ branch: later.branch }));
+    expect(existsSync(later.cwd)).toBe(false);
     for (const principal of ['session', 'agent', 'device'] as const) {
       expect(() => assertAllowed('storage.cleanup', { identity: { principal, threadId: 'thr_fixture', sessionId: 'fixture' } } as never, {})).toThrow();
     }

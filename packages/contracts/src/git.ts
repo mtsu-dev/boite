@@ -37,12 +37,6 @@ export interface GitOutsideRepository {
 export const BRANCH_NAME_MAX = 48;
 
 /**
- * One linked worktree of a project's repository, as `worktrees.list` reads it
- * from `git worktree list`: the core's own in its configured storage and any the
- * user added by hand, never the main checkout. What it says is what a removal
- * would lose.
- */
-/**
  * One folder the cleanup looked at. `remove`: the folder goes, and a
  * worktree's branch too once another branch or a merged pull request holds its
  * commit. `retire`: a worktree's folder goes, its branch stays with every
@@ -67,6 +61,12 @@ export interface StorageCleanupReport {
   items: StorageCleanupItem[];
 }
 
+/**
+ * One linked worktree of a project's repository, as `worktrees.list` reads it
+ * from `git worktree list`: the core's own in its configured storage and any the
+ * user added by hand, never the main checkout. What it says is what a removal
+ * would lose.
+ */
 export interface WorktreeEntry {
   /** The directory, in the form of the machine running the core. */
   path: string;
