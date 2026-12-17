@@ -432,7 +432,7 @@ test('threads, workflow runs and steps share one status mark vocabulary', () => 
   expect(workflowTone('skipped').tone).toBe('skipped');
 });
 
-test('a thread at rest watching pull requests pulses a PR or merge-queue icon while checks run, then says PR open until it merges', () => {
+test('a thread at rest watching pull requests pulses a PR or merge-queue icon with its elapsed time until the pull request merges or closes', () => {
   vi.useFakeTimers({ now: NOW });
   const watch = { url: 'https://github.com/example/repo/pull/7', repository: 'example/repo', number: 7, since: NOW - 300_000, seen: null, paused: null };
   const shown = { status: 'idle' as const, unread: true, runningSince: null, backgroundWork: null, lastUserMessageAt: NOW - 120_000, createdAt: NOW - 600_000 };
@@ -454,14 +454,12 @@ test('a thread at rest watching pull requests pulses a PR or merge-queue icon wh
   const settled = { ...watch, seen: { ...seen, checks: { total: 20, running: 0, failed: 0 } } };
   expect(threadState({ status: 'idle', unread: true, pullRequestWatches: [settled] })).toBe('watching');
   expect(threadState({ status: 'idle', unread: false, pullRequestWatches: [settled] })).toBe('watching');
-  // Never Done while it is open: a still grey PR mark and PR open, no clock, what each watch saw in the tooltip.
+  // Never Done while it is open: the same pulsing PR mark, counting from the watch.
   unmount(running, { outro: false });
   const open = draw({ unread: true, pullRequestWatches: [settled] });
-  expect([open.dataset['state'], open.textContent?.trim()]).toEqual(['watching', 'PR open']);
-  expect(open.classList.contains('settled')).toBe(true);
-  expect(open.querySelector('.lucide-git-pull-request')).not.toBeNull();
-  expect(open.querySelector('.pulse, [data-testid=thread-elapsed]')).toBeNull();
-  expect(open.getAttribute('title')).toBe('Waiting on its pull request\n#7 · 20 checks');
+  expect([open.dataset['state'], open.textContent?.trim()]).toEqual(['watching', '5m 00s']);
+  expect(open.querySelector('.lucide-git-pull-request.pulse')).not.toBeNull();
+  expect(open.getAttribute('title')).toBe('Watching PR\n#7\n5m 00s');
   unmount(running!, { outro: false });
   running = null;
   // In the merge queue its checks run on the merge group: still watching with a pulsing merge icon until it merges or leaves the queue.

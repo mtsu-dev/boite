@@ -197,15 +197,13 @@ export const strings = {
       /** The turn ended, Boite watches pull requests for the agent and wakes it when they need it. */
       watching: 'Watching PR',
       watchingMany: 'Watching {count} PRs',
-      /** Every watched pull request's checks settled: it waits on a review or its merge, the agent still watches it. */
-      prOpen: 'Waiting on its pull request',
       /** A delegated agent's turn ended on its own background work, which wakes it: what it waits for. */
       awaiting: 'Waiting on {what}',
       /** That work ended without waking it: the agent stopped there, its result never came. */
       interrupted: 'Stopped',
       /** The word beside the work ring: what the agent waits on, as short as "Needs you" so the list keeps it. */
       workWord: {
-        delegating: 'Sub-agents', monitoring: 'Monitoring', ci: 'CI running', mergeQueue: 'Merge queue', prOpen: 'PR open',
+        delegating: 'Sub-agents', monitoring: 'Monitoring', ci: 'CI running', mergeQueue: 'Merge queue',
         shell: 'Command', agent: 'Agent', workflow: 'Workflow', other: 'Background'
       },
       /** Its machine stopped answering while it worked: what it does now is unknown until the machine is back. */
