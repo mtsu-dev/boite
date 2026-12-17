@@ -151,6 +151,11 @@ export const fileNotice = new FileNotice();
 async function openOnClient(path: string, kind: ClientPathKind): Promise<void> {
   if (kind === 'missing') return fileNotice.show(strings.chat.fileLink.notFoundHere, path);
   if (kind !== 'program') return openClientPath(path);
+  return confirmLaunch(path);
+}
+
+/** Both a local link and a downloaded program ask about the exact file on this computer. */
+export async function confirmLaunch(path: string): Promise<void> {
   const choice = await confirm.choose({
     title: fill(strings.chat.fileLink.launchTitle, { name: baseName(path) }),
     body: fill(strings.chat.fileLink.launchBody, { path }),

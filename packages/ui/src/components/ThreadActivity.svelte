@@ -283,7 +283,7 @@
   .activity { display: flex; flex-direction: column; overflow: hidden; padding: 4px; font-size: var(--text-sm); }
   .activity > * { flex: none; }
   .activity > .disclosure-fold { flex: 0 1 auto; min-height: 0; }
-  .disclosure-fold.open > div { overflow-y: auto; overscroll-behavior: contain; }
+  .disclosure-fold.open > div { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .activity.hidden { display: none; }
   .activity-row { display: flex; align-items: center; gap: 8px; min-height: var(--control); min-width: 0; padding: 0 2px 0 8px; }
   .activity-row > :global(svg) { flex: none; color: var(--color-muted-foreground); }

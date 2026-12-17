@@ -784,9 +784,8 @@ characters), up to five projects entrusted to it, and `Paused.` when it is:
 ```
 
 The section's first line says to write to one only for work that is its own:
-`boite threads send <address> <text>` wakes it, and `boite threads read
-<address>` shows what it is doing, which is the detail a skill's file would
-hold. Handing work over stays an explicit letter: nothing routes work to a
+`boite send <address> <text>` wakes it, and `boite threads read <address>`
+shows what it is doing, which is the detail a skill's file would hold. Handing work over stays an explicit letter: nothing routes work to a
 mochi by its role, and a team post still wakes no mochi
 ([teams](teams.md#routing)). The mochi itself, archived mochis and mochis
 without a conversation are left out. The section stops at
@@ -796,7 +795,7 @@ while it is empty, so its block and hash stay as they were. Like every section, 
 section alone.
 
 This machine's mochis come first, by name, then each other machine of the
-group, its address `<machine>/<thread-id>` as `threads send` takes it. The
+group, its address `<machine>/<thread-id>` as `boite send` takes it. The
 machines swap their lists with `bot.roster`
 ([coordination](coordination.md)): each request carries the asker's mochis
 and the answer the other's, so one exchange updates both. A machine sends

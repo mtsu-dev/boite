@@ -10,7 +10,7 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
 } from '@agentclientprotocol/sdk/unstable';
-import { antigravityLaunchKind, isAntigravityAccountUnavailable, isAntigravityQuestion } from '../antigravity.ts';
+import { antigravityLaunchKind, isAntigravityQuestion } from '../antigravity.ts';
 import { usdCostOf, type AcpTurn, type BetweenTurns } from './turn.ts';
 
 type Update = SessionNotification['update'];
@@ -165,17 +165,20 @@ export function drawUpdate(turn: AcpTurn, update: Update, sessionId = turn.sessi
       // An output block can invalidate the tool boundary even when Boite has no renderer for it.
       if (ownSession) turn.outputRevision += 1;
       if (content.type !== 'text') break;
-      if (ownSession) turn.flushExecutionError();
-      if (update.sessionUpdate === 'agent_thought_chunk') turn.writeThinking(content.text);
-      else if (turn.antigravity && ownSession && isAntigravityAccountUnavailable(content.text)) {
-        // Antigravity sends this execution failure as a text update, then returns end_turn.
-        turn.noteExecutionError(content.text);
-      } else turn.writeText(content.text);
+      if (update.sessionUpdate === 'agent_thought_chunk') {
+        turn.output?.flush();
+        turn.writeThinking(content.text);
+      } else if (turn.output && ownSession) {
+        turn.output.chunk(content.text);
+      } else {
+        turn.output?.flush();
+        turn.writeText(content.text);
+      }
       break;
     }
     case 'tool_call':
       if (!ownSession) break;
-      turn.flushExecutionError();
+      turn.output?.flush();
       turn.upsertTool(
         update.toolCallId,
         update.name ?? update.title,
@@ -239,7 +242,7 @@ export async function answerPermission(turn: AcpTurn | null, params: RequestPerm
   if (ownSession) {
     // The agent can request permission for its next tool before announcing the tool call.
     turn.outputRevision += 1;
-    turn.flushExecutionError();
+    turn.output?.flush();
   }
   const call = params.toolCall;
   // Antigravity carries questions on this method, using its own option ids.

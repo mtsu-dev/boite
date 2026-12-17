@@ -583,7 +583,8 @@ test('the mochis of two machines of a group read each other in their blocks, wha
   await pcOwner.call('agents.profile.save', { id, expectedRevision: revision, value: { ...value, name: 'Bobby' } });
   await waitFor(() => block(desk, agent().id).includes(`- Bobby (${machine}/${bob.threadId})`), 10_000);
 
-  const sent = await cli(['threads', 'send', `${machine}/${bob.threadId}`, 'The ledger is due Friday.']);
+  // The roster head names `boite send`, which takes this `<machine>/<thread-id>` address as listed.
+  const sent = await cli(['send', `${machine}/${bob.threadId}`, 'The ledger is due Friday.']);
   expect(sent.err).toBe('');
   expect(sent.code).toBe(0);
   await waitFor(() => pc.core.journal.db.query("SELECT 1 FROM coordination_letters WHERE thread_id = ? AND direction = 'in' AND data LIKE ?").get(bob.threadId, '%due Friday%') !== null, 10_000);

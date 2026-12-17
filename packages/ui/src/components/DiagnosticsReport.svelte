@@ -174,7 +174,7 @@
 <style>
   .scrim { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: var(--color-scrim); animation: fade var(--dur-2) var(--ease-out-quint); }
   .scrim.closing { animation-name: fade-out; pointer-events: none; }
-  .dialog { display: grid; gap: 10px; width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 18px; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); animation: pop var(--dur-2) var(--ease-out-quint); }
+  .dialog { display: grid; gap: 10px; width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-x: hidden; overflow-y: auto; padding: 18px; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); animation: pop var(--dur-2) var(--ease-out-quint); }
   .dialog.closing { animation-name: pop-out; }
   h2 { font-size: var(--text-md); }
   .hint { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; overflow-wrap: anywhere; }
@@ -184,7 +184,7 @@
   .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; }
   .preview { display: grid; gap: 4px; }
   .label { font-size: var(--text-xs); color: var(--color-muted-foreground); }
-  pre { max-height: 240px; overflow: auto; margin: 4px 0 0; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-code-background); color: var(--color-code-foreground); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre { max-height: 240px; overflow-x: hidden; overflow-y: auto; margin: 4px 0 0; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-code-background); color: var(--color-code-foreground); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   .alert { color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
   .done { overflow-wrap: anywhere; }
   /* The dialog scrolls under its buttons: a preview on a short window never pushes them out of reach. */

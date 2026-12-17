@@ -494,8 +494,8 @@
   .dot { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-muted-foreground); flex: none; }
   .dot.ready { background: var(--color-success); } .dot.failed { background: var(--color-danger); }
   .muted, small { color: var(--color-muted-foreground); font-size: var(--text-sm); }
-  .error { margin: 0; padding: 0 16px 8px; max-height: 90px; overflow: auto; }
-  .picker { padding: 8px 16px 16px; display: grid; gap: 8px; align-content: start; overflow: auto; }
+  .error { margin: 0; padding: 0 16px 8px; max-height: 90px; overflow-x: hidden; overflow-y: auto; }
+  .picker { padding: 8px 16px 16px; display: grid; gap: 8px; align-content: start; overflow-x: hidden; overflow-y: auto; }
   .picker p { margin: 0; } .heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .reason { overflow-wrap: anywhere; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

@@ -7,6 +7,8 @@ import { AGENT_BOT_CREATION, COORDINATION_REACH, type AgentBotCreation, type Coo
 
 // Both supported hosts expose URL; contracts otherwise need no DOM or Node types.
 declare const URL: new (value: string) => {
+  hostname: string;
+  href: string;
   protocol: string; username: string; password: string; search: string; hash: string; pathname: string; origin: string;
 };
 
@@ -184,6 +186,20 @@ export type SettingsPatchCheck =
 
 /** Keys older clients and saved settings may still carry: dropped, never refused. */
 const RETIRED_SETTINGS: readonly string[] = ['maxConcurrentTurns', 'perAccountConcurrency'];
+
+export const DEXTER_URL_EXPECTED = 'dexterPointerUrl must be a ws:// or wss:// address of at most 2048 characters, without a user name, password or fragment, such as ws://192.0.2.10:8765/ws';
+
+/** A Dexter server address as the setting keeps it, or null. */
+export function dexterServerUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > 2048) return null;
+  try {
+    const url = new URL(value.trim());
+    if ((url.protocol !== 'ws:' && url.protocol !== 'wss:') || !url.hostname || url.username || url.password || url.hash) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
 
 const bool = (key: keyof Settings): FieldRule<keyof Settings> => value => typeof value === 'boolean' ? value : refuse(`${key} must be a boolean`);
 const amount = (key: keyof Settings, max = Infinity): FieldRule<keyof Settings> => value => {
@@ -386,6 +402,11 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   backgroundCompaction: bool('backgroundCompaction') as FieldRule<'backgroundCompaction'>,
   deviceStream: bool('deviceStream') as FieldRule<'deviceStream'>,
   codexComputerUse: bool('codexComputerUse') as FieldRule<'codexComputerUse'>,
+  dexterPointer: bool('dexterPointer') as FieldRule<'dexterPointer'>,
+  dexterPointerUrl: value => {
+    if (value === null) return null;
+    return dexterServerUrl(value) ?? refuse(DEXTER_URL_EXPECTED);
+  },
   discordPresence: bool('discordPresence') as FieldRule<'discordPresence'>,
   groupThreads: bool('groupThreads') as FieldRule<'groupThreads'>,
   groupBots: bool('groupBots') as FieldRule<'groupBots'>,

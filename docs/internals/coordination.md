@@ -53,14 +53,21 @@ printed at the moment it applies. JSON contacts expose `lastCompletedAt`,
 Threads in an archived project remain reachable. When coordination actually
 delivers work, the recipient's core restores that project and announces the
 change to connected clients. A paused or expired message leaves the project
-archived. Archiving a thread still makes that thread unavailable.
+archived. Archiving a thread removes it from the open directory and stops
+messages to it.
+
+`collaboration.archived` lists ordinary top-level conversations on this
+machine under the caller's coordination reach. `collaboration.unarchive`
+checks that reach again before restoring one through the usual archive
+operation. Both exclude incognito conversations, subagents, teams, councils
+and mochis. Mochis manage their entrusted conversations through `resident.act`.
 
 Open the conversation title menu and choose Communication between conversations
 to turn communication off or restrict it to the current project. The settings
 open in a dialog and remain available in the Agents panel. Explicit owner
 settings are preserved; a conversation saved in the former Brief or Team mode
 is on. Describe what the agent is working on in Resources so another agent can
-find the right contact. Archived conversations are unavailable. A mochi's
+find the right contact. A mochi's
 thread starts with coordination on like any other, so it finds, reads and
 messages threads with `boite threads` and they reach it the same way; the
 owner may turn it off. Its letters to the threads of its projects still go

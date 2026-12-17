@@ -1,4 +1,5 @@
 import { linuxIsolatedAgent, macosIsolatedAgent } from './isolated-agent.ts';
+import type { X11PointerTarget } from './x11-pointer.ts';
 import { keepAwakeAvailable, keepAwakeCommands, posixKeepAwake } from './posix-keep-awake.ts';
 import { macosCodeSignature } from './code-signature.ts';
 import { availableParallelism, totalmem } from 'node:os';
@@ -61,6 +62,8 @@ export function createPosixPlatform(
       if (refusal !== null) return { unavailable: refusal };
       return (await import('./x11-window-capture.ts')).loadX11WindowCapture();
     },
+    // The X11 client of `boite desktop point` loads with its first call, never at startup.
+    ...(os === 'linux' ? { x11Pointer: async (target: X11PointerTarget) => (await import('./x11-pointer.ts')).X11PointerDesktop.open(target) } : {}),
     retain() {},
     release: async () => { load?.watchResources?.(false); await load?.closeResources?.(); },
     capability: () => ({ os, mode: 'poll', reason: 'children', note: 'direct children only; Job Objects are Windows-only' }),

@@ -55,6 +55,9 @@ most 512 MB.
   open the image from its card.
 - A PDF has an inline preview while Chat files and previews is on (below):
   click its name or Preview. Other files are a download.
+- In the desktop app, the card shows the progress of a large download. Click
+  the folder icon to find the saved copy. Click a program's name to choose
+  Launch, Show in folder or Cancel. The download arrow only saves the file.
 - The file is a copy taken when the agent sent it. It stays downloadable after
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.

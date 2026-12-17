@@ -218,7 +218,7 @@
   .facts .model { font-family: var(--font-mono); }
   .about { flex: none; margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--color-border); color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
   .about > span { color: var(--color-foreground); font-weight: 600; }
-  .letters { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 12px 16px; overflow-y: auto; overscroll-behavior: contain; }
+  .letters { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 12px 16px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .stretch { align-self: center; margin: 12px 0 8px; padding: 2px 8px; border-radius: var(--radius-full); background: var(--color-surface-2); color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .stretch:first-child { margin-top: 0; }
   .msg { display: flex; flex-direction: column; align-items: flex-start; max-width: 86%; margin-top: 2px; }
