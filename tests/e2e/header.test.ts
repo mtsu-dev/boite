@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
@@ -21,7 +21,7 @@ async function capture(name: string) {
 }
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   url = `http://127.0.0.1:${port}/?fake=1&open=recent&long=1&machines=1`;
   page = await BrowserPage.launch({ url, windowSize: { width: 1310, height: 820 } });
   await page.waitFor(`document.querySelector('${id('timeline')}')`);
@@ -30,7 +30,7 @@ afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
 test('sidebar shortcuts preserve the prompt and file edits, and toggle both panels', async () => {
   await page.evaluate(`(async () => {
-    const { workspace } = await import('/src/lib/workspace.svelte.ts');
+    const { workspace } = globalThis.__boiteTest;
     await workspace.active.setKeybinding('panel', 'default');
     workspace.active.panel.openFile('docs/guide/editor.md');
   })()`);
@@ -131,7 +131,7 @@ test('header layout', async () => {
   expect(await page.evaluate(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded')`)).toBe('false');
   await page.click(id('sidebar-toggle'));
   await page.evaluate(`(async () => {
-    const { workspace } = await import('/src/lib/workspace.svelte.ts');
+    const { workspace } = globalThis.__boiteTest;
     workspace.active.localCore = true;
     workspace.machines = [...workspace.machines].reverse();
   })()`);
@@ -139,7 +139,7 @@ test('header layout', async () => {
   await pointerClick(id('machine-status'));
   await page.waitFor(`document.querySelector('${id('machine-status-menu')}')`);
   // This PC goes by its own name, marked as the user's.
-  const here = await page.evaluate<string>(`import('/src/lib/workspace.svelte.ts').then(({ workspace }) => workspace.active.core?.hostname ?? 'This PC')`);
+  const here = await page.evaluate<string>(`globalThis.__boiteTest.workspace.active.core?.hostname ?? 'This PC'`);
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('machine-status-menu')} [data-row]')).slice(0,2).map(el => el.querySelector('.who').textContent.trim())`)).toEqual(['All machines', here === 'This PC' ? here : `${here} (you)`]);
   expect(await page.evaluate(`document.querySelector('${id('machine-status-menu')} [role=separator]') !== null`)).toBe(true);
   await capture('machine-menu.png');
@@ -221,7 +221,7 @@ test('header layout', async () => {
   await page.waitFor(`!document.querySelector('${id('sidebar')}').classList.contains('open')`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1310, height: 820, deviceScaleFactor: 1, mobile: false });
   await page.evaluate(`(async () => {
-    const { workspace } = await import('/src/lib/workspace.svelte.ts');
+    const { workspace } = globalThis.__boiteTest;
     const store = workspace.active;
     const account = store.accountsOf('codex')[0];
     await store.createThread({projectId:store.projects[0].id,providerId:'codex',accountId:account.id,model:'default',permissionMode:'default',title:'Review the next change'});
