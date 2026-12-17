@@ -84,7 +84,12 @@ A pull request whose selection includes desktop also runs [Bundle growth](#bundl
 and one that changes the core or the UI runs [Thread transfer](#thread-transfer).
 
 The `Plan` job only runs `changes.ts`, about 15 s, so the jobs it gates start
-sooner. `Repository checks`, beside it on every change, installs frozen
+sooner. On pull requests and merge groups, `Repository checks` runs GitHub
+Dependency Review against the event's base and head commits. A newly introduced
+vulnerability in the dependency graph fails the check at any severity, including
+for development dependencies and dependencies with unknown scope.
+
+On every change, `Repository checks` installs frozen
 dependencies, runs `bun audit` (with the ignored advisories named and justified
 in `ci.yml`), local link checks, `bun test scripts/ci ./bench
 ./apps/shell/scripts`, architecture checks and their tests, translation
