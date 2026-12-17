@@ -113,13 +113,19 @@ export function cliOnPath(
 }
 
 /** Everything a thread's own environment needs, read from the core at spawn time. */
-export function agentEnvOf(core: Core, threadId: ThreadId, base: Record<string, string | undefined>): Record<string, string | undefined> {
+export function agentEnvOf(core: Core, threadId: ThreadId, base: Record<string, string | undefined>, cliDir = core.cliDir): Record<string, string | undefined> {
   return agentEnvFor(base, {
     threadId,
     coreUrl: core.baseUrl(),
     token: core.agents.tokenFor(threadId),
-    cliDir: core.cliDir,
+    cliDir,
   });
+}
+
+export function agentLaunchPaths(core: Core, thread: ThreadSummary, protocol: string) {
+  return protocol === 'dsh' ? {
+    project: thread.projectId ? core.projects.require(thread.projectId).path : null, cliDir: core.cliDir,
+  } : undefined;
 }
 
 function whereOf(core: Core, thread: ThreadSummary): AgentWhere {

@@ -6,7 +6,7 @@ import type { AccountId, ProviderId, ThreadId, Timestamp } from './ids';
 // ---------------------------------------------------------------------------
 
 /** How the core talks to an agent. */
-export type Protocol = 'claude-sdk' | 'codex-appserver' | 'muse' | 'pi' | 'acp' | 'echo';
+export type Protocol = 'claude-sdk' | 'codex-appserver' | 'muse' | 'pi' | 'dsh' | 'acp' | 'echo';
 
 export type Os = 'windows' | 'linux' | 'macos';
 
@@ -15,7 +15,7 @@ export interface ExecutableCandidate {
    * Where to look, in order. The user override always wins over all of these.
    * `npm` names a package (`@scope/name`, `#bin` to pick one of several) that
    * Boite finds in the global npm, pnpm or Bun install directories and runs as
-   * `node <its bin script>`; only the `pi` and `acp` protocols take one.
+   * `node <its bin script>`; only the `pi`, `dsh` and `acp` protocols take one.
    */
   kind: 'path' | 'file' | 'npm';
   value: string;
@@ -564,7 +564,7 @@ export interface ProviderRejected {
 
 /** Protocols that can answer a side question with tools disabled. */
 export function supportsSideQuestions(protocol: Protocol): boolean {
-  return protocol === 'claude-sdk' || protocol === 'echo' || protocol === 'pi';
+  return protocol === 'claude-sdk' || protocol === 'echo' || protocol === 'pi' || protocol === 'dsh';
 }
 
 export interface ProvidersRpcMethods {

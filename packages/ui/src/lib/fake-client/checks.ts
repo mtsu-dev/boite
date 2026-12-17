@@ -7,6 +7,7 @@ import {
   type ModelInfo,
   type ProviderSummary,
   type QuestionRequest,
+  subscriptionProxyOnly,
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
 
@@ -73,7 +74,7 @@ export function checkAsk(params: { text: unknown; options?: unknown; multiple?: 
 }
 
 /** The protocols whose models the agent lists itself, so an unknown one may just be unread. */
-const PROBED_PROTOCOLS = ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'];
+const PROBED_PROTOCOLS = ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi', 'dsh'];
 
 /** The core's `checkModel`: null is the provider's default, anything else must be listed. */
 export function checkModel(provider: ProviderSummary, accountId: string, models: ModelInfo[], model: string | null, catalogRead = false): string | null {
@@ -174,10 +175,12 @@ export function checkRunnable(provider: ProviderSummary | undefined, account: Ac
  * What the core's session check reads on a new or rechecked account: a
  * provider with no sign-in runs as is, an account at the provider's own
  * location is the user's own login, and an isolated one is signed in only
- * once a login finished in it, unless its agent needs none.
+ * once a login finished in it, unless its agent needs none. One that runs
+ * only behind a gateway is signed in while that gateway serves it (`gateway`).
  */
-export function sessionStatus(provider: ProviderSummary | undefined, account: Account, signedIn: boolean): Account['status'] {
+export function sessionStatus(provider: ProviderSummary | undefined, account: Account, signedIn: boolean, gateway = false): Account['status'] {
   if (provider === undefined) return 'error';
+  if (subscriptionProxyOnly(provider)) return gateway ? 'ok' : 'unauthenticated';
   if (provider.login === false || account.isolationDir === null || signedIn) return 'ok';
   // Keys may come from elsewhere (pi), or the agent runs free models with no login at all.
   if (provider.protocol === 'pi' || provider.signInOptional === true) return 'unknown';

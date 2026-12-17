@@ -92,6 +92,8 @@ export class SharedNativeExecution {
     const home = environment['HOME'] || homedir();
     const selectedPath = (name: string, fallback: string) => resolve(binding.checkoutPath, environment[name] || fallback);
     const providerCredentials = protocol === 'pi' ? [piAgentDir(environment, binding.checkoutPath)]
+      // Its .credentials.yaml and .env sit in DSH_HOME; it also reads a .env in the working directory, which the checkout's own policy covers.
+      : protocol === 'dsh' ? [selectedPath('DSH_HOME', join(home, '.dsh'))]
       : protocol === 'acp' && thread.providerId === 'opencode' ? [
         join(selectedPath('XDG_CONFIG_HOME', join(home, '.config')), 'opencode'),
         join(selectedPath('XDG_DATA_HOME', join(home, '.local', 'share')), 'opencode'),

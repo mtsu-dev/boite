@@ -1,0 +1,270 @@
+{
+  "id": "dsh",
+  "schemaVersion": 1,
+  "name": "DeepSeek Harness",
+  "shortName": "dsh",
+  "protocol": "dsh",
+  "roots": [
+    "{home}/.dsh",
+    "{isolationDir}"
+  ],
+  "profiles": {
+    "windows": {
+      "detect": {},
+      "executable": [],
+      "launch": {
+        "args": []
+      },
+      "isolation": {
+        "DSH_HOME": "{isolationDir}"
+      },
+      "env": {
+        "NO_COLOR": "1",
+        "DSH_TELEMETRY_DISABLED": "1"
+      },
+      "unsetEnv": [
+        "DSH_HOME",
+        "DSH_WEB_URL",
+        "DSH_SPEECH_TOKEN",
+        "DSH_WEB_SEARCH_PROVIDER",
+        "DSH_WEB_FETCH_PROVIDER",
+        "DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS",
+        "DSH_USER_AGENT_SUFFIX",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE_URL",
+        "DEEPSEEK_SEARCH_BASE_URL",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_OAUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "GEMINI_API_KEY",
+        "XAI_API_KEY",
+        "MISTRAL_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENCODE_API_KEY",
+        "MOONSHOT_API_KEY",
+        "KIMI_API_KEY",
+        "GROQ_API_KEY",
+        "CEREBRAS_API_KEY",
+        "FIREWORKS_API_KEY",
+        "TOGETHER_API_KEY",
+        "ZAI_API_KEY",
+        "MINIMAX_API_KEY",
+        "XIAOMI_API_KEY",
+        "NVIDIA_API_KEY",
+        "BASETEN_API_KEY",
+        "CLOUDFLARE_API_KEY",
+        "META_API_KEY",
+        "BOITE_SUBSCRIPTION_PROXY_URL",
+        "BOITE_SUBSCRIPTION_PROXY_KEY"
+      ],
+      "close": {
+        "processes": []
+      }
+    },
+    "linux": {
+      "detect": {},
+      "update": {
+        "args": [
+          "--version"
+        ],
+        "latestNpm": "@deepseek-ai/dsh"
+      },
+      "executable": [
+        {
+          "kind": "path",
+          "value": "dsh"
+        },
+        {
+          "kind": "npm",
+          "value": "@deepseek-ai/dsh#dsh"
+        }
+      ],
+      "launch": {
+        "args": []
+      },
+      "isolation": {
+        "DSH_HOME": "{isolationDir}"
+      },
+      "env": {
+        "NO_COLOR": "1",
+        "DSH_TELEMETRY_DISABLED": "1"
+      },
+      "unsetEnv": [
+        "DSH_HOME",
+        "DSH_WEB_URL",
+        "DSH_SPEECH_TOKEN",
+        "DSH_WEB_SEARCH_PROVIDER",
+        "DSH_WEB_FETCH_PROVIDER",
+        "DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS",
+        "DSH_USER_AGENT_SUFFIX",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE_URL",
+        "DEEPSEEK_SEARCH_BASE_URL",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_OAUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "GEMINI_API_KEY",
+        "XAI_API_KEY",
+        "MISTRAL_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENCODE_API_KEY",
+        "MOONSHOT_API_KEY",
+        "KIMI_API_KEY",
+        "GROQ_API_KEY",
+        "CEREBRAS_API_KEY",
+        "FIREWORKS_API_KEY",
+        "TOGETHER_API_KEY",
+        "ZAI_API_KEY",
+        "MINIMAX_API_KEY",
+        "XIAOMI_API_KEY",
+        "NVIDIA_API_KEY",
+        "BASETEN_API_KEY",
+        "CLOUDFLARE_API_KEY",
+        "META_API_KEY",
+        "BOITE_SUBSCRIPTION_PROXY_URL",
+        "BOITE_SUBSCRIPTION_PROXY_KEY"
+      ],
+      "close": {
+        "processes": []
+      }
+    },
+    "macos": {
+      "detect": {},
+      "update": {
+        "args": [
+          "--version"
+        ],
+        "latestNpm": "@deepseek-ai/dsh"
+      },
+      "executable": [
+        {
+          "kind": "path",
+          "value": "dsh"
+        },
+        {
+          "kind": "npm",
+          "value": "@deepseek-ai/dsh#dsh"
+        }
+      ],
+      "launch": {
+        "args": []
+      },
+      "isolation": {
+        "DSH_HOME": "{isolationDir}"
+      },
+      "env": {
+        "NO_COLOR": "1",
+        "DSH_TELEMETRY_DISABLED": "1"
+      },
+      "unsetEnv": [
+        "DSH_HOME",
+        "DSH_WEB_URL",
+        "DSH_SPEECH_TOKEN",
+        "DSH_WEB_SEARCH_PROVIDER",
+        "DSH_WEB_FETCH_PROVIDER",
+        "DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS",
+        "DSH_USER_AGENT_SUFFIX",
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE_URL",
+        "DEEPSEEK_SEARCH_BASE_URL",
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_OAUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "GEMINI_API_KEY",
+        "XAI_API_KEY",
+        "MISTRAL_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENCODE_API_KEY",
+        "MOONSHOT_API_KEY",
+        "KIMI_API_KEY",
+        "GROQ_API_KEY",
+        "CEREBRAS_API_KEY",
+        "FIREWORKS_API_KEY",
+        "TOGETHER_API_KEY",
+        "ZAI_API_KEY",
+        "MINIMAX_API_KEY",
+        "XIAOMI_API_KEY",
+        "NVIDIA_API_KEY",
+        "BASETEN_API_KEY",
+        "CLOUDFLARE_API_KEY",
+        "META_API_KEY",
+        "BOITE_SUBSCRIPTION_PROXY_URL",
+        "BOITE_SUBSCRIPTION_PROXY_KEY"
+      ],
+      "close": {
+        "processes": []
+      }
+    }
+  },
+  "auth": {
+    "kind": "none"
+  },
+  "isolation": {
+    "alwaysIsolated": true
+  },
+  "shared": [
+    {
+      "variable": "DSH_HOME",
+      "paths": [
+        "hooks"
+      ]
+    }
+  ],
+  "hookSources": [
+    {
+      "variable": "DSH_HOME",
+      "path": "hooks/claude.json",
+      "format": "events"
+    },
+    {
+      "variable": "DSH_HOME",
+      "path": "hooks/codex.json",
+      "format": "events"
+    }
+  ],
+  "models": [
+    {
+      "id": "opencode_go/deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash 1214",
+      "default": true,
+      "effort": {
+        "levels": [
+          {
+            "id": "off",
+            "label": "Off"
+          },
+          {
+            "id": "low",
+            "label": "Low"
+          },
+          {
+            "id": "high",
+            "label": "High"
+          },
+          {
+            "id": "max",
+            "label": "Max"
+          }
+        ],
+        "default": "max"
+      }
+    }
+  ],
+  "capabilities": {
+    "approvals": true,
+    "hooks": true,
+    "checkpoint": true,
+    "images": true,
+    "planMode": true,
+    "resume": true
+  }
+}

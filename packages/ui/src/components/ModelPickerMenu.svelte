@@ -19,6 +19,7 @@
   import type { ResolvedFavorite } from '../lib/model-favorites.svelte';
   import { desktopSettings } from '../lib/settings-tabs';
   import { levelName } from '../lib/format';
+  import { agentListsModels } from '../lib/agent-listed';
 
   /**
    * The model picker's popover, its own chunk: only a click on the chip
@@ -136,7 +137,7 @@
 
   /** The agent owns its list, so the core only accepts a model it read from it. */
   function agentListed(protocol: string | undefined): boolean {
-    return protocol === 'claude-sdk' || protocol === 'acp' || protocol === 'codex-appserver' || protocol === 'muse' || protocol === 'pi';
+    return agentListsModels(protocol);
   }
 
   function pickFavorite(entry: ResolvedFavorite) {

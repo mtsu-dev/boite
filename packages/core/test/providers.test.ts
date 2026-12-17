@@ -2,7 +2,7 @@ import { currentOs, homePath } from '../src/paths.ts';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ProviderRegistry } from '../src/providers/loader.ts';
-import type { Account } from '@boite/contracts';
+import { DSH_GATEWAY_ROUTE, type Account } from '@boite/contracts';
 import { assertDriverRunnable } from '../src/drivers/index.ts';
 import { resolveCommand } from '../src/providers/resolve.ts';
 import { BOITEOS_AGENT_SHIM } from '../src/providers/opencode.ts';
@@ -578,7 +578,7 @@ describe('providers', () => {
     const { loaded, rejected } = await client.call('providers.list', {});
     expect(rejected).toEqual([]);
     const ids = loaded.map((provider) => provider.id).sort();
-    expect(ids).toEqual(['antigravity', 'claude', 'codex', 'echo', 'grok', 'hermes', 'muse', 'opencode', 'opencode-v2', 'pi', 'vibe']);
+    expect(ids).toEqual(['antigravity', 'claude', 'codex', 'dsh', 'echo', 'grok', 'hermes', 'muse', 'opencode', 'opencode-v2', 'pi', 'vibe']);
     const opencode2 = loaded.find((provider) => provider.id === 'opencode-v2');
     expect(opencode2?.enabled).toBe(true);
     expect(opencode2?.experimental).toBeUndefined();
@@ -911,7 +911,7 @@ describe('providers', () => {
     const { rejected } = await client.call('providers.reload', {});
     expect(rejected).toHaveLength(1);
     expect(rejected[0]?.field).toBe('profiles.windows.executable[0].kind');
-    expect(rejected[0]?.message).toContain('pi or acp');
+    expect(rejected[0]?.message).toContain('pi, dsh or acp');
   });
 
   test('an npm candidate that is not a package name is refused', async () => {
@@ -927,9 +927,11 @@ describe('providers', () => {
   test('native providers ship no named model catalog and echo retains its static effort scale', async () => {
     const client = await harness.connect();
     const { loaded } = await client.call('providers.list', {});
-    for (const provider of loaded.filter(provider => provider.protocol !== 'echo')) {
+    // DeepSeek Harness runs one gateway route, which it names itself rather than reading a list.
+    for (const provider of loaded.filter(provider => provider.protocol !== 'echo' && provider.protocol !== 'dsh')) {
       expect(provider.models.every(model => model.id === 'default')).toBe(true);
     }
+    expect(loaded.find(provider => provider.id === 'dsh')?.models.map(model => model.id)).toEqual([DSH_GATEWAY_ROUTE]);
 
     const echo = loaded.find((provider) => provider.id === 'echo')?.models[0];
     expect(echo?.effort).toEqual({
