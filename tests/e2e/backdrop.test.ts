@@ -41,9 +41,17 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => { await server?.close(); }, 30_000);
 
+// Windows runners can request reduced motion. Clearing the override restores
+// that preference, so select both states explicitly, including on resume.
+async function setMotion(page: BrowserPage, value: 'no-preference' | 'reduce') {
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+  await page.waitFor(`matchMedia('(prefers-reduced-motion: ${value})').matches`);
+}
+
 async function focusDraft(page: BrowserPage) {
   // A headless window may start unfocused, which correctly puts the app at rest.
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await setMotion(page, 'no-preference');
   await page.waitFor(`document.querySelector('${id('draft-empty')}')`);
 }
 
@@ -195,13 +203,12 @@ test('the background pauses under reduced motion and covers, follows the keyboar
 
     // A device that asks for reduced motion gets one still frame, and the motion back when it stops asking.
     const frames = () => page.evaluate<number>(`import('/src/lib/backdrop/engine.ts').then(({ stats }) => stats.frames)`);
-    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await page.waitFor("matchMedia('(prefers-reduced-motion: reduce)').matches");
+    await setMotion(page, 'reduce');
     await page.settleAnimations();
     const held = await frames();
     await Bun.sleep(500);
     expect(await frames()).toBe(held);
-    await page.send('Emulation.setEmulatedMedia', { features: [] });
+    await setMotion(page, 'no-preference');
     await Bun.sleep(500);
     expect(await frames()).toBeGreaterThan(held);
 
