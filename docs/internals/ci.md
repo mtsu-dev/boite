@@ -341,7 +341,9 @@ checks, the two Linux x64 core shards, the two UI shards, `Bundle size`,
 the focused telemetry and E2E type checks, each only when its paths changed.
 Protection code, protected fixtures and shared toolchain inputs also select
 the two Windows core shards, `Native Windows protection` and `Native Windows
-protection (MinGW)`. Each Windows core shard builds the userspace sandbox
+protection (MinGW)`. This includes edits to `packages/core/test/shared-access.test.ts`
+in every mode. Its provider scope tests require `BOITE_TEST_NATIVE_EXECUTION=1`,
+which both native jobs set. Each Windows core shard builds the userspace sandbox
 helper and runs its half of the ordinary suite with it. The two native jobs
 build both helpers and run the opt-in native protection fixtures alongside
 the core shards, one job per helper (`NATIVE_HELPER`). The SDK job also runs
@@ -352,8 +354,10 @@ Changes to the UI, contracts, E2E fixtures or unknown inputs also run
 `E2E 1/5` on Windows. It covers Changes and keyboard focus at desktop and
 phone widths, and stopping a running Mochi on a phone. The job uploads its
 test log and available captures even if another job fails. The
-[merge queue](#merge-queue) runs all five shards, macOS, desktop packages,
-stress, Docker and APKs on top of `main`.
+[merge queue](#merge-queue) runs the affected suites on top of `main`,
+including all five browser shards for product changes that select E2E.
+For isolated test edits it runs only the browser shards owning changed
+entries and builds the Windows installer only for native E2E inputs.
 
 The SDK job also archives `windows-null-access-matrix`: a standalone,
 opt-in comparison of host and LPAC NUL opens with four requested access masks.

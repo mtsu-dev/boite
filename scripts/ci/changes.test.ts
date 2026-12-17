@@ -175,6 +175,18 @@ test('native Windows proof follows protection code and shared toolchain inputs',
   }
 });
 
+test('shared-access exercises native Windows scopes in every mode', () => {
+  const files = ['packages/core/test/shared-access.test.ts'];
+  const checks = affectedChecks(files);
+  const native = needsNativeWindows(files);
+  for (const mode of ['pr', 'queue', 'warm', 'full'] as const) {
+    const jobs = mode === 'queue' ? queuePlan(checks, native, files) : plan(checks, mode, native);
+    expect(jobs, mode).toMatchObject({ core: true, nativeWindows: true });
+    expect(jobs.coreRunners, mode).toContain('"os":"windows-2025"');
+  }
+  expect(needsNativeWindows(['packages/core/test/shared-access-other.test.ts'])).toBe(false);
+});
+
 test('runtime, build inputs and unknown files require the complete suite', () => {
   for (const path of ['packages/core/src/main.ts', 'bun.lock', 'Dockerfile', '.github/workflows/ci.yml', 'new-config.json', 'docs/example.ts']) {
     expect(needsCodeChecks(['README.md', path])).toBe(true);

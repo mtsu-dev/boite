@@ -103,6 +103,8 @@ export function needsWorkflowLint(files: string[]): boolean {
 /** Protection and shared inputs need the actual Windows boundary, including on pull requests. */
 export function needsNativeWindows(files: string[]): boolean {
   return files.some((file) => /^packages\/core\/(src\/(platform\/|execution-|drivers\/(?:[^/]+\/)?protected[^/]*\.ts$|contacts\/native-execution\.ts$)|bin\/install-windows-sandbox\.ts$|test\/protected)/.test(file)
+    // Both native helpers run its opt-in provider scope tests in ci.yml.
+    || file === 'packages/core/test/shared-access.test.ts'
     || ['package.json', 'bun.lock', '.github/workflows/ci.yml', '.github/actions/setup/action.yml', 'scripts/ci/changes.ts', 'scripts/ci/changes.test.ts'].includes(file))
     || Object.values(affectedChecks(files)).every(Boolean);
 }
