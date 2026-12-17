@@ -64,6 +64,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Plugins](plugins.md): install recommended plugins or a Git URL, and write your own.
 - [Task manager](trace.md#agent-task-manager): CPU, GPU, memory and storage across connected machines.
 - [BoiteOS job wakes](job-wakes.md): `boite threads job-wake`, the turn a BoiteOS job's end opens, its holds and its journal.
+- [BoiteOS host access](host-access.md): a mochi asks for administrator access on a card, the owner grants it, and every command is followed into the journal.
 - [Restart handoff](restart-handoff.md): how an update stops running agents and resumes them.
 - [Keeper](keeper.md): thread shells that outlive a core restart or update, and agent sessions on its pipes with committed offsets, on by default on Linux and macOS (`BOITE_KEEPER=0` turns it off).
 
