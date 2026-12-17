@@ -35,14 +35,21 @@ only edits to existing top-level `*.test.ts` files in `packages/core/test` or
 `tests/e2e`. A missing history, rename, deletion, new file, shared fixture or
 any other input keeps the normal plan.
 
-These groups skip the Mac bundle. If neither diff touches E2E, the queue
-also skips the other desktop packages, the browser suite and its UI build.
-Core and E2E test entries feed neither the server images nor the stress
-fixtures, so both jobs stay off. An E2E edit keeps the Windows installer with its
-native test and each complete browser shard containing a changed entry.
-The plan uses the same file list and recorded durations as the runner. A
-native shell edit or an unassigned entry keeps all five shards. Core edits
-keep both UI shards (including type checks) and the full Linux x64 Core suite.
+The queue's `ALLGREEN` rule requires each preceding group to pass its own
+checks. After validating both diffs, the plan selects entries edited in this
+group alone. The tests of `changes.ts` check that other files do not import
+these entries and that browser files launched by the shell keep native coverage.
+
+These isolated edits skip portable desktop builds, server images and stress.
+Core edits keep both UI shards (including type checks) and all Linux x64
+Core tests. Each changed browser file keeps its entire shard and the shared
+UI build. An entry without a known owner restores the normal plan.
+
+Only `shell.test.ts` and the three browser files it starts with the packaged
+executable (`browser-parity`, `browser-remote` and `browser-placement`) require
+the Windows installer. It builds its own UI and runs native E2E independently
+of the browser shards. Editing just `shell.test.ts` runs no browser shard.
+A mix of shell and browser edits selects both paths.
 
 On Windows x64, Linux Arm and Mac Arm, Core runs changed entries and platform
 checks in their original shards and order. The Windows and Linux Arm filter
@@ -209,8 +216,8 @@ run are tested again. A green main commit therefore has every suite passing on
 a tree no later change affected, as far as the path rules above hold; the
 nightly publishes on that. Without an answer from the API, the run selects every
 check. Tags, reusable full calls and manual runs use `full`. Queue portable
-desktop legs are Linux x64 and macOS ARM64, except that [isolated test
-edits](#merge-queue) skip the Mac bundle. Warm/full runs use both
+desktop legs are Linux x64 and macOS ARM64. [Isolated test edits](#merge-queue)
+skip both portable builds. Warm/full runs use both
 architectures of each OS. The core suite follows the same rule for its Intel
 Mac: a group runs it on Linux x64/ARM64, Windows and macOS ARM64, and warm/full
 runs add `Core tests (macOS x64)` on `macos-15-intel` (`coreRunners` in
@@ -836,8 +843,9 @@ count and ran 285 to 317, 410 to 417 and 501 to 519 s of tests; the recorded
 seconds of 2026-10-17 split into 376, 376 and 376 s. Three shards held the
 merge queue at about 15 minutes, its longest job (`E2E 2/3`, median of 17
 groups, 2026-11-16); those of 2026-11-17 split 1993 s into five shards of 399 s.
-Refresh the record after
-adding or reshaping heavy files, from one or more green `ci.yml` runs:
+Refresh the record after adding or reshaping heavy files. Use green `ci.yml`
+runs in which all five browser shards completed their full file lists.
+A focused PR run or a queue run with skipped shards cannot supply the record.
 
 ```sh
 bun scripts/ci/e2e-shards.ts refresh <run id> [<run id> ...]

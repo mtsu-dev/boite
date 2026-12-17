@@ -105,3 +105,16 @@ test('every E2E teardown names a deadline of at least 30 s', () => {
   }
   expect(short).toEqual([]);
 });
+
+test('the installer prepares native E2E independently of the browser UI and shards', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8')) as {
+    jobs: { desktop: { with: Record<string, string> }; ui: { if: string } };
+  };
+  expect(workflow.jobs.desktop.with['native-e2e']).toBe("${{ needs.changes.outputs.desktop == 'true' }}");
+  expect(workflow.jobs.desktop.with.enabled).toBe(workflow.jobs.desktop.with['native-e2e']);
+  expect(workflow.jobs.ui.if).toBe("needs.changes.outputs.stress == 'true' || needs.changes.outputs.e2e == 'true' || needs.changes.outputs.e2ePr == 'true'");
+  const installer = steps('windows', 'desktop.yml');
+  expect(installer.get('Build installer once')).toContain('bun run build:shell');
+  expect(installer.get('Native shell end-to-end tests')).toContain('if: inputs.native-e2e');
+  expect(installer.get('Native shell end-to-end tests')).toContain('bun test tests/e2e/shell.test.ts');
+});

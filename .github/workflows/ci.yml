@@ -744,7 +744,7 @@ jobs:
       rust-tests: ${{ needs.changes.outputs.shellRust == 'true' }}
       sign-updates: ${{ inputs.sign-updates == true }}
       retention-days: ${{ inputs.retention-days || 7 }}
-      native-e2e: ${{ needs.changes.outputs.e2e == 'true' }}
+      native-e2e: ${{ needs.changes.outputs.desktop == 'true' }}
     permissions:
       contents: read
 

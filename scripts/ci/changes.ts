@@ -1,5 +1,5 @@
 import { appendFileSync } from 'node:fs';
-import { assignShards, e2eFiles, readDurations } from './e2e-shards.ts';
+import { assignShards, e2eFiles, NATIVE, readDurations } from './e2e-shards.ts';
 
 /** The workflows a `ci` run executes: itself and the ones it calls. */
 export const CI_WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/desktop.yml', '.github/workflows/server-verify.yml', '.github/workflows/android-server.yml'];
@@ -214,38 +214,42 @@ export function queueTests(base: string, head = 'HEAD', main = 'refs/remotes/ori
       const file = entries[i + 1];
       if (!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(entries[i]!) ||
           !file || !/^(packages\/core\/test|tests\/e2e)\/[a-zA-Z0-9_-]+\.test\.ts$/.test(file)) return;
-      files.add(file);
+      // ALLGREEN requires each predecessor to pass its own jobs. Validate
+      // both ranges, but schedule only the entries edited by this group.
+      if (from === base) files.add(file);
     }
   }
   return [...files];
 }
 
-// A native shell test runs in the installer job. If any entry has no
-// browser owner, leave all five jobs enabled. An absent output does the same.
-function skippedBrowserShards(entries: string[]): string {
+// shell.test.ts spawns these again with BOITE_E2E_SHELL_EXE set.
+const nativeBrowserTests = ['browser-parity', 'browser-remote', 'browser-placement'].map(name => `tests/e2e/${name}.test.ts`);
+
+function skippedBrowserShards(entries: string[]): string | undefined {
   if (!entries.length) return '';
   const files = e2eFiles();
-  if (entries.some(file => !files.includes(file))) return '';
+  if (entries.some(file => !files.includes(file))) return;
   return assignShards(files, readDurations().seconds, 5)
     .flatMap((shard, index) => shard.files.some(file => entries.includes(file)) ? [] : [index + 1]).join(',');
 }
 
 export function queuePlan(checks: ReturnType<typeof affectedChecks>, nativeWindows: boolean, tests?: string[]) {
   if (!tests?.length) return plan(checks, 'queue', nativeWindows);
-  // A preceding group may own the other suite or a native protection test.
-  const jobs = plan(checks, 'queue', nativeWindows || (checks.core && needsNativeWindows(tests)));
-  const browser = tests.filter(file => file.startsWith('tests/e2e/'));
+  const jobs = plan(checks, 'queue', nativeWindows || needsNativeWindows(tests));
+  const browser = tests.filter(file => file.startsWith('tests/e2e/') && file !== NATIVE);
+  const skipE2E = skippedBrowserShards(browser);
+  if (skipE2E === undefined) return jobs;
   const core = tests.filter(file => file.startsWith('packages/core/test/')).map(file => file.slice('packages/core/test/'.length));
   // Core test entries feed neither the sidecar nor browser fixtures. Keep
-  // both UI shards (one type-checks Core), and the installer for native E2E.
+  // both UI shards for Core edits (one type-checks Core).
   return {
     ...jobs,
-    desktop: browser.length > 0,
+    desktop: tests.includes(NATIVE) || browser.some(file => nativeBrowserTests.includes(file)),
     e2e: browser.length > 0,
-    skipE2E: skippedBrowserShards(browser),
+    skipE2E,
     stress: false,
     server: false,
-    portable: JSON.stringify(PORTABLE_QUEUE.filter(platform => platform !== MACOS_ARM64)),
+    portable: '[]',
     queueCoreTests: JSON.stringify(core),
   };
 }
