@@ -80,7 +80,11 @@ export function pullRequestWorkflows(files: string[], load: Load = loadWorkflow)
 // The native Android app builds only on its own pull requests (mobile.yml), so
 // a required check of that name would wait forever on every other one.
 // Thread transfer, like Bundle size, compares with main and a body reason lifts it.
-export const ADVISORY = ['Bundle size', 'Native Android app', 'Thread transfer'];
+// CodeQL reports alerts through code scanning. The Android analysis only runs on Android changes.
+export const ADVISORY = [
+  'Bundle size', 'Native Android app', 'Thread transfer',
+  'CodeQL Actions', 'CodeQL C/C++', 'CodeQL Java/Kotlin', 'CodeQL JavaScript/TypeScript', 'CodeQL Rust',
+];
 
 /** The names a pull request reports, which the ruleset requires. */
 export function requiredChecks(files: string[], load: Load = loadWorkflow): string[] {

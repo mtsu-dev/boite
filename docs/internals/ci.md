@@ -1,7 +1,7 @@
 # CI and publication
 
 Changes land through squash-merged pull requests. The repository's merge policy
-requires every check a pull request reports ([check names](#check-names)),
+requires the non-advisory checks ([check names](#check-names)),
 `PR title` included, forbids direct pushes, force pushes and
 deletion of `main`, and permits admin bypass only when merging a PR. No review
 is requested or required: the repository has no CODEOWNERS, whose automatic
@@ -84,7 +84,15 @@ A pull request whose selection includes desktop also runs [Bundle growth](#bundl
 and one that changes the core or the UI runs [Thread transfer](#thread-transfer).
 
 The `Plan` job only runs `changes.ts`, about 15 s, so the jobs it gates start
-sooner. `Repository checks`, beside it on every change, installs frozen
+sooner. On pull requests and merge groups, `Repository checks` runs GitHub
+Dependency Review against the event's base and head commits. A newly introduced
+vulnerability in the dependency graph fails the check at any severity, including
+for development dependencies and dependencies with unknown scope.
+For JavaScript, the graph includes ranges from `package.json` and can miss
+transitive packages in `bun.lock`. The separate Bun audit checks the locked
+versions, including transitive dependencies.
+
+On every change, `Repository checks` installs frozen
 dependencies, runs `bun audit` (with the ignored advisories named and justified
 in `ci.yml`), local link checks, `bun test scripts/ci ./bench
 ./apps/shell/scripts`, architecture checks and their tests, translation
@@ -117,8 +125,9 @@ and [portability](portability.md) for what these fixtures cannot prove.
 
 ### Check names
 
-Every job a pull request can run has a fixed name, whether it runs or skips, and
-the ruleset requires each one. It replaced a `CI required` gate job that
+Every job a pull request can run has a fixed name, whether it runs or skips.
+The ruleset requires the checks outside the advisory list individually.
+This replaced a `CI required` gate job that
 started after the last job ended, then waited a median 8.5 minutes for a
 runner (38 runs, 2026-10-19). A skipped matrix job reports its unexpanded template
 (`Core tests (${{ matrix.name }})`) and a skipped caller of a reusable workflow
@@ -139,6 +148,10 @@ reports its own name (`Desktop`), never the inner ones. So:
   is not part of `ci.yml`: it runs on its own on a pull request that changes
   `apps/mobile/` or the workflow, unsigned, and the nightly signs and
   publishes it. No ruleset requires it.
+- CodeQL reports alerts separately from the required checks. `codeql.yml`
+  scans Actions, C/C++, JavaScript/TypeScript and Rust on pull requests and
+  pushes to main. `codeql-android.yml` traces both Android builds on changes
+  to those projects or Java/Kotlin sources. Both workflows also run weekly.
 - A job skipped because its dependency failed counts as passed in a ruleset, so
   the ruleset requires every job of each needs chain (`Plan`, `Build UI`).
 - Each Mac suite keeps its required check name on a separate job.
@@ -1052,10 +1065,11 @@ its summary.
 
 ## Security and labels
 
-The hosted security policy uses CodeQL default setup for Actions,
-JavaScript/TypeScript and Rust, secret scanning with push protection, and
-Dependabot alerts/security updates. Vulnerability reports use the private
-channel in [SECURITY.md](../../SECURITY.md). Actions are pinned to full commit SHAs.
+The [CodeQL workflows](#check-names) use advanced setup so the scanner can
+trace both Android builds. GitHub also runs secret scanning with push
+protection and Dependabot alerts and security updates. Vulnerability reports
+use the private channel in [SECURITY.md](../../SECURITY.md). Actions are
+pinned to full commit SHAs.
 Hosted rulesets and security settings are managed separately from these files.
 
 Dependabot runs monthly for the Bun workspace, `docker/agents`, Cargo, Docker
