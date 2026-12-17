@@ -6,6 +6,7 @@ import type { SubscriptionProxy } from '@boite/contracts';
 import { contextAbility, DSH_GATEWAY_ROUTE, dshModels, limitQuotaRoute, matchGatewayProvider, subscriptionProxyOnly, subscriptionProxyServes } from '@boite/contracts';
 import { getDriver, setDriver } from '../src/drivers/index.ts';
 import { agentEnv } from '../src/providers/resolve.ts';
+import { readNativeList } from '../src/providers/saved-catalogs.ts';
 import { updaterEnv } from '../src/providers/update-program.ts';
 import { PROXY_KEY_ENV, PROXY_URL_ENV } from '../src/subscription-proxy/config.ts';
 import { subscriptionProxyEnv } from '../src/subscription-proxy.ts';
@@ -95,6 +96,7 @@ test('behind Douane it lists its one route, whatever the gateway and the agent a
     const account = await owner.call('accounts.add', { providerId: 'dsh', label: 'DeepSeek' });
     expect(account.status).toBe('ok');
     expect((await owner.call('providers.probe', { providerId: 'dsh', accountId: account.id, refresh: true })).models).toEqual(dshModels());
+    expect(readNativeList(harness.core, provider.id, account.id)).toBeNull();
 
     // The two values are for the relay in the core, and nothing else.
     const env = subscriptionProxyEnv(harness.core, provider);

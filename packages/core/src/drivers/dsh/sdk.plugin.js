@@ -46,7 +46,8 @@ function project(event) {
     case 'assistant/message': return { type, seq, data: { usage: data.usage } };
     case 'tool/result': {
       const { toolCallId, isError, content } = data.message;
-      return { type, seq, data: { message: { toolCallId, isError, content: content.filter(b => b.type === 'text') } } };
+      const text = Array.isArray(content) ? content.filter(b => b.type === 'text') : [];
+      return { type, seq, data: { message: { toolCallId, isError, content: text } } };
     }
     case 'compaction/summary': return { type, seq, data: { usage: data.usage } };
     case 'turn/end':

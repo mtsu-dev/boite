@@ -989,9 +989,8 @@ left for the next of those moments.
 
 ## What ships
 
-Eleven descriptors ship, and only the first ten are ever visible to a user: `echo`
-is the deterministic fake the tests and the bench run on, loaded only under
-`BOITE_ECHO=1`.
+Only `echo` is hidden from users. Tests and benchmarks load this deterministic
+agent with `BOITE_ECHO=1`.
 
 | Provider | Protocol | Launch |
 | --- | --- | --- |
@@ -2208,9 +2207,15 @@ Landlock, including truncate rules, and seccomp. Boite omits the BoiteOS
 daemon environment and denies new Unix sockets on Linux. Bun reads its
 own memory map at startup. A per-session Node shim passes the arguments
 and streams of `boite` to a traced copy of the real CLI. It starts with
-the same policy and access to its own `/proc/self/maps` only. macOS uses
-the system sandbox. The agent and shell inherit access to the checkout, its
-registered project's Git metadata, runtime, scratch and isolated account. Keep project secrets out of the granted checkout. The core refuses
+the same policy and access to its own `/proc/self/maps` only. Linux still
+allows directory listings outside the grants. The SDK opens each parent
+of `DSH_HOME` up to `/` to sync image attachments. Landlock would extend
+a directory grant on `/` to the whole tree. File contents stay restricted.
+On macOS the system sandbox allows outbound connections only to loopback
+IP addresses. It grants the SDK each parent directory by its exact path.
+The agent and shell inherit access to the checkout, its registered project's
+Git metadata, runtime, scratch and isolated account. Keep project secrets
+out of the granted checkout. The core refuses
 a project overlapping its own data directory and refuses to launch without
 an OS boundary. Windows clients can use an eligible remote machine.
 Protected execution for contacts is unavailable.

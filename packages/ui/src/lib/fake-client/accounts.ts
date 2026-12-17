@@ -62,7 +62,7 @@ export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
 }
 
 /** Whether the enabled gateway serves this provider, as the core's session check reads it. */
-function gatewayServes(ctx: FakeContext, provider: ProviderSummary | undefined): boolean {
+export function gatewayServes(ctx: FakeContext, provider: ProviderSummary | undefined): boolean {
   return subscriptionProxyOf(ctx.settings, provider, gatewayQuotas(ctx)) !== null;
 }
 
@@ -107,7 +107,7 @@ export function quotas(ctx: FakeContext): AccountQuota[] {
 function accountQuotas(ctx: FakeContext): AccountQuota[] {
   const accounts = ctx.accounts;
   // As `QuotaStore`: OpenCode keeps its Go login beside a gateway, so its reading stays its own.
-  const proxied = (providerId: string) => !isOpenCodeProvider(providerId) && subscriptionProxyOf(ctx.settings, ctx.providers.find(provider => provider.id === providerId), gatewayQuotas(ctx)) !== null;
+  const proxied = (providerId: string) => !isOpenCodeProvider(providerId) && gatewayServes(ctx, ctx.providers.find(provider => provider.id === providerId));
   // As the core: a managed Antigravity account reads its own sign-in, so one
   // not signed in yet reports why instead of limits.
   const signedOut = (account: (typeof accounts)[number]) => account.providerId === 'antigravity'

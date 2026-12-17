@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { join } from 'node:path';
 import { DEFAULT_DELEGATION_CONFIG, DSH_GATEWAY_ROUTE } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
+import { processPlatform } from '../src/platform/index.ts';
 import { png } from './fixtures/fake-sdk.ts';
 import { dshHarness, gatewayFixture } from './dsh-harness.ts';
 
@@ -10,7 +11,7 @@ import { dshHarness, gatewayFixture } from './dsh-harness.ts';
 const bin = process.env.BOITE_DSH_BIN;
 const url = process.env.BOITE_SUBSCRIPTION_PROXY_URL;
 const key = process.env.BOITE_SUBSCRIPTION_PROXY_KEY;
-const live = process.env.BOITE_E2E_DSH === '1' && !!bin && !!url && !!key;
+const live = process.env.BOITE_E2E_DSH === '1' && !!processPlatform.isolateAgent && !!bin && !!url && !!key;
 
 function upstream() {
   return gatewayFixture(async req => {

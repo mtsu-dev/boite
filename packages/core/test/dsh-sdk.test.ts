@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, mkdtempSync, realpathSync } from 'node:fs';
 import { expect, spyOn, test } from 'bun:test';
 import { join } from 'node:path';
 import { DSH_GATEWAY_ROUTE } from '@boite/contracts';
@@ -11,7 +11,7 @@ import { dshHarness, gatewayFixture } from './dsh-harness.ts';
 
 // Real SDK + local, deterministic chat completions. No subscription or installed account required.
 const bin = process.env.BOITE_DSH_BIN;
-test.skipIf(!bin)('dsh summarizes concurrently and replaces the same prefix at the next step, then resumes a fork', async () => {
+test.skipIf(!bin || !processPlatform.isolateAgent)('dsh summarizes concurrently and replaces the same prefix at the next step, then resumes a fork', async () => {
   let tools: string[] = [];
   let imagePath = '';
   let step = 0, summaries = 0, concurrent = false;
@@ -123,7 +123,35 @@ test.skipIf(!bin)('dsh summarizes concurrently and replaces the same prefix at t
   }
 }, 100000);
 
-test.skipIf(!bin || process.platform !== 'linux')('dsh shell can use a linked worktree without access to the core or local daemon sockets', async () => {
+test.skipIf(process.platform !== 'darwin' && !(bin && process.platform === 'linux'))('isolated Node can reach the loopback relay but cannot connect to a Unix socket in the project', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-net-')));
+  const home = join(root, 'data', 'accounts', 'dsh'), cwd = join(root, 'repo'), scratch = join(root, 'tmp');
+  const socket = { data() {} };
+  const relay = Bun.listen({ hostname: '127.0.0.1', port: 0, socket });
+  let daemon;
+  try {
+    mkdirSync(home, { recursive: true });
+    mkdirSync(cwd);
+    mkdirSync(scratch);
+    daemon = Bun.listen({ unix: join(cwd, 'local.sock'), socket });
+    const node = Bun.which('node')!;
+    const script = `
+      const fs = require('node:fs'), net = require('node:net');
+      if (process.platform === 'darwin') fs.readFileSync('/System/Library/CoreServices/SystemVersion.plist');
+      fs.closeSync(fs.openSync(process.env.HOME + '/..', 'r'));
+      net.connect(${relay.port}, '127.0.0.1').on('connect', function () {
+        this.end();
+        net.connect('local.sock').on('connect', () => process.exit(1))
+          .on('error', e => process.exit(['EPERM', 'EACCES'].includes(e.code) ? 0 : 2));
+      });
+    `;
+    const { command, args } = processPlatform.isolateAgent!({ executable: node, program: node, args: ['-e', script], home, cwd, scratch });
+    const result = Bun.spawnSync({ cmd: [command, ...args], cwd, env: { HOME: home }, stderr: 'pipe', timeout: 5000 });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+  } finally { daemon?.stop(true); relay.stop(true); await removeDir(root); }
+});
+
+test.skipIf(!bin || process.platform !== 'linux')('dsh shell can use a linked worktree without access to the core', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-worktree-'));
   const project = join(root, 'repo'), cwd = join(root, 'tree'), scratch = join(root, 'tmp');
   const home = join(root, 'data', 'accounts', 'dsh');
@@ -142,8 +170,7 @@ test.skipIf(!bin || process.platform !== 'linux')('dsh shell can use a linked wo
     writeFileSync(join(root, 'data', 'canary'), 'private');
     const { command, args } = processPlatform.isolateAgent!({ executable: '/bin/sh', program: bin!, home, scratch, cwd, project,
       args: ['-ec', 'mkdir a b && touch a/file && mv a/file b/file && git add b/file && git status --short; ' +
-        'if cat ../data/canary 2>/dev/null; then exit 1; fi; ' +
-        `node -e "require('node:net').connect('/nonexistent.sock').on('error', e => process.exit(e.code === 'EPERM' ? 0 : 1))"`] });
+        'if cat ../data/canary 2>/dev/null; then exit 1; fi'] });
     expect(run(cwd, command, ...args)).toContain('A  b/file');
   } finally { await removeDir(root); }
 });

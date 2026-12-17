@@ -115,23 +115,24 @@ async function probeThroughGateway(
   wholeList = false,
 ): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> {
   const lane = JSON.stringify([provider.id, accountId]);
+  const proxyOnly = subscriptionProxyOnly(provider);
   let native: ModelInfo[] | null = null;
   try { native = (await probeNative(core, provider, accountId, cleanups, model, checkMoved, identity)).models; }
   catch (error) {
-    if (error instanceof CatalogMoved || subscriptionProxyOnly(provider)) throw error;
+    if (error instanceof CatalogMoved || proxyOnly) throw error;
     core.logs.record('warn', logMessageOf(error), { source: provider.id, event: 'provider.probeFailed', threadId: probeThreadId(provider.id, accountId) });
   }
   if (!isCurrent()) throw refused('the subscription proxy changed during discovery; refresh models');
   // A native read that failed while the agent changed is read again too, before the fallback is published.
   checkMoved?.();
-  if (native !== null && (model === undefined || wholeList)) {
+  if (!proxyOnly && native !== null && (model === undefined || wholeList)) {
     natives.set(lane, native);
     try { saveNativeList(core, provider.id, accountId, native); }
     catch (error) { core.log('warn', `saving the ${provider.id} agent list: ${logMessageOf(error)}`); }
   }
   const kept = native ?? natives.get(lane) ?? readNativeList(core, provider.id, accountId) ?? readLegacyNativeList(core, provider.id, accountId);
   // The gateway's reading is the whole list of an agent that runs behind it alone: whatever the agent says it knows stays out.
-  const models = subscriptionProxyOnly(provider) ? proxyModels : mergeProxyModels(kept ?? [], proxyModels, provider.protocol);
+  const models = proxyOnly ? proxyModels : mergeProxyModels(kept ?? [], proxyModels, provider.protocol);
   const probedAt = Date.now();
   rememberExternalModels(provider.protocol, provider.id, accountId, models);
   core.bus.emit('providers.probed', { providerId: provider.id, accountId, models, probedAt });

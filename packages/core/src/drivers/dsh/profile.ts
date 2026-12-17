@@ -104,8 +104,7 @@ export function profile(ctx: LaunchContext, executable: string, refuse: (message
       'session-telemetry-otel', 'session-log-deepseek', 'tool-plugin-manager', 'tool-cordis',
       'tool-subagent', 'tool-subagent-fork', 'tool-subagent-control', 'tool-agent-team', 'tool-workflow', 'tool-schedule',
     ];
-    if (!session || session.mochi || session.thread.contextMode?.instructions === false) disabled.push('agent-instructions');
-    if (!session || session.mochi || session.thread.contextMode?.instructions === false) disabled.push('tool-skill');
+    if (!session || session.mochi || session.thread.contextMode?.instructions === false) disabled.push('agent-instructions', 'tool-skill');
     const allow = session?.thread.contextMode?.tools;
     const patch = [
       ...(allow ? [{ id: 'tool-registry-native', config: { allow } }] : []),

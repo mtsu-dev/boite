@@ -19,8 +19,8 @@ function contains(root: string, file: string): boolean {
   return part !== '..' && !part.startsWith('..' + sep);
 }
 
-/** Grant the runtime and project, never the owner's home, the rest of the accounts,
- * the core journal or /proc. The same restriction follows shell commands and hooks. */
+/** File contents granted to the agent, its shell commands and hooks. Directory
+ * names and metadata need separate consideration on each OS. */
 function paths(input: IsolatedAgent) {
   const cwd = realpathSync(input.cwd);
   const account = realpathSync(input.home);
@@ -60,7 +60,7 @@ function paths(input: IsolatedAgent) {
     '/etc/hosts', '/etc/nsswitch.conf', '/etc/resolv.conf', '/etc/passwd', '/dev/urandom', '/dev/random', '/dev/zero']) {
     if (existsSync(path) && !contains(realpathSync(path), data) && !contains(data, realpathSync(path))) read.add(realpathSync(path));
   }
-  return { read: [...read], write };
+  return { read: [...read], write, account };
 }
 
 /** util-linux applies Landlock before exec. Missing support must fail closed. */
@@ -68,8 +68,9 @@ export function linuxIsolatedAgent(input: IsolatedAgent, cli = false) {
   const { read, write } = paths(input);
   const command = '/usr/bin/setpriv';
   if (!existsSync(command)) throw Error('dsh requires setpriv with Landlock support');
-  // The SDK fsyncs each ancestor of an image up to the volume root. Keep directory
-  // opens possible without granting read-file on any of those ancestors.
+  // The SDK opens and fsyncs every ancestor of DSH_HOME through /. Landlock
+  // read-dir on / would grant listings recursively. Leave listings unmediated
+  // without granting read-file on those ancestors or their other descendants.
   const ro = 'read-file';
   const rw = ro + ',write-file,remove-file,remove-dir,make-reg,make-dir,make-sym,make-fifo,make-sock,refer,truncate';
   // File permissions alone do not mediate connections to local daemon sockets.
@@ -86,10 +87,18 @@ export function linuxIsolatedAgent(input: IsolatedAgent, cli = false) {
 }
 
 export function macosIsolatedAgent(input: IsolatedAgent) {
-  const { read, write } = paths(input);
+  const { read, write, account } = paths(input);
   const grant = (paths: string[]) => paths.map(path => '(subpath ' + JSON.stringify(path) + ')').join(' ');
+  // The attachment store fsyncs these exact directories. No subtrees here.
+  const parents = [];
+  for (let dir = dirname(account); ; dir = dirname(dir)) {
+    parents.push('(literal ' + JSON.stringify(dir) + ')');
+    if (dir === '/') break;
+  }
   const policy = ['(version 1)', '(allow default)', '(deny file-read-data file-write* process-info* mach-lookup)',
-    '(allow file-read-data (vnode-type DIRECTORY) (subpath "/System") (subpath "/Library/Apple") ' + grant(read) + ')',
+    '(deny network-outbound)', '(allow network-outbound (remote ip "localhost:*"))',
+    '(allow file-read-data ' + parents.join(' ') + ')',
+    '(allow file-read-data (subpath "/System") (subpath "/Library/Apple") ' + grant(read) + ')',
     '(allow file-read-data file-write* ' + grant(write) + ')'].join('\n');
   return { command: '/usr/bin/sandbox-exec', args: ['-p', policy, input.executable, ...input.args] };
 }
