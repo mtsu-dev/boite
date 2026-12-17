@@ -26,6 +26,8 @@ export interface SpawnOptions {
   startup?: boolean;
   /** Direct spawns are agent roots unless the caller identifies a tool process. */
   agentRoot?: boolean;
+  /** A driver with an isolated CLI supplies its own shim directory. */
+  cliDir?: string | undefined;
   /**
    * `spawn` only: Boite's own work for the thread, such as its Git reads, not
    * the agent's. It is capped, counted and stopped with the thread, but kept

@@ -98,7 +98,7 @@ const TWIN_MODELS: ModelInfo[] = [
 
 test('a parent row counts its remote subagent before opening the conversation and clears when it finishes', async () => {
   const { held } = answering();
-  const { desk, owner, pcOwner, threadId, spawn } = await setup();
+  const { desk, pc, owner, pcOwner, deskId, threadId, spawn } = await setup();
   const updates: ThreadSummary[] = [];
   owner.on('thread.updated', row => { if (row.id === threadId) updates.push(row); });
   const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
@@ -130,6 +130,45 @@ test('a parent row counts its remote subagent before opening the conversation an
   await waitFor(() => !desk.core.delegation.remote.busy(threadId));
   expect((await owner.call('threads.list', {})).find(row => row.id === threadId)?.remoteSubagents).toBeNull();
   await waitFor(() => updates.at(-1)?.remoteSubagents === null);
+
+  // Entering the merge queue changes only the watch. No turn wakes to refresh the parent.
+  const row = pc.core.threads.require(child.thread.id);
+  const seen = { checkedAt: Date.now(), head: 'abc1234', base: 'main', checks: { total: 1, running: 0, failed: 0 }, conflicting: false };
+  const watches = spyOn(pc.core.pullRequestWatches, 'of');
+  try {
+    const update = (queue: { position: number } | null) => {
+      const watch = { url: 'https://github.com/example/app/pull/7', repository: 'example/app', number: 7, since: seen.checkedAt, paused: null, seen: { ...seen, queue } };
+      watches.mockImplementation(id => id === row.id ? [watch] : []);
+      pc.core.bus.emit('thread.updated', { ...row, pullRequestWatches: [watch] });
+    };
+    update({ position: 1 });
+    await waitFor(() => updates.at(-1)?.remoteSubagents?.count === 1);
+    expect(updates.at(-1)?.remoteSubagents?.watching).toBe(1);
+    update(null);
+    await waitFor(() => updates.at(-1)?.remoteSubagents === null);
+
+    // Older members send watches with turn results but never report a watch-only change.
+    const peer = pc.core.group.peers().find(peer => peer.coreId === deskId)!;
+    const watch = { ...pc.core.pullRequestWatches.of(row.id)[0]!, seen: { ...seen, queue: { position: 1 } } };
+    const thread = { ...row, title: 'Legacy result', pullRequestWatches: [watch] };
+    const remote = desk.core.delegation.remote;
+    const { lastTurn, result } = remote.members(threadId)[0]!;
+    let at = Date.now() + 1000;
+    const report = (reportsWatchChanges?: true) => pc.core.coordination.request(peer, 'delegation.report', { reports: [{
+      key: `state:${row.id}`, parentId: threadId, childId: row.id, requestId: pc.core.delegation.remote.parentOf(row.id)!.requestId,
+      at: at++, state: { thread, lastTurn, result, reportsWatchChanges },
+    }] });
+    await report();
+    expect(remote.members(threadId)[0]?.thread.title).toBe(thread.title);
+    expect((await owner.call('threads.list', {})).find(row => row.id === threadId)?.remoteSubagents).toBeNull();
+
+    // A retirement ends the wait before the remote machine acknowledges it.
+    await report(true);
+    const counting = () => workingChildren(remote.members(threadId).map(agent => agent.thread)).get(threadId);
+    expect(counting()?.count).toBe(1);
+    remote.retire(threadId);
+    expect(counting()).toBeUndefined();
+  } finally { watches.mockRestore(); }
 });
 
 test('the subagents of an incognito conversation, here and on another machine, are marked and leave the public token total', async () => {
@@ -229,6 +268,15 @@ test('a remote child does not resume while its parent\'s Stop is in transit', as
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
+    // The child asks its parent before it resumes. Its question waits for the
+    // Stop below, so a runner that brings the retry to the desk after the
+    // reset still asks a parent whose Stop is in transit.
+    const stopSent = Promise.withResolvers<void>();
+    const ask = pc.core.coordination.request.bind(pc.core.coordination);
+    pc.core.coordination.request = (async (peer, operation, payload) => {
+      if (operation === 'delegation.resume') await stopSent.promise;
+      return ask(peer, operation, payload);
+    }) as typeof pc.core.coordination.request;
     const resetsAt = Date.now() + 1200;
     held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } });
     await waitFor(() => desk.core.delegation.remote.members(threadId)[0]?.thread.retry?.resetsAt === resetsAt);
@@ -236,6 +284,7 @@ test('a remote child does not resume while its parent\'s Stop is in transit', as
     desk.core.coordination.request = ((peer, operation, payload) => operation === 'delegation.stop' ? Promise.reject(new Error('Stop delayed'))
       : request(peer, operation, payload)) as typeof desk.core.coordination.request;
     expect(await owner.call('delegation.stop', { threadId, agentId })).toEqual({ stopped: 0, pending: 1 });
+    stopSent.resolve();
     await waitFor(() => !pc.core.threads.resumes.planned(agentId));
     expect(Date.now()).toBeGreaterThanOrEqual(resetsAt);
     expect(prompts.get(agentId)).toHaveLength(1);
@@ -1370,6 +1419,9 @@ test.each([
     .run(`Queued for provider turn ${turnId}`, letter.id);
   await owner.call('delegation.stop', { threadId, agentId: child.id });
   await desk.core.delegation.remote.flush(pcId);
+  // flush leaves a send already on its way, as when an answer from that machine
+  // started one: the Stop is applied there once it leaves this outbox.
+  await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
   expect(stored()).toEqual({ status, error });
 });
 

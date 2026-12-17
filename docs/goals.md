@@ -1,9 +1,9 @@
 # Goals and the project board
 
-A goal keeps the agent working, turn after turn, toward one objective. A
-reviewed goal adds a second opinion: a fresh reviewer must pass the work
-before the goal counts as done. The project board turns a list of cards into
-reviewed goals.
+Use a goal when a single reply may not finish the task. For example, send
+`/goal-reviewed Fix the failing tests and run the suite again`. The agent can
+keep working across turns. A separate reviewer checks the result before the
+goal counts as complete.
 
 ## Start a goal
 
@@ -87,11 +87,16 @@ Release build.
 
 ## The project board
 
+Use the board to track several tasks in one project. After a review passes,
+move the card from In review to Done to confirm the result.
+
+![Project board below the conversation with a card awaiting confirmation](images/board.png)
+
 The board lists a project's cards in four columns: To do, In progress, In
 review and Done. Every conversation of the project shows the same board.
 
-1. Press Panel in the conversation header and pick Project board, under
-   Tools, on a desktop or a phone. Ctrl+J also opens the drawer under the chat
+1. Open the panel menu in the conversation header and choose Project board, below
+   the divider, on a desktop or a phone. Ctrl+J also opens the drawer under the chat
    on Project board or Terminal, whichever you used last. Left and Right
    switch between those two tabs.
 2. Press Add a card and write what needs doing.
@@ -137,5 +142,5 @@ review and Done. Every conversation of the project shows the same board.
 - [Context](context.md): queued messages and loops.
 - [Subagents](subagents.md): delegation profiles.
 - [Terminal](terminal.md): the other tab of the drawer.
-- Technical reference: [goals](internals/goals.md),
+- See the technical reference on [goals](internals/goals.md),
   [board](internals/board.md).

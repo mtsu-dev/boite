@@ -1,7 +1,7 @@
 // Validates remote viewers and owns their captures, saved frames and page input.
 import { randomBytes } from 'node:crypto';
 import {
-  BROWSER_STREAM_ROUTE, BrowserStreamClose, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, REMOTE_PICKER_MAX, REMOTE_SELECTION_MAX, REMOTE_WATCH_MS,
+  BROWSER_STREAM_ROUTE, BrowserStreamClose, isUserGesture, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, REMOTE_PICKER_MAX, REMOTE_SELECTION_MAX, REMOTE_WATCH_MS,
   type AgentBrowserStatus, type RemoteBrowserFrame, type RemoteBrowserPicker, type RemoteBrowserSelection, type RemoteBrowserStream, type RemoteBrowserUnchanged, type RemoteStreamMessage, type RpcParams, type ThreadId,
 } from '@boite/contracts';
 import type { Connection } from '../router.ts';
@@ -399,6 +399,7 @@ export class RemoteDrive {
       throw refused('refresh the live browser before interacting');
     }
     const tab = this.#context.tabOf(threadId, saved.frame.tabId);
+    if (isUserGesture(input)) tab.userAt = Date.now();
     // The button is held on another tab, the one the viewer showed before: it is let go there,
     // and a release that this ends has nothing left to do on the new tab.
     if (input.kind === 'pointer' && held && held.tab !== tab) {

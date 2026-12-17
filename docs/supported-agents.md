@@ -1,7 +1,8 @@
 # Supported agents
 
-Boite does not replace your coding agent. It runs the agent you already use,
-with the account you already pay for, and shows its work in one app.
+Find your agent in the table before installing it. Open Settings, Providers
+to check what Boite found on this machine. If your agent already says Ready,
+you can [choose a model](models.md) and start a conversation.
 
 ## The list
 
@@ -17,8 +18,17 @@ with the account you already pay for, and shows its work in one app.
 | [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) | Nous Research | Install it yourself | Install it yourself | From Boite, by choosing a model and its key |
 | [Mistral Vibe](https://github.com/mistralai/mistral-vibe#installation) | Mistral AI | Install it yourself | Install it yourself | From Boite, in a browser or with a Vibe key |
 | [pi](https://github.com/earendil-works/pi) | Earendil Works | Install it yourself | Install it yourself | Type `/login` in Boite's sign-in terminal |
+| [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) | DeepSeek | Use a connected Linux or Mac host | Install it yourself | OpenCode Go in Douane |
 
 ## Connect an agent
+
+The list also shows which agents you can install under Add an agent.
+The example below uses test accounts. Echo only appears in test builds or
+when you explicitly enable it.
+
+![Ready providers and installation options in Settings](images/provider-connect.png)
+
+[See Providers on a phone](images/provider-connect-phone.png).
 
 1. With no agent connected, press Connect an agent under the message box and
    pick your agent. In Settings, Providers, each agent's row shows its next
@@ -56,6 +66,7 @@ individual switches.
 | Hermes Agent | Yes | No | Yes | No | No | No |
 | Mistral Vibe | Yes | No | Yes | No | No | No |
 | pi | On models that read images | No | No | Yes | Yes | Yes |
+| DeepSeek Harness | Yes | Yes | Yes | Yes | Yes | Yes |
 
 - On a pi model that takes text only, you can still attach other files. If
   you switch to that model with an image in your draft, or add an image while
@@ -101,5 +112,5 @@ model in the agent chip to continue.
 - [Models](models.md): change agent or model inside a conversation.
 - [Usage](usage.md): tokens, cost and subscription limits per agent.
 - [Updates](updates.md): how Boite keeps the agents up to date.
-- Technical reference: [providers](internals/providers.md), for contributors
+- See the technical reference on [providers](internals/providers.md), for contributors
   and for adding an agent to Boite.

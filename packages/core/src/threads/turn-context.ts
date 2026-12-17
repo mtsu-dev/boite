@@ -1,11 +1,10 @@
 import { OPENCODE_V2, openCodeChildEnv } from '../providers/opencode.ts';
 import { builtinSkills, COUNCIL_SKILL, DESIGN_SKILL, mochiSkills, PROVE_IT_SKILL } from '../builtin-skills.ts';
 import type {
-  Account, AgentCommand, AgentTotals,
-  Message, MessageId, MessagePart, MessageRole,
+  Account, AgentCommand, AgentTotals, Message, MessageId, MessagePart, MessageRole,
   ProviderDescriptor, SentFrom, ThreadId, ThreadSummary, Turn, TurnId,
 } from '@boite/contracts';
-import { agentEnvOf } from '../agent.ts';
+import { agentEnvOf, agentLaunchPaths } from '../agent.ts';
 import { agentGuide } from '../agent-guide.ts';
 import { boiteosGuide } from '../boiteos-guide.ts';
 import { nativeSkillFiles } from '../brain.ts';
@@ -183,6 +182,7 @@ export class TurnContexts {
       resumeAt: thread.sessionResumeAt ?? null,
       sessionBefore: provider.protocol === 'claude-sdk' ? this.#sessionBefore(thread, '') : undefined,
       accountEnv: this.#accountEnv(thread, provider, account),
+      launchPaths: agentLaunchPaths(this.#core, thread, provider.protocol),
       catalog: piCatalogOf(this.#core, provider, account.id),
       readCatalogIdentity: this.#catalogIdentity(provider, account),
       systemGuide: this.#systemGuide(thread, provider),
@@ -670,6 +670,7 @@ export class TurnContexts {
         get sessionBefore() { return sessionBefore ??= readSessionBefore(); },
         set sessionBefore(totals) { sessionBefore = totals; },
         accountEnv: env,
+        launchPaths: agentLaunchPaths(this.#core, thread, provider.protocol),
         catalog: piCatalogOf(this.#core, provider, account.id),
         readCatalogIdentity: this.#catalogIdentity(provider, account),
         warmProcessMinutes: this.#core.settings.get().warmProcessMinutes,
@@ -807,7 +808,7 @@ export class TurnContexts {
       const trackedSession = session !== undefined && opts?.agentRoot !== false;
       const child = this.#core.procs.spawnChild(scope, cmd, args, {
         ...opts,
-        env: agentEnvOf(this.#core, threadId, opts?.env ?? process.env),
+        env: agentEnvOf(this.#core, threadId, opts?.env ?? process.env, opts?.cliDir),
         // The session's own process, not a shared execution's or a one-shot probe: the keeper holds it when it is on.
         ...(trackedSession && !execution ? { keep: { turnId: session.turnId ?? null, driver: provider.protocol ?? provider.id } } : {}),
       });

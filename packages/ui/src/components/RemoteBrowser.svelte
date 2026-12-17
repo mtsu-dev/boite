@@ -2,7 +2,7 @@
   import { errorText } from '../lib/errors';
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { Pause, Play, ArrowUp, ArrowDown, Copy, Keyboard, MonitorSmartphone, Send } from '@lucide/svelte';
-  import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, REMOTE_VIEWPORT_SIZE, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker, type RemoteBrowserSizing } from '@boite/contracts';
+  import { isUserGesture, REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, REMOTE_VIEWPORT_SIZE, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker, type RemoteBrowserSizing } from '@boite/contracts';
   import { browserKey, hasKeyboard, liveInput, writeClipboardLater } from '../lib/live-input';
   import { keyCap } from '../lib/keybindings';
   import type { Store } from '../lib/store.svelte';
@@ -18,7 +18,9 @@
    * active tab. AgentBrowserSurface keys this viewer by tab and profile.
    */
   /** `below`: the page's state under the toolbar, which stays where it is when a line appears. */
-  let { store, threadId, tabId, below }: { store: Store; threadId: string; tabId?: string; below?: Snippet } = $props();
+  /** `ondrive`: each click, key, text or scroll the viewer sends to the page, as the core counts them. */
+  let { store, threadId, tabId, below, ondrive }: { store: Store; threadId: string; tabId?: string; below?: Snippet; ondrive?: () => void } = $props();
+  const drove = (value: RemoteBrowserInput) => { if (isUserGesture(value)) ondrive?.(); };
   const uid = $props.id();
   let paused = $state(false), busy = $state(false), error = $state(''), text = $state('');
   /** Whether the page has the keyboard (`liveInput`): its ring says so. */
@@ -235,6 +237,7 @@
   async function input(value: RemoteBrowserInput, target = frame, closing = true): Promise<boolean> {
     const client = store.client;
     if (!client || frameClient !== client || !target || !usable || aged(target)) return false;
+    drove(value);
     const resizing = value.kind === 'viewport' || value.kind === 'reset-viewport';
     const moving = resizing || value.kind === 'navigate' || value.kind === 'history' || value.kind === 'reload';
     // A stream stays open across a resize: the frame this input names lives with it, and the page's new size comes on it.
@@ -261,6 +264,7 @@
   const old = aged;
   /** Keys typed while a request is in flight leave together in the next one. */
   function direct(value: Direct, target?: RemoteBrowserFrame) {
+    drove(value);
     const last = queue.at(-1)?.value;
     if (value.kind === 'press' && last?.kind === 'press' && last.keys.length + value.keys.length <= REMOTE_PRESS_MAX) last.keys.push(...value.keys);
     // A mouse that moved again before the last move left goes straight to where it is now.
@@ -452,6 +456,7 @@
     const delta = dragScroll(scrollX, scrollY, picture?.getBoundingClientRect().width ?? 0, target.width);
     scrollX = 0; scrollY = 0;
     if (!delta.x && !delta.y) return;
+    ondrive?.();
     scrolling = true;
     void client.call('browser.remoteInput', { threadId, frameId: target.id, input: { kind: 'scroll', ...delta, ...(at ? { at } : {}) } })
       .catch(() => {})

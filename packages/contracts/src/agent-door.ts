@@ -1,3 +1,4 @@
+import type { AgentModelRequest, AgentModelResult } from './agent-model';
 import type { ContextPreset, ContextRequest } from './context-mode';
 import type { AgentAddress } from './coordination';
 import type { ProjectId, ProviderId, ThreadId, TurnId } from './ids';
@@ -167,6 +168,8 @@ export interface AgentDoorRpcMethods {
    * ends drops a waiting move.
    */
   'agent.move': { params: { threadId: ThreadId; project: string }; result: AgentMove };
+  /** Read the selection or request a same-account change after the active turns succeed. */
+  'agent.model': { params: AgentModelRequest; result: AgentModelResult };
   /** Ask the owner to pick a destination in the group. The agent cannot accept. */
   'agent.proposeMachineMove': { params: { threadId: ThreadId; reason: string }; result: { ok: true } };
   /**

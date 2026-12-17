@@ -1,7 +1,7 @@
 import { beforeEach, expect, vi } from 'vitest';
 import { test } from '../test/fake-client';
 import type { ModelInfo } from '@boite/contracts';
-import { INITIAL_MODEL_DEFAULTS, MODEL_DEFAULTS_KEY, readModelDefaults, resolveModelDefault, fallbackModelDefault, writeModelDefaults } from './model-defaults';
+import { BUILT_IN_MODELS, INITIAL_MODEL_DEFAULTS, MODEL_DEFAULTS_KEY, readModelDefaults, resolveModelDefault, fallbackModelDefault, writeModelDefaults } from './model-defaults';
 
 beforeEach(() => localStorage.clear());
 const levels = ['low', 'medium', 'high'].map((id) => ({ id, label: id }));
@@ -120,8 +120,10 @@ test("sending to a mochi on the alias keeps its settings' route, and the core re
 });
 
 test.each(Object.entries(INITIAL_MODEL_DEFAULTS))('resolves the requested %s default after the account offers it', (provider, choice) => {
+  // The account's own scale: DeepSeek Harness defaults to Max, which the shared fixture does not list.
+  const offered = BUILT_IN_MODELS[provider]?.effort?.levels ?? levels;
   const models: ModelInfo[] = [{ id: 'default', name: 'Default', default: true },
-    { id: choice.model, name: choice.model, effort: { levels, default: 'low' } }];
+    { id: choice.model, name: choice.model, effort: { levels: offered, default: 'low' } }];
   expect(resolveModelDefault(provider, models, {})).toEqual(choice);
   expect(resolveModelDefault(provider, models.slice(0, 1), {})).toEqual({ model: 'default', effort: null });
 });

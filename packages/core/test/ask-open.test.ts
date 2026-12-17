@@ -67,3 +67,25 @@ test('opening a question page again brings back the tab it opened, and opens a n
   await owner.call('questions.openPage', { threadId, questionId });
   expect(calls).toEqual(['open https://dash.example/login', 'activate tab-1', 'open https://dash.example/login']);
 });
+
+test('Open shows the tab the agent already has on the question\'s page instead of opening a copy of it', async () => {
+  h = await startTestCore();
+  const owner = await h.connect();
+  const { threadId } = await echoThread(h, owner);
+  await owner.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => h.core.journal.lastTurn(threadId) !== null);
+  const { questionId } = await owner.call('questions.ask', { threadId, text: 'shop.example: to see the orders', options: ['Signed in', 'Skip'], open: 'https://shop.example/login' });
+  const calls: string[] = [];
+  // The agent went to the sign-in page, which kept where to go next, then on to another site in a second tab.
+  const tabs = [
+    { tabId: 'tab-login', url: 'https://www.shop.example/login/?next=%2Forders', title: 'Sign in', profile: 'default', active: false },
+    { tabId: 'tab-docs', url: 'https://docs.example/orders', title: 'Docs', profile: 'default', active: true },
+  ];
+  h.core.browser.command = (async ({ tabId, action }: { tabId?: string; action: { kind: string; url?: string } }) => {
+    calls.push(action.kind === 'open' ? `open ${action.url}` : `${action.kind} ${tabId}`);
+    return { tabId, value: { ok: true } };
+  }) as unknown as typeof h.core.browser.command;
+  h.core.browser.status = (() => ({ live: true, tabs, available: true })) as typeof h.core.browser.status;
+  expect(await owner.call('questions.openPage', { threadId, questionId })).toEqual({ ok: true, tabId: 'tab-login' });
+  expect(calls).toEqual(['activate tab-login']);
+});

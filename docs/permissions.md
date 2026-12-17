@@ -1,8 +1,8 @@
 # Permissions
 
-A permission mode sets what the agent may do without asking you first. You
-pick it per conversation from the mode chip (Permissions) under the message
-box, and the agent asks in the chat for anything the mode does not cover.
+Choose Permissions below the message box. The button shows the current mode,
+such as Ask first. The modes and the actions that require approval depend on
+the agent. Check [your agent](#per-agent) before allowing unattended work.
 
 ## The modes
 
@@ -33,6 +33,8 @@ box, and the agent asks in the chat for anything the mode does not cover.
 - A mode never answers a question for you. No limits does not fill in a form or
   complete a sign-in.
 
+![The permission menu for Claude with Ask first selected](images/permissions.png)
+
 ## Change the mode
 
 1. Open the Permissions chip under the message box.
@@ -55,6 +57,7 @@ new mode, in the same conversation.
 | OpenCode, Grok and other ACP agents | Boite picks the agent's own mode with the same meaning. An agent that has no such mode runs the turn anyway. |
 | Antigravity | No limits uses the agent's own option to skip permissions. |
 | pi | No Permissions chip. pi never asks, so no mode can hold it back. |
+| DeepSeek Harness | Ask first starts read-only. Plan mode rejects requests to write. Even No limits keeps the agent inside the project and its own account for file changes. |
 
 ## Approve a request
 
@@ -121,4 +124,4 @@ account.
   ask before acting.
 - [Models](models.md): change the agent or model in a conversation.
 - [Secrets](secrets.md): give an agent a key without pasting it in the chat.
-- Technical reference: [providers](internals/providers.md#permission-modes).
+- See the technical reference on [providers](internals/providers.md#permission-modes).

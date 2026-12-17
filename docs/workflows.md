@@ -1,13 +1,12 @@
 # Workflows
 
-A workflow is a plan of steps that Boite runs for a conversation. Each step is
-a child agent. It starts once all its dependencies succeed or are skipped.
-Use a workflow when a task has a fixed shape: scan, review each file, fix,
-then report.
+Use a workflow for a task with dependencies. For example, let two agents
+check the layout and keyboard controls at the same time, then have a third
+write a report after both checks finish. Each step runs in a child
+conversation.
 
-No model sits in the middle deciding what runs next, so a plan behaves the
-same whichever agent wrote it or runs its steps. Nothing has to be turned on
-first.
+Boite starts a step when all the steps it depends on succeed or are skipped.
+Add a [checkpoint](#checkpoints) to pause dependent steps for a decision.
 
 ## Run one
 
@@ -65,7 +64,13 @@ after it go on without it. Steps inside a loop keep their plan.
 
 ## Read the graph
 
-![A run with a loop in its second round, in the Subagents tab](images/workflow-loop.png)
+![The return arrow marks a loop in round two of three](images/workflow-loop.png)
+
+[See the loop on a phone](images/workflow-loop-phone.png).
+
+For a run without a loop, compare the [desktop graph](images/workflow-desktop.png)
+with the [phone graph](images/workflow-phone.png). The two cards in phase 3
+can run together once the review finishes.
 
 - The run draws top to bottom: one row per phase, the steps of a phase side by
   side, an arrow down from each step to the steps waiting for it.
@@ -153,4 +158,4 @@ save of yours under a used name replaces that template and says so.
 - [Subagents](subagents.md): children, model profiles and worktrees.
 - [Council](council.md): several models review one request.
 - [Panel](panel.md): the right panel and its tabs.
-- Technical reference: [workflows](internals/workflows.md).
+- See the technical reference on [workflows](internals/workflows.md).

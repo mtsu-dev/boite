@@ -46,3 +46,20 @@ describe('an agent that runs free models with no login', () => {
     expect(connected(provider({ signInOptional: true, enabled: false }), [account('unknown')])).toBe(false);
   });
 });
+
+describe('an agent that runs only through Douane', () => {
+  const dsh = provider({ id: 'dsh', name: 'DeepSeek Harness', shortName: 'dsh', protocol: 'dsh', login: false, alwaysIsolated: true });
+  const own = (status: Account['status']): Account => ({ ...account(status), providerId: 'dsh' });
+  const none = () => false;
+
+  test('asks for Douane, not for a sign-in or its own app, while the gateway is off', () => {
+    expect(setupStep(dsh, null, [own('unauthenticated')], none)).toBe('gateway');
+    expect(setupStep(dsh, null, [], none)).toBe('gateway');
+    expect(connected(dsh, [own('unauthenticated')])).toBe(false);
+  });
+
+  test('is ready once Douane signs its account in', () => {
+    expect(setupStep(dsh, null, [own('ok')], none)).toBe('ready');
+    expect(connected(dsh, [own('ok')])).toBe(true);
+  });
+});

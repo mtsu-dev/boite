@@ -9,7 +9,7 @@ build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
 [Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
 [Design canvas](../design.md) (`design`),
-[Raw audio](voice.md) (`raw-audio`),
+[Raw audio](../voice.md) (`raw-audio`),
 [Codex Computer Use](#codex-computer-use) (`codex-computer-use`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,

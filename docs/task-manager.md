@@ -1,9 +1,9 @@
 # Task manager
 
-The task manager shows what your agents cost each machine: CPU, memory, GPU,
-disk and network, per agent and per machine. Next to it, the protection
-settings keep agents from filling the memory or stealing your screen and
-speakers.
+Open Settings, Task manager to find out which agent is using memory or CPU.
+Select the affected machine, then find the agent in the list. To investigate
+a single conversation, open [Processes](#one-conversations-processes) in its
+panel.
 
 ## Open the task manager
 
@@ -25,6 +25,8 @@ speakers.
 The view updates every 2 seconds while it is on screen. On a paired phone you
 can read the same numbers and open the agent's conversation, but not stop
 processes. A machine with an older Boite asks you to update it.
+
+![Task manager showing a machine and its agents](images/settings-task-manager.png)
 
 ## Read the numbers
 
@@ -86,6 +88,8 @@ processes, Task manager. On a machine with nothing to hold it awake
 
 ### Resource limits
 
+![Memory and processes settings with the resource limits for one machine](images/settings-resources.png)
+
 These are in Settings, Memory and processes, Resource limits.
 
 - Protect available memory: over a limit, Boite stops the largest process
@@ -142,5 +146,5 @@ phone cannot.
 - [Terminal](terminal.md): your own shells, kept apart from the agent's work.
 - [Machines](machines.md): connect other machines and see them here.
 - [Usage](usage.md): tokens, cost and subscription limits.
-- Technical reference: [trace, caps and guards](internals/trace.md),
+- See the technical reference on [trace, caps and guards](internals/trace.md),
   [Linux and macOS readiness](internals/portability.md)

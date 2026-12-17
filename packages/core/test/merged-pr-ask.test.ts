@@ -134,7 +134,10 @@ async function completedFamily() {
   expect(children).toHaveLength(2);
   // Both finished and told their parent: they are put away as done.
   expect(children.map(child => [child.archived, child.doneAt != null])).toEqual([[true, true], [true, true]]);
-  for (const thread of [harness.core.threads.require(f.threadId), ...children]) await f.client.call('threads.markRead', { threadId: thread.id });
+  const family = [f.threadId, ...children.map(child => child.id)];
+  for (const threadId of family) await f.client.call('threads.markRead', { threadId });
+  // On Windows a finished turn's Git processes can still be awaiting native exit events.
+  await Promise.all(family.map(threadId => harness.core.procs.waitForExit(threadId)));
   return { ...f, children, runId: run.id };
 }
 
@@ -496,6 +499,8 @@ test('retained child activity, protected input and undelivered family results ke
   const childProcess = harness.core.procs.spawn(child.id, process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: f.checkout });
   try { expect(await service.sweep()).toBe(0); }
   finally { harness.core.procs.killTree(child.id); await childProcess.exited; }
+  // On Windows the registry can still count the child until its native exit event arrives.
+  await harness.core.procs.waitForExit(child.id);
   await f.client.call('threads.focus', { threadId: null, protectedThreadIds: [child.id] });
   expect(await service.sweep()).toBe(0);
   await f.client.call('threads.focus', { threadId: child.id, protectedThreadIds: [child.id] });

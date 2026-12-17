@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 // `team=1` seeds a running workflow and its subagents on `t-trace`: the
 // "Waiting on" line that counts and names them stands above the composer card, outside
@@ -28,7 +28,7 @@ async function settle() {
 }
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   // `contactNotice=0`: the demo contact notice would cover the line on a phone once the tasks open.
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&team=1&contactNotice=0` });
   await page.waitFor(`document.querySelector('${id('thread-row')}[data-thread-id="t-trace"]')`);
@@ -76,14 +76,14 @@ test('subagent rows drop effort and then model as the conversation narrows', asy
 }, 30_000);
 
 test('the waiting line stands above the card that holds the task band, folded and open, on desktop and phone', async () => {
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => store.open('t-trace'))`);
+  await page.evaluate(`globalThis.__boiteTest.store.open('t-trace')`);
   await page.waitFor(`document.querySelector('${id('agent-dock')}')?.dataset.runs === '1'`);
   // Enough to scroll, so the last message has to clear the band at the bottom.
   await page.evaluate(`globalThis.__boiteTest.workspace.active.openThread.messages.at(-1).parts.push({ type: 'text', text: 'Earlier conversation context.\\n'.repeat(80) })`);
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.activity = {goal:null,loop:null,tasks:[
+  await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.activity = {goal:null,loop:null,tasks:[
     {id:'read',text:'Read the review findings',status:'completed'},
     {id:'wait',text:'Wait for the reviewer subagent',status:'in_progress'}
-  ]}; })`);
+  ]}; })()`);
   await page.waitFor(`document.querySelector('${id('activity-tasks-toggle')}')`);
   const layout = `(() => {
     const band = document.querySelector('${id('thread-activity')}').getBoundingClientRect();
@@ -108,13 +108,13 @@ test('the waiting line stands above the card that holds the task band, folded an
   }
   // A notice standing in the same column leaves the line above the card.
   await size(false);
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.retry = { kind: 'capacity', turnId: 'turn-retry', at: Date.now() + 600_000, attempt: 1, attempts: 3 }; })`);
+  await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.retry = { kind: 'capacity', turnId: 'turn-retry', at: Date.now() + 600_000, attempt: 1, attempts: 3 }; })()`);
   await page.waitFor(`document.querySelector('${id('thread-retry')}')`);
   await settle();
   const withNotice = await page.evaluate<{ gap: number; barOnTop: boolean }>(layout);
   expect(withNotice.gap).toBeGreaterThanOrEqual(0);
   expect(withNotice.barOnTop).toBe(true);
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.retry = null; })`);
+  await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.retry = null; })()`);
   // Queued prompts stand as bubbles under the waiting line, above the card, with nothing to unfold; the band stays inside the card.
   await page.evaluate(`globalThis.__boiteTest.workspace.active.composerStates['t-trace'] = { text: '', attachments: [], queued: [{ text: 'Check the review once the subagent is back', attachments: [] }], paused: true, sending: false }`);
   await page.waitFor(`document.querySelector('${id('composer-queued')}') && document.querySelector('${id('thread-activity')}').offsetHeight > 0`);
