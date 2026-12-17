@@ -67,7 +67,10 @@ export async function hostCommand(args: string[], client: CoreClient, threadId: 
     if (target === '') throw new Usage('boite host close needs the thread id from a terminal: boite host close <thread>');
     const result = await client.call('host.close', { threadId: target });
     if (!result.closed && result.reason !== undefined) {
-      return { lines: [`not closed: ${result.reason}; the grant stays open, and shown to the owner, until BoiteOS closes it`], value: result };
+      const still = result.access?.status === 'pending'
+        ? `not withdrawn: ${result.reason}; the request stays pending, and shown to the owner, until it is answered or expires`
+        : `not closed: ${result.reason}; the grant stays open, and shown to the owner, until BoiteOS closes it`;
+      return { lines: [still], value: result };
     }
     return { lines: [result.closed && result.access !== null ? `closed: ${cardLine(result.access)}` : 'nothing to close: no pending request or open grant'], value: result };
   }

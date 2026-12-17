@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { HostAccessCard, MessagePart, RpcEvents } from '@boite/contracts';
+import type { HostAccessCard, HostCommand, MessagePart, RpcEvents } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { runCli } from '../src/cli.ts';
 import { makeAgent, scripted } from './agent-fixture.ts';
@@ -241,4 +241,113 @@ test('a core that restarts with a grant still open revokes it and closes the car
   client = await h.connect();
   expect(h.core.host.status(threadId)).toMatchObject({ requestId, status: 'pending' });
   expect((await client.call('host.list', {})).access.map(card => card.requestId)).toEqual([requestId]);
+});
+
+test('the journal holds the whole command osd runs; only the card shortens it, and says so', async () => {
+  const { threadId } = await granted();
+  // osd takes up to 1024 arguments and 32 KiB per command: all of it is in the journal before the ack.
+  const argv = ['sh', '-c', `echo ${'x'.repeat(5000)}`, ...Array.from({ length: 997 }, (_, index) => `a${index}`)];
+  fake.line('h1', { ev: 'run', n: 1, argv, cwd: '/var/lib', at_unix_ms: 1_000 });
+  await waitFor(() => fake.acks('h1').includes(1));
+  const runs = (h.core.journal.db.query("SELECT payload FROM events WHERE type = 'host.run'").all() as { payload: string }[]).map(row => JSON.parse(row.payload) as { n: number; argv: string[]; cwd: string });
+  expect(runs.map(run => [run.n, run.argv.length, run.cwd])).toEqual([[1, 1000, '/var/lib']]);
+  expect(runs[0]!.argv).toEqual(argv);
+  const shown = h.core.host.status(threadId)!.grant!.commands[0]!;
+  expect(shown.argvCut).toBe(true);
+  expect(shown.argv.length).toBeLessThan(argv.length);
+  expect(shown.argv.join('').length).toBeLessThanOrEqual(4000);
+  expect(shown.argv.slice(0, 2)).toEqual(['sh', '-c']);
+  expect((await cardPart(threadId)).grant!.commands[0]!.argvCut).toBe(true);
+
+  fake.line('h1', { ev: 'exit', n: 1, code: 0, ms: 2, tail: '' });
+  fake.line('h1', { ev: 'run', n: 2, argv: ['df', '-h'], cwd: '/', at_unix_ms: 2_000 });
+  await waitFor(() => fake.acks('h1').includes(2));
+  expect(h.core.host.status(threadId)!.grant!.commands[1]).toEqual({ n: 2, argv: ['df', '-h'], cwd: '/', atUnixMs: 2_000 });
+
+  // An argv that is not a list of strings cannot be stored as osd runs it: not stored, not acked.
+  fake.line('h1', { ev: 'run', n: 3, argv: ['rm', 7], cwd: '/', at_unix_ms: 3_000 });
+  await Bun.sleep(300);
+  expect(fake.acks('h1')).toEqual([1, 2]);
+  expect(h.core.host.status(threadId)!.grant!.commands.map(command => command.n)).toEqual([1, 2]);
+});
+
+test('a request whose answer failed after its time had come expires at once, not never', async () => {
+  const { threadId } = await makeAgent(h, client, { hostAccess: true });
+  h.core.host.pendingMs = 300;
+  const { requestId } = await client.call('host.request', { threadId, reason: 'The disk is full' });
+  // The answer is under way when the time is up, then osd refuses it.
+  fake.slow('grant', 700);
+  fake.refuse('grant', 'the grant table is locked');
+  expect(await thrown(client.call('host.answer', { threadId, requestId, decision: 'grant' }))).toThrow('the grant table is locked');
+  await waitFor(() => told(threadId, 'Host access request expired (h1)'));
+  expect((await cardPart(threadId)).status).toBe('expired');
+  expect(h.core.host.status(threadId)).toBeNull();
+});
+
+test('a withdrawal the machine refuses keeps the request pending with the reason; it still expires, and a confirmed one withdraws it', async () => {
+  const updates: RpcEvents['host.updated'][] = [];
+  client.on('host.updated', event => updates.push(event));
+  const { threadId } = await makeAgent(h, client, { hostAccess: true });
+  const first = await client.call('host.request', { threadId, reason: 'The disk is full' });
+  fake.refuse('revoke', 'the request table is locked');
+  const result = await client.call('host.close', { threadId, requestId: first.requestId });
+  expect(result.closed).toBe(false);
+  expect(result.reason).toContain('the machine refused: the request table is locked');
+  expect(h.core.host.status(threadId)).toMatchObject({ status: 'pending', withdrawError: result.reason });
+  expect(await cardPart(threadId)).toMatchObject({ status: 'pending', withdrawError: result.reason });
+  expect(hostEvents().at(-1)).toBe('host.withdraw_failed');
+  await waitFor(() => updates.at(-1)?.withdrawError === result.reason);
+
+  // The agent's own close says the same.
+  fake.refuse('revoke', 'the request table is locked');
+  const byAgent = await cli(['host', 'close'], threadId);
+  expect(byAgent.out).toContain('not withdrawn: host access: the machine refused: the request table is locked');
+  expect(h.core.host.status(threadId)?.status).toBe('pending');
+
+  // Confirmed, it is withdrawn and the error goes.
+  expect((await client.call('host.close', { threadId, requestId: first.requestId })).closed).toBe(true);
+  const withdrawn = await cardPart(threadId);
+  expect(withdrawn.status).toBe('withdrawn');
+  expect(withdrawn.withdrawError).toBeUndefined();
+
+  // A request whose withdrawal failed still expires.
+  h.core.host.pendingMs = 400;
+  const second = await client.call('host.request', { threadId, reason: 'The disk is full again' });
+  fake.refuse('revoke', 'the request table is locked');
+  expect((await client.call('host.close', { threadId, requestId: second.requestId })).closed).toBe(false);
+  await waitFor(() => told(threadId, 'Host access request expired (h2)'));
+  const expired = await cardPart(threadId);
+  expect(expired.status).toBe('expired');
+  expect(expired.withdrawError).toBeUndefined();
+});
+
+test('a run line that never gets its exit shows as not started once a later command or the close says so; numbers may skip', async () => {
+  const first = await granted();
+  fake.line('h1', { ev: 'run', n: 1, argv: ['df'], cwd: '/', at_unix_ms: 1_000 });
+  await waitFor(() => fake.acks('h1').includes(1));
+  // osd gave up on attempt 1 (its ack came too late), and its next attempt is 3.
+  fake.line('h1', { ev: 'run', n: 3, argv: ['df', '-h'], cwd: '/', at_unix_ms: 2_000 });
+  await waitFor(() => fake.acks('h1').includes(3));
+  expect(h.core.host.status(first.threadId)!.grant!.commands).toEqual([
+    { n: 1, argv: ['df'], cwd: '/', atUnixMs: 1_000, noExit: 'not_started' },
+    { n: 3, argv: ['df', '-h'], cwd: '/', atUnixMs: 2_000 },
+  ]);
+  fake.line('h1', { ev: 'exit', n: 3, code: 0, ms: 4, tail: 'ok' });
+  fake.line('h1', { ev: 'run', n: 7, argv: ['du', '-sh', '/var'], cwd: '/', at_unix_ms: 3_000 });
+  await waitFor(() => fake.acks('h1').includes(7));
+  // osd reports one command run: attempt 7 never started.
+  fake.line('h1', { ev: 'close', reason: 'expired', report: { changed: [], commands: 1, failed: 0 } });
+  await waitFor(() => told(first.threadId, 'Host access closed (h1): expired. 1 commands, 0 failed.'));
+  const row = (command: HostCommand) => [command.n, command.code ?? null, command.noExit ?? null];
+  expect((await cardPart(first.threadId)).grant!.commands.map(row)).toEqual([[1, null, 'not_started'], [3, 0, null], [7, null, 'not_started']]);
+
+  // A grant that ends without a report cannot say whether its last command ran: never "running" for ever.
+  const { requestId } = await client.call('host.request', { threadId: first.threadId, reason: 'Still full' });
+  await client.call('host.answer', { threadId: first.threadId, requestId, decision: 'grant' });
+  await waitFor(() => fake.followers().includes('h2'));
+  fake.line('h2', { ev: 'run', n: 1, argv: ['du', '-sh', '/srv'], cwd: '/', at_unix_ms: 4_000 });
+  await waitFor(() => fake.acks('h2').includes(1));
+  fake.drop('h2');
+  await waitFor(() => told(first.threadId, 'Host access closed (h2): stream_ended.'));
+  expect((await cardPart(first.threadId)).grant!.commands.map(row)).toEqual([[1, null, 'unknown']]);
 });

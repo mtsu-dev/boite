@@ -19,7 +19,9 @@ import { agentsSocketPresent, HostRefusal, hostCall, hostFollow, type HostFollow
 const CARDS = 'host:cards';
 const CLOSE_WAIT_MS = 5_000;
 const CLOSE_REASONS: readonly HostCloseReason[] = ['expired', 'revoked', 'idle', 'agent', 'thread_end', 'follower_lost', 'osd_restart', 'core_restart', 'stream_ended'];
-const ARGV_MAX = 200;
+/** What a card shows of a command, at most; the journal keeps it whole. */
+const SHOWN_ARGS = 200;
+const SHOWN_CHARS = 4000;
 const ARG_MAX = 4000;
 const CHANGED_MAX = 100;
 const ALERTS_MAX = 50;
@@ -28,15 +30,59 @@ interface Held {
   card: HostAccessCard;
   messageId: string;
   partIndex: number;
-  /** Every command of the grant and those that ended with a code other than 0; the card keeps only the last `HOST_COMMANDS_KEPT`. */
+  /** The commands of the grant that ran (or may have), and those that ended with a code other than 0; the card keeps only the last `HOST_COMMANDS_KEPT`. */
   total: number;
   failed: number;
+  /** The exit lines received. Missing on a card saved before it was counted. */
+  exited?: number;
 }
 
 type Line = Record<string, unknown>;
 
 const str = (value: unknown, max = ARG_MAX): string | null => (typeof value === 'string' ? value.slice(0, max) : null);
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+
+/** The argv of a `run` line exactly as osd runs it; anything else is refused, so it is not acked and never runs. */
+function argvOf(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.some(arg => typeof arg !== 'string')) throw new Error('the run line\'s argv is not a list of strings');
+  return raw as string[];
+}
+
+/** The argv as the card shows it: at most `SHOWN_ARGS` arguments and `SHOWN_CHARS` characters in all, and whether that cut it. */
+function shownArgv(argv: string[]): { argv: string[]; cut: boolean } {
+  const shown: string[] = [];
+  let room = SHOWN_CHARS;
+  for (const arg of argv) {
+    if (shown.length === SHOWN_ARGS || room <= 0) break;
+    shown.push(arg.slice(0, room));
+    room -= shown.at(-1)!.length;
+  }
+  return { argv: shown, cut: shown.length < argv.length || shown.some((arg, index) => arg !== argv[index]) };
+}
+
+/** The card without the error of a withdrawal BoiteOS did not confirm, once the request is answered or gone. */
+function settled(card: HostAccessCard): HostAccessCard {
+  const { withdrawError: _withdrawError, ...rest } = card;
+  return rest;
+}
+
+/** A command with neither its exit nor a mark that none will come: the card shows it running. */
+const waiting = (command: HostCommand): boolean => command.code === undefined && command.noExit === undefined;
+
+/**
+ * Marks the commands numbered below `n` still waiting for an exit as not
+ * started: osd runs one command at a time and writes the exit of each that
+ * started, so a later attempt means they never ran. Returns how many it marked.
+ */
+function notStarted(commands: HostCommand[], n: number): { commands: HostCommand[]; count: number } {
+  let count = 0;
+  const marked = commands.map(command => {
+    if (command.n >= n || !waiting(command)) return command;
+    count += 1;
+    return { ...command, noExit: 'not_started' as const };
+  });
+  return { commands: marked, count };
+}
 
 /** osd's measured facts, as the card shows them. Alerts osd or this side left out are counted in `alertsMore`. */
 function factsOf(raw: unknown, reply: Line): HostFacts {
@@ -153,7 +199,7 @@ export class HostAccess {
     };
     const turn = this.#core.journal.runningTurn(thread.id) ?? this.#core.journal.lastTurn(thread.id);
     const message: Message = { id: newId('msg_'), threadId: thread.id, turnId: turn!.id, role: 'assistant', parts: [partOf(card)], state: 'complete', createdAt: now };
-    const held: Held = { card, messageId: message.id, partIndex: 0, total: 0, failed: 0 };
+    const held: Held = { card, messageId: message.id, partIndex: 0, total: 0, failed: 0, exited: 0 };
     this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
       this.#core.journal.append({ type: 'message.started', threadId: thread.id, version: 1, payload: message }, () => this.#core.journal.putMessage(message));
       this.#cards.set(thread.id, held);
@@ -195,20 +241,25 @@ export class HostAccess {
       this.#disarm(held.card.requestId);
       // osd runs no command until a follower is attached: the card is open first, so no line is missed, and the agent is told once the stream answered.
       const follower = this.#follow(held);
-      this.#write(held, 'host.grant', { ...held.card, status: 'open', grant: { id: held.card.hostId, untilUnix, minutes, commands: [] } }, { minutes, untilUnix });
+      this.#write(held, 'host.grant', { ...settled(held.card), status: 'open', grant: { id: held.card.hostId, untilUnix, minutes, commands: [] } }, { minutes, untilUnix });
       if (!await follower.attached) this.#core.log('warn', `host access ${held.card.hostId}: the follow stream sent nothing yet`, { source: 'host', event: 'host.follow.slow', threadId: held.card.threadId });
       if (this.#cards.get(held.card.threadId) === held) this.#deliver(held.card.threadId, hostGrantedText(held.card.hostId, minutes, untilUnix));
       this.#log('host.granted', `Host access granted (${held.card.hostId}) for ${minutes} min`, held.card, { by, minutes });
       return { access: held.card };
-    } finally { this.#busy.delete(held.card.requestId); }
+    } finally {
+      this.#busy.delete(held.card.requestId);
+      // The expiry skips a request while its answer is under way: one that failed waits again, and expires at once when its time has come.
+      if (this.#cards.get(held.card.threadId) === held && held.card.status === 'pending') this.#arm(held);
+    }
   }
 
   /**
    * `host.close`: the owner, a paired device or the thread's own agent (access.ts
    * binds an agent to its thread). A pending request is withdrawn; an open grant
    * is revoked, and closes with osd's report when its stream says so in time.
-   * A revoke osd refuses or never answers closes nothing: the card stays open
-   * with the reason until osd's close line comes or the stream ends.
+   * A revoke osd refuses or never answers closes nothing: an open card stays
+   * open with the reason until osd's close line comes or the stream ends, and a
+   * pending one stays pending with the reason until it is answered or expires.
    */
   async close(params: RpcParams<'host.close'>, by: Principal): Promise<{ closed: boolean; access: HostAccessCard | null; reason?: string }> {
     if (by === 'plugin') throw refused('only the owner or the conversation\'s own mochi closes host access');
@@ -216,8 +267,17 @@ export class HostAccess {
     if (held === undefined || (params.requestId !== undefined && held.card.requestId !== params.requestId)) return { closed: false, access: null };
     if (held.card.status === 'pending') {
       this.#disarm(held.card.requestId);
-      await this.#call({ do: 'revoke', id: held.card.hostId }).catch(() => undefined);
-      if (this.#cards.get(params.threadId) === held) this.#settle(held, 'host.withdraw', { ...held.card, status: 'withdrawn' }, null);
+      try { await this.#call({ do: 'revoke', id: held.card.hostId }); } catch (error) {
+        const reason = messageOf(error);
+        this.#core.log('warn', `host access ${held.card.hostId}: withdrawal failed: ${reason}`, { source: 'host', event: 'host.withdraw.failed', threadId: held.card.threadId });
+        if (this.#cards.get(params.threadId) === held && held.card.status === 'pending') {
+          // Still pending: it waits for its answer or its time again, first, so a refused journal write cannot leave it there for ever.
+          this.#arm(held);
+          this.#write(held, 'host.withdraw_failed', { ...held.card, withdrawError: reason }, { reason, by });
+        }
+        return { closed: false, access: held.card, reason };
+      }
+      if (this.#cards.get(params.threadId) === held && held.card.status === 'pending') this.#settle(held, 'host.withdraw', { ...held.card, status: 'withdrawn' }, null);
       this.#log('host.withdrawn', `Host access request withdrawn (${held.card.hostId})`, held.card, { by });
       return { closed: true, access: held.card };
     }
@@ -350,10 +410,17 @@ export class HostAccess {
     if (line.ev === 'run') {
       const n = num(line.n);
       if (n === null) return null;
-      const argv = Array.isArray(line.argv) ? line.argv.slice(0, ARGV_MAX).map(arg => (typeof arg === 'string' ? arg.slice(0, ARG_MAX) : String(arg))) : [];
-      const command: HostCommand = { n, argv, cwd: str(line.cwd) ?? '/', atUnixMs: num(line.at_unix_ms) ?? Date.now() };
-      this.#write(held, 'host.run', { ...held.card, grant: { ...grant, commands: [...grant.commands, command].slice(-HOST_COMMANDS_KEPT) } }, { n, argv, cwd: command.cwd });
-      held.total += 1;
+      // The journal holds the command whole, as osd will run it: the ack says so. Only the card shortens it.
+      const argv = argvOf(line.argv);
+      const cwd = typeof line.cwd === 'string' ? line.cwd : '/';
+      const shown = shownArgv(argv);
+      const command: HostCommand = { n, argv: shown.argv, ...(shown.cut ? { argvCut: true as const } : {}), cwd: cwd.slice(0, ARG_MAX), atUnixMs: num(line.at_unix_ms) ?? Date.now() };
+      // osd runs one command at a time and numbers each attempt anew: an earlier one with no exit never started.
+      // A number seen again (an osd that reused it) replaces the attempt that never started.
+      const replaced = grant.commands.filter(earlier => earlier.n === n && waiting(earlier)).length;
+      const marked = notStarted(grant.commands.filter(earlier => earlier.n !== n), n);
+      this.#write(held, 'host.run', { ...held.card, grant: { ...grant, commands: [...marked.commands, command].slice(-HOST_COMMANDS_KEPT) } }, { n, argv, cwd });
+      held.total += 1 - marked.count - replaced;
       return n;
     } else if (line.ev === 'exit') {
       const n = num(line.n);
@@ -363,7 +430,10 @@ export class HostAccess {
       const done = (command: HostCommand): HostCommand => ({
         ...command, ...(code === null ? {} : { code }), ...(num(line.ms) === null ? {} : { ms: num(line.ms)! }), ...(tail === null ? {} : { tail: tail.slice(-HOST_TAIL_MAX) }),
       });
-      this.#write(held, 'host.exit', { ...held.card, grant: { ...grant, commands: grant.commands.map(command => (command.n === n ? done(command) : command)) } }, { n, code, ms: num(line.ms) });
+      const marked = notStarted(grant.commands, n);
+      this.#write(held, 'host.exit', { ...held.card, grant: { ...grant, commands: marked.commands.map(command => (command.n === n ? done(command) : command)) } }, { n, code, ms: num(line.ms) });
+      held.total -= marked.count;
+      held.exited = (held.exited ?? 0) + 1;
       if (code !== 0) held.failed += 1;
     } else if (line.ev === 'close') {
       const reason = CLOSE_REASONS.find(known => known === line.reason) ?? 'revoked';
@@ -375,12 +445,20 @@ export class HostAccess {
     return null;
   }
 
-  /** The grant closed: the card says why with osd's report, and the agent is told. */
+  /**
+   * The grant closed: the card says why with osd's report, and the agent is
+   * told. A command still waiting for its exit never gets one: it did not
+   * start when osd's report counts no more commands run than exits received,
+   * and it is unknown otherwise (no report, or one that ended without its exit).
+   */
   #finish(held: Held, reason: HostCloseReason, report: HostCloseReport | null): void {
     this.#followers.get(held.card.requestId)?.close();
     this.#followers.delete(held.card.requestId);
     const { closeError: _closeError, ...grant } = held.card.grant ?? { id: held.card.hostId, untilUnix: 0, minutes: held.card.suggestedMinutes, commands: [] };
-    this.#settle(held, 'host.close', { ...held.card, status: 'closed', grant: { ...grant, closed: { reason, report } } }, hostClosedText(held.card.hostId, reason, held.total, held.failed), { reason, report });
+    const allExited = report !== null && report.commands <= (held.exited ?? 0);
+    const commands = grant.commands.map(command => (waiting(command) ? { ...command, noExit: allExited ? 'not_started' as const : 'unknown' as const } : command));
+    if (allExited) held.total -= grant.commands.filter(waiting).length;
+    this.#settle(held, 'host.close', { ...held.card, status: 'closed', grant: { ...grant, commands, closed: { reason, report } } }, hostClosedText(held.card.hostId, reason, held.total, held.failed), { reason, report });
     this.#closing.get(held.card.requestId)?.();
     this.#log('host.closed', `Host access closed (${held.card.hostId}): ${reason}`, held.card, { reason, commands: held.total, failed: held.failed, changed: report?.changed.length ?? 0 });
   }
@@ -388,7 +466,7 @@ export class HostAccess {
   /** The card's last state: it leaves the cards still watched, and `text` goes to the agent. */
   #settle(held: Held, event: string, card: HostAccessCard, text: string | null, payload: Record<string, unknown> = {}): void {
     this.#cards.delete(held.card.threadId);
-    this.#write(held, event, card, payload, text);
+    this.#write(held, event, settled(card), payload, text);
     if (text !== null) this.#core.threads.deferred.deliverAnswer(card.threadId, text);
   }
 
@@ -419,7 +497,7 @@ export class HostAccess {
   }
 
   #emitUpdated(card: HostAccessCard): void {
-    this.#core.bus.emit('host.updated', { threadId: card.threadId, requestId: card.requestId, status: card.status, grant: card.grant });
+    this.#core.bus.emit('host.updated', { threadId: card.threadId, requestId: card.requestId, status: card.status, grant: card.grant, ...(card.withdrawError === undefined ? {} : { withdrawError: card.withdrawError }) });
   }
 
   #persist(): void {

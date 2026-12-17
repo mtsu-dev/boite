@@ -49,16 +49,28 @@ export interface HostFacts {
   session: string | null;
 }
 
-/** One command run under the grant: written before it starts, its exit filled in after. */
+/**
+ * One command run under the grant: written before it starts, its exit filled in after.
+ * `n` is BoiteOS's number for the attempt, never reused on a grant's stream; numbers may skip.
+ */
 export interface HostCommand {
   n: number;
+  /** As the card shows it: at most 200 arguments and 4000 characters. The journal's `host.run` event keeps it whole. */
   argv: string[];
+  /** Set when `argv` is shortened here. */
+  argvCut?: true;
   cwd: string;
   atUnixMs: number;
   code?: number;
   ms?: number;
   /** The last bytes of its output, at most `HOST_TAIL_MAX`. */
   tail?: string;
+  /**
+   * Set when no exit line will come for it. `not_started`: a later command or
+   * the close report shows it never ran (no follower acknowledged it in time).
+   * `unknown`: the grant closed without saying whether it ran.
+   */
+  noExit?: 'not_started' | 'unknown';
 }
 
 /** Why a grant closed: BoiteOS's reasons, and Boite's own when it lost the grant. */
@@ -111,6 +123,11 @@ export interface HostAccessCard {
   /** When a pending request expires. */
   expiresAt: Timestamp;
   grant: HostGrantState | null;
+  /**
+   * Why BoiteOS did not confirm taking back this pending request. It stays
+   * pending until it is answered, withdrawn or expires; gone once it is.
+   */
+  withdrawError?: string;
 }
 
 export interface HostAccessRpcMethods {
@@ -140,7 +157,7 @@ export interface HostAccessRpcMethods {
   };
   /**
    * Ends the conversation's open grant, or takes back its pending request: the owner, or that conversation's own agent.
-   * `closed: false` with `reason` when BoiteOS did not confirm the close: the grant is still open.
+   * `closed: false` with `reason` when BoiteOS did not confirm the close: the grant is still open, or the request still pending.
    */
   'host.close': {
     params: { threadId: ThreadId; requestId?: RequestId };
@@ -150,7 +167,7 @@ export interface HostAccessRpcMethods {
 
 export interface HostAccessRpcEvents {
   /** A request opened, was answered, ran a command or closed: its whole state. */
-  'host.updated': { threadId: ThreadId; requestId: RequestId; status: HostAccessStatus; grant: HostGrantState | null };
+  'host.updated': { threadId: ThreadId; requestId: RequestId; status: HostAccessStatus; grant: HostGrantState | null; withdrawError?: string };
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0');

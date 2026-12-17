@@ -16,6 +16,8 @@ export interface FakeAgentsSocket {
   received: Record<string, unknown>[];
   /** A refusal for the next request with this `do`, as osd words it. */
   refuse(op: string, why: string): void;
+  /** Holds the answer to the next request with this `do` for `ms`, refusal or not. */
+  slow(op: string, ms: number): void;
   /** Writes one line to the follower of `id`; false when none is attached. Throws for an `exit` whose `run` the follower did not ack. */
   line(id: string, value: unknown): boolean;
   /** The command numbers the follower of `id` acknowledged, in order. */
@@ -33,6 +35,7 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
   const path = join(dir, 'agents.sock');
   const received: Record<string, unknown>[] = [];
   const refusals = new Map<string, string>();
+  const delays = new Map<string, number>();
   const follows = new Map<string, Socket>();
   const acks = new Map<string, number[]>();
   const sockets = new Set<Socket>();
@@ -71,6 +74,13 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
       const host = line.host;
       received.push(host);
       const op = String(host.do);
+      const delay = delays.get(op);
+      if (delay !== undefined) {
+        delays.delete(op);
+        setTimeout(() => answer(host, op), delay);
+      } else answer(host, op);
+    });
+    const answer = (host: Record<string, unknown>, op: string) => {
       const refusal = refusals.get(op);
       if (refusal !== undefined) {
         refusals.delete(op);
@@ -106,12 +116,13 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
         write(socket, { host: { ok: true } });
         socket.end();
       }
-    });
+    };
   });
   await new Promise<void>(resolve => server.listen(path, resolve));
   const fake: FakeAgentsSocket = {
     path, received,
     refuse: (op, why) => { refusals.set(op, why); },
+    slow: (op, ms) => { delays.set(op, ms); },
     line: (id, value) => {
       const follower = follows.get(id);
       if (follower === undefined) return false;
