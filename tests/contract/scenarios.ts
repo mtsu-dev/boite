@@ -31,6 +31,7 @@ import { DOMAIN_SCENARIOS } from './domains.ts';
 import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
 import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
 import { JOB_WAKE_SCENARIOS } from './job-wakes.ts';
+import { HOST_ACCESS_SCENARIOS } from './host-access.ts';
 import { REWIND_SCENARIOS } from './rewind.ts';
 import { AGENT_CHANGES_SCENARIOS } from './agent-changes.ts';
 import { REASONING_SCENARIOS } from './reasoning.ts';
@@ -359,6 +360,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MOVE_PREVIEW_SCENARIOS,
   ...THREAD_SNOOZE_SCENARIOS,
   ...JOB_WAKE_SCENARIOS,
+  ...HOST_ACCESS_SCENARIOS,
   ...REWIND_SCENARIOS,
   ...AGENT_CHANGES_SCENARIOS,
   'group.cancelDevice answers a link nobody issued and refuses what is no Add a device link by its field': async env => {
