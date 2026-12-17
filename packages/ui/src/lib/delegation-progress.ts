@@ -1,4 +1,4 @@
-import { threadActive, threadBusy, type DelegatedAgent } from '@boite/contracts';
+import { threadActive, subagentWorking, type DelegatedAgent } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { effortName } from './format';
 
@@ -12,14 +12,14 @@ export function agentModel(store: Pick<Store, 'modelOf'>, agent: DelegatedAgent)
 
 /**
  * An idle thread alone is not evidence that its task completed. `background`:
- * its turn ended on its own background work, which wakes it, so it is still at
+ * its turn ended on background work or PR checks that will wake it, so it is still at
  * work. `interrupted`: that work ended without waking it.
  */
 export function agentProgress(agent: DelegatedAgent) {
-  const active = threadBusy(agent.thread);
+  const active = subagentWorking(agent.thread);
   const wait = agent.thread.backgroundWait ?? null;
   const status = threadActive(agent.thread.status) ? agent.thread.status
-    : wait?.state === 'waiting' ? 'background' as const
+    : active ? 'background' as const
     : wait?.state === 'interrupted' ? 'interrupted' as const
     : agent.lastTurn?.status ?? agent.thread.status;
   return {

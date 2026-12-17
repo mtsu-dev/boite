@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let port = 0;
@@ -9,14 +9,14 @@ const pages: BrowserPage[] = [];
 
 beforeAll(async () => {
   port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
 }, 90_000);
 afterAll(async () => {
   await Promise.all(pages.map((page) => page.close()));
   await server?.close();
 }, 30_000);
 
-const STORE = `(await import('/src/lib/workspace.svelte.ts')).workspace.active`;
+const STORE = `globalThis.__boiteTest.workspace.active`;
 const CHIP = '[data-testid="prompt-cache"]';
 
 /**
@@ -29,7 +29,7 @@ async function open(size: { width: number; height: number }, cache: { minutesAgo
   await page.waitFor(`!!(${STORE})?.openThread && !!document.querySelector('[data-testid="composer"]')`);
   await page.evaluate(`(async () => {
     // A language other than English loads its catalogue first.
-    await (await import('/src/lib/i18n.svelte.ts')).setLocaleSetting(${JSON.stringify(locale)});
+    await globalThis.__boiteTest.setLocaleSetting(${JSON.stringify(locale)});
     const store = ${STORE};
     const thread = store.openThread;
     // The composer's row draws the meter (and the cache clock in it) once the context matters: 75% used.

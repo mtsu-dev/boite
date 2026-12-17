@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 // The fake client seeds a paused-in-place run on `t-trace` with `team=1`:
 // scan done, review fanned out over three files with one done, fix and tests
@@ -17,7 +17,7 @@ async function capture(name: string) {
 }
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&team=1`, windowSize: { width: 1680, height: 1000 } });
   await page.waitFor(`document.querySelector('${id('thread-row')}[data-thread-id="t-trace"]')`);
 }, 60_000);
