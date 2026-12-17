@@ -11,6 +11,7 @@ import { strings as settingRequest } from './strings/en/settingRequest';
 import { strings as agentSettingRequest } from './strings/en/agentSettingRequest';
 import { strings as decisions } from './strings/en/decisions';
 import { strings as mailAccess } from './strings/en/mailAccess';
+import { strings as hostAccess } from './strings/en/hostAccess';
 import { strings as agentRights } from './strings/en/agentRights';
 import { strings as remoteBrowser } from './strings/en/remoteBrowser';
 import { strings as agentBrowser } from './strings/en/agentBrowser';
@@ -121,6 +122,7 @@ export const strings = {
   ...agentSettingRequest,
   ...decisions,
   ...mailAccess,
+  ...hostAccess,
   ...agentRights,
   ...teamRequest,
   ...teamChat,
