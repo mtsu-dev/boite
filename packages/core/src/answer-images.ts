@@ -1,7 +1,8 @@
 import { isAbsolute } from 'node:path';
 import { CHAT_PREVIEW_IMAGES, FenceScan, MAX_ANSWER_IMAGES, placementCodeLines, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { publishAnswerImage } from './artifacts.ts';
+import { sameTurnExecution } from './threads/turn-settlement.ts';
+import { prepareAnswerImage } from './artifacts.ts';
 import { mediaOf, resolveInside } from './workdir.ts';
 
 // A reply can name arbitrarily many paths. Bound misses as well as successful copies.
@@ -62,7 +63,7 @@ function candidates(cwd: string, reply: string[], copies: ReadonlySet<string>) {
 }
 
 /** Only the last assistant reply, after its last tool or compaction. An example in an earlier progress report is not a request to publish. */
-export async function publishAnswerImages(core: Core, turn: Turn): Promise<void> {
+export async function prepareAnswerImages(core: Core, turn: Turn) {
   const { threadId } = turn;
   const copies = new Set<string>();
   const reply: string[] = [];
@@ -77,25 +78,47 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
   }
   const cwd = core.threads.require(threadId).cwd;
   const { lines, sources } = candidates(cwd, reply, copies);
-  let bytes = MAX_BYTES, count = 0;
-  for (const choices of lines.values()) {
-    for (const relative of choices) {
-      if (copies.has(relative)) break;
-      const aliases = sources.get(relative);
-      if (!aliases) continue;
-      sources.delete(relative);
-      if (count >= MAX_ANSWER_IMAGES || bytes <= 0 || core.stopping || core.threads.require(threadId).cwd !== cwd) return;
-      try {
-        const image = await publishAnswerImage(core, turn, relative, bytes, aliases);
-        if (!image) return;
-        copies.add(relative);
-        count++;
-        const part = image.parts[0];
-        if (part?.type === 'artifact') bytes -= part.bytes;
-        break;
-      } catch {
-        // Missing, protected or invalid: keep the ordinary link and try the next path.
+  const images: Awaited<ReturnType<typeof prepareAnswerImage>>[] = [];
+  const eligible = () => {
+    if (core.stopping || core.journal.isClosed() || core.sharedAccess.bound(threadId)) return false;
+    const thread = core.journal.getThread(threadId);
+    return thread?.cwd === cwd && !thread.archived && !core.journal.stopRequested(turn.id)
+      && sameTurnExecution(core.journal.getTurn(turn.id), turn);
+  };
+  let bytes = MAX_BYTES, committed = false;
+  const discard = async () => {
+    if (!committed) await Promise.all(images.map(image => image.discard()));
+  };
+  try {
+    gallery: for (const choices of lines.values()) {
+      for (const relative of choices) {
+        if (copies.has(relative)) break;
+        const aliases = sources.get(relative);
+        if (!aliases) continue;
+        sources.delete(relative);
+        if (images.length >= MAX_ANSWER_IMAGES || bytes <= 0 || !eligible()) break gallery;
+        try {
+          const image = await prepareAnswerImage(core, turn, cwd, relative, bytes, aliases);
+          images.push(image);
+          copies.add(relative);
+          bytes -= image.bytes;
+          break;
+        } catch {
+          // Missing, protected or invalid: keep the ordinary link and try the next path.
+        }
       }
     }
+    if (!images.length) return;
+    return {
+      stage() {
+        if (!eligible()) return;
+        for (const image of images) image.stage();
+        core.bus.whenCommitted(() => { committed = true; });
+      },
+      discard,
+    };
+  } catch (error) {
+    await discard();
+    throw error;
   }
 }

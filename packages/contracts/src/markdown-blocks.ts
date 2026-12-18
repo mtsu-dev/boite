@@ -1,14 +1,16 @@
 import { openFence } from './fences';
 
-// A closing run of `#` after a space is not part of the title.
-export const HEADING = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/;
-
+export const HEADING = /^(#{1,6})\s+(\S.*)/;
 export const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-export const ITEM = /^(\s*)(?:[-*+]|(\d+)([.)]))\s+(.*)\r?$/;
+export const ITEM = /^(\s*)(?:[-*+]|(\d+)([.)]))\s+(.*)/;
 export const LIST_CONT = /^\s{2,}\S/;
-/** A quoted line: its text is a document of its own once the mark is off (`readQuote`). */
-export const QUOTE = /^\s*>\s?(.*)$/;
-export const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+/** A quoted line: its text is a document of its own once the mark is off (readQuote). */
+export const QUOTE = /^\s*>\s?(.*)/;
+
+export function tableDelimiter(line: string): boolean {
+  const cells = line.trim().replace(/^\||\|$/g, '').split('|');
+  return cells.every(cell => /^:?-+:?$/.test(cell.trim()));
+}
 
 // Keep the indent that determines list nesting or the opening of a fence.
 export function paragraphStart(line: string): string {
@@ -52,7 +54,7 @@ export function inlineGroups(lines: string[], code: boolean[]): number[] {
       continue;
     }
     const item = ITEM.test(line);
-    if (!item && line.includes('|') && TABLE_DELIMITER.test(lines[i + 1] ?? '')) {
+    if (!item && line.includes('|') && tableDelimiter(lines[i + 1] ?? '')) {
       i++;
       while (lines[i + 1]?.includes('|')) i++;
       list = false;

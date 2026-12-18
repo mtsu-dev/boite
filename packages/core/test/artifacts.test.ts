@@ -83,6 +83,16 @@ test('image examples, remote URLs, bad files and paths outside the folder stay l
   } finally { rmSync(outside); }
 });
 
+test('a list fence protects the example and closes before the next image', async () => {
+  for (const name of ['hidden.png', 'result.png']) writeFileSync(join(harness.dataDir, name), png);
+  const prompt = 'Gallery\n- ```md\n  ![](hidden.png)\n  ```\n\n![](result.png)';
+  const turn = await client.call('turns.start', { threadId, prompt });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(['result.png']);
+});
+
 test('a gallery keeps distinct files, the final answer and any explicit attachment', async () => {
   const paths = ['pic.png', ...Array.from({ length: 9 }, (_, i) => `v${i + 1}/pic.png`)];
   for (const [index, path] of paths.entries()) {
@@ -189,26 +199,51 @@ test('a change of folder during the first copy cannot publish the next image fro
   try {
     const turn = await client.call('turns.start', { threadId, prompt: 'Gallery\n![](first.png)\n![](second.png)' });
     await waitFor(() => core.journal.getTurn(turn.id)?.status === 'done');
-    expect(readdirSync(join(dataDir, 'artifacts'))).toEqual([]);
+    await waitFor(() => readdirSync(join(dataDir, 'artifacts')).length === 0);
   } finally { move.mockRestore(); }
 });
 
-test('Stop during an automatic copy discards the snapshot before it reaches the chat', async () => {
+test.each(['first.png', 'pic.png'])('Stop during the copy of %s discards the whole gallery', async stopped => {
   const { core, dataDir } = harness;
+  writeFileSync(join(dataDir, 'first.png'), png);
   writeFileSync(join(dataDir, 'pic.png'), png);
   const file = core.sharedAccess.file.bind(core.sharedAccess);
   const stop = spyOn(core.sharedAccess, 'file').mockImplementation((id, path, action, ...args) => {
     const permit = file(id, path, action, ...args);
-    if (action === 'publish') core.journal.requestStop(core.journal.runningTurn(id)!.id);
+    if (action === 'publish' && path === stopped) core.journal.requestStop(core.journal.runningTurn(id)!.id);
     return permit;
   });
   try {
-    const turn = await client.call('turns.start', { threadId, prompt: 'Example\n![](pic.png)' });
+    const turn = await client.call('turns.start', { threadId, prompt: 'Example\n![](first.png)\n![](pic.png)' });
     await waitFor(() => core.journal.getTurn(turn.id)?.status === 'stopped');
     expect([...core.journal.walkTurnMessages(threadId, turn.id)]
       .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
-    expect(readdirSync(join(dataDir, 'artifacts'))).toEqual([]);
+    await waitFor(() => readdirSync(join(dataDir, 'artifacts')).length === 0);
   } finally { stop.mockRestore(); }
+});
+
+test('a failed gallery write leaves no partial messages or files and the turn still finishes', async () => {
+  const { core, dataDir } = harness;
+  for (const name of ['first.png', 'last.png']) writeFileSync(join(dataDir, name), png);
+  const put = core.journal.putMessage.bind(core.journal);
+  let writes = 0;
+  const write = spyOn(core.journal, 'putMessage').mockImplementation(message => {
+    if (message.parts[0]?.type === 'artifact' && ++writes === 2) throw new Error('injected gallery failure');
+    return put(message);
+  });
+  const published: string[] = [];
+  core.bus.onCommitted((name, event) => {
+    if (name === 'message.started' && (event as Message).parts[0]?.type === 'artifact') published.push((event as Message).id);
+  });
+  try {
+    const turn = await client.call('turns.start', { threadId, prompt: 'Gallery\n![](first.png)\n![](last.png)' });
+    await waitFor(() => core.journal.getTurn(turn.id)?.status === 'done');
+    expect(writes).toBe(2);
+    expect(published).toEqual([]);
+    expect([...core.journal.walkTurnMessages(threadId, turn.id)]
+      .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
+    await waitFor(() => readdirSync(join(dataDir, 'artifacts')).length === 0);
+  } finally { write.mockRestore(); }
 });
 
 test('snapshot tickets evict old reports under the shared budget and expire even after being read', () => {

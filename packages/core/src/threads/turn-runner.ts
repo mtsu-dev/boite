@@ -2,7 +2,7 @@ import type { ProviderId, ThreadId, ThreadRetry, ThreadSummary, Turn, TurnId } f
 import type { Core } from '../core.ts';
 import { assertDriverRunnable, getDriver, releaseThread } from '../drivers/index.ts';
 import type { TurnHandle, TurnResult } from '../drivers/types.ts';
-import { publishAnswerImages } from '../answer-images.ts';
+import { prepareAnswerImages } from '../answer-images.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { reportSettlementError, settleTurn } from './turn-settlement.ts';
@@ -236,9 +236,10 @@ export class TurnRunner {
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'checkpoint', error); }
     }
     const remoteParent = this.#core.delegation.remote.parentOf(threadId);
+    let gallery: Awaited<ReturnType<typeof prepareAnswerImages>>;
     if (result.status === 'done' && !summary && !remoteParent && !thread.incognito && !thread.parentThreadId
       && !thread.councilId && !thread.teamId && !this.#core.journal.isClosed()) {
-      try { await publishAnswerImages(this.#core, running); }
+      try { gallery = await prepareAnswerImages(this.#core, running); }
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'answer images', error); }
     }
     const finished: Turn = {
@@ -258,10 +259,11 @@ export class TurnRunner {
       ? await this.threads.limitResumes.prepareChild(thread, finished, { ...result.refusal, reportedAt: answeredAt }, state.stop.signal) : undefined;
     // A quota resume refused before its agent, or before a later attempt: its parent's result commits with the failure, for the results recovery to send.
     const stageResult = child && quota && (!started || state.quota?.refused) && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
-    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult, backgroundLossSent: state.backgroundLossSent, summary };
+    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageImages: gallery?.stage, stageResult, backgroundLossSent: state.backgroundLossSent, summary };
     const completion = await settleTurn(this.#core, settlement).finally(() => {
       if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
       this.#attempts.close(threadId);
+      return gallery?.discard();
     });
     // No in-memory events or after-finish effects run before the transaction
     // commits. Even a failure in the thread write cannot publish completion twice.

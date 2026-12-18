@@ -300,7 +300,7 @@ class DrawingScan {
     // Mirrors `renderMarkdown`: a fence indented under an open list item is
     // code inside the item, never a drawing, but its lines are still code.
     const fence = openFence(line);
-    if (fence && this.#inList && LIST_CONT.test(line)) {
+    if (fence && (ITEM.test(line) || (this.#inList && LIST_CONT.test(line)))) {
       if (complete) this.#fences.line(line);
       return false;
     }

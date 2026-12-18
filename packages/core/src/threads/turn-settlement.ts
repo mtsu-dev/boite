@@ -23,6 +23,7 @@ interface Settlement {
   backgroundLossSent?: ReadonlySet<string>;
   /** A failed turn's result owed to its parent, staged with its terminal write (a quota resume refused before an attempt), unless a resume was planned. */
   stageResult?: () => void;
+  stageImages?: () => void;
   /** The summary a compact turn wrote in place of a native compaction (`threads/summary-compact.ts`). */
   summary?: SummaryOutcome;
 }
@@ -223,6 +224,11 @@ export async function settleTurn(core: Core, state: Settlement): Promise<Complet
         const { result } = state;
         if (state.backgroundLossSent && finished.status === 'done' && !result.queuedInputCancelled && !result.queuedInputInterrupted) {
           core.threads.backgroundLosses.acknowledge(running.threadId, state.backgroundLossSent);
+        }
+        if (finished.status === 'done' && state.stageImages) {
+          // Roll back a failed gallery with its events, then retry the turn without it.
+          try { state.stageImages(); }
+          catch (error) { delete state.stageImages; throw error; }
         }
         let announceResume: (() => void) | undefined;
         // Committed observers of tool and mail changes must already see the resume.

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
 import { answerPieces, placeViews, placedCaption, placedPath, turnViews, viewAt, viewPart, viewTheme, ViewPlacement } from './inline-view';
 import { filesLast } from './message-order';
+import { renderMarkdown } from './markdown';
 import { paragraphBlocks } from './message-display';
 
 let at = 0;
@@ -63,6 +64,13 @@ test.each(['Introduction\n\n  ## Tick `', '## Tick `', '> Tick `', '- Tick `', '
     expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
   },
 );
+
+test('an image in a list fence stays code and the next image is placed', () => {
+  const example = '- ```md\n  ![](hidden.png)\n  ```';
+  const blocks = paragraphBlocks(example + '\n\n![](result.png)', false);
+  expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
+  expect(renderMarkdown(example)).toContain('<li><pre data-language="md"><code>![](hidden.png)</code></pre></li>');
+});
 
 test('multiline code spans keep examples literal without hiding the following result', () => {
   expect(answerPieces(['Type \\``\n![](hidden.png)\n` here'])).toBeNull();

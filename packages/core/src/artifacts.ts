@@ -7,7 +7,6 @@ import type { Core } from './core.ts';
 import { existingInside, mediaOf } from './workdir.ts';
 import { invalidParams, notFound, refused } from './errors.ts';
 import { newId } from './ids.ts';
-import { sameTurnExecution } from './threads/turn-settlement.ts';
 import type { SharedFilePermit } from './contacts/access-policy.ts';
 
 const tooLarge = (path: string) => refused('artifacts.publish file must be at most 512 MB', { path });
@@ -150,45 +149,56 @@ export async function publishProof(core: Core, params: RpcParams<'artifacts.prov
   return publish(core, threadId, params.path, [core.secrets.maskPart(threadId, proof)]);
 }
 
-function canPublishImage(core: Core, turn: Turn): boolean {
-  return !core.stopping && !core.journal.stopRequested(turn.id) && sameTurnExecution(core.journal.getTurn(turn.id), turn)
-    && !core.sharedAccess.bound(turn.threadId);
+function recordArtifact(core: Core, turn: Turn, parts: MessagePart[], permit?: SharedFilePermit): Message {
+  const { threadId } = turn;
+  const message: Message = {
+    id: newId('msg_'), threadId, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: Date.now(), parts,
+  };
+  core.sharedAccess.published(threadId, message.id, [permit]);
+  core.journal.append({ type: 'artifact.published', threadId, version: 1, payload: message }, () => core.journal.putMessage(message));
+  return message;
 }
 
-export async function publishAnswerImage(core: Core, turn: Turn, path: string, bytes: number, answerPaths: string[]): Promise<Message | null> {
-  if (!canPublishImage(core, turn)) return null;
-  return publish(core, turn.threadId, path, [], { turn, bytes, answerPaths });
+function announceArtifact(core: Core, message: Message): void {
+  core.bus.emit('message.started', message);
+  core.bus.emit('message.completed', { threadId: message.threadId, messageId: message.id, state: 'complete' });
 }
 
-async function publish(core: Core, threadId: string, path: string | undefined, parts: MessagePart[], image?: { turn: Turn; bytes: number; answerPaths: string[] }): Promise<Message> {
+/** Prepare bytes only. The gallery enters the journal and the bus with the successful turn. */
+export async function prepareAnswerImage(core: Core, turn: Turn, cwd: string, path: string, bytes: number, answerPaths: string[]) {
+  const permit = core.sharedAccess.file(turn.threadId, path, 'publish');
+  const { part, stored } = await snapshot(core, cwd, path, permit, bytes);
+  if (!stored || part.type !== 'artifact') throw new Error('Expected an image snapshot');
+  part.answerPaths = answerPaths;
+  return {
+    bytes: part.bytes,
+    stage() {
+      permit?.check();
+      announceArtifact(core, recordArtifact(core, turn, [part], permit));
+    },
+    discard: () => unlink(stored).catch(() => {}),
+  };
+}
+
+async function publish(core: Core, threadId: string, path: string | undefined, parts: MessagePart[]): Promise<Message> {
   const method = parts.length ? 'artifacts.prove' : 'artifacts.publish';
   const thread = core.threads.require(threadId);
   const permit = path === undefined ? undefined : core.sharedAccess.file(thread.id, path, 'publish');
   if (thread.archived) throw refused(`${method} needs an active thread`, { threadId });
-  const turn = image?.turn ?? core.journal.lastTurn(thread.id);
+  const turn = core.journal.lastTurn(thread.id);
   if (!turn) throw refused(`${method} needs a thread with a turn`, { threadId });
   if (path === undefined && !parts.length) throw invalidParams('artifacts.publish.path: expected a file path', { field: 'path' });
-  const file = path === undefined ? undefined : await snapshot(core, thread.cwd, path, permit, image?.bytes);
+  const file = path === undefined ? undefined : await snapshot(core, thread.cwd, path, permit);
   let committed = false;
   try {
     if (core.threads.require(thread.id).archived) throw refused(`${method} needs an active thread`, { threadId });
-    if (image && (!canPublishImage(core, turn) || core.threads.require(thread.id).cwd !== thread.cwd)) {
-      throw refused('The answer no longer owns this folder', { threadId });
-    }
     permit?.check();
-    if (image && file?.part.type === 'artifact') file.part.answerPaths = image.answerPaths;
-    const message: Message = {
-      id: newId('msg_'), threadId: thread.id, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: Date.now(),
-      parts: file ? [...parts, file.part] : parts,
-    };
-    core.sharedAccess.published(thread.id, message.id, [permit]);
-    core.journal.append({ type: 'artifact.published', threadId: thread.id, version: 1, payload: message }, () => core.journal.putMessage(message));
+    const message = recordArtifact(core, turn, file ? [...parts, file.part] : parts, permit);
     committed = true;
-    if (!image && core.threads.runner.handles.has(thread.id) && core.journal.getTurn(turn.id)?.status === 'running') {
+    if (core.threads.runner.handles.has(thread.id) && core.journal.getTurn(turn.id)?.status === 'running') {
       core.threads.runner.answerAfter.set(turn.id, message.createdAt);
     }
-    core.bus.emit('message.started', message);
-    core.bus.emit('message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
+    announceArtifact(core, message);
     return message;
   } finally {
     if (!committed && file?.stored) await unlink(file.stored).catch(() => {});

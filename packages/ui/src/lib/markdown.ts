@@ -1,4 +1,4 @@
-import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, TABLE_DELIMITER, displayMathBlock, paragraphStart } from '@boite/contracts';
+import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, tableDelimiter, displayMathBlock, paragraphStart } from '@boite/contracts';
 export { HEADING, ITEM, LIST_CONT, QUOTE, RULE } from '@boite/contracts';
 import { inline, mathHtml } from './markdown-inline';
 import { FenceScan, closesFence, fenceLanguage, openFence, type Fence } from './fences';
@@ -28,6 +28,11 @@ function escape(text: string): string {
 }
 
 
+// A closing run of # after a space is not part of the title.
+function headingTitle(heading: RegExpExecArray): string {
+  return heading[2]!.trimEnd().replace(/\s#+$/, '').trimEnd();
+}
+
 /** The anchor a heading titled `title` gets: what a `#fragment` link to it names. */
 function headingId(title: string): string {
   return title.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').trim().replace(/\s+/g, '-');
@@ -47,7 +52,7 @@ export function headingAt(text: string, id: string): number {
     for (let quoted = QUOTE.exec(line); quoted; quoted = QUOTE.exec(line)) line = quoted[1] ?? '';
     if (!fences.line(line) && !fences.inside) {
       const heading = HEADING.exec(line);
-      if (heading && headingId(heading[2] ?? '') === id) return start;
+      if (heading && headingId(headingTitle(heading)) === id) return start;
     }
     if (end < 0) break;
     start = end + 1;
@@ -325,13 +330,13 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
     // An indented line under an open item belongs to the item, a fence included: there it
     // stays code, never a drawing, so streaming has nothing to hold back (`DrawingScan`).
     const followsItem = root !== null && LIST_CONT.test(line);
-    const fence = readFence(lines, index, rich, copyLabel, !followsItem);
-    if (fence && followsItem) {
+    const fence = readFence(lines, index, rich, copyLabel, !followsItem && !item);
+    if (fence && !item && followsItem) {
       list?.appendBlock(fence.html);
       index = fence.end;
       continue;
     }
-    if (fence) {
+    if (fence && !item) {
       flushAll();
       html?.push(fence.html());
       index = fence.end;
@@ -357,7 +362,7 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
       flushAll();
       if (html) {
         const level = Math.min(6, (heading[1]?.length ?? 1) + 2);
-        const title = heading[2] ?? '';
+        const title = headingTitle(heading);
         const id = rich ? ` id="${escape(headingId(title))}"` : '';
         html.push(`<h${level}${id}>${inline(title, rich)}</h${level}>`);
       }
@@ -387,7 +392,11 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
         if (!root || item.delimiter !== root.delimiter) listStart = index;
         root = item;
       }
-      list?.add(item);
+      list?.add(fence ? { ...item, text: '' } : item);
+      if (fence) {
+        list?.appendBlock(fence.html);
+        index = fence.end;
+      }
       continue;
     }
 
@@ -466,7 +475,7 @@ function readQuote(lines: string[], start: number, rich: boolean, copyLabel?: st
 function readTable(lines: string[], start: number, rich: boolean): Block | null {
   const head = lines[start] ?? '';
   const delimiter = lines[start + 1] ?? '';
-  if (!head.includes('|') || !TABLE_DELIMITER.test(delimiter) || ITEM.test(head)) return null;
+  if (!head.includes('|') || !tableDelimiter(delimiter) || ITEM.test(head)) return null;
   const body: string[] = [];
   let cursor = start + 2;
   while (cursor < lines.length) {

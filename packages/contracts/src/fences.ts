@@ -2,11 +2,11 @@
  * The fenced code block grammar every reader of an answer shares: the streaming
  * paragraph scan, the Markdown renderer, view placement, the goal marker and
  * the code copy buttons. A run of three or more backticks or tildes opens a
- * block after at most three spaces, followed by an info string (no backtick in
+ * block after at most three spaces and an optional list marker, followed by an info string (no backtick in
  * a backtick fence's). The block closes on a line of the same character, at
  * least as long, with nothing after it.
  */
-const OPEN = /^( {0,3})(`{3,}|~{3,})(.*)\r?$/;
+const OPEN = /^( {0,3}(?:(?:[-*+]|\d+[.)])[ \t]+)?)(`{3,}|~{3,})(.*)\r?$/;
 const CLOSE = /^ {0,3}(`{3,}|~{3,})[\t ]*\r?$/;
 
 export interface Fence {
@@ -30,7 +30,10 @@ export function openFence(line: string): Fence | null {
 
 /** Whether this line closes `fence`. */
 export function closesFence(line: string, fence: Fence): boolean {
-  const run = CLOSE.exec(line)?.[1];
+  // A list marker contributes to the indentation of the entire example.
+  let prefix = 0;
+  if (fence.indent > 3) while (prefix < fence.indent && line[prefix] === ' ') prefix++;
+  const run = CLOSE.exec(line.slice(prefix))?.[1];
   return run !== undefined && run[0] === fence.marker[0] && run.length >= fence.marker.length;
 }
 
