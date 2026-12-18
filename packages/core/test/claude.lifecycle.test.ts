@@ -173,15 +173,17 @@ describe('claude driver', () => {
   // A CLI in a SessionStart hook answers no interrupt until the hook ends, and
   // its stream ends only once the process is gone, as the real SDK's does.
   test.each([
-    { name: 'a SessionStart hook it reported', hook: true, threshold: false, interrupts: 0, within: 700 },
-    { name: 'the check of its compaction threshold', hook: false, threshold: true, interrupts: 0, within: 700 },
-    { name: 'a hold it did not report', hook: false, threshold: false, interrupts: 1, within: 2_500 },
+    { name: 'a SessionStart hook it reported', hook: 'before', threshold: false, interrupts: 0, within: 700 },
+    { name: 'its boot, met by a SessionStart hook', hook: 'after', threshold: false, interrupts: 1, within: 700 },
+    { name: 'the check of its compaction threshold', hook: 'none', threshold: true, interrupts: 0, within: 700 },
+    { name: 'a hold it did not report', hook: 'none', threshold: false, interrupts: 1, within: 2_500 },
   ])('a stop the CLI cannot take during $name ends its process', async ({ hook, threshold, interrupts, within }) => {
     const client = await harness.connect();
     const threadId = await claudeThread(client);
     if (threshold) await client.call('settings.set', { autoCompact: { tokens: 200_000, moments: ['cache-expiry'] } });
     let cli: ChildProcess | null = null;
     let stuck: FakeQuery | null = null;
+    const hookStarted = sdk({ type: 'system', subtype: 'hook_started', hook_id: 'h1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart', session_id: 'sess-hook' });
     scripted((fake, options) => {
       // The threshold's probe answers at once and runs no hook.
       if (options.persistSession === false || stuck !== null) return;
@@ -194,7 +196,7 @@ describe('claude driver', () => {
         env: { ...process.env }, signal: new AbortController().signal,
       });
       child.once('exit', () => fake.end());
-      if (hook) fake.emit(sdk({ type: 'system', subtype: 'hook_started', hook_id: 'h1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart', session_id: 'sess-hook' }));
+      if (hook === 'before') fake.emit(hookStarted);
       cli = child as unknown as ChildProcess;
     }, (fake, prompt, index) => { if (fake !== stuck) answerEach('sess-next')(fake, prompt, index); });
 
@@ -204,6 +206,7 @@ describe('claude driver', () => {
     await Bun.sleep(50);
     const stoppedAt = Date.now();
     await client.call('turns.stop', { threadId });
+    if (hook === 'after') { await Bun.sleep(100); (stuck as FakeQuery | null)?.emit(hookStarted); }
     const done = await finished;
     expect(done.status).toBe('stopped');
     expect((stuck as FakeQuery | null)?.interrupts).toBe(interrupts);

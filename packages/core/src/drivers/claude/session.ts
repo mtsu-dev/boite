@@ -622,7 +622,7 @@ export class ClaudeSession {
     // A refusal swapped the session to another model: the next turn's `applyLive` asks for the thread's own again.
     const fellBack = sessionFallbackModel(message);
     if (fellBack !== null && this.#applied !== null) this.#applied.model = fellBack;
-    this.#startHooks.note(message);
+    if (this.#startHooks.note(message) && this.#closing) void this.#stopCli();
     if (message.subtype === 'hook_response') (this.#head()?.ctx ?? this.#ctx).hook?.(hookReport(message));
   }
 

@@ -13,14 +13,20 @@ export const STOP_GRACE_MS = 3_000;
  */
 const INTERRUPT_ANSWER_MS = 1_000;
 
-/** The SessionStart hooks the CLI reported and has not finished: no prompt has run yet. */
+/**
+ * The SessionStart hooks the CLI reported and has not finished. It answers no
+ * interrupt meanwhile, so a stop during one, or sent while the CLI booted and
+ * met by the first of them, ends the CLI instead of waiting on them.
+ */
 export class StartHooks {
   readonly #running = new Set<string>();
 
-  note(message: Extract<SDKMessage, { type: 'system' }>): void {
+  /** True while a SessionStart hook still runs after `message`. */
+  note(message: Extract<SDKMessage, { type: 'system' }>): boolean {
     if (message.subtype === 'hook_started' && message.hook_event === 'SessionStart') this.#running.add(message.hook_id);
     else if (message.subtype === 'hook_response') this.#running.delete(message.hook_id);
     else if (message.subtype === 'init') this.#running.clear();
+    return this.running;
   }
 
   get running(): boolean {
