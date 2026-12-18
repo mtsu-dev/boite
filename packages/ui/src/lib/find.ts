@@ -1,6 +1,7 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
 import { promptText, readProof, visibleAnswer } from './message-display';
 import { planOf } from './plan';
+import { choicesLabel } from './choices-label';
 import { messageChoices, partChoices, settledText } from './unasked-choices';
 import { fill, strings } from './strings';
 
@@ -54,7 +55,8 @@ function readable(message: Message): { part: number; text: string; command?: str
   // The note under the answer reads after its last part, so it counts as the part past them: its own entry, never
   // merged with a proof's or missing when the message ends on a tool, on the row that draws the message's end.
   const choices = messageChoices(message);
-  if (choices.length) read.push({ part: message.parts.length, text: [strings.chat.choices.title, ...choices.flatMap(choice => (choice.other ? [choice.chosen, choice.other] : [choice.chosen]))].join('\n') });
+  // As drawn: the pill's count, then each choice and its other reading; the "or" between them is not read (`data-find-skip`).
+  if (choices.length) read.push({ part: message.parts.length, text: [choicesLabel(choices.length), ...choices.flatMap(choice => (choice.other ? [choice.chosen, choice.other] : [choice.chosen]))].join('\n') });
   return read;
 }
 
@@ -103,7 +105,7 @@ export function findRanges(root: Node, query: string): Range[] {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = findText(node.nodeValue ?? '');
     const first = text.indexOf(needle);
-    if (first < 0 || node.parentElement?.closest('.proof-output, .proof button, .proof .command')) continue;
+    if (first < 0 || node.parentElement?.closest('.proof-output, .proof button, .proof .command, [data-find-skip]')) continue;
     for (let at = first; at >= 0; at = text.indexOf(needle, at + needle.length)) {
       const range = document.createRange();
       range.setStart(node, at);
@@ -158,7 +160,7 @@ export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[]
     const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const value = node.nodeValue ?? '';
-      if (!value || node.parentElement?.closest('.proof-output, .proof button')) continue;
+      if (!value || node.parentElement?.closest('.proof-output, .proof button, [data-find-skip]')) continue;
       nodes.push({ node, start: text.length, end: text.length + value.length });
       text += value;
     }

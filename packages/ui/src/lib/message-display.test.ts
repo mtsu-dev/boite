@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { proofPart, type Message, type Turn } from '@boite/contracts';
 import { claudeKeywords, isSteeringMessage, lastAnswer, lastAnswerTurn, lastLined, promptSegments, sliceSegments, visibleAnswer, visibleUserText } from './message-display';
+import { copiedText } from './unasked-choices';
 
 test('the keywords count only for a Claude model run by Claude Code', () => {
   expect(claudeKeywords('claude-sdk', 'claude-opus-5-5')).toBe(true);
@@ -166,8 +167,8 @@ test('the last answer is the newest turn that said something, its text parts joi
     said('m-4', 'u-2', 'user', [{ type: 'text', text: 'second' }]),
     said('m-5', 'u-2', 'assistant', [{ type: 'tool', toolId: 'k-1', name: 'Read', input: {}, status: 'running' } as never])
   ];
-  expect(lastAnswer(messages)).toBe('Answer one.\n\nAnd more. [BOITE_GOAL_COMPLETE]');
-  expect(lastAnswer(messages.slice(0, 1))).toBe('');
+  expect(lastAnswer(messages, copiedText)).toBe('Answer one.\n\nAnd more. [BOITE_GOAL_COMPLETE]');
+  expect(lastAnswer(messages.slice(0, 1), copiedText)).toBe('');
 });
 
 test('the line a timeline ends on is the last done turn drawn with one, past markers, folded wakes and cache pings', () => {

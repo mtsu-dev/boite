@@ -2,10 +2,11 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { messageSearchTerms, proofPart, type Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
-import { findRanges, paintMessageSearch, unfold } from '../lib/find';
+import { findHits, findRanges, paintMessageSearch, unfold } from '../lib/find';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
+import UnaskedChoices from './UnaskedChoices.svelte';
 import { SPLIT_FROM, TimelineRows, textSlice, type TextSlice } from '../lib/timeline-rows';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -575,6 +576,10 @@ test('choices the agent made unasked are one note under the whole answer once it
   expect(pill.getAttribute('aria-expanded')).toBe('false');
   expect(drawer.inert).toBe(true);
   expect(pill.getAttribute('aria-controls')).toBe(drawer.id);
+  // Find counts the note as drawn: the pill's words and the rows, never the "or" between a choice and its reading.
+  const read = findHits([message], 'or').filter(hit => hit.part === message.parts.length);
+  expect(read).toHaveLength(2);
+  expect(findRanges(note, 'or')).toHaveLength(read.length);
   // A match in the closed note opens it, so the words found are seen.
   const found = paintMessageSearch(document.body, messageSearchTerms('warm start'));
   expect(note.contains(found?.startContainer ?? null)).toBe(true);
@@ -610,6 +615,13 @@ test('choices the agent made unasked are one note under the whole answer once it
   expect(store.composerStates[message.threadId]?.text).toBe(prefilled);
   expect(store.composerStates[message.threadId]?.selection).toEqual({ start: prefilled.length, end: prefilled.length });
   expect(sent).not.toHaveBeenCalled();
+});
+
+test('in a conversation with no composer the other reading is words, not a button that would fill a box nobody sees', () => {
+  mounted = mount(UnaskedChoices, { target: document.body, props: { choices: [{ chosen: 'Kept CSV', other: 'Drop CSV' }] } });
+  flushSync();
+  expect(document.querySelector('[data-testid=unasked-choice-other]')).toBeNull();
+  expect(document.querySelector('[data-testid=unasked-choice-text]')?.textContent).toBe('Drop CSV');
 });
 
 test('an empty or malformed decisions fence draws nothing at all; one quoted inside another block stays in the answer as written', async () => {

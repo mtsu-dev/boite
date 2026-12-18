@@ -16,8 +16,11 @@
  */
 import type { Message, MessagePart } from '@boite/contracts';
 import { closesFence, fenceLanguage, openFence, FenceScan } from './fences';
-import { visibleAnswer } from './message-display';
+import { visibleAnswer, type AnswerReader } from './message-display';
 import { parseNative } from './native-blocks';
+
+/** The most rows a note lists, whatever the agent wrote: the instruction asks for three at most, the note holds it to that. */
+export const MAX_CHOICES = 3;
 
 export interface UnaskedChoice {
   /** What the agent did. */
@@ -77,8 +80,15 @@ export function partChoices(part: { text: string }, shown: string): { text: stri
   return result;
 }
 
-/** Every choice of a message's settled text parts, in the order it wrote them: what its note lists. */
+/** The first `MAX_CHOICES` choices of a message's settled text parts, in the order it wrote them: what its note lists. */
 export function messageChoices(message: Message): UnaskedChoice[] {
   if (message.role !== 'assistant') return [];
-  return message.parts.flatMap(part => part.type === 'text' && settledText(message, part) ? partChoices(part, visibleAnswer(part.text)).choices : []);
+  return message.parts.flatMap(part => part.type === 'text' && settledText(message, part) ? partChoices(part, visibleAnswer(part.text)).choices : []).slice(0, MAX_CHOICES);
 }
+
+
+/** One text part of an answer as a copy takes it: as the page shows it, so a settled part's fences, drawn as the note, stay out. */
+export const copiedText: AnswerReader = (message, part) => {
+  const shown = visibleAnswer(part.text);
+  return settledText(message, part) ? partChoices(part, shown).text : shown;
+};

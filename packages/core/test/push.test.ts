@@ -327,6 +327,8 @@ test('public HTTPS origin is validated, used for QR links and accepted by the so
 test('a notification reads code fences as their content, in linear time on many fences', () => {
   expect(notificationExcerpt('Done:\n```ts\nconst x = 1;\n```\nThen `y`.')).toBe('Done: const x = 1; Then y.');
   expect(notificationExcerpt('Run ```sh\nbun test')).toBe('Run bun test');
+  // The choices an agent made unasked are a note under its answer, not words of it.
+  expect(notificationExcerpt('Done.\n\n```decisions\nKept CSV | Replace CSV\n```')).toBe('Done.');
   const started = performance.now();
   notificationExcerpt('```'.repeat(50_000));
   expect(performance.now() - started).toBeLessThan(500);

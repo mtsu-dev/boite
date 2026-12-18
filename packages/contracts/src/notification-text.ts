@@ -36,7 +36,8 @@ export function notificationExcerpt(markdown: string, max = NOTIFICATION_TEXT_CH
 }
 
 /**
- * Code fences replaced by their content, an unclosed one running to the end.
+ * Code fences replaced by their content, an unclosed one running to the end;
+ * a ```decisions fence (the choices an agent made unasked) by nothing.
  * Scanned by hand: a regular expression for this backtracks on many fences.
  */
 function unfence(text: string): string {
@@ -48,7 +49,9 @@ function unfence(text: string): string {
     if (line < 0) return out + text.slice(at);
     const close = text.indexOf('```', line + 1);
     const end = close < 0 ? text.length : close;
-    out += `${text.slice(at, open)} ${text.slice(line + 1, end)} `;
+    // A ```decisions fence is drawn as a note under the answer, not read as its words.
+    const quoted = text.slice(open + 3, line).trim().toLowerCase() === 'decisions' ? '' : text.slice(line + 1, end);
+    out += `${text.slice(at, open)} ${quoted} `;
     at = close < 0 ? text.length : close + 3;
   }
 }

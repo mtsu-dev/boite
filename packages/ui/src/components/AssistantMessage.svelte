@@ -47,6 +47,7 @@
   import { messageChoices } from '../lib/unasked-choices';
   import { focusComposer } from '../lib/focus';
   import UnaskedChoices from './UnaskedChoices.svelte';
+  import { composerShown } from '../lib/composer-reach';
 
   /**
    * An assistant or system message in the timeline: the model that wrote it,
@@ -157,6 +158,7 @@
    * one note under its body, drawn by the row that draws the message's end.
    */
   const choices = $derived(end === message.parts.length && !(slice && from === end - 1 && slice.end !== undefined) ? messageChoices(message) : []);
+  const composes = composerShown();
   const takeOther = (other: string) => {
     store.appendComposerText(threadId, fill(strings.chat.choices.prompt, { other }));
     focusComposer({ typing: true });
@@ -375,7 +377,7 @@
     {/if}
     {/if}
   {/each}
-  {#if choices.length}<div class="part" data-kind="choices"><UnaskedChoices {choices} onpick={takeOther} /></div>{/if}
+  {#if choices.length}<div class="part" data-kind="choices"><UnaskedChoices {choices} onpick={composes() ? takeOther : undefined} /></div>{/if}
 </div>
 
 <style>

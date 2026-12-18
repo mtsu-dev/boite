@@ -381,7 +381,6 @@ export const fr: Translation = {
     errorServerHint: 'Réessayez dans un instant.',
     errorDetails: 'Détails techniques',
     failedAttempts: '{count} tentatives en échec',
-    /** A Mermaid block of an answer, drawn (`lib/rich-markdown.ts`). */
     choices: {
       title: 'Choix que vous n’avez pas demandés',
       one: '1 choix que vous n’avez pas demandé',
@@ -390,6 +389,7 @@ export const fr: Translation = {
       takeOther: 'Prendre l’autre lecture',
       prompt: 'Prends l’autre lecture : {other}'
     },
+    /** A Mermaid block of an answer, drawn (`lib/rich-markdown.ts`). */
     diagram: {
       label: 'Diagramme',
       showCode: 'Code',

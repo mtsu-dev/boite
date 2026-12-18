@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import { archiveThread, reopenLastArchived } from './archive';
 import { openArchived } from './archived-view.svelte';
 import { lastAnswer } from './message-display';
+import { copiedText } from './unasked-choices';
 import { listGone } from './list-absent';
 import { drawnProjects, drawnRows, sidebarRows, stepAround } from './sidebar-rows.svelte';
 import { focusComposer, focusWithin } from './focus';
@@ -179,7 +180,7 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'terminal-next-tab', label: () => strings.keyboard.commands.terminalNextTab, ownerOnly: true },
   { id: 'terminal-previous-tab', label: () => strings.keyboard.commands.terminalPreviousTab, ownerOnly: true },
   { id: 'reopen-thread', label: () => strings.keyboard.commands.reopenThread, run: (store) => { void reopenLastArchived(store); } },
-  { id: 'copy-answer', label: () => strings.keyboard.commands.copyAnswer, run: (store) => { const open = store.openThread; if (open) { const text = lastAnswer(open.messages); if (text) void store.copy(text); } } },
+  { id: 'copy-answer', label: () => strings.keyboard.commands.copyAnswer, run: (store) => { const open = store.openThread; if (open) { const text = lastAnswer(open.messages, copiedText); if (text) void store.copy(text); } } },
   // A new thread has nothing to find in yet: there the same chord picks its project.
   { id: 'find', label: () => strings.keyboard.commands.find, run: (store) => {
     const open = store.openThread;

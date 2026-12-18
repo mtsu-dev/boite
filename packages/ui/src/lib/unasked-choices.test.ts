@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
-import { messageChoices, splitChoices } from './unasked-choices';
+import { MAX_CHOICES, copiedText, messageChoices, splitChoices } from './unasked-choices';
+import { hasTurnAnswer, turnAnswer } from './message-display';
 import { shownText } from './timeline-rows';
 
 test('a closed top-level decisions fence leaves the text with its rows, wherever it stands, one gap kept between paragraphs', () => {
@@ -29,4 +30,16 @@ test('only a settled answer loses its fence to the note: a part being written ke
   expect(messageChoices(message)).toEqual([{ chosen: 'Kept A', other: 'Drop A' }]);
   // A user's own prompt is never read for choices.
   expect(messageChoices({ ...message, role: 'user' })).toEqual([]);
+});
+
+test('a note lists three choices at most, however many the fences hold, and a copy of the answer leaves them out', () => {
+  const message: Message = { id: 'm', threadId: 't', turnId: 'u', role: 'assistant', state: 'complete', createdAt: 0, parts: [
+    { type: 'text', text: 'Done.\n\n```decisions\nA | a\nB | b\n```' },
+    { type: 'text', text: '```decisions\nC | c\nD | d\n```' }
+  ] };
+  expect(messageChoices(message).map(choice => choice.chosen)).toEqual(['A', 'B', 'C']);
+  expect(MAX_CHOICES).toBe(3);
+  // The copy takes what the page shows: the words, not the fences that became the note.
+  expect(turnAnswer([message], 'u', copiedText)).toBe('Done.');
+  expect(hasTurnAnswer([{ ...message, parts: [message.parts[1]!] }], 'u', copiedText)).toBe(false);
 });
