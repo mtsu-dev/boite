@@ -242,10 +242,7 @@
     );
   }
   // Resolve shortcuts from the full order, including rows outside the mounted window.
-  $effect(() => {
-    sidebarRows.resolve = contactsSide ? null : computeRows;
-    return () => { sidebarRows.resolve = null; sidebarRows.release(); };
-  });
+  $effect(() => sidebarRows.attach(computeRows));
   /** Alt down shows the rows' numbers and freezes where they lead; up, a lost focus or a hidden window lets them go. */
   function altDown(event: KeyboardEvent) {
     if (altAlone(event)) { if (!event.repeat) sidebarRows.hold(); }

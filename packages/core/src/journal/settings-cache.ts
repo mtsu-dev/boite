@@ -20,7 +20,7 @@ export class SettingsCache {
   readonly #prefixSeen = new Set<string>();
   readonly #prefixesLoaded = new Set<string>();
   #stamp = '';
-  #batchDepth = 0;
+  #batch = false;
 
   constructor(private readonly db: Database) {}
 
@@ -32,15 +32,23 @@ export class SettingsCache {
     }
   }
 
+  // A transaction can commit or roll back before the next lookup. Stop sharing
+  // the batch stamp and check it again on the first read outside the transaction.
+  #inTransaction(): boolean {
+    if (!this.db.inTransaction) return false;
+    this.#batch = false;
+    return true;
+  }
+
   /** Run a read-only batch against one verified settings stamp. */
   withBatch<T>(fn: () => T): T {
-    if (this.db.inTransaction) return fn();
-    if (this.#batchDepth === 0) this.#sync();
-    this.#batchDepth += 1;
+    if (this.#inTransaction() || this.#batch) return fn();
+    this.#sync();
+    this.#batch = true;
     try {
       return fn();
     } finally {
-      this.#batchDepth -= 1;
+      this.#batch = false;
     }
   }
 
@@ -59,21 +67,19 @@ export class SettingsCache {
   #lookup(key: string): string | typeof MISSING {
     // A rollback also rolls back the trigger counter. A later write could
     // reuse the same revision, so never cache an uncommitted value.
-    if (this.#batchDepth === 0) {
-      if (this.db.inTransaction) return this.#read(key);
-      this.#sync();
-    }
+    if (this.#inTransaction()) return this.#read(key);
+    if (!this.#batch) this.#sync();
     const cached = this.#entries.get(key);
     if (cached !== undefined) return cached;
     const colon = key.indexOf(':');
     if (colon > 0) {
       const prefix = key.slice(0, colon + 1);
       if (this.#prefixesLoaded.has(prefix)) return MISSING;
-      if (this.#batchDepth && this.#prefixSeen.has(prefix)) {
+      if (this.#batch && this.#prefixSeen.has(prefix)) {
         this.#loadPrefix(prefix);
         return this.#entries.get(key) ?? MISSING;
       }
-      if (this.#batchDepth) this.#prefixSeen.add(prefix);
+      if (this.#batch) this.#prefixSeen.add(prefix);
     }
     const value = this.#read(key);
     this.#entries.set(key, value);
@@ -86,7 +92,7 @@ export class SettingsCache {
   }
 
   #write(key: string, nextValue: string | typeof MISSING, write: () => void): void {
-    if (this.db.inTransaction) return write();
+    if (this.#inTransaction()) return write();
     this.#sync();
     const beforeDv = this.#stamp.split(':')[1];
     write();

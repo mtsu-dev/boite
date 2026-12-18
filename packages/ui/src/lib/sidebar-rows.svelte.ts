@@ -18,14 +18,27 @@ const same = (a: SidebarRow, b: SidebarRow) => a.store === b.store && a.threadId
  * does nothing rather than open whatever took its place.
  */
 class SidebarRows {
-  resolve = $state.raw<((limit: number) => SidebarRow[]) | null>(null);
+  #resolve = $state.raw<((limit: number) => SidebarRow[]) | null>(null);
+  #last: SidebarRow[] = [];
   frozen = $state.raw<SidebarRow[] | null>(null);
   // Only holding Alt needs live membership for every numbered row.
   #drawn = $derived(this.frozen ? this.all() : []);
 
-  get list(): SidebarRow[] { return this.resolve?.(9).slice(0, 9) ?? []; }
+  get list(): SidebarRow[] { return this.#resolve?.(9).slice(0, 9) ?? this.#last; }
   get held(): boolean { return this.frozen !== null; }
-  all(): SidebarRow[] { return this.resolve?.(Infinity) ?? []; }
+  all(): SidebarRow[] { return this.#resolve?.(Infinity) ?? []; }
+
+  /** Full-page Settings and phone Agents replace the sidebar. Keep only the digit targets. */
+  attach(resolve: (limit: number) => SidebarRow[]): () => void {
+    this.#last = [];
+    this.#resolve = resolve;
+    return () => {
+      if (this.#resolve !== resolve) return;
+      this.#last = this.list;
+      this.#resolve = null;
+      this.release();
+    };
+  }
 
   hold(): void { this.frozen ??= this.list; }
   release(): void { this.frozen = null; }

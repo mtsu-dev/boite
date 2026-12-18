@@ -212,7 +212,10 @@ export function runCommand(store: Store, id: string, inShell: boolean): void {
   if (!store.owner && command?.ownerOnly) return;
   if (threadCommands.has(id)) {
     const target = sidebarRows.target(Number(id.slice('thread-'.length)));
-    if (target) { store.showChat(); void workspace.select(target.store, target.threadId); }
+    if (target && workspace.machines.some(machine => machine.store === target.store)) {
+      store.showChat();
+      void workspace.select(target.store, target.threadId);
+    }
     return;
   }
   command?.run?.(store, inShell);
