@@ -1883,6 +1883,10 @@ the trigger's configuration has stayed the same since that revision.
   same project. When multiple pull requests trigger during cooldown or while
   busy, up to 20 distinct pull request URLs coalesce into one wake (`additional`).
   There is no second polling loop.
+- Incidents triggers (`{ kind: 'incidents', projectId, criticalOnly }`) follow
+  `incidents.changed` of a granted project while the `incidents` experiment is
+  on, quote numbers and states only, and never wake on the mochi's own changes
+  ([incidents](incidents.md#mochis)).
 
 Explicit triggers use the regular event wake checks for pauses, archived
 profiles, budget, provider availability and grants, independently of the

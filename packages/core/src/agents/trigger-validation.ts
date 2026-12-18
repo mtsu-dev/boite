@@ -27,7 +27,8 @@ function sourceOf(value: AgentTriggerSource): AgentTriggerSource {
     if (!events.length) throw invalidParams('source.events: expected at least one pull request event');
     return { kind: 'pr', projectId, events };
   }
-  throw invalidParams('source.kind: expected webhook, file, pr or mail');
+  if (value.kind === 'incidents') return { kind: 'incidents', projectId, criticalOnly: value.criticalOnly === undefined ? false : boolean(value.criticalOnly, 'source.criticalOnly') };
+  throw invalidParams('source.kind: expected webhook, file, pr, mail or incidents');
 }
 
 /** A Mail trigger's sort, its shape only: whether the mochi may run that model is checked with the mochi (mail/mailboxes.ts). */

@@ -9,8 +9,10 @@ export const fr: Translation = {
       name: 'Nom',
       task: 'Que doit faire le mochi ?',
       source: 'Source de l\'événement',
-      kinds: { webhook: 'Webhook', file: 'Fichiers du projet', pr: 'Pull requests', mail: 'Mail' },
+      criticalOnly: 'Seulement les incidents P0 et P1 actifs',
+      kinds: { incidents: 'Incidents', webhook: 'Webhook', file: 'Fichiers du projet', pr: 'Pull requests', mail: 'Mail' },
       kindHints: {
+        incidents: 'Réveiller ce mochi dès qu’un incident est signalé ou mis à jour dans un projet auquel il a accès.',
         webhook: 'Une autre appli ou un service appelle son adresse web pour réveiller le mochi.',
         file: 'Le mochi se réveille quand des fichiers changent dans un de ses projets.',
         pr: 'Le mochi se réveille quand il se passe quelque chose sur une pull request de ses projets : vérifications en échec, revue, fusion.',
@@ -24,6 +26,7 @@ export const fr: Translation = {
       cooldown: 'Délai minimal entre deux réveils (secondes)',
       cooldownHint: 'Quel que soit le nombre d\'événements, ce déclencheur ne réveille pas le mochi plus souvent.',
       taskExamples: {
+        incidents: 'Vérifie l’incident et explique comment tu l’as résolu.',
         webhook: 'Par exemple : lis le rapport de déploiement et dis-moi si quelque chose a échoué.',
         file: 'Par exemple : vérifie les fichiers modifiés et liste ce qui pourrait casser la compilation.',
         pr: 'Par exemple : regarde la pull request et résume ce qui demande mon attention.',

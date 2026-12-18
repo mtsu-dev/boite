@@ -4,7 +4,7 @@
   import { isDesignPinReference, COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { runCommand } from '../lib/commands.svelte';
-  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, chipCommands, ownSlashCommand } from '../lib/composer-menus';
+  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, insertComposerReference, routeListKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, chipCommands, ownSlashCommand } from '../lib/composer-menus';
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
@@ -50,6 +50,9 @@
   import ComposerField from './ComposerField.svelte';
   import ComposerSpeechPreview from './ComposerSpeechPreview.svelte';
   import MentionMenu from './MentionMenu.svelte';
+  import IncidentMenu from './IncidentMenu.svelte';
+  import { ComposerIncidents } from '../lib/composer-incidents.svelte';
+  import { mentionQueryAt } from '../lib/incidents';
   import SlashMenu from './SlashMenu.svelte';
   import SideAnswer from './SideAnswer.svelte';
   import ComposerRuns from './ComposerRuns.svelte';
@@ -121,6 +124,7 @@
   let caret = $state(0);
   let pendingEdit: { start: number; end: number } | undefined;
   const mentions = new ComposerMentions();
+  const incidents = new ComposerIncidents();
 
   const inShell = desktopShell();
   const CHIP_COMMANDS = chipCommands();
@@ -236,6 +240,7 @@
     void text;
     slashDismissed = false;
     mentions.dismissed = false;
+    incidents.dismissed = false;
   });
 
   let mentionOpen = $derived(mentionQuery !== null && focused && !mentions.dismissed);
@@ -244,6 +249,12 @@
   let mentionProject = $derived(thread?.projectId ?? store.draft?.projectId ?? null);
 
   $effect(() => mentions.follow(mentionQuery, mentionProject, store.client));
+
+  let incidentQuery = $derived(experimentOn('incidents') && thread && !reply ? mentionQueryAt(text, caret) : null);
+  let incidentOpen = $derived(incidentQuery !== null && mentionQuery === null && focused && !incidents.dismissed);
+  $effect(() => incidents.follow(incidentOpen, thread?.id ?? null, store.client));
+  $effect(() => { void incidentQuery?.query; incidents.at = 0; });
+  let incidentItems = $derived(incidentOpen && incidentQuery ? incidents.rows(incidentQuery.query, thread?.projectId ?? null) : []);
 
   let agentItems = $derived.by((): PaletteItem[] => agentSlashItems(thread?.commands ?? []));
   let skillItems = $derived(skillSlashItems(store.brainCommands, thread?.commands ?? [], Object.keys(CHIP_COMMANDS)));
@@ -663,31 +674,19 @@
     }
     runCommand(store, item.id, inShell);
   }
-  /**
-   * The `@word` under the caret becomes `@path `, the rest of the text stays,
-   * and the caret lands after the space. The text stops matching, so the menu
-   * closes itself.
-   */
-  function pickMention(item: PaletteItem) {
-    const head = text.slice(0, caret);
-    const at = head.lastIndexOf('@');
-    if (at < 0) return;
-    const written = `${head.slice(0, at)}@${item.id} `;
-    put(written + text.slice(caret), written.length);
+  function pickReference(sigil: '@' | '!', item: PaletteItem) {
+    const written = insertComposerReference(text, caret, sigil, item.id);
+    if (!written) return;
+    put(written.text, written.caret);
     box?.focus({ preventScroll: true });
   }
-  /**
-   * The keys of whichever menu is open. True when the key was ours: Escape
-   * shuts it on the text as typed, Enter and Tab take the row, the arrows move.
-   */
+  const pickMention = (item: PaletteItem) => pickReference('@', item);
+  const pickIncident = (item: PaletteItem) => pickReference('!', item);
   function menuKey(event: KeyboardEvent): boolean {
-    if (mentionOpen) {
-      return listKey(event, mentions.items, mentions.at, (index) => (mentions.at = index), () => (mentions.dismissed = true), pickMention);
-    }
-    if (slashOpen) {
-      return listKey(event, slashItems, slashAt, (index) => (slashAt = index), dismissSlash, pickSlash);
-    }
-    return false;
+    return routeListKey(event,
+      { open: incidentOpen, items: incidentItems, at: incidents.at, move: i => incidents.at = i, dismiss: () => incidents.dismissed = true, pick: pickIncident },
+      { open: mentionOpen, items: mentions.items, at: mentions.at, move: i => mentions.at = i, dismiss: () => mentions.dismissed = true, pick: pickMention },
+      { open: slashOpen, items: slashItems, at: slashAt, move: i => slashAt = i, dismiss: dismissSlash, pick: pickSlash });
   }
 
   /**
@@ -810,6 +809,7 @@
 
     <SlashMenu open={slashOpen} items={slashItems} selected={slashAt} onpick={pickSlash} onhover={(index) => (slashAt = index)} />
     <MentionMenu open={mentionOpen} items={mentions.items} selected={mentions.at} more={mentions.more} query={mentionQuery} folder={mentionProject !== null} onpick={pickMention} onhover={(index) => (mentions.at = index)} />
+    <IncidentMenu open={incidentOpen} items={incidentItems} selected={incidents.at} query={incidentQuery?.query ?? ''} read={incidents.read} onpick={pickIncident} onhover={(index) => (incidents.at = index)} />
 
     <ComposerSpeechPreview status={speechStatus} preview={speechPreview} error={speechError} />
     <!-- A bot's gone account said once, to a screen reader: the placeholder and its banner (AgentProblem) show it. -->

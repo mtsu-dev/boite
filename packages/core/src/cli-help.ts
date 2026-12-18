@@ -140,6 +140,18 @@ ${PLUGIN_HELP}
   todo list                      the project's todo list
   todo add <text>                add a card for the user
   todo claim <id>                mark a card finished, awaiting the user
+  report <title> [--body <text>] [--priority P0..P3] [--tag <t>]...
+                                 report an incident of this project (on
+                                 when the owner turned Incidents on); same
+                                 title while open adds to it
+  incidents [list] [--status open,in_progress,resolved] [--query <words>]
+  incidents show <n>             one incident (!n) with its history
+  incidents take|release <n>     take it (in progress) or let it go
+  incidents resolve <n> --why <text>   resolve it; the explanation is required
+  incidents reopen <n> --why <text>    open it again
+  incidents note <n> --why <text>      add a note
+  report|incidents ... --project <id>  a mochi: a project granted to it
+                                 (the one its Incidents trigger names)
   goal track                     a reviewed goal and checklist on the user's
                                  last prompt, unless automatic goals are off
   threads find <words>           locate threads by words of their chat, title,

@@ -23,6 +23,7 @@ export const CARDS: { kind: SurfaceKind; key: string }[] = [
   { kind: 'changes', key: 'C' },
   { kind: 'files', key: 'F' },
   { kind: 'tasks', key: 'K' },
+  { kind: 'incidents', key: 'I' },
   { kind: 'trace', key: 'T' }
 ];
 
@@ -37,7 +38,7 @@ function hiddenKind(kind: SurfaceKind): boolean {
 
 /** The cards this device offers: CARDS minus the ones it put away. */
 export function offeredCards(): { kind: SurfaceKind; key: string }[] {
-  return CARDS.filter((card) => (card.kind !== 'design' || experimentOn('design')) && !hiddenKind(card.kind));
+  return CARDS.filter((card) => (card.kind !== 'design' || experimentOn('design')) && (card.kind !== 'incidents' || experimentOn('incidents')) && !hiddenKind(card.kind));
 }
 
 /** The name of a kind, which a card, a tab and the new-surface menu all read. */
@@ -53,6 +54,7 @@ export function kindName(kind: SurfaceKind): string {
   if (kind === 'window') return strings.rightPanel.window;
   if (kind === 'file') return strings.rightPanel.file;
   if (kind === 'tasks') return strings.rightPanel.tasks;
+  if (kind === 'incidents') return strings.rightPanel.incidents;
   if (kind === 'council') return strings.council.salon;
   if (kind === 'plugin') return strings.pluginUi.tab;
   return strings.rightPanel.trace;
@@ -66,6 +68,8 @@ export function kindName(kind: SurfaceKind): string {
  */
 export function available(kind: SurfaceKind, inShell: boolean, owner: boolean): boolean {
   if (kind === 'design') return experimentOn('design');
+  // Owner and paired devices alike (`DEVICE_METHODS` lists the incidents methods).
+  if (kind === 'incidents') return experimentOn('incidents');
   if (kind === 'desk' || kind === 'agents' || kind === 'messages' || kind === 'changes' || kind === 'files' || kind === 'file' || kind === 'device' || kind === 'window' || kind === 'agent-browser' || kind === 'council' || kind === 'plugin') return true;
   return kind === 'browser' ? inShell : owner;
 }

@@ -195,6 +195,8 @@ export interface FakeClientOptions {
   windowsDemo?: boolean;
   /** A thread that started a finished council, one under way and an older debate, with their salons, on `?fake=1&council=1`. */
   councilDemo?: boolean;
+  /** Incidents switched on and the boite project's register in every state, from the trace thread, on `?fake=1&incidents=1`. */
+  incidentsDemo?: boolean;
   /** "Tidy the export dialog", whose worktree folder is gone and waits for a way out, on `?fake=1&folderGone=1`. */
   folderGoneDemo?: boolean;
   /** The trace thread marked done an hour ago by a plugin granted `threads.write`, on `?fake=1&pluginArchive=1`. */

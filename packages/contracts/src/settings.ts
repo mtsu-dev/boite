@@ -314,6 +314,12 @@ export interface Settings {
    */
   dexterPointerUrl?: string | null;
   /**
+   * A private register of incidents per project: `incidents.*`, `boite report`
+   * and `!123` mentions (docs/internals/incidents.md). An experiment
+   * (`incidents`). Missing reads as off.
+   */
+  incidents?: boolean;
+  /**
    * The desktop app of this computer shows "Playing Boite" in the chat apps
    * listening here, Discord and the clients that read its socket
    * (docs/internals/presence.md). This machine's own: the chat apps are on the

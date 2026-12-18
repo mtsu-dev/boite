@@ -689,6 +689,14 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         print([todoRow(todo)], todo);
       } else throw new Usage(`todo: unknown action ${action}`);
     },
+    report: async () => {
+      const { reportAction } = await import('./incidents-cli.ts');
+      await reportAction(client, threadId, rest, print, parsed.project);
+    },
+    incidents: async () => {
+      const { incidentsAction } = await import('./incidents-cli.ts');
+      await incidentsAction(client, threadId, rest, parsed.why, print, parsed.project);
+    },
     plugin: async () => (await families()).pluginAction(client, io, threadId, rest, print),
     goal: async () => {
       const action = want(0, 'track');

@@ -30,7 +30,7 @@ import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from
  * (`docs/internals/council.md`), opened from its card. `plugin` is a tab a plugin's
  * interface script draws (`lib/plugin-ui.svelte.ts`), one per plugin tab.
  */
-export type SurfaceKind = 'design' | 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin';
+export type SurfaceKind = 'design' | 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin' | 'incidents';
 
 /** Every kind a stored layout may name, and what `parse` checks a blob against. */
 const SURFACE_KINDS: readonly SurfaceKind[] = [
@@ -48,14 +48,15 @@ const SURFACE_KINDS: readonly SurfaceKind[] = [
   'device',
   'window',
   'council',
-  'plugin'
+  'plugin',
+  'incidents'
 ];
 
 /**
  * The kinds that get one tab and no more: asking for them again brings the tab
  * that exists forward. A browser page and a file are the two that multiply.
  */
-const SINGLETON_KINDS: readonly SurfaceKind[] = ['design', 'desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'window', 'council'];
+const SINGLETON_KINDS: readonly SurfaceKind[] = ['design', 'desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'window', 'council', 'incidents'];
 
 export interface Surface {
   id: string;
@@ -90,6 +91,8 @@ export interface Surface {
   councilId?: string;
   /** A plugin tab's `<plugin>/<tab>`: what draws it. */
   tab?: string;
+  /** The incident whose fiche the incidents tab shows, by its number in the thread's project; absent means the list. */
+  incidentId?: number;
 }
 
 /** What the tab menu, the close button and the close key ask for. */
@@ -152,7 +155,7 @@ function parse(raw: string): Record<string, PanelState> {
     const surfaces: Surface[] = [];
     for (const surface of raws) {
       if (typeof surface !== 'object' || surface === null) continue;
-      const { title, url, profile, zoom, path, line, runId, slug, frameId, peer, letterId, tab } = surface as Surface;
+      const { title, url, profile, zoom, path, line, runId, slug, frameId, peer, letterId, tab, incidentId } = surface as Surface;
       // A layout stored while workflows had a tab of their own: that tab is the subagents tab now.
       const merged = (surface as { kind?: unknown }).kind === 'workflow';
       // A layout stored while the salon was a debate's: the same tab, on the same id.
@@ -163,6 +166,8 @@ function parse(raw: string): Record<string, PanelState> {
       if (typeof id !== 'string') continue;
       if (!SURFACE_KINDS.includes(kind)) continue;
       if (kind === 'design' && !isExperimentEnabled('design')) continue;
+      // Incidents are an experiment: a layout stored while it was on loses the tab once it is off.
+      if (kind === 'incidents' && !isExperimentEnabled('incidents')) continue;
       // A file tab with no path has nothing to read, so it is not a tab.
       if (kind === 'file' && typeof path !== 'string') continue;
       // Nor is a salon tab that names no council.
@@ -189,7 +194,8 @@ function parse(raw: string): Record<string, PanelState> {
         ...(typeof peer === 'string' ? { peer } : {}),
         ...(typeof peer === 'string' && typeof letterId === 'string' ? { letterId } : {}),
         ...(kind === 'council' && typeof councilId === 'string' ? { councilId } : {}),
-        ...(kind === 'plugin' && typeof tab === 'string' ? { tab } : {})
+        ...(kind === 'plugin' && typeof tab === 'string' ? { tab } : {}),
+        ...(kind === 'incidents' && Number.isInteger(incidentId) && (incidentId as number) > 0 ? { incidentId } : {})
       });
     }
     const stored = (value as PanelState).activeSurfaceId;
@@ -596,6 +602,26 @@ export class BoundPanel {
     const opened = this.open('design');
     if (slug !== undefined) this.update(opened.id, { slug, frameId });
     return this.state.surfaces.find(surface => surface.id === opened.id) ?? opened;
+  }
+
+  /** The incidents tab on its list. Null while the experiment is off. */
+  openIncidents(): Surface | null {
+    if (!isExperimentEnabled('incidents')) return null;
+    const opened = this.open('incidents');
+    this.update(opened.id, { incidentId: undefined });
+    return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
+  }
+
+  /**
+   * The incidents tab on one fiche, as a `!123` link asks: the number is read in
+   * this panel's thread's project, by the Store that owns the thread. Null while
+   * the experiment is off.
+   */
+  openIncident(incidentId: number): Surface | null {
+    if (!isExperimentEnabled('incidents') || !Number.isInteger(incidentId) || incidentId < 1) return null;
+    const opened = this.open('incidents');
+    this.update(opened.id, { incidentId });
+    return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
   }
 
   /** The subagents tab, on one workflow run when one is named. */

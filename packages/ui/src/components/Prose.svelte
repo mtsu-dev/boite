@@ -21,6 +21,8 @@
   import { viewerHost, type Gallery, type MediaItem } from '../lib/media-gallery';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { incidentLinks } from '../lib/incident-mentions.svelte';
 
   /**
    * `views` are the pages and files the answer's turn published (`turnViews`):
@@ -163,6 +165,8 @@
   const viewers = viewerHost();
   /** Who the file links of this answer ask whether their file is there (`fileChecks`). */
   const linkOwner = () => ({ store, threadId });
+  /** The `!123` this answer names, read in its thread's project on its own Store (`incidentLinks`). */
+  const mentionLinks = $derived({ store, threadId, on: experimentOn('incidents') });
   let viewing = $state<Gallery | null>(null);
   function showMedia(item: MediaItem): void {
     const gallery = { items: [item], index: 0 };
@@ -210,7 +214,7 @@
 {#if groups && store && threadId}
   {@const end = groups.at(-1)}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="flow" data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} onclick={follow} oncontextmenu={linkMenu}>
+  <div class="flow" data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} use:incidentLinks={mentionLinks} onclick={follow} oncontextmenu={linkMenu}>
     {#each groups as group (group.key)}
       {#if group.kind === 'view'}
         {@const file = filePart(group.message)}
@@ -238,7 +242,7 @@
   </div>
 {:else}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="prose" class:live class:answer-plain={bubble === 'plain' && (blocks.length > 0 || hasPending)} class:answer-bubble={bubble === true && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} onclick={follow} oncontextmenu={linkMenu}>
+  <div class="prose" class:live class:answer-plain={bubble === 'plain' && (blocks.length > 0 || hasPending)} class:answer-bubble={bubble === true && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} use:incidentLinks={mentionLinks} onclick={follow} oncontextmenu={linkMenu}>
     {#each blocks as block, index (index)}
       <!-- Completed Markdown blocks stay mounted while the pending paragraph changes. -->
       <div class="paragraph" data-testid="paragraph">{@html renderBlock(block, rich, copyLabel)}</div>

@@ -9,6 +9,10 @@ export const strings = {
     noFolder: 'This conversation has no folder to pick files from',
     more: '{count} more, keep typing',
     /** A file or a conversation given to the message as context, from its menu or dragged onto the box. */
+    /** The `!` menu: the thread's project's open and in-progress incidents, the pick written in as `!12`. */
+    incidentsLabel: 'Incidents',
+    incidentsEmpty: 'No open incident has this number',
+    incidentsNone: 'No open incident in this project',
     addToMessage: 'Add to message',
     dropHint: 'Drop on the message box',
     dropHintOrProject: 'Drop on the message box or another project'

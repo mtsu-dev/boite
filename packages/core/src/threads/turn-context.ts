@@ -1,4 +1,5 @@
 import { accountProvider } from '../providers/antigravity-cli.ts';
+import { incidentsGuide } from '../incidents.ts';
 import { OPENCODE_V2, openCodeChildEnv } from '../providers/opencode.ts';
 import { builtinSkills, COUNCIL_SKILL, DESIGN_SKILL, mochiSkills, PROVE_IT_SKILL } from '../builtin-skills.ts';
 import type {
@@ -12,12 +13,12 @@ import { nativeSkillFiles } from '../brain.ts';
 import { takesSystemGuide } from '../drivers/index.ts';
 import { nativeMediaOf, piCatalogOf } from './selection.ts';
 import { accountCatalogIdentity } from '../providers/catalog-identity.ts';
-import { boiteInstruction, effectiveCompaction, contextRulesBlock, featureRuns, type CompactionPolicy } from '@boite/contracts';
+import { boiteInstruction, effectiveCompaction, contextRulesBlock, featureRuns } from '@boite/contracts';
 import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
 import { recordHandover } from './switch-notice.ts';
 import type { Core } from '../core.ts';
-import type { BackgroundCompactionSetting, EmitSink, NativeMedia, PermissionTicket, ToolPatch, QuestionAsk, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext } from '../drivers/types.ts';
+import type { EmitSink, NativeMedia, PermissionTicket, ToolPatch, QuestionAsk, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext } from '../drivers/types.ts';
 import { newId } from '../ids.ts';
 import { mochiTurn } from '../agents/own-prompt.ts';
 import type { SpawnedChild, SpawnOptions } from '../procs.ts';
@@ -25,7 +26,7 @@ import { LazyMcp } from '../mcp/lazy.ts';
 import { noteStderr } from '../drivers/stderr-tail.ts';
 import { watchProviderProcess } from './provider-process-log.ts';
 import type { ThreadStore } from '../threads.ts';
-import { BACKGROUND_COMPACT, compactionTail } from './background-compact.ts';
+import { backgroundSetting, contextBefore, compactionTail } from './background-compact.ts';
 import { noteOpenCodeDatabase } from './native-sessions.ts';
 import { nativeCommandPrompt } from './operations.ts';
 import { lastUserInput } from './inputs.ts';
@@ -103,7 +104,8 @@ export class TurnContexts {
     const plugins = pluginGuideLines(this.#core.plugins.installedPlugins(), message => { try { this.#core.logs.warn(message, { source: 'plugins', event: 'plugins.skill-write-failed' }); } catch { /* The guide is built without that skill. */ } });
     // On BoiteOS, the `os` guide Claude Code reads by itself, for every other harness.
     return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, goalTrack, plugins, !thread.parentThreadId && !thread.agentSessionId, featureRuns('teams', this.#core.version), settings.boiteInstructions)
-      + boiteosGuide(provider.protocol);
+      + boiteosGuide(provider.protocol)
+      + (incidentsGuide(this.#core) === null ? '' : `\n${incidentsGuide(this.#core)}\n`);
   }
 
   /**
@@ -885,16 +887,4 @@ function freshStart(dataDir: string, carry: () => HistoryInput, compose: (body: 
     const fresh = prepareAttachments(dataDir, history, provider, media);
     return { prompt: compose(fresh.prompt, null), attachments: fresh.attachments, media: fresh.media };
   };
-}
-
-/** The context a compaction starts from: the meter's count, or the count before a cut it has not measured since. */
-function contextBefore(thread: ThreadSummary): number | null {
-  const context = thread.context;
-  if (context === null) return null;
-  return context.pending === true ? context.before ?? null : context.tokens;
-}
-
-/** A policy as a driver's agent reads it, with a copy of the thresholds a test may have changed. */
-function backgroundSetting(policy: CompactionPolicy): BackgroundCompactionSetting {
-  return { tokens: policy.autoCompact?.tokens ?? null, background: policy.backgroundCompaction, ratios: { ...BACKGROUND_COMPACT } };
 }

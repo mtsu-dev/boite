@@ -19,6 +19,8 @@
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
   import { experimentOn } from '../lib/experiments.svelte';
+  import { openIncident, resolveMentions } from '../lib/incident-mentions.svelte';
+  import { mentionIds, splitMentions, type Incident } from '../lib/incidents';
   import { workspace } from '../lib/workspace.svelte';
 
   /**
@@ -141,8 +143,25 @@
   /** The starting thread opens while this machine still has it. */
   /** The plugin that sent this prompt in the owner's name, through turns.start. */
   const byPlugin = $derived(message.parts.flatMap((part) => (part.type === 'text' && part.byPlugin ? [part.byPlugin] : []))[0]);
+  /**
+   * The incidents this prompt's `!123` name, read in the thread's project on
+   * this Store (one batched `incidents.list` for the whole thread). Empty, and
+   * the numbers plain text, while the Incidents switch is off.
+   */
+  let mentioned = $state<Incident[]>([]);
+  $effect(() => {
+    const on = experimentOn('incidents');
+    const ids = on ? mentionIds(message.parts.flatMap((part) => (part.type === 'text' ? [promptText(part)] : [])).join('\n')) : [];
+    const owner = store, threadId = message.threadId;
+    let live = true;
+    if (!ids.length) mentioned = [];
+    else void resolveMentions(owner, threadId, ids).then((known) => { if (live) mentioned = known; });
+    return () => { live = false; };
+  });
   const starterPresent = $derived(!!startedBy && store.threads.some((thread) => thread.id === startedBy.threadId && !thread.archived));
 </script>
+
+{#snippet mentionText(text: string)}{#each splitMentions(text, mentioned, mentioned[0]?.projectId ?? null) as piece, at (at)}{#if 'incident' in piece}<button type="button" class="incident-link" data-testid="incident-link" data-incident-id={piece.incident.id} data-status={piece.incident.status} title="{piece.incident.priority} · {piece.incident.title}" onclick={() => openIncident(store, message.threadId, piece.incident.id)}>{piece.text}</button>{:else}{piece.text}{/if}{/each}{/snippet}
 
 {#if moved}<MoveMarker notice={moved} />{/if}
 <!-- A prompt another thread's agent wrote reads like forwarded mail, on the agents' side: never as the user's own bubble. -->
@@ -170,7 +189,7 @@
         : claudeKeywords(store.providerOf(store.openThread?.providerId ?? '')?.protocol, store.openThread?.model)}
       {@const inlineRefs = (part.previewReferences ?? []).filter((ref) => !isDesignPinReference(ref))}
       {#if prompt.length > 0 || inlineRefs.length > 0 || designPins.length === 0}
-        <p class="user-text" data-testid="text-part">{#if inlineRefs.length}<PreviewReferences text={prompt} references={inlineRefs} {store} threadId={message.threadId} {keywords} />{:else}{#each promptSegments(prompt, promptCommand(prompt), keywords) as segment, at (at)}{#if segment.kind === 'command'}<span class="command">{segment.text}</span>{:else if segment.kind === 'plain'}{segment.text}{:else}<span class="keyword-{segment.kind}" data-testid="keyword-highlight">{segment.text}</span>{/if}{/each}{/if}</p>
+        <p class="user-text" data-testid="text-part">{#if inlineRefs.length}<PreviewReferences text={prompt} references={inlineRefs} {store} threadId={message.threadId} {keywords} />{:else}{#each promptSegments(prompt, promptCommand(prompt), keywords) as segment, at (at)}{#if segment.kind === 'command'}<span class="command">{segment.text}</span>{:else if segment.kind === 'plain'}{#if mentioned.length}{@render mentionText(segment.text)}{:else}{segment.text}{/if}{:else}<span class="keyword-{segment.kind}" data-testid="keyword-highlight">{segment.text}</span>{/if}{/each}{/if}</p>
       {/if}
 
       {#if part.omitted}<p class="text-omitted" data-testid="text-omitted">{fill(strings.chat.textOmitted, { count: count(part.omitted) })}</p>{/if}

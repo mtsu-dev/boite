@@ -1,0 +1,167 @@
+/**
+ * The incidents register as the core keeps it (`packages/contracts/src/incidents.ts`):
+ * one list per project, numbered from 1, refused while the `incidents` setting
+ * is off. Who acts is read from the caller, never from the params.
+ */
+import type { Incident, IncidentAction, IncidentActor, IncidentScope, IncidentsRpcMethods, IncidentStatus, ProjectId } from '@boite/contracts';
+import { refusal } from './shared';
+import type { FakeContext } from './context';
+import { sortIncidents } from '../incidents';
+
+type Methods = { [M in keyof IncidentsRpcMethods]: (params: IncidentsRpcMethods[M]['params']) => Promise<IncidentsRpcMethods[M]['result']> };
+
+const registers = new WeakMap<FakeContext, Map<string, Incident[]>>();
+const TAG = /^[a-z0-9][a-z0-9.-]{0,31}$/;
+
+function register(ctx: FakeContext, projectId: string): Incident[] {
+  let all = registers.get(ctx);
+  if (!all) registers.set(ctx, (all = new Map()));
+  let list = all.get(projectId);
+  if (!list) all.set(projectId, (list = []));
+  return list;
+}
+
+function ensureOn(ctx: FakeContext): void {
+  if (!(ctx.settingsInForce() as { incidents?: boolean }).incidents) throw refusal('incidents are off: turn on Incidents in Settings, Experiments');
+}
+
+/** The project a call names, and the thread when it names one. An agent may only name its own thread. */
+function scopeOf(ctx: FakeContext, scope: IncidentScope): { projectId: ProjectId; threadId: string | null } {
+  if (scope.threadId) {
+    if (ctx.bus.principal === 'agent' && ctx.agentThreadId !== scope.threadId) throw refusal('threadId: an agent reads incidents of its own thread only');
+    const projectId = ctx.thread(scope.threadId).projectId;
+    if (projectId === null) throw refusal('threadId: this conversation has no project');
+    return { projectId, threadId: scope.threadId };
+  }
+  if (ctx.bus.principal === 'agent') throw refusal('projectId: an agent passes its own threadId');
+  if (!scope.projectId) throw refusal('scope: expected threadId or projectId');
+  return { projectId: scope.projectId, threadId: null };
+}
+
+function actorOf(ctx: FakeContext, threadId: string | null): IncidentActor {
+  if (ctx.bus.principal === 'agent' && threadId) return { kind: 'agent', label: ctx.threads.get(threadId)?.title ?? 'Agent', threadId };
+  if (ctx.bus.principal === 'session') return { kind: 'device', label: 'Phone' };
+  return { kind: 'owner', label: 'Owner' };
+}
+
+function emit(ctx: FakeContext, incident: Incident, change: IncidentAction): void {
+  ctx.emit('incidents.changed', { projectId: incident.projectId, incident: structuredClone(incident), change, critical: incident.status !== 'resolved' && (incident.priority === 'P0' || incident.priority === 'P1') });
+}
+
+function tagsOf(tags: string[] | undefined): string[] {
+  const clean = [...new Set((tags ?? []).map((tag) => tag.trim().toLowerCase()))];
+  if (clean.length > 12 || clean.some((tag) => !TAG.test(tag))) throw refusal('tags: expected up to 12 tags matching a-z, 0-9, dot and dash');
+  return clean;
+}
+
+export function incidentMethods(ctx: FakeContext): Methods {
+  return {
+    'incidents.list': async (params) => {
+      ensureOn(ctx);
+      const { projectId } = scopeOf(ctx, params);
+      const list = register(ctx, projectId);
+      const counts: Record<IncidentStatus, number> = { open: 0, in_progress: 0, resolved: 0 };
+      for (const incident of list) counts[incident.status]++;
+      const query = params.query?.trim().toLowerCase();
+      const incidents = sortIncidents(list).filter((incident) =>
+        (!params.status?.length || params.status.includes(incident.status)) &&
+        (!params.priority?.length || params.priority.includes(incident.priority)) &&
+        (!params.tags?.length || params.tags.every((tag) => incident.tags.includes(tag))) &&
+        (!params.ids || params.ids.includes(incident.id)) &&
+        (!query || `${incident.title}\n${incident.body}`.toLowerCase().includes(query)));
+      return { incidents: structuredClone(incidents.slice(0, 500)), counts };
+    },
+    'incidents.create': async (params) => {
+      ensureOn(ctx);
+      const { projectId, threadId } = scopeOf(ctx, params);
+      const title = params.title?.trim() ?? '';
+      if (!title || title.length > 200) throw refusal('title: expected 1 to 200 characters');
+      const list = register(ctx, projectId);
+      const key = params.fingerprint ?? title.toLowerCase().replace(/\s+/g, ' ');
+      const at = ctx.now();
+      const actor = actorOf(ctx, threadId);
+      const same = list.find((one) => one.status !== 'resolved' && (one.fingerprint ?? one.title.toLowerCase().replace(/\s+/g, ' ')) === key);
+      if (same) {
+        same.reports++;
+        same.updatedAt = at;
+        same.history.push({ at, actor, action: 'reported-again' });
+        emit(ctx, same, 'reported-again');
+        return { incident: structuredClone(same), duplicate: true };
+      }
+      const incident: Incident = {
+        id: list.reduce((top, one) => Math.max(top, one.id), 0) + 1,
+        projectId, threadId, title, body: params.body?.trim() ?? '', status: 'open', priority: params.priority ?? 'P2', tags: tagsOf(params.tags),
+        machine: ctx.identity.name, reporter: actor, assignee: null, resolution: null, reports: 1,
+        ...(params.fingerprint ? { fingerprint: params.fingerprint } : {}),
+        createdAt: at, updatedAt: at, resolvedAt: null, history: [{ at, actor, action: 'created' }]
+      };
+      list.push(incident);
+      emit(ctx, incident, 'created');
+      return { incident: structuredClone(incident), duplicate: false };
+    },
+    'incidents.update': async (params) => {
+      ensureOn(ctx);
+      const { projectId, threadId } = scopeOf(ctx, params);
+      const incident = register(ctx, projectId).find((one) => one.id === params.incidentId);
+      if (!incident) throw ctx.notFound('incident', String(params.incidentId));
+      const at = ctx.now();
+      const actor = actorOf(ctx, threadId);
+      let change: IncidentAction = 'edited';
+      if (params.status === 'resolved' && incident.status !== 'resolved') {
+        const text = params.resolution?.trim() ?? '';
+        if (text.length < 10 || text.length > 4000) throw refusal('resolution: say what fixed it, 10 to 4000 characters');
+        incident.status = 'resolved';
+        incident.resolution = { text, by: actor, at };
+        incident.resolvedAt = at;
+        change = 'resolved';
+        incident.history.push({ at, actor, action: 'resolved', note: text });
+      } else if (params.status && params.status !== 'resolved' && incident.status === 'resolved') {
+        const note = params.note?.trim() ?? '';
+        if (!note) throw refusal('note: say why the incident is back');
+        incident.status = params.status;
+        incident.resolution = null;
+        incident.resolvedAt = null;
+        change = 'reopened';
+        incident.history.push({ at, actor, action: 'reopened', note });
+      }
+      if (params.assign === 'self') {
+        incident.assignee = actor;
+        if (incident.status === 'open') incident.status = 'in_progress';
+        change = 'assigned';
+        incident.history.push({ at, actor, action: 'assigned' });
+      } else if (params.assign === null) {
+        incident.assignee = null;
+        if (incident.status === 'in_progress') incident.status = 'open';
+        change = 'unassigned';
+        incident.history.push({ at, actor, action: 'unassigned' });
+      }
+      if (params.priority && params.priority !== incident.priority) {
+        incident.history.push({ at, actor, action: 'priority', from: incident.priority, to: params.priority });
+        incident.priority = params.priority;
+        change = 'priority';
+      }
+      if (params.tags) { incident.tags = tagsOf(params.tags); change = 'tags'; }
+      if (params.title?.trim()) incident.title = params.title.trim();
+      if (params.body !== undefined) incident.body = params.body.trim();
+      incident.updatedAt = at;
+      emit(ctx, incident, change);
+      return structuredClone(incident);
+    }
+  };
+}
+
+/** A demo project's register for captures: invented incidents in every state. */
+export function seedIncidents(ctx: FakeContext, projectId: string, threadId: string | null, now: number): void {
+  const agent: IncidentActor = { kind: 'agent', label: 'Build agent', ...(threadId ? { threadId } : {}) };
+  const owner: IncidentActor = { kind: 'owner', label: 'Owner' };
+  const minute = 60_000;
+  const base = { projectId: projectId as ProjectId, threadId: threadId as Incident['threadId'], machine: 'demo-desktop', resolution: null, reports: 1, resolvedAt: null, body: '' } as const;
+  const list = register(ctx, projectId);
+  list.length = 0;
+  list.push(
+    { ...base, id: 1, title: 'Release build fails on the asset step', body: 'The packer stops on a texture larger than the atlas. Seen on two runs in a row.', status: 'open', priority: 'P0', tags: ['build', 'assets'], reporter: agent, assignee: null, createdAt: now - 12 * minute, updatedAt: now - 12 * minute, history: [{ at: now - 12 * minute, actor: agent, action: 'created' }] },
+    { ...base, id: 2, title: 'Save file grows after each night', status: 'in_progress', priority: 'P1', tags: ['saves'], reporter: owner, assignee: agent, reports: 3, createdAt: now - 3 * 60 * minute, updatedAt: now - 30 * minute, history: [{ at: now - 3 * 60 * minute, actor: owner, action: 'created' }, { at: now - 30 * minute, actor: agent, action: 'assigned' }] },
+    { ...base, id: 3, title: 'Menu text overlaps at 4K', status: 'open', priority: 'P3', tags: ['ui'], reporter: owner, assignee: null, machine: 'demo-laptop', createdAt: now - 26 * 60 * minute, updatedAt: now - 26 * 60 * minute, history: [{ at: now - 26 * 60 * minute, actor: owner, action: 'created' }] },
+    { ...base, id: 4, title: 'Test runner timed out on CI', status: 'resolved', priority: 'P2', tags: ['ci'], reporter: agent, assignee: agent, resolution: { text: 'Raised the per-test timeout for the shader suite and split it in two.', by: agent, at: now - 50 * minute }, resolvedAt: now - 50 * minute, createdAt: now - 5 * 60 * minute, updatedAt: now - 50 * minute, history: [{ at: now - 5 * 60 * minute, actor: agent, action: 'created' }, { at: now - 50 * minute, actor: agent, action: 'resolved' }] }
+  );
+}

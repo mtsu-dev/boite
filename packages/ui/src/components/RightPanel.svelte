@@ -43,6 +43,7 @@
   import SurfaceIcon from './SurfaceIcon.svelte';
   import SurfaceLauncher from './SurfaceLauncher.svelte';
   import TasksSurface from './TasksSurface.svelte';
+  import IncidentsSurface from './IncidentsSurface.svelte';
   import TraceSurface from './TraceSurface.svelte';
   import AgentDesk from './agents/AgentDesk.svelte';
   import LazyCouncilSalon from './LazyCouncilSalon.svelte';
@@ -520,6 +521,10 @@
       {/if}
     {:else if active?.kind === 'tasks'}
       <TasksSurface {store} />
+    {:else if active?.kind === 'incidents' && experimentOn('incidents')}
+      {#if store.openThread}
+        {#key store.threadKey(store.openThread.id)}<IncidentsSurface {store} surface={active} {panel} />{/key}
+      {/if}
     {:else if active?.kind === 'council' && active.councilId}
       <LazyCouncilSalon {store} councilId={active.councilId} threadId={panel.threadId ?? undefined} />
     {:else if active?.kind === 'plugin' && active.tab}

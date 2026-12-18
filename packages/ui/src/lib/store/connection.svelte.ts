@@ -198,6 +198,7 @@ export class Connection {
             suggestDemo: params.get('suggest') === '1',
             windowsDemo: params.get('windows') === '1',
             councilDemo: params.get('council') === '1',
+            incidentsDemo: params.get('incidents') === '1',
             pluginArchiveDemo: params.get('pluginArchive') === '1',
             activityDemo: params.get('activity') === '1',
             folderGoneDemo: params.get('folderGone') === '1',

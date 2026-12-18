@@ -1,0 +1,28 @@
+/* A `!123` the thread's project knows (`incidentLinks`): the number in mono on the accent's soft fill,
+   a chip in the line that opens the incident in the panel. A resolved one is struck through. */
+.incident-link {
+  display: inline;
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0 4px;
+  margin: 0;
+  cursor: pointer;
+  transition: background-color var(--dur-2) var(--ease-out-quint), color var(--dur-2) var(--ease-out-quint);
+}
+.incident-link:hover {
+  color: var(--color-accent-ink);
+  background: var(--color-accent);
+}
+.incident-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+.incident-link[data-status='resolved'] {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklch, currentColor 55%, transparent);
+}
