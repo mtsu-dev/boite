@@ -119,21 +119,26 @@ for (const switched of [false, true]) test(`a summary whose settlement failed an
   core.threads.releaseAgent = id => { if (id === threadId && new Error().stack?.includes('summary-compact')) cleanups.push(id); release(id); };
   const admit = core.journal.admitThread.bind(core.journal);
   const failed = Promise.withResolvers<void>();
+  const retried = Promise.withResolvers<void>();
   let injected = false;
-  // The write that moves the thread to its fresh session fails once; the Stop then settles the turn.
+  let compactId: string | undefined;
+  // Roll back the staged summary, then keep rejecting completion until Stop wins.
+  // An account switch can change the session while persistence retries.
   core.journal.admitThread = thread => {
-    if (!injected && thread.id === threadId && thread.sessionId === null && thread.status === 'idle') {
-      injected = true;
-      failed.resolve();
-      throw new Error('injected settlement failure');
-    }
-    admit(thread);
+    if (thread.id !== threadId || thread.status !== 'idle') return admit(thread);
+    if (!injected && thread.sessionId !== null) return admit(thread);
+    if (compactId && core.journal.getTurn(compactId)?.status !== 'done') return admit(thread);
+    if (injected) retried.resolve();
+    else failed.resolve();
+    injected = true;
+    throw new Error('injected settlement failure');
   };
   try {
     const compacted = client.next('turn.finished', t => t.threadId === threadId && t.execution?.operation === 'compact', 20_000);
-    await client.call('threads.compact', { threadId });
+    compactId = (await client.call('threads.compact', { threadId })).id;
     await failed.promise;
     if (switched) expect((await client.call('threads.update', { threadId, accountId: second.id })).sessionGeneration).toBe((before.sessionGeneration ?? 0) + 1);
+    await retried.promise;
     expect((await client.call('turns.stop', { threadId })).stopped).toBe(true);
     expect((await compacted).status).toBe('stopped');
   } finally {

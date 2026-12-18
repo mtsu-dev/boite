@@ -155,14 +155,24 @@ test('a member that missed a revoke reaches nothing through the linked machine, 
   expect(host.core.contacts.members.behind()).toBe(true);
   expect((host.core.contacts as unknown as { timer: unknown }).timer).not.toBeNull();
 
-  // A member that stays off is not asked at every round: the same copy waits, and its silence is logged once.
+  // A signed request ends the silence even while the outgoing mirror still fails.
   const warned: string[] = [];
   const log = host.core.log.bind(host.core);
   host.core.log = (level, message, ...rest) => { if (message.includes('did not take its copy')) warned.push(message); return log(level, message, ...rest); };
   const asked = down.refused();
-  for (let round = 0; round < 5; round++) { host.core.contacts.members.push(); await new Promise(resolve => setTimeout(resolve, 20)); }
-  expect(down.refused()).toBe(asked);
-  expect(warned).toEqual([]);
+  await member.core.coordination.check(hostId);
+  host.core.contacts.members.push();
+  await host.core.contacts.members.settled();
+  expect(down.refused()).toBe(asked + 1);
+  expect(warned).toHaveLength(1);
+
+  // Finish each round without letting background group traffic break the new silence.
+  for (let round = 0; round < 5; round++) {
+    host.core.contacts.members.push();
+    await host.core.contacts.members.settled();
+  }
+  expect(down.refused()).toBe(asked + 1);
+  expect(warned).toHaveLength(1);
   // Heard from again, it is offered its copy at the next round and takes it.
   down.restore();
   await member.core.coordination.check(hostId);
