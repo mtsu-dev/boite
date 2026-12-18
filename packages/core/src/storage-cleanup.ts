@@ -26,7 +26,7 @@ import { homedir } from 'node:os';
 import { join, parse, relative, resolve } from 'node:path';
 import { storageCleanupOf, type StorageCleanupItem, type ThreadId } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { inside, keyOf } from './checkouts.ts';
+import { inside, keyOf, physicalKey } from './checkouts.ts';
 import { invalidParams, messageOf } from './errors.ts';
 import { git as readGit } from './git/read.ts';
 
@@ -222,9 +222,11 @@ export class ScratchCleanup {
   /** A project, a conversation not put away or a process in it; null when none. */
   async #busy(path: string, running?: readonly string[]): Promise<string | null> {
     const key = keyOf(await realpath(path));
-    const project = this.#core.journal.listProjects().find(project => inside(key, keyOf(project.path)));
+    // `path` is resolved, so a project or a conversation named through a link (macOS `/var` for `/private/var`) is resolved too.
+    const holds = (folder: string) => inside(key, physicalKey(folder) ?? keyOf(folder));
+    const project = this.#core.journal.listProjects().find(project => holds(project.path));
     if (project) return `the Boite project ${project.name} is inside it`;
-    const thread = this.#core.threads.list({}).find(thread => !thread.archived && inside(key, keyOf(thread.cwd)));
+    const thread = this.#core.threads.list({}).find(thread => !thread.archived && holds(thread.cwd));
     if (thread) return `the conversation "${thread.title}" (${thread.id}) works in it`;
     const working = (running ?? await processFolders()).find(folder => inside(key, folder));
     if (working) return `a process works in ${working}`;
