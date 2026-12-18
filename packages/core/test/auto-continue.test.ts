@@ -286,13 +286,14 @@ test('a code fence across answer parts keeps the example private and publishes t
     say(ctx, { type: 'text', text: '![](first.png)' });
     say(ctx, { type: 'text', text: '~~~md' }, { type: 'text', text: '![](example.png)' },
       { type: 'text', text: '~~~' }, { type: 'text', text: '![](answer.png)' },
+      { type: 'text', text: '``' }, { type: 'text', text: '`md\n![](fragment.png)\n```' },
       { type: 'text', text: '~~~' }, { type: 'text', text: '~~~\n![](hidden.png)\n~~~' });
     return done;
   });
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    for (const name of ['first.png', 'example.png', 'answer.png', 'hidden.png']) writeFileSync(join(h.dataDir, name), pixel);
+    for (const name of ['first.png', 'example.png', 'answer.png', 'fragment.png', 'hidden.png']) writeFileSync(join(h.dataDir, name), pixel);
     const turn = await client.call('turns.start', { threadId, prompt: 'Show the example and the result.' });
     await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'done');
     const parts = h.core.threads.get(threadId).messages.flatMap(m => m.parts);

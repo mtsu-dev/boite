@@ -371,7 +371,8 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
             client.call('projects.list', {}), client.call('questions.list', { threadId: target }), client.call('permissions.list', { threadId: target }),
             client.call('threads.get', { threadId: target, limit: 20, compactTools: true, compactFiles: true, compactImages: true }),
           ]);
-          const last = page.messages.findLast(message => message.role === 'assistant');
+          const last = page.messages.findLast(message => message.role === 'assistant'
+            && message.parts.some(part => part.type === 'text' && part.text.trim()));
           const answer = last?.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim() || null;
           const detail = { thread: ownerRow(thread, projects, questions, permissions), questions, permissions, lastAnswer: answer && answer.length > 4000 ? `${answer.slice(0, 3900)}\n[Truncated.]` : answer, wake: thread.wake ?? null };
           print([threadLine(detail.thread), `cwd: ${thread.cwd}`, ...wakeLines(detail.wake), ...questions.flatMap(questionLines), ...permissions.map(permissionLine), `last answer: ${detail.lastAnswer ?? '(none)'}`], detail);

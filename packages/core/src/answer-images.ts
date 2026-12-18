@@ -11,11 +11,16 @@ const MAX_BYTES = 64 * 1024 * 1024;
 function* imageLines(reply: string[]): Generator<string> {
   if (!reply.some(part => part.includes('!['))) return;
   const answer = new FenceScan();
+  let fragment = '';
   for (const part of reply) {
     // A code example can span parts, but the UI also renders each part independently.
     const local = new FenceScan();
-    for (const line of part.split(/\r?\n/)) {
-      const marker = answer.line(line);
+    const lines = part.split(/\r?\n/);
+    for (const [index, line] of lines.entries()) {
+      // A part may end halfway through an opening run of backticks or tildes.
+      const joined = fragment && line.startsWith(fragment.at(-1)!) ? fragment + line : line;
+      const marker = answer.line(joined);
+      fragment = index === lines.length - 1 && !answer.inside && /^ {0,3}(`{1,2}|~{1,2})$/.test(joined) ? joined : '';
       if (local.line(line) || marker || local.inside || answer.inside) continue;
       const path = placedPath(line);
       if (path && path.length <= 4096) yield path;
