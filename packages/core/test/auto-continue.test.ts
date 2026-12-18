@@ -301,11 +301,13 @@ test('a code fence across answer parts keeps the example private and publishes t
   } finally { await h.stop(); }
 });
 
-test('a marker continuing the previous line does not close an example', async () => {
+test.each([
+  ['a marker continuing an unfinished line', ['```md\nexample', '```\n', '![](continued.png)\n```\n']],
+  ['partial markers before a standalone opener', ['Intro ', '~', '~~', '~~~\n', '![](continued.png)\n~~~']],
+] as const)('%s keeps the example private', async (_, parts) => {
   const h = await startTestCore();
   scripted(ctx => {
-    say(ctx, { type: 'text', text: '```md\nexample' }, { type: 'text', text: '```\n' },
-      { type: 'text', text: '![](continued.png)\n```\n' });
+    say(ctx, ...parts.map(text => ({ type: 'text' as const, text })));
     return done;
   });
   try {
