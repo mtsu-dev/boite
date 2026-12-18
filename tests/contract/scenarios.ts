@@ -677,6 +677,8 @@ export const SCENARIOS: Record<string, Scenario> = {
     await refusedWith(env.call('browser.remoteStream', { threadId, maxWidth: 99 }), RpcErrorCode.Refused);
     await refusedWith(env.call('browser.remoteStream', { threadId }), RpcErrorCode.Refused);
     await refusedWith(env.call('browser.remoteInput', { threadId, frameId: 'none', input: { kind: 'key', key: 'Enter' } }), RpcErrorCode.Refused);
+    await refusedWith(env.call('browser.remotePasskeyCancel', { threadId, requestId: 'not-a-request' }), RpcErrorCode.Refused);
+    await refusedWith(env.call('browser.remotePasskeyCancel', { threadId, requestId: 'pk-0123456789ab' }), RpcErrorCode.Refused);
   },
   'the virtual desktop refuses bad input before starting anything and has nothing to stop': async env => {
     const setup = await echo(env);

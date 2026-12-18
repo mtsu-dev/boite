@@ -207,7 +207,7 @@ plugins granted that domain reach it with no change of their own.
 | `files.read` | Git status and diffs, the files of a project and their content. |
 | `questions.write` | Answers the cards agents wait on, permission requests included: shown in red at install, since it answers in the owner's name. |
 | `screens.read` | The devices, windows and remote browser Boite shows, their frames included. |
-| `screens.write` | Types and clicks in them, opens and closes them, reads the emulator's clipboard. |
+| `screens.write` | Types and clicks in them, refuses a page's passkey request, opens and closes them, reads the emulator's clipboard. |
 | `status.read` | Machine usage, quotas, providers, settings, the scheduler and key bindings, read only. |
 | `ui.reveal` | Brings a conversation, a mochi or the app updates to the front of the owner's desktop window ([Showing Boite](#showing-boite)). |
 | `ui` | Runs its `provides.ui` script and style inside Boite's window, on every client of this core ([Interface](#interface)). The token gains nothing, but that code can do anything you can in the app: shown in red at install. |
