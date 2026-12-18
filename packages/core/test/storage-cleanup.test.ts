@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { StorageCleanupItem } from '@boite/contracts';
@@ -191,7 +191,8 @@ describe('scratch folders', () => {
     age(join(root, 'old'), 10);
     await client.call('settings.set', { storageCleanup: { scratchFolders: [root] } });
     const listed = await client.call('storage.cleanup', {});
-    expect(listed.items).toEqual([expect.objectContaining({ kind: 'scratch', path: join(root, 'old'), action: 'remove' })]);
+    // Reported as the filesystem names it: /private/var/... on macOS.
+    expect(listed.items).toEqual([expect.objectContaining({ kind: 'scratch', path: join(realpathSync(root), 'old'), action: 'remove' })]);
     expect(existsSync(join(root, 'old'))).toBe(true);
     const applied = await client.call('storage.cleanup', { apply: true });
     expect(applied.items).toEqual([expect.objectContaining({ kind: 'scratch', action: 'remove', done: true })]);

@@ -1398,7 +1398,8 @@ describe('what Boite deletes by itself', () => {
       cwd: project.path, env: { BOITE_TOKEN: harness.token }, out: text => { output += text; }, err: text => { throw new Error(text); },
     });
     expect(cli).toBe(0);
-    expect(output).toContain(`retire worktree ${unpushed.cwd} (${unpushed.branch})`);
+    // The plan names the real path: /private/var/... on macOS.
+    expect(output).toContain(`retire worktree ${realpathSync(unpushed.cwd)} (${unpushed.branch})`);
     expect(output).toContain('Run boite projects cleanup apply to do it.');
 
     const applied = await client.call('storage.cleanup', { apply: true });
