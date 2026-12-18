@@ -1339,15 +1339,23 @@ test('a remote Stop resumes applying its committed intent after cleanup fails', 
   await waitFor(() => held.has(child.id));
   const turn = pc.core.journal.runningTurn(child.id)!;
   const pause = pc.core.coordination.pause.bind(pc.core.coordination);
-  pc.core.coordination.pause = id => {
-    pc.core.coordination.pause = pause;
-    throw new Error(`injected coordination pause failure for ${id}`);
+  pc.core.coordination.pause = id => { throw new Error(`injected coordination pause failure for ${id}`); };
+  // An automatic send can win the race with flush, which returns immediately during a send.
+  const request = desk.core.coordination.request.bind(desk.core.coordination);
+  let answered = false;
+  desk.core.coordination.request = (...args) => {
+    const result = request(...args);
+    return args[1] === 'delegation.stop' ? result.finally(() => { answered = true; }) : result;
   };
   await owner.call('delegation.stop', { threadId, agentId: child.id });
   await desk.core.delegation.remote.flush(pcId);
+  await waitFor(() => answered);
   expect(pc.core.journal.stopRequested(turn.id)).toBe(true);
   expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(1);
+  expect(held.has(child.id)).toBe(true);
+  pc.core.coordination.pause = pause;
   await desk.core.delegation.remote.flush(pcId);
+  await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
   expect(held.has(child.id)).toBe(false);
   await waitFor(() => pc.core.journal.getTurn(turn.id)?.status === 'stopped');
 });
