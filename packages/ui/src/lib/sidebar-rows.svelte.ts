@@ -8,8 +8,8 @@ const same = (a: SidebarRow, b: SidebarRow) => a.store === b.store && a.threadId
 
 /**
  * The thread rows the sidebar draws, top to bottom, folded projects left out:
- * what Alt+1 to Alt+9 count. The sidebar writes it, the key reads it, so the
- * Nth key is always the Nth row the user sees.
+ * what Alt+1 to Alt+9 count. Ask for the order on a key press, even when
+ * the sidebar is collapsed or only a window of rows is mounted.
  *
  * While Alt is held the nine destinations are frozen (`hold`): the rows show
  * their number, and a fold or a new thread moving the list under the hand
@@ -18,48 +18,20 @@ const same = (a: SidebarRow, b: SidebarRow) => a.store === b.store && a.threadId
  * does nothing rather than open whatever took its place.
  */
 class SidebarRows {
-  /** The first nine rows as drawn now. */
-  #list = $state.raw<SidebarRow[]>([]);
-  /** Every row drawn now, read only while Alt is held: a frozen row still listed below the ninth keeps its number. */
-  drawn = $state.raw<SidebarRow[]>([]);
-  /** The nine rows at the moment Alt went down, until it comes back up. */
+  resolve = $state.raw<((limit: number) => SidebarRow[]) | null>(null);
   frozen = $state.raw<SidebarRow[] | null>(null);
-  /** On-demand row resolver used while the sidebar is collapsed so Alt+1..9 stay current without sorting hidden lists. */
-  #deferred = $state.raw<((limit: number) => SidebarRow[]) | null>(null);
+  // Only holding Alt needs live membership for every numbered row.
+  #drawn = $derived(this.frozen ? this.all() : []);
 
-  get list(): SidebarRow[] { return this.#deferred ? this.#deferred(9).slice(0, 9) : this.#list; }
+  get list(): SidebarRow[] { return this.resolve?.(9).slice(0, 9) ?? []; }
   get held(): boolean { return this.frozen !== null; }
+  all(): SidebarRow[] { return this.resolve?.(Infinity) ?? []; }
 
-  /** The sidebar's rows: `all` is every row while Alt is held, the first nine otherwise. */
-  update(all: SidebarRow[]): void {
-    this.#deferred = null;
-    this.#list = all.slice(0, 9);
-    this.drawn = this.frozen ? all : [];
-  }
+  hold(): void { this.frozen ??= this.list; }
+  release(): void { this.frozen = null; }
 
-  /** Defers computing the rows until Alt or Alt+1..9 reads them while the sidebar is hidden. */
-  defer(compute: ((limit: number) => SidebarRow[]) | null): void {
-    this.#deferred = compute;
-    this.#list = [];
-    this.drawn = [];
-  }
-
-  hold(): void {
-    if (this.frozen) return;
-    const current = this.list;
-    this.frozen = current;
-    this.drawn = current;
-  }
-
-  release(): void {
-    this.frozen = null;
-    this.drawn = [];
-  }
-
-  /** Whether a frozen row is still on the list. */
   #present(row: SidebarRow): boolean {
-    const live = this.#deferred ? this.#deferred(Infinity) : this.drawn;
-    return live.some(other => same(other, row));
+    return this.#drawn.some(other => same(other, row));
   }
 
   /** The row Alt+`n` opens: the frozen one while Alt is held, null once it left the list. */

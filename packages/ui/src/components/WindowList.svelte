@@ -8,11 +8,13 @@
   import { isTab } from '../lib/focus';
   import { atOrBefore, reaches } from '../lib/message-window';
   import { subscribeScroll, type ScrollGeometry, type ScrollSubscription } from '../lib/scroll-coordinator';
-  let { items, keyOf, row, scrollRoot, estimate = 40, active = true, whole = false, measurements = new Map<string, number>() }: {
+  let { items, keyOf, row, scrollRoot, retainKey = null, estimate = 40, active = true, whole = false, measurements = new Map<string, number>() }: {
     items: T[];
     keyOf: (item: T) => string;
     row: Snippet<[T]>;
     scrollRoot?: HTMLElement;
+    /** A selection outside the window must have a row for scrollIntoView. */
+    retainKey?: string | null;
     estimate?: number;
     active?: boolean;
     /** Under WINDOW_FROM, every row stays mounted wherever the list sits, off screen or not yet placed. */
@@ -58,8 +60,11 @@
   const rendered = $derived.by(() => {
     const indices = Array.from({ length: range.end - range.start }, (_, index) => range.start + index);
     // A scrolled-away focused button must remain a real focus target. One retained row costs no unbounded range.
-    const focused = focusedKey === null ? -1 : (keyIndex.get(focusedKey) ?? -1);
-    if (active && focused >= 0 && !indices.includes(focused)) indices.push(focused);
+    for (const key of [focusedKey, retainKey]) {
+      if (!active || key === null) continue;
+      const index = keyIndex.get(key);
+      if (index !== undefined && !indices.includes(index)) indices.push(index);
+    }
     indices.sort((a, b) => a - b);
     const previous = new Map(cached.entries.map(entry => [entry.key, entry]));
     const next = indices.map((index, position) => {

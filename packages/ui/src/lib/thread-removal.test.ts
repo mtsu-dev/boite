@@ -80,6 +80,28 @@ test.each([['archive', false], ['removeThread', false], ['removeThread', true]] 
   } finally { releaseMutation(); releaseOpen(); await Promise.all([mutation, opening]); }
 });
 
+test('removing an unlisted link target during opening uncovers the previous conversation', async () => {
+  const store = await ready();
+  await store.open('t-trace');
+  store.threads = store.threads.filter(thread => thread.id !== 't-descriptors');
+  const call = store.client!.call.bind(store.client);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(store.client!, 'call').mockImplementation(async (method, params) => {
+    const value = await call(method, params);
+    if (method === 'threads.get') await gate;
+    return value;
+  });
+  const opening = store.open('t-descriptors');
+  try {
+    expect(store.showThreadLoading).toBe(true);
+    expect(await store.removeThread('t-descriptors')).toBe(true);
+    expect(store.loadingThreadId).toBeNull();
+  } finally { release(); await opening; }
+  expect(store.openThread?.id).toBe('t-trace');
+  expect(store.showThreadLoading).toBe(false);
+});
+
 test('reopening with nothing archived says so', async () => {
   const store = await ready();
   const client = store.client!, call = client.call.bind(client);

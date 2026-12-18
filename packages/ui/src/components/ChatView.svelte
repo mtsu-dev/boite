@@ -108,9 +108,10 @@
     const councilId = salonId;
     if (councilId) untrack(() => void import('../lib/council.svelte').then(council => council.openSalonBeside(store, councilId)));
   });
+  const openingThread = $derived(store.loadingThreadId === threadId);
   $effect(() => {
     const id = threadId;
-    if (id && store.loadingThreadId !== id && !agentSession && !teamChat) untrack(() => void store.loadCoordination(id, false));
+    if (id && !openingThread && !agentSession && !teamChat) untrack(() => void store.loadCoordination(id, false));
   });
   let project = $derived(store.openProject);
   /** The machine the draft's project is on: the heading ends with it, one machine or several. */

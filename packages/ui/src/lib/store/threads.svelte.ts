@@ -819,7 +819,7 @@ export class Threads {
     this.ctx.connection.startup.changed();
     forgetArchivedThread(s, threadId);
     this.ctx.requests.dropRequestsOf(threadId);
-    if (this.#openTarget === threadId) { this.openGeneration++; this.#openTarget = null; }
+    if (this.#openTarget === threadId) this.invalidateNavigation(false);
     if (s.delegationThread?.id === threadId) s.delegationThread = null;
     if (this.openThread?.id === threadId && !openingOther) s.startDraft(this.openThread.projectId, { refresh: false });
     this.forgetThread(threadId);

@@ -1,11 +1,11 @@
 // Owns command labels and actions shared by the palette and keyboard settings.
-import { rowAsks, threadState, type KeybindingCommand, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { rowAsks, threadState, type KeybindingCommand, type ThreadId } from '@boite/contracts';
 import { tick } from 'svelte';
 import { archiveThread, reopenLastArchived } from './archive';
 import { openArchived } from './archived-view.svelte';
 import { lastAnswer } from './answer-text';
 import { listGone } from './list-absent';
-import { drawnProjects, drawnRows, sidebarRows, stepAround } from './sidebar-rows.svelte';
+import { drawnProjects, sidebarRows, stepAround, type SidebarRow } from './sidebar-rows.svelte';
 import { focusComposer, focusWithin } from './focus';
 import { reachable, stepRegion } from './regions';
 import { workspace } from './workspace.svelte';
@@ -41,31 +41,24 @@ function requestComposer(store: Store, command: 'stash' | 'send-and-draft'): voi
 const machineOf = (id: string) => workspace.machines.find(machine => machine.id === id);
 const threadOf = (machineId: string, threadId: ThreadId) => machineOf(machineId)?.store.threads.find(thread => thread.id === threadId);
 /** True for the conversation on screen. */
-function onScreen(machineId: string, threadId: ThreadId): boolean {
-  return machineOf(machineId)?.store === workspace.active && workspace.active.openThread?.id === threadId;
+function onScreen(row: SidebarRow): boolean {
+  return row.store === workspace.active && row.store.openThread?.id === row.threadId;
 }
 
 /** Opens a conversation and hands the keyboard to its message box, as a click on its row does. */
-async function openToWrite(store: Store, machineId: string, threadId: ThreadId): Promise<void> {
-  const machine = machineOf(machineId);
-  if (!machine) return;
+async function openToWrite(store: Store, row: SidebarRow): Promise<void> {
+  if (!workspace.machines.some(machine => machine.store === row.store)) return;
   store.showChat();
-  await workspace.select(machine.store, threadId);
+  await workspace.select(row.store, row.threadId);
   await tick();
   focusComposer();
 }
 
 /** The previous or next conversation row of the sidebar as drawn, round the list. */
 function stepThread(store: Store, step: 1 | -1): void {
-  const rows = drawnRows();
-  const row = rows[stepAround(rows.length, rows.findIndex(row => onScreen(row.machineId, row.threadId)), step)];
-  if (row) void openToWrite(store, row.machineId, row.threadId);
-}
-
-/** A conversation whose agent waits on a permission or a question, its own or a sub-agent's: the row's "waiting" mark. */
-function waits(machineId: string, thread: ThreadSummary | undefined): boolean {
-  const owner = machineOf(machineId)?.store;
-  return !!owner && !!thread && !thread.archived && threadState(thread, rowAsks(owner, thread.id)) === 'waiting';
+  const rows = sidebarRows.all();
+  const row = rows[stepAround(rows.length, rows.findIndex(onScreen), step)];
+  if (row) void openToWrite(store, row);
 }
 
 /** The card the open conversation asks with, given a focus of its own so Tab goes on to its buttons. */
@@ -80,17 +73,18 @@ function decisionCard(): HTMLElement | null {
  * keyboard to its card first.
  */
 function stepWaiting(store: Store, step: 1 | -1): void {
-  const shown = drawnRows().filter(row => waits(row.machineId, threadOf(row.machineId, row.threadId)));
-  const seen = new Set(shown.map(row => `${row.machineId}\n${row.threadId}`));
-  const rest = workspace.machines.flatMap(machine => machine.store.threads
-    .filter(thread => !thread.parentThreadId && !seen.has(`${machine.id}\n${thread.id}`) && waits(machine.id, thread))
-    .map(thread => ({ machineId: machine.id, threadId: thread.id })));
-  const list = [...shown, ...rest];
-  const at = list.findIndex(row => onScreen(row.machineId, row.threadId));
+  const pending = new Map(workspace.machines.map(({ store }) => [store, new Map(store.threads
+    .filter(thread => !thread.archived && threadState(thread, rowAsks(store, thread.id)) === 'waiting')
+    .map(thread => [thread.id, thread]))]));
+  const list = sidebarRows.all().filter(row => pending.get(row.store)?.delete(row.threadId));
+  for (const [owner, threads] of pending) {
+    for (const thread of threads.values()) if (!thread.parentThreadId) list.push({ store: owner, threadId: thread.id });
+  }
+  const at = list.findIndex(onScreen);
   const card = at >= 0 ? decisionCard() : null;
   if (card && !focusWithin(card)) { card.focus({ preventScroll: false }); return; }
   const row = list[stepAround(list.length, at, step)];
-  if (row && !onScreen(row.machineId, row.threadId)) void openToWrite(store, row.machineId, row.threadId);
+  if (row && !onScreen(row)) void openToWrite(store, row);
 }
 
 /** The previous or next project of the sidebar: its newest conversation on screen, else its own row. */
@@ -106,7 +100,8 @@ function stepProject(store: Store, step: 1 | -1): void {
   if (!target) return;
   const when = (threadId: ThreadId) => { const thread = threadOf(target.machineId, threadId); return thread ? Number(thread.lastUserMessageAt ?? thread.createdAt) : -Infinity; };
   const newest = target.rows.reduce<(typeof target.rows)[number] | null>((best, row) => best && when(best.threadId) >= when(row.threadId) ? best : row, null);
-  if (newest) void openToWrite(store, newest.machineId, newest.threadId);
+  const owner = machineOf(target.machineId)?.store;
+  if (newest && owner) void openToWrite(store, { store: owner, threadId: newest.threadId });
   else target.header?.focus();
 }
 
