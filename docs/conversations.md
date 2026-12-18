@@ -437,9 +437,10 @@ above the message box or the bottom tabs. In Settings, they sit at the foot of
 the page, which makes room for them, so they never cover a setting. The
 Getting started tour moves them out beside it.
 
-An error stays until you close it. A minor one, and the one a failed subagent
-raises, clear after five seconds; the subagent's row in Subagents still says
-Failed.
+When a retry succeeds, its error disappears. Other errors stay visible and
+the log keeps the original failure. You can also close an error yourself.
+Minor errors and notices about a failed subagent clear after five seconds.
+The subagent's row in Subagents still says Failed.
 
 On macOS, the installed app sends system notifications as Boite. macOS asks
 for permission on the first system notification. Change that permission in
@@ -471,7 +472,9 @@ The time must be in the future and within a year.
 - Mark done moves a conversation to the Done group; its toast says the day the
   conversation will be deleted (Settings, General, Delete done conversations after).
   Archive keeps it in the Archived list to pick up later; the toast offers Undo,
-  or press Ctrl+Z. An archived conversation says so over the message box. The
+  or press Ctrl+Z. If you archive several conversations in a row, Undo
+  restores them together, even across machines.
+  An archived conversation says so over the message box. The
   header menu explains where each action sends the conversation. Delete asks
   for confirmation.
 - A project's archived conversations open under its card from the archive count in
