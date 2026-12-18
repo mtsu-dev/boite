@@ -15,7 +15,7 @@
 
 <style>
   div { width: min(var(--content), 100% - 40px); margin: 0 auto; }
-  @media (max-width: 720px) { div { width: calc(100% - 24px); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { div { width: calc(100% - 24px); } }
   @media (max-width: 400px) { div { width: calc(100% - 16px); } }
   button { display: flex; align-items: center; gap: 8px; max-width: 100%; align-self: flex-start; min-height: var(--row); margin: 4px 0; padding: 4px 8px; border-radius: var(--radius-md); background: var(--color-surface-2); color: var(--color-foreground); text-align: left; }
   button:hover { background: var(--color-active); }
