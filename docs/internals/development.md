@@ -315,13 +315,23 @@ recovery created that branch. Mochis reach the same actions with
 The core removes a worktree it created once its work is settled
 (`worktree-cleanup.ts`). The first pass runs five minutes after startup, then
 every ten minutes, with at most eight removals, eight merge proofs and two
-minutes per pass. A worktree qualifies when all of these hold:
+minutes per pass; a subagent's retirement (`delegation/retirement.ts`) asks
+for one 30 seconds later. It either **removes** a worktree (folder and branch)
+or **retires** it (folder only, the branch keeps every commit and
+`restoreThreadCwd` checks it out again on the next message, so no
+`worktreeRemoved` record is written). A worktree qualifies when all of these hold:
 
 - It lies under the project's `.boite/worktrees` or the project's folder in the
   current shared storage. Manual worktrees elsewhere are never touched.
 - Every thread whose `cwd` is that folder or below it was archived, marked done
   or deleted at least an hour ago, and none has a live process or terminal. An
-  archive written by an older core counts from `updatedAt`.
+  archive written by an older core counts from `updatedAt`. A subagent
+  (`parent_thread_id` set) that is archived and not deleted skips the hour: its
+  result already reached its parent.
+- Or, with `storageCleanup.worktreeIdleDays` above 0 (14 by default), every
+  thread there is open but idle or errored, none ran a process there, and
+  neither the threads' `updatedAt` nor git's last write to the worktree is
+  newer than that many days. Such a worktree is only ever retired.
 - HEAD is on a branch. A detached HEAD stays: once its folder goes, the
   commit would hang on a witness ref that can move during the removal.
 - With no thread standing there, the branch starts with `boite/`, no draft
@@ -332,10 +342,20 @@ minutes per pass. A worktree qualifies when all of these hold:
 - No live, non-archived thread linked an open pull request whose head is the
   worktree's branch. A delegated worker often runs from another folder and
   makes its worktree with `git worktree add`; its `boite pr link` keeps it.
-- `git status` lists nothing, untracked and ignored files included. Build
-  folders such as `node_modules` keep the worktree too: deleting a tree by
-  path cannot refuse a parent swapped for a link or a bind mount met on the
-  way, so nothing is deleted recursively. A tracked file git status was told
+- `git status` lists no tracked change and no untracked file. Ignored files
+  keep it only with `storageCleanup.worktreeKeepWhen` set to
+  `any-local-files`. Otherwise, once the checkout is staged in its private
+  folder with no thread or process in it (below), and only when every status
+  record is ignored, each ignored path git names is checked to resolve inside
+  the staged folder and searched for a `.git` entry (rebuilt folders such as
+  `node_modules` are not entered; over 200,000 entries keeps the worktree);
+  a nested repository keeps the whole worktree. Then each path is deleted
+  with `fs.rm`, which unlinks a symbolic link without following it. The
+  status check that follows still sees anything written meanwhile. Before
+  the folder goes, commits only the worktree's HEAD reflog,
+  `refs/worktree/` or `refs/bisect/` reach (none of the branches, tags and
+  remotes has them) get a ref `refs/boite/kept/<folder>/<sha>`, at most 100.
+  A tracked file git status was told
   to skip (assume-unchanged, or a skip-worktree entry present on disk) keeps
   it as well. During removal Boite records the move, checks the checkout in a
   private sibling directory and sets aside its tracked files. The directory
@@ -372,47 +392,20 @@ minutes per pass. A worktree qualifies when all of these hold:
   and turns replacements off (`--no-replace-objects`), while `git status`,
   `branch -d` and the removal commands use the ordinary git view.
 
-A head on no other branch whose changes are already in the default branch,
-as when the work was pushed rebased, cherry-picked or squashed with no pull
-request, is `applied`: reported, never removed. The default branch is the
-cleanup's own local lookup, with no network call: the branch the followed
-remote's HEAD names (`checkout.defaultRemote`, else `origin`, else the first
-remote), read as a symref so that it counts even when that branch is not
-fetched, as that remote and the local branch of that name have it. Only
-when no remote HEAD names a branch, the first local branch of
-`init.defaultBranch`, `main` and `master`, alone. New worktrees can start
-from another commit (the remote's advertised HEAD, or a sole local branch).
-Never the worktree's own branch. Every path `git diff-tree` finds changed
-between the merge base and HEAD must have the same mode and object id in
-that branch. Only these reads run with `GIT_NO_REPLACE_OBJECTS=1` and
-`GIT_GRAFT_FILE` set to a name under the running executable, where no file
-can exist, so they compare the commits and trees as recorded, and with
-`GIT_NO_LAZY_FETCH=1` (and `--no-lazy-fetch` on `merge-base` and
-`diff-tree`, which a Git older than 2.44 refuses): a partial clone missing an
-object fails the read instead of fetching it, and that branch counts as not
-verified, never as applied. The default branches are read once per check, and
-the kept line names only those compared: `not in` a branch when a changed path
-differs, `no history shared with` it, or that whether it has the changes
-could not be verified, with git's reason. No merge runs, so no
-merge driver can drop a change, and nothing is written. An equal tree says
-nothing of the commits behind it (one can hold work a later commit
-reverted) nor of the worktree's own git state (`ORIG_HEAD`, its private
-refs and reflogs), and the disk space it would free is mostly in ignored
-build output, which keeps a worktree anyway. So the cleanup keeps such a
-worktree whole with its branch and logs `worktrees.kept` with the reason
-`applied`, once per change of reason; `worktrees.list` reports it as
-`applied`, and Settings shows that its committed changes match the default
-branch and that nothing was removed (Remove still asks first when it holds
-uncommitted changes). A merged pull request that names its
-exact head still removes it as above. A person can remove it from Settings
-or with `git worktree remove`.
+A head on no other branch (squashed, rebased or cherry-picked by hand, or
+not landed at all) is retired: its branch stays and keeps the commits. When a
+merged pull request names its exact head, the branch goes too. A retire
+never needs that proof, so the passes that only list (`storage.cleanup`
+without `apply`) ask no forge. `worktrees.list` still reports `applied` for
+the worktrees a person removes by hand.
 
 A registration git still lists after its folder was deleted stays for a
 person or `git worktree prune` to drop, and never stops the rest of the
 project's pass. Every reason a worktree stays (a live thread, the grace hour,
-a detached HEAD, uncommitted, untracked or ignored files, commits in no other
-branch, `applied`, a folder gone) is logged as `worktrees.kept` when
-a pass sees it change for that worktree, not on every pass. A worktree kept
+a detached HEAD, a lock, uncommitted or untracked files, ignored files with
+`any-local-files`, a nested repository, a refused removal, a folder gone) is logged as `worktrees.kept` when
+a pass sees it change for that worktree, not on every pass. A retired or
+removed one is logged as `worktrees.removed`. A worktree kept
 after its checks is looked at again only an hour later or once its HEAD moves
 (below), so a new reason can wait that long to be logged.
 
@@ -461,6 +454,37 @@ Owners turn this off per project through `projects.setAutoRemoveWorktrees`
 after merge in the grouping menu and in Manage project. `Project.autoRemoveWorktrees`
 is true unless turned off; a core older than this feature does not send it and
 the clients hide the switch. Turning it off stops later removals only.
+
+`storage.cleanup` (owner only, `storage-cleanup.ts`) runs this pass and the
+scratch cleanup over everything at once: without `apply` it changes nothing
+and lists each worktree and scratch folder as `remove`, `retire` or `keep`
+with its reason; with `apply` it does the same with no per-pass limits.
+`boite projects cleanup [apply]` prints it.
+
+### Scratch cleanup
+
+`ScratchCleanup` (`storage-cleanup.ts`) runs ten minutes after startup, then
+every six hours, over each folder in `storageCleanup.scratchFolders` (none by
+default; a disk root, the home folder or a git checkout is refused). Each
+direct subfolder not starting with a dot and not named in `scratchKeep` is
+deleted when nothing in it changed for `scratchAfterDays` (7 by default) and
+none of these keeps it:
+
+- a Boite project, or a conversation not archived, inside it;
+- a process whose working directory is inside it (Linux, from `/proc`);
+- more than 200,000 entries, or more than 50 repositories;
+- a git repository (found by its `.git` entry, rebuilt folders not entered)
+  with uncommitted changes or untracked files, commits `--all` has that no
+  remote-tracking branch has (stashes included), or a worktree outside it;
+  a linked worktree of a repository elsewhere only with changes or a
+  detached head no branch, tag or remote has, and its registration is
+  pruned once the folder is gone.
+
+The age is the newest modification time the search reads, `.git` entries
+excluded and git run with `--no-optional-locks`, so a listing never makes a
+folder look new. A deletion checks for a project, conversation or process
+once more, renames the folder to `.boite-trash-<uuid>` beside it, then deletes
+it; a leftover trash folder is finished by the next pass that applies.
 
 ### Git on Windows
 

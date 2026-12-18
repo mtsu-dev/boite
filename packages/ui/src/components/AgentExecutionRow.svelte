@@ -77,10 +77,9 @@
   .compact .avatar { width: 28px; height: 28px; }
   .compact .member-main { display: contents; }
   .compact .title { grid-column: 2; align-items: baseline; flex-wrap: wrap; gap: var(--space-1); line-height: 1.3; }
-  .compact .title > .ui-label:first-child { overflow: visible; overflow-wrap: anywhere; white-space: normal; text-box: normal; }
+  .compact .title > .ui-label:first-child { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
   .compact .route { grid-column: 1 / -1; flex-wrap: wrap; gap: 5px 6px; }
-  .compact .route > .model { text-box: normal; padding: 0; margin: 0; }
-  .compact .effort { text-box: normal; line-height: 1; }
+  .compact .effort { line-height: 1; }
   /* No clip: the labels' ink room runs past this box, and a clip cut the tails of their letters. */
   .compact .meta { grid-column: 1 / -1; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px 10px; padding-top: 0; }
   .compact .meta > * { flex: none; }

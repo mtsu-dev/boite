@@ -126,6 +126,7 @@ test('default models can be changed on each provider row in Providers', async ()
   for (const provider of ['claude', 'codex', 'grok']) {
     const toggle = `${id('provider-settings')}[data-provider-id="${provider}"] ${id('provider-details-toggle')}`;
     await page.click(toggle);
+    await page.click(`[data-provider-id="${provider}"] [data-testid=provider-advanced]`);
     await page.waitFor(`document.querySelector('[data-default-provider="${provider}"]')`);
   }
   expect(await page.evaluate(`document.querySelector('${id('model-defaults-settings')}') === null`)).toBe(true);
@@ -165,12 +166,17 @@ test('tasks stay folded until requested and never move the reading position', as
   await page.waitFor(`document.querySelector('${id('timeline')}')`);
   // History navigation requires overflow: a short thread at scrollTop 0 is still pinned.
   await page.evaluate(`globalThis.__boiteTest.workspace.active.openThread.messages.at(-1).parts.push({ type: 'text', text: 'Earlier conversation context.\\n'.repeat(80) })`);
-  // Opening the thread schedules layout measurements and scroll restoration.
-  // Finish those before choosing the reading position this test must preserve.
+  // A late row measurement can take a pinned list back to the bottom before a
+  // scrollTop write fires its scroll event. The wheel releases the pin first.
   await page.settleAnimations();
-  await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
-  await page.evaluate(`document.querySelector('${id('timeline')}').scrollTop = 0`);
-  await page.waitFor(`document.querySelector('[data-testid="jump-to-latest"]')`);
+  const timeline = `document.querySelector('${id('timeline')}')`;
+  await page.waitFor(`${timeline}.scrollTop > 0`);
+  const wheel = await page.evaluate<{ x: number; y: number; deltaY: number }>(`(() => {
+    const box = ${timeline}, rect = box.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, deltaY: -box.scrollHeight };
+  })()`);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...wheel, deltaX: 0 });
+  await page.waitFor(`${timeline}.scrollTop === 0 && document.querySelector('${id('jump-to-latest')}')`);
   await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
   const before = await page.evaluate<{ top: number; height: number; scroll: number; first: number }>(`(() => { const el = document.querySelector('${id('timeline')}'); const r = el.getBoundingClientRect(); return {top:r.top,height:r.height,scroll:el.scrollTop,first:document.querySelector('[data-mid]').getBoundingClientRect().top}; })()`);
   expect(before.scroll).toBe(0);

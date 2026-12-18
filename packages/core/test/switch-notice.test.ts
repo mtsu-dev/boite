@@ -3,6 +3,7 @@ import type { Turn, TurnSwitch } from '@boite/contracts';
 import type { LiveTurnSettings, TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 let h: TestCore;
 let restore: (() => void) | undefined;
@@ -86,12 +87,16 @@ test('a turn on another account says what its new session was handed, and a swit
   expect(h.core.journal.listTurnsFor(threadId, [moved.id, back.id]).map(turn => turn.switched?.handover?.session)).toEqual(['fresh', 'resumed']);
 });
 
-test('a thread the core moved off a signed-out account says why', async () => {
-  const { accountId, run } = await setup();
+test('a thread on a signed-out account moves only when another is chosen in it, and its divider gives no automatic reason', async () => {
+  const { client, threadId, accountId, run } = await setup();
   await run('one');
   h.core.journal.putAccount({ ...h.core.accounts.require(accountId), status: 'unauthenticated' });
+  expect(await thrown(client.call('turns.start', { threadId, prompt: 'two' }))).toThrow(/not (signed|logged) in/);
+  expect(h.core.threads.require(threadId).accountId).toBe(accountId);
+  await client.call('threads.update', { threadId, accountId: 'second-account', model: 'echo' });
   const moved = await run('two');
-  expect(moved.switched).toMatchObject({ from: { accountId }, to: { accountId: 'second-account' }, reason: 'signed-out', handover: { session: 'fresh', full: 2, cut: 0 } });
+  expect(moved.switched).toMatchObject({ from: { accountId }, to: { accountId: 'second-account' }, handover: { session: 'fresh', full: 2, cut: 0 } });
+  expect(moved.switched?.reason).toBeUndefined();
   expect((await run('three')).switched).toBeUndefined();
 });
 

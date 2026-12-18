@@ -143,6 +143,13 @@ export function menuValues(): (string | null)[] {
   );
 }
 
+/** The ids of the rows the open submenu beside a desktop menu is showing. */
+export function cascadeValues(): (string | null)[] {
+  return Array.from(document.querySelectorAll('[data-testid=menu-cascade] [data-value]')).map((el) =>
+    el.getAttribute('data-value')
+  );
+}
+
 /** Lands on the most recent thread, what most of these tests are about; `open=` in `search` overrides it. */
 export async function mountOnFake(search = '/?fake=1'): Promise<void> {
   window.history.replaceState(null, '', search.includes('open=') ? search : `${search}&open=recent`);

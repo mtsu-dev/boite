@@ -94,7 +94,7 @@
     <ProjectTile project={tile} store={owner} size={16} />
   {/if}
   {#if tile ? showProvider : digit === null}<span class="provider" title={agentLabel(owner, thread)} data-testid="thread-provider"><ProviderLogo providerId={thread.providerId} size={14} /></span>{/if}
-  {#if ask}<span class="lead"><span class="title ui-label" dir="auto" use:wordFit={thread.title}></span>{@render ask()}</span>{:else}<span class="title ui-label" dir="auto" use:wordFit={thread.title}></span>{/if}
+  {#if ask}<span class="lead"><span class="title" dir="auto" use:wordFit={thread.title}></span>{@render ask()}</span>{:else}<span class="title" dir="auto" use:wordFit={thread.title}></span>{/if}
   {#if draft}<span class="draft" data-testid="thread-draft" title={strings.sidebar.unsentDraft} aria-label={strings.sidebar.unsentDraft}><PencilLine size={12} /></span>{/if}
   {#if thread.pinned}<span class="pin"><Pin size={12} /></span>{/if}
   {#if pullRequest}
@@ -113,11 +113,21 @@
   .headline {
     display: flex;
     align-items: center;
-    min-height: 20px;
+    min-height: var(--headline-line, 20px);
     gap: 8px;
     min-width: 0;
   }
+  /* The first full line centres the marks even when the title wraps. A
+     clamped line has no extra padding that can expose the next line. */
+  .provider, .draft, .pin, .pr, .at, .headline > :global(.when) {
+    height: var(--headline-line, 20px);
+  }
+  .at, .headline > :global(.when:not(.state)), .title {
+    line-height: var(--headline-line, 20px);
+  }
+  .headline > :global(.tile) { margin-top: calc((var(--headline-line, 20px) - 16px) / 2); }
   .title {
+    display: block;
     flex: 1;
     min-width: 0;
     text-align: left;

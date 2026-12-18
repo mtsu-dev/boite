@@ -260,7 +260,7 @@ export class QuotaStore {
     const proxied = provider && !isOpenCode(account.providerId) && activeSubscriptionProxy(this.#core, provider);
     // A provider turned off is never read: its accounts stand as they would with no reader.
     const summary = this.#core.providers.summary(account.providerId);
-    const supported = !proxied && summary?.enabled !== false && (this.#isMuse(account) || ['claude', 'codex', 'grok', 'opencode', OPENCODE_V2].includes(account.providerId) || readsAntigravitySignIn(provider));
+    const supported = !proxied && summary?.enabled !== false && (this.#isMuse(account) || ['claude', 'codex', 'grok', 'opencode', OPENCODE_V2].includes(account.providerId) || (account.isolationDir !== null && readsAntigravitySignIn(provider)));
     const stored = preferences[account.id];
     const enabled = typeof stored === 'boolean' ? stored : true;
     // The admin policy stops every read that sends the account's token: the row says why.

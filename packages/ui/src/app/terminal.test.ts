@@ -207,8 +207,10 @@ test('OpenCode signs in from a terminal with its login command typed in, and clo
   // The user's own OpenCode login gets the button too: the terminal is theirs to answer.
   // The family row holds OpenCode 2 as well: name the OpenCode member.
   const member = '[data-testid=provider-member][data-provider-id=opencode]';
-  const button = query<HTMLButtonElement>(`${member} [data-testid=account-login]`);
-  expect(button.getAttribute('data-account-id')).toBe('a-opencode');
+  const own = `${member} [data-testid=account-row][data-account-id=a-opencode]`;
+  query<HTMLButtonElement>(`${own} [data-testid=account-options]`).click();
+  await waitFor(() => document.querySelector(`${own} [data-testid=account-login]`) !== null);
+  const button = query<HTMLButtonElement>(`${own} [data-testid=account-login]`);
   button.click();
   await waitFor(() => document.querySelector('[data-testid=account-login-terminal] [data-testid=terminal]') !== null);
   expect(query('[data-testid=account-login-terminal] [data-testid=terminal]').getAttribute('data-terminal-id')).toBe('login:a-opencode');

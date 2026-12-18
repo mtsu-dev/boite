@@ -4,7 +4,7 @@
  * what the core would read off each one, and the thread standing in it is
  * found by its `cwd` like the core finds it.
  */
-import { RpcErrorCode, type Project, type Thread, type ThreadCwdGoneData, type ThreadId, type WorktreeEntry } from '@boite/contracts';
+import { RpcErrorCode, type Project, type ProjectId, type StorageCleanupItem, type StorageCleanupReport, type Thread, type ThreadCwdGoneData, type ThreadId, type WorktreeEntry } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { pathKey } from './checks';
 import { folderGone } from './project-archive';
@@ -174,8 +174,44 @@ function describe(ctx: FakeContext, worktree: FakeWorktree): WorktreeEntry {
   };
 }
 
+/**
+ * The core's catch-up pass (`storage.cleanup`, `worktree-cleanup.ts`) over the
+ * seeded registrations: a worktree no open conversation uses goes, with its
+ * branch when every commit is elsewhere (`remove`), without it otherwise
+ * (`retire`, restored by the next message); uncommitted changes keep it. No
+ * scratch folder here: the fake has no disk to age.
+ */
+function storageCleanup(ctx: FakeContext, apply: boolean): StorageCleanupReport {
+  const items: StorageCleanupItem[] = [];
+  for (const worktree of [...ctx.worktrees]) {
+    const project = ctx.projects.find((p) => p.id === worktree.projectId);
+    if (!project || worktree.missing || pathKey(worktree.path) === pathKey(project.path)) continue;
+    const key = pathKey(worktree.path);
+    const standing = [...ctx.threads.values()].filter((thread) => inside(key, pathKey(thread.cwd)));
+    if (standing.length === 0 || standing.some((thread) => !thread.archived)) continue;
+    const base = { kind: 'worktree' as const, path: worktree.path, projectId: project.id as ProjectId, branch: worktree.branch };
+    if (worktree.dirty) { items.push({ ...base, action: 'keep', reason: 'uncommitted changes' }); continue; }
+    const action = worktree.unmerged ? 'retire' as const : 'remove' as const;
+    const reason = worktree.unmerged ? 'its commits are on no other branch: the branch stays' : 'its last commit is on another branch';
+    if (apply) {
+      ctx.worktrees.splice(ctx.worktrees.indexOf(worktree), 1);
+      ctx.removedWorktrees.add(key);
+      if (action === 'remove') ctx.deletedBranches.add(key);
+    }
+    items.push({ ...base, action, reason, ...(apply ? { done: true } : {}) });
+  }
+  return { applied: apply, items };
+}
+
 export function worktreeMethods(ctx: FakeContext) {
   return {
+    'storage.cleanup': async (params) => {
+      const apply = params?.apply ?? false;
+      if (typeof apply !== 'boolean') {
+        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'storage.cleanup apply must be a boolean', data: { field: 'apply', expected: 'true, false or absent' } });
+      }
+      return storageCleanup(ctx, apply);
+    },
     'worktrees.recoveries': async () => [],
     'worktrees.list': async (params) => {
       const project = repository(ctx, params.projectId);

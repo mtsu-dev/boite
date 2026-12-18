@@ -9,7 +9,7 @@ export const fr: Translation = {
     },
     'draft-backdrop': {
       title: 'Fond des nouvelles conversations',
-      hint: 'Une scène animée à la manière d’une console du début des années 2000 derrière l’écran vide d’une nouvelle conversation. À choisir dans Apparence. Respecte la réduction des animations'
+      hint: 'Choisissez dans Apparence un fond animé pour les nouvelles conversations. Il reprend votre couleur d’accent et respecte la réduction des animations'
     },
     contacts: {
       title: 'Contacts',
@@ -38,6 +38,10 @@ export const fr: Translation = {
     'codex-computer-use': {
       title: 'Codex Computer Use',
       hint: 'Permet aux agents d’utiliser le Codex Computer Use officiel de l’app ChatGPT sur Windows et macOS pour boite desktop ; sous Windows, il prend la souris et le clavier pendant qu’un agent agit. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
+    'raw-audio': {
+      title: 'Audio brut',
+      hint: 'Un modèle qui accepte le son reçoit l\'enregistrement lui-même en note vocale, et entend votre ton en plus de vos mots. Choisissez-le par appareil avec Audio brut dans Réglages, Voix. Pas encore prêt pour un usage quotidien'
     },
     'dexter-pointer': {
       title: 'Pointeur Dexter',

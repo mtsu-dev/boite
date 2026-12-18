@@ -1,6 +1,7 @@
 /** Accounts, their quotas and the fake sign-in a login runs. */
 import { QUOTA_ALERT_MAX, QUOTA_ALERT_PERIODS, quotaAlertThresholds, RpcErrorCode, subscriptionProxyOf, subscriptionProxyOnly, threadActive, type ProviderSummary, type Account, type AccountQuota, type QuotaAlerts, type GatewayQuotaEntry, type QuotaWindow, type RpcEvents, type SubscriptionProxyQuotas } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { announceProviders } from './provider-catalog';
 import { sessionStatus } from './checks';
 import { DATA_DIR } from './shared';
 import { quotaReadBlocked } from './policy';
@@ -62,7 +63,7 @@ export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
 }
 
 /** Whether the enabled gateway serves this provider, as the core's session check reads it. */
-export function gatewayServes(ctx: FakeContext, provider: ProviderSummary | undefined): boolean {
+function gatewayServes(ctx: FakeContext, provider: ProviderSummary | undefined): boolean {
   return subscriptionProxyOf(ctx.settings, provider, gatewayQuotas(ctx)) !== null;
 }
 
@@ -110,6 +111,8 @@ function accountQuotas(ctx: FakeContext): AccountQuota[] {
   const proxied = (providerId: string) => !isOpenCodeProvider(providerId) && gatewayServes(ctx, ctx.providers.find(provider => provider.id === providerId));
   // As the core: a managed Antigravity account reads its own sign-in, so one
   // not signed in yet reports why instead of limits.
+  const noLocalQuota = (account: Account) => (account.providerId === 'antigravity' && account.isolationDir === null)
+    || subscriptionProxyOnly({ id: account.providerId }) || proxied(account.providerId);
   const signedOut = (account: (typeof accounts)[number]) => account.providerId === 'antigravity'
     && 'status' in account && account.status === 'unauthenticated';
   const enabled = (id: string) => ctx.quotaEnabled[id] !== false;
@@ -122,9 +125,9 @@ function accountQuotas(ctx: FakeContext): AccountQuota[] {
     } : {}),
     accountId: account.id, providerId: account.providerId, providerName: isOpenCodeProvider(account.providerId) ? 'OpenCode Go' : ctx.providers.find((p) => p.id === account.providerId)?.name ?? account.providerId,
     label: account.label, enabled: enabled(account.id),
-    status: proxied(account.providerId) || ctx.providers.find(provider => provider.id === account.providerId)?.enabled === false || account.providerId === 'echo' || account.providerId === 'pi' || subscriptionProxyOnly({ id: account.providerId }) ? 'unsupported' : !enabled(account.id) ? 'disabled' : signedOut(account) ? 'unavailable' : 'ready',
+    status: noLocalQuota(account) || ctx.providers.find(provider => provider.id === account.providerId)?.enabled === false || account.providerId === 'echo' || account.providerId === 'pi' ? 'unsupported' : !enabled(account.id) ? 'disabled' : signedOut(account) ? 'unavailable' : 'ready',
     checkedAt: signedOut(account) ? null : Date.now(), error: signedOut(account) && ctx.quotaEnabled[account.id] !== false ? 'Sign in to Antigravity in Providers to see its limits.' : null,
-    windows: proxied(account.providerId) || subscriptionProxyOnly({ id: account.providerId }) || !enabled(account.id) || signedOut(account) ? [] : (ctx.quotaResetsUsed[account.id] ?? 0) > 0 ? [
+    windows: noLocalQuota(account) || !enabled(account.id) || signedOut(account) ? [] : (ctx.quotaResetsUsed[account.id] ?? 0) > 0 ? [
       { id: 'primary', label: '5 hours', usedPercent: 0, resetsAt: null },
       { id: 'secondary', label: 'Weekly', usedPercent: 0, resetsAt: null },
     ] : [
@@ -254,18 +257,38 @@ export function accountMethods(ctx: FakeContext) {
     'accounts.add': async (params) => {
       const provider = ctx.providers.find((p) => p.id === params.providerId);
       if (!provider) throw ctx.notFound('provider', params.providerId);
+      const cli = params.antigravityCli;
+      if (cli !== undefined) {
+        const path = typeof cli === 'string' ? cli.replaceAll('\\', '/') : '';
+        const expected = 'agy or the full path to the Antigravity CLI';
+        if (provider.id !== 'antigravity' || (cli !== 'agy' && (!/^(?:[a-z]:)?\/(?:.*\/)?agy(?:\.exe)?$/i.test(path) || /[\0\r\n]/.test(path)))) {
+          throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'antigravityCli expects ' + expected + ' for Antigravity',
+            data: { field: 'antigravityCli', expected } });
+        }
+        if (provider.enabled === false || subscriptionProxyOf(ctx.settings, provider)) {
+          throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Enable Antigravity without a gateway before adding its CLI account.' });
+        }
+        if (ctx.antigravityCli !== null) {
+          throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'The Antigravity CLI account is already connected.' });
+        }
+        ctx.antigravityCli = cli;
+        if (!provider.available) {
+          Object.assign(provider, { available: true, executable: cli, login: false });
+          announceProviders(ctx, [provider.id]);
+        }
+      }
       const id = `a-${++ctx.seq}`;
       const account: Account = {
         id,
         providerId: params.providerId,
         label: params.label.length > 0 ? params.label : 'Account',
-        isolationDir: params.useDefaultLocation && !provider.alwaysIsolated ? null : `${DATA_DIR}\\accounts\\${id}`,
+        isolationDir: cli !== undefined || (params.useDefaultLocation && !provider.alwaysIsolated) ? null : `${DATA_DIR}\\accounts\\${id}`,
         status: 'unknown',
         identity: null,
         createdAt: ctx.now()
       };
       account.status = sessionStatus(provider, account, false, gatewayServes(ctx, provider));
-      account.identity = account.status === 'ok' && !subscriptionProxyOnly(provider) ? 'you@example.com' : null;
+      account.identity = cli === undefined && account.status === 'ok' && !subscriptionProxyOnly(provider) ? 'you@example.com' : null;
       ctx.accounts.push(account);
       if (account.isolationDir === null) ctx.removedDefaultProviders.delete(account.providerId);
       ctx.emit('accounts.updated', structuredClone(account));
@@ -297,6 +320,14 @@ export function accountMethods(ctx: FakeContext) {
       if (account.isolationDir === null) ctx.removedDefaultProviders.add(account.providerId);
       ctx.accounts = ctx.accounts.filter((a) => a.id !== params.accountId);
       ctx.emit('accounts.removed', { accountId: params.accountId });
+      if (account.providerId === 'antigravity' && account.isolationDir === null) {
+        ctx.antigravityCli = null;
+        const provider = ctx.providers.find(p => p.id === account.providerId);
+        if (provider && !provider.login) {
+          Object.assign(provider, { available: false, executable: null, login: { kind: 'acp' } });
+          announceProviders(ctx, [provider.id]);
+        }
+      }
       return { ok: true };
     },
     'accounts.check': async (params) => {
@@ -367,13 +398,16 @@ export function accountMethods(ctx: FakeContext) {
       const account = ctx.accounts.find((a) => a.id === params.accountId);
       if (!account) throw ctx.notFound('account', params.accountId);
       const provider = ctx.providers.find((p) => p.id === account.providerId);
-      if (!provider?.login || provider.login.kind !== 'terminal') {
+      const cli = account.providerId === 'antigravity' && account.isolationDir === null;
+      if (!provider || provider.enabled === false || (cli
+        ? !ctx.antigravityCli || subscriptionProxyOf(ctx.settings, provider)
+        : !provider.login || provider.login.kind !== 'terminal')) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${provider?.name ?? account.providerId} does not sign in from a terminal` });
       }
       const id = `login:${account.id}`;
       const cwd = account.isolationDir ?? 'C:\\Users\\you';
       if (!ctx.terminals.has(id)) {
-        const output = provider.protocol === 'pi'
+        const output = cli ? `PS ${cwd}> & agy\r\nSign in\r\n  Gemini Enterprise\r\n` : provider.protocol === 'pi'
           ? `PS ${cwd}> & pi --no-session\r\npi\r\n`
           : `PS ${cwd}> & ${provider.id} auth login\r\n${FAKE_LOGIN_MENU}`;
         ctx.terminals.set(id, { cwd, output, line: '', history: [] });

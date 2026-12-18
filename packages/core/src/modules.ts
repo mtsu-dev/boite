@@ -47,6 +47,7 @@ import { registerAnnouncementMethods } from './announcements.ts';
 import { registerTerminalMethods } from './terminals.ts';
 import { registerWorkflowMethods } from './workflows.ts';
 import { registerWorktreeMethods } from './worktree-sweep.ts';
+import { registerStorageCleanupMethods } from './storage-cleanup.ts';
 import { reveal } from './reveal.ts';
 import { updateEverything } from './update-everything.ts';
 import { mergeCommands, pluginSlashCommands } from './plugins/extensions.ts';
@@ -187,6 +188,7 @@ export function registerModules(core: Core): void {
   registerTranscriptMethods(core);
   registerTerminalMethods(core);
   registerWorktreeMethods(core);
+  registerStorageCleanupMethods(core);
   registerPresenceMethods(core);
   registerWhipMethods(core);
   registerAnnouncementMethods(core);

@@ -26,11 +26,12 @@ function assertFree(ctx: FakeContext, thread: Thread): void {
 
 /**
  * As the user's Mark done: an idle family only, and the thread lands in the Done list. An answer the user has not
- * read holds it: the thread keeps the request (`agentDoneAt`) until that read (`readAgentDone`).
+ * read holds it, unless the request came with `now`: the thread keeps the request (`agentDoneAt`) until that read
+ * (`readAgentDone`).
  */
-function apply(ctx: FakeContext, thread: Thread): Promise<unknown> {
+function apply(ctx: FakeContext, thread: Thread, now = false): Promise<unknown> {
   assertFree(ctx, thread);
-  if (thread.unread) {
+  if (thread.unread && !now) {
     thread.agentDoneAt = ctx.now();
     ctx.touch(thread);
     return Promise.resolve();
@@ -58,10 +59,11 @@ function attempt(ctx: FakeContext, thread: Thread, step: () => Promise<unknown>,
  * open with a line saying why.
  */
 export function applyWaitingDone(ctx: FakeContext, threadId: ThreadId): void {
-  if (!ctx.waitingDone.delete(threadId)) return;
+  const now = ctx.waitingDone.get(threadId);
+  if (now === undefined || !ctx.waitingDone.delete(threadId)) return;
   const thread = ctx.threads.get(threadId);
   if (!thread || thread.archived) return;
-  attempt(ctx, thread, () => apply(ctx, thread));
+  attempt(ctx, thread, () => apply(ctx, thread, now));
 }
 
 /** The user read the thread's answer: a Done its agent asked for follows, as on the core; a refusal drops it. */
@@ -82,16 +84,17 @@ export function agentDoneMethods(ctx: FakeContext) {
   return {
     'agent.done': async (params): Promise<AgentDone> => {
       const { threadId } = params;
+      const now = params.now === true;
       const thread = ctx.thread(threadId);
       if (thread.parentThreadId) throw refusal('a sub-thread is put away with its parent once its work is delivered', { threadId, field: 'threadId', expected: 'a top-level thread' });
       if (thread.agentSessionId) throw refusal('a mochi\'s thread stays open', { threadId, field: 'threadId', expected: 'a conversation thread' });
       if (thread.archived) throw refusal('this thread is already archived', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
       if (busy(ctx, thread)) {
-        ctx.waitingDone.add(threadId);
+        ctx.waitingDone.set(threadId, now || ctx.waitingDone.get(threadId) === true);
         return { threadId, when: 'turn-end' };
       }
-      const unread = thread.unread;
-      await apply(ctx, thread);
+      const unread = thread.unread && !now;
+      await apply(ctx, thread, now);
       return { threadId, when: unread ? 'read' : 'done' };
     },
   } satisfies Partial<FakeMethods>;

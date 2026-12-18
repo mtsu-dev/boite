@@ -284,7 +284,7 @@
     /* Every copy said in full: the line wraps under itself, the chevron on its first line's capitals. */
     .fold { align-items: flex-start; height: auto; min-height: 24px; padding-block: 5px; font-size: var(--text-sm); text-align: start; }
     .fold > .ui-label { white-space: normal; }
-    .fold :global(svg) { margin-top: calc(0.36em - 6.5px); }
+    .fold :global(svg) { height: 1lh; }
     .copy { font-size: var(--text-sm); line-height: 1.4; }
     .actions :global(button) { min-height: var(--touch-target); }
     /* The title line is the row's open button: a finger needs 44 px, not its text's height, with no taller row. */

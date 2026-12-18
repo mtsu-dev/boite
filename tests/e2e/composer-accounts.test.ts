@@ -93,9 +93,10 @@ test('queued prompts keep their thread, and browser project and account actions 
     // Accounts sit behind their provider's chevron.
     await page.waitFor('document.querySelector("[data-provider-id=echo] [data-testid=provider-details-toggle]")');
     await page.click('[data-provider-id=echo] [data-testid=provider-details-toggle]');
-    await page.waitFor(`document.querySelector('[data-testid=account-remove][data-account-id="${isolated.id}"]')`);
+    await page.click(`[data-testid=account-row][data-account-id="${isolated.id}"] [data-testid=account-options]`);
+    await page.waitFor(`document.querySelector('[data-testid=account-remove]')`);
     await page.screenshot(join(artifacts, 'accounts-remove.png'));
-    await page.click(`[data-testid=account-remove][data-account-id="${isolated.id}"]`);
+    await page.click('[data-testid=account-remove]');
     await page.waitFor('document.querySelector("[data-testid=confirm-dialog]")');
     await page.click(selector('confirm-ok'));
     await page.waitFor(`!document.querySelector('[data-testid=account-row][data-account-id="${isolated.id}"]')`);

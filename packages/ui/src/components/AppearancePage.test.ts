@@ -323,16 +323,19 @@ test('the new thread background is offered while its experiment is on, and the p
   await vi.dynamicImportSettled();
   flushSync();
   expect(pressed('backdrop-random')).toBe('true');
+  const group = document.querySelector('#settings-backdrop [data-testid=backdrop-random]')?.closest('[role=group]');
+  expect(group?.getAttribute('aria-label')).toBe(strings.settings.backdrop);
+  expect(group?.querySelectorAll('canvas')).toHaveLength(12);
 
-  document.querySelector<HTMLButtonElement>('[data-testid=backdrop-crates]')!.click();
+  document.querySelector<HTMLButtonElement>('[data-testid=backdrop-chrome]')!.click();
   flushSync();
-  expect(pressed('backdrop-crates')).toBe('true');
+  expect(pressed('backdrop-chrome')).toBe('true');
   expect(pressed('backdrop-random')).toBe('false');
-  expect(localStorage.getItem(BACKDROP_STORAGE_KEY)).toBe('crates');
+  expect(localStorage.getItem(BACKDROP_STORAGE_KEY)).toBe('chrome');
 
   setExperiment('draft-backdrop', false);
   flushSync();
-  expect(document.querySelector('[data-testid=backdrop-crates]')).toBeNull();
+  expect(document.querySelector('[data-testid=backdrop-chrome]')).toBeNull();
 });
 
 test('the zoom hint names the wheel chord once one is bound, and keeps its own words while none is', () => {

@@ -88,7 +88,7 @@
 {#if offered}<ComposerSuggestion text={offered.text} ontake={takeSuggestion} ondismiss={offered.dismiss} />{/if}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="input-wrap" onpointerdown={reach}>
+<div class="input-wrap" class:attached={attachments.length > 0} onpointerdown={reach}>
 <!-- dir="auto": a message in a right-to-left language starts at the right, as its bubble will; the paint follows the box. -->
 {#if highlighted}
   <div class="input-highlight" aria-hidden={references.length || attachments.length ? undefined : true} data-testid="composer-highlight" style:right={`${gutter}px`}>
@@ -193,6 +193,18 @@
   textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .input-paint { max-height: none; }
   @supports (field-sizing: content) { textarea { field-sizing: content; max-height: min(200px, 30dvh, calc(8lh + 16px)); max-height: calc(round(down, min(200px, 30dvh, calc(8lh + 16px)) - var(--composer-input-top, 12px), 1lh) + var(--composer-input-top, 12px)); } }
+
+  /* The strip leaves its own gap. Scrolling the field must not add a partial line of padding. */
+  .input-wrap.attached { --composer-input-top: 0px; }
+  @media (max-width: 720px), (max-height: 720px) {
+    /* Reserve the first tile row with its gap (58px) and the card borders (2px).
+       Let the strip scroll before cutting a line in the field. */
+    .attached textarea {
+      --available: calc(var(--composer-cap) - var(--bar-height) - 60px - var(--composer-input-gap, 6px));
+      max-height: min(200px, 30dvh, var(--available));
+      max-height: round(down, min(200px, 30dvh, var(--available)), 1lh);
+    }
+  }
 
   textarea:focus {
     outline: none;

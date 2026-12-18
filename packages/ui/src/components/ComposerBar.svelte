@@ -67,6 +67,7 @@
     choice = $bindable(),
     picking = $bindable(),
     dictating = $bindable(),
+    barHeight = $bindable(),
     onsubmit,
     onfiles,
     onpreview,
@@ -100,6 +101,7 @@
     choice: Choice | null;
     picking: boolean;
     dictating: boolean;
+    barHeight?: number;
     onsubmit: () => void;
     onfiles: (files: File[]) => void;
     onpreview: (text: string, status: string, error: boolean) => void;
@@ -133,14 +135,21 @@
    */
   const folders = typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !touchScreen() && !linuxShell();
   let bar = $state<HTMLDivElement | undefined>(undefined);
+  let measuredHeight = $state(0);
+  // Applying the bar height resizes the observed field and attachment strip. Leave this resize cycle first.
+  $effect(() => {
+    const height = measuredHeight;
+    const frame = requestAnimationFrame(() => { barHeight = height; });
+    return () => cancelAnimationFrame(frame);
+  });
 
   let bound = $derived(store.openThread !== null);
   let contextUsed = $derived(store.openThread?.context ? contextPercent(store.openThread.context, store.settings ? effectiveCompaction(store.settings, store.openThread).autoCompact : null) : null);
   /**
-   * Keep the ring available before a reading arrives. A nearly full context
+   * A thread keeps its ring before a reading arrives. A nearly full context
    * stays visible even when the control is hidden in the user's preferences.
    */
-  let showContext = $derived(work.shows('header.context') || contextLevel(contextUsed) === 'full');
+  let showContext = $derived((bound && work.shows('header.context')) || contextLevel(contextUsed) === 'full');
   /** Every agent can read uploaded files through its local tools. */
   let canAttach = $derived(provider !== null && provider !== undefined);
 
@@ -148,13 +157,13 @@
   let displayedMode = $derived<PermissionMode>(shownMode(choice?.permissionMode ?? 'default', provider));
   let modes = $derived(modesFor(provider));
   /**
-   * The chosen account answered that it is signed out and no other account of
-   * its agent can take the next send: the core moves a thread to one that can,
-   * so only the agent's last signed-out login asks to sign in again.
+   * The chosen account answered that it is signed out: the core refuses the
+   * next send rather than move the thread to another login of its agent, which
+   * may be another person's or another job's, so the chip asks to sign in again.
    */
   let signedOut = $derived.by(() => {
     const account = choice ? store.accountOf(choice.accountId) : null;
-    return account?.status === 'unauthenticated' && store.usableAccountOf(account.providerId, account.id) === null ? account : null;
+    return account?.status === 'unauthenticated' ? account : null;
   });
   /** The open thread's provider was turned off in Providers: the core refuses its next turn. */
   let providerOff = $derived.by(() => {
@@ -356,7 +365,7 @@
 
 <svelte:window onstorage={(event) => { if (event.key === VOICE_STORAGE_KEY || event.key === null) voice.load(); }} />
 
-<div class="bar" data-composer-bar bind:this={bar}>
+<div class="bar" data-composer-bar bind:this={bar} bind:offsetHeight={measuredHeight}>
   <!-- One "+" at the start: files, a file mention, a command and the draft's worktree. -->
   {#key `${key}:${store.draft?.projectId ?? ''}`}
   <ComposerOptions bind:this={options} worktree={!answering && store.draft && !store.composerStates.draft?.starting && draftRepository ? store.draft.worktree : null} {canAttach} attachKey={store.keyLabel('composer-attach')} onattach={() => picker?.click()} onattachfolder={folders ? () => folderPicker?.click() : undefined} onworktree={() => store.setDraftWorktree(!store.draft?.worktree)} {onmention} {oncommand} />
@@ -390,7 +399,6 @@
       <PermissionChip items={modeChoices} active={displayedMode} onpick={pickMode} disabled={picking} readonly={botLocked} hint={botHint} />
     {/if}
     {#if showContext}
-      <!-- The context is its own quiet item of the row, after the chips that set something; a draft shows it empty. -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="context-control" oncontextmenu={(event) => controlMenu(event, store, 'header.context')}><ContextControl {store} /></div>
     {/if}

@@ -47,7 +47,7 @@ export const fr: Translation = {
     groupIdleLine: 'Replie les projets au repos',
     showDoneHint: 'Affiche les conversations marquées terminées après les autres, dans Projets et Récent. Cet appareil seulement.',
     autoArchiveMergedPrHint: 'Une fois toutes ses PR fusionnées ou fermées, Boite demande à l’agent si la conversation est terminée. S’applique à ce projet.',
-    autoRemoveWorktreesHint: 'Une heure après que toutes les conversations d’un worktree sont terminées ou archivées, Boite supprime le worktree si rien ne se perd : son dernier commit est sur une autre branche, ou une pull request fusionnée a exactement ce commit. Une branche fusionnée part aussi. Les modifications non commitées restent toujours. S’applique à ce projet.',
+    autoRemoveWorktreesHint: 'Une fois toutes les conversations d’un worktree terminées ou archivées, et celui d’un sous-agent dès que son résultat est revenu, Boite supprime le dossier du worktree sauf s’il contient des modifications non commitées. Si son dernier commit est sur une autre branche, ou si une pull request fusionnée a exactement ce commit, la branche part aussi ; sinon la branche reste et le message suivant restaure le dossier. S’applique à ce projet.',
     noActiveProjects: 'Aucune conversation à traiter.',
     markDone: 'Marquer comme terminée',
     doneWhyWorking: 'Encore au travail',

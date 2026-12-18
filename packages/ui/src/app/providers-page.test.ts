@@ -57,10 +57,12 @@ test('Providers keeps installation details and updates the managed copy that run
   await waitFor(() => document.querySelector(absent) !== null);
   expect(document.querySelectorAll(absent)).toHaveLength(1);
 
-  // Nothing on the machine: the size rides in the words, the button is one verb.
+  // Installation details only appear once a connection method can be chosen.
   expect(query(absent).getAttribute('data-step')).toBe('install');
-  expect(query(`${absent} [data-testid=provider-state]`).textContent?.trim()).toBe('Not installed · 447 MB');
-  expect(query(`${absent} [data-testid=install-start]`).textContent?.trim()).toBe('Install');
+  expect(query(`${absent} [data-testid=provider-connect]`).textContent?.trim()).toBe('Sign in');
+  await openProviderDetails('antigravity');
+  expect(query(absent).textContent).toContain('447 MB');
+  expect(query(`${absent} [data-testid=install-start]`).textContent?.trim()).toBe('Sign in with Google');
 
   // The fake's OpenCode runs from the user's own install, so its own updater
   // owns the version and the row offers no Update beside it.
