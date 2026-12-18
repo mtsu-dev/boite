@@ -15,6 +15,17 @@ function abortedBy(signal: AbortSignal | undefined): Promise<'withdrawn'> {
   });
 }
 
+/** Claude's tools that work on one file, and the field naming it: only these offer "Always in <folder>". */
+const FILE_TOOLS: Readonly<Record<string, string>> = { Read: 'file_path', Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
+
+/** The one file a file tool's call names, or undefined for any other call. */
+function fileToolPath(toolName: string, input: unknown): string | undefined {
+  const field = Object.hasOwn(FILE_TOOLS, toolName) ? FILE_TOOLS[toolName] : undefined;
+  if (field === undefined || input === null || typeof input !== 'object') return undefined;
+  const value = (input as Record<string, unknown>)[field];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
 /** The tool whose questions Boite answers itself, as cards. */
 const ASK_TOOL = 'AskUserQuestion';
 
@@ -96,7 +107,9 @@ export function toolGate(host: GateHost): ToolGate {
       turn.ctx.log('info', `claude safety check on ${toolName} in Auto: refused without a card (${refusal.reason})`);
       return { behavior: 'deny', message: refusal.message };
     }
-    const ticket = turn.ctx.requestPermission(toolName, input, options.title ?? options.description ?? null);
+    // A call the CLI will not let an always rule cover (a safety check) gets no folder either way.
+    const filePath = options.suppressAlwaysAllowRule === true ? undefined : fileToolPath(toolName, input);
+    const ticket = turn.ctx.requestPermission(toolName, input, options.title ?? options.description ?? null, filePath);
     const index = turn.takeIndex();
     turn.part(index, { type: 'permission', requestId: ticket.requestId, toolName, decision: null });
     // The ticket alone never settles when the CLI dies with the card open: the
@@ -112,8 +125,8 @@ export function toolGate(host: GateHost): ToolGate {
       return { behavior: 'deny', message: DENIED };
     }
     turn.part(index, { type: 'permission', requestId: ticket.requestId, toolName, decision });
-    if (decision === 'allow') return { behavior: 'allow', updatedInput: input };
-    return { behavior: 'deny', message: DENIED };
+    if (decision === 'deny') return { behavior: 'deny', message: DENIED };
+    return { behavior: 'allow', updatedInput: input };
   };
 
   /** No matcher: this hook sees every tool call, which is what makes it the single gate. */

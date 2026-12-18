@@ -13,7 +13,7 @@ Look at the machine name before changing a setting for its agents.
 | [Session import](conversations.md#import-a-claude-code-or-codex-session) opens an existing Claude Code or Codex session. | [Background compaction](context.md#automatic-compaction) can summarize a copy while you work. |
 | [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
 | [Design canvas](design.md) opens artboards in the panel. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
-| | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
+| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 
 ## Where they exist
 

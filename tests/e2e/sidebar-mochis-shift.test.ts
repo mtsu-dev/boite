@@ -234,6 +234,13 @@ test('"N more at rest" opens and folds the cards under it without moving the lis
       const after = await page.evaluate<{ scrollTop: number; card: number; count: number }>(`({ scrollTop: ${list}.scrollTop, card: ${top(last)}, count: document.querySelectorAll('${id('sidebar')} ${id('sidebar-mochi-card')}').length })`);
       expect(after.count).not.toBe(before.count);
       expect({ scrollTop: after.scrollTop, card: after.card }).toEqual({ scrollTop: before.scrollTop, card: before.card });
+      const [above, below] = await page.evaluate<[number, number]>(`(() => {
+        const category = document.querySelector('${id('sidebar-mochis-category')}');
+        const edge = category.getBoundingClientRect().bottom;
+        return [edge - parseFloat(getComputedStyle(category).borderBottomWidth) - ${resting}.getBoundingClientRect().bottom,
+          ${firstCard}.getBoundingClientRect().top - edge];
+      })()`);
+      expect(above).toBeCloseTo(below, 0);
     }
   }), 60_000);
 

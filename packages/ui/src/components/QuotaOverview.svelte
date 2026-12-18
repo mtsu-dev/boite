@@ -115,7 +115,7 @@
 
 <style>
   .overview { display: grid; grid-template-columns: minmax(0, 1fr); }
-  article { min-width: 0; padding: 4px 0; }
+  article { min-width: 0; padding: 2px 0; }
   article + article { border-top: 1px solid var(--color-border); }
   /* The open thread's account: a filled row and a tag, so the glance answers "which of these am I spending". */
   article.current { margin-inline: -4px; padding-inline: 4px; border-radius: var(--radius-md); background: var(--color-active); }
@@ -126,10 +126,8 @@
   .summary { flex: 1; min-width: 0; width: 100%; height: auto; min-height: 44px; padding: 2px 4px; line-height: 1.2; display: flex; align-items: start; gap: 8px; text-align: left; border-radius: var(--radius-md); white-space: normal; }
   .summary:disabled { opacity: 1; cursor: default; }
   .logo { flex: none; width: 20px; height: 20px; display: grid; place-items: center; }
-  /* Every label here is trimmed to its capitals (`ui-label`), so the gaps are all the room between two lines of letters.
-     Two window lines get a capital's height apart; the name (the 20 px headline adds about 5 px around it) and the reset
-     line get what five accounts leave in the 460 px tray popup, which shows them all without scrolling (quota_window.rs). */
-  .summary-content { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  /* The labels include their own leading. Keep five accounts in the 460px tray popup. */
+  .summary-content { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .headline { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 20px; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-base); font-weight: 600; color: var(--color-foreground); }
   .amount { flex: none; color: var(--color-foreground); font-size: var(--text-md); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
