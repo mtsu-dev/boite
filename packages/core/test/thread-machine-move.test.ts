@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { deviceAdmitInput } from '@boite/contracts';
@@ -178,6 +178,39 @@ test('a group thread carries its commits, staged and unstaged files, and recent 
   exact(back.cwd);
   expect(git(back.cwd, 'status', '--short')).toBe(git(thread.cwd, 'status', '--short'));
 });
+
+test('a machine move waits for the first title to finish renaming the checked-out branch', async () => {
+  const { source, owner, remoteOwner, thread, move } = await repositories();
+  const renaming = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const run = source.core.worktrees.git.bind(source.core.worktrees);
+  source.core.worktrees.git = async (...args) => {
+    const [, cwd, [command, flag, before, after]] = args;
+    const result = await run(...args);
+    if (cwd === thread.cwd && command === 'branch' && flag === '-m' && result.code === 0) {
+      // Hold Git between moving the ref and updating the linked worktree's HEAD.
+      git(cwd, 'symbolic-ref', 'HEAD', `refs/heads/${before}`);
+      renaming.resolve();
+      await finish.promise;
+      git(cwd, 'symbolic-ref', 'HEAD', `refs/heads/${after}`);
+    }
+    return result;
+  };
+  source.core.threads.machineMoves.replyMs = 250;
+  await owner.call('threads.subscribe', { threadId: thread.id });
+  try {
+    const finished = owner.next('turn.finished', row => row.threadId === thread.id, 10_000);
+    await owner.call('turns.start', { threadId: thread.id, prompt: 'Name this guide' });
+    await Promise.all([renaming.promise, finished]);
+    const reply = await owner.call('threads.moveToMachine', move);
+    expect(reply.machineMove).toMatchObject({ status: 'moving' });
+  } finally { finish.resolve(); }
+  const { machineMove: result } = await owner.next('thread.updated', row => row.id === thread.id &&
+    (row.machineMove?.status === 'moved' || row.machineMove?.status === 'failed'), 15_000);
+  if (result?.status !== 'moved') throw Error(JSON.stringify(result));
+  const arrived = await remoteOwner.call('threads.get', { threadId: result.thread.threadId });
+  expect(git(arrived.cwd, 'branch', '--show-current').trim()).toBe('boite/name-this-guide');
+}, 25_000);
 
 test('a diverged clone with large shared history receives only the local commit, on its own branch beside a colliding one', async () => {
   const { source, destination, owner, remoteOwner, coreId, account } = await group();
@@ -606,7 +639,10 @@ test('discard preserves a file staged after the first rollback index read', asyn
     return result;
   };
   expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
-  await waitFor(() => staged && existsSync(prepared), DRAFT_CLEANUP_TIMEOUT_MS);
+  // The checkout comes back through `git worktree move`, which since Git 2.48 rewrites its .git file after the
+  // folder is visible: wait until the staging folder is gone before running Git in it.
+  const staging = () => readdirSync(dirname(prepared)).some(name => name.startsWith('.boite-removing-'));
+  await waitFor(() => staged && existsSync(prepared) && !staging(), DRAFT_CLEANUP_TIMEOUT_MS);
   expect(readFileSync(join(prepared, 'new-guide.txt'), 'utf8')).toBe('Imported notes.\n');
   expect(git(prepared, 'status', '--short', '--', 'new-guide.txt')).toBe('A  new-guide.txt\n');
 });
@@ -718,7 +754,10 @@ test('a checkout taken over after the cleanup starts keeps its new branch and fi
     return request(peer, operation, payload);
   };
   expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
-  await waitFor(() => checkedBranch && existsSync(preparedPath));
+  // The cleanup puts the checkout back with `git worktree move`, which rewrites its .git file in place: wait until its
+  // staging folder is gone, or a read in between can find that file still empty.
+  const staging = () => readdirSync(dirname(preparedPath)).some(name => name.startsWith('.boite-removing-'));
+  await waitFor(() => checkedBranch && existsSync(preparedPath) && !staging());
   expect(git(preparedPath, 'branch', '--show-current').trim()).toBe('local-save');
   expect(readFileSync(join(preparedPath, 'guide.txt'), 'utf8')).toBe('Keep the imported file on this branch.\n');
 });

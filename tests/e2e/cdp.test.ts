@@ -110,3 +110,18 @@ test.each(['captured', 'collection-failure', 'write-failure', 'caller-profile'] 
     rmSync(fixture, { recursive: true, force: true });
   }
 }, 10_000);
+
+// Chromium applies a viewport at once but fires `resize` on its next frame. A menu opened in between
+// closed when that late resize arrived (machine-outage.test.ts on the Windows runner, 2026-12-17).
+test('a viewport change returns once the page has heard its resize', async () => {
+  const page = await BrowserPage.launch({ url: 'data:text/html,<p>Ready</p>' });
+  try {
+    await page.evaluate(`(globalThis.__heard = [], addEventListener('resize', () => globalThis.__heard.push(innerWidth)), null)`);
+    for (const width of [1000, 1440, 1000, 1440]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      expect(await page.evaluate('globalThis.__heard.at(-1)')).toBe(width);
+    }
+  } finally {
+    await page.close();
+  }
+}, 60_000);

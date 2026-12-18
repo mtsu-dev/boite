@@ -12,7 +12,8 @@
   import GatewayMoveDialog from './GatewayMoveDialog.svelte';
   import GatewayOpenButton from './GatewayOpenButton.svelte';
 
-  let { store }: { store: Store } = $props();
+  /** `id`: the card's anchor where a page links to it (`settings-subscription-proxy` on Providers). */
+  let { store, id }: { store: Store; id?: string } = $props();
   /** Plugins is a desktop settings page: a phone says the plugin is missing and offers no way there. */
   const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let pluginsReachable = $derived(desktopSettings(phoneWidth.current));
@@ -113,7 +114,7 @@
   }
 </script>
 
-<section class="card proxy-settings" data-testid="subscription-proxy-settings">
+<section {id} class="card proxy-settings" data-testid="subscription-proxy-settings">
   <h2 class="ui-label-box"><span class="ui-label">{strings.subscriptionProxy.heading}</span><InfoTip topic={strings.subscriptionProxy.heading} text={strings.subscriptionProxy.hint} /><PolicyLock {store} keys={['gateway', 'gateway.allowedBaseUrls']} /></h2>
   <label class="switch-row"><span class="text ui-label-box"><span class="ui-label">{strings.subscriptionProxy.enable}</span><InfoTip topic={strings.subscriptionProxy.enable} text={strings.subscriptionProxy.enabledHint} testid="subscription-proxy-enabled-hint" /></span><input type="checkbox" role="switch" bind:checked={config.enabled} disabled={gatewayOff} data-testid="subscription-proxy-enabled" /></label>
   {#if !open}<p class="hint off-line" data-testid="subscription-proxy-off">{strings.subscriptionProxy.offLine}</p>{/if}

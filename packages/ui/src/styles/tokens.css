@@ -177,6 +177,7 @@
   --provider-opencode-v2: oklch(var(--series-l) var(--series-c) 196);
   --provider-hermes: oklch(var(--series-l) var(--series-c) 222);
   --provider-codex: oklch(var(--series-l) var(--series-c) 252);
+  --provider-dsh: oklch(var(--series-l) var(--series-c) 270);
   --provider-grok: oklch(var(--series-l) var(--series-c) 288);
   --provider-pi: oklch(var(--series-l) var(--series-c) 325);
   --provider-echo: oklch(var(--series-l) 0.02 260);

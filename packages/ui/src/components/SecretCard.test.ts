@@ -114,7 +114,7 @@ test('a temporary key is sent from Enter for an hour by default, the receipt rev
   expect(document.querySelector('[data-testid=secret-revoke]')).toBeNull();
 
   const listed = await client.call('secrets.list', { projectId: 'p-boite' });
-  expect(listed).toEqual({ secrets: [], storage: 'memory', encrypted: true });
+  expect(listed).toEqual({ secrets: [], storage: 'memory', encrypted: true, protectPaste: true });
   for (const held of [listed, store.openThread, document.body.innerHTML]) expect(JSON.stringify(held)).not.toContain(SECRET);
 });
 

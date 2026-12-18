@@ -11,7 +11,7 @@ import { PLUGIN_PERMISSIONS, pluginClosedReason, pluginPermissionFor, type Plugi
 
 /** Dedicated stores can sit inside an otherwise legitimate project root. */
 export const DEVICE_HOME_CREDENTIAL_STORES: readonly string[] = [
-  '.codex', '.claude', '.gemini', '.grok', '.hermes', '.pi', '.vibe', '.password-store', '.mozilla',
+  '.codex', '.claude', '.dsh', '.gemini', '.grok', '.hermes', '.pi', '.vibe', '.password-store', '.mozilla',
   '.config/gh', '.config/rclone', '.config/google-chrome', '.config/chromium',
   '.config/muse', '.local/share/muse', '.local/state/muse',
   '.config/opencode', '.local/share/opencode',
@@ -256,6 +256,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // refuses an answer over an unencrypted link (core secrets/rpc.ts): the value must not cross a
   // LAN in clear. The list carries names and dates, never a value.
   'secrets.answer', 'secrets.list',
+  'secrets.protect', // A paired device can protect a paste under the same encrypted-link check as a card.
   'secrets.pending', // Restore open cards independently of history; metadata only, never values.
   // What conversations hold (names, lifetimes, use counts) and revoking one: taking a key back
   // from the phone only removes access, and the list carries no value.

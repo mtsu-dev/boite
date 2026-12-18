@@ -1,7 +1,7 @@
 import type { NativeAgent, ProcessRecord } from './index.ts';
 import { KILL_EXIT_CODE } from './trace.ts';
 
-const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'pi', grok: 'Grok', agy: 'agy' };
+const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'pi', grok: 'Grok', agy: 'agy', dsh: 'DeepSeek Harness' };
 const base = (path: string) => path.replaceAll('\\', '/').split('/').at(-1)?.toLowerCase().replace(/\.(exe|cmd|ps1)$/, '') ?? '';
 const optionOperands = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--preload', '--env-file', '--env-file-if-exists', '--cwd', '-c', '--config']);
 
@@ -21,7 +21,8 @@ export function processAgentCommand(record: Pick<ProcessRecord, 'exe' | 'command
       if (optionOperands.has(arg)) script++;
     }
     const path = args[script]?.replaceAll('\\', '/').toLowerCase() ?? '';
-    const module = /\/(claude-code|codex|pi-coding-agent)\/(?:bin\/|dist\/)?(?:cli|codex)\.[cm]?js$/.exec(path)?.[1];
+    const module = /\/(claude-code|codex|pi-coding-agent)\/(?:bin\/|dist\/)?(?:cli|codex)\.[cm]?js$/.exec(path)?.[1]
+      ?? (/\/@deepseek-ai\/dsh\/lib\/bin\.[cm]?js$/.test(path) ? 'dsh' : undefined);
     if (!module) return null;
     command = module === 'claude-code' ? 'claude' : module === 'pi-coding-agent' ? 'pi' : module;
     args = args.slice(script + 1);
@@ -32,6 +33,8 @@ export function processAgentCommand(record: Pick<ProcessRecord, 'exe' | 'command
   if (args.some(arg => ['--version', '-v', '--help', '-h'].includes(arg))) return null;
   const work = command === 'codex' ? args.includes('exec') || args.includes('e')
     : command === 'opencode' ? args.includes('run') || args.includes('acp')
+    // `dsh headless "<task>"` answers one task; `dsh --profile headless` is the same profile.
+    : command === 'dsh' ? args.includes('headless')
     : args.some(arg => ['--print', '-p', '--prompt', '--headless', '--input-format', '--mode'].includes(arg));
   if (!work) return null;
   const flag = (...flags: string[]): string | undefined => {

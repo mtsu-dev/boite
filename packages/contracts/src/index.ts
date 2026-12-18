@@ -110,6 +110,7 @@ export * from './scheduler';
 export * from './settings';
 export { defaultSettings } from './settings-defaults';
 export * from './subscription-proxy';
+export * from './dsh';
 export * from './keybindings';
 export * from './imports';
 export * from './transcripts';

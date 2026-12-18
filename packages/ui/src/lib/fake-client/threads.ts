@@ -1,3 +1,4 @@
+import { checkPaste } from './secrets';
 import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
 import { noteUserMessage } from './checklist';
 import { fakeContextModeOn } from './context-mode';
@@ -624,6 +625,7 @@ export function threadMethods(ctx: FakeContext) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model selection changed; review the selected model and send again' });
       }
       const thread = ctx.thread(params.threadId);
+      checkPaste(ctx, thread, params.prompt);
       const revive = ctx.canRevive(thread);
       const providerId = thread.providerId;
       const provider = ctx.providers.find(p => p.id === providerId);

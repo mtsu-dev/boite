@@ -20,7 +20,7 @@
   import { confirm } from '../lib/confirm.svelte';
   import { bytes, percent } from '../lib/format';
   import { providerGroups, type ProviderRow } from '../lib/provider-family';
-  import { connected, freeOnly, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { connected, freeOnly, GATEWAY_SECTION, nextAccountLabel, preferCurrentProviders, SETUP_URLS, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -57,19 +57,6 @@
   let groups = $derived(providerGroups(store.providers, store.shownAccounts()));
   /** With nothing connected yet, the ways in are the page's main actions. */
   let firstRun = $derived(groups.connected.length === 0);
-
-  /** Agents Boite cannot download: their own installer is one click away. */
-  const setupUrls: Record<string, string> = {
-    claude: 'https://code.claude.com/docs/en/setup',
-    codex: 'https://developers.openai.com/codex/cli',
-    opencode: 'https://opencode.ai/docs/',
-    'opencode-v2': 'https://opencode.ai/v2/docs/',
-    grok: 'https://grok.com/build',
-    hermes: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
-    muse: 'https://developer.meta.com/ai/products/muse-code/',
-    pi: 'https://github.com/earendil-works/pi',
-    vibe: 'https://github.com/mistralai/mistral-vibe#installation'
-  };
 
   /** The fold's duration, nothing when the system or the app asks for less motion. */
   const fold = (): number =>
@@ -377,11 +364,15 @@
     <button class="quiet small" data-testid="install-cancel" onclick={() => void cancelInstall(provider)}><span class="ui-label">{strings.common.cancel}</span></button>
     {#if chained[provider.id]}<InfoTip topic={strings.providerSettings.step.installing} text={strings.providerSettings.thenSignIn} />{/if}
   {:else if step === 'manual'}
-    {#if setupUrls[provider.id]}
-      <a class="button" href={setupUrls[provider.id]} target="_blank" rel="noreferrer" data-testid="provider-setup"><span class="ui-label">{strings.providerSettings.setup}</span></a>
+    {#if SETUP_URLS[provider.id]}
+      <a class="button" href={SETUP_URLS[provider.id]} target="_blank" rel="noreferrer" data-testid="provider-setup"><span class="ui-label">{strings.providerSettings.setup}</span></a>
     {/if}
   {:else if step === 'sign-in'}
     <button class="small" class:primary={main} data-testid="provider-sign-in" disabled={busy !== null} onclick={() => void signIn(provider)}><span class="ui-label">{strings.accounts.login}</span></button>
+  {:else if step === 'gateway'}
+    <!-- No sign-in of its own: the one way in is the gateway's card further down this page. -->
+    {#if store.owner}<button class="small" class:primary={main} data-testid="provider-gateway" onclick={() => store.showSettings('accounts', GATEWAY_SECTION, { flash: true })}><span class="ui-label">{strings.providerSettings.gatewayAction}</span></button>{/if}
+    <InfoTip topic={provider.name} text={fill(strings.providerSettings.gatewayHint, { provider: provider.name })} testid="provider-gateway-hint" />
   {:else if step === 'ready' && provider.login && freeOnly(provider, store.accountsOf(provider.id))}
     <!-- Ready with no account: a sign-in only adds models, so it waits beside the row, never in front of it. -->
     <button class="quiet small" data-testid="provider-sign-in-more" disabled={busy !== null} onclick={() => void signIn(provider)}><span class="ui-label">{strings.accounts.login}</span></button>
@@ -752,7 +743,7 @@
   {/if}
   {#if store.owner}<LocalAcpCard {store} />{/if}
   {#if store.owner}<HarnessUpdatesCard {store} />{/if}
-  {#if store.owner}<SubscriptionProxySettings {store} />{/if}
+  {#if store.owner}<SubscriptionProxySettings {store} id="settings-{GATEWAY_SECTION}" />{/if}
   <!-- What agents sign in with beyond a provider: the keys they ask for in a card.
        The browser's logins have their own entry (BrowserPage.svelte). -->
   <SecretsCard {store} />
