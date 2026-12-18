@@ -98,13 +98,20 @@ export function wordCut(text: string, width: number, lines: number, measure: (te
   return keep === 0 ? at(low) : head + chars.slice(0, keep).join('') + ELLIPSIS;
 }
 
-/** The `position` a cut one-line label takes to hold its drawn cut, and gives back once whole. */
-const holding = new WeakSet<HTMLElement>();
+/** A cut one-line label holding its drawn cut with `position: relative`, and the inline position it gives back once whole. */
+const holding = new WeakMap<HTMLElement, string>();
+
+function release(node: HTMLElement): void {
+  const before = holding.get(node);
+  if (before === undefined) return;
+  holding.delete(node);
+  node.style.position = before;
+}
 
 function show(node: HTMLElement, text: string, shown: string, cut?: Pick<FitState, 'inFlow' | 'positioned'>): void {
   if (shown === text) {
     if (node.childElementCount > 0 || node.textContent !== text) node.textContent = text;
-    if (holding.delete(node)) node.style.position = '';
+    release(node);
     return;
   }
   const visible = document.createElement('span');
@@ -116,11 +123,11 @@ function show(node: HTMLElement, text: string, shown: string, cut?: Pick<FitStat
     // The whole text, read by assistive tech and laid out unpainted, keeps the box; the cut is drawn over it.
     whole.className = 'word-fit-whole';
     visible.className = 'word-fit-shown';
-    if (!cut.positioned && !holding.has(node)) { holding.add(node); node.style.position = 'relative'; }
+    if (!cut.positioned && !holding.has(node)) { holding.set(node, node.style.position); node.style.position = 'relative'; }
     node.replaceChildren(whole, visible);
     return;
   }
-  if (holding.delete(node)) node.style.position = '';
+  release(node);
   whole.className = 'visually-hidden';
   node.replaceChildren(visible, whole);
 }
