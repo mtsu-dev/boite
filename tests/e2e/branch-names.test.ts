@@ -53,12 +53,16 @@ test('existing long branches truncate without pushing header controls or sidebar
   expect(await page.evaluate(`(() => {
     const row = document.querySelector('${menu} [data-value=thread-branch]');
     const text = row.querySelector('.ui-label');
-    const box = document.querySelector('${menu}').getBoundingClientRect();
+    // On a desktop the group opens beside its row, in a panel of its own.
+    const box = row.closest('[role=menu]').getBoundingClientRect();
     return text.textContent.includes(${JSON.stringify(branch)}) && text.scrollWidth > text.clientWidth && getComputedStyle(text).textOverflow === 'ellipsis' && row.title.includes(${JSON.stringify(branch)}) &&
       box.left >= 0 && box.right <= innerWidth && text.getClientRects().length === 1;
   })()`)).toBe(true);
   await capture('header-menu');
-  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  // The first Escape closes the group's panel, the second the menu.
+  for (let i = 0; i < 2 && await page.evaluate<boolean>(`!!document.querySelector('${menu}')`); i++) {
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  }
   await page.waitFor(`!document.querySelector('${menu}')`);
   await page.evaluate(`${state}.setSidebarWidth(208)`);
   await page.waitFor(`document.querySelector('[data-testid="sidebar"]').getBoundingClientRect().width <= 210`);

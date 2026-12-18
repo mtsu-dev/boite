@@ -1,7 +1,6 @@
 /**
- * What an ACP sign-in leaves besides the account's token: the folders its one
- * process used, and the models the session it opened after `authenticate`
- * listed. The sign-in itself runs in `accounts.ts`.
+ * CLI commands and output, plus the temporary folders and model catalog of
+ * an ACP sign-in. AccountStore owns the lifetime of each sign-in.
  */
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +12,43 @@ import { forgetProbes, rememberSessionModels } from './drivers/index.ts';
 import { launchTemp } from './drivers/launch-temp.ts';
 import { messageOf } from './errors.ts';
 import { removeDir } from './fs-retry.ts';
+import { profileFor, resolveLaunch } from './providers/resolve.ts';
 import { activeSubscriptionProxy } from './subscription-proxy.ts';
+
+/**
+ * A descriptor names its executable the way a shell would (`claude`). When the
+ * OS profile names it, use the resolved launch. An npm install may only have
+ * a package script, so the command also needs its runtime and script prefix.
+ */
+export function loginCommand(provider: ProviderDescriptor, first: string, args: string[]): [string, ...string[]] {
+  const profile = profileFor(provider);
+  const named = profile?.executable.some((candidate) =>
+    (candidate.kind === 'path' && candidate.value === first)
+    || (candidate.kind === 'npm' && candidate.value.endsWith(`#${first}`)));
+  const launch = named ? resolveLaunch(profile) : null;
+  return launch === null ? [first, ...args] : [launch.executable, ...launch.prefix, ...args];
+}
+
+/** A stream read line by line, CRLF and LF alike, the tail counted as one more line. */
+export async function pumpLoginLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for await (const chunk of stream) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let index = buffer.indexOf('\n');
+      while (index >= 0) {
+        onLine(buffer.slice(0, index).replace(/\r$/, ''));
+        buffer = buffer.slice(index + 1);
+        index = buffer.indexOf('\n');
+      }
+    }
+  } catch {
+    // the process died mid-read; the exit code is what reports that
+  }
+  const tail = buffer.trim();
+  if (tail.length > 0) onLine(tail);
+}
 
 export interface LoginFolders {
   /** The empty folder the catalog session opens in, as a probe's does. */

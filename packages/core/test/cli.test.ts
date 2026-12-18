@@ -905,15 +905,21 @@ test('owner CLI follows a selection change during the folder check', async () =>
   } finally { release.resolve(); check.mockRestore(); }
 });
 
-test('owner CLI sends using the fallback account when the thread account is signed out', async () => {
+test('owner CLI holds the text of a thread whose account signed out rather than send it on another account', async () => {
   const client = await harness.connect();
   const thread = harness.core.threads.require(threadId);
-  const fallback = await client.call('accounts.add', { providerId: 'echo', label: 'Fallback' });
-  harness.core.journal.putAccount({ ...harness.core.accounts.require(thread.accountId), status: 'unauthenticated' });
-  const sent = await ownerBoite(['thread', 'send', threadId, 'Use the other account', '--request-id', 'cli-fallback-turn']);
-  expect([sent.code, sent.err]).toEqual([0, '']);
-  await waitFor(() => harness.core.journal.turnRequest(threadId, 'cli-fallback-turn') !== null);
-  expect(harness.core.journal.lastTurn(threadId)?.execution).toMatchObject({ accountId: fallback.id, accountLeft: 'signed-out' });
+  const account = harness.core.accounts.require(thread.accountId);
+  const other = await client.call('accounts.add', { providerId: 'echo', label: 'Other' });
+  const before = harness.core.journal.listTurns(threadId).length;
+  harness.core.journal.putAccount({ ...account, status: 'unauthenticated' });
+  const sent = await ownerBoite(['thread', 'send', threadId, 'Stay on my account', '--request-id', 'cli-signed-out-turn', '--json']);
+  expect(JSON.parse(sent.out).status).toBe('queued');
+  await waitFor(() => harness.core.composer.storage.get('inputs', threadId).value?.input.paused === true);
+  expect(harness.core.journal.turnRequest(threadId, 'cli-signed-out-turn')).toBeNull();
+  expect(harness.core.journal.listTurns(threadId)).toHaveLength(before);
+  expect(harness.core.threads.require(threadId).accountId).toBe(account.id);
+  harness.core.journal.putAccount(account);
+  await client.call('accounts.remove', { accountId: other.id });
 });
 
 test('owner CLI holds queued text when the conversation folder is gone', async () => {

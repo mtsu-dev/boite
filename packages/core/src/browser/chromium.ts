@@ -7,6 +7,7 @@ import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync
 import { cpus } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserUserAgent } from '@boite/contracts';
+import type { Cdp } from './cdp.ts';
 
 /**
  * How many device pixels the agent's browser draws per CSS pixel. On a GPU,
@@ -224,6 +225,15 @@ export function chromiumArgs(profileDir: string, platform = process.platform, us
  * `Emulation.setUserAgentOverride` takes them.
  */
 export interface BrowserIdentity { userAgent: string; metadata: Record<string, unknown> }
+
+/**
+ * Makes a page session, its workers and its requests show `identity`; a
+ * session already gone ignores it. Null keeps Chrome's own.
+ */
+export function showIdentity(cdp: Pick<Cdp, 'send'>, identity: BrowserIdentity | null, sessionId: string): Promise<unknown> {
+  if (!identity) return Promise.resolve();
+  return cdp.send('Emulation.setUserAgentOverride', { userAgent: identity.userAgent, userAgentMetadata: identity.metadata }, sessionId).catch(() => {});
+}
 
 /** Empty preserves the native identity byte for byte; client hints still describe the real engine. */
 export function profileIdentity(identity: BrowserIdentity, setting?: BrowserUserAgent): BrowserIdentity {

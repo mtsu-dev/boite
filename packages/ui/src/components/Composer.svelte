@@ -31,6 +31,7 @@
   import { composerStash } from '../lib/composer-stash';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
+  import { permissionKeyChoice } from '../lib/permission-choice';
   import type { Choice, Store } from '../lib/store.svelte';
   import { TakenPrompt } from '../lib/composer-taken.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
@@ -91,6 +92,7 @@
   let box = $state<HTMLTextAreaElement | undefined>(undefined);
   let inputGutter = $state(0), measuredWidth = 0; // The box's scrollbar, which the paint layer leaves out; the width the last fit was for.
   let inputScroll = $state(0);
+  let barHeight = $state(0);
   let toolbar = $state<ReturnType<typeof ComposerBar> | undefined>(undefined);
   let shell = $state<HTMLDivElement | undefined>(undefined);
   let designPins = $derived(previewReferences.filter(isDesignPinReference));
@@ -189,9 +191,8 @@
   const botRoute = $derived(botProfile && store.owner ? (patch: Partial<AgentSelection>) => saveDefaultRoute(AgentsView.of(store), botProfile, patch) : null);
   /** The bot's account is gone: its chips point at the banner's remedy (`agents/AgentProblem.svelte`). */
   const botGone = $derived(!!botProfile && routeGone(store, botProfile.selection));
-  /** The account behind the box is gone with no other to move to: the box locks, its placeholder the remedy (the banner's or the model chip's). */
-  let accountGone = $derived((botGone || (!!thread && store.accounts.length > 0 && store.accountOf(thread.accountId) === null
-    && store.usableAccountOf(thread.providerId, thread.accountId) === null)));
+  /** The account behind the box is gone, and no other takes the thread unasked: the box locks, its placeholder the remedy (the banner's or the model chip's). */
+  let accountGone = $derived((botGone || (!!thread && store.accounts.length > 0 && store.accountOf(thread.accountId) === null)));
 
   /** The thread's oldest ask to run a tool, on its command row in the timeline; a message sent meanwhile declines it and redirects (`redirect`). */
   let permission = $derived(!thread ? null : store.pendingPermissions.find((request) => request.threadId === thread.id) ?? null);
@@ -725,18 +726,18 @@
       stash();
       return;
     }
+    // An empty field lends its keys to the waiting permission (see permission-choice.ts): never while typing, answering a question or offline.
+    const permissionChoice = boxEmpty && permission && !reply && !offline && !composer?.editing ? permissionKeyChoice(event, !!permission.folder) : null;
+    if (permission && permissionChoice && (permissionChoice.decision === 'deny' || !touchScreen())) {
+      event.preventDefault();
+      void (permissionChoice.always ? store.answer(permission.id, permissionChoice.decision, permissionChoice.always) : store.answer(permission.id, permissionChoice.decision));
+      return;
+    }
     if (meta || event.altKey) return;
     // The menu takes the arrows, Enter, Tab and Escape while it is open; every
     // other key, the recall and the send included, is untouched.
     if (!event.shiftKey && menuKey(event)) {
       event.preventDefault();
-      return;
-    }
-    // An empty field lends the keyboard to the permission on its command row; typing is never taken.
-    // Not while the field answers a question (its keys are the answer's), nor with the machine out of reach.
-    if (boxEmpty && permission && !reply && !offline && !composer?.editing && (event.key === 'Enter' && !event.shiftKey && !touchScreen() || event.key === 'Escape')) {
-      event.preventDefault();
-      void store.answer(permission.id, event.key === 'Enter' ? 'allow' : 'deny');
       return;
     }
     if (boxEmpty && docked && pickOption(store, docked, choiceDigit(event) ?? '')) { event.preventDefault(); return; }
@@ -782,7 +783,7 @@
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-region="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={event => { if (!stopped && !accountGone) reachField(event, shell, box); }} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
+  <div class="composer" style:--bar-height="{barHeight}px" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-region="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={event => { if (!stopped && !accountGone) reachField(event, shell, box); }} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
     if (event.target !== event.currentTarget || event.key !== 'Escape') return;
     // The touch focus target shares the box's Escape handling, including pending questions.
     onkeydown(event);
@@ -814,7 +815,7 @@
     <!-- A bot's gone account said once, to a screen reader: the placeholder and its banner (AgentProblem) show it. -->
     {#if botGone}<span class="visually-hidden" role="status" data-testid="composer-bot-gone">{bot ? fill(strings.composer.botAccountGone, { name: bot }) : strings.accounts.removedHint}</span>{/if}
 
-    <ComposerBar bind:this={toolbar} {store} {key} {bot} {botGone} {botRoute} {provider} canSend={sendable && !stopped && !accountGone} typed={!reply || text.trim().length > 0 || attachments.length > 0} waiting={sendWhenLoaded !== null} answering={reply} declining={!reply && !offline ? permission : null}
+    <ComposerBar bind:this={toolbar} bind:barHeight {store} {key} {bot} {botGone} {botRoute} {provider} canSend={sendable && !stopped && !accountGone} typed={!reply || text.trim().length > 0 || attachments.length > 0} waiting={sendWhenLoaded !== null} answering={reply} declining={!reply && !offline ? permission : null}
       onmention={!reply && mentionProject !== null ? startMention : undefined} oncommand={!reply && text.trim() === '' ? startCommand : undefined} bind:choice bind:picking bind:dictating
       onsubmit={() => keys.send(() => void submit(), pointedAt)}
       onfiles={(files) => void take(files)}
@@ -833,11 +834,8 @@
     flex: none;
     padding: 8px 20px 16px;
   }
-  /* Centred under the draft's heading: the air above and below is the column's
-     to give, and the horizontal padding is the one the heading uses too. */
-  .composer-wrap.centered {
-    padding: 0 20px;
-  }
+  /* Match the draft heading's inset and let the column centre the pair. */
+  .composer-wrap.centered { padding-block: 0; }
   /* The notice in the box's place keeps the bottom gap; only the strip stays here. */
   .composer-wrap.stopped { padding-bottom: 0; }
   .composer[hidden] { display: none; }
@@ -865,8 +863,6 @@
     box-shadow: var(--composer-rest);
     transition: border-color var(--motion-duration) var(--motion-curve), box-shadow var(--motion-duration) var(--motion-curve);
   }
-  /* The first page on its way is said by the conversation's centre: the box keeps its words at full ink and takes typing. */
-
   /* A card the script focused for a touch screen shows no ring: only a key lights it. */
   .composer:not(.keys):focus-visible { outline: none; }
 
@@ -882,6 +878,8 @@
     .composer:has(> :global(.image-preview)) { max-height: none; }
     .composer > :global(*) { flex: none; }
     .composer > :global(.deck) { flex: 0 1 auto; min-height: 0; }
+    /* The controls can wrap. Keep a tile row and two lines above their actual height. */
+    .composer:has(> :global(.attachments)) { --composer-cap: max(45dvh, var(--bar-height) + 140px); }
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .composer-wrap { --dock-row: 30px; }

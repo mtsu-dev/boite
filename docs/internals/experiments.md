@@ -4,11 +4,12 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Eleven experiments exist today. Ten are tagged `nightly`: a Nightly and a Dev
+Twelve experiments exist today. Eleven are tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
 [Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
 [Design canvas](../design.md) (`design`),
+[Raw audio](../voice.md) (`raw-audio`),
 [Codex Computer Use](#codex-computer-use) (`codex-computer-use`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
@@ -24,7 +25,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use` |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio` |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -98,7 +99,7 @@ nothing. In a build below their tag:
 
 The Experiments page shows them beside the app's switches and writes the
 setting on the machine picked above the page, as System does. `teams`,
-`session-import`, `work-details`, `draft-backdrop` and `design` stay an app's choice; the core gates
+`session-import`, `work-details`, `draft-backdrop`, `design` and `raw-audio` stay an app's choice; the core gates
 its side of `teams`, `session-import` and `design` on its own version (`featureRuns`),
 whatever an app reports.
 
@@ -350,62 +351,40 @@ The [Whip](#whip) has its own switch in Settings > Appearance, off by default
 
 ## New thread background
 
-The `draft-backdrop` experiment draws an animated scene behind the empty new
-thread screen, in thin dark lines built around the middle of the block the
-heading and the composer make (the middle of the canvas without them): a
-wire tunnel, a tunnel of characters, the contour lines of a slow relief or a
-belt of wire crates. With the switch on, Settings > Appearance offers Off, Random and the
-four scenes for this device (`lib/backdrop/choice.svelte.ts`, key
-`boite.backdrop`); nothing stored means Random, which draws one scene each
-time the screen opens. That module follows the key's `storage` event, so a
-pick made in another window reaches the picker and the screen.
+The `draft-backdrop` experiment draws an interactive illustration behind
+the empty new thread screen. Settings > Appearance offers Off, Random and
+twelve scene thumbnails. `lib/backdrop/choice.svelte.ts` stores the device's
+choice under `boite.backdrop` and follows the key's `storage` event across
+windows. Missing and retired IDs mean Random. Each empty draft draws once
+and keeps its choice while mounted.
 
-The feature is cut from a Release's UI bundle. `lib/backdrop-entry.svelte.ts`
-is its one entry: `ChatView` and the Appearance page ask it once the
-experiment is found on, and draw nothing until `lib/backdrop/feature.ts` has
-landed with the canvas (`components/backdrop/DraftBackdrop.svelte`) and the
-picker's row (`components/backdrop/BackdropPicker.svelte`). The renderer,
-`lib/backdrop/engine.ts`, is a second chunk the canvas fetches when it first
-shows, so picking a scene in Settings does not load it.
+`lib/backdrop-entry.svelte.ts` gates the feature for ChatView and Appearance.
+A Release build excludes the feature. When enabled, the canvas in
+`components/backdrop/DraftBackdrop.svelte` loads the Canvas 2D engine and
+the selected module from `lib/backdrop/scenes.ts` together. Each scene
+prepares its layers once per palette and layout. Aqua caches the wave
+density per layout, so the preview and the draft can recolour it without
+recalculating the waves. The engine maps the two
+compositions and pointer positions to the same rectangle, caps pixel
+density at two and softens the area behind the measured heading
+(`data-backdrop-calm`). Passive listeners leave scrolling, typing and
+controls to the page.
 
-The canvas is the first child of the chat column and takes no layer of its
-own: the heading, the composer and the tail are positioned after it and
-paint over it, and their menus keep their own layers. It never takes a
-click. `lib/backdrop/scenes.ts` turns a time into triangles and the engine
-draws them with WebGL 2 in one blended pass at the screen's density, capped
-at two device pixels per CSS pixel, in the theme's text colour, its accent
-and a mix of the two, never a hue of its own, over a transparent ground, so a
-scene follows the theme, the accent and the code face. A pixel is a tint
-times an opacity, kept low: the scene stays close to the ground it is drawn
-on. The tunnel and the crates are strokes and discs a constant number of
-pixels wide (`Batch.stroke`, `Batch.dot` in `lib/backdrop/batch.ts`); the
-contours and the characters are one quad over the whole screen, which the
-fragment shader fills from a handful of numbers the scene sets each frame
-(`Frame.data`), the characters read from an atlas drawn at device pixel size
-and never filtered. A window that moves to a screen of another density
-keeps its size: a running scene compares the density at each frame, a still
-one listens to a `resolution` media query. The words of the
-empty screen (the pieces marked `data-backdrop-calm`) are measured, and the
-shader dims the scene in an oval around them. A device that asks for reduced
-motion gets one still frame. A page left alone for 30 seconds (no key, click,
-wheel or mouse move) slows the scene to a stop on its last frame, and the
-next of them sets it going again: an empty screen left open costs nothing.
-The window hidden, behind another application or at rest stops it too
-(`data-at-rest`, `lib/at-rest.ts`). A phone keeps the draft mounted under its list
-and its settings: `App.svelte` says so to `ChatView` (`covered`), which stops
-the loop there and starts it again on the way back, on a browser without
-`content-visibility` too. A
-canvas that leaves deletes its program, buffer and texture, then drops its
-context. Without WebGL 2 the canvas stays empty and the screen is the one it
-was.
+`lib/backdrop/palette.ts` keeps the accent hue and converts the background
+and foreground to grey. When the picker scrolls into view,
+`lib/backdrop/previews.ts` draws a still frame from each scene, one per
+animation frame. It keeps only the small ink and accent masks for each
+light or dark composition. A new accent recolours those masks immediately.
+Closing the picker or scrolling away stops pending draws.
 
-`bun test tests/e2e/backdrop.test.ts` turns the experiment on through
-Settings, picks each scene, checks the still frame under reduced motion,
-that nothing is drawn under a phone's list, and
-writes desktop and phone captures under `tests/e2e/.artifacts/`. It prints
-the frame rate and the page's own time in a frame. On a machine whose default
-ANGLE backend draws no WebGL, `BOITE_E2E_ANGLE=vulkan` names one that does; a
-runner without WebGL 2 checks the canvas and skips the frames.
+The scene eases to a stop after 30 seconds without input. A hidden tab
+or covered draft suspends drawing. Reduced motion and the app's rest
+state hold a single frame. A missing canvas context leaves the ordinary
+draft visible. Sending a message removes the canvas and its listeners.
+
+`bun test tests/e2e/backdrop.test.ts` exercises the feature through Settings,
+checks the picker and rendering at desktop and phone sizes, and tests
+reduced motion, covers, scrolling and density changes.
 
 ## Whip
 

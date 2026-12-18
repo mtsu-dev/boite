@@ -149,10 +149,12 @@ test('a phone keeps its screen on while the open conversation works, and lets it
     // Move to project: its picker waits on the user, the same.
     await page.click(id('thread-menu-trigger'));
     const menu = `${id('thread-menu-trigger-menu')}:not(.closing)`;
-    await page.waitFor(`document.querySelector('${menu} [data-value=move], ${menu} [data-value=more]')`);
-    if (!await page.evaluate<boolean>(`!!document.querySelector('${menu} [data-value=move]')`)) await page.click(`${menu} [data-value=more]`);
-    await page.waitFor(`document.querySelector('${menu} [data-value=move]')`);
-    await page.click(`${menu} [data-value=move]`);
+    // On a desktop the group opens beside its row.
+    const move = `${menu} [data-value=move], ${id('menu-cascade')} [data-value=move]`;
+    await page.waitFor(`document.querySelector('${move}, ${menu} [data-value=more]')`);
+    if (!await page.evaluate<boolean>(`!!document.querySelector('${move}')`)) await page.click(`${menu} [data-value=more]`);
+    await page.waitFor(`document.querySelector('${move}')`);
+    await page.click(move);
     await page.waitFor(`document.querySelector('${id('move-project-menu')}')`);
     await page.waitFor('window.__wake.held === 0');
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });

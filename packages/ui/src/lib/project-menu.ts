@@ -113,7 +113,7 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
     // (ProjectThreadCounters.svelte, `archivedInCard`); elsewhere the archive in Settings opens on this project (lib/archived-view.svelte.ts).
     ...(archivedInCard ? [] : [{ id: 'archived', label: strings.settings.archived.heading, glyph: History, testid: 'project-archived-menu' }]),
     ...(owner.owner || project.kind !== 'drafts' || reorder
-      ? [separator(), { id: 'manage', label: strings.sidebar.manageProject, glyph: Settings, hint: '›', submenu: true }]
+      ? [separator(), { id: 'manage', label: strings.sidebar.manageProject, glyph: Settings, hint: '›', submenu: true, items: management }]
       : [])
   ];
   contextMenu.open(

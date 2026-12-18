@@ -1031,7 +1031,8 @@ test('a folded project counts its threads and keeps their state until it unfolds
   expect(head().hasAttribute('title')).toBe(false);
   expect(head().querySelector('.name')!.getAttribute('title')).toBe(`${head().querySelector('.name')!.textContent}\n${project.path}`);
   expect(counter()?.parentElement).toBe(head());
-  expect(counter()?.previousElementSibling?.textContent?.trim()).toBe(project.name);
+  expect(head().querySelector('.name')?.textContent).toBe(project.name);
+  expect(head().querySelector('.names + .fold-caret + [data-testid=project-thread-count]')).toBe(counter());
   expect(head().querySelector('[data-testid=project-rollup]')).toBeNull();
   const [first, second] = store.threadsOf(project.id);
   first!.status = 'running';

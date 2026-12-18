@@ -37,6 +37,31 @@ export interface GitOutsideRepository {
 export const BRANCH_NAME_MAX = 48;
 
 /**
+ * One folder the cleanup looked at. `remove`: the folder goes, and a
+ * worktree's branch too once another branch or a merged pull request holds its
+ * commit. `retire`: a worktree's folder goes, its branch stays with every
+ * commit, and the next message to its conversation checks it out again.
+ * `keep`: it stays, for `reason`.
+ */
+export interface StorageCleanupItem {
+  kind: 'worktree' | 'scratch';
+  path: string;
+  /** The worktree's project; null for a scratch folder. */
+  projectId: ProjectId | null;
+  branch: string | null;
+  action: 'remove' | 'retire' | 'keep';
+  reason: string;
+  /** Set when applied: whether the action happened; `error` says why not. */
+  done?: boolean;
+  error?: string;
+}
+
+export interface StorageCleanupReport {
+  applied: boolean;
+  items: StorageCleanupItem[];
+}
+
+/**
  * One linked worktree of a project's repository, as `worktrees.list` reads it
  * from `git worktree list`: the core's own in its configured storage and any the
  * user added by hand, never the main checkout. What it says is what a removal
@@ -117,6 +142,13 @@ export interface GitRpcMethods {
    * the thread standing in it. Owner only: it names paths.
    */
   'worktrees.list': { params: { projectId: ProjectId }; result: WorktreeEntry[] };
+  /**
+   * The automatic cleanup's rules run once over every project's worktrees and
+   * the scratch folders (`storageCleanup`), with no per-pass budget: what each
+   * would do and why. Nothing is touched unless `apply`; then each item says
+   * whether it went. Owner only: it names paths and deletes folders.
+   */
+  'storage.cleanup': { params: { apply?: boolean }; result: StorageCleanupReport };
   /** Owner only. Files retained after a checkout was removed, across all projects. */
   'worktrees.recoveries': { params: Record<string, never>; result: WorktreeRecovery[] };
   /**

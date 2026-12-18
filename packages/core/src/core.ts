@@ -1,3 +1,4 @@
+import { attachedAgy } from './providers/antigravity-cli.ts';
 import { PolicyStore, policyFileFor } from './policy.ts';
 import { initPricing } from './pricing/index.ts';
 import { MergedPrAsk } from './merged-pr-ask.ts';
@@ -50,6 +51,7 @@ import { describeStall, LoopWatch } from './loop-watch.ts';
 import { Transcripts } from './transcripts/engine.ts';
 import { scheduleDoneRetention } from './threads/done-retention.ts';
 import { WorktreeCleanup } from './worktree-cleanup.ts';
+import { ScratchCleanup } from './storage-cleanup.ts';
 import { scheduleArtifactRetention } from './artifact-retention.ts';
 import type { DesignStore } from './design/store.ts';
 import { designStore } from './design-entry.ts';
@@ -195,6 +197,7 @@ export class Core {
   readonly linkedPullRequests: LinkedPullRequests;
   readonly mergedPrAsk: MergedPrAsk;
   readonly worktreeCleanup: WorktreeCleanup;
+  readonly scratchCleanup: ScratchCleanup;
   readonly pullRequestWatches: PullRequestWatches;
   readonly journal: Journal;
   readonly router: Router;
@@ -453,6 +456,7 @@ export class Core {
     // A removal the last core stopped in the middle of settles before the first load reads the folder.
     settleRemovals(join(this.dataDir, 'providers'), this.journal, (level, message) => this.log(level, message));
     this.providers = new ProviderRegistry(this.dataDir, message => this.logs.warn(message, { source: 'providers', event: 'provider.revision-key-failed' }));
+    this.providers.antigravityCli = () => attachedAgy(this);
     this.providers.loadSwitches(this.journal.getSetting(PROVIDER_SWITCHES));
     this.providers.policyBlock = (id) => {
       const key = this.policy.providerBlock(id);
@@ -596,6 +600,8 @@ export class Core {
     this.mergedPrAsk.start();
     this.worktreeCleanup = new WorktreeCleanup(this);
     this.worktreeCleanup.start();
+    this.scratchCleanup = new ScratchCleanup(this);
+    this.scratchCleanup.start();
     this.pullRequestWatches.start();
     this.workforce.triggers.start();
     this.workforce.mail.start();
@@ -681,6 +687,7 @@ export class Core {
     this.teams.close();
     void this.mergedPrAsk.close();
     void this.worktreeCleanup.close();
+    void this.scratchCleanup.close();
     void this.pullRequestWatches.close();
     this.workforce.triggers.close();
     this.group.beginClose();
@@ -742,6 +749,7 @@ export class Core {
     this.threads.sideQuestions.close();
     await this.mergedPrAsk.close();
     await this.worktreeCleanup.close();
+    await this.scratchCleanup.close();
     await this.pullRequestWatches.close();
     this.threads.titles.close();
     this.threads.autoCompact.close();

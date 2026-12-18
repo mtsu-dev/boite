@@ -297,13 +297,23 @@ export const strings = {
     chatWidthWide: 'Wide',
     chatWidthFull: 'Full',
     backdrop: 'New conversation background',
-    backdropHint: 'An animated scene behind the empty new conversation screen on this device. A device that asks for reduced motion gets a still picture.',
+    backdropHint: 'Scenes on this device respond to your pointer or touch. Reduced motion keeps the scene still.',
     backdropOff: 'Off',
     backdropRandom: 'Random',
-    backdropGlyphs: 'Glyphs',
-    backdropCrates: 'Crates',
-    backdropTunnel: 'Tunnel',
-    backdropRelief: 'Contours',
+    backdropScenes: {
+      neon: 'Neon',
+      lake: 'Lake',
+      park: 'Park',
+      silk: 'Silk',
+      dial: 'Dial',
+      swell: 'Swell',
+      chrome: 'Chrome',
+      minidisc: 'MiniDisc',
+      aqua: 'Aqua',
+      memory: 'Memory',
+      riviera: 'Riviera',
+      echoes: 'Echoes'
+    },
     /** One plain line under the chat width row: what the chosen width does. */
     /** A paragraph in a small window under the chat width row, set at the width picked or pointed at. */
     /** The width preview's small conversation: a question, then a reply set at the width picked. */
@@ -483,7 +493,7 @@ export const strings = {
       storageInvalid: 'Enter an absolute folder path on the machine that runs your agents.',
       storageSaveFailed: 'Could not save the storage location. Check the path and connection, then try again.',
       heading: 'Worktrees',
-      intro: 'A worktree is a copy of the project on its own branch, so a conversation works without touching your checkout. It stays on disk after its conversation is archived. Removing one deletes the folder and its branch.',
+      intro: 'A worktree is a copy of the project on its own branch, so a conversation works without touching your checkout. Boite deletes it once nothing would be lost (Cleanup below). Removing one here deletes the folder and its branch.',
       show: 'Show worktrees',
       noProject: 'No git project on this machine.',
       empty: 'No worktree left.',
@@ -497,7 +507,24 @@ export const strings = {
       archivedThread: 'conversation archived: "{title}"',
       heldHint: 'A conversation works here: archive it first',
       forceTitle: 'Remove {name} anyway?',
-      forceBody: 'It has {reasons}. Removing it deletes the folder and its branch, and that work is lost.'
+      forceBody: 'It has {reasons}. Removing it deletes the folder and its branch, and that work is lost.',
+      cleanup: 'Cleanup',
+      cleanupHint: 'Once a conversation or subagent is finished, Boite deletes its worktree when no work would be lost. A merged branch goes with it; other branches stay and the next message restores the folder.',
+      keepWhen: 'Keep a worktree that has',
+      keepUncommitted: 'Uncommitted changes',
+      keepAnyFile: 'Any local file',
+      keepWhenHint: 'Uncommitted changes: ignored files such as node_modules or build output do not keep it. Any local file: ignored files keep it too.',
+      idleDays: 'Retire unused worktrees after',
+      idleDaysHint: 'A conversation still open but idle this long loses its worktree folder; its branch stays and its next message restores it. 0 never retires.',
+      days: 'days',
+      scratchFolders: 'Scratch folders',
+      scratchFoldersHint: 'One absolute folder per line. Boite deletes what sits directly inside once it has been untouched long enough, unless a conversation, a process or unpushed git work is in it.',
+      scratchDays: 'Delete scratch after',
+      scratchDaysHint: 'An entry of a scratch folder untouched for this many days is deleted.',
+      scratchKeep: 'Never delete',
+      scratchKeepHint: 'Folder names inside a scratch folder, one per line.',
+      cleanupInvalid: 'Check the values: days from 0 to 3650 (1 for scratch), absolute folders, names without a slash.',
+      cleanupSaveFailed: 'Could not save the cleanup settings. Check the values and connection, then try again.'
     },
   }
 } as const;

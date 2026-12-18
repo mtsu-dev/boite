@@ -19,6 +19,31 @@ afterEach(async () => {
   vi.restoreAllMocks(); document.body.innerHTML = ''; localStorage.clear();
 });
 
+test('the chevron after the project name follows its rows through folding and reopening', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('projects');
+  mounted = mount(Sidebar, { target: document.body, props: { store } });
+  await settle();
+  const toggle = document.querySelector<HTMLButtonElement>('[data-testid=project-row][data-project-id=p-boite]')!;
+  const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+  const check = (open: boolean) => {
+    expect(toggle.querySelector('[data-testid=project-tile]')).not.toBeNull();
+    const caret = toggle.querySelector('.names ~ .fold-caret');
+    expect(caret).not.toBeNull();
+    expect(caret!.classList.contains('open')).toBe(open);
+    expect(toggle.getAttribute('aria-expanded')).toBe(String(open));
+    expect(body.inert).toBe(!open);
+    expect(!!toggle.querySelector('[data-testid=project-thread-count]')).toBe(!open);
+  };
+  check(true);
+  toggle.click(); await settle();
+  check(false);
+  toggle.click(); await settle();
+  check(true);
+});
+
 test('a machine out of reach keeps its project card\'s count of what needs the user, the rail badge\'s count', async () => {
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
