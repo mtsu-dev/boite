@@ -868,7 +868,7 @@ export class ThreadStore {
   }
 
   /** `by` names who decided in the log: the user, or an agent acting for them. */
-  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny'; always?: boolean }, by = 'user'): void {
+  answerPermission(params: Parameters<ThreadCards['answerPermission']>[0], by = 'user'): void {
     this.cards.answerPermission(params, by);
   }
 

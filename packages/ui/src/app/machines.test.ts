@@ -358,8 +358,8 @@ test('a remote project\'s Worktrees shortcut opens on that project\'s machine', 
   projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), remote.store, project);
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=worktrees]') !== null);
-  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=worktrees]').click();
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=worktrees]') !== null);
+  query<HTMLButtonElement>('[data-testid=menu-cascade] [data-value=worktrees]').click();
   await waitFor(() => workspace.active === remote.store && document.querySelector('[data-testid=settings-machine]') !== null);
   await waitFor(() => query('[data-testid=settings-machine]').textContent?.includes(remote.label) === true);
 });

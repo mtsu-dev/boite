@@ -111,12 +111,28 @@ test('usage.history yields to a disconnect and abandons the read', async () => {
   };
   const active = new AbortController(), queued = new AbortController();
   const read = (signal: AbortSignal) => thrown(Promise.resolve(router.dispatch('usage.history', { edges: EDGES }, { connection, signal })));
-  const first = read(active.signal), second = read(queued.signal);
-  queued.abort();
-  setImmediate(() => active.abort());
-  expect(await first).toThrow('Usage history cancelled');
-  expect(await second).toThrow('Usage history cancelled');
-  expect(await read(AbortSignal.abort())).toThrow('Usage history cancelled');
+  // A worker reply can beat setImmediate. Disconnect after dispatch, before the reply can run.
+  const post = Worker.prototype.postMessage;
+  let scans = 0;
+  Worker.prototype.postMessage = new Proxy(post, {
+    apply(target, worker, args) {
+      Reflect.apply(target, worker, args);
+      if (args[0]?.kind === 'usage' && args[0].path === journal.db.filename) {
+        scans++;
+        queueMicrotask(() => active.abort());
+      }
+    },
+  });
+  try {
+    const first = read(active.signal), second = read(queued.signal);
+    queued.abort();
+    expect(await first).toThrow('Usage history cancelled');
+    expect(await second).toThrow('Usage history cancelled');
+    expect(await read(AbortSignal.abort())).toThrow('Usage history cancelled');
+    expect(scans).toBe(1);
+  } finally {
+    Worker.prototype.postMessage = post;
+  }
   const client = await harness.connect();
   expect((await client.call('usage.history', { edges: EDGES })).threads[0]?.turns).toBe(1024);
 });

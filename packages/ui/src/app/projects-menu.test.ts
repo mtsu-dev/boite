@@ -4,7 +4,7 @@ import { store } from '../lib/store.svelte';
 import { projectMenu, renameProject } from '../lib/project-menu';
 import { actionNotice } from '../lib/action-notice.svelte';
 import { projectName } from '../lib/format';
-import { query, test, type, waitFor, mountOnFake, showMobileThreads } from '../test/app';
+import { press, query, test, type, waitFor, mountOnFake, showMobileThreads } from '../test/app';
 import { flushSync } from 'svelte';
 import { type RpcMethodName } from '@boite/contracts';
 import { strings } from '../lib/strings';
@@ -55,15 +55,18 @@ test('project menus keep Mark done separate from Archive, which can stop pending
   const groups = () => Array.from(query('[data-testid=context-menu]').querySelectorAll('[data-row], [role=separator]'))
     .map(el => el.getAttribute('role') === 'separator' ? '|' : labelOf(el)).join(',');
   expect(groups()).toBe('Open,Open in a new tab,Add to message,|,Rename,Regenerate title,Pin,Copy conversation ID,|,Hide until later,Mark done Still working,Archive,|,Move to a project,|,Delete');
-  // The group opens its list in place, no panel in it (the panel selector has them), and Back returns.
+  // The group opens its list beside its row, no panel in it (the panel selector has them), and ArrowLeft closes it.
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=more]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=copy]') !== null);
-  expect(groups()).toMatch(/^Move to a project,\|,Move to project,Copy path$/);
-  expect(query('[data-testid=context-menu] [data-value=copy]').getAttribute('title')).toBe('C:\\src\\boite');
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=copy]') !== null);
+  const submenu = () => Array.from(query('[data-testid=menu-cascade]').querySelectorAll('[data-row], [role=separator]'))
+    .map(el => el.getAttribute('role') === 'separator' ? '|' : labelOf(el)).join(',');
+  expect(submenu()).toBe('Move to project,Copy path');
+  expect(groups()).toBe('Open,Open in a new tab,Add to message,|,Rename,Regenerate title,Pin,Copy conversation ID,|,Hide until later,Mark done Still working,Archive,|,Move to a project,|,Delete');
+  expect(query('[data-testid=menu-cascade] [data-value=copy]').getAttribute('title')).toBe('C:\\src\\boite');
   // t-bench waits on a permission: its turn still runs, and a move would wait for it to end.
-  expect(query<HTMLButtonElement>('[data-testid=context-menu] [data-value=move]').disabled).toBe(false);
-  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=back]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=archive]') !== null);
+  expect(query<HTMLButtonElement>('[data-testid=menu-cascade] [data-value=move]').disabled).toBe(false);
+  press('ArrowLeft');
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade]') === null);
   expect(query<HTMLButtonElement>('[data-testid=context-menu] [data-value=done]').disabled).toBe(true);
   expect(query<HTMLButtonElement>('[data-testid=context-menu] [data-value=archive]').disabled).toBe(false);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=archive]').click();
@@ -95,13 +98,12 @@ test('removing a project asks first, and Cancel keeps it', async ({ app: _app })
   await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=remove]') !== null);
-  // The second level opens on its name and one rule under it, as the thread's does: no "Back" and no doubled line.
-  const back = query('[data-testid=context-menu] [data-value=back]');
-  expect(back.textContent?.trim()).toBe('Manage project');
-  expect(back.nextElementSibling?.classList.contains('back-rule')).toBe(true);
-  expect(back.nextElementSibling?.nextElementSibling?.getAttribute('role')).not.toBe('separator');
-  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=remove]').click();
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=remove]') !== null);
+  // The second level opens beside its row: no way back, and no rule before its first row.
+  const submenu = query('[data-testid=menu-cascade]');
+  expect(submenu.querySelector('[data-value=back]')).toBeNull();
+  expect(submenu.querySelector('[data-row]')?.previousElementSibling).toBeNull();
+  query<HTMLButtonElement>('[data-testid=menu-cascade] [data-value=remove]').click();
   await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') !== null);
   expect(document.querySelector('[data-testid=confirm-dialog]')?.textContent).toContain('notes');
 
@@ -115,8 +117,8 @@ test('Drafts cannot leave Boite: its menu offers no Remove and the fake core ref
   projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=secrets]') !== null);
-  expect(document.querySelector('[data-testid=context-menu] [data-value=remove]')).toBeNull();
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=secrets]') !== null);
+  expect(document.querySelector('[data-testid=menu-cascade] [data-value=remove]')).toBeNull();
   await expect(store.client!.call('projects.remove', { projectId: project.id })).rejects.toThrow('the drafts project cannot be removed');
 });
 
@@ -205,8 +207,8 @@ test('Keys for agents from Manage project says the keys are every project\'s and
   projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=secrets]') !== null);
-  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=secrets]').click();
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=secrets]') !== null);
+  query<HTMLButtonElement>('[data-testid=menu-cascade] [data-value=secrets]').click();
   await waitFor(() => document.querySelector('[data-testid=secrets-from]') !== null);
   expect(query('[data-testid=secrets-from]').textContent).toContain(`shared by every project, ${projectName(project)} included`);
   query<HTMLButtonElement>('[data-testid=secrets-from-back]').click();
