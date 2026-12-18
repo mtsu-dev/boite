@@ -88,6 +88,17 @@ export class FakeQuery {
    */
   silentInterrupt = false;
   /**
+   * A CLI running a SessionStart hook answers no control request until the
+   * hook ends (CLI 2.1.352): `interrupt()` stays pending and emits nothing.
+   */
+  heldInterrupt = false;
+  /**
+   * The fake ends once its input closes or `close()` is called. The real
+   * stream ends when its CLI exits, and a CLI in a hook exits on neither:
+   * false leaves the end to the test, which ties it to the process it spawned.
+   */
+  endsOnRequest = true;
+  /**
    * The real SDK rejects the stream of a CLI that exited on an error result
    * with that result's text; null ends the stream cleanly.
    */
@@ -153,6 +164,7 @@ export class FakeQuery {
 
   interrupt(): Promise<undefined> {
     this.interrupts += 1;
+    if (this.heldInterrupt) return new Promise<undefined>(() => undefined);
     if (!this.silentInterrupt) this.emit(interrupted());
     this.end();
     return Promise.resolve(undefined);
@@ -160,7 +172,7 @@ export class FakeQuery {
 
   close(): void {
     this.closes += 1;
-    this.end();
+    if (this.endsOnRequest) this.end();
   }
 
   setModel(model?: string): Promise<void> {
@@ -262,7 +274,7 @@ async function readPrompts(
     into.prompts.push(text);
     into.ids.push(message.uuid);
   }
-  fake.end();
+  if (fake.endsOnRequest) fake.end();
 }
 
 /** Answers every prompt of a warm session with one assistant text and one result. */

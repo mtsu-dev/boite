@@ -1,0 +1,53 @@
+import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { SpawnedChild } from '../../procs.ts';
+import { stopCli } from './start-deadline.ts';
+
+/** How long `stop()` lets the CLI end its turn before its process is stopped. */
+export const STOP_GRACE_MS = 3_000;
+
+/**
+ * How long a stop waits for the CLI to take its interrupt. Claude Code answers
+ * one within 200 ms while it streams, runs a tool, a prompt or Stop hook, or
+ * compacts, but holds every control request while a SessionStart hook runs
+ * (CLI 2.1.352, probed 2026-12-18: an interrupt sent 2 s into a 6 s hook was
+ * answered at 6.5 s). Such a hook stops the CLI at once (`StartHooks`); a CLI
+ * that holds the interrupt for any other reason is stopped after this.
+ */
+const INTERRUPT_ANSWER_MS = 1_000;
+
+/** The SessionStart hooks the CLI reported and has not finished: no prompt has run yet. */
+export class StartHooks {
+  readonly #running = new Set<string>();
+
+  note(message: Extract<SDKMessage, { type: 'system' }>): void {
+    if (message.subtype === 'hook_started' && message.hook_event === 'SessionStart') this.#running.add(message.hook_id);
+    else if (message.subtype === 'hook_response') this.#running.delete(message.hook_id);
+    else if (message.subtype === 'init') this.#running.clear();
+  }
+
+  get running(): boolean {
+    return this.#running.size > 0;
+  }
+}
+
+/** Stops the CLI with `stop` unless it answered the interrupt within `INTERRUPT_ANSWER_MS`. */
+export function unlessAnswered(answer: Promise<void>, arm: (ms: number, run: () => void) => void, stop: () => void): void {
+  let answered = false;
+  void answer.then(() => { answered = true; });
+  arm(INTERRUPT_ANSWER_MS, () => { if (!answered) stop(); });
+}
+
+/**
+ * Ends the query and its CLI now. The SDK's own `close()` waits 2 s before it
+ * sends SIGTERM, and on Windows 7 s before it kills, so a stop that reached
+ * this point would wait that long again before the turn could settle.
+ */
+export function endCli(abort: AbortController, query: Query | null, child: SpawnedChild | null, stopChild?: (child: SpawnedChild) => Promise<void>): void {
+  abort.abort();
+  try {
+    query?.close();
+  } catch {
+    // the query is already closed
+  }
+  void stopCli(child, stopChild);
+}

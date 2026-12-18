@@ -169,6 +169,42 @@ describe('claude driver', () => {
     expect(thread.status).toBe('idle');
   });
 
+  // A CLI in a SessionStart hook answers no interrupt until the hook ends, and
+  // its stream ends only once the process is gone, as the real SDK's does.
+  test.each([
+    { name: 'a SessionStart hook it reported', hook: true, interrupts: 0, within: 700 },
+    { name: 'a hold it did not report', hook: false, interrupts: 1, within: 2_500 },
+  ])('a stop the CLI cannot take during $name ends its process', async ({ hook, interrupts, within }) => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    let cli: ChildProcess | null = null;
+    scripted((fake, options) => {
+      fake.heldInterrupt = true;
+      fake.endsOnRequest = false;
+      const child = options.spawnClaudeCodeProcess!({
+        command: process.execPath, args: ['-e', 'setInterval(() => {}, 1 << 30)'],
+        env: { ...process.env }, signal: new AbortController().signal,
+      });
+      child.once('exit', () => fake.end());
+      if (hook) fake.emit(sdk({ type: 'system', subtype: 'hook_started', hook_id: 'h1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart', session_id: 'sess-hook' }));
+      cli = child as unknown as ChildProcess;
+    });
+
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 15000);
+    await client.call('turns.start', { threadId, prompt: 'hello' });
+    await waitFor(() => cli !== null);
+    if (hook) await Bun.sleep(50);
+    const stoppedAt = Date.now();
+    await client.call('turns.stop', { threadId });
+    const done = await finished;
+    expect(done.status).toBe('stopped');
+    expect(queries[0]?.interrupts).toBe(interrupts);
+    // Without this, the 3 s grace and then the SDK's own close (2 s, 7 s on Windows).
+    expect(Date.now() - stoppedAt).toBeLessThan(within);
+    const exited = cli as ChildProcess | null;
+    expect(exited?.exitCode !== null || exited?.signalCode !== null).toBe(true);
+  });
+
   test('a stop while a tool call is still being typed closes its card', async () => {
     const client = await harness.connect();
     const threadId = await claudeThread(client);

@@ -22,9 +22,8 @@ import { CliStderr } from './cli-stderr.ts';
 import { START_DEADLINE_MS, StartDeadline, stopCli } from './start-deadline.ts';
 import { FastMode } from './fast-mode.ts';
 import { EXIT_GRACE_MS, exitSentence } from '../exit.ts';
+import { endCli, StartHooks, STOP_GRACE_MS, unlessAnswered } from './stop.ts';
 
-/** How long `stop()` lets the CLI end its turn before the abort signal takes it. */
-const STOP_GRACE_MS = 3_000;
 /** How long the CLI has to exit on its own once the prompt stream is over. */
 const FINISH_GRACE_MS = 5_000;
 
@@ -102,6 +101,7 @@ export class ClaudeSession {
    * probed on 2026-09-30). That result is not the turn's.
    */
   #replayResult = false;
+  readonly #startHooks = new StartHooks();
   #linger: Timer | null = null;
   /** The background work ended while a turn was still open: the linger starts once that turn is over. */
   #lingerOwed = false;
@@ -141,7 +141,7 @@ export class ClaudeSession {
   readonly #optionsHost: OptionsHost = {
     abortController: this.#abortController, gate: this.#gate,
     compactionSummary: () => this.#ctx.compactionSummary?.() ?? null, spawn: options => this.#spawnCli(options),
-    steps: { head: () => this.#head(), interrupt: () => this.#interrupt(), threshold: () => this.#threshold },
+    steps: { head: () => this.#head(), interrupt: () => { void this.#interrupt(); }, threshold: () => this.#threshold },
     stop: async input => { if (!this.#closing && !this.#ended && this.#crons.stopped(input)) this.#clearIdle(); return {}; },
   };
 
@@ -457,14 +457,19 @@ export class ClaudeSession {
       turn.settle();
       return;
     }
-    this.#interrupt();
+    // A CLI in its SessionStart hooks ran no prompt yet and would hold the interrupt until they end.
+    if (this.#startHooks.running) return this.close(null, 0);
+    const answer = this.#interrupt();
     this.close(null, STOP_GRACE_MS);
+    if (answer !== null) unlessAnswered(answer, (ms, run) => this.#arm(ms, run), this.#stopCli);
   }
 
-  /** Ends the CLI's current run where it is. A stop then closes the session; a swap hands the turn over instead. */
-  #interrupt(): void {
-    void this.#query?.interrupt().catch(() => undefined);
+  /** Ends the CLI's current run where it is, settling once it answered. A stop then closes the session; a swap hands the turn over. */
+  #interrupt(): Promise<void> | null {
+    return this.#query?.interrupt().then(() => undefined, () => undefined) ?? null;
   }
+
+  #stopCli = (): void => endCli(this.#abortController, this.#query, this.#child, this.#ctx.stopChild);
 
   /**
    * The core swapped in a session compacted in the background at a step
@@ -492,14 +497,7 @@ export class ClaudeSession {
       this.#finish(null);
       return;
     }
-    this.#arm(graceMs, () => {
-      this.#abortController.abort();
-      try {
-        this.#query?.close();
-      } catch {
-        // the query is already closed
-      }
-    });
+    this.#arm(graceMs, this.#stopCli);
   }
 
   // -- the query ------------------------------------------------------------
@@ -624,6 +622,7 @@ export class ClaudeSession {
     // A refusal swapped the session to another model: the next turn's `applyLive` asks for the thread's own again.
     const fellBack = sessionFallbackModel(message);
     if (fellBack !== null && this.#applied !== null) this.#applied.model = fellBack;
+    this.#startHooks.note(message);
     if (message.subtype === 'hook_response') (this.#head()?.ctx ?? this.#ctx).hook?.(hookReport(message));
   }
 
