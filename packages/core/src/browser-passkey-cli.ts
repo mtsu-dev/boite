@@ -4,8 +4,8 @@
  * site make one, or refuses it. Passkeys come and go in the shape Bitwarden
  * and Vaultwarden keep them (`login.fido2Credentials`), so `bw get item` pipes
  * straight in and what `create` writes goes back into an item. A private key
- * is read from a file or stdin and written only to a new file of mode 0600,
- * never printed.
+ * is read from a file or stdin and written only to a new file of mode 0600
+ * (on Windows, its folder's access rules), never printed.
  */
 import { createPrivateKey } from 'node:crypto';
 import { closeSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';

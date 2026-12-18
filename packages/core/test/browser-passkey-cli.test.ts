@@ -105,7 +105,8 @@ test('browser passkey lists what waits, signs in with the site\'s passkeys of a 
     const path = join(cwd, 'new.json');
     expect(JSON.parse(made.out)).toMatchObject({ ok: true, path, passkey: { credentialId: 'b64.AAECAwQFBgcICQoLDA0ODxAREhM', rpId: 'shop.example', userName: 'ada@example.com' } });
     expect(JSON.parse(readFileSync(path, 'utf8')).keyValue).toBe(key);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    // Windows has no mode bits: the file takes its folder's access rules there.
+    if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
     // A file that cannot be made refuses before the site makes a passkey whose key it would lose.
     const creates = sent.length;
     const again = await run(['passkey', 'create', 'pk-ba9876543210', 'new.json']);

@@ -66,8 +66,8 @@ or the site's own limit. An action that led to one names it, a wait fails at a n
   passkey use <id> <file|->       sign in with a passkey of the user's vault: an item's JSON
                                   (bw get item), an export, or a file create wrote; - reads stdin
   passkey create <id> <file>      let the site register one: writes it with its private key in the
-                                  vault's fido2Credentials shape (mode 0600, never over a file); add
-                                  it to the vault item, then delete the file
+                                  vault's fido2Credentials shape (never over a file; mode 0600 off
+                                  Windows); add it to the vault item, then delete the file
   passkey cancel <id>             refuse it, as closing the dialog would: the site offers its other ways
 Reading
   get text|html|value|attr|title|url|count|box [target] [attribute]   is visible|enabled|checked <target>
