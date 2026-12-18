@@ -38,7 +38,8 @@ for (const width of [1280, 390]) {
       await page.waitFor(`document.querySelector('${menu} [data-value=archive]')`);
       expect(await page.evaluate(`document.querySelector('${menu} [data-value=done]').disabled`)).toBe(true);
       expect(await page.evaluate(`document.querySelector('${menu} [data-value=archive]').disabled`)).toBe(false);
-      expect((await page.text(`${menu} [data-value=archive]`)).trim()).toBe('Archive');
+      expect((await page.text(`${menu} [data-value=archive] .label`)).trim()).toBe('Archive');
+      expect(await page.text(`${menu} [data-value=archive]`)).toContain('Archived until restored');
       expect(await page.evaluate(`Array.from(document.querySelectorAll('${menu} [role=menuitem]')).every(row => row.querySelector('svg'))`)).toBe(true);
       expect(await page.evaluate(`document.querySelector('${menu} [data-value=delete]').previousElementSibling.getAttribute('role')`)).toBe('separator');
       // The phone's chat body is covered by the list here: its transitions never finish, so settle by what is drawn.
