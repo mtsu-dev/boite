@@ -87,16 +87,6 @@ export async function scanScratch(root: string, max = SCRATCH_SCAN_MAX): Promise
   return scan;
 }
 
-/**
- * A path as the filesystem names it, links followed, so it compares with the
- * scratch folders, which are read through their real path (`/var` is
- * `/private/var` on macOS). A missing path keeps its name under its nearest
- * existing parent.
- */
-function realKey(path: string): string {
-  return physicalKey(path) ?? keyOf(path);
-}
-
 /** The working directories of this user's processes, from `/proc` on Linux; empty elsewhere. */
 async function processFolders(): Promise<string[]> {
   if (process.platform !== 'linux') return [];
@@ -232,10 +222,11 @@ export class ScratchCleanup {
   /** A project, a conversation not put away or a process in it; null when none. */
   async #busy(path: string, running?: readonly string[]): Promise<string | null> {
     const key = keyOf(await realpath(path));
-    // Both sides as the filesystem names them: a project added through a link is still inside.
-    const project = this.#core.journal.listProjects().find(project => inside(key, realKey(project.path)));
+    // `path` is resolved, so a project or a conversation named through a link (macOS `/var` for `/private/var`) is resolved too.
+    const holds = (folder: string) => inside(key, physicalKey(folder) ?? keyOf(folder));
+    const project = this.#core.journal.listProjects().find(project => holds(project.path));
     if (project) return `the Boite project ${project.name} is inside it`;
-    const thread = this.#core.threads.list({}).find(thread => !thread.archived && inside(key, realKey(thread.cwd)));
+    const thread = this.#core.threads.list({}).find(thread => !thread.archived && holds(thread.cwd));
     if (thread) return `the conversation "${thread.title}" (${thread.id}) works in it`;
     const working = (running ?? await processFolders()).find(folder => inside(key, folder));
     if (working) return `a process works in ${working}`;
@@ -257,7 +248,7 @@ export class ScratchCleanup {
       const common = await run(['rev-parse', '--path-format=absolute', '--git-common-dir']);
       if (common.code !== 0) return `git could not find the repository the worktree at ${where} belongs to`;
       // Pruned there once the folder is gone, so its branch can be checked out again.
-      if (!inside(realKey(root), realKey(common.stdout.trim()))) linked.add(common.stdout.trim());
+      if (!inside(keyOf(root), keyOf(common.stdout.trim()))) linked.add(common.stdout.trim());
       return null;
     }
     const unpushed = await run(['rev-list', '--max-count=1', '--all', '--not', '--remotes']);
@@ -265,9 +256,9 @@ export class ScratchCleanup {
     if (unpushed.stdout.trim().length > 0) return `commits not pushed in ${where}`;
     const worktrees = await run(['worktree', 'list', '--porcelain']);
     if (worktrees.code !== 0) return `git could not list the worktrees of ${where}`;
-    const rootKey = realKey(root);
+    const rootKey = keyOf(root);
     const elsewhere = worktrees.stdout.split('\n').filter(line => line.startsWith('worktree ')).map(line => line.slice('worktree '.length))
-      .find(path => !inside(rootKey, realKey(path)));
+      .find(path => !inside(rootKey, keyOf(path)));
     if (elsewhere !== undefined) return `the repository at ${where} has a worktree outside it (${elsewhere})`;
     return null;
   }
