@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { messageSearchTerms, proofPart, type Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
-import { findRanges, paintMessageSearch } from '../lib/find';
+import { findRanges, paintMessageSearch, unfold } from '../lib/find';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
@@ -568,7 +568,26 @@ test('choices the agent made unasked are one note under the whole answer once it
   message.state = 'complete';
   flushSync();
   const note = document.querySelector('[data-testid=unasked-choices]')!;
-  expect(note.textContent).toContain("Choices you didn't ask for");
+  // Closed, it is one pill that counts the choices; its rows stay out of reach until it opens.
+  const pill = note.querySelector<HTMLButtonElement>('[data-testid=unasked-choices-toggle]')!;
+  const drawer = note.querySelector<HTMLElement>('[data-fold]')!;
+  expect(pill.textContent).toBe("3 choices you didn't ask for");
+  expect(pill.getAttribute('aria-expanded')).toBe('false');
+  expect(drawer.inert).toBe(true);
+  expect(pill.getAttribute('aria-controls')).toBe(drawer.id);
+  // A match in the closed note opens it, so the words found are seen.
+  const found = paintMessageSearch(document.body, messageSearchTerms('warm start'));
+  expect(note.contains(found?.startContainer ?? null)).toBe(true);
+  expect(unfold(found!)).toBe(true);
+  flushSync();
+  expect(pill.getAttribute('aria-expanded')).toBe('true');
+  expect(drawer.inert).toBe(false);
+  pill.click();
+  flushSync();
+  expect(drawer.inert).toBe(true);
+  pill.click();
+  flushSync();
+  expect(drawer.inert).toBe(false);
   // Under every part of the message, the fence at the top included, and gone from the text.
   expect(note.closest('.part')).toBe(document.querySelector('.parts > .part:last-child'));
   expect([...document.querySelectorAll('[data-testid=unasked-choice]')].map(row => row.querySelector('.chosen')!.textContent)).toEqual(['Kept the CSV export', 'Read fast as a warm start', 'Skipped the Windows run']);
@@ -583,8 +602,6 @@ test('choices the agent made unasked are one note under the whole answer once it
   expect(others[1]!.textContent).toBe('Run it on Windows too');
   // A link in a reading is its words: a press on them takes the reading, it never opens a page.
   expect(others[1]!.querySelector('a')).toBeNull();
-  // Search reaches the note as it reaches the answer, so its words light up too.
-  expect(note.contains(paintMessageSearch(document.body, messageSearchTerms('warm start'))?.startContainer ?? null)).toBe(true);
   const sent = vi.spyOn(store, 'send');
   store.composerStates[message.threadId] = { text: 'Also:', attachments: [], queued: [], sending: false, paused: false };
   others[0]!.click();

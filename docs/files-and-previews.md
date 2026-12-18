@@ -179,14 +179,17 @@ Answers, plans and Markdown previews draw these blocks:
 - Copying a selection that holds a diagram or a formula copies its source.
   A `steps`, `options`, `bars` or `stats` block copies its source only when
   the whole block is selected; a part of it copies the text you selected.
-- An agent ends its answer with a `decisions` block only when it made a choice
-  you did not ask for that changes what you get: a scope cut, one reading of an
-  ambiguous request, a behaviour it added, a step it skipped. Once the answer
-  is complete the block leaves the text and becomes one quiet note under the
-  whole answer, one row per choice. A row's other reading is a button that
-  writes "Take the other reading: ..." in the message box, unsent, for you to
-  send or change. An empty block, or one with no line in the grammar, shows
-  nothing.
+- While the experiment [Choices you didn't ask for](experiments.md#choices-you-didnt-ask-for)
+  is on, an agent ends its answer with a `decisions` block only when it made a
+  choice you did not ask for that changes what you get: a scope cut, one
+  reading of an ambiguous request, a behaviour it added, a step it skipped.
+  Once the answer is complete the block leaves the text and becomes a small
+  pill under the whole answer that counts the choices. Pressing it opens one
+  row per choice, the choice beside the other reading. A row's other reading
+  is a button that writes "Take the other reading: ..." in the message box,
+  unsent, for you to send or change. An empty block, or one with no line in
+  the grammar, shows nothing. A note already drawn stays after the experiment
+  goes off.
 - A diagram that cannot be read shows its code and the reason. A formula that
   cannot be read stays as written under a red wavy line, with the reason as a
   tooltip.

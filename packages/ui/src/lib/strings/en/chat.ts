@@ -465,6 +465,9 @@ export const strings = {
      */
     choices: {
       title: "Choices you didn't ask for",
+      one: "1 choice you didn't ask for",
+      many: "{count} choices you didn't ask for",
+      or: 'or',
       takeOther: 'Take the other reading',
       prompt: 'Take the other reading: {other}'
     },

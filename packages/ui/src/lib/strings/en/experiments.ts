@@ -38,6 +38,10 @@ export const strings = {
       title: 'Codex Computer Use',
       hint: 'Lets agents use the official Codex Computer Use from the ChatGPT app on Windows and macOS for boite desktop; on Windows it takes the mouse and keyboard while an agent acts. Applies to this machine. Not ready for everyday use'
     },
+    'decisions-note': {
+      title: "Choices you didn't ask for",
+      hint: 'Agents end a reply that rests on a choice you did not ask for with a short note: a pill under the answer that opens on each choice and the other reading, which goes into the message box in one press. Applies to this machine. Not ready for everyday use'
+    },
     'dexter-pointer': {
       title: 'Dexter pointer',
       hint: 'Lets agents ask a Dexter-1 server you run to move the mouse on the private Linux desktop of boite desktop, for a target the accessibility tree does not reach. Frames of that desktop go to the server. Applies to this machine. Not ready for everyday use'

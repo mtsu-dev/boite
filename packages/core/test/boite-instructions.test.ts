@@ -32,6 +32,9 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
   };
   try {
     await owner.call('settings.set', { shortAnswers: true });
+    // The note under the answer is an experiment: off, its line stays out of the prompt.
+    expect(await fresh()).not.toContain(UNASKED_CHOICES);
+    await owner.call('settings.set', { decisionsNote: true });
     const before = await fresh();
     expect(before).toStartWith(INTRO);
     expect(before).toContain('Use a wait command or completion event. Avoid sleep loops.');

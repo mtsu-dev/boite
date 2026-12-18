@@ -39,6 +39,10 @@ export const fr: Translation = {
       title: 'Codex Computer Use',
       hint: 'Permet aux agents d’utiliser le Codex Computer Use officiel de l’app ChatGPT sur Windows et macOS pour boite desktop ; sous Windows, il prend la souris et le clavier pendant qu’un agent agit. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
     },
+    'decisions-note': {
+      title: 'Choix que vous n’avez pas demandés',
+      hint: 'Quand une réponse repose sur un choix que vous n’avez pas demandé, l’agent ajoute une courte note : une pastille sous la réponse qui s’ouvre sur chaque choix et l’autre lecture, que vous mettez dans la zone de saisie d’un appui. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
     'dexter-pointer': {
       title: 'Pointeur Dexter',
       hint: 'Permet aux agents de demander à un serveur Dexter-1 que vous faites tourner de bouger la souris sur le bureau Linux privé de boite desktop, pour une cible que l’arbre d’accessibilité n’atteint pas. Les images de ce bureau partent vers le serveur. S’applique à cette machine. Pas encore prêt pour un usage quotidien'

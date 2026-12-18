@@ -200,11 +200,19 @@ draws no note at all, so a malformed fence never leaves a stray code block. A
 block nested in another fence, or still open, stays text. A row's other
 reading is a button that appends `Take the other reading: <other>` to the
 composer draft (`appendComposerText`), puts the caret at its end and focuses
-the box; nothing is sent. Outside an answer (a Markdown preview, a plan) the
+the box; nothing is sent. The note starts closed: a pill counts the choices
+(`chat.choices.one` / `many`) and toggles a drawer with `aria-expanded`; the
+closed drawer is `inert`. The drawer carries `data-fold`, and the note
+registers an opener in `revealFold` (`lib/find.ts`): the find bar and the
+palette's search jump call `unfold` on a hit inside a closed note, wait a tick
+and then scroll to it. Outside an answer (a Markdown preview, a plan) the
 block draws like `options` rows under the same title. The agent is told about
 it by the editable `agent.decisions` instruction (`UNASKED_CHOICES`), which
 sets a high bar (a choice that changes scope, behaviour, data or UX; at most
-three lines) and costs no extra model call.
+three lines) and costs no extra model call. The instruction is only sent while
+the `decisions-note` experiment is on
+([experiments](experiments.md#choices-you-didnt-ask-for)); the drawing is not
+gated, so notes written meanwhile stay.
 
 ## What the agent is told
 

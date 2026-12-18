@@ -121,6 +121,19 @@ const MESSAGE_SEARCH = 'boite-message-search';
 /** Palette results can name a command that the in-thread search leaves folded. */
 export const revealProof = new WeakMap<HTMLElement, () => Promise<void>>();
 
+/** The folds whose text stays in the page while closed (`data-fold`), each with what opens it: the note under an answer. */
+export const revealFold = new WeakMap<HTMLElement, () => void>();
+
+/** Opens the closed fold a match lands in, so the words found are seen; whether one opened. */
+export function unfold(words: Range): boolean {
+  const start = words.startContainer;
+  const fold = (start instanceof Element ? start : start.parentElement)?.closest<HTMLElement>('[data-fold]');
+  const open = fold && revealFold.get(fold);
+  if (!open) return false;
+  open();
+  return true;
+}
+
 export function messageSearchPosition(message: Message, terms: MessageSearchTerm[]): { part: number; offset: number; command?: true } | undefined {
   for (const { part, text, command } of readable(message)) {
     const first = messageMatchRanges(text, terms)[0];

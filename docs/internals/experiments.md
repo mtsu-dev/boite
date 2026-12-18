@@ -4,12 +4,13 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Eleven experiments exist today. Ten are tagged `nightly`: a Nightly and a Dev
+Twelve experiments exist today. Eleven are tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
 [Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
 [Design canvas](../design.md) (`design`),
-[Codex Computer Use](#codex-computer-use) (`codex-computer-use`) and six
+[Codex Computer Use](#codex-computer-use) (`codex-computer-use`),
+[Choices you didn't ask for](#choices-you-didnt-ask-for) (`decisions-note`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
 `session-import`, `background-compaction` and `device-stream`. One is tagged
@@ -24,7 +25,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use` |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `decisions-note` |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -76,11 +77,12 @@ and on a phone. A Nightly lists one tag and shows none.
 
 ## Setting experiments
 
-Six experiments are switched by a machine setting the core stores, not by
+Seven experiments are switched by a machine setting the core stores, not by
 the list an app reports (`EXPERIMENT_SETTINGS`): `contacts` by `contacts`,
 `auto-goal` by `autoGoals`, `background-compaction` by
 `backgroundCompaction`, `device-stream` by `deviceStream`,
-`codex-computer-use` by `codexComputerUse` and `dexter-pointer` by
+`codex-computer-use` by `codexComputerUse`, `decisions-note` by
+`decisionsNote` and `dexter-pointer` by
 `dexterPointer`. The core reads
 them itself, so a restart or an app that has not connected yet changes
 nothing. In a build below their tag:
@@ -201,8 +203,8 @@ each id there as on. The [Discord rich presence](presence.md) went this way on
 the new thread background, Work details, Contacts screens, Teams screens, the automatic
 goal threshold control and the Design canvas. The core loses the Teams runtime, the automatic
 goal implementation and the Design store, importers and CLI. The
-Contacts core, session import, background compaction and device stream are
-gated at run time. The Whip, the Council, Mochis and the Discord rich presence ship in every
+Contacts core, session import, background compaction, device stream and the
+`decisions-note` instruction are gated at run time. The Whip, the Council, Mochis and the Discord rich presence ship in every
 build.
 
 A packaged build knows its kind when it is compiled. `featureDefines(version)`
@@ -534,6 +536,19 @@ machine, `boite desktop` drives apps through that official broker instead of
 agent-desktop; on Windows it takes the mouse and keyboard while an agent acts.
 Turning it off stops every running broker. See
 [Codex Computer Use](desktop.md#codex-computer-use).
+
+## Choices you didn't ask for
+
+The `decisionsNote` machine switch, off by default, runs in Nightly and Dev.
+It only decides whether `agentGuide` (`packages/core/src/agent-guide.ts`)
+writes the editable `agent.decisions` block (`UNASKED_CHOICES`), which asks
+the agent to end an answer with a `decisions` fence when it made a choice the
+request left open. `threads/turn-context.ts` passes the setting as it builds
+the guide, so a change reaches new conversations and open ones at their next
+fresh session ([when an edit applies](boite-instructions.md#when-an-edit-applies)). The UI part ships in every build and
+is not gated: a valid fence in an answer becomes the note whatever the switch
+says, so the notes written while it was on stay drawn after it goes off. See
+[choices the agent made unasked](diagrams-and-formulas.md#choices-the-agent-made-unasked).
 
 ## Dexter pointer
 
