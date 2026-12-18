@@ -1,4 +1,5 @@
 import { CHAT_PREVIEW_IMAGES, type Message, type MessagePart } from './messages';
+import { inlineGroups } from './markdown-blocks';
 import { FenceScan } from './fences';
 import type { InlineView } from './view';
 
@@ -43,6 +44,7 @@ const PLACE = /^ {0,3}!\[[^\]\r\n]*\]\([\t ]*(?:<([^>\r\n]+)>|([^\s()]+))[\t ]*\
 export function placementCodeLines(lines: string[]): boolean[] {
   const fences = new FenceScan();
   const code = lines.map(line => fences.line(line) || fences.inside);
+  const groups = inlineGroups(lines, code);
   if (!lines.some(line => line.includes('`'))) return code;
 
   // Inline code closes at an equal run of backticks in the same paragraph.
@@ -51,10 +53,8 @@ export function placementCodeLines(lines: string[]): boolean[] {
   const ticks: { row: number; end: number | undefined }[] = [];
   for (let row = lines.length - 1; row >= 0; row--) {
     const line = lines[row]!;
-    if (code[row] || !line.trim()) {
-      next.clear();
-      continue;
-    }
+    if (groups[row] === undefined) continue;
+    if (groups[row] !== groups[row + 1]) next.clear();
     for (const match of [...line.matchAll(/`+/g)].reverse()) {
       const width = match[0].length;
       let start = match.index;

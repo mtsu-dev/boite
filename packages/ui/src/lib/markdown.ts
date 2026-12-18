@@ -1,3 +1,5 @@
+import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, TABLE_DELIMITER, displayMathBlock } from '@boite/contracts';
+export { HEADING, ITEM, LIST_CONT, QUOTE, RULE } from '@boite/contracts';
 import { inline, mathHtml } from './markdown-inline';
 import { FenceScan, closesFence, fenceLanguage, openFence, type Fence } from './fences';
 import { workerIdle } from './worker-idle';
@@ -26,9 +28,6 @@ function escape(text: string): string {
 }
 
 
-// A closing run of `#` after a space is not part of the title.
-export const HEADING = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/;
-
 /** The anchor a heading titled `title` gets: what a `#fragment` link to it names. */
 function headingId(title: string): string {
   return title.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').trim().replace(/\s+/g, '-');
@@ -55,13 +54,7 @@ export function headingAt(text: string, id: string): number {
   }
   return -1;
 }
-export const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-export const ITEM = /^(\s*)(?:[-*+]|(\d+)([.)]))\s+(.*)\r?$/;
-export const LIST_CONT = /^\s{2,}\S/;
 const TASK = /^\[([ xX])\]\s+(.*)$/;
-/** A quoted line: its text is a document of its own once the mark is off (`readQuote`). */
-export const QUOTE = /^\s*>\s?(.*)$/;
-const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 
 export interface ListMarker {
   indent: number;
@@ -454,19 +447,8 @@ const NATIVE = new Set(['steps', 'options', 'bars', 'stats']);
  * closing mark, the lines stay text.
  */
 function readDisplayMath(lines: string[], start: number): Block | null {
-  const first = (lines[start] ?? '').trim();
-  const close = first.startsWith('$$') ? '$$' : first.startsWith('\\[') ? '\\]' : null;
-  if (!close) return null;
-  for (let end = start; end < lines.length; end++) {
-    const line = (lines[end] ?? '').trim();
-    if (!line.endsWith(close) || (end === start && line.length < 4)) continue;
-    const source = lines.slice(start, end + 1).map(text => text.trim()).join('\n');
-    const tex = source.slice(2, -2).trim();
-    // `$$a$$ and $$b$$` on one line is two formulas in a paragraph, not one from `a` to `b`.
-    if (!tex || tex.includes(close === '$$' ? '$$' : '\\]')) return null;
-    return { html: () => mathHtml('div', tex, source, true), end };
-  }
-  return null;
+  const block = displayMathBlock(lines, start);
+  return block && { html: () => mathHtml('div', block.tex, block.source, true), end: block.end };
 }
 
 function readQuote(lines: string[], start: number, rich: boolean, copyLabel?: string): Block | null {

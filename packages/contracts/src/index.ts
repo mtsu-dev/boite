@@ -102,6 +102,7 @@ export * from './turns';
 export * from './limit-quota';
 export * from './messages';
 export * from './answer-files';
+export * from './markdown-blocks';
 export * from './fences';
 export * from './message-search';
 export * from './permissions';

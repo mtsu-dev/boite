@@ -71,7 +71,7 @@ test('image examples, remote URLs, bad files and paths outside the folder stay l
     if (process.platform !== 'win32') symlinkSync(outside, join(root, 'link.png'));
     const prompt = [
       '~~~md', '![](real.png)', '~~~', '```', '![](real.png)', '```',
-      'Example `', '![](real.png)', '` to copy.', 'Use `` with `', '![](real.png)', '`` here.',
+      '## The character `', 'Example `', '![](real.png)', '` to copy.', 'Use `` with `', '![](real.png)', '`` here.',
       'inline ![](real.png)', '    ![](real.png)', '![](https://example.test/real.png)',
       '![](missing.png)', '![](empty.png)', '![](fake.png)', '![](link.png)', `![](<${outside}>)`,
     ].join('\n');
