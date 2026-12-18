@@ -1,4 +1,4 @@
-import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, TABLE_DELIMITER, displayMathBlock } from '@boite/contracts';
+import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, TABLE_DELIMITER, displayMathBlock, paragraphStart } from '@boite/contracts';
 export { HEADING, ITEM, LIST_CONT, QUOTE, RULE } from '@boite/contracts';
 import { inline, mathHtml } from './markdown-inline';
 import { FenceScan, closesFence, fenceLanguage, openFence, type Fence } from './fences';
@@ -81,7 +81,7 @@ export function blockText(text: string): string {
   const block = text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
   const cut = block.indexOf('\n');
   const first = cut < 0 ? block : block.slice(0, cut);
-  return openFence(first.trimStart()) || ITEM.test(first) ? block : block.trimStart();
+  return paragraphStart(first) === first ? block : block.trimStart();
 }
 
 interface ListItem extends ListLine {

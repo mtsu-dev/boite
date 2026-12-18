@@ -1,3 +1,5 @@
+import { openFence } from './fences';
+
 // A closing run of `#` after a space is not part of the title.
 export const HEADING = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/;
 
@@ -7,6 +9,12 @@ export const LIST_CONT = /^\s{2,}\S/;
 /** A quoted line: its text is a document of its own once the mark is off (`readQuote`). */
 export const QUOTE = /^\s*>\s?(.*)$/;
 export const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
+// Keep the indent that determines list nesting or the opening of a fence.
+export function paragraphStart(line: string): string {
+  const trimmed = line.trimStart();
+  return openFence(trimmed) || ITEM.test(line) ? line : trimmed;
+}
 
 export function displayMathBlock(lines: string[], start: number): { tex: string; source: string; end: number } | null {
   const first = (lines[start] ?? '').trim();
@@ -29,7 +37,7 @@ export function inlineGroups(lines: string[], code: boolean[]): number[] {
   const groups: number[] = [];
   let group = 0, list = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
+    const line = i === 0 || !lines[i - 1]!.trim() ? paragraphStart(lines[i]!) : lines[i]!;
     if (code[i] || !line.trim() || HEADING.test(line) || QUOTE.test(line) || RULE.test(line)) {
       list = false;
       group++;

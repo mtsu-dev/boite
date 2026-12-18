@@ -57,7 +57,7 @@ test('a CRLF paragraph places its image on the same line as the core', () => {
   expect(answerPieces(blocks)?.map(piece => piece.kind)).toEqual(['text', 'view', 'text']);
 });
 
-test.each(['## Tick `', '> Tick `', '- Tick `', 'Tick | `\n---|---', '$$ ` $$'])(
+test.each(['Introduction\n\n  ## Tick `', '## Tick `', '> Tick `', '- Tick `', 'Tick | `\n---|---', '$$ ` $$'])(
   'code span matching starts afresh after the Markdown block %s', prefix => {
     const blocks = paragraphBlocks(`${prefix}\nType \`\n![](hidden.png)\n\` here\n![](result.png)`, false);
     expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
