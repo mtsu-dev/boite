@@ -4,10 +4,9 @@
  * like the answer around it (theme tokens, the reader's motion setting, the
  * app's own font faces). docs/internals/chat-files.md has the whole feature.
  */
-import { VIEW_TOKENS, placeable, placedPath, placementSource, viewAt, viewPart, type Message, type Turn, type ViewHostMessage, type ViewTheme } from '@boite/contracts';
+import { VIEW_TOKENS, placementCodeLines, placeable, placedPath, placementSource, viewAt, viewPart, type Message, type Turn, type ViewHostMessage, type ViewTheme } from '@boite/contracts';
 import { glides } from './motion';
 import { paragraphBlocks, visibleAnswer } from './message-display';
-import { FenceScan } from './fences';
 import { writtenPlan } from './plan';
 import { blockText } from './markdown';
 
@@ -34,8 +33,8 @@ export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
   let placed = false;
   blocks.forEach((block, index) => {
     if (!block.includes('](')) { pieces.push({ kind: 'text', key: String(index), block }); return; }
-    const lines = block.split('\n');
-    const fences = new FenceScan();
+    const lines = block.split(/\r?\n/);
+    const code = placementCodeLines(lines);
     let from = 0;
     let piece = 0;
     const text = (to: number) => {
@@ -44,8 +43,8 @@ export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
       piece += 1;
     };
     lines.forEach((line, at) => {
-      if (fences.line(line)) return;
-      const path = fences.inside ? null : placedPath(line);
+      if (code[at]) return;
+      const path = placedPath(line);
       if (path === null) return;
       text(at);
       pieces.push({ kind: 'view', key: `${index}.${piece}`, path, line: line.trim() });

@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { CHAT_PREVIEW_IMAGES, FenceScan, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
+import { CHAT_PREVIEW_IMAGES, FenceScan, placementCodeLines, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { publishAnswerImage } from './artifacts.ts';
 import { mediaOf, resolveInside } from './workdir.ts';
@@ -11,27 +11,21 @@ const MAX_BYTES = 64 * 1024 * 1024;
 
 function* imageLines(reply: string[]): Generator<string> {
   if (!reply.some(part => part.includes('!['))) return;
-  // Check the uninterrupted stream too: a marker after ordinary text cannot close a block.
-  const stream = new FenceScan();
-  const fenced = reply.join('').split('\n').map(line => stream.line(line) || stream.inside);
-  let row = 0;
-  // A part boundary can start a line or split an opening marker. Never publish
-  // a line inside a fence under either reading, even if they disagree.
-  const boundary = new FenceScan();
+  const parts = reply.map(part => part.split(/\r?\n/));
+  const stream = placementCodeLines(reply.join('').split(/\r?\n/));
+  const boundary = placementCodeLines(parts.flat());
+  let row = 0, separate = 0;
+  // Also recognize an opening marker split across two separately rendered parts.
   const reconstructed = new FenceScan();
   let fragment = '';
-  for (const part of reply) {
-    // A code example can span parts, but the UI also renders each part independently.
-    const local = new FenceScan();
-    const lines = part.split(/\r?\n/);
+  for (const lines of parts) {
+    const local = placementCodeLines(lines);
     for (const [index, line] of lines.entries()) {
-      const marker = boundary.line(line);
       const joined = fragment && line.startsWith(fragment.at(-1)!) ? fragment + line : line;
       const opening = reconstructed.line(joined);
       fragment = index === lines.length - 1 && !reconstructed.inside && /^ {0,3}(`{1,2}|~{1,2})$/.test(joined) ? joined : '';
       if (index > 0) row++;
-      if (local.line(line) || local.inside || fenced[row]) continue;
-      if (marker || boundary.inside || opening || reconstructed.inside) continue;
+      if (boundary[separate++] || local[index] || stream[row] || opening || reconstructed.inside) continue;
       const path = placedPath(line);
       if (path && path.length <= 4096) yield path;
     }

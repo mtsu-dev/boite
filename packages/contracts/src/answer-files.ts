@@ -1,4 +1,5 @@
 import { CHAT_PREVIEW_IMAGES, type Message, type MessagePart } from './messages';
+import { FenceScan } from './fences';
 import type { InlineView } from './view';
 
 export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
@@ -37,6 +38,41 @@ export function placementSource(part: ViewPart | PlacedFilePart): string {
  * bracket form takes a path with spaces.
  */
 const PLACE = /^ {0,3}!\[[^\]\r\n]*\]\([\t ]*(?:<([^>\r\n]+)>|([^\s()]+))[\t ]*\)[\t ]*$/;
+
+/** Lines that cannot place a file because they are in a fenced block or a multiline code span. */
+export function placementCodeLines(lines: string[]): boolean[] {
+  const fences = new FenceScan();
+  const code = lines.map(line => fences.line(line) || fences.inside);
+  if (!lines.some(line => line.includes('`'))) return code;
+
+  // Inline code closes at an equal run of backticks in the same paragraph.
+  // Index the next matching run so unmatched backticks do not swallow the rest.
+  const next = new Map<number, number>();
+  const ticks: { row: number; end: number | undefined }[] = [];
+  for (let row = lines.length - 1; row >= 0; row--) {
+    const line = lines[row]!;
+    if (code[row] || !line.trim()) {
+      next.clear();
+      continue;
+    }
+    for (const match of [...line.matchAll(/`+/g)].reverse()) {
+      const width = match[0].length;
+      let start = match.index;
+      while (start && line[start - 1] === '\\') start--;
+      // Outside a span a backslash can escape the first tick. Inside, it is literal.
+      const opening = width - (match.index - start) % 2;
+      ticks.push({ row, end: next.get(opening) });
+      next.set(width, ticks.length - 1);
+    }
+  }
+  for (let i = ticks.length - 1; i >= 0; i--) {
+    const { row, end } = ticks[i]!;
+    if (end === undefined) continue;
+    code.fill(true, row + 1, ticks[end]!.row + 1);
+    i = end;
+  }
+  return code;
+}
 
 /** The path a line places, or null for any other line. */
 export function placedPath(line: string): string | null {

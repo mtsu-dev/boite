@@ -52,6 +52,19 @@ test('a view whose turn has nothing else loaded keeps its own place', () => {
   expect(ids(placeViews(timeline, live('older')))).toEqual(['u1', 'a1']);
 });
 
+test('a CRLF paragraph places its image on the same line as the core', () => {
+  const blocks = paragraphBlocks('Above\r\n![](image.png)\r\nBelow', false);
+  expect(answerPieces(blocks)?.map(piece => piece.kind)).toEqual(['text', 'view', 'text']);
+});
+
+test('multiline code spans keep examples literal without hiding the following result', () => {
+  expect(answerPieces(['Type \\``\n![](hidden.png)\n` here'])).toBeNull();
+  expect(answerPieces(['Type `\n![end`](hidden.png)'])).toBeNull();
+  expect(answerPieces(['Type \\`\n![](visible.png)\n` here'])?.some(p => p.kind === 'view')).toBe(true);
+  const blocks = paragraphBlocks('Type `\n![](hidden.png)\n` then ``with `\n![](sample.png)\n`` here.\n![](result.png)', false);
+  expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
+});
+
 test('a line of its own naming a file as an image places a view, and nothing else does', () => {
   expect(placedPath('![Orbit](.boite/views/orbit.html)')).toBe('.boite/views/orbit.html');
   expect(placedPath('  ![](<views/two words.html>)  ')).toBe('views/two words.html');
