@@ -83,9 +83,12 @@ test('image examples, remote URLs, bad files and paths outside the folder stay l
   } finally { rmSync(outside); }
 });
 
-test('a list fence protects the example and closes before the next image', async () => {
+test.each([
+  ['a list fence', '- ```md\n  ![](hidden.png)\n  ```'],
+  ['a fence after display math', '$$\na\n~~~+b\n$$\n~~~\n![](hidden.png)\n~~~'],
+])('%s protects the example and closes before the next image', async (_, example) => {
   for (const name of ['hidden.png', 'result.png']) writeFileSync(join(harness.dataDir, name), png);
-  const prompt = 'Gallery\n- ```md\n  ![](hidden.png)\n  ```\n\n![](result.png)';
+  const prompt = 'Gallery\n' + example + '\n\n![](result.png)';
   const turn = await client.call('turns.start', { threadId, prompt });
   await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
   const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]

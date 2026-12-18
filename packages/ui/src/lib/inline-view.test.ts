@@ -78,6 +78,11 @@ test('unclosed math openers do not repeatedly scan the rest of the answer', () =
   expect(reads).toBeLessThan(16);
 });
 
+test('a fence marker inside display math cannot invert the next example', () => {
+  const blocks = paragraphBlocks('$$\na\n~~~+b\n$$\n~~~\n![](hidden.png)\n~~~\n\n![](result.png)', false);
+  expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
+});
+
 test('an image in a list fence stays code and the next image is placed', () => {
   const example = '- ```md\n  ![](hidden.png)\n  ```';
   const blocks = paragraphBlocks(example + '\n\n![](result.png)', false);

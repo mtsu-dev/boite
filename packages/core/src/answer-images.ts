@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { CHAT_PREVIEW_IMAGES, FenceScan, MAX_ANSWER_IMAGES, placementCodeLines, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
+import { CHAT_PREVIEW_IMAGES, MAX_ANSWER_IMAGES, placementCodeLines, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { sameTurnExecution } from './threads/turn-settlement.ts';
 import { prepareAnswerImage } from './artifacts.ts';
@@ -12,20 +12,28 @@ const MAX_BYTES = 64 * 1024 * 1024;
 function* imageLines(reply: string[]): Generator<string> {
   if (!reply.some(part => part.includes('!['))) return;
   const parts = reply.map(part => part.split(/\r?\n/));
-  const stream = placementCodeLines(reply.join('').split(/\r?\n/));
-  const boundary = placementCodeLines(parts.flat());
-  let row = 0, separate = 0;
-  // Also recognize an opening marker split across two separately rendered parts.
-  const reconstructed = new FenceScan();
-  let fragment = '';
+  const flat = parts.flat();
+  const boundary = placementCodeLines(flat);
+  const stream = parts.length === 1 ? boundary : placementCodeLines(reply.join('').split(/\r?\n/));
+  // Also recognize markers split between parts. Keep the same line numbers
+  // and apply the same math, table and code rules to the reconstructed text.
+  let start = 0, rebuilt: string[] | undefined;
   for (const lines of parts) {
-    const local = placementCodeLines(lines);
+    const last = (rebuilt ?? flat)[start - 1];
+    if (last && /^ {0,3}(`{1,2}|~{1,2})$/.test(last) && lines[0]!.startsWith(last.at(-1)!)) {
+      rebuilt ??= flat.slice();
+      rebuilt[start] = last + lines[0]!;
+    }
+    start += lines.length;
+  }
+  const reconstructed = rebuilt && placementCodeLines(rebuilt);
+  let row = 0, separate = 0;
+  for (const lines of parts) {
+    const local = parts.length === 1 ? boundary : placementCodeLines(lines);
     for (const [index, line] of lines.entries()) {
-      const joined = fragment && line.startsWith(fragment.at(-1)!) ? fragment + line : line;
-      const opening = reconstructed.line(joined);
-      fragment = index === lines.length - 1 && !reconstructed.inside && /^ {0,3}(`{1,2}|~{1,2})$/.test(joined) ? joined : '';
       if (index > 0) row++;
-      if (boundary[separate++] || local[index] || stream[row] || opening || reconstructed.inside) continue;
+      const at = separate++;
+      if (boundary[at] || local[index] || stream[row] || reconstructed?.[at]) continue;
       const path = placedPath(line);
       if (path && path.length <= 4096) yield path;
     }

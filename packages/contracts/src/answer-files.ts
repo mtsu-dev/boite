@@ -1,6 +1,5 @@
 import { CHAT_PREVIEW_IMAGES, type Message, type MessagePart } from './messages';
 import { inlineGroups } from './markdown-blocks';
-import { FenceScan } from './fences';
 import type { InlineView } from './view';
 
 /** A finished turn can append this many image messages after its last text. */
@@ -45,9 +44,7 @@ const PLACE = /^ {0,3}!\[[^\]\r\n]*\]\([\t ]*(?:<([^>\r\n]+)>|([^\s()]+))[\t ]*\
 
 /** Lines that cannot place a file because they are in a fenced block or a multiline code span. */
 export function placementCodeLines(lines: string[]): boolean[] {
-  const fences = new FenceScan();
-  const code = lines.map(line => fences.line(line) || fences.inside);
-  const groups = inlineGroups(lines, code);
+  const { code, groups } = inlineGroups(lines);
   if (!lines.some(line => line.includes('`'))) return code;
 
   // Inline code closes at an equal run of backticks in the same paragraph.

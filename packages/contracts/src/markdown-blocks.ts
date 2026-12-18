@@ -1,4 +1,4 @@
-import { openFence } from './fences';
+import { FenceScan, openFence } from './fences';
 
 export const HEADING = /^(#{1,6})\s+(\S.*)/;
 export const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
@@ -51,12 +51,16 @@ export function displayMathReader(lines: string[]) {
 }
 
 /** Paragraph boundaries for inline code in answers. A list item can continue on indented lines. */
-export function inlineGroups(lines: string[], code: boolean[]): number[] {
+export function inlineGroups(lines: string[]) {
+  const code = Array<boolean>(lines.length).fill(false);
+  const fences = new FenceScan();
   const groups: number[] = [];
   const readMath = displayMathReader(lines);
   let group = 0, list = false;
   for (let i = 0; i < lines.length; i++) {
     const line = i === 0 || !lines[i - 1]!.trim() ? paragraphStart(lines[i]!) : lines[i]!;
+    // Consume a whole block before interpreting any more markers.
+    code[i] = fences.line(lines[i]!) || fences.inside;
     if (code[i] || !line.trim() || HEADING.test(line) || QUOTE.test(line) || RULE.test(line)) {
       list = false;
       group++;
@@ -82,5 +86,5 @@ export function inlineGroups(lines: string[], code: boolean[]): number[] {
     else if (list && !LIST_CONT.test(line)) { group++; list = false; }
     groups[i] = group;
   }
-  return groups;
+  return { code, groups };
 }
