@@ -61,6 +61,12 @@
     // Next has it, so Return moves on at once.
     if (tourRequested()) panel?.querySelector<HTMLElement>('[data-testid=onboarding-next]')?.focus({ preventScroll: true });
   });
+  /** Keep notices clear until the exit ends without checking :root:has() on every list change. */
+  function dockTour(panel: HTMLElement) {
+    const root = panel.ownerDocument.documentElement;
+    root.setAttribute('data-tour-docked', '');
+    return () => root.removeAttribute('data-tour-docked');
+  }
   function finish() {
     const inside = !!panel?.contains(document.activeElement);
     overlay.hide();
@@ -150,7 +156,7 @@
   in one click, from any screen.
 -->
 {#if overlay.shown}
-  <section class="panel" class:shell={inShell} class:closing={overlay.closing} data-testid="onboarding" data-region="tour" data-tour-docked aria-labelledby="onboarding-title" tabindex="-1" bind:this={panel} use:overlay.attach onanimationend={overlay.end}>
+  <section class="panel" class:shell={inShell} class:closing={overlay.closing} data-testid="onboarding" data-region="tour" {@attach dockTour} aria-labelledby="onboarding-title" tabindex="-1" bind:this={panel} use:overlay.attach onanimationend={overlay.end}>
     <header><BoiteMark size={18} /><span class="ui-label">{strings.onboarding.label}</span><button class="ghost icon" data-testid="onboarding-skip" aria-label={strings.onboarding.skip} title={strings.onboarding.skip} onclick={finish}><X size={16} /></button></header>
     {#key step}
       <div class="screen" data-testid="onboarding-step" data-step={step} {@attach scrollCue}>

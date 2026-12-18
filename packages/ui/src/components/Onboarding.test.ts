@@ -243,11 +243,13 @@ test('the demo parts mark the playing one as the current step, say what it shows
 test('skipping at the first screen counts as seen, the same as finishing it', async () => {
   await open();
   expect(step()).toBe('welcome');
+  expect(document.documentElement.hasAttribute('data-tour-docked')).toBe(true);
 
   await click('onboarding-skip');
   await settle();
 
   expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
+  expect(document.documentElement.hasAttribute('data-tour-docked')).toBe(false);
   expect(tourSeen()).toBe(true);
   expect(readOnboarding()?.version).toBe(ONBOARDING_VERSION);
   // Asking for it again puts it back without forgetting that it was seen.
