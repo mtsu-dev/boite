@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { symlinkSync, writeFileSync, rmSync, openSync, ftruncateSync, closeSync, readdirSync, utimesSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_ENV, ARTIFACT_MAX_BYTES, FILE_TICKET_TTL_MS, secretMask, type Message } from '@boite/contracts';
+import { AGENT_ENV, ARTIFACT_MAX_BYTES, FILE_TICKET_TTL_MS, secretMask, viewAt, type Message } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { FileTickets } from '../src/workdir.ts';
 import { readArtifact } from '../src/artifacts.ts';
@@ -45,6 +45,13 @@ test('standalone project images in a completed answer survive source removal wit
   const images = messages.filter(m => m.turnId === turn.id && m.role === 'assistant')
     .flatMap(m => m.parts).filter(p => p.type === 'file' || p.type === 'artifact');
   expect(images.map(p => p.source)).toEqual(['shots/a.png', 'shots/b copy.png']);
+  const cards = messages.filter(m => m.turnId === turn.id);
+  const aCard = viewAt(cards, a);
+  expect(aCard?.parts[0]).toBe(images[0]!);
+  expect(viewAt(cards, './shots/a.png')).toBe(aCard);
+  expect(viewAt(cards, join(harness.dataDir, 'missing/shots/a.png'))).toBeNull();
+  expect(viewAt(cards, '/outside/shots/a.png')).toBeNull();
+  expect(viewAt(cards, 'a.png')).toBeNull();
   const image = images[0]!;
   if (image.type !== 'artifact') throw new Error('missing snapshot');
   const messageId = messages.find(m => m.parts.includes(image))!.id;
@@ -56,6 +63,7 @@ test('standalone project images in a completed answer survive source removal wit
 test('image examples, remote URLs, bad files and paths outside the folder stay links', async () => {
   const root = harness.dataDir;
   writeFileSync(join(root, 'real.png'), png);
+  writeFileSync(join(root, 'empty.png'), '');
   writeFileSync(join(root, 'fake.png'), 'text instead of image bytes');
   const outside = root + '.png';
   writeFileSync(outside, png);
@@ -64,7 +72,7 @@ test('image examples, remote URLs, bad files and paths outside the folder stay l
     const prompt = [
       '~~~md', '![](real.png)', '~~~', '```', '![](real.png)', '```',
       'inline ![](real.png)', '    ![](real.png)', '![](https://example.test/real.png)',
-      '![](missing.png)', '![](fake.png)', '![](link.png)', `![](<${outside}>)`,
+      '![](missing.png)', '![](empty.png)', '![](fake.png)', '![](link.png)', `![](<${outside}>)`,
     ].join('\n');
     const turn = await client.call('turns.start', { threadId, prompt });
     await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');

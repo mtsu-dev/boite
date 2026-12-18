@@ -155,12 +155,12 @@ function canPublishImage(core: Core, turn: Turn): boolean {
     && !core.sharedAccess.bound(turn.threadId);
 }
 
-export async function publishAnswerImage(core: Core, turn: Turn, path: string, bytes: number): Promise<Message | null> {
+export async function publishAnswerImage(core: Core, turn: Turn, path: string, bytes: number, answerPaths: string[]): Promise<Message | null> {
   if (!canPublishImage(core, turn)) return null;
-  return publish(core, turn.threadId, path, [], { turn, bytes });
+  return publish(core, turn.threadId, path, [], { turn, bytes, answerPaths });
 }
 
-async function publish(core: Core, threadId: string, path: string | undefined, parts: MessagePart[], image?: { turn: Turn; bytes: number }): Promise<Message> {
+async function publish(core: Core, threadId: string, path: string | undefined, parts: MessagePart[], image?: { turn: Turn; bytes: number; answerPaths: string[] }): Promise<Message> {
   const method = parts.length ? 'artifacts.prove' : 'artifacts.publish';
   const thread = core.threads.require(threadId);
   const permit = path === undefined ? undefined : core.sharedAccess.file(thread.id, path, 'publish');
@@ -176,6 +176,7 @@ async function publish(core: Core, threadId: string, path: string | undefined, p
       throw refused('The answer no longer owns this folder', { threadId });
     }
     permit?.check();
+    if (image && file?.part.type === 'artifact') file.part.answerPaths = image.answerPaths;
     const message: Message = {
       id: newId('msg_'), threadId: thread.id, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: Date.now(),
       parts: file ? [...parts, file.part] : parts,

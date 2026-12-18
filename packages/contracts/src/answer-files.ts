@@ -75,7 +75,10 @@ export function viewAt(views: readonly Message[], path: string): Message | null 
     const part = placeable(message);
     const source = part ? slashes(placementSource(part)) : '';
     if (!source) continue;
-    const exact = wanted.indexOf(source);
+    // Never let an automatic copy stand in for a missing or rejected path with the same name.
+    const paths = part?.type === 'artifact' ? part.answerPaths : undefined;
+    const exact = paths ? wanted.findIndex(want => paths.includes(want)) : wanted.indexOf(source);
+    if (paths && exact < 0) continue;
     if (exact < 0 && !wanted.some((want) => source.endsWith(`/${want}`) || want.endsWith(`/${source}`))) continue;
     const rank = (exact < 0 ? 2 : exact) * 2 + (viewPart(message) ? 0 : 1);
     // When an absolute path matches both icon.png and ui/icon.png, the longer suffix is more specific.

@@ -221,9 +221,10 @@ export type MessagePart =
    * An immutable published file; resolve its bytes with artifacts.read, never as a disk path.
    * With `view` it is a page the agent published with `boite view`: a client draws it at the
    * end of its turn instead of a file card, and one that does not know the field still offers
-   * the download. `source` is as on a `file` part.
+   * the download. `source` is as on a `file` part. Automatic image copies carry only
+   * the paths in the answer that resolved to this file in `answerPaths`.
    */
-  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true; source?: string }
+  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true; source?: string; answerPaths?: string[] }
   /**
    * The model's reasoning as the provider streams it, folded in the UI. A page
    * asked with `compactThinking` sends a finished step past

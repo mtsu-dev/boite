@@ -8,14 +8,46 @@ const MAX_PATHS = 32;
 const MAX_IMAGES = 16;
 const MAX_BYTES = 64 * 1024 * 1024;
 
-function* imageLines(text: string): Generator<string> {
-  if (!text.includes('![')) return;
-  const scan = new FenceScan();
-  for (const line of text.split(/\r?\n/)) {
-    if (scan.line(line) || scan.inside) continue;
-    const path = placedPath(line);
-    if (path && path.length <= 4096) yield path;
+function* imageLines(reply: string[]): Generator<string> {
+  if (!reply.some(part => part.includes('!['))) return;
+  const answer = new FenceScan();
+  for (const part of reply) {
+    // A code example can span parts, but the UI also renders each part independently.
+    const local = new FenceScan();
+    for (const line of part.split(/\r?\n/)) {
+      const marker = answer.line(line);
+      if (local.line(line) || marker || local.inside || answer.inside) continue;
+      const path = placedPath(line);
+      if (path && path.length <= 4096) yield path;
+    }
   }
+}
+
+// Group aliases before publishing so even a later absolute spelling can place the same copy.
+function candidates(cwd: string, reply: string[]) {
+  const sources = new Map<string, string[]>();
+  const lines = new Map<string, string[]>();
+  let attempts = 0;
+  scan: for (const raw of imageLines(reply)) {
+    if (lines.has(raw)) continue;
+    const choices: string[] = [];
+    for (const path of wantedPaths(raw)) {
+      if (!CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) continue;
+      // Never resolve network paths, device paths, alternate streams or parent traversals.
+      if (path.startsWith('//') || /[\x00-\x1f]/.test(path) || path.split('/').includes('..')) continue;
+      if (process.platform === 'win32' && path.replace(/^[a-z]:\//i, '').includes(':')) continue;
+      if (++attempts > MAX_PATHS) break scan;
+      try {
+        const { relative } = resolveInside(cwd, path, 'answer image');
+        if (!choices.length) lines.set(raw, choices);
+        choices.push(relative);
+        const aliases = sources.get(relative) ?? [];
+        if (!aliases.includes(path)) aliases.push(path);
+        sources.set(relative, aliases);
+      } catch { /* Outside the project. */ }
+    }
+  }
+  return { lines, sources };
 }
 
 /** Only the last assistant reply, after its last tool or compaction. An example in an earlier progress report is not a request to publish. */
@@ -33,21 +65,17 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
     }
   }
   const cwd = core.threads.require(threadId).cwd;
-  const tried = new Set<string>();
+  const { lines, sources } = candidates(cwd, reply);
   let bytes = MAX_BYTES, count = 0;
-  for (const raw of imageLines(reply.join('\n'))) {
-    for (const path of wantedPaths(raw)) {
-      if (tried.has(path)) break;
-      if (!CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) continue;
-      // Never resolve network paths, device paths, alternate streams or parent traversals.
-      if (path.startsWith('//') || /[\x00-\x1f]/.test(path) || path.split('/').includes('..')) continue;
-      if (process.platform === 'win32' && path.replace(/^[a-z]:\//i, '').includes(':')) continue;
-      if (tried.size >= MAX_PATHS || count >= MAX_IMAGES || bytes <= 0 || core.stopping) return;
-      tried.add(path);
+  for (const choices of lines.values()) {
+    for (const relative of choices) {
+      if (copies.has(relative)) break;
+      const aliases = sources.get(relative);
+      if (!aliases) continue;
+      sources.delete(relative);
+      if (count >= MAX_IMAGES || bytes <= 0 || core.stopping) return;
       try {
-        const { relative } = resolveInside(cwd, path, 'answer image');
-        if (copies.has(relative)) break;
-        const image = await publishAnswerImage(core, turn, path, bytes);
+        const image = await publishAnswerImage(core, turn, relative, bytes, aliases);
         if (!image) return;
         copies.add(relative);
         count++;

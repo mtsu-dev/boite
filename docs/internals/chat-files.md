@@ -31,7 +31,10 @@ files through the file APIs.
 
 At the end of a successful top-level reply, the core also snapshots local
 Markdown image lines that have no matching publication in that turn.
-It uses the same placement and fence grammar as the UI. It checks the file
+It uses the UI's placement and fence grammar, keeping a code fence open
+across text parts so a split example cannot publish a file. Automatic
+copies record the matching paths from the answer, so a missing path cannot
+place another copy by filename alone. The core checks the file
 signature for PNG, JPEG, GIF, WebP, BMP and AVIF and keeps even small copies
 in the artifact store. Automatic copies have a budget of 32 path attempts,
 16 images and 64 MB per answer. Incognito conversations, shared workers,
