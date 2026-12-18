@@ -127,9 +127,10 @@ function servedOrigin(core: Core, origin: string | null, host: string | null): v
 
 /**
  * `encryptedLink` for a socket being upgraded, from this machine's interfaces
- * read once, now, so a new lease or adapter counts at once. The names whose hop
- * nobody reads, when a forwarder here hands the socket over: the tailnet
- * address, and the public address once it is HTTPS.
+ * read once, now, so a new lease or adapter counts at once. The names it may
+ * take as dialled over an encrypted hop: the tailnet address, and the public
+ * address once it is HTTPS. The addresses a client reaches here in plain: all
+ * of this machine's but the tailnet one, whose hop is WireGuard.
  */
 function linkEncrypted(core: Core, address: string | null, headers: Headers): boolean {
   const interfaces = networkInterfaces();
@@ -139,7 +140,7 @@ function linkEncrypted(core: Core, address: string | null, headers: Headers): bo
     const url = new URL(core.settings.get().publicUrl ?? '');
     if (url.protocol === 'https:') hosts.push(hostName(url.host));
   } catch { /* No address, or not one: nothing to trust. */ }
-  return encryptedLink(address, headers.get('host'), headers.get('origin'), headers.get(RELAYED_LINK_HEADER), tailnet !== null, hosts, externalAddresses(() => interfaces));
+  return encryptedLink(address, headers.get('host'), headers.get('origin'), headers.get(RELAYED_LINK_HEADER), tailnet !== null, hosts, externalAddresses(() => interfaces).filter((own) => own !== tailnet));
 }
 
 /**

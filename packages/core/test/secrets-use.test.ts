@@ -449,6 +449,37 @@ test('a forwarder at one of this machine\'s own addresses counts like loopback, 
   expect(encryptedLink('192.0.2.10', 'boite.example', 'https://boite.example', null, false, routes)).toBe(false);
 });
 
+test('behind a forwarder at its own address, an address of this machine as Host proves nothing, even as the HTTPS public address', () => {
+  // The public address set to `https://<private address>`: a plain relay on another port of it carries a LAN client's Host too.
+  const own = ['192.0.2.10', '2001:db8::10'];
+  const routes = ['192.0.2.10', '2001:db8::10', '::ffff:c000:20a', 'boite.example'];
+  expect(encryptedLink('192.0.2.10', '192.0.2.10:8080', null, null, false, routes, own)).toBe(false);
+  expect(encryptedLink('192.0.2.10', '192.0.2.10', null, null, false, routes, own)).toBe(false);
+  expect(encryptedLink('192.0.2.10', '192.0.2.10:8080', 'http://tauri.localhost', null, false, routes, own)).toBe(false);
+  expect(encryptedLink('::ffff:192.0.2.10', '192.0.2.10:8080', null, 'encrypted', false, routes, own)).toBe(false);
+  expect(encryptedLink('192.0.2.10', '[2001:db8::10]:8080', null, null, false, routes, own)).toBe(false);
+  // `new URL` writes `https://[::ffff:192.0.2.10]` in hex: the same address.
+  expect(encryptedLink('192.0.2.10', '[::ffff:c000:20a]:8080', null, null, false, routes, own)).toBe(false);
+  // A loopback name or address as the public address proves nothing here either.
+  expect(encryptedLink('192.0.2.10', 'localhost:8080', null, null, false, ['localhost'], own)).toBe(false);
+  expect(encryptedLink('192.0.2.10', '[::ffff:7f00:1]:8080', null, null, false, ['::ffff:7f00:1'], own)).toBe(false);
+  // An HTTPS page still proves its hop, and a name in the list stays a proof.
+  expect(encryptedLink('192.0.2.10', '192.0.2.10:8443', 'https://192.0.2.10:8443', null, false, routes, own)).toBe(true);
+  expect(encryptedLink('192.0.2.10', '192.0.2.10', 'https://192.0.2.10', null, false, routes, own)).toBe(true);
+  expect(encryptedLink('192.0.2.10', 'boite.example', null, null, false, routes, own)).toBe(true);
+  expect(encryptedLink('192.0.2.10', 'boite.example:443', 'http://tauri.localhost', null, false, routes, own)).toBe(true);
+  // The tailnet address, which the caller leaves out of the addresses reached in plain, stays a proof: a client reaches it
+  // through WireGuard only. Counted among them, or off the list, it is not one.
+  const tailnetRoutes = ['100.64.0.15', 'boite.example'];
+  expect(encryptedLink('192.0.2.10', '100.64.0.15:3773', 'http://tauri.localhost', null, true, tailnetRoutes, own)).toBe(true);
+  expect(encryptedLink('192.0.2.10', '100.64.0.15:3773', null, null, true, tailnetRoutes, [...own, '100.64.0.15'])).toBe(false);
+  expect(encryptedLink('192.0.2.10', '100.64.0.15:3773', null, null, false, ['boite.example'], own)).toBe(false);
+  // Loopback keeps the rule it had: there the public address counts whatever it is.
+  expect(encryptedLink('127.0.0.1', '192.0.2.10:8080', null, null, false, routes, own)).toBe(true);
+  expect(encryptedLink('127.0.0.1', 'boite.example', null, null, false, routes, own)).toBe(true);
+  expect(encryptedLink('127.0.0.1', '192.0.2.20:8080', 'http://192.0.2.20:8080', null, false, routes, own)).toBe(false);
+});
+
 test('boite secret list says until when in local time: the clock today, the date on another day', () => {
   const now = new Date(2026, 11, 8, 17, 31, 26).getTime();
   expect(heldUntil(new Date(2026, 11, 8, 18, 31, 26, 399).getTime(), now)).toBe('18:31');

@@ -80,8 +80,10 @@ one folder such as `~/.local/lib/boite/`. Give it a private address and a
 fixed port, never a public address: the connection is not encrypted. For
 HTTPS, run a reverse proxy on the same machine that forwards WebSockets to that
 address and keeps the `Host` and `Origin` headers, and add
-`--public-url <its exact https:// address>` to `ExecStart`: secret cards then
-take a value through it. Keep it running with
+`--public-url <its exact https:// address>` to `ExecStart`. A browser page
+opened at that address can then fill secret cards; the desktop app can too
+when the address is a name, such as `https://boite.example`, rather than an IP
+address. Keep it running with
 `loginctl enable-linger <account>` and a systemd user service:
 
 ```ini

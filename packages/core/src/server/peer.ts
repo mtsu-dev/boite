@@ -37,9 +37,14 @@ export function localHealthProbe(address: string | null, headers: Headers): bool
  */
 export const RELAYED_LINK_HEADER = 'x-boite-relayed-link';
 
-/** An address as `Server.requestIP` or `networkInterfaces` writes it: lowercased, without the IPv4-mapped prefix or an IPv6 zone. */
+/** An address as `Server.requestIP`, `networkInterfaces` or `new URL` writes it: lowercased, without an IPv6 zone, an IPv4-mapped one as IPv4. */
 function bareAddress(address: string): string {
-  return address.toLowerCase().replace(/%.*$/, '').replace(/^::ffff:/, '');
+  const bare = address.toLowerCase().replace(/%.*$/, '');
+  // `new URL` writes an IPv4-mapped address in hex: `::ffff:c000:20a`.
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(bare);
+  if (hex === null) return bare.replace(/^::ffff:/, '');
+  const [high, low] = [parseInt(hex[1]!, 16), parseInt(hex[2]!, 16)];
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }
 
 /**
@@ -51,6 +56,22 @@ function bareAddress(address: string): string {
  */
 function isMachineAddress(bare: string, machineAddresses: readonly string[]): boolean {
   return !/^fe[89ab][0-9a-f]:/.test(bare) && machineAddresses.some((own) => bareAddress(own) === bare);
+}
+
+/**
+ * Whether the `Host` a forwarder at one of this machine's own addresses hands
+ * over proves its client's hop: a name in `encryptedHosts`, but never loopback
+ * or one of `machineAddresses`, even as the HTTPS public address. `hostName`
+ * drops the port, so such an address also names a plain relay on another port
+ * here, which carries it from a LAN client. The tailnet address, which the
+ * caller leaves out of them, still proves: a client reaches it through
+ * WireGuard only, or through a tailnet gateway the tailnet branch trusts as is.
+ */
+function provenHost(host: string | null, encryptedHosts: readonly string[], machineAddresses: readonly string[]): boolean {
+  if (host === null || isLoopbackHost(host)) return false;
+  const name = hostName(host);
+  const bare = bareAddress(name);
+  return encryptedHosts.includes(name) && !isLoopbackAddress(bare) && !machineAddresses.some((own) => bareAddress(own) === bare);
 }
 
 /**
@@ -66,17 +87,18 @@ function isMachineAddress(bare: string, machineAddresses: readonly string[]): bo
  * socket another member relays counts only when its own hop was encrypted too
  * (`relayedLink`).
  *
- * A peer at one of this machine's own addresses is a forwarder here too, the
- * proxy of a core that listens on a private address only, and counts on the
- * same proof minus a loopback `Host`: an HTTPS page, or a name in
- * `encryptedHosts`. Never its own address as `Host`, which a plain relay here
- * forwards from a LAN client as well; a container's gateway is not its own.
+ * A peer at one of this machine's own addresses (`machineAddresses`, all but
+ * its tailnet one) is a forwarder here too, the proxy of a core that listens on
+ * a private address only. It counts behind an HTTPS page, or with a `Host` that
+ * `provenHost` accepts: a name, or the tailnet address, never loopback or an
+ * address of this machine reached in plain, the public one included. A
+ * container's gateway is not one of its own addresses.
  */
 export function encryptedLink(address: string | null, host: string | null, origin: string | null, relayedLink: string | null = null, onTailnet = true, encryptedHosts: readonly string[] = [], machineAddresses: readonly string[] = []): boolean {
   if (address === null || (relayedLink !== null && relayedLink !== 'encrypted')) return false;
-  const forwarded = (origin?.toLowerCase().startsWith('https://') ?? false) || (host !== null && encryptedHosts.includes(hostName(host)));
-  if (isLoopbackAddress(address)) return isLoopbackHost(host) || forwarded;
+  const https = origin?.toLowerCase().startsWith('https://') ?? false;
+  if (isLoopbackAddress(address)) return isLoopbackHost(host) || https || (host !== null && encryptedHosts.includes(hostName(host)));
   const bare = bareAddress(address);
   if (onTailnet && (isTailnetAddress(bare) || isTailnetV6(bare))) return true;
-  return forwarded && isMachineAddress(bare, machineAddresses);
+  return isMachineAddress(bare, machineAddresses) && (https || provenHost(host, encryptedHosts, machineAddresses));
 }
