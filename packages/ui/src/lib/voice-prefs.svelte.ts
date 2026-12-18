@@ -1,12 +1,16 @@
 /** Capture belongs to this device, even when its conversation uses a remote core. */
-interface VoicePrefs { enabled: boolean; microphoneId: string }
+/**
+ * `rawAudio`: a model that accepts audio gets the recording itself instead of
+ * its transcript, so it hears tone and emphasis as well as the words.
+ */
+interface VoicePrefs { enabled: boolean; microphoneId: string; rawAudio: boolean }
 export const VOICE_STORAGE_KEY = 'boite.voice';
 
 function read(): VoicePrefs {
   try {
     const value = JSON.parse(localStorage.getItem(VOICE_STORAGE_KEY) ?? 'null');
-    return { enabled: value?.enabled !== false, microphoneId: typeof value?.microphoneId === 'string' ? value.microphoneId : '' };
-  } catch { return { enabled: true, microphoneId: '' }; }
+    return { enabled: value?.enabled !== false, microphoneId: typeof value?.microphoneId === 'string' ? value.microphoneId : '', rawAudio: value?.rawAudio !== false };
+  } catch { return { enabled: true, microphoneId: '', rawAudio: true }; }
 }
 
 class Voice {
@@ -22,6 +26,7 @@ class Voice {
 
   setEnabled(enabled: boolean): void { this.#save({ enabled }); }
   setMicrophone(microphoneId: string): void { this.#save({ microphoneId }); }
+  setRawAudio(rawAudio: boolean): void { this.#save({ rawAudio }); }
 }
 
 export const voice = new Voice();

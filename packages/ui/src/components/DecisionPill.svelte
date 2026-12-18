@@ -12,14 +12,15 @@
   import { fill, strings } from '../lib/strings';
   import { wordFit } from '../lib/word-fit';
   import DecisionActions from './DecisionActions.svelte';
+  import { folderButtonHint, folderButtonWords, type PermissionAlways } from '../lib/permission-choice';
 
   let { permission, count, answer }: {
     /** The oldest waiting permission, named by its title (`lib/decision-title.ts`). */
-    permission: { id: string; toolName: string; input: unknown };
+    permission: { id: string; toolName: string; input: unknown; folder?: string };
     /** How many permissions this thread waits on, counted as Send counts what it declines: the lead says one or the number. */
     count: number;
-    /** Sends the decision for `permission`, `always` with allow as the card's Always allow; false, or a promise of false, gives the buttons back. */
-    answer: (decision: 'allow' | 'deny', always?: boolean) => unknown;
+    /** Sends the decision for `permission`, `always` with allow as the card's Always allow (`'folder'`: Always in its folder); false, or a promise of false, gives the buttons back. */
+    answer: (decision: 'allow' | 'deny', always?: PermissionAlways) => unknown;
   } = $props();
   let title = $derived(decisionTitle(permission.toolName, permission.input));
   /** The command under the title, as the row's block shows it (`PermissionCard`): only a command's, a page's or a search's words. */
@@ -33,13 +34,14 @@
 
   /** The permission whose answer is on its way: both buttons stay down until it lands, a newer one gets them back. */
   let sending = $state<string | null>(null);
-  async function choose(choice: 'allow' | 'deny', always = false): Promise<void> {
+  let folderWords = $derived(permission.folder ? folderButtonWords(permission.folder) : null);
+  async function choose(choice: 'allow' | 'deny', always: PermissionAlways = false): Promise<void> {
     if (sending === permission.id) return;
     const id = permission.id;
     sending = id;
     // A refused or failed answer gives the buttons back, so the pill can try again.
     try {
-      if ((await (always ? answer(choice, true) : answer(choice))) === false && sending === id) sending = null;
+      if ((await (always ? answer(choice, always) : answer(choice))) === false && sending === id) sending = null;
     } catch {
       if (sending === id) sending = null;
     }
@@ -62,8 +64,14 @@
       <button type="button" class="secondary small" data-testid="decision-pill-deny" title={strings.chat.denyKey} disabled={sending === permission.id} onclick={() => void choose('deny')}>
         <span class="ui-label">{strings.chat.deny}</span>
       </button>
+      {#if permission.folder && folderWords}
+        <!-- As on the card: the same tool anywhere in that folder, its name cut short, the full path in the title. -->
+        <button type="button" class="secondary small always folder" data-testid="decision-pill-always-folder" title={folderButtonHint(permission.toolName, permission.folder)} aria-label={`${folderWords[0]}${permission.folder}${folderWords[2]}`} disabled={sending === permission.id} onclick={() => void choose('allow', 'folder')}>
+          <span class="ui-label folder-words">{folderWords[0]}{folderWords[1]}{folderWords[2]}</span>
+        </button>
+      {/if}
       <!-- As on the card: the same call again runs unasked in this conversation until its mode changes. -->
-      <button type="button" class="secondary small always" data-testid="decision-pill-always" title={strings.chat.alwaysAllowKey} disabled={sending === permission.id} onclick={() => void choose('allow', true)}>
+      <button type="button" class="secondary small always" data-testid="decision-pill-always" title={strings.chat.alwaysAllowShortcut} disabled={sending === permission.id} onclick={() => void choose('allow', true)}>
         <span class="ui-label">{strings.chat.alwaysAllow}</span>
       </button>
       <button type="button" class="primary small" data-testid="decision-pill-allow" title={strings.chat.allowOnceKey} disabled={sending === permission.id} onclick={() => void choose('allow')}>
@@ -90,6 +98,9 @@
   /* Two lines at most, cut between words (lib/word-fit.ts), never a stump of a word beside the lead. */
   .title { flex: 1 1 9em; min-width: 0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--color-foreground); font-weight: 550; text-align: left; }
   .decision > :global(.decision-actions) { flex: 0 0 auto; margin-left: auto; }
+  /* A long folder name is cut short at its end; the button never outgrows the row. */
+  .decision :global(.decision-actions > button.folder) { flex: 0 1 auto; min-width: 0; max-width: 14rem; }
+  .folder-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A phone: 44 px targets, and the title on its own line above them when the row is short. */
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The foot's 2 px end suits a ghost Stop; a filled button keeps the frame's gap off its edge. */
