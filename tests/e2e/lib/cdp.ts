@@ -89,6 +89,8 @@ const settleScript = (budgetMs: number, stopWhenHidden: boolean) => `new Promise
 })`;
 export const SETTLE_ANIMATIONS = settleScript(SETTLE_MS, false);
 const POLL_MS = 100;
+/** Devtools calls that resize the page's viewport. */
+const VIEWPORT_METHODS = new Set(['Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride']);
 /** Distinct debugging-port answers a failed wait reports. */
 const MAX_POLL_ANSWERS = 12;
 /** How long the failure probe gives the debugging port, for TCP and then HTTP. */
@@ -624,8 +626,30 @@ export class BrowserPage {
     return this;
   }
 
-  /** The one place raw devtools JSON is handled. */
+  /**
+   * The one place raw devtools JSON is handled. A viewport change returns once
+   * the page has heard it: Chromium applies the size at once, so `innerWidth`
+   * already reads it, but fires `resize` only on the page's next frame. A menu
+   * opened in between closed when that resize arrived: machine-outage.test.ts
+   * on the Windows runner (2026-12-17), whose page drew no frame until a
+   * capture showed it again.
+   */
   send(method: string, params: Record<string, unknown>, timeoutMs = CALL_TIMEOUT_MS): Promise<unknown> {
+    const sent = this.#call(method, params, timeoutMs);
+    if (!VIEWPORT_METHODS.has(method)) return sent;
+    return sent.then(async (result) => {
+      await this.#nextFrame();
+      return result;
+    });
+  }
+
+  /** Resolves after the page's next frame, which runs its pending resize first. A hidden page draws none. */
+  async #nextFrame(): Promise<void> {
+    if (this.#proc !== null) await this.#show();
+    await this.evaluate<null>(`document.visibilityState === 'hidden' ? null : new Promise(resolve => requestAnimationFrame(() => resolve(null)))`);
+  }
+
+  #call(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
     if (this.#closed) return Promise.reject(new Error('the browser is closed'));
     if (this.#fault !== null) return Promise.reject(new Error(this.#fault));
     // A send on a closed socket is dropped without an error, and each call then
