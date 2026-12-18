@@ -2059,8 +2059,12 @@ compacts, and the turn ends stopped on the result it writes (measured on
 2026-12-18). While a `SessionStart` hook runs, it answers no control request
 until the hook ends: an interrupt sent 2 s into a 6 s hook was answered at
 6.5 s. The session counts the `hook_started` frames of `SessionStart` hooks
-that have no `hook_response` yet, and a stop during one stops the CLI through
-`procs.stopChild` at once, since no prompt has run. A CLI that has not
+that have no `hook_response` yet. A stop during one, or before the query
+opened (an exact compaction threshold is checked through a control request
+that waits on the same hooks), stops the CLI through `procs.stopChild` at
+once, since no prompt has run. Such a CLI wrote no transcript, so the session
+takes its ID only from `init` on and the next turn starts a new session
+instead of resuming a missing one. A CLI that has not
 answered the interrupt within 1 s for any other reason is stopped the same
 way, and one that answered but wrote no result is stopped after 3 s. The
 session stops it itself: the SDK's own `close()` waits 2 s before `SIGTERM`

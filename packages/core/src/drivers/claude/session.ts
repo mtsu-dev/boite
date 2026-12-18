@@ -22,7 +22,7 @@ import { CliStderr } from './cli-stderr.ts';
 import { START_DEADLINE_MS, StartDeadline, stopCli } from './start-deadline.ts';
 import { FastMode } from './fast-mode.ts';
 import { EXIT_GRACE_MS, exitSentence } from '../exit.ts';
-import { endCli, StartHooks, STOP_GRACE_MS, unlessAnswered } from './stop.ts';
+import { cliStopper, sessionOf, StartHooks, STOP_GRACE_MS, unlessAnswered } from './stop.ts';
 
 /** How long the CLI has to exit on its own once the prompt stream is over. */
 const FINISH_GRACE_MS = 5_000;
@@ -457,8 +457,8 @@ export class ClaudeSession {
       turn.settle();
       return;
     }
-    // A CLI in its SessionStart hooks ran no prompt yet and would hold the interrupt until they end.
-    if (this.#startHooks.running) return this.close(null, 0);
+    // No prompt ran yet: a CLI not opened or still checking its threshold has none, one in SessionStart hooks holds the interrupt.
+    if (this.#query === null || this.#startHooks.running) return this.close(null, 0);
     const answer = this.#interrupt();
     this.close(null, STOP_GRACE_MS);
     if (answer !== null) unlessAnswered(answer, (ms, run) => this.#arm(ms, run), this.#stopCli);
@@ -469,7 +469,7 @@ export class ClaudeSession {
     return this.#query?.interrupt().then(() => undefined, () => undefined) ?? null;
   }
 
-  #stopCli = (): void => endCli(this.#abortController, this.#query, this.#child, this.#ctx.stopChild);
+  #stopCli = cliStopper(this.#abortController, () => this.#query, () => stopCli(this.#child, this.#ctx.stopChild));
 
   /**
    * The core swapped in a session compacted in the background at a step
@@ -549,8 +549,8 @@ export class ClaudeSession {
     if (this.#startMissed) return;
     if (message.type === 'prompt_suggestion') { this.#suggest(message); return; }
     if (this.#handleAuthentication(message)) return;
-    const sessionId = (message as { session_id?: string }).session_id;
-    if (typeof sessionId === 'string' && sessionId.length > 0) this.#sessionId = sessionId;
+    const sessionId = sessionOf(message, this.#beforeInit);
+    if (sessionId !== null) this.#sessionId = sessionId;
     if (message.type === 'system') this.#noteTasks(message); else if (!replayed) this.#crons.noted(message);
     if (this.#loopLifecycle(message)) return;
     if (this.#native === 'drop') this.#receiveDroppedRun(message);
@@ -797,7 +797,7 @@ export class ClaudeSession {
     this.#head()?.loseSession(reason);
     this.#startMissed = true;
     this.close(null, 0);
-    void stopCli(this.#child, this.#ctx.stopChild).finally(() => this.#finish(reason, true));
+    void this.#stopCli().finally(() => this.#finish(reason, true));
   }
 
   /** The loop is over: the CLI is gone, so nothing of this session survives. */

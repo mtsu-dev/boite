@@ -1,6 +1,4 @@
 import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { SpawnedChild } from '../../procs.ts';
-import { stopCli } from './start-deadline.ts';
 
 /** How long `stop()` lets the CLI end its turn before its process is stopped. */
 export const STOP_GRACE_MS = 3_000;
@@ -38,16 +36,30 @@ export function unlessAnswered(answer: Promise<void>, arm: (ms: number, run: () 
 }
 
 /**
- * Ends the query and its CLI now. The SDK's own `close()` waits 2 s before it
- * sends SIGTERM, and on Windows 7 s before it kills, so a stop that reached
- * this point would wait that long again before the turn could settle.
+ * Ends the query and its CLI now, once: every later call gets the same stop.
+ * The SDK's own `close()` waits 2 s before it sends SIGTERM, and on Windows
+ * 7 s before it kills, so a stop that reached this point would wait that long
+ * again before the turn could settle.
  */
-export function endCli(abort: AbortController, query: Query | null, child: SpawnedChild | null, stopChild?: (child: SpawnedChild) => Promise<void>): void {
-  abort.abort();
-  try {
-    query?.close();
-  } catch {
-    // the query is already closed
-  }
-  void stopCli(child, stopChild);
+export function cliStopper(abort: AbortController, query: () => Query | null, stopChild: () => Promise<void>): () => Promise<void> {
+  let stopping: Promise<void> | null = null;
+  return () => {
+    abort.abort();
+    try {
+      query()?.close();
+    } catch {
+      // the query is already closed
+    }
+    return stopping ??= stopChild();
+  };
+}
+
+/**
+ * The session a frame names, from the CLI's `init` on: a CLI stopped before it
+ * wrote no transcript to resume (CLI 2.1.352, probed 2026-12-18).
+ */
+export function sessionOf(message: SDKMessage, beforeInit: boolean): string | null {
+  const id = (message as { session_id?: string }).session_id;
+  if (typeof id !== 'string' || id.length === 0) return null;
+  return !beforeInit || (message.type === 'system' && message.subtype === 'init') ? id : null;
 }
