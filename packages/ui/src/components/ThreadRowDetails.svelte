@@ -26,7 +26,7 @@
   .snoozed { display: flex; align-items: center; gap: 4px; flex: none; max-width: 100%; overflow: hidden; }
   .snoozed :global(svg) { flex: none; }
   .snoozed .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .branch { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; }
+  .branch { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
   .branch :global(svg) { flex: none; }
   .branch .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

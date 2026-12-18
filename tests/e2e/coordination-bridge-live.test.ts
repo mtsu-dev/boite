@@ -70,8 +70,11 @@ test('the owner app relays signed reads, preserves directional grants on reload,
     expect(await page.evaluate('document.querySelectorAll("[data-testid=group-card]").length')).toBe(1);
     expect(await page.evaluate('document.querySelector("[data-testid=agent-links]") === null')).toBe(true);
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await page.send('Page.reload', {});
+    // Leaving phone settings pops both the detail and its parent. A late Back can replace the reloaded document.
+    await page.waitFor(`document.querySelector('[data-testid=settings-tab-machines]') && !history.state?.boiteOverlay`);
+    await page.reload();
     await page.waitFor('globalThis.__boiteTest?.workspace.machines.length === 2 && globalThis.__boiteTest.workspace.machines.every(machine => machine.store.connection === "ready")');
+    expect(await page.evaluate('history.state?.boiteOverlay ?? null')).toBeNull();
     await page.waitFor(`globalThis.__boiteTest.workspace.machines[1].store.client.call('collaboration.directory', { threadId: ${JSON.stringify(threads[1]!.id)} }).then(result => result.agents.some(agent => agent.coreId === ${JSON.stringify(cardPC!.coreId)}))`);
     expect(await pc.call('collaboration.peers', {})).toEqual([]);
     expect((await server.call('collaboration.read', { threadId: threads[1]!.id, target: address })).contact.threadId).toBe(threads[0]!.id);

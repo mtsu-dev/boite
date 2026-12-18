@@ -46,10 +46,10 @@
 </script>
 
 {#snippet workingCounter(fold: boolean)}
-  <button type="button" class={fold ? 'ghost fold-toggle' : 'ghost counter working'} class:away class:active={open && grouped} data-testid="project-working-toggle" data-count={working}
+  <button type="button" class={fold ? 'ghost fold-toggle' : 'ghost counter working worded'} class:away class:active={open && grouped} data-testid="project-working-toggle" data-count={working}
     title={workingLabel} aria-label={workingLabel} aria-expanded={fold || grouped ? open : undefined} aria-controls={fold || grouped ? `${controls}-working` : undefined} disabled={searching || (!fold && !grouped)}
     onclick={() => toggleProjectGroup(entry, 'working', collapsed)}>
-    <span class="work-ring" aria-hidden="true"></span><span class="ui-label word">{strings.sidebar.workingThreads}</span><span class="ui-label count">{formatCount(working)}</span>
+    <span class="mark-word"><span class="work-ring" aria-hidden="true"></span><span class="ui-label word">{strings.sidebar.workingThreads}</span></span><span class="ui-label count">{formatCount(working)}</span>
   </button>
 {/snippet}
 
@@ -66,7 +66,7 @@
       <Archive size={12} aria-hidden="true" /><span class="ui-label">{strings.sidebar.archivedGroup}</span><span class="ui-label count">{formatCount(archived)}</span>
     </button>
   {/if}
-{:else}<div class="counters">
+{:else}<div class="counters" class:collapsed>
   {#if waiting > 0}
     <span class="counter waiting" class:failed={failOnly} data-testid="project-waiting-count" data-count={waiting} data-state={failOnly ? 'error' : 'waiting'} role="img" title={waitingLabel} aria-label={waitingLabel}><span class="mark-word">{#if failOnly}<FailMark />{:else}<span class="dot" aria-hidden="true"></span>{/if}<span class="ui-label word" class:spare={!collapsed && listed >= waiting}>{failOnly ? strings.sidebar.state.error : strings.sidebar.state.waiting}</span></span><span class="ui-label number">{formatCount(waiting)}</span></span>
   {/if}
@@ -95,9 +95,17 @@
      what needs the user, its word before it in the header's grey. A label, so regular weight; the count a step up.
      The box of the project's "..." beside it, a small ghost icon button grown to the 32 px floor of every icon button
      (controls.css): its height, corner and hover ground. */
-  .counter { display: inline-flex; align-items: center; height: 32px; min-width: 0; padding: 0 8px; gap: 5px; border: none; border-radius: var(--radius-md);
+  .counter { display: inline-flex; align-items: center; height: 32px; min-width: min-content; padding: 0 8px; gap: 5px; border: none; border-radius: var(--radius-md);
     background: transparent; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
   .counter:disabled { opacity: 1; }
+  /* Keep the numbers clear of their neighbours with room for the project's chevron. */
+  @container sidebar (max-width: 320px) {
+    .counter { padding-inline: 4px; }
+  }
+  /* Multiple counts keep their spacing as the sidebar widens. */
+  @container sidebar (width > 320px) {
+    .counters:has(> :nth-child(2)) .counter { padding-inline: 4px; }
+  }
   .waiting .number { margin-left: 4px; color: var(--color-live); font-weight: var(--weight-title); }
   .waiting.failed .number { color: var(--color-danger); }
   /* The word beside the mark the rows wear, so the dot is learned where it is first named. */
@@ -109,31 +117,27 @@
   /* The word gives way whole, never cut, when the head it sits in lets the count shrink (Sidebar.svelte: the project
      name keeps priority). The mark and the word share one wrapping line, its end against the number: short of room,
      the word wraps under a zero-width strut, out of sight, and the mark stays beside the number. */
-  .waiting { display: inline-grid; grid-template-columns: auto auto; gap: 0; }
+  .waiting { display: inline-grid; grid-template-columns: auto max-content; gap: 0; }
   .mark-word { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; min-width: 12px; height: 32px; overflow: hidden; }
-  .mark-word::before { content: ''; width: 0; height: 32px; }
+  .counter .mark-word::before { content: ''; width: 0; height: 32px; }
   .waiting .word { margin: 0 2px 0 4px; }
-  /* A phone's Done and Archived write their word the same way: it leaves whole before the project's name shrinks. */
+  /* Working and a phone's Done and Archived drop their word before the project's name shrinks. */
   /* Its fixed floor keeps the word out of the count's min-content, so the head can take that room back. */
-  .counter.worded { display: inline-grid; grid-template-columns: minmax(14px, max-content) auto; gap: 5px; }
+  .counter.worded { display: inline-grid; grid-template-columns: minmax(14px, max-content) max-content; gap: 5px; }
   .worded .mark-word { min-width: 14px; }
   .worded .word { margin: 0 0 0 5px; }
   .spare { display: none; }
-  /* Working keeps its word whole and cannot fold it under a strut as above: pressed, its ground would stay as wide as
-     the word. So the word leaves at the widths where the rows drop theirs, and the project's name keeps its room. */
+  .fold-toggle .mark-word { display: contents; }
   @container sidebar (max-width: 235.98px) {
     .counter .spare { display: block; }
-    .working .word { display: none; }
   }
   @container sidebar (max-width: 255.98px) {
     :global(html:lang(fr)) .counter .spare { display: block; }
-    :global(html:lang(fr)) .working .word { display: none; }
   }
-  /* Archived is the head's last count and the first to give way: under 264 px of list its row comes down into the
-     card (`.archived-fold`), so the project's name keeps its room. Off the desktop sidebar (a phone's list), it stays up. */
+  /* On a narrow open card, Archived has its own row. A folded card can wrap its counters instead. */
   .fold-toggle.archived-fold { display: none; }
-  @container sidebar (max-width: 263.98px) {
-    .counter.archived { display: none; }
+  @container sidebar (max-width: 280px) {
+    .counters:not(.collapsed) .counter.archived { display: none; }
     .fold-toggle.archived-fold { display: flex; }
   }
   /* Work: the rows' turning accent arc (ThreadState.svelte), on the same loop. */
@@ -143,8 +147,6 @@
   .counter:hover:not(:disabled) { background: var(--color-hover); color: var(--color-foreground); }
   /* Open, a count shows it by its fill and its ink, Working, Done and Archived alike, as long as its fold stays open. */
   .counter.active, .counter.active:hover:not(:disabled) { background: var(--color-active); color: var(--color-foreground); }
-  /* Done: the rows' finished green on the mark alone, the count in the header's grey. */
-  .done :global(svg) { color: var(--color-success); }
   /* The working fold's toggle inside the card, a quiet row over the fold, as the group labels read. */
   .fold-toggle { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px; justify-content: flex-start; border-radius: var(--radius-sm);
     color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 500; }

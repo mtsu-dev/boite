@@ -603,3 +603,38 @@ test('a permission card keeps Deny, Always allow and Allow once whole inside it,
   await page.click(id('permission-always'));
   await page.waitFor(`!document.querySelector('${card}')`, 30_000);
 }, 60_000);
+
+test('a long project list leaves even room for its separator, footer and work menu labels', async () => {
+  await page.navigate(`${base}&working=9&agents=1`);
+  await page.waitFor(`document.querySelector('${id('foot-work')}')`);
+  await page.waitFor(`document.querySelector('${id('sidebar-mochis-category')} .mochi-entry:last-child') && document.querySelector('${id('project')}')`);
+  await page.settleAnimations();
+  const rail = await page.evaluate<{ border: string; top: number; bottom: number; offset: number }>(`(() => {
+    const category = document.querySelector('${id('sidebar-mochis-category')}');
+    const last = category.querySelector('.mochi-entry:last-child').getBoundingClientRect();
+    const divider = category.getBoundingClientRect().bottom;
+    const foot = document.querySelector('${id('sidebar-foot')}');
+    const control = foot.querySelector('${id('nav-settings')}').getBoundingClientRect();
+    return {
+      border: getComputedStyle(foot).borderTopWidth,
+      top: divider - parseFloat(getComputedStyle(category).borderBottomWidth) - last.bottom,
+      bottom: document.querySelector('${id('project')}').getBoundingClientRect().top - divider,
+      offset: (control.top + control.bottom - foot.getBoundingClientRect().top - innerHeight) / 2,
+    };
+  })()`);
+  expect(rail.border).toBe('0px');
+  expect(rail.top).toBeGreaterThan(0);
+  expect(rail.top).toBeCloseTo(rail.bottom, 0);
+  expect(Math.abs(rail.offset)).toBeLessThan(1);
+  await page.click(id('foot-work'));
+  const rows = `${id('foot-work-menu')} [role=menuitem]:has(.hint)`;
+  await page.waitFor(`document.querySelector('${rows}')`);
+  await page.settleAnimations();
+  const gaps = await page.evaluate<number[]>(`[...document.querySelectorAll('${rows}')].map(row => {
+    const name = row.querySelector('.label .ui-label').getBoundingClientRect();
+    const project = row.querySelector('.hint').getBoundingClientRect();
+    return project.top - name.bottom;
+  })`);
+  expect(gaps.length).toBeGreaterThan(1);
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
+}, 30_000);
