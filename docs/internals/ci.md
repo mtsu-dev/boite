@@ -90,9 +90,10 @@ validations with a verdict passed, over 12 hours at most, and the failed ones.
 A group passed when its run did and failed when one of its jobs did, or went
 over its time limit: GitHub reports that job as cancelled, first of its run,
 with an annotation the script reads. Any other cancelled run, rebuilt behind
-another group's failure, has no verdict. Under 80 % the queue is frozen: only pull requests that fix a test or
-CI (`test:`, `ci:` or `fix(ci):` titles) enter it, and the others wait, green
-or not, until the rate is back. Fewer than 5 verdicts are no rate and leave it
+another group's failure, has no verdict. The queue stays open at 70 % or above.
+Below 70 %, the queue freezes. Only pull requests that fix a test or CI
+(`test:`, `ci:` or `fix(ci):` titles) enter it. All others wait for the rate
+to recover, even if their checks passed. Fewer than 5 verdicts are no rate and leave it
 open. From 2026-12-15 to 2026-12-17, 53 of the 210 groups that reached a
 verdict passed, 83 % of the 47,495 runner minutes went to groups that did not
 merge, and feature pull requests kept entering. With `--flaky`, the script

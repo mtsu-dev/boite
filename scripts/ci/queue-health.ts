@@ -12,7 +12,7 @@ export const WINDOW = 10;
 export const HOURS = 12;
 /** Fewer verdicts than this in HOURS are no rate: a quiet queue is open. */
 export const MINIMUM = 5;
-export const THRESHOLD = 0.8;
+export const THRESHOLD = 0.7;
 
 /** GitHub's annotation on a job stopped at its `timeout-minutes`. */
 const TIMED_OUT = 'exceeded the maximum execution time';
