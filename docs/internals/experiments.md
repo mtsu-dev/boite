@@ -4,12 +4,13 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Twelve experiments exist today. Eleven are tagged `nightly`: a Nightly and a Dev
+Thirteen experiments exist today. Twelve are tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
 [Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
 [Design canvas](../design.md) (`design`),
 [Raw audio](../voice.md) (`raw-audio`),
+[Project categories](#project-categories) (`project-categories`),
 [Codex Computer Use](#codex-computer-use) (`codex-computer-use`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
@@ -25,7 +26,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio` |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `project-categories` |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -99,8 +100,8 @@ nothing. In a build below their tag:
 
 The Experiments page shows them beside the app's switches and writes the
 setting on the machine picked above the page, as System does. `teams`,
-`session-import`, `work-details`, `draft-backdrop`, `design` and `raw-audio` stay an app's choice; the core gates
-its side of `teams`, `session-import` and `design` on its own version (`featureRuns`),
+`session-import`, `work-details`, `draft-backdrop`, `design`, `raw-audio` and `project-categories` stay an app's choice; the core gates
+its side of `teams`, `session-import`, `design` and `project-categories` on its own version (`featureRuns`),
 whatever an app reports.
 
 [Keep the prompt cache warm](prompt-cache.md#keeping-the-cache-warm)
@@ -504,6 +505,45 @@ settings. See [Background compaction](context.md#background-compaction).
 The `deviceStream` machine switch allows live video from Android phones and
 emulators in Nightly and Dev. With the switch off, the panel polls for frames.
 See [Live stream](devices.md#live-stream).
+
+## Project categories
+
+The `project-categories` app switch, in Nightly and Dev, changes the Projects
+view in the custom order only (`categoriesShown` in
+`packages/ui/src/lib/project-categories.svelte.ts`): the Working and Inactive
+sections and the No conversations shelf give way to the owner's categories.
+Projects in none are drawn first as plain cards, then each category as a
+`ProjectCardsSection` of kind `category`, then the archived shelf. The in-card
+working fold (`groupWorking`) stays; the Inactive grouping toggle is hidden.
+Recent order and the switch off draw the old sections.
+
+Each core keeps its categories, their order and which project sits in each in
+the journal setting `project-categories` (`packages/core/src/project-categories.ts`),
+so every device and agent of the machine reads the same ones. `projects.categories`,
+`projects.addCategory`, `projects.renameCategory`, `projects.removeCategory`,
+`projects.orderCategories` and `projects.setCategory` are device methods;
+every change sends `project.categories`, and a placed project carries
+`Project.category`. A name is trimmed, at most 64 characters, and unique
+without case. Removing a category leaves its projects in none. In a Release
+the core reads categories and refuses every write (field `experiment`).
+
+Agents go through `agent.projectCategories` (`boite projects categories`,
+`boite projects category add|rename|remove|order|set|clear`): a bot places only
+its own projects, and a delegated child is refused. `agent.projects` names
+each project's category.
+
+What stays on the device: the order of the projects (`boite.project-view.v1`)
+and which categories are folded (`boite.categoryFolds.v1`). With several
+machines in one list, categories merge by trimmed, case-insensitive name; the
+first machine that has a name gives its place. Placing a project in a
+category its machine lacks creates it there. A folded category shows its
+project count and the `projectRollup` of its threads, as a folded card does.
+
+Without a mouse: the project menu's Category submenu places a project or makes
+a new category, and the category menu (its button or right-click) renames,
+moves up or down and deletes. On a computer a project dragged onto a category
+head joins it, and a category head drags to reorder. The phone groups the
+same way and edits through the menus only.
 
 ## Codex Computer Use
 

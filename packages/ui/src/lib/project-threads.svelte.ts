@@ -8,6 +8,7 @@ import { rowAsks } from './status-order';
 import { threadState } from './thread-state';
 import { hasUnsentDraft } from './composer-queue';
 import type { ProjectHold } from './project-hold.svelte';
+import { categorize, categorizedOrder, categoriesShown } from './project-categories.svelte';
 
 import { projectThreadView, type ProjectSection, type ProjectThreadKind } from './project-thread-view.svelte';
 export { projectThreadView, type ProjectSection } from './project-thread-view.svelte';
@@ -102,6 +103,8 @@ export function byProjectName(a: ProjectEntry, b: ProjectEntry): number {
 
 /** The projects in the order the list draws them: its cards section by section, then those with no conversation by name. */
 export function listedOrder(entries: readonly ProjectEntry[]): ProjectEntry[] {
+  // With project categories the list draws the projects in none, then each category's, every one a card.
+  if (categoriesShown()) return categorizedOrder(categorize(projectView.sorted([...entries]), [...new Set(entries.map(entry => entry.machine.store))]));
   const sections = projectSections(projectView.sorted([...entries]), recentPreferences.groupOtherProjects, recentPreferences.groupWorking);
   return [...sections.working, ...sections.open, ...sections.paused, ...sections.idle.sort(byProjectName)];
 }

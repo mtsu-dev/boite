@@ -43,6 +43,10 @@ export const fr: Translation = {
       title: 'Audio brut',
       hint: 'Un modèle qui accepte le son reçoit l\'enregistrement lui-même en note vocale, et entend votre ton en plus de vos mots. Choisissez-le par appareil avec Audio brut dans Réglages, Voix. Pas encore prêt pour un usage quotidien'
     },
+    'project-categories': {
+      title: 'Catégories de projets',
+      hint: 'Dans l\'ordre personnalisé, rangez vos projets dans des catégories que vous nommez et repliez, à la place des sections En cours, Inactifs et Aucune conversation. Les catégories sont gardées par chaque machine : vos autres appareils et vos agents voient les mêmes. Pas encore prêt pour un usage quotidien'
+    },
     'dexter-pointer': {
       title: 'Pointeur Dexter',
       hint: 'Permet aux agents de demander à un serveur Dexter-1 que vous faites tourner de bouger la souris sur le bureau Linux privé de boite desktop, pour une cible que l’arbre d’accessibilité n’atteint pas. Les images de ce bureau partent vers le serveur. S’applique à cette machine. Pas encore prêt pour un usage quotidien'

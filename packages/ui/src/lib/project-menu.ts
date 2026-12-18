@@ -1,4 +1,4 @@
-import { AppWindow, Archive, ArrowDown, ArrowUp, Copy, FolderMinus, GitBranch, History, Import, KeyRound, PencilLine, Plus, RefreshCw, Settings, Trash2 } from '@lucide/svelte';
+import { AppWindow, Archive, ArrowDown, ArrowUp, Copy, FolderMinus, FolderPlus, Folders, GitBranch, History, Import, KeyRound, PencilLine, Plus, RefreshCw, Settings, Trash2 } from '@lucide/svelte';
 import type { Project } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { workspace } from './workspace.svelte';
@@ -64,13 +64,28 @@ export async function renameProject(owner: Store, project: Project): Promise<voi
   if (name !== null && owner.client === client && owner.clientGeneration === clientGeneration) await owner.renameProject(project.id, name);
 }
 
+/** The project menu's Category level (`project-categories.svelte.ts`): the categories listed, and which holds the project. */
+export interface CategoryChoice {
+  names: string[];
+  current: string | null;
+  place: (name: string | null) => void;
+  create: () => void;
+}
+
 export function projectMenu(event: MouseEvent, owner: Store, project: Project, reorder?: {
   up: boolean;
   down: boolean;
   move: (direction: -1 | 1) => void;
-}, opened?: () => void, archivedInCard = false) {
+}, opened?: () => void, archivedInCard = false, categories?: CategoryChoice) {
   const client = owner.client;
   const clientGeneration = owner.clientGeneration;
+  const categoryItems: MenuItem[] = categories ? [
+    { id: 'category-back', label: strings.sidebar.projectCategory, title: strings.sidebar.backToProjectMenu, back: true },
+    { id: 'category-none', label: strings.sidebar.noCategory, checked: categories.current === null },
+    ...categories.names.map((name, index) => ({ id: `category-${index}`, label: name, checked: categories.current === name })),
+    separator('category-sep'),
+    { id: 'category-new', label: strings.sidebar.newCategory, glyph: FolderPlus }
+  ] : [];
   const management: MenuItem[] = [
     // The way back names the level it stands on and draws its own rule (`BackRow.svelte`), as every second level does.
     { id: 'back', label: strings.sidebar.manageProject, title: strings.sidebar.backToProjectMenu, back: true },
@@ -109,6 +124,7 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
     { id: 'new', label: strings.sidebar.newThread, glyph: Plus, disabled: project.missing === true, ...(project.missing === true ? { title: strings.sidebar.projectMissing } : {}) },
     { id: 'copy', label: strings.sidebar.copyPath, title: project.path, glyph: Copy },
     ...(project.kind !== 'drafts' ? [{ id: 'rename', label: strings.common.rename, glyph: PencilLine }] : []),
+    ...(categories ? [{ id: 'category', label: strings.sidebar.projectCategory, glyph: Folders, hint: '›', submenu: true, items: categoryItems, testid: 'project-category-menu' }] : []),
     // A project card counts its archived threads in its head, which opens them under it as Done does
     // (ProjectThreadCounters.svelte, `archivedInCard`); elsewhere the archive in Settings opens on this project (lib/archived-view.svelte.ts).
     ...(archivedInCard ? [] : [{ id: 'archived', label: strings.settings.archived.heading, glyph: History, testid: 'project-archived-menu' }]),
@@ -121,7 +137,11 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
     main,
     async function pick(action) {
       if (action === 'manage') return contextMenu.follow(management, pick);
-      if (action === 'back') return contextMenu.follow(main, pick);
+      if (action === 'back' || action === 'category-back') return contextMenu.follow(main, pick);
+      if (action === 'category') return contextMenu.follow(categoryItems, pick);
+      if (action === 'category-none') categories?.place(null);
+      if (action === 'category-new') categories?.create();
+      if (action.startsWith('category-') && /^category-\d+$/.test(action)) categories?.place(categories.names[Number(action.slice('category-'.length))] ?? null);
       if (action === 'move-up' || action === 'move-down') reorder?.move(action === 'move-up' ? -1 : 1);
       // A new thread is a new draft: one already written there stays in the list.
       // `opened`: a phone's list makes way for the draft's composer.

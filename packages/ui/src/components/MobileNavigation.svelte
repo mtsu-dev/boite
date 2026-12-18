@@ -22,6 +22,7 @@
   import { tabOnScreen } from '../lib/thread-tab-open';
   import { ADD_MENTION, addMention } from '../lib/composer-mention.svelte';
   import { projectMenu } from '../lib/project-menu';
+  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryMenu, categoryRollup } from '../lib/project-categories.svelte';
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
   import Menu from './Menu.svelte';
@@ -173,7 +174,11 @@
   /** The thread list on screen, with projects to show: its header names its two views. */
   let threadViews = $derived(headerList === 'threads' && store.page === 'chat' && !recover && groups.length > 0);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold, as on the desktop. */
-  let sections = $derived(projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
+  /** With project categories in the custom order, the user's categories replace the sections, as on the desktop. */
+  const grouped = $derived(categoriesShown() ? categorize(groups, machines.map(each => each.store)) : null);
+  let sections = $derived(grouped
+    ? { working: [], open: categorizedOrder(grouped), paused: [], idle: [] }
+    : projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
   /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search or hidden/leaving list excepted. */
   const flipActive = $derived(listShown && !leaving && !query);
   const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
@@ -529,7 +534,7 @@
             {/if}
             <!-- The desktop header's menu: a new thread here, the path, archived threads, managing the project. -->
             <button type="button" class="ghost icon project-actions" data-testid="mobile-project-menu" title={strings.sidebar.projectMenu} aria-label={strings.sidebar.projectMenu}
-              onclick={(event) => projectMenu(event, group.machine.store, group.project, undefined, () => show('chat'), true)}><Ellipsis size={18} /></button>
+              onclick={(event) => projectMenu(event, group.machine.store, group.project, undefined, () => show('chat'), true, grouped ? categoryChoice(group, grouped) : undefined)}><Ellipsis size={18} /></button>
           </div>
           <!-- Out of reach, said once under the name with its next step; the rows below dim as last seen. -->
           {#if group.machine.store.connection === 'closed'}<div class="offline"><MachineOffline store={group.machine.store} label={group.machine.label} /></div>{/if}
@@ -564,6 +569,22 @@
       {/each}
       {/snippet}
       {#if query}{@render projectRows(groups)}
+      {:else if grouped}
+        {@render projectRows(grouped.loose)}
+        {#each grouped.categories as category (category.key)}
+          {@const open = categoryFolds.open(category.key)}
+          <ProjectCardsSection kind="category" count={category.entries.length} category={{
+            key: category.key, name: category.name, open,
+            ontoggle: () => categoryFolds.toggle(category.key),
+            onmenu: event => categoryMenu(event, category, grouped.categories, machines.map(each => each.store)),
+            rollup: open ? null : categoryRollup(category)
+          }}>
+            {@render projectRows(category.entries)}
+            {#if category.entries.length === 0}<p class="empty">{strings.sidebar.emptyCategory}</p>{/if}
+          </ProjectCardsSection>
+        {/each}
+        <ProjectShelf kind="archived" projects={shelved} {homonyms} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />
+        {@render contacts()}
       {:else}
         {#if sections.working.length > 0}<ProjectCardsSection kind="working" count={sections.working.length}>{@render projectRows(sections.working)}</ProjectCardsSection>{/if}
         {@render projectRows(sections.open)}

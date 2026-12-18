@@ -105,6 +105,22 @@ export const strings = {
     customOrder: 'Custom order',
     moveProjectUp: 'Move project up',
     moveProjectDown: 'Move project down',
+    /** The custom order's own folds, made and named by the user (the `project-categories` experiment). */
+    projectCategory: 'Category',
+    noCategory: 'No category',
+    newCategory: 'New category',
+    createCategory: 'Create',
+    categoryName: 'Category name',
+    categoryMenu: 'Category actions',
+    renameCategory: 'Rename category',
+    deleteCategory: 'Delete category',
+    deleteCategoryTitle: 'Delete the category {category}?',
+    deleteCategoryBody: 'Its projects stay in the list, in no category.',
+    moveCategoryUp: 'Move category up',
+    moveCategoryDown: 'Move category down',
+    emptyCategory: 'No project here. Drag one onto this category, or choose it in a project menu.',
+    /** Shown while a project in a category is dragged and no project sits outside one. */
+    dropNoCategory: 'Drop here for no category',
     search: 'Search conversations, messages, projects and commands',
     newThread: 'New conversation',
     /** The phone header's new thread button where the row is narrow; its label stays `newThread`. */

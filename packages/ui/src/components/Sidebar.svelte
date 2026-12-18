@@ -28,7 +28,8 @@
   import { ProjectHold } from '../lib/project-hold.svelte';
   import { ListFlip } from '../lib/list-flip';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
-  import { projectDrag, startProjectDrag } from '../lib/project-drag.svelte';
+  import { categoryDragKey, projectDrag, reorders, startProjectDrag } from '../lib/project-drag.svelte';
+  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryKeys, categoryMenu, categoryRollup, moveCategory, placeProject, type CategoryGroup } from '../lib/project-categories.svelte';
   import { activeProject, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
   import ProjectViews from './ProjectViews.svelte';
   import SharedProjectThreads from './shared/SharedProjectThreadsLoader.svelte';
@@ -121,11 +122,19 @@
   /** Holds the cards in place while the mouse is over the list (lib/project-hold.svelte.ts). */
   const hold = new ProjectHold();
   $effect(() => scrollRoot ? hold.follow(scrollRoot) : undefined);
+  /** The machines listed, for the categories each of them keeps. */
+  const visibleStores = $derived(visible.map(machine => machine.store));
+  /** With project categories in the custom order, the user's categories replace the sections: every project stays a card where it was put. */
+  const grouped = $derived(categoriesShown() ? categorize(groups, visibleStores) : null);
+  /** The category each drawn project sits in, '' for none. */
+  const placedIn = $derived(grouped ? categoryKeys(grouped) : new Map<string, string>());
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold. Each stays a card when its grouping is off. */
-  let sections = $derived(hold.apply(
-    projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking),
-    JSON.stringify([projectView.order, projectView.keys, recentPreferences.groupOtherProjects, recentPreferences.groupWorking, shownFilter])
-  ));
+  let sections = $derived(grouped
+    ? { working: [], open: categorizedOrder(grouped), paused: [], idle: [] }
+    : hold.apply(
+      projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking),
+      JSON.stringify([projectView.order, projectView.keys, recentPreferences.groupOtherProjects, recentPreferences.groupWorking, shownFilter])
+    ));
   /** The cards in drawn order, the folded sections included: Alt+digit skips the rows a folded section hides. */
   let activeGroups = $derived([...sections.working, ...sections.open, ...sections.paused]);
   /** The first card drawn, and the first open one: a prompt can lead either, the Working section sitting above the open cards. */
@@ -210,6 +219,7 @@
   const layout = $derived(!showRows ? '' : workspace.view === 'recent'
     ? JSON.stringify([working, attention].map(rows => rows.map(({ machine, thread }) => [machine.id, thread.id])))
     : JSON.stringify([sections.working, sections.open, sections.paused, sections.idle].map(list => list.map(projectKey)).concat(
+      [grouped ? grouped.categories.map(group => `${categoryFolds.open(group.key) ? "+" : "-"}${group.key}`) : []],
       activeGroups.map(entry => { const lists = projectLists.get(projectKey(entry))?.lists; return lists ? [...lists.attention, ...lists.working].map(thread => thread.id) : []; }))));
   const flip = new ListFlip();
   $effect.pre(() => { if (!showRows) return; void layout; untrack(() => flip.measure(scrollRoot)); });
@@ -220,6 +230,7 @@
     for (const entry of activeGroups) {
       if (rows.length >= limit) break;
       if (entry.machine.store.isCollapsed(entry.project.id)) continue;
+      if (grouped && !categoryFolds.open(placedIn.get(projectKey(entry)) ?? '')) continue;
       const fold = sections.working.includes(entry) ? 'working' : sections.paused.includes(entry) ? 'paused' : null;
       if (fold && !projectThreadView.foldOpen(fold)) continue;
       const open = projectGroupOpen(entry, 'working');
@@ -269,14 +280,43 @@
       up: list[0] !== undefined && projectKey(list[0]) !== key,
       down: list.at(-1) !== undefined && projectKey(list.at(-1)!) !== key,
       move: direction => projectView.step(list, key, direction)
-    } : undefined, undefined, true);
+    } : undefined, undefined, true, grouped ? categoryChoice(entry, grouped) : undefined);
+  }
+  /** A category's head dragged to a new place among the categories. */
+  function dragCategory(event: PointerEvent, group: CategoryGroup, all: CategoryGroup[]) {
+    startProjectDrag(event, {
+      key: categoryDragKey(group.key),
+      look: { name: group.name },
+      target: 'category',
+      order: () => all.map(each => categoryDragKey(each.key)),
+      drop: (target, after) => void moveCategory(all, group.key, all.find(each => categoryDragKey(each.key) === target)?.key ?? '', after, visibleStores),
+    });
   }
   /** A project header dragged to a new place among the cards of its section, in the manual order; idle projects sit in their fold as rows. */
   function dragProject(event: PointerEvent, entry: ProjectEntry, list: ProjectEntry[]) {
     const key = projectKey(entry);
+    const look = { name: projectName(entry.project), project: entry.project, store: entry.machine.store };
+    if (grouped) {
+      // With categories a project goes anywhere in the list: dropped among another category's cards or on its head, it joins it.
+      const all = sections.open, places = placedIn, categories = grouped.categories;
+      const from = places.get(key) ?? '';
+      const join = (category: string) => void placeProject(entry, categories.find(group => group.key === category)?.name ?? null);
+      startProjectDrag(event, {
+        key, look,
+        order: () => all.map(projectKey),
+        changes: (target, after) => (places.get(target) ?? '') !== from || reorders(all.map(projectKey), key, target, after),
+        place: { current: from, drop: join },
+        drop: (target, after) => {
+          const to = places.get(target) ?? '';
+          if (to !== from) join(to);
+          projectView.move(all, key, target, after);
+        },
+      });
+      return;
+    }
     startProjectDrag(event, {
       key,
-      look: { name: projectName(entry.project), project: entry.project, store: entry.machine.store },
+      look,
       order: () => list.map(projectKey),
       drop: (target, after) => projectView.move(list, key, target, after),
     });
@@ -460,6 +500,33 @@
           </div>
         </section>
       {/snippet}
+      {#if grouped}
+        <!-- Project categories: the projects in none first, then each category the user made, in their order; no automatic section. -->
+        {#each grouped.loose as entry (projectKey(entry))}{@render card(entry, grouped.loose)}{/each}
+        {#if grouped.loose.length === 0 && projectDrag.current !== null && (placedIn.get(projectDrag.current) ?? '') !== ''}
+          <div class="no-category ui-label" class:target={projectDrag.category === ''} data-category-head data-category-key="" data-testid="no-category-drop">{strings.sidebar.dropNoCategory}</div>
+        {/if}
+        {#each grouped.categories as group (group.key)}
+          {@const open = categoryFolds.open(group.key)}
+          {@const all = grouped.categories}
+          <ProjectCardsSection kind="category" count={group.entries.length} category={{
+            key: group.key, name: group.name, open,
+            ontoggle: () => categoryFolds.toggle(group.key),
+            ongrab: event => dragCategory(event, group, all),
+            onmenu: event => categoryMenu(event, group, all, visibleStores),
+            target: projectDrag.category === group.key,
+            lifted: projectDrag.current === categoryDragKey(group.key),
+            insert: projectDrag.over === categoryDragKey(group.key) ? (projectDrag.after ? 'after' : 'before') : null,
+            rollup: open ? null : categoryRollup(group)
+          }}>
+            {#each group.entries as entry (projectKey(entry))}{@render card(entry, group.entries)}{/each}
+            {#if group.entries.length === 0}<p class="none" data-testid="category-empty">{strings.sidebar.emptyCategory}</p>{/if}
+          </ProjectCardsSection>
+        {/each}
+        <div class="project-folds">
+          <ProjectShelf kind="archived" projects={shelved} {homonyms} {multi} {now} {scrollRoot} />
+        </div>
+      {:else}
       <!-- Idle projects sit in their fold below, headers without rows, so Alt+digit and reordering count only the cards above. -->
       {#if sections.working.length > 0}
         <ProjectCardsSection kind="working" count={sections.working.length}>
@@ -477,6 +544,7 @@
         <ProjectShelf projects={sections.idle} {homonyms} {multi} {now} {scrollRoot} onrows={rows => idleRows = rows} />
         <ProjectShelf kind="archived" projects={shelved} {homonyms} {multi} {now} {scrollRoot} />
       </div>
+      {/if}
     {/if}
     {/if}
 </RailFrame>
@@ -487,6 +555,17 @@
   .contact-rows { display: flex; flex-direction: column; gap: 2px; }
   .recent-done { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border); }
   .project-folds { margin-top: auto; }
+  /* Where a project dragged out of its category lands when no project sits outside one. */
+  .no-category {
+    margin-bottom: 8px;
+    padding: 10px;
+    border: 1px dashed var(--color-edge);
+    border-radius: var(--radius-lg);
+    color: var(--color-muted-foreground);
+    font-size: var(--text-sm);
+    text-align: center;
+  }
+  .no-category.target { border-style: solid; border-color: var(--color-muted-foreground); background: var(--color-active); color: var(--color-foreground); }
   /* A card is a quiet surface on the inset panel, with no edge of its own: the panel is the one frame. */
   .project {
     margin-bottom: 8px;

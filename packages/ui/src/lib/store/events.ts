@@ -470,6 +470,7 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('project.added', (project) => ctx.projects.upsertProject(project));
   // Archived or restored anywhere, or its count of archived threads moved.
   on('project.updated', (project) => ctx.projects.upsertProject(project));
+  on('project.categories', ({ categories }) => ctx.projects.takeProjectCategories(categories));
   on('project.removed', ({ projectId }) => {
     ctx.projectReads.change(projectId, null);
     void ctx.projects.dropProject(projectId);

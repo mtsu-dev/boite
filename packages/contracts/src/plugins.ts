@@ -104,11 +104,11 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   },
   // The projects' icons, file lists and changes, and the composer's skill menu (the list itself is threads.read's).
   'projects.read': {
-    methods: ['projects.icon', 'projects.files', 'brain.commands'],
-    events: ['project.added', 'project.removed', 'project.updated'],
+    methods: ['projects.icon', 'projects.files', 'brain.commands', 'projects.categories'],
+    events: ['project.added', 'project.removed', 'project.updated', 'project.categories'],
   },
-  // Adds a folder as a project, renames or archives one.
-  'projects.write': { methods: ['projects.add', 'projects.archive', 'projects.rename', 'projects.drafts'], events: [] },
+  // Adds a folder as a project, renames or archives one, and groups projects in categories.
+  'projects.write': { methods: ['projects.add', 'projects.archive', 'projects.rename', 'projects.drafts', 'projects.addCategory', 'projects.renameCategory', 'projects.removeCategory', 'projects.orderCategories', 'projects.setCategory'], events: [] },
   'todos.read': { methods: ['todos.list'], events: ['todos.updated'] },
   // Adds, edits, moves and removes cards, a done one included, as the owner would.
   'todos.write': { methods: ['todos.add', 'todos.update', 'todos.remove'], events: [] },
