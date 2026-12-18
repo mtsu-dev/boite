@@ -861,6 +861,7 @@ export class FakeContext {
 
   publishActivity(thread: Thread): void {
     this.emit('thread.activity', { threadId: thread.id, activity: structuredClone(thread.activity!) });
+    this.emit('thread.updated', structuredClone(toSummary(thread)));
     followGoal(this, thread);
   }
 }
