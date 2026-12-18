@@ -230,10 +230,11 @@ you open Activity again yourself.
 A contact request that Activity shows has no bubble in the corner: its row
 there lights up instead. On any other screen the bubble still alerts you.
 
-Beside Done by their agent, Move to Done shows how many finished conversations
-it will file across your machines. It marks them as read without archiving
-them. A middle click on the Activity button does the same without opening it.
-Failures, stopped turns, questions and permissions stay in Activity.
+At the top of Activity, Move to Done shows how many finished conversations and
+failures it will clear across your machines. It marks them as read without
+archiving them: the finished ones go to Done, the failures leave Activity. A
+middle click on the Activity button does the same without opening it. Stopped
+turns, questions and permissions stay in Activity.
 Mark news as read applies only to News from Boite.
 
 In a conversation the New messages line marks where unread replies start.

@@ -82,9 +82,9 @@ open the chat. The gear opens [Settings](images/phone/menu.png).
 - Turned sideways, the phone keeps this layout.
 - In Activity, tap a request type to see just those requests. All brings
   back the full list.
-- Beside Done by their agent, Move to Done shows how many finished
-  conversations it will file. A search limits the action to the results.
-  Failures, stopped turns, questions and permissions stay in the list.
+- At the top of Activity, Move to Done shows how many finished
+  conversations and failures it will clear. A search limits the action to
+  the results. Stopped turns, questions and permissions stay in the list.
   Mark news as read applies only to News from Boite.
 - In a conversation the New messages line marks the first unread reply.
   Scroll to the bottom to clear it.

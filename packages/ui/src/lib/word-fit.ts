@@ -6,13 +6,24 @@
  * and one ResizeObserver serves every label, read when layout is clean. A
  * cut label keeps its whole text for assistive tech in a hidden copy. Without
  * a ResizeObserver (tests), the label holds its whole text.
+ *
+ * A one-line label may be sized by its own text (a place line's project name,
+ * `flex: 0 1 auto`, the machine and the time after it). Its width is then no
+ * measure of the room it has: cut, it shrank to "Orbit\u2026", which seemed
+ * to fit its whole name no longer, and whole, the canvas (a pixel wider than
+ * the layout) cut it again, every frame. So a cut one-line label keeps its
+ * whole text in its flow, unpainted, and draws the cut over it
+ * (`.word-fit-whole`, `.word-fit-shown`, controls.css): its box is the same
+ * whatever it shows, and the layout, not the canvas, says whether it fits.
  */
 const ELLIPSIS = '\u2026';
 /** Canvas and layout round differently: a cut keeps this much room spare. */
 const SLACK = 1;
 
 const texts = new WeakMap<Element, string>();
-type FitState = { text: string; width: number; shown: string; font: string; letterSpacing: string; lines: number };
+/** `inFlow`: a one-line label (no wrap, no clamp) whose cut keeps its whole text in its flow; `positioned`: it holds the
+    drawn cut without a `position` of its own. */
+type FitState = { text: string; width: number; shown: string; font: string; letterSpacing: string; lines: number; inFlow: boolean; positioned: boolean };
 const fitted = new WeakMap<Element, FitState>();
 const live = new Set<HTMLElement>();
 const cutCache = new Map<string, string>();
@@ -87,17 +98,30 @@ export function wordCut(text: string, width: number, lines: number, measure: (te
   return keep === 0 ? at(low) : head + chars.slice(0, keep).join('') + ELLIPSIS;
 }
 
-function show(node: HTMLElement, text: string, shown: string): void {
+/** The `position` a cut one-line label takes to hold its drawn cut, and gives back once whole. */
+const holding = new WeakSet<HTMLElement>();
+
+function show(node: HTMLElement, text: string, shown: string, cut?: Pick<FitState, 'inFlow' | 'positioned'>): void {
   if (shown === text) {
     if (node.childElementCount > 0 || node.textContent !== text) node.textContent = text;
+    if (holding.delete(node)) node.style.position = '';
     return;
   }
   const visible = document.createElement('span');
   visible.setAttribute('aria-hidden', 'true');
   visible.textContent = shown;
   const whole = document.createElement('span');
-  whole.className = 'visually-hidden';
   whole.textContent = text;
+  if (cut?.inFlow) {
+    // The whole text, read by assistive tech and laid out unpainted, keeps the box; the cut is drawn over it.
+    whole.className = 'word-fit-whole';
+    visible.className = 'word-fit-shown';
+    if (!cut.positioned && !holding.has(node)) { holding.add(node); node.style.position = 'relative'; }
+    node.replaceChildren(whole, visible);
+    return;
+  }
+  if (holding.delete(node)) node.style.position = '';
+  whole.className = 'visually-hidden';
   node.replaceChildren(visible, whole);
 }
 
@@ -115,6 +139,11 @@ function cachedCut(pen: CanvasRenderingContext2D, font: string, letterSpacing: s
 
 type PendingWrite = { node: HTMLElement; state: FitState };
 
+/** Whether a one-line label's whole text, always in its flow, fits its box: the layout's word, not the canvas's. */
+function wholeFits(node: HTMLElement): boolean {
+  return node.scrollWidth <= node.clientWidth;
+}
+
 /**
  * Two-phase batch: read every node's style and measure on canvas before writing any DOM,
  * so a burst of mounted rows never interleaves getComputedStyle with replaceChildren.
@@ -131,22 +160,26 @@ function fitBatch(items: Array<{ node: HTMLElement; width: number }>, force = fa
     let font = '';
     let letterSpacing = '0px';
     let lines = Infinity;
+    let inFlow = false;
+    let positioned = false;
     if (ctx && width > 0) {
       const style = getComputedStyle(node);
       const clamp = Number.parseInt(style.getPropertyValue('-webkit-line-clamp'), 10);
-      lines = Number.isFinite(clamp) && clamp > 0 ? clamp : style.whiteSpace === 'nowrap' ? 1 : Infinity;
+      inFlow = !(Number.isFinite(clamp) && clamp > 0) && style.whiteSpace === 'nowrap';
+      lines = inFlow ? 1 : Number.isFinite(clamp) && clamp > 0 ? clamp : Infinity;
+      positioned = style.position !== 'static' && !holding.has(node);
       if (lines !== Infinity) {
         font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
         letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
-        shown = cachedCut(ctx, font, letterSpacing, lines, width, text);
+        shown = inFlow && wholeFits(node) ? text : cachedCut(ctx, font, letterSpacing, lines, width, text);
       }
     }
-    writes.push({ node, state: { text, width, shown, font, letterSpacing, lines } });
+    writes.push({ node, state: { text, width, shown, font, letterSpacing, lines, inFlow, positioned } });
   }
   for (const { node, state } of writes) {
     const prev = fitted.get(node);
     fitted.set(node, state);
-    if (!prev || prev.shown !== state.shown || prev.text !== state.text) show(node, state.text, state.shown);
+    if (!prev || prev.shown !== state.shown || prev.text !== state.text || prev.inFlow !== state.inFlow) show(node, state.text, state.shown, state);
   }
 }
 
@@ -181,10 +214,16 @@ export function wordFit(node: HTMLElement, text: string): { update(text: string)
       texts.set(node, next);
       const prev = fitted.get(node);
       const ctx = canvas();
-      if (ctx && prev && prev.width > 0 && prev.lines !== Infinity) {
+      if (ctx && prev && prev.width > 0 && !prev.inFlow && prev.lines !== Infinity) {
         const shown = cachedCut(ctx, prev.font, prev.letterSpacing, prev.lines, prev.width, next);
         fitted.set(node, { ...prev, text: next, shown });
-        if (prev.shown !== shown || prev.text !== next) show(node, next, shown);
+        if (prev.shown !== shown || prev.text !== next) show(node, next, shown, prev);
+      } else if (prev?.inFlow) {
+        // The layout fits a one-line label: whole now, then read on the next frame, as when it mounted.
+        fitted.delete(node);
+        show(node, next, next);
+        observer?.unobserve(node);
+        observer?.observe(node);
       } else {
         if (prev) fitted.set(node, { ...prev, text: next, shown: next });
         show(node, next, next);

@@ -150,13 +150,14 @@ export function activityFeed<M extends { id: string; store: Owner }>(all: readon
 }
 
 /**
- * Filing an agent's finished work must leave failures and decisions to review.
- * Keep machines separate since their thread ids can collide.
+ * What Move to Done files, read and not archived: an agent's finished work and
+ * the failures, which a read takes out of Activity; questions, permissions and
+ * stops stay for the user. Keep machines separate since their thread ids can collide.
  */
 export function readableThreads<M>(rows: readonly Pick<FeedRow<M>, 'machine' | 'thread' | 'kind'>[]): Map<M, RpcParams<'threads.markRead'>[]> {
   const byMachine = new Map<M, RpcParams<'threads.markRead'>[]>();
   for (const { machine, thread, kind } of rows) {
-    if (kind !== 'done') continue;
+    if (kind !== 'done' && kind !== 'failed') continue;
     const batch = byMachine.get(machine);
     if (batch) batch.push({ threadId: thread.id });
     else byMachine.set(machine, [{ threadId: thread.id }]);

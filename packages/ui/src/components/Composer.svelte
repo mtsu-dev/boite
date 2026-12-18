@@ -11,7 +11,7 @@
   import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles, takePastedFiles } from '../lib/composer-attachments';
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
-  import { addedOnly, fitHeight, growHeight, selfSizing } from '../lib/composer-size';
+  import { addedOnly, fitHeight, growHeight, selfSizing, stableGutter } from '../lib/composer-size';
   import { sendAfterKeys } from '../lib/send-after-keys';
   import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
   import { editComposerInput, imageRefusalOf, imageReferencesOnly, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
@@ -68,7 +68,7 @@
    */
   let { store, centered = false, notice }: { store: Store; centered?: boolean; notice?: Snippet } = $props();
 
-  const MAX_LINES = 8, sizesItself = selfSizing();
+  const MAX_LINES = 8, sizesItself = selfSizing(), gutterKept = stableGutter();
   const side = new ComposerSide();
   $effect(() => { void key; void store.client; return () => side.clear(); });
   const runs = new ComposerRun(); $effect(() => { void store.client; return () => runs.clear(); }); // Commands typed after `!`: they run on the machine, not through the agent.
@@ -90,7 +90,7 @@
   let dictating = $state(false);
   let speechPreview = $state(''), speechStatus = $state(''), speechError = $state(false);
   let box = $state<HTMLTextAreaElement | undefined>(undefined);
-  let inputGutter = $state(0), measuredWidth = 0; // The box's scrollbar, which the paint layer leaves out; the width the last fit was for.
+  let inputGutter = $state(0), measuredWidth = 0; // The box's scrollbar, which the paint layer leaves out unless both keep its room; the width the last fit was for.
   let inputScroll = $state(0);
   let barHeight = $state(0);
   let toolbar = $state<ReturnType<typeof ComposerBar> | undefined>(undefined);
@@ -268,7 +268,7 @@
 
   function syncInput() {
     if (!box) return;
-    measuredWidth = box.clientWidth; inputGutter = box.offsetWidth - measuredWidth;
+    measuredWidth = box.clientWidth; inputGutter = gutterKept ? 0 : box.offsetWidth - measuredWidth;
     inputScroll = box.scrollTop;
   }
 
