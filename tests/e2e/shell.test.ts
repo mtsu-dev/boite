@@ -1246,20 +1246,15 @@ async function reloadShellPage(): Promise<void> {
 const BACKDROP: Record<string, number> = { acrylic: 3, mica: 2, solid: 1 };
 
 /**
- * A reader of `DWMWA_SYSTEMBACKDROP_TYPE` (38) on the shell's main window, run
- * from this process: DWM answers for another process's window, hidden or not.
- * The main window is the top-level window of `pid` titled after the product,
- * never the quota popup.
+ * The shell's main window, found from this process: the top-level window of
+ * `pid` titled after the product, never the quota popup.
  */
-async function mainWindowBackdrop(pid: number): Promise<() => number> {
+async function mainWindowOf(pid: number) {
   const { dlopen, FFIType, ptr } = await import('bun:ffi');
   const user32 = dlopen('user32.dll', {
     FindWindowExW: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
     GetWindowThreadProcessId: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.u32 },
     GetWindowTextW: { args: [FFIType.ptr, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
-  });
-  const dwm = dlopen('dwmapi.dll', {
-    DwmGetWindowAttribute: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
   });
   const owner = new Uint32Array(1);
   const text = new Uint16Array(256);
@@ -1268,17 +1263,40 @@ async function mainWindowBackdrop(pid: number): Promise<() => number> {
     user32.symbols.GetWindowThreadProcessId(hwnd, ptr(owner));
     const length = user32.symbols.GetWindowTextW(hwnd, ptr(text), text.length);
     const title = String.fromCharCode(...text.subarray(0, length));
-    if (owner[0] === pid && /^boite/i.test(title) && title !== 'Boite quotas') break;
+    if (owner[0] === pid && /^boite/i.test(title) && title !== 'Boite quotas') return hwnd;
     hwnd = user32.symbols.FindWindowExW(null, hwnd, null, null);
   }
-  const main = hwnd;
-  if (!main) throw new Error(`the shell (pid ${pid}) has no main window to read the material of`);
+  throw new Error(`the shell (pid ${pid}) has no main window`);
+}
+
+/**
+ * A reader of `DWMWA_SYSTEMBACKDROP_TYPE` (38) on the shell's main window, run
+ * from this process: DWM answers for another process's window, hidden or not.
+ */
+async function mainWindowBackdrop(pid: number): Promise<() => number> {
+  const { dlopen, FFIType, ptr } = await import('bun:ffi');
+  const dwm = dlopen('dwmapi.dll', {
+    DwmGetWindowAttribute: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+  });
+  const main = await mainWindowOf(pid);
   return () => {
     const value = new Uint32Array(1);
     const result = dwm.symbols.DwmGetWindowAttribute(main, 38, ptr(value), 4);
     if (result !== 0) throw new Error(`DwmGetWindowAttribute(38) on the main window failed: 0x${(result >>> 0).toString(16)}`);
     return value[0] ?? 0;
   };
+}
+
+/** `WS_EX_NOREDIRECTIONBITMAP`: the window has no GDI surface under its DirectComposition content. */
+const WS_EX_NOREDIRECTIONBITMAP = 0x0020_0000;
+
+/** The extended style (`GWL_EXSTYLE`) of the shell's main window. */
+async function mainWindowExStyle(pid: number): Promise<number> {
+  const { dlopen, FFIType } = await import('bun:ffi');
+  const user32 = dlopen('user32.dll', {
+    GetWindowLongPtrW: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i64 },
+  });
+  return Number(user32.symbols.GetWindowLongPtrW(await mainWindowOf(pid), -20));
 }
 
 shellTest(
@@ -1335,6 +1353,20 @@ shellTest(
       await invokeShell('window_material', { kind });
       if (backdrop) expect(`${kind}: ${backdrop()}`).toBe(`${kind}: ${BACKDROP[kind]}`);
     }
+  },
+  TIMEOUT,
+);
+
+shellTest(
+  'a see-through main window keeps no GDI surface under the page',
+  async () => {
+    // Since Tauri 2.13 nothing clears the redirection bitmap of a transparent
+    // window, and the client area of an earlier size showed through the page
+    // as a pale rectangle. Without the bitmap there is nothing to show.
+    const build = Number(release().split('.')[2] ?? 0);
+    if (process.platform !== 'win32' || build < 22000) return;
+    const style = await mainWindowExStyle(shellPid);
+    expect(`exstyle 0x${style.toString(16)}: ${(style & WS_EX_NOREDIRECTIONBITMAP) !== 0}`).toBe(`exstyle 0x${style.toString(16)}: true`);
   },
   TIMEOUT,
 );
