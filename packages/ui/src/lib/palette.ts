@@ -4,8 +4,8 @@
  * test and the component only draws.
  */
 
-import type { SearchRange } from '@boite/contracts';
-import { matchThreadFields, type MatchHint, type ThreadField } from './palette-search';
+import { originalSearchRange, type SearchRange } from '@boite/contracts';
+import { matchThreadFields, mergeSearchRanges, type MatchHint, type ThreadField } from './palette-search';
 
 export type PaletteKind = 'thread' | 'mention' | 'project' | 'file' | 'machine' | 'command';
 
@@ -17,7 +17,7 @@ export interface PaletteItem {
   hint?: string;
   /** A slash row's shortcut, drawn as a key cap at the row's end; its `hint` stays the argument written after the name. */
   keys?: string;
-  /** Extra words a query may hit, never shown. */
+  /** Extra words a query may hit. */
   keywords?: string;
   /** The second line a list may draw under the label. The palette draws none; the slash menu does. */
   description?: string;
@@ -32,6 +32,8 @@ export interface PaletteItem {
   fields?: ThreadField[];
   titleRanges?: SearchRange[];
   matchHint?: MatchHint;
+  /** A query that matched a folder or a command alias outside the visible label. */
+  matchedText?: string;
 }
 
 /** A text a query word may land on, and what landing there costs against the label. */
@@ -68,11 +70,14 @@ function nextWordStart(hay: string, char: string, from: number): number {
  * for "Finish the trace tab"). Letters merely found somewhere in order do not
  * count, that rule matched half the list on four letters.
  */
-export function scoreMatch(query: string, text: string): number | null {
+export function scoreMatch(query: string, text: string, ranges?: SearchRange[]): number | null {
   const needle = fold(query.trim());
   if (needle.length === 0) return 0;
   const hay = fold(text);
-  if (hay.startsWith(needle)) return 100;
+  if (hay.startsWith(needle)) {
+    ranges?.push(originalSearchRange(text, hay, 0, needle.length));
+    return 100;
+  }
   // Several words: each one must land on its own, the weakest decides.
   if (/\s/.test(needle)) {
     let worst = 100;
@@ -84,7 +89,10 @@ export function scoreMatch(query: string, text: string): number | null {
     return worst;
   }
   const at = hay.indexOf(needle);
-  if (at >= 0) return (isWordStart(hay, at) ? 80 : 60) - Math.min(at, 20);
+  if (at >= 0) {
+    ranges?.push(originalSearchRange(text, hay, at, at + needle.length));
+    return (isWordStart(hay, at) ? 80 : 60) - Math.min(at, 20);
+  }
   let gaps = 0;
   let last = -1;
   for (const char of needle) {
@@ -95,6 +103,7 @@ export function scoreMatch(query: string, text: string): number | null {
       if (found < 0) return null;
       if (last >= 0) gaps += 1;
     }
+    ranges?.push(originalSearchRange(text, hay, found, found + char.length));
     last = found;
   }
   return Math.max(1, 30 - gaps * 3 - Math.min(last, 10));
@@ -135,6 +144,32 @@ function itemFields(item: PaletteItem): SearchField[] {
     ...(item.keywords === undefined ? [] : [{ text: item.keywords, penalty: 5 }]),
     ...(item.hint === undefined ? [] : [{ text: item.hint, penalty: 10 }])
   ];
+}
+
+/** Trace the same word starts that ranked a project or command, including abbreviations. */
+function showMatch(query: string, item: PaletteItem): PaletteItem {
+  const title: SearchRange[] = [];
+  const hidden = new Set<string>();
+  const fields = itemFields(item);
+  for (const word of query.trim().split(/\s+/)) {
+    let best = -Infinity;
+    let hit: { field: SearchField; ranges: SearchRange[] } | undefined;
+    for (const field of fields) {
+      const ranges: SearchRange[] = [];
+      const score = scoreMatch(word, field.text, ranges);
+      if (score === null || score - (field.penalty ?? 0) <= best) continue;
+      best = score - (field.penalty ?? 0);
+      hit = { field, ranges };
+    }
+    if (!hit) continue;
+    if (hit.field === fields[0]) title.push(...hit.ranges);
+    else if (hit.field.text === item.keywords) {
+      for (const match of hit.field.text.matchAll(/\S+/g)) {
+        if (hit.ranges.some(range => range.start < match.index + match[0].length && range.end > match.index)) hidden.add(match[0]);
+      }
+    } else hidden.add(hit.field.text);
+  }
+  return { ...item, titleRanges: mergeSearchRanges(title), matchedText: [...hidden].join(' ') || undefined };
 }
 
 /**
@@ -192,7 +227,7 @@ function handedOut(item: PaletteItem): boolean {
  * The palette's list: threads at work, then finished, done and archived ones, then the projects, the bots and the
  * commands. A thread group runs most recent first until a query orders its threads by match quality.
  */
-export function paletteSections(query: string, items: readonly PaletteItem[]): PaletteSection[] {
+export function paletteSections(query: string, items: readonly PaletteItem[], projectScope = false): PaletteSection[] {
   const typed = query.trim().length > 0;
   const caps = typed ? MATCHED_ROWS : RESTING_ROWS;
   const sections = new Map<string, { kind: PaletteKind; rows: { item: PaletteItem; score: number; order: number }[] }>();
@@ -215,7 +250,10 @@ export function paletteSections(query: string, items: readonly PaletteItem[]): P
       (typed && a.item.fields && b.item.fields ? b.score - a.score || Number(handedOut(a.item)) - Number(handedOut(b.item)) : 0)
       || (b.item.at ?? 0) - (a.item.at ?? 0) || a.order - b.order);
     else section.rows.sort((a, b) => b.score - a.score || a.order - b.order);
-    const rows = section.rows.slice(0, caps[id] ?? PALETTE_LIMIT).map((row) => row.item);
+    const rows = section.rows.slice(0, projectScope ? PALETTE_LIMIT : caps[id] ?? PALETTE_LIMIT).map(({ item }) => {
+      if (!typed || (item.kind !== 'command' && item.kind !== 'project')) return item;
+      return showMatch(query, item);
+    });
     if (rows.length > 0) out.push({ id, kind: section.kind, items: rows, ...(section.rows.length > rows.length ? { more: section.rows.length - rows.length } : {}) });
   }
   // A query that is a row's whole name, such as a command's label typed out, puts that row first: Enter runs it.
