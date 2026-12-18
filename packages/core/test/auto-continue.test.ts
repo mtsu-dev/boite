@@ -301,6 +301,23 @@ test('a code fence across answer parts keeps the example private and publishes t
   } finally { await h.stop(); }
 });
 
+test('a marker continuing the previous line does not close an example', async () => {
+  const h = await startTestCore();
+  scripted(ctx => {
+    say(ctx, { type: 'text', text: '```md\nexample' }, { type: 'text', text: '```\n' },
+      { type: 'text', text: '![](continued.png)\n```\n' });
+    return done;
+  });
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    writeFileSync(join(h.dataDir, 'continued.png'), pixel);
+    const turn = await client.call('turns.start', { threadId, prompt: 'Show the Markdown syntax.' });
+    await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'done');
+    expect(h.core.threads.get(threadId).messages.flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
+  } finally { await h.stop(); }
+});
+
 test('a turn that ends right after a compaction, with no answer after it, resumes', async () => {
   const h = await startTestCore();
   const compact = Promise.withResolvers<void>();

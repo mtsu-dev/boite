@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { CHAT_PREVIEW_IMAGES, FenceScan, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { publishAnswerImage } from './artifacts.ts';
@@ -10,6 +11,10 @@ const MAX_BYTES = 64 * 1024 * 1024;
 
 function* imageLines(reply: string[]): Generator<string> {
   if (!reply.some(part => part.includes('!['))) return;
+  // Check the uninterrupted stream too: a marker after ordinary text cannot close a block.
+  const stream = new FenceScan();
+  const fenced = reply.join('').split('\n').map(line => stream.line(line) || stream.inside);
+  let row = 0;
   const answer = new FenceScan();
   let fragment = '';
   for (const part of reply) {
@@ -21,7 +26,8 @@ function* imageLines(reply: string[]): Generator<string> {
       const joined = fragment && line.startsWith(fragment.at(-1)!) ? fragment + line : line;
       const marker = answer.line(joined);
       fragment = index === lines.length - 1 && !answer.inside && /^ {0,3}(`{1,2}|~{1,2})$/.test(joined) ? joined : '';
-      if (local.line(line) || marker || local.inside || answer.inside) continue;
+      if (index > 0) row++;
+      if (local.line(line) || marker || local.inside || answer.inside || fenced[row]) continue;
       const path = placedPath(line);
       if (path && path.length <= 4096) yield path;
     }
@@ -32,6 +38,8 @@ function* imageLines(reply: string[]): Generator<string> {
 function candidates(cwd: string, reply: string[], copies: ReadonlySet<string>) {
   const sources = new Map<string, string[]>();
   const lines = new Map<string, string[]>();
+  // A relative abbreviation may already place an explicit attachment from a deeper folder.
+  const attached = [...copies];
   let attempts = 0;
   scan: for (const raw of imageLines(reply)) {
     if (lines.has(raw)) continue;
@@ -43,7 +51,7 @@ function candidates(cwd: string, reply: string[], copies: ReadonlySet<string>) {
       if (process.platform === 'win32' && path.replace(/^[a-z]:\//i, '').includes(':')) continue;
       try {
         const { relative } = resolveInside(cwd, path, 'answer image');
-        if (copies.has(relative)) break;
+        if (copies.has(relative) || (!isAbsolute(path) && attached.some(source => source.endsWith('/' + relative)))) break;
         if (++attempts > MAX_PATHS) break scan;
         if (!choices.length) lines.set(raw, choices);
         choices.push(relative);
@@ -67,7 +75,7 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
     if (placed) { copies.add(placementSource(placed)); continue; }
     for (const part of message.parts) {
       if (part.type === 'tool' || part.type === 'compaction') reply.length = 0;
-      if (part.type === 'text' && !part.proof && part.text.trim()) reply.push(part.text);
+      if (part.type === 'text' && !part.proof) reply.push(part.text);
     }
   }
   const cwd = core.threads.require(threadId).cwd;

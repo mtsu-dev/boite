@@ -87,18 +87,22 @@ test('a gallery keeps distinct files, the final answer and any explicit attachme
     mkdirSync(join(harness.dataDir, `v${index}`));
     writeFileSync(join(harness.dataDir, path), png);
   }
+  mkdirSync(join(harness.dataDir, 'branch'));
+  writeFileSync(join(harness.dataDir, 'branch/fresh.png'), png);
+  writeFileSync(join(harness.dataDir, 'fresh.png'), png);
   const misses = Array.from({ length: 23 }, (_, i) => `missing${i}.png`);
-  const prompt = '[permission]\nGallery\n\n' + [...misses, ...paths].map(path => `![](${path})`).join('\n\n');
+  const prompt = '[permission]\nGallery\n\n' + ['fresh.png', ...misses, ...paths].map(path => `![](${path})`).join('\n\n');
   await client.call('threads.subscribe', { threadId });
   const requested = client.next('permission.requested');
   const turn = await client.call('turns.start', { threadId, prompt });
   const permission = await requested;
+  await agent.call('artifacts.publish', { threadId, path: 'branch/fresh.png' });
   await agent.call('artifacts.publish', { threadId, path: paths[0]! });
   await client.call('permissions.answer', { requestId: permission.id, decision: 'allow' });
   await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
   const files = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
     .flatMap(m => m.parts).filter(p => p.type === 'artifact' || p.type === 'file');
-  expect(files.map(p => p.source)).toEqual(paths);
+  expect(files.map(p => p.source)).toEqual(['branch/fresh.png', ...paths]);
   expect(turnResult(harness.core, harness.core.journal.getTurn(turn.id))).toContain('Gallery');
 });
 
