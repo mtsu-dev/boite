@@ -22,10 +22,11 @@ test('the job that may have hit its time limit is the first one cancelled', () =
   expect(stoppedFirst([check('Lint', 'success', '2026-12-17T17:10:00Z')])).toBeUndefined();
 });
 
-test('the queue freezes under 80 % of enough verdicts', () => {
+test('the queue freezes below 70 % once it has enough verdicts', () => {
   const verdicts = (passed: number, failed: number): Verdict[] => [...Array<Verdict>(passed).fill('passed'), ...Array<Verdict>(failed).fill('failed')];
   expect(health(verdicts(2, 8))).toEqual({ passed: 2, failed: 8, rate: 0.2, frozen: true });
-  expect(health(verdicts(7, 3)).frozen).toBe(true);
+  expect(health(verdicts(6, 4))).toMatchObject({ rate: 0.6, frozen: true });
+  expect(health(verdicts(7, 3))).toMatchObject({ rate: 0.7, frozen: false });
   expect(health(verdicts(8, 2))).toMatchObject({ rate: 0.8, frozen: false });
   // A quiet queue has no rate and stays open, even after failures.
   expect(health(verdicts(0, MINIMUM - 1))).toMatchObject({ rate: undefined, frozen: false });
