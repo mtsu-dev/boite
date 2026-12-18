@@ -235,7 +235,8 @@ export class TurnRunner {
       try { await this.#finishCheckpoint(state); }
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'checkpoint', error); }
     }
-    if (result.status === 'done' && !summary && !thread.parentThreadId && !thread.councilId && !thread.teamId && !this.#core.journal.isClosed()) {
+    const remoteParent = this.#core.delegation.remote.parentOf(threadId);
+    if (result.status === 'done' && !summary && !remoteParent && !thread.parentThreadId && !thread.councilId && !thread.teamId && !this.#core.journal.isClosed()) {
       try { await publishAnswerImages(this.#core, running); }
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'answer images', error); }
     }
@@ -251,7 +252,6 @@ export class TurnRunner {
     };
     const keepalive = queued.execution?.operation === 'keepalive';
     const mayResumeLimit = !keepalive && !queued.execution?.backgroundRecovery;
-    const remoteParent = this.#core.delegation.remote.parentOf(threadId);
     const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
     const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit'
       ? await this.threads.limitResumes.prepareChild(thread, finished, { ...result.refusal, reportedAt: answeredAt }, state.stop.signal) : undefined;

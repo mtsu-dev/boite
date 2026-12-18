@@ -74,7 +74,7 @@ test('image examples, remote URLs, bad files and paths outside the folder stay l
 });
 
 test('a gallery keeps distinct files, the final answer and any explicit attachment', async () => {
-  const paths = Array.from({ length: 10 }, (_, i) => `v${i}/pic.png`);
+  const paths = ['pic.png', ...Array.from({ length: 9 }, (_, i) => `v${i + 1}/pic.png`)];
   for (const [index, path] of paths.entries()) {
     mkdirSync(join(harness.dataDir, `v${index}`));
     writeFileSync(join(harness.dataDir, path), png);
@@ -91,6 +91,28 @@ test('a gallery keeps distinct files, the final answer and any explicit attachme
     .flatMap(m => m.parts).filter(p => p.type === 'artifact' || p.type === 'file');
   expect(files.map(p => p.source)).toEqual(paths);
   expect(turnResult(harness.core, harness.core.journal.getTurn(turn.id))).toContain('Gallery');
+});
+
+test('automatic image limits count oversized attempts and cap the gallery', async () => {
+  const fd = openSync(join(harness.dataDir, 'large.png'), 'w');
+  try { ftruncateSync(fd, 65 * 1024 * 1024); } finally { closeSync(fd); }
+  const paths = Array.from({ length: 18 }, (_, i) => `${i}.png`);
+  for (const path of paths) writeFileSync(join(harness.dataDir, path), png);
+  const missing = Array.from({ length: 15 }, (_, i) => `missing${i}.png`);
+  const prompt = ['Cards', ...['large.png', ...missing, ...paths].map(path => `![](${path})`)].join('\n');
+  const turn = await client.call('turns.start', { threadId, prompt });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(paths.slice(0, 16));
+}, 15000);
+
+test('a failed image reply leaves no automatic copy', async () => {
+  writeFileSync(join(harness.dataDir, 'pic.png'), png);
+  const turn = await client.call('turns.start', { threadId, prompt: 'Example\n![](pic.png)\n[error]' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'error');
+  expect([...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
 });
 
 test('snapshot tickets evict old reports under the shared budget and expire even after being read', () => {

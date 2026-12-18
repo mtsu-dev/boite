@@ -1,4 +1,4 @@
-import { CHAT_PREVIEW_IMAGES, FenceScan, placeable, placedPath, viewAt, wantedPaths, type Message, type Turn } from '@boite/contracts';
+import { CHAT_PREVIEW_IMAGES, FenceScan, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { publishAnswerImage } from './artifacts.ts';
 import { mediaOf, resolveInside } from './workdir.ts';
@@ -21,11 +21,12 @@ function* imageLines(text: string): Generator<string> {
 /** Only the last assistant reply, after its last tool. An example in an earlier progress report is not a request to publish. */
 export async function publishAnswerImages(core: Core, turn: Turn): Promise<void> {
   const { threadId } = turn;
-  const attached: Message[] = [];
+  const copies = new Set<string>();
   let reply: string[] = [];
   for (const message of core.journal.walkTurnMessages(threadId, turn.id, { blobs: false })) {
     if (message.role !== 'assistant' || message.state !== 'complete') continue;
-    if (placeable(message)) { attached.push(message); continue; }
+    const placed = placeable(message);
+    if (placed) { copies.add(placementSource(placed)); continue; }
     const text: string[] = [];
     for (const part of message.parts) {
       if (part.type === 'tool') { reply = []; text.length = 0; }
@@ -34,12 +35,9 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
     if (text.length) reply = text;
   }
   const cwd = core.threads.require(threadId).cwd;
-  const copies = new Set<string>();
   const tried = new Set<string>();
   let bytes = MAX_BYTES, count = 0;
   for (const text of reply) for (const raw of imageLines(text)) {
-    // An explicitly attached file wins even when the answer uses its shorter name.
-    if (viewAt(attached, raw)) continue;
     for (const path of wantedPaths(raw)) {
       if (tried.has(path)) break;
       if (!CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) continue;
