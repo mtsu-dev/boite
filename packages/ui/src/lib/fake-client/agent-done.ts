@@ -90,7 +90,7 @@ export function agentDoneMethods(ctx: FakeContext) {
       if (thread.agentSessionId) throw refusal('a mochi\'s thread stays open', { threadId, field: 'threadId', expected: 'a conversation thread' });
       if (thread.archived) throw refusal('this thread is already archived', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
       if (busy(ctx, thread)) {
-        ctx.waitingDone.set(threadId, now);
+        ctx.waitingDone.set(threadId, now || ctx.waitingDone.get(threadId) === true);
         return { threadId, when: 'turn-end' };
       }
       const unread = thread.unread && !now;

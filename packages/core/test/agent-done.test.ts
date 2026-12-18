@@ -160,6 +160,8 @@ describe('agent.done', () => {
     const agent = await connect(h.url, h.core.agents.tokenFor(threadId));
     try {
       expect(await agent.call('agent.done', { threadId, now: true })).toEqual({ threadId, when: 'turn-end' });
+      // A plain request later in the same turn does not take the `now` back.
+      expect(await agent.call('agent.done', { threadId })).toEqual({ threadId, when: 'turn-end' });
     } finally { agent.close(); }
     expect(h.core.threads.require(threadId).archived).toBe(false);
     release();

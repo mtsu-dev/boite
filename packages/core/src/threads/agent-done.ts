@@ -38,7 +38,8 @@ export class AgentDoneRequests {
     if (thread.agentSessionId) throw refused('a mochi\'s thread stays open', { threadId, field: 'threadId', expected: 'a conversation thread' });
     if (thread.archived) throw refused('this thread is already archived', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
     if (this.threads.isBusy(threadId)) {
-      this.#waiting.set(threadId, now);
+      // A plain request after a `now` one in the same turn keeps the `now`.
+      this.#waiting.set(threadId, now || this.#waiting.get(threadId) === true);
       return { threadId, when: 'turn-end' };
     }
     // Refused now if anything holds the thread; put away on the next tick, once

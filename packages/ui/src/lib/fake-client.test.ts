@@ -1812,6 +1812,7 @@ test('fake agent.done puts its own thread in Done when the turn ends, refuses a 
   const { id: nowId } = await newThread(client);
   await client.call('turns.start', { threadId: nowId, prompt: 'Nothing left to do.' });
   expect(await client.call('agent.done', { threadId: nowId, now: true })).toEqual({ threadId: nowId, when: 'turn-end' });
+  expect(await client.call('agent.done', { threadId: nowId })).toEqual({ threadId: nowId, when: 'turn-end' });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: nowId })).archived).toBe(true));
   expect(await client.call('threads.get', { threadId: nowId })).toMatchObject({ unread: true, doneAt: expect.any(Number) });
   const { id: idleNowId } = await newThread(client);
