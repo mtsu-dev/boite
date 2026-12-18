@@ -56,8 +56,8 @@ jobs:
 
   draft:
     needs: published
-    # `always()` lets a dispatch, which skips `published`, still draft.
-    if: "always() && !contains(github.ref, '-nightly.') && needs.published.result != 'failure' && needs.published.outputs.published != 'true'"
+    # `!cancelled()` lets a dispatch, which skips `published`, still draft.
+    if: "!cancelled() && !contains(github.ref, '-nightly.') && needs.published.result != 'failure' && needs.published.outputs.published != 'true'"
     runs-on: ubuntu-24.04
     # The candidate of a commit pushed with its tag may still be running: the
     # gate waits for it, two hours at most (scripts/ci/commit-ci.ts).
