@@ -1,4 +1,5 @@
 import { appendFileSync } from 'node:fs';
+import { assignShards, e2eFiles, NATIVE, readDurations } from './e2e-shards.ts';
 
 /** The workflows a `ci` run executes: itself and the ones it calls. */
 export const CI_WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/desktop.yml', '.github/workflows/server-verify.yml', '.github/workflows/android-server.yml'];
@@ -102,6 +103,8 @@ export function needsWorkflowLint(files: string[]): boolean {
 /** Protection and shared inputs need the actual Windows boundary, including on pull requests. */
 export function needsNativeWindows(files: string[]): boolean {
   return files.some((file) => /^packages\/core\/(src\/(platform\/|execution-|drivers\/(?:[^/]+\/)?protected[^/]*\.ts$|contacts\/native-execution\.ts$)|bin\/install-windows-sandbox\.ts$|test\/protected)/.test(file)
+    // Both native helpers run its opt-in provider scope tests in ci.yml.
+    || file === 'packages/core/test/shared-access.test.ts'
     || ['package.json', 'bun.lock', '.github/workflows/ci.yml', '.github/actions/setup/action.yml', 'scripts/ci/changes.ts', 'scripts/ci/changes.test.ts'].includes(file))
     || Object.values(affectedChecks(files)).every(Boolean);
 }
@@ -180,6 +183,7 @@ type Plan = ReturnType<typeof affectedChecks> & {
   e2ePr: boolean;
   portable: string;
   coreRunners: string;
+  skipE2E?: string;
 };
 
 export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nativeWindows = false): Plan {
@@ -200,6 +204,68 @@ export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nati
     e2ePr: false,
     portable: JSON.stringify(mode === 'queue' ? PORTABLE_QUEUE : PORTABLE_ALL),
     coreRunners: JSON.stringify(mode === 'queue' ? CORE_QUEUE : CORE_ALL),
+  };
+}
+
+// A queue base can itself be another pending group. Only narrow queue jobs
+// when both the event diff and every change since main are isolated test edits.
+export function queueTests(base: string, head = 'HEAD', main = 'refs/remotes/origin/main', cwd = process.cwd()): string[] | undefined {
+  function git(...args: string[]) {
+    const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+    return result.exitCode === 0 ? result.stdout.toString() : undefined;
+  }
+  if (git('merge-base', '--is-ancestor', base, head) === undefined) return;
+  const start = git('merge-base', '--all', main, base)?.trim();
+  if (!start || !/^[a-f0-9]{40}$/.test(start)) return;
+  const files = new Set<string>();
+  const ranges = [[base, head] as const];
+  if (start !== base) ranges.push([start, base]);
+  for (const [from, to] of ranges) {
+    // No rename detection: moves, additions, deletions and symlinks all fall back.
+    const raw = git('diff', '--raw', '--no-renames', '-z', from, to);
+    if (!raw?.endsWith('\0')) return;
+    const entries = raw.slice(0, -1).split('\0');
+    for (let i = 0; i < entries.length; i += 2) {
+      const file = entries[i + 1];
+      if (!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(entries[i]!) ||
+          !file || !/^(packages\/core\/test|tests\/e2e)\/[a-zA-Z0-9_-]+\.test\.ts$/.test(file)) return;
+      // ALLGREEN requires each predecessor to pass its own jobs. Validate
+      // both ranges, but schedule only the entries edited by this group.
+      if (from === base) files.add(file);
+    }
+  }
+  return [...files];
+}
+
+// shell.test.ts spawns these again with BOITE_E2E_SHELL_EXE set.
+const nativeBrowserTests = ['browser-parity', 'browser-remote', 'browser-placement'].map(name => `tests/e2e/${name}.test.ts`);
+
+function skippedBrowserShards(entries: string[]): string | undefined {
+  if (!entries.length) return '';
+  const files = e2eFiles();
+  if (entries.some(file => !files.includes(file))) return;
+  return assignShards(files, readDurations().seconds, 5)
+    .flatMap((shard, index) => shard.files.some(file => entries.includes(file)) ? [] : [index + 1]).join(',');
+}
+
+export function queuePlan(checks: ReturnType<typeof affectedChecks>, nativeWindows: boolean, tests?: string[]) {
+  if (!tests?.length) return plan(checks, 'queue', nativeWindows);
+  const jobs = plan(checks, 'queue', nativeWindows || needsNativeWindows(tests));
+  const browser = tests.filter(file => file.startsWith('tests/e2e/') && file !== NATIVE);
+  const skipE2E = skippedBrowserShards(browser);
+  if (skipE2E === undefined) return jobs;
+  const core = tests.filter(file => file.startsWith('packages/core/test/')).map(file => file.slice('packages/core/test/'.length));
+  // Core test entries feed neither the sidecar nor browser fixtures. Keep
+  // both UI shards for Core edits (one type-checks Core).
+  return {
+    ...jobs,
+    desktop: tests.includes(NATIVE) || browser.some(file => nativeBrowserTests.includes(file)),
+    e2e: browser.length > 0,
+    skipE2E,
+    stress: false,
+    server: false,
+    portable: '[]',
+    queueCoreTests: JSON.stringify(core),
   };
 }
 
@@ -234,20 +300,25 @@ if (import.meta.main) {
   const mainPush = process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main';
   const base = force ? undefined : mainPush ? await mainBase(head) : process.env.BASE_SHA;
   if (mainPush && base) console.log(`Comparing with ${base}, the last main commit whose CI passed`);
+  const mode = ciMode(process.env.GITHUB_EVENT_NAME ?? '', force);
+  let tests: string[] | undefined;
   let checks = affectedChecks(['unknown']);
   let workflows = true;
   let nativeWindows = true;
   if (!force && base && /^[a-f0-9]{40}$/.test(base) && !/^0+$/.test(base)) {
     // A move between packages affects both its old and new runtime.
     const diff = Bun.spawnSync(['git', 'diff', '--no-renames', '--name-only', '-z', base, 'HEAD'], { stdout: 'pipe', stderr: 'pipe' });
-    if (diff.exitCode !== 0) throw new Error(diff.stderr.toString());
-    const files = diff.stdout.toString().split('\0').filter(Boolean);
-    checks = affectedChecks(files);
-    workflows = needsWorkflowLint(files);
-    nativeWindows = needsNativeWindows(files);
+    if (diff.exitCode !== 0) console.warn('::warning::Cannot read change history, running every check');
+    else {
+      const files = diff.stdout.toString().split('\0').filter(Boolean);
+      checks = affectedChecks(files);
+      workflows = needsWorkflowLint(files);
+      nativeWindows = needsNativeWindows(files);
+      if (mode === 'queue') tests = queueTests(base);
+    }
   }
-  const mode = ciMode(process.env.GITHUB_EVENT_NAME ?? '', force);
-  const output = Object.entries({ ...plan(checks, mode, nativeWindows), workflows, mode }).map(([key, value]) => `${key}=${value}\n`).join('');
+  const jobs = mode === 'queue' ? queuePlan(checks, nativeWindows, tests) : plan(checks, mode, nativeWindows);
+  const output = Object.entries({ ...jobs, workflows, mode }).map(([key, value]) => `${key}=${value}\n`).join('');
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output);
   process.stdout.write(output);
 }
