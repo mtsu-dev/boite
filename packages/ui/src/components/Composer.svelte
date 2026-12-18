@@ -732,6 +732,8 @@
       event.preventDefault();
       return;
     }
+    // A dialog on a phone returns focus here while the open question still owns its own answer field.
+    if (event.key === 'Escape' && repliesOf(store).compact && repliesOf(store).docked) { event.preventDefault(); return; }
     // An empty field lends the keyboard to the permission on its command row; typing is never taken.
     // Not while the field answers a question (its keys are the answer's), nor with the machine out of reach.
     if (boxEmpty && permission && !reply && !offline && !composer?.editing && (event.key === 'Enter' && !event.shiftKey && !touchScreen() || event.key === 'Escape')) {

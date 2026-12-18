@@ -331,7 +331,7 @@
     {/if}
     {#if compact && allowText && !replying}
       <div class="writing">
-      <input bind:this={responseField} class="written" aria-label={strings.chat.questionWrite} placeholder={strings.chat.questionWrite} value={written} oninput={event => written = event.currentTarget.value} disabled={sent} />
+      <input bind:this={responseField} class="written" data-testid="question-input" aria-label={strings.chat.questionWrite} placeholder={strings.chat.questionWrite} value={written} oninput={event => written = event.currentTarget.value} disabled={sent} />
       {#if onwrite && !written}
         <button type="button" class="ghost icon" aria-label={strings.composer.attach} onclick={(event) => {
           const picker = event.currentTarget.closest('.composer')?.querySelector<HTMLInputElement>('[data-testid=composer-file]');

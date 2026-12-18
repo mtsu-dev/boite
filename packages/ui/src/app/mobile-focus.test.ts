@@ -18,6 +18,15 @@ function typing() {
   return document.activeElement?.matches('textarea, input:not([type=checkbox]):not([type=radio]), [contenteditable=true]') ?? false;
 }
 
+async function openQuestion() {
+  const toggle = '[data-testid=activity-question-toggle]';
+  await waitFor(() => document.querySelector(toggle)?.ariaExpanded === 'false');
+  expect(typing()).toBe(false);
+  query<HTMLButtonElement>(toggle).click();
+  await waitFor(() => document.querySelector(toggle)?.ariaExpanded === 'true');
+  expect(typing()).toBe(false);
+}
+
 test('opening a thread with choices and answering them leaves the touch keyboard closed', async () => {
   touch();
   await mountOnFake();
@@ -25,12 +34,12 @@ test('opening a thread with choices and answering them leaves the touch keyboard
   const question = await store.client!.call('questions.ask', { threadId, text: 'Which checks?', options: ['Unit', 'Browser'] });
   store.startDraft(store.openThread!.projectId);
   await store.open(threadId);
-  await waitFor(() => document.querySelector('[data-testid=question-option]') !== null);
-  expect(typing()).toBe(false);
+  await openQuestion();
   query<HTMLButtonElement>('[data-testid=question-option]').click();
-  // The composer answers it: its Send reads Answer once a pick is made.
-  await waitFor(() => document.querySelector<HTMLButtonElement>('[data-testid=composer-send][data-answers]')?.disabled === false);
-  query<HTMLButtonElement>('[data-testid=composer-send]').click();
+  await waitFor(() => document.querySelector('[data-testid=question-option]')?.getAttribute('aria-checked') === 'true');
+  expect(typing()).toBe(false);
+  expect(document.querySelector('[data-testid=composer-send][data-answers]')).toBeNull();
+  query<HTMLButtonElement>('[data-testid=question-submit]').click();
   await waitFor(() => !store.pendingQuestions.some(pending => pending.id === question.questionId));
   expect(typing()).toBe(false);
   store.startDraft(store.openThread!.projectId);
@@ -57,7 +66,7 @@ test('Escape after closing an overlay on touch preserves a question waiting for 
   await store.open('t-trace');
   await waitFor(() => !store.busy);
   await store.send('one question please', 't-trace');
-  await waitFor(() => document.querySelector('[data-testid=composer-reply]') !== null);
+  await openQuestion();
   const stop = vi.spyOn(store, 'stop');
   const answer = confirm.ask({ title: 'Continue?', confirmLabel: 'Continue', cancelLabel: 'Cancel' });
   await waitFor(() => document.activeElement?.matches('[data-confirm]') === true);
@@ -70,7 +79,7 @@ test('Escape after closing an overlay on touch preserves a question waiting for 
   expect(store.busy).toBe(true);
   expect(document.querySelector('[data-testid=question-card][data-state=pending]')).not.toBeNull();
   query<HTMLButtonElement>('[data-testid=activity-question-toggle]').click();
-  await waitFor(() => document.querySelector('[data-testid=composer-reply]') === null);
+  await waitFor(() => document.querySelector('[data-testid=activity-question-toggle]')?.ariaExpanded === 'false');
   query('[data-testid=composer]').focus();
   press('Escape');
   expect(stop).toHaveBeenCalledTimes(1);
@@ -156,19 +165,22 @@ test('previewing an attached image on touch does not turn composer navigation in
   expect(document.activeElement).toBe(field);
 });
 
-test('asking to write an answer still focuses the composer on touch', async () => {
+test('typing in a phone answer leaves the message draft alone and survives folding', async () => {
   touch();
   await mountOnFake();
   await store.client!.call('questions.ask', { threadId: store.openThread!.id, text: 'Your answer?', options: ['Yes'] });
-  await waitFor(() => document.querySelector('[data-testid=composer-reply]') !== null);
-  // Folded, the question is set aside; opened again, it offers to take the box back.
+  await openQuestion();
+  const field = '[data-testid=question-input]';
+  const input = query<HTMLInputElement>(field);
+  input.focus();
+  expect(typing()).toBe(true);
+  input.value = 'Tomorrow';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
   query<HTMLButtonElement>('[data-testid=activity-question-toggle]').click();
-  await waitFor(() => document.querySelector('[data-testid=composer-reply]') === null);
-  query<HTMLButtonElement>('[data-testid=activity-question-toggle]').click();
-  await waitFor(() => document.querySelector('[data-testid=question-write]') !== null);
-  query<HTMLTextAreaElement>('[data-testid=composer-input]').blur();
-  query<HTMLButtonElement>('[data-testid=question-write]').click();
-  expect(document.activeElement).toBe(query('[data-testid=composer-input]'));
+  await openQuestion();
+  expect(query<HTMLInputElement>(field).value).toBe('Tomorrow');
+  expect(query<HTMLTextAreaElement>('[data-testid=composer-input]').value).toBe('');
 });
 
 test('desktop navigation and overlay dismissal retain composer focus', async ({ app: _app }) => {
