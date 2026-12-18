@@ -1,4 +1,4 @@
-import type { Message, MessagePart } from './messages';
+import { CHAT_PREVIEW_IMAGES, type Message, type MessagePart } from './messages';
 import type { InlineView } from './view';
 
 export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
@@ -79,10 +79,13 @@ export function viewAt(views: readonly Message[], path: string): Message | null 
     const paths = part?.type === 'artifact' ? part.answerPaths : undefined;
     const exact = paths ? wanted.findIndex(want => paths.includes(want)) : wanted.indexOf(source);
     if (paths && exact < 0) continue;
-    if (exact < 0 && !wanted.some((want) => source.endsWith(`/${want}`) || want.endsWith(`/${source}`))) continue;
+    // A named image can be abbreviated, but a longer relative path names a different file.
+    // Keep absolute paths and the basename fallback for old attachments without a source.
+    const image = part?.source && CHAT_PREVIEW_IMAGES.test(part.mimeType);
+    const suffix = wanted.some(want => (!image || /^(?:[a-z]:)?\//i.test(want)) && want.endsWith('/' + source));
+    if (exact < 0 && !suffix && !wanted.some(want => source.endsWith('/' + want))) continue;
     const rank = (exact < 0 ? 2 : exact) * 2 + (viewPart(message) ? 0 : 1);
     // When an absolute path matches both icon.png and ui/icon.png, the longer suffix is more specific.
-    const suffix = wanted.some(want => want.endsWith('/' + source));
     if (!best || rank < best.rank || (rank === best.rank && (source === best.source || (suffix && source.length > best.source.length)))) {
       best = { message, rank, source };
     }
