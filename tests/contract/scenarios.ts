@@ -1088,6 +1088,20 @@ export const SCENARIOS: Record<string, Scenario> = {
     const { account: isolated } = await unavailable(env);
     same(isolated.status, 'unauthenticated', 'a new isolated account that signs in');
   },
+  'a thread whose account was removed waits for an account chosen in it, even with another account of its agent signed in': async (env) => {
+    const setup = await echo(env);
+    const work = await env.call('accounts.add', { providerId: setup.provider.id, label: 'Work', useDefaultLocation: false });
+    const { id: threadId } = await env.call('threads.create', { projectId: setup.projectId, providerId: setup.provider.id, accountId: work.id, title: 'contract' });
+    await env.call('accounts.remove', { accountId: work.id });
+    const data = await refusedWith(env.call('turns.start', { threadId, prompt: 'hello' }), RpcErrorCode.Refused, ['field']);
+    same([data['field'], data['accountId']], ['accountId', work.id], 'the refusal names the removed account');
+    same((await summary(env, threadId)).accountId, work.id, 'the thread stays on its removed account');
+    same((await env.call('threads.get', { threadId })).turns, [], 'no turn ran on another account');
+    same((await env.call('threads.update', { threadId, accountId: setup.account.id })).accountId, setup.account.id, 'the account chosen in the thread');
+    const turn = await env.call('turns.start', { threadId, prompt: 'hello' });
+    same(turn.execution?.accountId, setup.account.id, 'the turn on the chosen account');
+    await until('the turn ends', async () => (await summary(env, threadId)).status === 'idle');
+  },
   'accounts.add refuses an unknown provider': async (env) => {
     await refusedWith(env.call('accounts.add', { providerId: 'no-such-provider', label: 'x' }), RpcErrorCode.NotFound);
   },

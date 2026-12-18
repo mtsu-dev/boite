@@ -126,6 +126,7 @@ test('default models can be changed on each provider row in Providers', async ()
   for (const provider of ['claude', 'codex', 'grok']) {
     const toggle = `${id('provider-settings')}[data-provider-id="${provider}"] ${id('provider-details-toggle')}`;
     await page.click(toggle);
+    await page.click(`[data-provider-id="${provider}"] [data-testid=provider-advanced]`);
     await page.waitFor(`document.querySelector('[data-default-provider="${provider}"]')`);
   }
   expect(await page.evaluate(`document.querySelector('${id('model-defaults-settings')}') === null`)).toBe(true);

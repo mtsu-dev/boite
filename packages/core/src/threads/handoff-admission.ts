@@ -73,7 +73,7 @@ export class HandoffAdmission {
     if ((thread.parentThreadId || this.#core.delegation.remote.parentOf(thread.id)) && !childMayRetry(this.#core, thread)) return this.#refuse(cut, 'the subagent team no longer accepts work');
     const paused = userPausedTeam(this.#core, thread.id);
     if (paused !== null) return this.#refuse(cut, paused);
-    // Checked here, the start does not move the thread to another account (`followedAgent`), whose room nobody read.
+    // Checked here: the start never moves the thread to another account (`stayOnAccount`), whose room nobody read.
     if (!ownAccountUsable(this.#core, thread)) return this.#refuse(cut, ACCOUNT_UNAVAILABLE);
     if (this.#core.composer.hasPendingSend(thread.id)) return this.#refuse(cut, 'the user sent a new prompt');
     // The user's prompt goes first if it is admitted. Refused, it leaves the continuation to go, asked and read again.

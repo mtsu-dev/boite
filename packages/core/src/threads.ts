@@ -67,7 +67,7 @@ import { eraseIncognito } from './threads/incognito.ts';
 import { AccountSessions } from './threads/account-sessions.ts';
 import { purgeExpiredThreads } from './threads/deletion-retention.ts';
 import { ThreadCreation } from './threads/creation.ts';
-import { accountRemoved, followedAgent } from './threads/account-fallback.ts';
+import { accountRemoved, stayOnAccount } from './threads/account-fallback.ts';
 import { requireAgent } from './threads/agentless.ts';
 import { expandSlashPrompt } from './plugins/extensions.ts';
 
@@ -640,11 +640,10 @@ export class ThreadStore {
     // A turn the core starts by itself on a persistent agent's thread meets the agent's pause and budget first.
     const autonomous = autonomousSource(origin);
     if (autonomous !== null) this.#core.agentRuntime.admit(thread, autonomous);
-    // A signed-out or removed account hands the thread to another of its agent (`threads/account-fallback.ts`).
+    // A signed-out or removed account keeps the thread until another is chosen in it (`threads/account-fallback.ts`).
     // Not a quota resume: it relies on the quota read on its own account, and its runnable check refuses it there.
     const quotaResume = origin.kind === 'resume' && (origin.reason === 'limit' || options.quotaResume === true);
-    let accountLeft: ReturnType<typeof followedAgent>[1];
-    if (!executionChoice && !quotaResume) [thread, accountLeft] = followedAgent(this.#core, thread);
+    if (!executionChoice && !quotaResume) thread = stayOnAccount(this.#core, thread);
     // A per-turn model is checked as the turn runs it. The turn keeps the thread's selection as its `model` and runs this one as `effectiveModel`.
     const effectiveModel = options.model;
     if (effectiveModel === undefined) thread = prepareTurnExecution(this.#core, thread, attachments, executionChoice);
@@ -692,7 +691,6 @@ export class ThreadStore {
         ...(quotaResume ? { quotaResume: true as const, ...(options.quotaBasis ? { quotaBasis: options.quotaBasis } : {}), ...(options.quotaRoute ? { quotaRoute: options.quotaRoute } : {}) } : {}),
         ...(origin.kind === 'delegation' && origin.workflowSummary ? { workflowSummary: true as const } : {}),
         ...(originAgentWrites(origin) && threadAtRest(this.#core, thread) ? { opensRequest: true as const } : {}),
-        ...(accountLeft ? { accountLeft } : {}),
       },
     };
     const message: Message = {

@@ -2100,8 +2100,8 @@ account-probed catalog determines availability, and there is no silent
 fallback to an unapproved model. Saving retains a previously approved model
 and unchanged effort if a later catalog omits them. Account access grants each
 subscription to all identities or an explicit list, children included, and
-routes are checked again just before driver launch. A mochi's thread moves to
-another account only when that account is granted to it.
+routes are checked again just before driver launch. A mochi whose account is removed or signed out
+waits for the owner to reconnect or choose another granted account.
 
 Every card of a mochi's settings saves by itself: a pick, a switch or a menu
 at once, a typed value after a pause in typing or when the field loses focus,

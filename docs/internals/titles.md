@@ -73,8 +73,8 @@ a provider and a model, or `null` for Automatic.
   back to Automatic for that title.
 - Neither: a thread whose provider is not installed, or whose provider has
   every account signed out, starts no title call and keeps the prompt's title.
-  A thread whose own account signed out writes on the account its next turn
-  would use ([accounts.md](accounts.md#a-conversation-follows-its-agent)).
+  Automatic keeps the prompt's title when
+  [the thread's account is unavailable](accounts.md#a-conversation-stays-on-its-account).
 
 `settings.update` refuses a `titleModel` whose provider is not loaded or has
 no `title` hook, and a blank or over 200 characters model. The menu lists

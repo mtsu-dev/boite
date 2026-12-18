@@ -99,9 +99,8 @@ export type TurnExecution = Pick<ThreadSummary,
    */
   opensRequest?: true;
   /**
-   * The core moved the thread to this account by itself at admission, because
-   * the one it ran on signed out or was removed (`threads/account-fallback.ts`).
-   * The turn's divider says so (`TurnSwitch.reason`).
+   * Older cores switched accounts at admission after sign-out or removal.
+   * Keep the reason for the divider on those turns (`TurnSwitch.reason`).
    */
   accountLeft?: 'signed-out' | 'removed';
   /**

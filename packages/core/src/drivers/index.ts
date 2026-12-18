@@ -97,6 +97,12 @@ export function assertDriverRunnable(
       },
     );
   }
+  // The local CLI keeps the provider available after the personal server is uninstalled.
+  if (provider.id === 'antigravity' && provider.login === false && account.isolationDir !== null) {
+    throw unavailable("Install Boite's copy of Antigravity in Providers to use this account", {
+      providerId: provider.id, accountId: account.id,
+    });
+  }
   if (account.status === 'unauthenticated') {
     throw unavailable(`the account ${account.label} is not logged in`, {
       accountId: account.id,

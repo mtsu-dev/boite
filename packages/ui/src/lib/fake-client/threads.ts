@@ -16,7 +16,6 @@ import { cancelLimitRetry, retargetLimitRetry } from './retry';
 import { RpcFailure } from '../client';
 import { decodeBase64 } from '../attachment-save';
 import { checkEffort, checkModel, checkRunnable, defaultModel } from './checks';
-import { moveToAccount, usableAccount } from './account-fallback';
 import { rememberAccountSession, savedAccountSession } from './account-sessions';
 import { writeTitle } from './titles';
 import { DATA_DIR, fakeWorktree, refusal, toSummary } from './shared';
@@ -635,15 +634,13 @@ export function threadMethods(ctx: FakeContext) {
       if (!provider) throw ctx.notFound('provider', providerId);
       // As the core, in its order: an archived or busy thread first, then whether the agent can run at all.
       if ((!thread.archived || revive) && !threadActive(thread.status) && !ctx.inFlight.has(thread.id)) {
-        // A signed-out or removed account hands the thread to another of its agent first.
-        const usable = thread.agentSessionId ? null : usableAccount(ctx, providerId, thread.accountId);
-        if (usable && usable.id !== thread.accountId) moveToAccount(ctx, thread, usable);
+        // A signed-out or removed account keeps the thread until another is chosen in it (`threads/account-fallback.ts`).
         const account = ctx.accounts.find((a) => a.id === thread.accountId);
         if (!account) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'accountId: the account of this conversation was removed; choose another account in it first', data: { threadId: thread.id, accountId: thread.accountId, field: 'accountId', expected: 'an existing account' } });
         if (account.providerId !== provider.id) throw new RpcFailure({ code: RpcErrorCode.Refused,
           message: `accountId: account ${account.id} belongs to provider ${account.providerId}; expected provider ${provider.id}`,
           data: { field: 'accountId', accountId: account.id, providerId: account.providerId, expected: provider.id } });
-        checkRunnable(provider, account);
+        checkRunnable(ctx, provider, account);
       }
       // As the core: echo in default mode keeps its tool-free route.
       if (thread.contactHold && !(provider.protocol === 'echo' && thread.permissionMode === 'default')) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'shared file policy: this tool has no enforceable shared execution boundary' });

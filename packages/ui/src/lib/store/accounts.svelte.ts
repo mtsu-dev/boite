@@ -8,6 +8,7 @@ import type {
   ProviderRejected,
   ProviderSummary,
   RpcEvents,
+  RpcParams,
   SubscriptionProxy,
   SubscriptionProxyQuotas
 } from '@boite/contracts';
@@ -116,10 +117,11 @@ export class Accounts {
   }
 
   /**
-   * The account a turn of this provider runs on, as the core picks it
-   * (`threads/account-fallback.ts`): `preferred` unless it signed out or was
-   * removed, else the provider's other account signed in, then one nobody
-   * could check. Null when every account of the provider is signed out.
+   * The account a new pick of this provider starts on, shown before anything
+   * runs: `preferred` unless it signed out or was removed, else the provider's
+   * other account signed in, then one nobody could check. Null when every
+   * account of the provider is signed out. An existing thread never moves
+   * through it: the core keeps it on its own account (`threads/account-fallback.ts`).
    */
   usableAccountOf(providerId: ProviderId, preferred: string | null = null): Account | null {
     const accounts = this.accountsOf(providerId);
@@ -173,11 +175,7 @@ export class Accounts {
     this.connectDialog = null;
   }
 
-  async addAccount(input: {
-    providerId: ProviderId;
-    label: string;
-    useDefaultLocation?: boolean;
-  }): Promise<Account | null> {
+  async addAccount(input: RpcParams<'accounts.add'>, failed?: (message: string) => void): Promise<Account | null> {
     const client = this.ctx.client;
     if (!client) return null;
     const generation = this.ctx.clientGeneration;
@@ -188,7 +186,9 @@ export class Accounts {
         this.accounts = [...this.accounts, account];
       return account;
     } catch (error) {
-      if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
+      if (!this.ctx.currentClient(client, generation)) return null;
+      if (failed) failed(errorText(error));
+      else this.ctx.fail(error);
       return null;
     }
   }

@@ -58,6 +58,7 @@ test('model picker account tooltips keep emails private on desktop and phone', a
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     await capture(mobile ? 'model-account-private-phone.png' : 'model-account-private-desktop.png');
     await page.click(id('composer-picker'));
+    await page.waitFor(`!document.querySelector('${id('composer-picker-menu')}')`);
   }
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
 }, 30_000);
@@ -90,7 +91,7 @@ test('provider settings show login controls, and quota monitoring lives on the L
   await page.click(id('nav-settings')); await page.click(id('settings-tab-accounts'));
   await page.waitFor(`document.querySelectorAll('${id('provider-settings')}').length > 1`);
   // The page opens as a checklist: one row and at most one next step per provider.
-  expect(await page.evaluate(`[...document.querySelectorAll('${id('provider-settings')}')].every(row => row.querySelectorAll('.act .primary').length <= 1)`)).toBe(true);
+  expect(await page.evaluate(`[...document.querySelectorAll('${id('provider-settings')}')].every(row => row.querySelectorAll('[data-testid=provider-connect], [data-testid=provider-sign-in-more], [data-testid=provider-gateway]').length <= 1)`)).toBe(true);
   expect(await page.evaluate(`document.querySelector('${id('account-row')}') === null`)).toBe(true);
   await capture('providers.png');
   // Accounts, the default model and the uninstall sit behind each row's chevron; limits do not.
@@ -110,7 +111,9 @@ test('missing agents offer desktop setup while phone settings show providers', a
     workspace.active.providers = workspace.active.providers.map(p => ({...p, available: false, executable: null}));
     workspace.active.accounts = [];
   })()`);
+  await page.click('[data-provider-id=claude] [data-testid=provider-connect]');
   await page.waitFor(`document.querySelector('[data-provider-id="claude"] a')`);
+  await page.click('[data-provider-id=antigravity] [data-testid=provider-connect]');
   expect(await page.evaluate(`document.querySelectorAll('${id('accounts-page')} button:disabled').length`)).toBe(0);
   expect(await page.evaluate(`!!document.querySelector('[data-provider-id="antigravity"] [data-testid="install-start"]')`)).toBe(true);
   await capture('providers-missing-desktop.png');
@@ -120,10 +123,51 @@ test('missing agents offer desktop setup while phone settings show providers', a
   expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
   await capture('providers-missing-phone.png');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await page.click('[data-provider-id=claude] [data-testid=provider-connect]');
   await page.click(id('providers-refresh'));
   await page.waitFor(`document.querySelector('[data-provider-id="claude"][data-step="sign-in"]')`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
 }, 30_000);
+
+test('Antigravity offers two paths in one row and opens the linked terminal on desktop and phone', async () => {
+  const agent = '[data-testid=provider-settings][data-provider-id=antigravity]';
+  for (const width of [1280, 390]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: width === 390 });
+    await page.navigate(`${uiUrl}/?fake=1&open=recent`);
+    await page.waitFor('globalThis.__boiteTest?.workspace.active.connection === "ready"');
+    await page.evaluate('globalThis.__boiteTest.workspace.active.showSettings("accounts")');
+    await page.click(`${agent} ${id('provider-connect')}`);
+    await page.waitFor(`document.querySelector('${agent} ${id('antigravity-cli')}')`);
+    expect(await page.text(`${agent} ${id('install-start')}`)).toContain('Sign in with Google');
+    await settled();
+    await page.evaluate(`document.querySelector('${agent}').scrollIntoView({block: 'center'})`);
+    await capture(`provider-methods-${width}.png`);
+    expect(await page.evaluate(`document.querySelector('${agent}').scrollWidth <= document.querySelector('${agent}').clientWidth`)).toBe(true);
+    await page.click(id('antigravity-cli'));
+    await page.waitFor(`document.querySelector('${id('account-login-terminal')} .xterm-rows')?.textContent.includes('Gemini Enterprise')`);
+    await page.click(id('account-login-terminal-close'));
+    await page.waitFor(`!document.querySelector('${id('account-login-terminal')}')`);
+    // The fixture's signed-out personal account stays in place. Exactly one terminal account joins it.
+    expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.accountsOf('antigravity').map(a => a.isolationDir === null).sort()`)).toEqual([false, true]);
+    expect(await page.evaluate(`document.querySelectorAll('${agent} ${id('account-row')}').length`)).toBe(2);
+    expect(await page.evaluate(`document.querySelector('${agent}').dataset.install`)).toBe('absent');
+    expect(await page.text(agent)).toContain('CLI linked');
+    await page.evaluate(`document.querySelector('${agent}').scrollIntoView({block: 'center'})`);
+    await capture(`provider-linked-${width}.png`);
+    // Personal sign-in after the CLI link must reuse the signed-out account and leave the CLI alone.
+    const ids = "globalThis.__boiteTest.workspace.active.accountsOf('antigravity').map(a => a.id).sort()";
+    const before = await page.evaluate<string[]>(ids);
+    const personal = await page.evaluate<string>("globalThis.__boiteTest.workspace.active.accountsOf('antigravity').find(a => a.isolationDir !== null).id");
+    await page.click(`${agent} ${id('account-add')}`);
+    await page.click(`${agent} ${id('install-start')}`);
+    await page.waitFor(`document.querySelector('${agent} ${id('account-login-row')} a')`);
+    expect(await page.evaluate(`document.querySelector('${agent} ${id('account-login-row')}').dataset.accountId`)).toBe(personal);
+    expect(await page.evaluate<string[]>(ids)).toEqual(before);
+    // Unload Settings before resizing. Closing the phone overlays calls history.back()
+    // asynchronously and can cancel the next fixture's navigation.
+    await page.navigate('about:blank');
+  }
+}, 60_000);
 
 test('the first screen reaches another machine on a short desktop', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false });
@@ -146,6 +190,7 @@ test('installing a missing agent goes on to its sign-in without a second click o
   await page.click(id('nav-settings')); await page.click(id('settings-tab-accounts'));
   const connect = '[data-provider-id="claude"] [data-testid="install-start"]';
   const downloading = '[data-provider-id="claude"][data-install="downloading"]';
+  await page.click('[data-provider-id=claude] [data-testid=provider-connect]');
   await page.waitFor(`document.querySelector('${connect}')`);
   await capture('connect-fresh.png');
   await page.click(connect);
