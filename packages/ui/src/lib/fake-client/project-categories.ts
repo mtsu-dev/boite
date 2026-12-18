@@ -104,6 +104,14 @@ export function projectCategoryMethods(ctx: FakeContext): Pick<FakeMethods,
         if (caller.parentThreadId) throw refusal('a delegated agent or workflow step cannot change project categories; ask its parent', { threadId, field: 'threadId', expected: 'a top-level thread' });
         guard(method);
       }
+      // A mochi's own thread: it places, and frees by deleting a category, only the projects entrusted to it (the core's `botOf`).
+      const agentId = caller.agentSessionId && !caller.archived && !caller.parentThreadId ? ctx.agents.ownerOf(threadId) : null;
+      const bot = agentId === null ? null : ctx.agents.snapshot().profiles.find(profile => profile.id === agentId && profile.status !== 'archived') ?? null;
+      const entrusted = (projectId: string, name: string): void => {
+        if (bot !== null && !(bot.projectIds ?? []).includes(projectId)) {
+          throw refusal(`${bot.name} may move only the projects entrusted to it between categories; ${name} is not one of them`, { threadId, field: 'project', expected: 'a project entrusted to this mochi' });
+        }
+      };
       const category = (name: unknown): ProjectCategory => {
         const found = typeof name === 'string' ? layout.categories.find(each => each.id === name) ?? layout.categories.find(each => categoryKey(each.name) === categoryKey(name)) : undefined;
         if (found === undefined) throw missing(`${method}: no category is named ${JSON.stringify(name)}; boite projects categories lists them`, { field: 'category', expected: 'a category name or id' });
@@ -113,13 +121,23 @@ export function projectCategoryMethods(ctx: FakeContext): Pick<FakeMethods,
         case 'list': break;
         case 'add': add(action.name); break;
         case 'rename': rename(category(action.category).id, action.name); break;
-        case 'remove': remove(category(action.category).id); break;
+        case 'remove': {
+          const id = category(action.category).id;
+          for (const project of ctx.projects) if (layout.placed[project.id] === id) entrusted(project.id, project.name);
+          remove(id);
+          break;
+        }
         case 'order': {
           const ids = [...new Set((Array.isArray(action.categories) ? action.categories : []).map(each => category(each).id))];
           order([...ids, ...layout.categories.map(each => each.id).filter(id => !ids.includes(id))]);
           break;
         }
-        case 'set': set(resolveProject(ctx, threadId, action.project, method).id, action.category === null ? null : category(action.category).id); break;
+        case 'set': {
+          const project = resolveProject(ctx, threadId, action.project, method);
+          entrusted(project.id, project.name);
+          set(project.id, action.category === null ? null : category(action.category).id);
+          break;
+        }
         default: throw refusal(`${method}.action.kind must be list, add, rename, remove, order or set`, { field: 'action', expected: 'list, add, rename, remove, order or set' });
       }
       const listed = ctx.projects.filter(project => project.archived !== true);

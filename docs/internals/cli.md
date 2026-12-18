@@ -573,9 +573,9 @@ boite projects categories        the Projects view's categories and the projects
 boite projects category add <name> | rename <category> <name> | remove <category>
 boite projects category order <category>... | set <project> <category> | clear <project>
                                  make, rename, delete or reorder categories, place
-                                 a project in one or take it out; a bot places
-                                 only its own projects. Writes need a Nightly or
-                                 Dev core
+                                 a project in one or take it out; a mochi moves
+                                 only its entrusted projects. Writes need a
+                                 Nightly or Dev core
 boite projects recoveries        files kept after a worktree removal, owner only
 boite projects cleanup [apply]   what the worktree and scratch cleanup would
                                  delete and why the rest stays; apply does it.

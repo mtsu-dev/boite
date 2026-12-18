@@ -528,14 +528,16 @@ without case. Removing a category leaves its projects in none. In a Release
 the core reads categories and refuses every write (field `experiment`).
 
 Agents go through `agent.projectCategories` (`boite projects categories`,
-`boite projects category add|rename|remove|order|set|clear`): a bot places only
-its own projects, and a delegated child is refused. `agent.projects` names
+`boite projects category add|rename|remove|order|set|clear`): a mochi moves only
+the projects entrusted to it, placed or freed by deleting their category, and
+a delegated child is refused. `agent.projects` names
 each project's category.
 
 What stays on the device: the order of the projects (`boite.project-view.v1`)
 and which categories are folded (`boite.categoryFolds.v1`). With several
 machines in one list, categories merge by trimmed, case-insensitive name; the
-first machine that has a name gives its place. Placing a project in a
+first machine that has a name gives its place, so moving a category past
+one that no machine shares with it changes nothing. Placing a project in a
 category its machine lacks creates it there. A folded category shows its
 project count and the `projectRollup` of its threads, as a folded card does.
 

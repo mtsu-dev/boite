@@ -129,8 +129,18 @@ export async function newCategoryFor(entry: ProjectEntry): Promise<void> {
   if (name !== null && name.trim()) await placeProject(entry, name.trim());
 }
 
+/** Each listed machine's category of this name, by id. */
+function held(group: CategoryGroup, stores: readonly Store[]): { store: Store; id: string }[] {
+  return stores.flatMap(store => {
+    const category = onStore(store, group.key);
+    return category ? [{ store, id: category.id }] : [];
+  });
+}
+
 /** Renames a category on every listed machine that has it. */
 export async function renameCategory(group: CategoryGroup, stores: readonly Store[]): Promise<void> {
+  // The categories named so when the dialog opens: another device may rename or remake one while it stays open.
+  const targets = held(group, stores);
   const name = await confirm.prompt({
     title: strings.sidebar.renameCategory,
     inputLabel: strings.sidebar.categoryName,
@@ -139,10 +149,7 @@ export async function renameCategory(group: CategoryGroup, stores: readonly Stor
     cancelLabel: strings.common.cancel
   });
   if (name === null || !name.trim() || name.trim() === group.name) return;
-  await Promise.all(stores.map(store => {
-    const category = onStore(store, group.key);
-    return category ? store.renameProjectCategory(category.id, name.trim()) : undefined;
-  }));
+  await Promise.all(targets.map(({ store, id }) => store.renameProjectCategory(id, name.trim())));
   // The fold follows the new name.
   const next = categoryKey(name);
   if (!categoryFolds.open(group.key) && categoryFolds.open(next)) { categoryFolds.toggle(group.key); categoryFolds.toggle(next); }
@@ -150,6 +157,7 @@ export async function renameCategory(group: CategoryGroup, stores: readonly Stor
 
 /** Asks, then deletes a category on every listed machine that has it; its projects stay, in none. */
 export async function deleteCategory(group: CategoryGroup, stores: readonly Store[]): Promise<void> {
+  const targets = held(group, stores);
   const sure = await confirm.ask({
     title: fill(strings.sidebar.deleteCategoryTitle, { category: group.name }),
     body: strings.sidebar.deleteCategoryBody,
@@ -158,10 +166,7 @@ export async function deleteCategory(group: CategoryGroup, stores: readonly Stor
     danger: true
   });
   if (!sure) return;
-  await Promise.all(stores.map(store => {
-    const category = onStore(store, group.key);
-    return category ? store.removeProjectCategory(category.id) : undefined;
-  }));
+  await Promise.all(targets.map(({ store, id }) => store.removeProjectCategory(id)));
 }
 
 /** Gives every listed machine its categories in the order `keys` says; one it lacks keeps its place after them. */

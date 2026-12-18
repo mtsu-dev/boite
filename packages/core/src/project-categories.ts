@@ -167,6 +167,13 @@ export class ProjectCategories {
       }
       this.#guard(method);
     }
+    // A mochi's own thread: it places, and frees by deleting a category, only the projects entrusted to it.
+    const bot = caller.agentSessionId || caller.projectId === null ? this.#core.workforce.projects.botOf(threadId) : null;
+    const entrusted = (projectId: ProjectId, name: string): void => {
+      if (bot !== null && !(bot.projectIds ?? []).includes(projectId)) {
+        throw refused(`${bot.name} may move only the projects entrusted to it between categories; ${name} is not one of them`, { threadId, field: 'project', expected: 'a project entrusted to this mochi' });
+      }
+    };
     const category = (named: unknown): ProjectCategory => {
       const all = this.list();
       const found = typeof named === 'string' ? all.find(each => each.id === named) ?? all.find(each => categoryKey(each.name) === categoryKey(named)) : undefined;
@@ -177,7 +184,13 @@ export class ProjectCategories {
       case 'list': break;
       case 'add': this.add(action.name); break;
       case 'rename': this.rename(category(action.category).id, action.name); break;
-      case 'remove': this.remove(category(action.category).id); break;
+      case 'remove': {
+        const id = category(action.category).id;
+        const placed = this.#layout().placed;
+        for (const project of this.#core.projects.list()) if (placed[project.id] === id) entrusted(project.id, project.name);
+        this.remove(id);
+        break;
+      }
       case 'order': {
         const named = (Array.isArray(action.categories) ? action.categories : []).map(each => category(each).id);
         const ids = [...new Set(named)];
@@ -186,10 +199,7 @@ export class ProjectCategories {
       }
       case 'set': {
         const project = this.#core.projects.find(action.project, method, 'project');
-        const bot = caller.agentSessionId || caller.projectId === null ? this.#core.workforce.projects.botOf(threadId) : null;
-        if (bot !== null && !(bot.projectIds ?? []).includes(project.id)) {
-          throw refused(`${bot.name} may put only the projects entrusted to it in a category; ${project.name} is not one of them`, { threadId, field: 'project', expected: 'a project entrusted to this mochi' });
-        }
+        entrusted(project.id, project.name);
         this.set(project.id, action.category === null ? null : category(action.category).id);
         break;
       }

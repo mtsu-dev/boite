@@ -1,4 +1,4 @@
-import { RpcErrorCode, type ProjectCategory, type ThreadSummary } from '../../packages/contracts/src/index.ts';
+import { RpcErrorCode, type AgentCategoryAction, type ProjectCategory, type ThreadSummary } from '../../packages/contracts/src/index.ts';
 import { failure, until, type ContractEnv, type Scenario } from './scenarios.ts';
 
 function check(condition: unknown, message: string): asserts condition {
@@ -90,5 +90,47 @@ export const PROJECT_CATEGORY_SCENARIOS: Record<string, Scenario> = {
       check(cleared.category === undefined, `a project put in none: ${JSON.stringify(cleared)}`);
       await env.call('projects.removeCategory', { categoryId: focus.id });
     } finally { offCategories(); offProjects(); }
+  },
+
+  'project categories: a mochi places and frees only the projects entrusted to it': async (env: ContractEnv) => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const mine = await env.call('projects.add', { path: await env.newFolder(), name: `Kiln ${tag}` });
+    const other = await env.call('projects.add', { path: await env.newFolder(), name: `Loom ${tag}` });
+    const { loaded } = await env.call('providers.list', {});
+    const provider = loaded.find(entry => entry.protocol === 'echo');
+    check(provider, 'no echo provider');
+    const account = (await env.call('accounts.list', {})).find(entry => entry.providerId === provider.id);
+    check(account, 'no echo account');
+    const model = provider.models.find(entry => entry.default === true) ?? provider.models[0];
+    check(model, 'the echo provider lists no model');
+    const selection = { providerId: provider.id, accountId: account.id, model: model.id, effort: null, permissionMode: 'default' as const };
+    const made = await env.call('agents.profile.save', { value: { name: `Potter${tag}`, domain: '', instructions: '', avatar: '', selection, status: 'paused', projectIds: [mine.id] } });
+    const shared = await env.call('projects.addCategory', { name: `Shared ${tag}` });
+    const solo = await env.call('projects.addCategory', { name: `Solo ${tag}` });
+    await env.call('projects.setCategory', { projectId: other.id, categoryId: shared.id });
+    const { threadId } = await env.call('agents.open', { agentId: made.id });
+    try {
+      // The mochi's own thread asks, as its `boite projects category` does.
+      const act = (action: AgentCategoryAction) => env.call('agent.projectCategories', { threadId, action });
+      // Its own project goes where it says.
+      const placed = await act({ kind: 'set', project: mine.id, category: `Solo ${tag}` });
+      check(placed.find(each => each.id === solo.id)?.projects.join() === `Kiln ${tag}`, `the mochi's own project: ${JSON.stringify(placed)}`);
+      // Another project stays where the owner put it, moved directly or freed by deleting its category.
+      const moved = await refusal(act({ kind: 'set', project: other.id, category: `Solo ${tag}` }));
+      check(moved.code === RpcErrorCode.Refused && moved.data['field'] === 'project', `a project not entrusted, moved: ${JSON.stringify(moved)}`);
+      const freed = await refusal(act({ kind: 'remove', category: `Shared ${tag}` }));
+      check(freed.code === RpcErrorCode.Refused && freed.data['field'] === 'project', `a category holding a project not entrusted, deleted: ${JSON.stringify(freed)}`);
+      const after = await env.call('projects.categories', {});
+      check(after.some(each => each.id === shared.id), 'the refused deletion went through');
+      check((await env.call('projects.list', {})).find(each => each.id === other.id)?.category === shared.id, 'the project not entrusted moved');
+      // A category holding only its own projects goes.
+      const left = await act({ kind: 'remove', category: `Solo ${tag}` });
+      check(!left.some(each => each.id === solo.id), `after the mochi deleted its own category: ${JSON.stringify(left)}`);
+    } finally {
+      await env.call('projects.removeCategory', { categoryId: shared.id }).catch(() => undefined);
+      await env.call('projects.removeCategory', { categoryId: solo.id }).catch(() => undefined);
+      const now = (await env.call('agents.snapshot', {})).profiles.find(profile => profile.id === made.id);
+      if (now) await env.call('agents.profile.save', { id: now.id, expectedRevision: now.revision, value: { ...now, status: 'archived' } }).catch(() => undefined);
+    }
   },
 };
