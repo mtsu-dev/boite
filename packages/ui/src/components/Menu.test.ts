@@ -1,6 +1,8 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, onTestFinished, test } from 'vitest';
 import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
 import Menu from './Menu.svelte';
+import { CASCADE_DELAY } from '../lib/menu-cascade.svelte';
+import { phoneWidth } from '../test/phone-width';
 
 let running: Record<string, unknown> | null = null;
 const realGetAnimations = Element.prototype.getAnimations;
@@ -245,7 +247,43 @@ test('a checkable row with a status dot keeps its hint on the label line', async
   expect(query('[data-value=wrap]').classList.contains('inline-hint')).toBe(false);
 });
 
-test('a row with its own rows opens them in place, its way back and a close both return to the first level, and no pick reaches the caller', async () => {
+test('on a desktop a row with its own rows opens them beside it, on hover or a click, and a leaf there picks and closes', async () => {
+  const picked: string[] = [];
+  const group = [{ id: 'back', label: 'Back', back: true }, { id: 'move', label: 'Move' }];
+  running = mount(Menu, {
+    target: document.body,
+    props: {
+      items: [{ id: 'rename', label: 'Rename' }, { id: 'more', label: 'Manage', submenu: true, items: group }],
+      onpick: (id: string) => picked.push(id),
+      label: 'Thread actions',
+      testid: 'mode',
+      children: createRawSnippet(() => ({ render: () => '<span>Menu</span>' }))
+    }
+  });
+  flushSync();
+  const trigger = query<HTMLButtonElement>('[data-testid=mode]');
+  const inMenu = () => Array.from(query('[data-testid=mode-menu]').querySelectorAll<HTMLElement>('[data-value]')).map(item => item.dataset['value']);
+  const beside = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid=menu-cascade] [data-value]')).map(item => item.dataset['value']);
+  trigger.click(); await settle();
+  query('[data-value=more]').dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+  await new Promise(resolve => setTimeout(resolve, CASCADE_DELAY + 30)); await settle();
+  expect([inMenu(), beside()]).toEqual([['rename', 'more'], ['move']]);
+  // The keys walk the menu's own rows, never into the submenu; ArrowRight goes in, Escape back out.
+  query<HTMLButtonElement>('[data-value=rename]').focus();
+  press('ArrowDown');
+  expect(document.activeElement?.getAttribute('data-value')).toBe('more');
+  press('ArrowRight'); await settle();
+  expect(document.activeElement?.getAttribute('data-value')).toBe('move');
+  press('Escape'); await settle();
+  expect([beside(), document.activeElement?.getAttribute('data-value'), inMenu()]).toEqual([[], 'more', ['rename', 'more']]);
+  query<HTMLButtonElement>('[data-value=more]').click(); await settle();
+  expect(picked).toEqual([]);
+  query<HTMLButtonElement>('[data-value=move]').click(); await settle();
+  expect([picked, beside()]).toEqual([['move'], []]);
+});
+
+test('on a phone a row with its own rows opens them in place, its way back and a close both return to the first level, and no pick reaches the caller', async () => {
+  onTestFinished(phoneWidth());
   const picked: string[] = [];
   const group = [{ id: 'back', label: 'Back', back: true }, { id: 'move', label: 'Move' }];
   running = mount(Menu, {
@@ -280,7 +318,8 @@ test('a row with its own rows opens them in place, its way back and a close both
   expect(picked).toEqual(['move']);
 });
 
-test('a menu closed from its rows\' rows leaves on them, and says it closed once it is gone, never on mount', async () => {
+test('a phone menu closed from its rows\' rows leaves on them, and says it closed once it is gone, never on mount', async () => {
+  onTestFinished(phoneWidth());
   Element.prototype.getAnimations = () => [{} as Animation];
   let closed = 0;
   running = mount(Menu, {
