@@ -11,7 +11,7 @@ import {
 import { join } from 'node:path';
 import type { Channel, Group, PairingGrant, PairingRole, TailscaleStatus } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { CORE_VERSION } from './version.ts';
+import { CORE_VERSION, sourceBuildVersion } from './version.ts';
 import { newToken } from './ids.ts';
 import { resolveDataDir } from './paths.ts';
 
@@ -26,17 +26,6 @@ function hashBundle(path: string): string {
   } finally {
     closeSync(fd);
   }
-}
-
-/**
- * The version these sources run as when it is not the stamped one: the test
- * harness names a Dev build in `BOITE_BUILD_VERSION` (`tests/preload.ts`), so
- * the tests of a tagged feature run on a tree stamped for a Release too. Read
- * from the sources only: a bundle was compiled as its stamped kind
- * (`__BOITE_BUILD_KIND__`) and keeps its version, whatever its environment says.
- */
-export function sourceBuildVersion(env: Record<string, string | undefined> = process.env, compiled: boolean = typeof __BOITE_BUILD_KIND__ !== 'undefined'): string | undefined {
-  return compiled ? undefined : env.BOITE_BUILD_VERSION || undefined;
 }
 
 // Only what `boite-core cli` needs is imported above: every `boite` call an agent
