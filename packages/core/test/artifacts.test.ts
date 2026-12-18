@@ -87,7 +87,8 @@ test('a gallery keeps distinct files, the final answer and any explicit attachme
     mkdirSync(join(harness.dataDir, `v${index}`));
     writeFileSync(join(harness.dataDir, path), png);
   }
-  const prompt = '[permission]\nGallery\n\n' + paths.map(path => `![](${path})`).join('\n\n');
+  const misses = Array.from({ length: 23 }, (_, i) => `missing${i}.png`);
+  const prompt = '[permission]\nGallery\n\n' + [...misses, ...paths].map(path => `![](${path})`).join('\n\n');
   await client.call('threads.subscribe', { threadId });
   const requested = client.next('permission.requested');
   const turn = await client.call('turns.start', { threadId, prompt });
@@ -165,6 +166,25 @@ test.skipIf(process.platform === 'win32')('a timestamp in a local image name can
   await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
   const parts = [...harness.core.journal.walkTurnMessages(threadId, turn.id)].flatMap(m => m.parts);
   expect(parts.some(p => p.type === 'artifact' && p.source === '12:30.png')).toBe(true);
+});
+
+test('a change of folder during the first copy cannot publish the next image from the new folder', async () => {
+  const { core, dataDir } = harness;
+  const cwd = join(dataDir, 'moved');
+  mkdirSync(cwd);
+  writeFileSync(join(dataDir, 'first.png'), png);
+  writeFileSync(join(cwd, 'second.png'), png);
+  const file = core.sharedAccess.file.bind(core.sharedAccess);
+  const move = spyOn(core.sharedAccess, 'file').mockImplementation((id, path, action, ...args) => {
+    const permit = file(id, path, action, ...args);
+    if (action === 'publish') core.journal.putThread({ ...core.threads.require(id), cwd });
+    return permit;
+  });
+  try {
+    const turn = await client.call('turns.start', { threadId, prompt: 'Gallery\n![](first.png)\n![](second.png)' });
+    await waitFor(() => core.journal.getTurn(turn.id)?.status === 'done');
+    expect(readdirSync(join(dataDir, 'artifacts'))).toEqual([]);
+  } finally { move.mockRestore(); }
 });
 
 test('Stop during an automatic copy discards the snapshot before it reaches the chat', async () => {

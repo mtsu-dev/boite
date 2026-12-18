@@ -24,7 +24,7 @@ function* imageLines(reply: string[]): Generator<string> {
 }
 
 // Group aliases before publishing so even a later absolute spelling can place the same copy.
-function candidates(cwd: string, reply: string[]) {
+function candidates(cwd: string, reply: string[], copies: ReadonlySet<string>) {
   const sources = new Map<string, string[]>();
   const lines = new Map<string, string[]>();
   let attempts = 0;
@@ -36,15 +36,16 @@ function candidates(cwd: string, reply: string[]) {
       // Never resolve network paths, device paths, alternate streams or parent traversals.
       if (path.startsWith('//') || /[\x00-\x1f]/.test(path) || path.split('/').includes('..')) continue;
       if (process.platform === 'win32' && path.replace(/^[a-z]:\//i, '').includes(':')) continue;
-      if (++attempts > MAX_PATHS) break scan;
       try {
         const { relative } = resolveInside(cwd, path, 'answer image');
+        if (copies.has(relative)) break;
+        if (++attempts > MAX_PATHS) break scan;
         if (!choices.length) lines.set(raw, choices);
         choices.push(relative);
         const aliases = sources.get(relative) ?? [];
         if (!aliases.includes(path)) aliases.push(path);
         sources.set(relative, aliases);
-      } catch { /* Outside the project. */ }
+      } catch { if (++attempts >= MAX_PATHS) break scan; }
     }
   }
   return { lines, sources };
@@ -65,7 +66,7 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
     }
   }
   const cwd = core.threads.require(threadId).cwd;
-  const { lines, sources } = candidates(cwd, reply);
+  const { lines, sources } = candidates(cwd, reply, copies);
   let bytes = MAX_BYTES, count = 0;
   for (const choices of lines.values()) {
     for (const relative of choices) {
@@ -73,7 +74,7 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
       const aliases = sources.get(relative);
       if (!aliases) continue;
       sources.delete(relative);
-      if (count >= MAX_IMAGES || bytes <= 0 || core.stopping) return;
+      if (count >= MAX_IMAGES || bytes <= 0 || core.stopping || core.threads.require(threadId).cwd !== cwd) return;
       try {
         const image = await publishAnswerImage(core, turn, relative, bytes, aliases);
         if (!image) return;
