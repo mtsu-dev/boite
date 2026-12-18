@@ -187,10 +187,12 @@ Answers, plans and Markdown previews draw these blocks:
   reading of an ambiguous request, a behaviour it added, a step it skipped.
   Once the answer is complete the block leaves the text and becomes a small
   pill under the whole answer that counts the choices. Pressing it opens one
-  row per choice, the choice beside the other reading. A row's other reading
-  is a button that writes "Take the other reading: ..." in the message box,
-  unsent, for you to send or change. An empty block, or one with no line in
-  the grammar, shows nothing. A note already drawn stays after the experiment
+  row per choice, three at most, the choice beside the other reading. A row's
+  other reading is a button that writes "Take the other reading: ..." in the
+  message box, unsent, for you to send or change; in a thread with no message
+  box (archived, locked, a team's, moving to another machine) it is plain
+  text. An empty block, or one with no line in the grammar, shows nothing.
+  Copying the answer and its notification leave the block out. A note already drawn stays after the experiment
   goes off.
 - A diagram that cannot be read shows its code and the reason. A formula that
   cannot be read stays as written under a red wavy line, with the reason as a

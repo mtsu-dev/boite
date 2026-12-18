@@ -44,7 +44,8 @@
           <span class="chosen">{@html inline(choice.chosen, false)}</span>
           {#if choice.other}
             {@const other = choice.other}
-            <span class="or" aria-hidden="true" data-find-skip>{strings.chat.choices.or}</span>
+            <!-- Beside the button its label says it all; beside plain text the "or" is read, so the two do not run together. -->
+            <span class="or" aria-hidden={onpick ? 'true' : undefined} data-find-skip>{strings.chat.choices.or}</span>
             {#if onpick}
               <button type="button" class="other" data-testid="unasked-choice-other"
                 title={strings.chat.choices.takeOther} aria-label={fill(strings.chat.choices.prompt, { other: shown(other) })} onclick={() => onpick(other)}>

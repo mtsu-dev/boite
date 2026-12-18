@@ -191,7 +191,8 @@ with a different place. In an answer (`lib/unasked-choices.ts`) a closed,
 top-level block leaves the text once the part has settled (the message is no
 longer streaming, or the part is `complete`) and its rows become one note under
 the whole message (`components/UnaskedChoices.svelte`), drawn by the row that
-draws the message's end. The cut waits for the settle on purpose: the streaming
+draws the message's end. The note keeps the first `MAX_CHOICES` (three) rows of
+the message, and find reads that same list. The cut waits for the settle on purpose: the streaming
 readers (`ParagraphScan`, `TextCutScan`) assume a part only grows, and a
 settled part that shrinks makes them read it again from the start. While it
 streams, an open block shows the native placeholder like the other four. In a
@@ -204,7 +205,11 @@ palette, both part of the boot, cut and copy without loading the native
 blocks' grammar. A row's other
 reading is a button that appends `Take the other reading: <other>` to the
 composer draft (`appendComposerText`), puts the caret at its end and focuses
-the box; nothing is sent. The note starts closed: a pill counts the choices
+the box; nothing is sent. Where the chat draws no composer (archived, locked,
+a team thread, a machine move), `ChatView` says so through
+`lib/composer-reach.ts` and the reading is plain text, its "or" read aloud.
+A notification's excerpt drops the block too (`unfence` in
+`packages/contracts/src/notification-text.ts`). The note starts closed: a pill counts the choices
 (`chat.choices.one` / `many`) and toggles a drawer with `aria-expanded`; the
 closed drawer is `inert`. The drawer carries `data-fold`, and the note
 registers an opener in `revealFold` (`lib/find.ts`): the find bar and the

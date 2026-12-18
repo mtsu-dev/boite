@@ -329,6 +329,7 @@ test('a notification reads code fences as their content, in linear time on many 
   expect(notificationExcerpt('Run ```sh\nbun test')).toBe('Run bun test');
   // The choices an agent made unasked are a note under its answer, not words of it.
   expect(notificationExcerpt('Done.\n\n```decisions\nKept CSV | Replace CSV\n```')).toBe('Done.');
+  expect(notificationExcerpt('Done.\n\n````decisions\nKept CSV | Replace CSV\n````')).toBe('Done.');
   const started = performance.now();
   notificationExcerpt('```'.repeat(50_000));
   expect(performance.now() - started).toBeLessThan(500);

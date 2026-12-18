@@ -605,6 +605,7 @@ test('choices the agent made unasked are one note under the whole answer once it
   // Its name is the prompt it writes, in the words shown: no Markdown read aloud, and no hidden text for find to count.
   expect(others[1]!.getAttribute('aria-label')).toBe('Take the other reading: Run it on Windows too');
   expect(others[1]!.textContent).toBe('Run it on Windows too');
+  expect(others[1]!.previousElementSibling?.getAttribute('aria-hidden')).toBe('true');
   // A link in a reading is its words: a press on them takes the reading, it never opens a page.
   expect(others[1]!.querySelector('a')).toBeNull();
   const sent = vi.spyOn(store, 'send');
@@ -622,6 +623,8 @@ test('in a conversation with no composer the other reading is words, not a butto
   flushSync();
   expect(document.querySelector('[data-testid=unasked-choice-other]')).toBeNull();
   expect(document.querySelector('[data-testid=unasked-choice-text]')?.textContent).toBe('Drop CSV');
+  // With no button to name the reading, a screen reader hears the "or" between the two.
+  expect(document.querySelector('[data-testid=unasked-choice] .or')?.hasAttribute('aria-hidden')).toBe(false);
 });
 
 test('an empty or malformed decisions fence draws nothing at all; one quoted inside another block stays in the answer as written', async () => {
