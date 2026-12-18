@@ -14,9 +14,9 @@
  * a line that does not fit the grammar is dropped, and an empty fence draws
  * no note at all.
  */
-import type { Message, MessagePart } from '@boite/contracts';
-import { closesFence, fenceLanguage, openFence, FenceScan } from './fences';
-import { visibleAnswer, type AnswerReader } from './message-display';
+import type { Message } from '@boite/contracts';
+import { cutDecisions, partCut, settledText } from './decisions-fence';
+import { visibleAnswer } from './message-display';
 import { parseNative } from './native-blocks';
 
 /** The most rows a note lists, whatever the agent wrote: the instruction asks for three at most, the note holds it to that. */
@@ -29,44 +29,19 @@ export interface UnaskedChoice {
   other?: string;
 }
 
-/** A cheap first look: no line opens a `decisions` fence, nothing to cut. */
-const MAY_HOLD = /^ {0,3}(?:`{3,}|~{3,})[\t ]*decisions\b/im;
-
-/** `text` without its closed top-level ```decisions fences, and their choices in order. */
-export function splitChoices(text: string): { text: string; choices: UnaskedChoice[] } {
-  if (!MAY_HOLD.test(text)) return { text, choices: [] };
-  const lines = text.split('\n');
-  const kept: string[] = [];
+function choicesOf(rows: string[] | null): UnaskedChoice[] {
   const choices: UnaskedChoice[] = [];
-  let found = false;
-  const outer = new FenceScan();
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]!;
-    const fence = outer.inside ? null : openFence(line);
-    if (fence && fenceLanguage(fence).toLowerCase() === 'decisions') {
-      let end = index + 1;
-      while (end < lines.length && !closesFence(lines[end]!, fence)) end++;
-      if (end < lines.length) {
-        for (const row of lines.slice(index + 1, end)) {
-          const item = parseNative('decisions', row)?.[0];
-          if (item) choices.push({ chosen: item.title, ...(item.detail ? { other: item.detail } : {}) });
-        }
-        found = true;
-        // The blank line the fence stood after goes with it, so two paragraphs keep one gap.
-        if (kept.length && kept.at(-1)!.trim() === '' && (lines[end + 1] ?? '').trim() === '') kept.pop();
-        index = end;
-        continue;
-      }
-    }
-    outer.line(line);
-    kept.push(line);
+  for (const row of rows ?? []) {
+    const item = parseNative('decisions', row)?.[0];
+    if (item) choices.push({ chosen: item.title, ...(item.detail ? { other: item.detail } : {}) });
   }
-  return found ? { text: kept.join('\n').trimEnd(), choices } : { text, choices };
+  return choices;
 }
 
-/** Whether a text part of an answer is done being written: only then do its choices leave the text. A command's proof is drawn whole. */
-export function settledText(message: Message, part: Extract<MessagePart, { type: 'text' }>): boolean {
-  return message.role === 'assistant' && !part.proof && (message.state !== 'streaming' || part.complete === true);
+/** `text` without its closed top-level ```decisions fences (`cutDecisions`), and their choices in order. */
+export function splitChoices(text: string): { text: string; choices: UnaskedChoice[] } {
+  const cut = cutDecisions(text);
+  return { text: cut.text, choices: choicesOf(cut.rows) };
 }
 
 const read = new WeakMap<object, { text: string; result: { text: string; choices: UnaskedChoice[] } }>();
@@ -75,7 +50,8 @@ const read = new WeakMap<object, { text: string; result: { text: string; choices
 export function partChoices(part: { text: string }, shown: string): { text: string; choices: UnaskedChoice[] } {
   const known = read.get(part);
   if (known?.text === shown) return known.result;
-  const result = splitChoices(shown);
+  const cut = partCut(part, shown);
+  const result = { text: cut.text, choices: choicesOf(cut.rows) };
   read.set(part, { text: shown, result });
   return result;
 }
@@ -85,10 +61,3 @@ export function messageChoices(message: Message): UnaskedChoice[] {
   if (message.role !== 'assistant') return [];
   return message.parts.flatMap(part => part.type === 'text' && settledText(message, part) ? partChoices(part, visibleAnswer(part.text)).choices : []).slice(0, MAX_CHOICES);
 }
-
-
-/** One text part of an answer as a copy takes it: as the page shows it, so a settled part's fences, drawn as the note, stay out. */
-export const copiedText: AnswerReader = (message, part) => {
-  const shown = visibleAnswer(part.text);
-  return settledText(message, part) ? partChoices(part, shown).text : shown;
-};

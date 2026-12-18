@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import { archiveThread, reopenLastArchived } from './archive';
 import { openArchived } from './archived-view.svelte';
 import { lastAnswer } from './message-display';
-import { copiedText } from './unasked-choices';
+import { copiedText } from './decisions-fence';
 import { listGone } from './list-absent';
 import { drawnProjects, drawnRows, sidebarRows, stepAround } from './sidebar-rows.svelte';
 import { focusComposer, focusWithin } from './focus';

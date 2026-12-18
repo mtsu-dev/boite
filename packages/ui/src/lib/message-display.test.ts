@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { proofPart, type Message, type Turn } from '@boite/contracts';
 import { claudeKeywords, isSteeringMessage, lastAnswer, lastAnswerTurn, lastLined, promptSegments, sliceSegments, visibleAnswer, visibleUserText } from './message-display';
-import { copiedText } from './unasked-choices';
+import { copiedText } from './decisions-fence';
 
 test('the keywords count only for a Claude model run by Claude Code', () => {
   expect(claudeKeywords('claude-sdk', 'claude-opus-5-5')).toBe(true);

@@ -35,7 +35,7 @@
   import MessageActions from './MessageActions.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import { hasTurnAnswer, isSteeringMessage, lastAnswerTurn, lastLined, newConversationOf, turnAnswer } from '../lib/message-display';
-  import { copiedText } from '../lib/unasked-choices';
+  import { copiedText } from '../lib/decisions-fence';
   import { HistoryPrepare, RowEstimates, SliceWarmth, isSlice, layOut, sliceBox } from '../lib/row-cost';
   import { focusComposer } from '../lib/focus';
   import { isSending } from '../lib/composer-queue';

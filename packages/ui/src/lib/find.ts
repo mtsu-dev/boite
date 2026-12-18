@@ -2,7 +2,8 @@ import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite
 import { promptText, readProof, visibleAnswer } from './message-display';
 import { planOf } from './plan';
 import { choicesLabel } from './choices-label';
-import { messageChoices, partChoices, settledText } from './unasked-choices';
+import { settledText } from './decisions-fence';
+import { messageChoices, partChoices } from './unasked-choices';
 import { fill, strings } from './strings';
 
 /**

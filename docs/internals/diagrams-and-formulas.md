@@ -197,7 +197,11 @@ settled part that shrinks makes them read it again from the start. While it
 streams, an open block shows the native placeholder like the other four. In a
 settled block a line that does not fit is dropped; with no line left the block
 draws no note at all, so a malformed fence never leaves a stray code block. A
-block nested in another fence, or still open, stays text. A row's other
+block nested in another fence, or still open, stays text. Copying an answer
+leaves a settled block out too (`copiedText`). `lib/decisions-fence.ts` finds
+the blocks without reading their rows, so the timeline rows and the command
+palette, both part of the boot, cut and copy without loading the native
+blocks' grammar. A row's other
 reading is a button that appends `Take the other reading: <other>` to the
 composer draft (`appendComposerText`), puts the caret at its end and focuses
 the box; nothing is sent. The note starts closed: a pill counts the choices

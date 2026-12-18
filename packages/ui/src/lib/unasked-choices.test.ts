@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
-import { MAX_CHOICES, copiedText, messageChoices, splitChoices } from './unasked-choices';
+import { copiedText } from './decisions-fence';
+import { MAX_CHOICES, messageChoices, splitChoices } from './unasked-choices';
 import { hasTurnAnswer, turnAnswer } from './message-display';
 import { shownText } from './timeline-rows';
 
