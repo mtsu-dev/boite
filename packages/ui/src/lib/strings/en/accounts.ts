@@ -20,8 +20,8 @@ export const strings = {
     removeTitle: 'Remove {account}?',
     removeBody: 'This signs the account out of Boite and deletes its files.',
     removeDefaultBody: 'Boite stops using this login. It stays signed in on your computer.',
-    removeThread: '1 conversation still uses this account. Its next message moves it to another signed-in account of the same agent, which reloads its whole context.',
-    removeThreads: '{count} conversations still use this account. The next message in each moves it to another signed-in account of the same agent, which reloads its whole context.',
+    removeThread: '1 conversation still uses this account. Pick another account to continue it.',
+    removeThreads: '{count} conversations still use this account. Pick another account in each conversation to continue.',
     removed: 'Account removed',
     removedHint: 'The account of this conversation was removed. Pick another account to continue.',
     status: {

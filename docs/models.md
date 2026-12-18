@@ -139,8 +139,8 @@ device. A conversation with no message yet shows nothing.
 - The conversation, its folder and its worktree stay where they are.
 - After a change of account or agent, the line in the conversation says
   "context handed over". Select it to see how many messages went in full, how
-  many were shortened or left out, and their size. When Boite moves a
-  conversation because its account signed out or was removed, the line says so.
+  many were shortened or left out, and their size. If your account signs out or
+  is removed, choose another account or sign back in to continue.
 - The line is for you: the agent is not sent it and it is not a message.
 
 ## The prompt cache

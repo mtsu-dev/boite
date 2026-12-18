@@ -1018,7 +1018,8 @@ The Claude driver loads the SDK's `/core` entry on demand for queries, quota
 reads and protected tools. This entry shares installed dependencies and leaves
 the SDK's unused session helpers out of the core bundle.
 
-Antigravity requires a managed install and always-isolated accounts. Its
+Antigravity uses a managed install for personal sign-in and an explicit
+[CLI account](#gemini-enterprise) for an existing login. Its
 descriptor uses additional fields available to other providers:
 
 - `env`, on an OS profile, is environment every process of the provider gets,
@@ -1307,6 +1308,26 @@ processes and removes the file; when the reload after it fails, the file
 comes back and the provider stays. Accounts and threads stay, and come back when
 the same name is added again. Both methods are the owner's; there is no edit,
 only remove and add.
+
+### Gemini Enterprise
+
+The Antigravity row calls `accounts.add` with `providerId: "antigravity"`
+and `antigravityCli` set to `agy` or its absolute path. After PATH, Boite
+checks `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows and `~/.local/bin/agy` on
+Linux and macOS. An absolute path has no fallback.
+
+The owner may attach one CLI account. Its resolved path is stored with the
+account in the journal and cleared on removal. For interactive sign-in,
+`accounts.loginTerminal` starts the linked executable without arguments in
+the home directory. Linking an existing session skips this step. The status
+reports executable availability only. Probes and turns use
+`agy acp` with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and the CLI's own
+environment. The managed server keeps its isolated settings. Both accounts
+share one provider switch and policy. The CLI alone makes Antigravity
+available, even before a managed install. Only managed accounts use the
+Antigravity quota reader. Enabling the Antigravity gateway blocks the CLI
+account's probes and turns until the gateway is off. A missing CLI or an
+active gateway never redirects the CLI account to the managed server.
 
 ## Turning a provider off
 
@@ -1804,6 +1825,51 @@ and appends their paths to the answer text, with the note prompts use; the
 agent reads them with its own tools (Read, `view_image`). The journalled answer
 and the card keep only each file's kind, type, name and size, never its bytes
 or path. ACP and Antigravity questions offer options only, so they take no files.
+
+### Always allow and folder grants
+
+`permissions.answer` with `always: true` and `decision: 'allow'` remembers the
+answer per thread and permission mode in memory (`threads/cards.ts`), cleared
+by a mode change, archive or core restart. The journal's `permission.resolved`
+records `always`, plus `scope: 'folder'` and `folder` for a folder grant.
+
+- `scope: 'call'`, the default, keys the grant by `rememberedCall` (contracts
+  `permissions.ts`): the tool and every target the input names.
+- `scope: 'folder'` keys it by tool name and the request's `folder`. A request
+  without `folder` refuses it with `invalidParams` naming the field.
+
+The core sets `PermissionRequest.folder` (`threads/permission-folder.ts`) from
+the `filePath` a driver passes to `requestPermission`, a relative one resolved
+from the thread's `cwd`. A driver passes it only for a tool it knows works on
+one file: Claude's `Read`, `Write`, `Edit`, `MultiEdit` (`file_path`) and
+`NotebookEdit` (`notebook_path`), and echo's `fake_read`. A command, a call
+naming several targets, and every Codex, ACP, pi or Muse call get no folder,
+and no folder grant covers them, even when Claude gives a `blockedPath` for a
+Bash call. Neither does a Claude call the CLI marks `suppressAlwaysAllowRule`.
+The folder is real: the path is followed through its links first, an existing
+directory is its own folder, anything else its parent. No folder is offered for
+a filesystem root or the home folder, also when reached through a link. The
+grant keeps that real folder; a later call matches by its own real path against
+it, so a link put in the folder's place afterwards does not move the grant.
+
+A later request of the same tool passes without a card when `pathInside`
+(contracts) holds for its path in the granted folder: whole segments after
+normalisation, `..` resolved, never above the root; on Windows both separators
+and any case, the root a drive or a share. The core first follows the call's
+path on disk (`realReach`). It only steps back over a directory verified by
+`lstat`, then resolves the deepest existing part and appends the names still
+to be made. A `..` across a link or missing name, a dangling or looping link, or an unreadable
+folder makes the path ambiguous: no folder is offered and no grant covers it,
+so a link inside the folder that points out of it asks again. Cards already waiting
+that the new grant covers resolve `allow` at once, as identical calls do for a
+call grant. The fake client matches with the same `pathInside`, without the
+disk.
+
+The grant lives in the core only, keyed by tool, folder, conversation and
+mode: no driver hears of it, and the Claude driver answers a covered call with
+a plain `allow`, never widening the CLI session. The echo driver's
+`[permission-file:<path>|<path>]` raises one `fake_read` card per path at once,
+the fake client's the same with `Read` and the first path.
 
 ## Claude's system prompt
 

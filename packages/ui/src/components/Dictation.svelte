@@ -15,6 +15,7 @@
   import { fill, strings } from '../lib/strings';
   import { activeLocale } from '../lib/i18n.svelte';
   import { voice } from '../lib/voice-prefs.svelte';
+  import { experimentOn } from '../lib/experiments.svelte';
   import { linuxShell } from '../lib/shell-platform';
   let { store, choice = null, onfiles, ontext, onbusy, onpreview }: { store: Store; choice?: Choice | null; onfiles?: (files: File[]) => void; ontext: (text: string) => void; onbusy: (busy: boolean) => void; onpreview: (text: string, status: string, error: boolean) => void } = $props();
   let phase = $state<'idle' | 'opening' | 'recording' | 'transcribing' | 'error'>('idle');
@@ -34,7 +35,8 @@
     void offered;
     format = null;
     checking = false;
-    if (!target || !choice?.model || !onfiles || store.connection !== 'ready') return;
+    // Raw audio off, or a build without the experiment: every model gets the transcript, so there is nothing to ask.
+    if (!experimentOn('raw-audio') || !voice.current.rawAudio || !target || !choice?.model || !onfiles || store.connection !== 'ready') return;
     const { providerId, accountId, model } = choice;
     let current = true;
     checking = true;
@@ -222,7 +224,7 @@
       </button>
     </div>
   {:else}
-  <button type="button" class="icon-button microphone" class:note={noteMode} class:listening={phase === 'recording'} class:busy bind:this={microphone}
+  <button type="button" class="icon-button microphone" class:listening={phase === 'recording'} class:busy bind:this={microphone}
     data-testid={phase === 'recording' ? 'dictation-stop' : 'dictation-start'}
     title={blocked ? strings.speech.linux : phase === 'recording' && !noteMode ? `${label} · ${engine === 'local' ? strings.speech.private : strings.speech.cloud}` : label}
     aria-label={blocked ? strings.speech.linux : label} aria-pressed={phase === 'recording'} data-mode={noteMode ? 'note' : 'dictation'}
@@ -230,7 +232,7 @@
     onclick={() => { if (phase === 'recording') void stop(); else { cancel(); void start(); } }}>
     {#if phase === 'recording'}<Check size={16} strokeWidth={2.25} />
     {:else if busy}<LoaderCircle size={16} class="spinner" />
-    {:else if noteMode}<AudioLines size={17} strokeWidth={2} />
+    {:else if noteMode}<AudioLines size={16} strokeWidth={1.75} />
     {:else}<Mic size={16} strokeWidth={1.75} />{/if}
   </button>
   {#if phase === 'recording'}<span class="sr-only">{noteMode ? strings.speech.recordingNote : strings.speech.listening}</span>{/if}
@@ -256,9 +258,8 @@
   .dictation { display: flex; align-items: center; flex: none; }
   /* The shared icon button (app.css), its box as large as its target so the row keeps its place. */
   .microphone { flex: none; margin: calc((var(--icon-button-target) - var(--icon-button)) / 2); }
-  /* Same face and place as the attach button beside it; while it records it is the Finish button, tinted. */
+  /* Same face and place as the attach button beside it, for a note as for dictation; while it records it is the Finish button, tinted. */
   .microphone { transition: background var(--dur-2), color var(--dur-2), border-color var(--dur-2), box-shadow var(--dur-2); }
-  .microphone.note { background: var(--primary-fill); color: var(--primary-ink); border-radius: var(--radius-full); }
   .microphone.listening { color: var(--color-foreground); background: var(--color-active); border-color: var(--color-muted-foreground); }
   .microphone.busy:disabled { opacity: 1; color: var(--color-accent); }
   .panel {

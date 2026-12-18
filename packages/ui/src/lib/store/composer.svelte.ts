@@ -462,9 +462,9 @@ export class Composer {
       if (!prepared || !owner() || (s.draft === draft && !this.currentDraftSelection(draft, selection, current))) return null;
       choice = prepared;
     }
-    // A first message no account of its agent can run makes no empty conversation: the draft keeps it, as the core
-    // would refuse the turn (`usableAccountOf`), and the chip beside it offers the sign-in.
-    if (draft && s.accountsOf(choice.providerId).length > 0 && !s.usableAccountOf(choice.providerId, choice.accountId)) {
+    // A first message on a signed-out account makes no empty conversation: the draft keeps it, as the core refuses
+    // the turn rather than run it on another login of the agent, and the chip beside it offers the sign-in.
+    if (draft && s.accountOf(choice.accountId)?.status === 'unauthenticated') {
       const name = s.providerOf(choice.providerId)?.name ?? choice.providerId;
       this.ctx.fail(new LocalizedError(() => fill(strings.errors.signedOut, { name })));
       return null;

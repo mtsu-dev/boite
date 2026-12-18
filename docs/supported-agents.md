@@ -13,7 +13,7 @@ you can [choose a model](models.md) and start a conversation.
 | [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
 | [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
 | [Muse Code](https://developer.meta.com/ai/products/muse-code/) | Meta | Boite installs it | Install it yourself | From Boite |
-| Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon Macs and x64 Linux | From Boite, with a Google account |
+| Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon Macs and x64 Linux | Personal Google account or [Gemini Enterprise](accounts.md#gemini-enterprise) |
 | [Grok](https://grok.com/build) | xAI | Install it yourself | Install it yourself | From Boite |
 | [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) | Nous Research | Install it yourself | Install it yourself | From Boite, by choosing a model and its key |
 | [Mistral Vibe](https://github.com/mistralai/mistral-vibe#installation) | Mistral AI | Install it yourself | Install it yourself | From Boite, in a browser or with a Vibe key |
@@ -22,17 +22,17 @@ you can [choose a model](models.md) and start a conversation.
 
 ## Connect an agent
 
-The list also shows which agents you can install under Add an agent.
-The example below uses test accounts. Echo only appears in test builds or
-when you explicitly enable it.
+In Settings, Providers, look under **Add an agent** for agents you can
+install. For example, open Antigravity to choose between a personal Google
+account and [Gemini Enterprise](accounts.md#gemini-enterprise).
 
-![Ready providers and installation options in Settings](images/provider-connect.png)
+![Antigravity sign-in options in Settings](images/provider-connect.png)
 
 [See Providers on a phone](images/provider-connect-phone.png).
 
 1. With no agent connected, press Connect an agent under the message box and
    pick your agent. In Settings, Providers, each agent's row shows its next
-   step instead, such as Install or Sign in. Until the agent is ready, the
+   step, such as Set up or Sign in. Until the agent is ready, the
    row also says what it needs, such as a Claude plan or an Anthropic API key.
 2. Boite installs the agent when it can and tells you the download size
    first. Otherwise it opens the agent's own installer page.
@@ -41,12 +41,14 @@ when you explicitly enable it.
    Hermes Agent, choose a model and enter its key in Boite.
 4. Start a conversation and pick the agent and model under the message box.
 
-An agent you already use in a terminal shows up as ready, with your existing
-sign-in. OpenCode needs no account at all for its free models: once it is
-installed, its row reads Ready · free models and a new conversation can start
-on it right away. Its Sign in button stays beside the row to add the models of
-your own plan or key. [Accounts](accounts.md) explains how to add a second account for the
-same agent.
+Most agents you already use in a terminal show up as ready with your existing
+sign-in. For Antigravity, choose **Already signed in? Use terminal login**
+to link that account.
+
+OpenCode needs no account for its free models. Once its row reads
+**Ready · free models**, you can start a conversation. Press **Sign in**
+to add the models of your own plan or key. [Accounts](accounts.md) explains
+how to add a second account for the same agent.
 
 OpenCode 2 is on by default when you have made no choice in Providers. OpenCode
 1 still runs. In Providers, open the OpenCode row to see both versions and their
@@ -98,10 +100,11 @@ then appears in the model picker like the others.
 
 ## Hide an agent you do not use
 
-Each card in Settings, Providers has a switch. An agent that is turned off
+In Settings, Providers, open the agent and expand **Advanced settings**.
+Turn off its switch. An agent that is turned off
 disappears from the model picker. Nothing is uninstalled and your sign-in stays.
-An agent turned on but not installed reads "Offered once installed" beside its
-switch: the picker lists it once it is installed.
+To enable it again, find its switch under **Turned off**. The picker lists
+an enabled agent once it is installed.
 A conversation on an agent that is turned off shows Turn on below it, which
 turns the agent back on if you own the machine. You can also pick another
 model in the agent chip to continue.

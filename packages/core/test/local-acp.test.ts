@@ -9,6 +9,8 @@ import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { countProcesses, readScriptedLog } from './scripted-provider.ts';
 import { InstallManager, type InstallSink } from '../src/providers/install.ts';
 import { settleRemovals } from '../src/providers/removals.ts';
+import { savedCatalogContext } from '../src/providers/saved-catalogs.ts';
+import * as paths from '../src/paths.ts';
 
 /** The fake ACP agent, started the way an owner would type it: `bun <fixture>`. */
 const FAKE_AGENT = fileURLToPath(new URL('./fixtures/acp-agent.ts', import.meta.url));
@@ -82,6 +84,106 @@ test('a local ACP command becomes a provider that runs a turn with its literal a
   // The warm agent is released with it, and the account waits for the same id to load again.
   await waitFor(() => processes.started.length > 0 && processes.exited.length === processes.started.length);
   expect((await client.call('accounts.list', {})).some((entry) => entry.id === account!.id)).toBe(true);
+});
+
+test('agy acp finds a per-user install outside PATH and keeps the CLI configuration', async () => {
+  const windows = process.platform === 'win32';
+  const bin = windows ? join(harness.dataDir, 'agy', 'bin') : join(harness.dataDir, '.local', 'bin');
+  const agy = join(bin, windows ? 'agy.exe' : 'agy');
+  mkdirSync(bin, { recursive: true });
+  const fixture = fileURLToPath(new URL('./fixtures/antigravity-agent.ts', import.meta.url));
+  if (windows) writeFileSync(agy, '');
+  else writeFileSync(agy, `#!/bin/sh
+[ "$1" = acp ] && [ "$#" = 1 ] && [ "$GOOGLE_CLOUD_PROJECT" = example-project ] || exit 1
+export AGY_FAKE_LOG="${logFile}"
+exec "${process.execPath}" "${fixture}"
+`, { mode: 0o700 });
+  const home = spyOn(paths, 'homePath').mockReturnValue(harness.dataDir);
+  const original = { PATH: process.env.PATH, LOCALAPPDATA: process.env.LOCALAPPDATA, GOOGLE_CLOUD_PROJECT: process.env.GOOGLE_CLOUD_PROJECT, GEMINI_HOME: process.env.GEMINI_HOME };
+  try {
+    process.env.PATH = harness.dataDir;
+    process.env.LOCALAPPDATA = harness.dataDir;
+    process.env.GOOGLE_CLOUD_PROJECT = 'example-project';
+    process.env.GEMINI_HOME = harness.dataDir;
+    mkdirSync(join(harness.dataDir, 'antigravity-acp'));
+    const providerId = 'antigravity';
+    const input = { providerId, label: 'Work', antigravityCli: 'agy' };
+    const missing = await refusal(client.call('accounts.add', { ...input, antigravityCli: join(bin, 'missing', 'agy') }));
+    expect(missing.data['field']).toBe('antigravityCli');
+    const account = await client.call('accounts.add', input);
+    expect(account).toMatchObject({ providerId, isolationDir: null, status: 'ok' });
+    expect(harness.core.providers.summary(providerId)).toMatchObject({ available: true, executable: agy });
+    expect((await client.call('accounts.list', {})).filter(a => a.providerId === providerId)).toHaveLength(1);
+    expect((await refusal(client.call('accounts.add', input))).code).toBe(RpcErrorCode.Refused);
+    const personal = await client.call('accounts.add', { providerId, label: 'Personal' });
+    expect(personal.isolationDir).not.toBeNull();
+    expect(harness.core.accounts.accountEnv(personal, harness.core.providers.require(providerId))['GEMINI_HOME']).toBe(personal.isolationDir!);
+    expect(harness.core.providers.list().loaded.filter(p => p.id.startsWith('antigravity'))).toHaveLength(1);
+    // The interactive login uses the linked executable itself, without the ACP server arguments.
+    const login = { accountId: account.id, cols: 80, rows: 24 };
+    const open = spyOn(harness.core.terminals, 'open').mockImplementation((id, options) => {
+      options.onExit?.();
+      return { id, cwd: options.cwd, output: '' };
+    });
+    try {
+      await client.call('accounts.loginTerminal', login);
+      expect(open).toHaveBeenCalledWith('login:' + account.id, expect.objectContaining({ type: [agy], cwd: harness.dataDir }));
+      expect(open.mock.calls[0]?.[1].env?.['GOOGLE_CLOUD_PROJECT']).toBe('example-project');
+      expect(open.mock.calls[0]?.[1].env?.['GEMINI_HOME']).toBe(harness.dataDir);
+      expect((await refusal(client.call('accounts.loginTerminal', { ...login, accountId: personal.id }))).code).toBe(RpcErrorCode.Refused);
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally { open.mockRestore(); }
+    const limits = await harness.core.quotas.list();
+    expect(limits.find(row => row.accountId === account.id)).toMatchObject({ status: 'unsupported', error: null });
+    const project = await client.call('projects.add', { path: harness.dataDir, name: 'local' });
+    // A personal sign-in can outlive the managed installation. Only the CLI is installed here.
+    writeFileSync(join(personal.isolationDir!, 'antigravity-acp', 'acp_token.json'), '{}');
+    expect((await client.call('accounts.check', { accountId: personal.id })).status).toBe('ok');
+    const managed = await client.call('threads.create', { projectId: project.id, providerId, accountId: personal.id, title: 'personal' });
+    const unavailable = await refusal(client.call('turns.start', { threadId: managed.id, prompt: 'personal' }));
+    expect(unavailable.code).toBe(RpcErrorCode.Unavailable);
+    expect(harness.core.journal.listTurns(managed.id)).toEqual([]);
+    const thread = await client.call('threads.create', { projectId: project.id, providerId, accountId: account.id, title: 'local' });
+    const core = harness.core;
+    const env = () => core.accounts.accountEnv(account, core.providers.require(providerId));
+    const settings = core.settings.get();
+    const proxy = spyOn(core.settings, 'get').mockReturnValue({ ...settings, subscriptionProxy: {
+      enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/',
+    } });
+    try {
+      expect(env).toThrow(/gateway/);
+      expect((await refusal(client.call('accounts.loginTerminal', login))).code).toBe(RpcErrorCode.Refused);
+      expect(savedCatalogContext(core, providerId, account.id)).toBeNull();
+      expect((await refusal(client.call('providers.probe', { providerId, accountId: account.id }))).code).toBe(RpcErrorCode.Refused);
+      expect((await refusal(client.call('turns.start', { threadId: thread.id, prompt: 'blocked' }))).code).toBe(RpcErrorCode.Refused);
+      expect(core.journal.listTurns(thread.id)).toEqual([]);
+    } finally { proxy.mockRestore(); }
+    renameSync(agy, agy + '.offline');
+    try {
+      expect(env).toThrow(/Reconnect the Antigravity CLI/);
+      expect(savedCatalogContext(core, providerId, account.id)).toBeNull();
+    } finally { renameSync(agy + '.offline', agy); }
+    if (windows) return;
+    await client.call('providers.probe', { providerId, accountId: account.id });
+    await client.call('threads.subscribe', { threadId: thread.id });
+    const finished = client.next('turn.finished', (turn) => turn.threadId === thread.id, 20_000);
+    await client.call('turns.start', { threadId: thread.id, prompt: 'hello' });
+    const result = await finished;
+    expect(result.status, JSON.stringify(result)).toBe('done');
+    const log = readScriptedLog(logFile);
+    expect(log).toContain('env GEMINI_HOME=' + harness.dataDir);
+    expect(log).not.toContain('authenticate oauth-personal');
+    await client.call('accounts.remove', { accountId: account.id });
+    expect(harness.core.providers.summary(providerId)?.available).toBe(false);
+    expect(existsSync(agy)).toBe(true);
+    expect((await client.call('accounts.add', { ...input, antigravityCli: agy })).isolationDir).toBeNull();
+  } finally {
+    home.mockRestore();
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test('a local ACP command is refused with its field before anything is written', async () => {

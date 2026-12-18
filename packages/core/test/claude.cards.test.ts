@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import type { PermissionResult } from '@anthropic-ai/claude-agent-sdk';
-import type { MessagePart } from '@boite/contracts';
+import type { MessagePart, PermissionRequest } from '@boite/contracts';
 import { waitFor } from './harness.ts';
 import {
   calls,
@@ -239,6 +241,69 @@ describe('claude driver', () => {
     expect(parts.filter((part) => part.type === 'permission')).toEqual([
       { type: 'permission', requestId: request.id, toolName: 'Bash', decision: 'allow' },
     ]);
+  });
+
+  test('Always in a folder lets the next file there through in Boite alone, and a CLI safety check still asks', async () => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    const folder = mkdtempSync(join(harness.dataDir, 'reports-'));
+    const answers: (PermissionResult | null)[] = [];
+    scripted((fake, options) => {
+      const ask = options.canUseTool;
+      if (ask === undefined) throw new Error('the driver must pass canUseTool');
+      fake.emit(init('sess-folder'));
+      void (async () => {
+        for (const name of ['a.pdf', 'b.pdf', 'c.pdf']) {
+          const file = join(folder, name);
+          // The CLI refuses an always rule for c.pdf: no grant covers it and none is offered.
+          answers.push(await ask('Read', { file_path: file }, { signal: new AbortController().signal, toolUseID: `toolu_${name}`, requestId: `req_${name}`, blockedPath: file, ...(name === 'c.pdf' ? { suppressAlwaysAllowRule: true } : {}) }));
+        }
+        fake.emit(success('sess-folder'));
+        fake.end();
+      })();
+    });
+    const asked: PermissionRequest[] = [];
+    client.on('permission.requested', (request) => { if (request.threadId === threadId) asked.push(request); });
+    const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 10000);
+    await client.call('turns.start', { threadId, prompt: 'read the reports' });
+    const request = await requested;
+    expect(request.folder).toBe(realpathSync(folder));
+    await client.call('permissions.answer', { requestId: request.id, decision: 'allow', always: true, scope: 'folder' });
+    await waitFor(() => asked.length === 2, 10000);
+    expect(asked[1]?.folder).toBeUndefined();
+    await client.call('permissions.answer', { requestId: asked[1]!.id, decision: 'allow' });
+    expect((await finished).status).toBe('done');
+    // The grant stays Boite's: the CLI session's folders are never widened.
+    expect(answers).toEqual([
+      { behavior: 'allow', updatedInput: { file_path: join(folder, 'a.pdf') } },
+      { behavior: 'allow', updatedInput: { file_path: join(folder, 'b.pdf') } },
+      { behavior: 'allow', updatedInput: { file_path: join(folder, 'c.pdf') } },
+    ]);
+  });
+
+  test('a command never offers its folder, even with a blocked path', async () => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    const folder = mkdtempSync(join(harness.dataDir, 'reports-'));
+    scripted((fake, options) => {
+      const ask = options.canUseTool;
+      if (ask === undefined) throw new Error('the driver must pass canUseTool');
+      fake.emit(init('sess-bash-folder'));
+      void (async () => {
+        await ask('Bash', { command: `cat ${join(folder, 'a.pdf')}` }, { signal: new AbortController().signal, toolUseID: 'toolu_bash', requestId: 'req_bash', blockedPath: join(folder, 'a.pdf') });
+        fake.emit(success('sess-bash-folder'));
+        fake.end();
+      })();
+    });
+    const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 10000);
+    await client.call('turns.start', { threadId, prompt: 'read it with cat' });
+    const request = await requested;
+    expect(request.folder).toBeUndefined();
+    expect(await thrown(client.call('permissions.answer', { requestId: request.id, decision: 'allow', always: true, scope: 'folder' }))).toThrow(/no folder field/);
+    await client.call('permissions.answer', { requestId: request.id, decision: 'deny' });
+    await finished;
   });
 
   test('a card the CLI cancels is taken back, and the turn goes on', async () => {

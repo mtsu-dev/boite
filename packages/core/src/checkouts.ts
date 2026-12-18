@@ -21,7 +21,7 @@ export function inside(root: string, target: string): boolean {
  * any part of the path. A part that does not exist yet keeps its name under
  * the nearest parent that does. Null when not even a root resolves.
  */
-function physicalKey(path: string): string | null {
+export function physicalKey(path: string): string | null {
   let at = resolve(path);
   const rest: string[] = [];
   for (;;) {

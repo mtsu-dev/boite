@@ -59,6 +59,7 @@ for (const [name, width, height, mobile] of [['desktop', 1280, 900, false], ['ph
         const pi = '[data-provider-id="pi"]';
         await page.waitFor(`document.querySelector('${pi} ${id('provider-details-toggle')}')`);
         await page.click(`${pi} ${id('provider-details-toggle')}`);
+        await page.click(`${pi} ${id('account-options')}`);
         await page.waitFor(`document.querySelector('${pi} ${id('account-remove')}')`);
         await page.click(`${pi} ${id('account-remove')}`);
         await page.waitFor(`document.querySelector('${id('confirm-ok')}')`);
@@ -95,8 +96,8 @@ for (const [name, width, height, mobile] of [['desktop', 1280, 900, false], ['ph
         await page.click(id('account-login-dismiss'));
         await page.waitFor(`!document.querySelector('${id('account-login-row')}')`);
         await page.click('[data-provider-id="claude"] [data-testid="provider-details-toggle"]');
-        await page.waitFor('document.querySelector("[data-testid=account-remove][data-account-id=a-claude-side]")');
-        await page.click('[data-testid="account-remove"][data-account-id="a-claude-side"]');
+        await page.click('[data-testid=account-row][data-account-id=a-claude-side] [data-testid=account-options]');
+        await page.click(id('account-remove'));
         await page.waitFor(`document.querySelector('${id('confirm-ok')}')`);
         await page.click(id('confirm-ok'));
         await page.waitFor(`${store}.accounts.every(account => account.id !== 'a-claude-side')`);

@@ -1302,6 +1302,26 @@ test('fake probes use descriptor models for protocols without probing', async ({
   }
 });
 
+test('fake validates the Antigravity CLI and drops model lists when its installation changes', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const add = (antigravityCli: string) => client.call('accounts.add', { providerId: 'antigravity', label: 'Work', antigravityCli });
+  const dropped = vi.fn();
+  client.on('providers.catalogsDropped', dropped);
+  for (const command of ['bin/agy', '/local/wrong', 'C:/tools/agy.exe\n']) {
+    await expect(add(command)).rejects.toMatchObject({ code: RpcErrorCode.InvalidParams, data: { field: 'antigravityCli', expected: expect.any(String) } });
+  }
+  const cli = await add('/local/bin/agy');
+  await client.call('accounts.remove', { accountId: cli.id });
+  expect(dropped.mock.calls.map(([event]) => event.providerIds)).toEqual([['antigravity'], ['antigravity']]);
+  const attached = await add('agy');
+  await client.call('subscriptionProxy.configure', { subscriptionProxy: {
+    enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/',
+  } });
+  await expect(client.call('providers.probe', { providerId: 'antigravity', accountId: attached.id })).rejects.toThrow(/gateway/);
+  await client.call('accounts.remove', { accountId: attached.id });
+  await expect(add('agy')).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+});
+
 test('fake keeps forced isolation when a provider forbids default accounts', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const account = await client.call('accounts.add', { providerId: 'antigravity', label: 'Isolated', useDefaultLocation: true });
@@ -1808,6 +1828,19 @@ test('fake agent.done puts its own thread in Done when the turn ends, refuses a 
   await client.call('threads.get', { threadId: openedId, open: { markRead: true } });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: openedId })).archived).toBe(true));
 
+  // With now, the user asked to close it: Done does not wait for the read, at the turn's end or at once.
+  const { id: nowId } = await newThread(client);
+  await client.call('turns.start', { threadId: nowId, prompt: 'Nothing left to do.' });
+  expect(await client.call('agent.done', { threadId: nowId, now: true })).toEqual({ threadId: nowId, when: 'turn-end' });
+  expect(await client.call('agent.done', { threadId: nowId })).toEqual({ threadId: nowId, when: 'turn-end' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: nowId })).archived).toBe(true));
+  expect(await client.call('threads.get', { threadId: nowId })).toMatchObject({ unread: true, doneAt: expect.any(Number) });
+  const { id: idleNowId } = await newThread(client);
+  const idleAnswer = await client.call('turns.start', { threadId: idleNowId, prompt: 'Report.' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: idleNowId })).turns.find(row => row.id === idleAnswer.id)?.status).toBe('done'));
+  expect(await client.call('agent.done', { threadId: idleNowId, now: true })).toEqual({ threadId: idleNowId, when: 'done' });
+  expect((await client.call('threads.get', { threadId: idleNowId })).archived).toBe(true);
+
   // A sub-thread goes with its parent.
   const { id: rootId } = await newThread(client);
   const run = await client.call('workflows.start', { threadId: rootId, requestId: 'agent_done_child', plan: { name: 'Child', steps: [{ id: 'one', task: 'Look.' }] } });
@@ -1940,6 +1973,69 @@ test('a fake Release core names no build when it answers a shared project or the
   for (const call of calls) call.catch(() => undefined);
   // Here the association does not exist: the answer says so, never that the build lacks the feature.
   for (const call of calls) expect(String((await call.then(() => null, (error: Error) => error))?.message ?? '')).not.toContain('Nightly');
+});
+
+test('fake Always in a folder lets the same tool read inside it, not beside it, until the mode changes, as on the core', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const { id: threadId } = await newThread(client);
+  const parts = async () => (await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts).filter((part) => part.type === 'permission').length;
+  // The read's card, or its part already Allowed when a grant covers it.
+  const read = async (path: string) => {
+    const before = await parts();
+    await client.call('turns.start', { threadId, prompt: `read [permission-file:${path}]` });
+    await vi.waitFor(async () => expect(await parts()).toBe(before + 1));
+    return client.call('permissions.list', { threadId });
+  };
+  // A seeded card already reaches a folder.
+  expect((await client.call('permissions.list', {})).find((request) => request.id === 'req-seed-1')?.folder).toBe('C:\\src\\boite\\bench');
+  const [first] = await read('/workspace/reports/q3.pdf');
+  expect(first?.folder).toBe('/workspace/reports');
+  // A card that reaches no folder refuses the folder answer, naming the field.
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'write it [permission]' });
+  await vi.waitFor(async () => expect(await client.call('permissions.list', { threadId: 't-trace' })).toHaveLength(1));
+  const [plain] = await client.call('permissions.list', { threadId: 't-trace' });
+  expect(plain?.folder).toBeUndefined();
+  await expect(client.call('permissions.answer', { requestId: plain!.id, decision: 'allow', always: true, scope: 'folder' })).rejects.toThrow(/no folder field/);
+  await client.call('permissions.answer', { requestId: plain!.id, decision: 'deny' });
+  await client.call('permissions.answer', { requestId: first!.id, decision: 'allow', always: true, scope: 'folder' });
+  await client.settled();
+  expect(await read('/workspace/reports/2026/q4.pdf')).toHaveLength(0);
+  const [beside] = await read('/workspace/reportsbis/q4.pdf');
+  expect(beside?.folder).toBe('/workspace/reportsbis');
+  await client.call('permissions.answer', { requestId: beside!.id, decision: 'deny' });
+  await client.settled();
+  for (const path of ['/root/q4.pdf', '/Users/test/q4.pdf', 'c:/uSeRs\\test/q4.pdf']) {
+    const homes = await read(path);
+    expect(homes).toEqual([expect.not.objectContaining({ folder: expect.anything() })]);
+    await client.call('permissions.answer', { requestId: homes[0]!.id, decision: 'deny' });
+    await client.settled();
+  }
+  await client.call('threads.update', { threadId, permissionMode: 'acceptEdits' });
+  await client.call('threads.update', { threadId, permissionMode: 'default' });
+  expect(await read('/workspace/reports/q5.pdf')).toHaveLength(1);
+});
+
+test('fake archive takes back both kinds of Always, as on the core', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const { id: threadId } = await newThread(client);
+  const answerFirst = async (prompt: string, always: { always: true; scope?: 'folder' }) => {
+    await client.call('turns.start', { threadId, prompt });
+    await vi.waitFor(async () => expect(await client.call('permissions.list', { threadId })).toHaveLength(1));
+    const [card] = await client.call('permissions.list', { threadId });
+    await client.call('permissions.answer', { requestId: card!.id, decision: 'allow', ...always });
+    await client.settled();
+  };
+  await answerFirst('read [permission-file:/workspace/reports/q3.pdf]', { always: true, scope: 'folder' });
+  await answerFirst('write it [permission]', { always: true });
+  await client.call('threads.archive', { threadId });
+  await client.call('threads.archive', { threadId, archived: false });
+  for (const prompt of ['read [permission-file:/workspace/reports/q4.pdf]', 'write it again [permission]']) {
+    await client.call('turns.start', { threadId, prompt });
+    await vi.waitFor(async () => expect(await client.call('permissions.list', { threadId })).toHaveLength(1));
+    const [card] = await client.call('permissions.list', { threadId });
+    await client.call('permissions.answer', { requestId: card!.id, decision: 'deny' });
+    await client.settled();
+  }
 });
 
 test('fake Always allow lets the same call through without a card until the mode changes, as on the core', async ({ createClient }) => {

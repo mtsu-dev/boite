@@ -77,8 +77,9 @@ test('a thread opened before a reload paints a summary and starts the network be
   const second = await load(new Promise<void>(resolve => { release = resolve; }));
   const opening = second.store.open('t-descriptors');
   expect(second.gets.some(params => params.threadId === 't-descriptors')).toBe(true);
-  // While the device reads its copy the chat says the page is coming, rather than stand blank under the title.
+  // Navigation stays pending, but the network loader must not flash over a device read.
   expect(second.store.loadingThreadId).toBe('t-descriptors');
+  expect(second.store.showThreadLoading).toBe(false);
   await until(() => (second.store.openThread?.messages.length ?? 0) > 0);
   expect(second.store.openThread?.id).toBe('t-descriptors');
   expect(second.store.loadingThreadId).toBeNull();
@@ -88,6 +89,23 @@ test('a thread opened before a reload paints a summary and starts the network be
   const ask = second.gets.find(params => params.threadId === 't-descriptors')!;
   expect(ask.after).toBeUndefined();
   expect(second.store.openThread!.messages.map(message => message.id)).toEqual(shown);
+});
+
+test('a device miss reveals the loader while the machine is still answering', async () => {
+  let release!: () => void;
+  const { store } = await load(new Promise<void>(resolve => { release = resolve; }));
+  vi.spyOn(DeviceSnapshots.prototype, 'mayHold').mockReturnValue(true);
+  vi.spyOn(DeviceSnapshots.prototype, 'read').mockResolvedValue(undefined);
+  const opening = store.open('t-descriptors');
+  try {
+    expect(store.showThreadLoading).toBe(false);
+    await until(() => store.showThreadLoading);
+    expect(store.loadingThreadId).toBe('t-descriptors');
+  } finally {
+    release();
+    await opening;
+  }
+  expect(store.showThreadLoading).toBe(false);
 });
 
 test('a device snapshot can still fill the summary after a network failure', async () => {

@@ -59,7 +59,7 @@ export const strings = {
     groupIdleLine: 'Folds projects at rest',
     showDoneHint: 'Lists the conversations marked done after the live ones, in Projects and Recent. This device only.',
     autoArchiveMergedPrHint: 'After every PR merges or closes, Boite asks the agent whether the conversation is done. Applies to this project.',
-    autoRemoveWorktreesHint: 'An hour after every conversation in a worktree is done or archived, Boite deletes the worktree if nothing would be lost: its last commit is on another branch, or a merged pull request has that exact commit. A merged branch goes too. Uncommitted changes always stay. Applies to this project.',
+    autoRemoveWorktreesHint: 'Once every conversation in a worktree is done or archived, and a subagent\'s as soon as its result is back, Boite deletes the worktree folder unless it holds uncommitted changes. When its last commit is on another branch, or a merged pull request has that exact commit, the branch goes too; otherwise the branch stays and the next message restores the folder. Applies to this project.',
     noActiveProjects: 'No conversations need attention.',
     markDone: 'Mark done',
     /** Why Mark done is off, beside its disabled row. */

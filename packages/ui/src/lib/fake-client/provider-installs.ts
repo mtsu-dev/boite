@@ -152,6 +152,7 @@ async function runInstall(
   if (!running()) return;
   ctx.installBefore.delete(provider.id);
   provider.available = true;
+  if (provider.id === MANAGED_ID) provider.login = { kind: 'acp' };
   provider.executable = provider.id === MANAGED_ID ? MANAGED_EXE : provider.executable ?? `${DATA_DIR}/agents/${provider.id}/current/${provider.id}.exe`;
   // Same order as the core: the provider list first, so no client sees
   // `installed` on a provider it still believes is missing.
@@ -196,8 +197,9 @@ function uninstall(ctx: FakeContext, providerId: string): ProviderInstallState {
   const provider = managed(ctx, providerId);
   const release = releaseOf(providerId);
   ctx.installBefore.delete(providerId);
-  provider.available = false;
-  provider.executable = null;
+  provider.executable = providerId === MANAGED_ID ? ctx.antigravityCli : null;
+  provider.available = provider.executable !== null;
+  if (provider.available) provider.login = false;
   const state: ProviderInstallState = {
     state: 'absent',
     version: release.version,

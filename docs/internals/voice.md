@@ -7,6 +7,17 @@ conversations, leaving the page or hiding the app cancels microphone capture.
 Recordings last at most two minutes. A failed transcription can be retried
 while the composer remains open; audio stays in memory until retry or cancel.
 
+Raw audio, the `raw-audio` experiment (`nightly`, an app switch with no
+bundle cut, see [experiments](experiments.md)) together with `rawAudio` in the
+device's `boite.voice` preferences (on unless stored `false`, its switch shown
+in Settings > Voice only while the experiment is on), replaces dictation with a voice note for a model that accepts
+audio. `Dictation.svelte` then asks the thread's core `drafts.media` for the
+chosen model and records in a format it lists; the stopped recording becomes an
+attachment, never a transcription request. With the experiment or Raw audio
+off it never asks and always dictates; when the answer lists no audio format, it dictates too. The idle button
+keeps the attach button's face in both modes; only its icon (waveform or
+microphone) and label say which one runs.
+
 Pressing the microphone opens a small menu at the composer's corner beside it:
 under the composer when the window has room below, above it otherwise. It holds
 a bin that discards the recording, a live spectrum and the elapsed time, and it

@@ -245,10 +245,27 @@ test('a subagent started by an older caller, which cannot say whether its parent
   expect([kept.rows.reduce((sum, row) => sum + row.usage.inputTokens + row.usage.outputTokens, 0), kept.incognito?.inputTokens, kept.incognito?.outputTokens]).toEqual([120, 100, 20]);
 });
 
+// Keep the retry visible until the parent has observed it or sent Stop.
+// Only the timing changes. The real parent still decides whether to resume.
+function holdResumeRequest(pc: TestCore) {
+  const gate = Promise.withResolvers<void>();
+  const resume = { requestedAt: null as number | null, release: gate.resolve };
+  const ask = pc.core.coordination.request.bind(pc.core.coordination);
+  pc.core.coordination.request = (async (peer, operation, payload) => {
+    if (operation === 'delegation.resume') {
+      resume.requestedAt ??= Date.now();
+      await gate.promise;
+    }
+    return ask(peer, operation, payload);
+  }) as typeof pc.core.coordination.request;
+  return resume;
+}
+
 test('a remote child stays busy at a usage limit and delivers one result after the reset', async () => {
   const { held, prompts } = answering();
-  const { desk, owner, threadId, spawn } = await setup();
+  const { desk, pc, owner, threadId, spawn } = await setup();
   const { marginMs } = LIMIT_RESUME;
+  const resume = holdResumeRequest(pc);
   LIMIT_RESUME.marginMs = 0;
   try {
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
@@ -256,11 +273,15 @@ test('a remote child stays busy at a usage limit and delivers one result after t
     await waitFor(() => held.has(agentId));
     const resetsAt = Date.now() + 1200;
     held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } });
-    await waitFor(() => desk.core.delegation.remote.members(threadId)[0]?.thread.retry?.resetsAt === resetsAt);
+    // Observe the retry even when the reset arrives before the desk checks it.
+    await waitFor(() => resume.requestedAt !== null
+      && desk.core.delegation.remote.members(threadId)[0]?.thread.retry?.resetsAt === resetsAt);
+    expect(resume.requestedAt).toBeGreaterThanOrEqual(resetsAt);
     expect(desk.core.delegation.remote.busy(threadId)).toBe(true);
     const params = { threadId, agentId, timeoutMs: 5000 };
     expect(await owner.call('delegation.wait', { ...params, timeoutMs: 0 })).toMatchObject({ state: 'waiting_for_children', agents: [{ result: null }] });
     const result = owner.call('delegation.wait', params);
+    resume.release();
     await waitFor(() => held.has(agentId));
     expect(prompts.get(agentId)).toHaveLength(2);
     held.get(agentId)!();
@@ -269,27 +290,19 @@ test('a remote child stays busy at a usage limit and delivers one result after t
     await waitFor(() => letters().length > 0);
     expect(letters()).toHaveLength(1);
     expect(letters()[0]!.text).toContain('Done in notes');
-  } finally { LIMIT_RESUME.marginMs = marginMs; }
+  } finally { resume.release(); LIMIT_RESUME.marginMs = marginMs; }
 });
 
 test('a remote child does not resume while its parent\'s Stop is in transit', async () => {
   const { held, prompts } = answering();
   const { desk, pc, owner, threadId, spawn } = await setup();
   const { marginMs } = LIMIT_RESUME;
+  const resume = holdResumeRequest(pc);
   LIMIT_RESUME.marginMs = 0;
   try {
     const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
     const agentId = child.thread.id;
     await waitFor(() => held.has(agentId));
-    // The child asks its parent before it resumes. Its question waits for the
-    // Stop below, so a runner that brings the retry to the desk after the
-    // reset still asks a parent whose Stop is in transit.
-    const stopSent = Promise.withResolvers<void>();
-    const ask = pc.core.coordination.request.bind(pc.core.coordination);
-    pc.core.coordination.request = (async (peer, operation, payload) => {
-      if (operation === 'delegation.resume') await stopSent.promise;
-      return ask(peer, operation, payload);
-    }) as typeof pc.core.coordination.request;
     const resetsAt = Date.now() + 1200;
     held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt } });
     await waitFor(() => desk.core.delegation.remote.members(threadId)[0]?.thread.retry?.resetsAt === resetsAt);
@@ -297,12 +310,12 @@ test('a remote child does not resume while its parent\'s Stop is in transit', as
     desk.core.coordination.request = ((peer, operation, payload) => operation === 'delegation.stop' ? Promise.reject(new Error('Stop delayed'))
       : request(peer, operation, payload)) as typeof desk.core.coordination.request;
     expect(await owner.call('delegation.stop', { threadId, agentId })).toEqual({ stopped: 0, pending: 1 });
-    stopSent.resolve();
+    resume.release();
     await waitFor(() => !pc.core.threads.resumes.planned(agentId));
     expect(Date.now()).toBeGreaterThanOrEqual(resetsAt);
     expect(prompts.get(agentId)).toHaveLength(1);
     expect(pc.core.journal.lastTurn(agentId)?.status).toBe('error');
-  } finally { LIMIT_RESUME.marginMs = marginMs; }
+  } finally { resume.release(); LIMIT_RESUME.marginMs = marginMs; }
 });
 
 test('a switched remote child reads its quota again after the parent confirms, under the login signed in then', async () => {

@@ -2,6 +2,8 @@ export const strings = {
   speech: {
     enabled: 'Voice notes and dictation',
     enabledHint: 'Show the voice button beside Send on this device.',
+    rawAudio: 'Raw audio',
+    rawAudioHint: 'Attach a recording instead of transcribing it when the model supports audio. The model hears your tone as well as your words.',
     microphone: 'Microphone', microphoneNamed: 'Microphone: {input}',
     defaultMicrophone: 'System default',
     microphoneNumber: 'Microphone {number}',
@@ -11,7 +13,7 @@ export const strings = {
     stopMicrophoneTest: 'Stop test',
     inputLevel: 'Microphone input level',
     microphoneTestHint: 'Speak to check the level. This test stays on your device.',
-    heading: 'Voice', description: 'Record up to two minutes. Models that accept audio get a voice note. Other models get dictated text.',
+    heading: 'Voice', description: 'Record up to two minutes. Boite turns your speech into text.', descriptionRaw: 'Record up to two minutes. With Raw audio on, models that accept audio get the recording. Other models get dictated text.',
     note: 'Voice note', startNote: 'Record a voice note', stopNote: 'Stop and attach voice note', recordingNote: 'Recording a voice note',
     playNote: 'Play voice note', pauseNote: 'Pause voice note', playFailed: 'Cannot play this note',
     start: 'Dictate', stop: 'Finish dictation', listening: 'Listening', opening: 'Waiting for microphone', transcribing: 'Transcribing',

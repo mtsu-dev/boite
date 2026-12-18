@@ -8,7 +8,7 @@ export const strings = {
     },
     'draft-backdrop': {
       title: 'New conversation background',
-      hint: 'An animated scene in the manner of an early 2000s console behind the empty new conversation screen. Pick it under Appearance. Respects reduced motion'
+      hint: 'Choose an animated scene for new conversations in Appearance. It uses your accent colour and respects reduced motion'
     },
     contacts: {
       title: 'Contacts',
@@ -37,6 +37,10 @@ export const strings = {
     'codex-computer-use': {
       title: 'Codex Computer Use',
       hint: 'Lets agents use the official Codex Computer Use from the ChatGPT app on Windows and macOS for boite desktop; on Windows it takes the mouse and keyboard while an agent acts. Applies to this machine. Not ready for everyday use'
+    },
+    'raw-audio': {
+      title: 'Raw audio',
+      hint: 'A model that accepts audio gets your recording itself as a voice note, so it hears your tone as well as your words. Choose it per device with Raw audio in Settings, Voice. Not ready for everyday use'
     },
     'dexter-pointer': {
       title: 'Dexter pointer',

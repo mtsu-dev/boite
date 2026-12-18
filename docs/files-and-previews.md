@@ -10,7 +10,9 @@ current file in the project. Open a project link to see the current version.
    conversation. On a computer, Attach a folder in the same menu adds every
    file of the folder you pick; the Linux app does not offer it yet, so drop
    or pick the files themselves there.
-2. Remove any file you added by mistake before you send.
+2. If the files fill the row, press the + count to see the rest. On a
+   small screen, scroll the thumbnails separately from your message.
+   Remove any file you added by mistake before you send.
 3. Send the message.
 
 A picture you sent shows its file name under it in the message, and a new
