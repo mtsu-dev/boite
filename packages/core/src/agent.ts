@@ -253,6 +253,7 @@ export function registerAgentMethods(core: Core): void {
   core.router.register('browser.remoteStream', (params, { connection }) => core.browser.remoteStream(params, connection));
   core.router.register('browser.remoteInput', (params, { connection }) => core.browser.remoteInput(params, connection));
   core.router.register('browser.remoteSelection', (params, { connection }) => core.browser.remoteSelection(params, connection));
+  core.router.register('browser.remotePasskeyCancel', (params, { connection }) => core.browser.remotePasskeyCancel(params, connection));
   core.router.register('devices.list', (params, { connection }) => core.devices.list(params, connection));
   core.router.register('devices.sessions', (params, { connection }) => core.devices.sessions(params, connection));
   core.router.register('devices.open', (params, { connection }) => core.devices.open(params, connection));

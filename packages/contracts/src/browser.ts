@@ -97,6 +97,13 @@ export type BrowserAction =
   | { kind: 'wait'; ms?: number; selector?: string; text?: string; url?: string; fn?: string; load?: 'load' | 'domcontentloaded' | 'networkidle'; timeoutMs?: number }
   /** How the page's next alert, confirm and prompt are answered, or `status` for the recent ones. */
   | { kind: 'dialog'; decision: 'accept' | 'dismiss' | 'status'; text?: string }
+  /**
+   * The conversation's pending passkey requests (`BrowserPasskeyRequest`).
+   * `status` lists them; the others answer `requestId`: `cancel` refuses it,
+   * `use` signs in with the first of `passkeys` the request accepts, `create`
+   * lets the site make one and answers it with its private key.
+   */
+  | { kind: 'passkey'; decision: 'status' | 'cancel' | 'use' | 'create'; requestId?: string; passkeys?: BrowserPasskey[] }
   | { kind: 'evaluate'; expression: string }
   | { kind: 'screenshot' }
   | { kind: 'resize'; width: number; height: number }
@@ -123,6 +130,52 @@ export const browserKeyValid = (key: unknown): key is string => typeof key === '
 /** What a command that acts on the page reports: where it ended and what the page asked. */
 export interface BrowserActionResult { ok: true; url?: string; title?: string; navigated?: boolean; loading?: boolean; note?: string; dialogs?: BrowserDialog[]; value?: unknown }
 export interface BrowserDialog { type: 'alert' | 'confirm' | 'prompt'; message: string; accepted: boolean; value?: string | null }
+/**
+ * A passkey request a page of the conversation made: headless Chrome draws no
+ * dialog, so the request waits for the agent (`passkey` actions) or a viewer
+ * (`browser.remotePasskeyCancel`), `BROWSER_PASSKEY_WAIT_MS` at most, and is
+ * then refused as a cancel would. `kind` is a sign-in (`get`) or a new passkey
+ * (`create`). `allowed` are the credential ids a sign-in names, in base64url;
+ * empty, any passkey of `rpId` will do. `user` and `rpName` are what a
+ * registration names. `until` is when it is refused without an answer: the
+ * page's own timeout when that comes first.
+ */
+export interface BrowserPasskeyRequest {
+  id: string; tabId: string; kind: 'get' | 'create'; rpId: string; origin: string; since: number; until: number;
+  allowed?: string[]; user?: { name: string; displayName: string }; rpName?: string;
+}
+/**
+ * A passkey given to or made by the agent's browser, every binary field in
+ * base64url: `privateKey` is its PKCS #8 key. `userHandle` is the account id
+ * the site gave it; a sign-in that names no credential needs it.
+ */
+export interface BrowserPasskey { credentialId: string; rpId: string; privateKey: string; userHandle?: string; signCount?: number }
+/** What `passkey create` answers: the new passkey and what the site said of it. */
+export interface BrowserMadePasskey extends BrowserPasskey { discoverable: boolean; rpName?: string; userName?: string; userDisplayName?: string }
+/** How long a passkey request waits for an answer before it is refused. */
+export const BROWSER_PASSKEY_WAIT_MS = 120_000;
+/** Passkeys one `use` may offer, such as every one a vault item holds. */
+export const BROWSER_PASSKEYS_OFFERED_MAX = 20;
+const PASSKEY_REQUEST_ID = /^pk-[a-f0-9]{12}$/;
+export const browserPasskeyRequestIdValid = (id: unknown): id is string => typeof id === 'string' && PASSKEY_REQUEST_ID.test(id);
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+function checkPasskey(action: BrowserAction & { kind: 'passkey' }): string | null {
+  if (!['status', 'cancel', 'use', 'create'].includes(action.decision)) return 'browser passkey must be status, cancel, use or create';
+  if (action.decision === 'status') return action.requestId === undefined && action.passkeys === undefined ? null : 'browser passkey status takes no request';
+  if (!browserPasskeyRequestIdValid(action.requestId)) return 'requestId must come from browser passkey status';
+  if (action.decision !== 'use') return action.passkeys === undefined ? null : 'passkeys go with browser passkey use';
+  if (!Array.isArray(action.passkeys) || action.passkeys.length < 1 || action.passkeys.length > BROWSER_PASSKEYS_OFFERED_MAX) return `browser passkey use needs 1 to ${BROWSER_PASSKEYS_OFFERED_MAX} passkeys`;
+  const binary = (value: unknown, max: number) => typeof value === 'string' && value.length <= max && BASE64URL.test(value);
+  for (const passkey of action.passkeys) {
+    if (!passkey || typeof passkey !== 'object') return 'each passkey must be an object';
+    if (!binary(passkey.credentialId, 1366)) return 'a passkey credentialId must be base64url of at most 1024 bytes';
+    if (!text(passkey.rpId, 253)) return 'a passkey needs the rpId of its site';
+    if (!binary(passkey.privateKey, 8192)) return 'a passkey privateKey must be its PKCS #8 key in base64url';
+    if (passkey.userHandle !== undefined && !binary(passkey.userHandle, 86)) return 'a passkey userHandle must be base64url of at most 64 bytes';
+    if (passkey.signCount !== undefined && !(Number.isSafeInteger(passkey.signCount) && passkey.signCount >= 0 && passkey.signCount <= 0xffffffff)) return 'a passkey signCount must be an integer from 0 to 4294967295';
+  }
+  return null;
+}
 
 export interface BrowserReply {
   tabId?: string;
@@ -322,7 +375,8 @@ export function browserPresetSize(preset: BrowserPreset, orientation?: 'portrait
 export interface BrowserStuckAction { action: BrowserAction['kind']; since: number }
 /** `failedScripts` counts the scripts Chrome deems same-site only: a blocked tracker leaves the page working. */
 export interface BrowserPageHealth { loading: boolean; httpError?: number; failedScripts: number }
-export interface AgentBrowserTab { tabId: string; url: string; title: string; profile: string; profileName?: string; active: boolean; view?: string; stuck?: BrowserStuckAction; health?: BrowserPageHealth }
+/** `passkey` is the oldest passkey request of its page still waiting for an answer. */
+export interface AgentBrowserTab { tabId: string; url: string; title: string; profile: string; profileName?: string; active: boolean; view?: string; stuck?: BrowserStuckAction; health?: BrowserPageHealth; passkey?: BrowserPasskeyRequest }
 /**
  * The conversation's tab already on the page a question asks the user to open
  * (`boite ask --open`): the agent usually went there first, so Open shows that
@@ -405,6 +459,11 @@ export interface BrowserRpcMethods {
    * person at that page would copy, so never a password field's.
    */
   'browser.remoteSelection': { params: { threadId: string; frameId: string }; result: RemoteBrowserSelection };
+  /**
+   * A viewer refuses a passkey request of the conversation's agent browser, as
+   * closing the browser's own dialog would: the site then offers its other ways.
+   */
+  'browser.remotePasskeyCancel': { params: { threadId: string; requestId: string }; result: { ok: true } };
   'browser.command': { params: { threadId: string; tabId?: string; action: BrowserAction }; result: BrowserReply };
   /**
    * Owner only: copies the sign-ins of one of the desktop's browser profiles
@@ -607,6 +666,7 @@ const ACTION_CHECKS: BrowserActionChecks = {
   },
   'get': checkGet,
   'wait': checkWait,
+  'passkey': checkPasskey,
   'dialog': action => {
     if (!['accept', 'dismiss', 'status'].includes(action.decision)) return 'browser dialog must be accept, dismiss or status';
     return action.text === undefined || (action.decision === 'accept' && typeof action.text === 'string' && action.text.length <= 20000) ? null : 'browser dialog text goes with accept and holds at most 20000 characters';

@@ -1,22 +1,27 @@
-import { browserActionError, browserCookiesError, browserPresetSize, browserProfileIdError, browserProfilesOf, BROWSER_PROFILES_MAX, DEFAULT_BROWSER_PROFILE, findBrowserProfile, PRIVATE_BROWSER_PROFILE, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, BROWSER_STREAM_ROUTE, BrowserStreamClose, type RemoteStreamMessage, type AgentBrowserTab, type BrowserReply, type RemoteBrowserFrame, type RemoteBrowserSizing, type RpcParams, type ThreadId } from '@boite/contracts';
+import { BROWSER_PASSKEY_WAIT_MS, browserActionError, browserPasskeyRequestIdValid, browserCookiesError, browserPresetSize, browserProfileIdError, browserProfilesOf, BROWSER_PROFILES_MAX, DEFAULT_BROWSER_PROFILE, findBrowserProfile, PRIVATE_BROWSER_PROFILE, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, BROWSER_STREAM_ROUTE, BrowserStreamClose, type RemoteStreamMessage, type AgentBrowserTab, type BrowserAction, type BrowserMadePasskey, type BrowserPasskeyRequest, type BrowserReply, type RemoteBrowserFrame, type RemoteBrowserSizing, type RpcParams, type ThreadId } from '@boite/contracts';
 import { refusal } from './shared';
 import { FAKE_SELECT, fakeBrowserScreen, type FakePage } from './browser-screen';
 import type { FakeContext, FakeMethods } from './context';
 import type { FrameSocket } from '../client';
 
-type Methods = 'browser.command' | 'browser.importCookies' | 'browser.remoteFrame' | 'browser.remoteStream' | 'browser.remoteInput' | 'browser.remoteSelection' | 'browser.remoteStatus' | 'browser.remoteWatch' | 'browser.hostAttach' | 'browser.hostDetach' | 'browser.hostReply';
+type Methods = 'browser.command' | 'browser.importCookies' | 'browser.remoteFrame' | 'browser.remoteStream' | 'browser.remoteInput' | 'browser.remoteSelection' | 'browser.remoteStatus' | 'browser.remotePasskeyCancel' | 'browser.remoteWatch' | 'browser.hostAttach' | 'browser.hostDetach' | 'browser.hostReply';
 
 /**
  * `selected`: the typed text is selected, by a double click or select-all, until the next click or key.
  * `sizing` and `fitted`: where the page's size comes from, and the size a viewer last fitted it to, as the core keeps them.
+ * `passkey`: the passkey request the page waits on, refused by `expires` unless answered first.
  */
-interface Tab extends FakePage { tabId: string; profile: string; history: string[]; historyIndex: number; at: number; selected?: boolean; sizing: RemoteBrowserSizing; fitted: { width: number; height: number } | null }
+interface Tab extends FakePage { tabId: string; profile: string; history: string[]; historyIndex: number; at: number; selected?: boolean; sizing: RemoteBrowserSizing; fitted: { width: number; height: number } | null; passkey?: BrowserPasskeyRequest; expires?: ReturnType<typeof setTimeout> }
 interface Browser { tabs: Tab[]; active: string | null; frames: (RemoteBrowserFrame & { taken: number; drawn: string })[]; requestedAt: number }
 
 const VIEWPORT = { width: 1280, height: 800 };
 /** A 1×1 PNG: what `screenshot` hands the agent here. */
 const PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z/C/HgAGgwJ/lK3Q6wAAAABJRU5ErkJggg==';
 const TAB_ID = /^browser:[a-zA-Z0-9:-]{1,100}$/;
+
+/** A script the agent runs that calls WebAuthn, as a sign-in or registration button would: `get` or `create`. */
+const WEBAUTHN = /navigator\.credentials\.(get|create)\s*\(/;
+const base64url = (bytes: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** The fake page's title: its host and path, as a page with no `<title>` reads in a tab. */
 function titleOf(url: string): string {
@@ -43,13 +48,14 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
   };
   const profileName = (id: string) => id === DEFAULT_BROWSER_PROFILE ? 'Default' : id === PRIVATE_BROWSER_PROFILE ? 'Private'
     : browserProfilesOf(ctx.settings).profiles.find(profile => profile.id === id)?.name ?? id;
-  const tabsOf = (browser: Browser | undefined): AgentBrowserTab[] => (browser?.tabs ?? []).map(tab => ({ tabId: tab.tabId, url: tab.url, title: tab.title, profile: tab.profile, profileName: profileName(tab.profile), active: tab.tabId === browser?.active }));
+  const tabsOf = (browser: Browser | undefined): AgentBrowserTab[] => (browser?.tabs ?? []).map(tab => ({ tabId: tab.tabId, url: tab.url, title: tab.title, profile: tab.profile, profileName: profileName(tab.profile), active: tab.tabId === browser?.active, ...(tab.passkey ? { passkey: tab.passkey } : {}) }));
   const changed = (threadId: ThreadId, show = false) => {
     const browser = browsers.get(threadId);
     ctx.emitToThread(threadId, 'browser.remoteChanged', { threadId, live: (browser?.tabs.length ?? 0) > 0, tabs: tabsOf(browser), ...(show ? { show: true } : {}) });
   };
   const closeAll = (threadId: ThreadId) => {
     if (!browsers.get(threadId)?.tabs.length) { browsers.delete(threadId); return; }
+    for (const tab of browsers.get(threadId)!.tabs) clearTimeout(tab.expires);
     browsers.delete(threadId);
     changed(threadId);
   };
@@ -108,6 +114,37 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
     },
     close() { for (const stop of [...sockets]) stop(); },
   };
+  /** A page that leaves, or a tab that closes, drops the request it waited on, as the core's does. */
+  const unasked = (tab: Tab) => { clearTimeout(tab.expires); delete tab.passkey; delete tab.expires; };
+  const asked = (threadId: ThreadId, tab: Tab, kind: 'get' | 'create') => {
+    if (tab.passkey) return;
+    const { origin, hostname } = new URL(tab.url);
+    tab.passkey = { id: `pk-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`, tabId: tab.tabId, kind, rpId: hostname, origin, since: Date.now(), until: Date.now() + BROWSER_PASSKEY_WAIT_MS, ...(kind === 'create' ? { rpName: hostname, user: { name: 'sam@example.com', displayName: 'Sam Example' } } : { allowed: [] }) };
+    tab.expires = setTimeout(() => { unasked(tab); changed(threadId); }, BROWSER_PASSKEY_WAIT_MS);
+    // As the core: the request updates the panel without opening the page's view.
+    changed(threadId);
+  };
+  /** The core's `passkey` actions, on the demo's requests: a sign-in takes any passkey of the site, a registration makes a real key pair. */
+  const passkey = async (threadId: ThreadId, browser: Browser | undefined, action: BrowserAction & { kind: 'passkey' }): Promise<BrowserReply> => {
+    const tabs = browser?.tabs ?? [];
+    if (action.decision === 'status') return { value: { requests: tabs.flatMap(tab => tab.passkey ? [tab.passkey] : []) } };
+    const { requestId } = action;
+    if (!browserPasskeyRequestIdValid(requestId)) throw refusal('requestId must come from browser passkey status');
+    const tab = tabs.find(one => one.passkey?.id === requestId), request = tab?.passkey;
+    if (!tab || !request) throw refusal(`no passkey request ${requestId} waits in this conversation; browser passkey status lists those that do`);
+    if (action.decision !== 'cancel' && (action.decision === 'use') !== (request.kind === 'get')) throw refusal(`passkey request ${requestId} ${request.kind === 'get' ? 'signs in: answer it with use or cancel' : 'makes a passkey: answer it with create or cancel'}`);
+    // As the core chooses: one of the site, named by the sign-in or, when it names none, with its account's userHandle.
+    const allowed = new Set(request.allowed ?? []);
+    const chosen = action.decision === 'use' ? action.passkeys?.find(one => one.rpId.toLowerCase() === request.rpId && (allowed.size ? allowed.has(one.credentialId) : !!one.userHandle)) : undefined;
+    const need = allowed.size ? `with one of the ${allowed.size} credential ids it names` : 'with the userHandle a sign-in that names no credential needs';
+    if (action.decision === 'use' && !chosen) throw refusal(`none of the ${action.passkeys?.length ?? 0} passkeys given is for ${request.rpId} ${need}; the request still waits`);
+    unasked(tab); changed(threadId);
+    if (action.decision === 'cancel') return { tabId: tab.tabId, value: { ok: true, cancelled: true } };
+    if (chosen) return { tabId: tab.tabId, value: { ok: true, credentialId: chosen.credentialId, rpId: request.rpId } };
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const made: BrowserMadePasskey = { credentialId: base64url(crypto.getRandomValues(new Uint8Array(16))), rpId: request.rpId, privateKey: base64url(await crypto.subtle.exportKey('pkcs8', pair.privateKey)), userHandle: base64url(crypto.getRandomValues(new Uint8Array(16))), signCount: 0, discoverable: true, ...(request.rpName ? { rpName: request.rpName } : {}), ...(request.user ? { userName: request.user.name, userDisplayName: request.user.displayName } : {}) };
+    return { tabId: tab.tabId, value: { ok: true, passkey: made } };
+  };
   const moved = (browser: Browser, tab: Tab) => { browser.frames = browser.frames.filter(frame => frame.tabId !== tab.tabId); tab.at = Date.now(); };
   /** As setViewport in the core: null is the browser window's size, and a viewer's fit is where the agent's reset gives the page back. */
   const sized = (browser: Browser, tab: Tab, size: { width: number; height: number } | null, sizing: RemoteBrowserSizing) => {
@@ -121,13 +158,13 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
     tab.history = [...tab.history.slice(0, tab.historyIndex + 1), url];
     tab.historyIndex = tab.history.length - 1;
     tab.url = url; tab.title = titleOf(url); tab.taps = 0; tab.text = ''; tab.scrollY = 0;
-    moved(browser, tab);
+    unasked(tab); moved(browser, tab);
   };
   /** A step through the tab's history, as the back and forward buttons take it. */
   const step = (browser: Browser, tab: Tab, threadId: ThreadId, direction: 'back' | 'forward') => {
     const at = tab.historyIndex + (direction === 'back' ? -1 : 1);
     const url = tab.history[at];
-    if (url) { tab.historyIndex = at; tab.url = url; tab.title = titleOf(url); tab.taps = 0; tab.text = ''; tab.scrollY = 0; moved(browser, tab); changed(threadId); }
+    if (url) { unasked(tab); tab.historyIndex = at; tab.url = url; tab.title = titleOf(url); tab.taps = 0; tab.text = ''; tab.scrollY = 0; moved(browser, tab); changed(threadId); }
   };
 
   const command = async (params: RpcParams<'browser.command'>): Promise<BrowserReply> => {
@@ -138,6 +175,7 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
     if (params.tabId !== undefined && (typeof params.tabId !== 'string' || !TAB_ID.test(params.tabId))) throw refusal('browser tabId must come from browser status or open');
     const browser = browsers.get(threadId);
     if (action.kind === 'status') return { value: { available: true, tabs: tabsOf(browser) } };
+    if (action.kind === 'passkey') return passkey(threadId, browser, action);
     // The demo browser downloads nothing.
     if (action.kind === 'downloads') return { value: { downloads: [] } };
     if (action.kind.startsWith('download-')) throw refusal(`no download ${(action as { downloadId: string }).downloadId} in this conversation; browser downloads lists them`);
@@ -199,7 +237,7 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
         return { ...reply(), profile, url: tab.url, title: tab.title };
       }
       case 'close': {
-        browser.tabs = browser.tabs.filter(one => one !== tab); moved(browser, tab);
+        browser.tabs = browser.tabs.filter(one => one !== tab); unasked(tab); moved(browser, tab);
         if (browser.active === tab.tabId) browser.active = browser.tabs.at(-1)?.tabId ?? null;
         if (browser.tabs.length === 0) browsers.delete(threadId);
         changed(threadId);
@@ -222,7 +260,7 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
       case 'type': tab.text += action.text; return reply();
       case 'press': if (action.key === 'Backspace') tab.text = tab.text.slice(0, -1); return reply();
       case 'scroll': tab.scrollY = Math.max(0, action.y); return reply();
-      case 'evaluate': return reply(null);
+      case 'evaluate': { const call = WEBAUTHN.exec(action.expression); if (call) asked(threadId, tab, call[1] as 'get' | 'create'); return reply(null); }
       case 'resize': sized(browser, tab, { width: action.width, height: action.height }, 'pinned'); return reply();
       case 'reset-viewport': givenBack(browser, tab); return reply();
       case 'preset': { const size = browserPresetSize(action.preset, action.orientation); sized(browser, tab, size, 'pinned'); return reply(size); }
@@ -265,6 +303,11 @@ export function browserMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
       watching(threadId);
       const tabs = tabsOf(browsers.get(threadId));
       return { live: tabs.length > 0, tabs, available: true };
+    },
+    'browser.remotePasskeyCancel': async ({ threadId, requestId }) => {
+      watching(threadId);
+      await passkey(threadId, browsers.get(threadId), { kind: 'passkey', decision: 'cancel', requestId });
+      return { ok: true };
     },
     'browser.remoteWatch': async ({ threadId, tabId }) => {
       watching(threadId);

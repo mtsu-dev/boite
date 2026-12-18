@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
   import { untrack } from 'svelte';
-  import { AppWindow, ChevronDown, Cookie, EyeOff, Globe, LoaderCircle, Plus, TriangleAlert, X } from '@lucide/svelte';
+  import { AppWindow, ChevronDown, Cookie, EyeOff, Globe, KeyRound, LoaderCircle, Plus, TriangleAlert, X } from '@lucide/svelte';
   import { BROWSER_TABS_PER_THREAD, BROWSER_USER_HOLD_MS, browserProfilesOf, DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, REMOTE_WATCH_EVERY_MS, type AgentBrowserStatus, type AgentBrowserTab } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
@@ -23,6 +23,7 @@
    * user shows it: before that a card names the machine and the active tab.
    */
   let { store, threadId }: { store: Store; threadId: string } = $props();
+  const uid = $props.id();
 
   let status = $state.raw<AgentBrowserStatus | null>(null);
   let failure = $state('');
@@ -134,6 +135,27 @@
     }
   }
   function pick(tab: AgentBrowserTab) { picked = tab.tabId; drafting = false; failure = ''; }
+
+  // A page waiting on a passkey: the browser draws no dialog, so the panel says what it waits for and can refuse it.
+  const passkey = $derived(drafted ? null : watched?.passkey ?? null);
+  let now = $state(Date.now()), refusing = $state(false);
+  $effect(() => {
+    if (!passkey) return;
+    now = Date.now();
+    const timer = setInterval(() => { now = Date.now(); }, 1000);
+    return () => clearInterval(timer);
+  });
+  // `until` is the core's time: this device's clock may run apart from it.
+  const passkeyLeft = $derived(passkey ? Math.max(0, Math.ceil((passkey.until - now - store.clockOffset) / 1000)) : 0);
+  async function refusePasskey() {
+    const client = store.client, request = passkey;
+    if (!client || !request || refusing) return;
+    refusing = true; failure = '';
+    // A request answered meanwhile is gone either way: the next status drops the sheet.
+    try { await client.call('browser.remotePasskeyCancel', { threadId, requestId: request.id }); }
+    catch (cause) { if (watched?.passkey?.id === request.id) failure = errorText(cause); }
+    finally { refusing = false; }
+  }
   // A question's Open names the tab it showed: the view stays there while the agent works in another.
   $effect(() => {
     const asked = browserPicks[key];
@@ -195,6 +217,22 @@
   });
 </script>
 
+{#snippet passkeySheet()}
+  {#if passkey}
+    {@const site = host(passkey.origin)}
+    <div class="passkey" role="region" aria-labelledby="{uid}-passkey-title" aria-describedby="{uid}-passkey-hint" data-testid="agent-browser-passkey" data-kind={passkey.kind}>
+      <KeyRound size={20} strokeWidth={1.75} />
+      <div class="passkey-text">
+        <p class="heading" id="{uid}-passkey-title" role="alert">{fill(passkey.kind === 'get' ? strings.agentBrowser.passkeySignIn : strings.agentBrowser.passkeyCreate, { site })}</p>
+        {#if passkey.user}<p class="muted">{fill(strings.agentBrowser.passkeyFor, { name: passkey.user.displayName || passkey.user.name })}</p>{/if}
+        <p class="muted" id="{uid}-passkey-hint">{passkey.kind === 'get' ? strings.agentBrowser.passkeySignInHint : strings.agentBrowser.passkeyCreateHint}</p>
+        <p class="muted" data-testid="agent-browser-passkey-left">{fill(strings.agentBrowser.passkeyLeft, { seconds: String(passkeyLeft) })}</p>
+      </div>
+      <button type="button" class="small" data-testid="agent-browser-passkey-cancel" disabled={refusing} onclick={refusePasskey}><span class="ui-label">{strings.common.cancel}</span></button>
+    </div>
+  {/if}
+{/snippet}
+
 <section class="agent-browser" data-testid="agent-browser-surface" aria-label={strings.rightPanel.browser} onpointerdowncapture={drive}>
   {#if lockedBy(store.policy, 'agentBrowser')}
     <div class="empty" data-testid="agent-browser-policy">
@@ -222,7 +260,7 @@
           {@const selected = !drafting && tab.tabId === watched?.tabId}
           <div class="tab" class:selected title={tab.url}>
             <button type="button" role="tab" class="pick" aria-selected={selected} tabindex={tab.tabId === watched?.tabId ? 0 : -1} data-testid="agent-browser-tab" onclick={() => pick(tab)}>
-              <Globe size={13} strokeWidth={1.75} /><span class="label">{label}</span>
+              {#if tab.passkey}<span class="waits" title={strings.agentBrowser.passkeyWaits}><KeyRound size={13} strokeWidth={1.75} /></span>{:else}<Globe size={13} strokeWidth={1.75} />{/if}<span class="label">{label}</span>
             </button>
             {#if canManage}
               <button type="button" class="close" data-testid="agent-browser-close" title={closing} aria-label={closing} onclick={() => void closeTab(tab)}><X size={12} strokeWidth={2} /></button>
@@ -268,7 +306,9 @@
         {#if opening}<p class="opening" role="status"><LoaderCircle size={13} class="spin" />{strings.agentBrowser.pageLoading}</p>
         {:else if failure}<p class="failure" role="alert">{failure}</p>{/if}
       </form>
-    {:else if watched && !shown}
+    {:else if watched}
+      <div class="stage">
+      {#if !shown}
       <div class="cover" data-testid="agent-browser-cover">
         <div class="card">
           <AppWindow size={20} strokeWidth={1.75} />
@@ -278,12 +318,13 @@
           <button type="button" class="primary" data-testid="agent-browser-show" onclick={() => liveViews.show('agent-browser', key)}><span class="ui-label">{strings.agentBrowser.show}</span></button>
         </div>
       </div>
-    {:else if watched}
+      {:else}
       {#key `${watched.tabId}:${watched.profile}`}
         <!-- This app hosts the tab: its own webview shows here, nothing is streamed. -->
         <!-- The page's state goes under the toolbar: a line that comes and goes never moves the address field. -->
         {#snippet health()}
           {@const health = watched?.health}
+          {#if passkey}<div class="passkey-anchor">{@render passkeySheet()}</div>{/if}
           {#if health && (health.loading || health.httpError || health.failedScripts)}
             <div class="page-health" role="status">
               {#if health.loading}<span><LoaderCircle size={13} />{strings.agentBrowser.pageLoading}</span>{/if}
@@ -297,6 +338,9 @@
         {:else}<RemoteBrowser {store} {threadId} tabId={watched.tabId} below={health} ondrive={hold} />{/if}
         </div>
       {/key}
+      {/if}
+      {#if !shown}{@render passkeySheet()}{/if}
+      </div>
     {/if}
   {/if}
 </section>
@@ -305,7 +349,17 @@
   .agent-browser { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; }
   .empty, .cover, .start { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--color-muted-foreground); }
   .cover { background: var(--color-background); }
-  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .view, .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .stage { position: relative; }
+  /* Where the browser's own dialog would be: over the top of the page, which stays in sight below it. */
+  .passkey { position: absolute; z-index: 5; top: 12px; left: 50%; transform: translateX(-50%); width: min(420px, calc(100% - 24px)); display: flex; align-items: flex-start; gap: 12px; padding: 16px; border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); background: var(--overlay-surface); color: var(--color-foreground); box-shadow: var(--shadow-overlay); }
+  /* Under the toolbar, over the page: the address and its buttons stay in reach. */
+  .passkey-anchor { position: relative; z-index: 5; height: 0; }
+  .passkey-anchor .passkey { top: 8px; }
+  .passkey > :global(svg) { flex: none; margin-top: 2px; }
+  .passkey-text { flex: 1; min-width: 0; display: grid; gap: 4px; }
+  .passkey button { flex: none; }
+  .waits { display: inline-flex; color: var(--color-caution); }
   .card { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 340px; width: 100%; padding: 20px; border-radius: var(--radius-lg); background: var(--color-surface-2); color: var(--color-foreground); }
   .card button { min-width: 112px; justify-content: center; margin-top: 4px; }
   p { margin: 0; overflow-wrap: anywhere; }
@@ -356,5 +410,7 @@
     .tab { height: var(--touch-target); }
     .close { width: var(--touch-target); height: var(--touch-target); margin-right: 0; }
     .start input { font-size: var(--text-md); }
+    .passkey { flex-wrap: wrap; }
+    .passkey button { min-height: var(--touch-target); margin-left: 32px; }
   }
 </style>

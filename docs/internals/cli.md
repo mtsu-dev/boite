@@ -203,6 +203,17 @@ raised while an action runs is accepted, or dismissed after `dialog dismiss`,
 and listed in the output of that action. One raised between commands, by a
 person acting in the panel, is declined, except an alert.
 
+A passkey request of a page waits instead ([Passkeys](browser.md#passkeys)),
+and every command that acts on the page prints it, `-q` included, with the
+command that answers it; a `browser wait` fails at one the page makes meanwhile, and `browser run` prints it after a step as a command would. `boite browser passkey` lists the requests.
+`browser passkey use <id> <file|->` signs in with a passkey from a Bitwarden
+or Vaultwarden item, or an export holding several, in JSON: only those of the
+request's site are sent, 20 at most, and the private key never appears in the
+output or an error. `browser passkey create <id> <file>` lets the site make
+one and writes it as such an item, readable by its owner only, to a new file;
+the output names it without its key, and `-` is refused so the key never
+reaches a terminal. `browser passkey cancel <id>` refuses the request.
+
 `boite browser screenshot <path>` writes a PNG to the chosen file (`--output <path>` too).
 Relative paths resolve from the working directory; absolute paths may point to
 a temporary directory outside the checkout. The parent directory must exist,

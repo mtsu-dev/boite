@@ -106,6 +106,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'browser.remoteWatch': browserOff,
   'browser.remoteInput': browserOff,
   'browser.remoteSelection': browserOff,
+  'browser.remotePasskeyCancel': browserOff,
 
   'tailscale.enable': when('network.tailscaleServe', core => core.policy.networkOff('tailscaleServe')),
 
