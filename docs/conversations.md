@@ -65,6 +65,10 @@ lasted when the start time is available. In the conversation list, rows waiting 
 sub-agents (including ones on another machine), pull requests, monitors or
 background work show a pulsing icon and the elapsed time (with full details in
 the tooltip), while rows waiting on your answer keep the steady Needs you dot.
+A conversation whose agent watches a pull request never reads as Done before
+that pull request merges or closes: once its checks pass, the row keeps its
+pulsing pull request icon and elapsed time until a review, the merge or a new
+failure wakes the agent.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
 
@@ -162,9 +166,11 @@ If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.
 
 When projects on different machines share a name, the machine name follows
-the project name. Fold a project to hide its conversations. Only while it is
-folded, its heading shows how many conversations it holds, just after the
-project name, on desktop and phone.
+the project name. Click or tap the project name or its arrow to hide or
+show its conversations. A folded project shows the conversation count next
+to its name. On desktop, the other counts move below the name if they
+don't fit beside it. The Done count shows finished conversations. Green
+marks a result you have yet to read.
 
 In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no conversation runs and nothing

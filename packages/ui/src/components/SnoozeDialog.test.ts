@@ -42,8 +42,10 @@ test('Pick a date and time hides the open thread until the time typed, and refus
   menu.click();
   await waitFor(() => !!document.querySelector(row('snooze')));
   query<HTMLButtonElement>(row('snooze')).click();
-  await waitFor(() => !!document.querySelector(row('snooze:custom')));
-  query<HTMLButtonElement>(row('snooze:custom')).click();
+  // On a desktop the choices open beside the row.
+  const custom = '[data-testid=menu-cascade] [data-value="snooze:custom"]';
+  await waitFor(() => !!document.querySelector(custom));
+  query<HTMLButtonElement>(custom).click();
   await waitFor(() => document.querySelector<HTMLDialogElement>(dialog)?.open === true);
   const hide = query<HTMLButtonElement>(`${dialog} [data-testid=snooze-hide]`);
   // It starts on tomorrow morning, said in words under the field.

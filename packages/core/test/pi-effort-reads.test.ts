@@ -351,7 +351,6 @@ describe('pi driver', () => {
   test.each(['live-clear', 'live-clear-split'] as const)('clearing live effort restores the native level reported during the write (%s)', async order => {
     process.env['PI_FAKE_EFFORT_ACK_ORDER'] = order;
     process.env['PI_FAKE_EFFORT_DEFAULTS'] = '{"defaultThinkingLevel":"off"}';
-    setPiStopDeadlineForTests(250);
     try {
       const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', 'high');
       const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
@@ -363,8 +362,11 @@ describe('pi driver', () => {
         const apply = handle.applySettings!;
         let refusal: unknown;
         handle.applySettings = (change, signal) => apply(change, signal).catch(error => { refusal = error; throw error; });
+        // Only the held write runs out: on a slow runner the writes pi answers can take longer than 250 ms.
+        setPiStopDeadlineForTests(250);
         await client.call('threads.update', { threadId, effort: 'medium' });
         await waitFor(() => refusal !== undefined);
+        setPiStopDeadlineForTests(null);
         expect(refusal).toMatchObject({ message: 'pi agent: request timed out' });
         expect(core.journal.getTurn(turn.id)?.execution?.effort).toBe('high');
       }
@@ -490,7 +492,6 @@ describe('pi driver', () => {
     process.env['PI_FAKE_SILENT'] = silent;
     process.env['PI_FAKE_END_ON_STATE'] = endOnState;
     process.env['PI_FAKE_SLOW_STATE'] = switchModel ? '400' : '80';
-    setPiStopDeadlineForTests(250);
     try {
       const { client, threadId } = await startThread({ warmProcessMinutes: 5 }, 'fake-a/smart', explicit ? 'low' : undefined);
       if (switchModel) {
@@ -515,9 +516,12 @@ describe('pi driver', () => {
       let refusal: unknown;
       handle.applySettings = (change, signal) => apply(change, signal).catch(error => { refusal = error; throw error; });
       writeFileSync(silent, 'set_thinking_level');
+      // Only the unanswered write runs out: on a slow runner the writes pi answers can take longer than 250 ms.
+      setPiStopDeadlineForTests(250);
       await client.call('threads.update', { threadId, effort: unansweredEffort });
       await waitFor(() => fakeLog().includes('set_thinking_level unanswered'));
       await waitFor(() => refusal !== undefined);
+      setPiStopDeadlineForTests(null);
       expect(refusal).toMatchObject({ message: 'pi agent: request timed out' });
       expect(fakeLog()).toContain(`unanswered effort ${unansweredEffort}`);
       rmSync(silent);

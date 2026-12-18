@@ -639,7 +639,10 @@ test('discard preserves a file staged after the first rollback index read', asyn
     return result;
   };
   expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
-  await waitFor(() => staged && existsSync(prepared), DRAFT_CLEANUP_TIMEOUT_MS);
+  // The checkout comes back through `git worktree move`, which since Git 2.48 rewrites its .git file after the
+  // folder is visible: wait until the staging folder is gone before running Git in it.
+  const staging = () => readdirSync(dirname(prepared)).some(name => name.startsWith('.boite-removing-'));
+  await waitFor(() => staged && existsSync(prepared) && !staging(), DRAFT_CLEANUP_TIMEOUT_MS);
   expect(readFileSync(join(prepared, 'new-guide.txt'), 'utf8')).toBe('Imported notes.\n');
   expect(git(prepared, 'status', '--short', '--', 'new-guide.txt')).toBe('A  new-guide.txt\n');
 });

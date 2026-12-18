@@ -234,6 +234,9 @@
   .thread:focus-visible ~ .list-meta { --avatar-rest: none; }
   /* The title's line, its mark and time at its end, then where it lives: a finger's 44 px at least. */
   .thread { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; width: 100%; min-height: var(--touch-target); height: auto; padding: 10px 12px; border-radius: 0; text-align: left; font-size: var(--text-reading); color: var(--color-foreground); }
+  /* The title and place now reserve whole lines inside the touch target. */
+  .row:not(.reason) { --list-inset: 6px; }
+  .row:not(.reason) .thread { padding-block: var(--list-inset); justify-content: center; }
   /* The line under the title, in the list's quiet ink, from the title's edge: where the row lives, or a sub-agent
      that asks the same. */
   .meta, .why { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-sm); line-height: 1.4; color: var(--color-muted-foreground); }
@@ -243,9 +246,8 @@
   /* Activity's title line, on the kind word's edge (the glyph's 13 px and its 6 px gap, ActivityKind.svelte). */
   .title-line { position: relative; display: flex; align-items: flex-start; min-width: 0; padding-left: 19px; }
   .title-line > :global(.headline) { flex: 1; }
-  /* A card with no kind line: the row's mark in the glyph's column, on the middle of the title's capitals, which its
-     trimmed box (.ui-label) starts on; the title's line ends before the menu there. */
-  .lone-mark { position: absolute; left: 0; top: calc(0.36 * var(--text-reading) - 10px); display: flex; align-items: center; height: 20px; }
+  /* Without a kind line the mark sits on the first line of the title. */
+  .lone-mark { position: absolute; left: 0; top: 1px; display: flex; align-items: center; height: 20px; }
   .reason .thread:not(:has(:global(.activity-kind))) .title-line { margin-right: calc(var(--touch-target) - 8px); }
   /* An Activity card: no button border, so the kind line, the place line and what is asked start on the card's
      12 px edge; the kind line ends before the menu, which shows at its end on every card and leaves the title the
@@ -254,13 +256,12 @@
   .reason .thread > :global(.activity-kind) { margin: 0 calc(var(--touch-target) - 8px) 6px 0; }
   .helper .who { color: var(--color-foreground); font-weight: 500; }
   .sep { flex: none; color: var(--color-subtle); }
-  /* The label inside is trimmed to its capitals, so the clip gets the room of its descenders back without
-     moving the line ("atlas-api" lost its p). */
-  .meta .where { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; white-space: nowrap; }
+
+  .meta .where { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
   .meta .where > .ui-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* The room the list row's place line takes in its button, and the line laid over it inside the button's 1 px border and padding. */
   .meta-room { visibility: hidden; }
-  .list-meta { position: absolute; left: 13px; right: 13px; bottom: 10px; pointer-events: none; }
+  .list-meta { position: absolute; left: 13px; right: 13px; bottom: var(--list-inset, 10px); pointer-events: none; }
   /* Narrow: the state, its word and the time first on the line under the title, whole; the place takes what is left. */
   .state-line { display: flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; }
   .state-line .at { color: var(--color-subtle); font-variant-numeric: tabular-nums; }
@@ -276,14 +277,9 @@
   .where > :global(.offline-chip) { font-size: var(--text-xs); line-height: 1.5; }
   /* Activity's since when, last on the place line: the title keeps its line whole. */
   .meta .since { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
-  /* The title line's end: the mark, then the time, centred on the first line's capitals (the title's box is trimmed
-     to them, .ui-label), whose middle sits 0.36 em down at the title's size. */
-  .thread :global(.headline > :is(.when, .at)) { height: 22px; margin-top: calc(0.36 * var(--text-reading) - 11px); }
   .thread :global(.headline > .when) { font-size: var(--text-sm); }
   .thread :global(.headline > .when:not(.state)) { font-weight: 400; }
-  .thread :global(.headline > .at) { line-height: 22px; font-size: var(--text-sm); }
-  /* A row with no mark: its time drawn by the state itself, on the same line as a marked row's. */
-  .thread :global(.headline > .when:not(.state)) { line-height: 22px; }
+  .thread :global(.headline > .at) { font-size: var(--text-sm); }
   /* A sub-agent's line: one line under the content; its thread holds the whole. */
   .why .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The pair follows what it answers, right-aligned on the row's edge as on the desktop: the title keeps the row's
@@ -291,17 +287,13 @@
   .verbs { padding: 0 12px 10px; margin-top: -2px; }
   /* The ring every row draws, inside the box: the list's edge would clip one outside it. */
   .thread:focus-visible { outline-offset: -2px; }
-  .thread :global(.headline) { gap: 10px; align-items: flex-start; }
-  .thread :global(.headline > .tile) { margin-top: calc(0.36 * var(--text-reading) - 8px); }
-  .thread :global(.headline > .provider) { margin-top: calc(0.36 * var(--text-reading) - 7px); }
+  .thread :global(.headline) { --headline-line: 22px; gap: 10px; align-items: flex-start; }
   /* A phone reads every title at full ink: the mark says which rows need the user. Two lines of it before the
      ellipsis in the lists; Activity's are whole, since the row is about them. */
   .thread :global(.headline .title) { color: var(--color-foreground); font-weight: 400; }
   /* Its machine out of reach: the muted title (ThreadHeadline.svelte), no fading of the row. */
   .thread :global(.headline.offline .title) { color: var(--color-muted-foreground); }
-  /* A clamped title's second line keeps its untrimmed box: .ui-label's half-em under it showed the top of the third
-     line, so only a descender's room is kept. */
-  .thread :global(.headline .title) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; padding-bottom: 0.25em; margin-bottom: -0.25em; }
+  .thread :global(.headline .title) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
   .reason .thread :global(.headline .title) { display: block; -webkit-line-clamp: none; line-clamp: none; overflow: visible; font-weight: var(--weight-title); }
   /* The place line under the title clears its last line's descenders by as much as the kind line stands above it. */
   .reason .thread :global(.lead) { row-gap: 10px; }
@@ -315,7 +307,7 @@
   /* Activity's cards show it on the kind line's end (the button's 10 px, then half its 16 px), a finger's width and
      32 px tall, its glyph's box on the card's 12 px edge, the contact cards' place (ContactInboxRows.svelte); with no kind line, on the title's first line. */
   .reason .row-menu { bottom: auto; top: 2px; height: 32px; right: calc(12px - (var(--touch-target) - 14px) / 2); pointer-events: auto; }
-  .reason:not(:has(:global(.activity-kind))) .row-menu { top: calc(10px + 0.36 * var(--text-reading) - 16px); }
+  .reason:not(:has(:global(.activity-kind))) .row-menu { top: 5px; }
   .reason .row-menu :global(.trigger) { opacity: 1; min-width: var(--touch-target); height: 32px; min-height: 0; background: transparent; }
   /* The sheet lives in the top layer but inherits the hidden trigger's pointer rule. */
   .row-menu :global(.popover) { pointer-events: auto; }

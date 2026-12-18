@@ -144,8 +144,9 @@ test('Move to project opens the project search: each name on one line, inside th
     // The sidebar row's menu, then Move to project.
     await page.evaluate(`(() => { const row = document.querySelector('[data-thread-id="t-descriptors"]'); const r = row.getBoundingClientRect();
       row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
-    await openMove(page, '[data-testid=context-menu]');
-    await page.click('[data-testid=context-menu] [data-value=move]');
+    // On desktop the group opens beside the menu, in a menu of its own.
+    await openMove(page, '[role=menu]:not(.closing)');
+    await page.click('[role=menu]:not(.closing) [data-value=move]');
     await page.waitFor(`document.querySelector('${picker}') && !document.querySelector('[data-testid=context-menu]')`);
     await page.settleAnimations();
     expect(await page.evaluate(`document.activeElement?.dataset.testid`)).toBe('move-project-search');

@@ -38,6 +38,10 @@ export const strings = {
       title: 'Codex Computer Use',
       hint: 'Lets agents use the official Codex Computer Use from the ChatGPT app on Windows and macOS for boite desktop; on Windows it takes the mouse and keyboard while an agent acts. Applies to this machine. Not ready for everyday use'
     },
+    'raw-audio': {
+      title: 'Raw audio',
+      hint: 'A model that accepts audio gets your recording itself as a voice note, so it hears your tone as well as your words. Choose it per device with Raw audio in Settings, Voice. Not ready for everyday use'
+    },
     'dexter-pointer': {
       title: 'Dexter pointer',
       hint: 'Lets agents ask a Dexter-1 server you run to move the mouse on the private Linux desktop of boite desktop, for a target the accessibility tree does not reach. Frames of that desktop go to the server. Applies to this machine. Not ready for everyday use'

@@ -53,8 +53,12 @@ test('every E2E shard stops a hung run before its job limit and uploads the repo
   const run = e2e.get('Browser and core end-to-end tests') ?? '';
   const minutes = /bun scripts\/ci\/flaky\.ts --job-started \$env:BOITE_JOB_STARTED_MS --job-minutes (\d+) @files/.exec(run)?.[1];
   expect(minutes).toBeDefined();
+  expect(run).toContain('bun scripts/ci/e2e-shards.ts $env:E2E_SHARD 5');
+  const { jobs } = Bun.YAML.parse(workflow) as { jobs: Record<string, { if: string }> };
+  expect(jobs.changes).toMatchObject({ outputs: { skipE2E: '${{ steps.filter.outputs.skipE2E }}' } });
   for (const job of ['e2e-1', 'e2e-2', 'e2e-3', 'e2e-4', 'e2e-5']) {
     const start = workflow.indexOf(`\n  ${job}:\n`);
+    expect(jobs[job]!.if).toContain(`needs.changes.outputs.e2e == 'true' && !contains(needs.changes.outputs.skipE2E, '${job.at(-1)}')`);
     expect(/timeout-minutes: (\d+)/.exec(workflow.slice(start))?.[1], job).toBe(minutes);
   }
   const upload = workflow.slice(workflow.indexOf('name: e2e-${{ env.E2E_SHARD }}-failure-captures') - 300);
@@ -100,4 +104,17 @@ test('every E2E teardown names a deadline of at least 30 s', () => {
     }
   }
   expect(short).toEqual([]);
+});
+
+test('the installer prepares native E2E independently of the browser UI and shards', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(repo, '.github/workflows/ci.yml'), 'utf8')) as {
+    jobs: { desktop: { with: Record<string, string> }; ui: { if: string } };
+  };
+  expect(workflow.jobs.desktop.with['native-e2e']).toBe("${{ needs.changes.outputs.desktop == 'true' }}");
+  expect(workflow.jobs.desktop.with.enabled).toBe(workflow.jobs.desktop.with['native-e2e']);
+  expect(workflow.jobs.ui.if).toBe("needs.changes.outputs.stress == 'true' || needs.changes.outputs.e2e == 'true' || needs.changes.outputs.e2ePr == 'true'");
+  const installer = steps('windows', 'desktop.yml');
+  expect(installer.get('Build installer once')).toContain('bun run build:shell');
+  expect(installer.get('Native shell end-to-end tests')).toContain('if: inputs.native-e2e');
+  expect(installer.get('Native shell end-to-end tests')).toContain('bun test tests/e2e/shell.test.ts');
 });

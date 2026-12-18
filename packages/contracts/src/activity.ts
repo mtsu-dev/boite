@@ -16,7 +16,7 @@ import type { ThreadSummary } from './threads';
  * user, failed, finished something not read yet, waits for a slot, ended its
  * turn waiting on the agents it delegated to, or ended it with work still
  * running in the background (a monitor, a shell), or watching a pull request
- * whose checks still run. A delegated agent whose
+ * not merged yet. A delegated agent whose
  * background work ended without waking it is `interrupted`. Null for a thread
  * at rest the user has seen, which shows when it was last used.
  */
@@ -66,8 +66,9 @@ export function threadState(thread: ThreadStateFields, delegated: Delegated = 0)
       if (kinds.length > 0) return kinds.every(kind => kind === 'monitor') ? 'monitoring' : 'background';
       // The work ended a moment ago and its wake turn has not started yet.
       if (wait?.state === 'waiting') return 'background';
-      // A pull request whose checks still run will wake it: not done yet, read or not.
-      if (thread.pullRequestWatches?.some(pullRequestWatchWaits)) return 'watching';
+      // A watched pull request not merged yet will wake it (checks, a review, the merge): the agent still waits on it,
+      // read or not. The watch ends when it merges or closes, so only then can the thread read as done.
+      if ((thread.pullRequestWatches?.length ?? 0) > 0) return 'watching';
       return thread.unread ? 'done' : null;
     }
   }

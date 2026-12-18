@@ -272,10 +272,10 @@
           <!-- On a phone the title reads as text over its place, and the one menu closes the header's row. -->
           {#if mobile.current}
             <span class="title-lines" class:waiting={wait !== null}>
-              <span class="title-text ui-label">{thread.title}</span>
+              <span class="title-text">{thread.title}</span>
               {#if wait}<WaitLine {wait} />{/if}
               <!-- A subagent's line names its parent where another's names its project: the desktop's "parent / child". -->
-              {#if place || parentTitle}<span class="title-place ui-label" data-testid="thread-place">{#if parentTitle}<span class="place-project" data-testid="thread-place-parent">{parentTitle}</span>{:else if place?.project}<span class="place-project">{place.project}</span>{/if}{#if place?.machine}<MachinePlace host={place.machine} />{/if}</span>{/if}
+              {#if place || parentTitle}<span class="title-place" data-testid="thread-place">{#if parentTitle}<span class="place-project" data-testid="thread-place-parent">{parentTitle}</span>{:else if place?.project}<span class="place-project">{place.project}</span>{/if}{#if place?.machine}<MachinePlace host={place.machine} />{/if}</span>{/if}
             </span>
           {/if}
           <!-- A small chevron exposes thread actions on the desktop. -->
@@ -484,8 +484,6 @@
     .title-lines { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; overflow: hidden; line-height: 1.25; font-weight: 600; color: var(--color-foreground); }
     .title-lines ~ .spacer { display: none; }
     .title-lines.waiting { line-height: 1.1; }
-    /* Two lines stacked: a label's ascender room and its trim to the capitals would pull the second over the first. */
-    .title-lines > .ui-label { margin-block: 0; padding-block: 0; text-box: normal; }
     /* A long title takes a second line rather than losing its end. */
     .title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-width: 100%; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
     .title-place { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; white-space: nowrap; font-size: var(--text-xs); font-weight: 400; color: var(--color-muted-foreground); }

@@ -4,6 +4,8 @@
   import { contextMenu, type ContextMenuState } from '../lib/context-menu.svelte';
   import { restoreFocus } from '../lib/focus';
   import { dangerLast, menuRows, moveMenuFocus, type MenuItem } from '../lib/menu';
+  import { cascades, MenuCascade as Cascade } from '../lib/menu-cascade.svelte';
+  import MenuCascade from './MenuCascade.svelte';
   import MenuRows from './MenuRows.svelte';
 
   const GAP = 6;
@@ -19,6 +21,9 @@
 
   /** Whether the menu is up, so its close hands the keyboard back once and only then. */
   let opened = false;
+  /** On a desktop a row's own rows open beside it; a sheet swaps them in place through the caller. */
+  const cascade = new Cascade(() => root, () => held?.items ?? []);
+  $effect(() => () => cascade.reset());
 
   /** Opens at the pointer, then slides inside the viewport once its size is known. */
   $effect(() => {
@@ -27,8 +32,10 @@
       popover.hide();
       if (opened) untrack(giveBack);
       opened = false;
+      untrack(() => cascade.reset());
       return;
     }
+    untrack(() => cascade.reset());
     opened = true;
     held = current;
     popover.show();
@@ -60,13 +67,14 @@
   function giveBack() {
     opened = false;
     const active = document.activeElement;
-    if (!active || active === document.body || root?.contains(active)) restoreFocus(contextMenu.returnTo);
+    if (!active || active === document.body || cascade.depthOf(active) >= 0) restoreFocus(contextMenu.returnTo);
     contextMenu.returnTo = null;
   }
 
   /** The keyboard is back on the opener before the pick runs, so a dialog it opens returns there too. */
   function pick(item: MenuItem) {
     if (item.disabled || item.separator) return;
+    if (!sheet && cascades(item)) { cascade.open(0, item); return; }
     const current = contextMenu.current;
     contextMenu.close();
     giveBack();
@@ -75,12 +83,13 @@
 
   function onWindowPointerdown(event: PointerEvent) {
     if (!contextMenu.current) return;
-    if (root && event.target instanceof Node && root.contains(event.target)) return;
+    if (cascade.depthOf(event.target) >= 0) return;
     contextMenu.close();
   }
 
   function onkeydown(event: KeyboardEvent) {
     if (!contextMenu.current) return;
+    if (!sheet && cascade.keydown(event)) return;
     // Caught on the way down, so the window's own Escape, which stops the turn, never hears it.
     // A held whip still does: its listener is on the window too, and lets go with the menu.
     if (event.key === 'Escape') {
@@ -109,7 +118,7 @@
   onresize={() => contextMenu.close()}
   onblur={() => contextMenu.close()}
   onscrollcapture={(event) => {
-    if (root && event.target instanceof Node && root.contains(event.target)) return;
+    if (cascade.depthOf(event.target) >= 0) return;
     // A scroll beside what the menu points at leaves it in place: the timeline settling or following a stream.
     const anchor = contextMenu.anchor;
     if (anchor?.isConnected && event.target instanceof Node && !event.target.contains(anchor)) return;
@@ -132,9 +141,12 @@
     data-testid="context-menu"
     data-mobile-sheet={sheet ? 'true' : undefined}
     oncontextmenu={(event) => event.preventDefault()}
+    onpointerover={(event) => { if (!sheet) cascade.over(event); }}
+    onpointerleave={() => cascade.leave()}
   >
     <MenuRows ordered={dangerLast(request.items)} {pick} {sheet} atPointer />
   </div>
+  {#if !sheet && !popover.closing}<MenuCascade {cascade} {pick} atPointer />{/if}
 {/if}
 
 <style>

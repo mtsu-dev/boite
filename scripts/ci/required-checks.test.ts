@@ -186,12 +186,17 @@ test('matrix jobs and computed names are refused', () => {
 // changes.ts picks the runners and platforms; each written-out job must run
 // on the one it names, or a selected leg would skip without a failure.
 test('each core job runs one shard of its CORE_ALL runner when coreRunners lists it', () => {
-  const jobs = Object.entries(loadWorkflow('ci.yml').jobs).filter(([id]) => id.startsWith('core-'));
+  const workflow = loadWorkflow('ci.yml');
+  expect(workflow.jobs.changes).toMatchObject({ outputs: { queueCoreTests: '${{ steps.filter.outputs.queueCoreTests }}' } });
+  const jobs = Object.entries(workflow.jobs).filter(([id]) => id.startsWith('core-'));
   expect(jobs.map(([, job]) => ({ os: job['runs-on'], name: job.name, shard: job.env?.BOITE_TEST_SHARD })))
     .toEqual(CORE_ALL.flatMap((runner) => runner.shards
       ? Array.from({ length: runner.shards }, (_, index) => ({ os: runner.os, name: `Core tests (${runner.name}) ${index + 1}/${runner.shards}`, shard: `${index + 1}/${runner.shards}` }))
       : [{ os: runner.os, name: `Core tests (${runner.name})`, shard: undefined }]));
   for (const [, job] of jobs) {
+    expect(job).toMatchObject({ steps: expect.arrayContaining([
+      expect.objectContaining({ run: 'bun run --cwd packages/core test', env: expect.objectContaining({ BOITE_QUEUE_CORE_TESTS: '${{ needs.changes.outputs.queueCoreTests }}' }) }),
+    ]) });
     expect(job.if).toBe(`needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"${job['runs-on']}"')`);
   }
   // The quoted label cannot match a longer one.

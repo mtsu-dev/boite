@@ -405,32 +405,28 @@
   .title-line { position: relative; display: flex; align-items: flex-start; min-width: 0; padding-left: var(--gutter); }
   /* No kind line: the menu stays on the title's first line, which keeps its room, and the row's mark stands in the
      glyph's column, on the middle of the title's capitals. */
-  .feed:not(.led) { --menu-at: calc(0.36 * var(--text-head)); }
+  .feed:not(.led) { --menu-at: 10px; }
   .feed:not(.led) .title-line { margin-right: calc(var(--menu-w) + 4px); }
-  .lone-mark { position: absolute; left: 0; top: calc(0.36 * var(--text-head) - 10px); display: flex; height: 20px; align-items: center; }
+  .lone-mark { position: absolute; left: 0; top: 0; display: flex; height: 20px; align-items: center; }
   .title-line > :global(.headline) { flex: 1; align-items: flex-start; }
-  /* The card's strongest line. A clamped title's second line keeps its untrimmed box: .ui-label's half-em under it
-     showed the top of the third line, so only a descender's room is kept. */
-  .feed .row :global(.headline .title) { flex: 0 1 auto; font-size: var(--text-head); font-weight: var(--weight-title); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; padding-bottom: 0.25em; margin-bottom: -0.25em; }
-  .feed .row :global(.headline > :is(.tile, .provider)) { margin-top: 2px; }
+  /* Activity leaves room for two lines. */
+  .feed .row :global(.headline .title) { flex: 0 1 auto; font-size: var(--text-head); font-weight: var(--weight-title); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
   /* The menu at the kind line's end, its glyph's box on the card's right edge, so the title keeps the card's width. */
   .feed .actions { top: calc(var(--feed-pad) + var(--menu-at) - var(--menu-h) / 2); right: calc(var(--pad-x) - (var(--menu-w) - 14px) / 2); width: var(--menu-w); height: var(--menu-h); min-height: 0; }
-  /* The place line under the title, a descender's room and the row's 4 px clear of it, one line: the project gives
-     way at a word, then the machine. Every item is trimmed to its capitals (.ui-label) and centred, so all stand on
-     one baseline. */
+  /* One line under the title. The project gives way at a word, then the machine. */
   .feed .row-extra { padding: 4px var(--pad-x) 0; }
   .feed .where { height: 20px; line-height: 20px; margin: 2px 0 0 var(--gutter); }
   /* The pair answers what is asked, right under it: right-aligned on the card's edge. */
   .feed-actions { padding: 0 var(--pad-x) var(--feed-pad); margin-top: -2px; }
   /* Where Activity has room (ActivityList.svelte's three columns), the title block takes the page's first column, the
      pair the next two, the outline action in one and the solid one in the next, so every pair lines up on the card's
-     edge, centred on the title's first line (its capitals' middle, 0.36 em into its trimmed box). What is asked runs
+     edge, centred on the title's first line. What is asked runs
      under them, the card's whole width, so no empty band parts the text from the pair. */
   @container activity (min-width: 640px) {
     .thread.feed { display: grid; grid-template-columns: subgrid; align-items: start; }
     .thread.feed > :is(.row, .row-main) { grid-column: 1; grid-row: 1; }
     .feed-detail { grid-column: 1 / -1; grid-row: 2; }
-    .feed-actions { grid-column: 2 / -1; grid-row: 1; display: grid; grid-template-columns: subgrid; margin: 0; padding: calc(var(--feed-pad) + var(--feed-lead) + 0.36 * var(--text-head) - var(--control) / 2) var(--pad-x) 0 0; }
+    .feed-actions { grid-column: 2 / -1; grid-row: 1; display: grid; grid-template-columns: subgrid; margin: 0; padding: calc(var(--feed-pad) + var(--feed-lead) + 10px - var(--control) / 2) var(--pad-x) 0 0; }
     .feed-actions > :global(.decision-actions) { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: 0; }
     .feed-actions :global(.decision-actions > button) { grid-column: 2; }
     .feed-actions :global(.decision-actions > button:not(:last-child)) { grid-column: 1; margin: 0 8px 0 var(--space-4); }
@@ -450,15 +446,9 @@
   /* The keyboard reads the whole title: the focused row's title wraps, and word-fit (lib/word-fit.ts) shows it uncut
      once its line is no longer one. The pointer gets it in the tooltip, so the list never moves under it. */
   .thread:not(.feed) .row:focus-visible :global(.headline .title) { display: block; -webkit-line-clamp: none; line-clamp: none; }
-  /* A list row's title holds one line, cut after its last whole word (word-fit honours the clamp), so every row of a
-     card keeps one height; its marks and time stand on that line, centred on its capitals: .ui-label trims the
-     title's box to them, so the line opens 5 px down and their middle sits 0.36 em under that. */
-  .thread:not(.feed) .row :global(.headline) { align-items: flex-start; padding-top: 5px; }
-  .thread:not(.feed) .row :global(.headline .title) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow-wrap: anywhere; padding-bottom: 0.25em; margin-bottom: -0.25em; }
-  .thread:not(.feed) .row :global(.headline > :is(.when, .at, .provider, .draft, .pin, .pr)) { height: 20px; margin-top: calc(0.36 * var(--text-body) - 10px); }
-  /* The time on the same line whether the row's mark draws it (no state) or the row does. */
-  .thread:not(.feed) .row :global(.headline > :is(.at, .when:not(.state))) { line-height: 20px; }
-  .thread:not(.feed) .row :global(.headline > .tile) { margin-top: calc(0.36 * var(--text-body) - 8px); }
+  /* Keep the marks on the first line when the keyboard expands a title. */
+  .thread:not(.feed) .row :global(.headline) { align-items: flex-start; }
+  .thread:not(.feed) .row :global(.headline .title) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow-wrap: anywhere; }
   /* The Recent list keeps the cards' insets and gaps, so its titles get the same room (about 30 characters). */
   .row:hover:not(:disabled) {
     background: transparent;
@@ -519,9 +509,8 @@
      sits under the title's own edge, past the mark, a size and a tier under it, so the eye runs down the titles. */
   .classic.meta .row { min-height: calc(var(--row) + 28px); padding: 11px 10px 33px; }
   .thread.classic.meta .row :global(.headline .title) { font-weight: 600; }
-  .thread.classic .row :global(.headline) { align-items: center; padding-top: 0; }
-  .thread.classic .row :global(.headline .title) { display: block; white-space: nowrap; -webkit-line-clamp: none; line-clamp: none; padding-bottom: 0.5em; margin-bottom: -0.5em; }
-  .thread.classic .row :global(.headline > :is(.when, .at, .provider, .draft, .pin, .pr, .tile)) { margin-top: 0; }
+  .thread.classic .row :global(.headline) { align-items: center; }
+  .thread.classic .row :global(.headline .title) { display: block; white-space: nowrap; -webkit-line-clamp: none; line-clamp: none; }
   /* The provider's 14 px mark centred under the project card's 18 px tile (Sidebar.svelte), the title kept under its name.
      The headline steps out with the mark: the hover fade masks the headline's own box and would cut a mark past its edge. */
   .thread.classic .row :global(.headline:has(> .provider)) { margin-left: calc(-1 * var(--provider-shift)); }

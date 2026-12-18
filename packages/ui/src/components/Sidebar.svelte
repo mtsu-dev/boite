@@ -396,7 +396,7 @@
           aria-label={threadDrag.over === dropKey ? fill(strings.threadMove.dropHere, { project: projectName(project) }) : undefined}
         >
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="head" oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>
+          <div class="head" class:collapsed oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>
             <button
               class="ghost toggle"
               class:grab={projectView.order === 'manual'}
@@ -409,13 +409,14 @@
               onclick={() => toggleProject(entry, lists, draftsHere.length)}
               onkeydown={(event) => { if (event.key === 'F2' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopPropagation(); void renameProject(owner, project); } }}
             >
-              {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<span class="mark"><ProjectTile {project} store={owner} size={18} /><span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span></span
-              >{#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
+              {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<ProjectTile {project} store={owner} size={18} />
+              {#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
                 title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}
               <span class="names">
-                <span class="name project-title ui-label" class:gone={project.missing === true} title={`${projectName(project)}\n${multi ? `${project.path} · ${machine.label}` : project.path}`}>{projectName(project)}</span>
-                {#if multi && homonyms.has(projectName(project))}<span class="host-name ui-label" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
+                <span class="name project-title" class:gone={project.missing === true} title={`${projectName(project)}\n${multi ? `${project.path} · ${machine.label}` : project.path}`}>{projectName(project)}</span>
+                {#if multi && homonyms.has(projectName(project))}<span class="host-name" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
               </span>
+              <span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span>
               {#if collapsed}<ProjectThreadCount {entry} />{/if}{#if project.missing === true}<span class="missing" data-testid="project-missing" title={strings.sidebar.projectMissing} aria-label={strings.sidebar.projectMissing}><FolderX size={13} aria-hidden="true" /></span>{/if}{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && lists.working.length === 0}<ProjectRollup {rollup} />{/if}
             </button>
             <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} failed={needs.failed} {listed} {controls} {collapsed} {away} />
@@ -591,7 +592,7 @@
   .project { scroll-margin-top: 4px; }
   .project :global(:is([data-testid=thread-row], [data-testid=draft-row])) { scroll-margin-top: calc(38px - 2 * var(--fade-top, 0px) - 4px); }
   .project.drop .head::after { display: none; }
-  /* Sized by its content, so the counters beside it give way first (their spare word, ProjectThreadCounters.svelte). */
+  /* The tile, name and fold chevron are one target, including on touch screens. */
   .toggle {
     flex: 1 1 auto;
     min-width: 0;
@@ -600,15 +601,18 @@
     justify-content: flex-start;
     gap: 8px;
   }
+  /* The grip and machine icon share the space next to the tile. */
+  .toggle.grab:has(.host) { gap: 4px; padding-right: 0; }
   .toggle:hover:not(:disabled) { background: transparent; }
   /* The rows' ring, inside the header: the list's scroll edge would clip one outside it. */
   .toggle:focus-visible { outline-offset: -2px; }
   .toggle:active:not(:disabled) { transform: none; }
   /* If the counters leave too little room for both names, put the machine below the project. */
-  .names { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 5px 8px; }
-  /* Keep both lines inside the sticky head even without text-box trimming. */
+  .names { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 2px 8px; }
+  /* Two complete lines fit the sticky header, including the letters below the baseline. */
   .name, .host-name {
-    line-height: 1;
+    min-width: 0;
+    line-height: 1.15;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -624,40 +628,27 @@
   /* Its folder left the disk: the name steps back and a mark says why. */
   .name.gone { color: var(--color-muted-foreground); }
   .missing { display: flex; flex: none; color: var(--color-danger); }
-  /* The project's mark and its fold chevron share one slot: the mark gives way
-     to the chevron while a pointer or the keyboard is on the header. */
-  .mark {
-    display: grid;
-    flex: none;
-    place-items: center;
-  }
-  .mark > :global(*) {
-    grid-area: 1 / 1;
-    transition:
-      opacity var(--dur-2) var(--ease-out-quint),
-      transform var(--dur-2) var(--ease-out-quint);
-  }
-  .mark .fold-caret {
-    opacity: 0;
-    color: var(--color-muted-foreground);
-  }
-  @media (hover: hover) {
-    .head:hover .mark > :global([data-testid='project-tile']) { opacity: 0; }
-    .head:hover .mark .fold-caret { opacity: 1; }
-  }
-  .toggle:focus-visible .mark > :global([data-testid='project-tile']) { opacity: 0; }
-  .toggle:focus-visible .mark .fold-caret { opacity: 1; }
-  @media (prefers-reduced-motion: reduce) {
-    .mark > :global(*) { transition: none; }
-  }
+  .toggle .fold-caret { color: var(--color-muted-foreground); }
   /* The machine, once two are listed: its icon before the name, its name and state in the tooltip. */
   .host { display: flex; flex: none; color: var(--color-muted-foreground); }
   .host-name { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   /* The rows under it carry no machine icon, so the header says the machine is unreachable. */
   .host.away { color: var(--color-danger); }
-  .head :global(.counters) { flex: 0 1000 auto; min-width: min-content; }
-  /* Narrow, the archived count is a row over its fold (ProjectThreadCounters.svelte `place="archived"`), which names it already. */
-  @container sidebar (max-width: 263.98px) { .archived-label { display: none; } }
+  /* Reserve the numbers first. Give spare room to their words before stretching the toggle:
+     shrinking both from max-content can truncate the project name by a fraction of a pixel. */
+  .head :global(.counters) { flex: 1000 0 min-content; max-width: max-content; }
+  /* A folded card adds the total beside the chevron. If the numbers would crowd out the
+     names, let them wrap together. The menu keeps its slot on the first line. */
+  .head.collapsed { height: auto; flex-wrap: wrap; row-gap: 0; padding-right: calc(var(--icon-button-target) + 4px); }
+  .collapsed .toggle { flex: 2 1 min-content; }
+  .collapsed .names { width: 44px; flex: auto; max-width: max-content; }
+  .head.collapsed :global(.counters) { flex-grow: 1; margin-left: auto; }
+  .collapsed .project-actions { position: absolute; right: 2px; top: 3px; margin-right: 0; }
+  @container sidebar (max-width: 280px) {
+    .toggle { gap: 4px; padding-right: 0; }
+    .offline { padding-left: 26px; }
+    .archived-label { display: none; }
+  }
   /* The menu keeps its slot at the right end even while hidden, so it sits at the same place on every project and
      the counters never move under the pointer. */
   .project-actions {
