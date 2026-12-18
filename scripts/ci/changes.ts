@@ -1,14 +1,15 @@
 import { appendFileSync } from 'node:fs';
+import { assignShards, e2eFiles, NATIVE, readDurations } from './e2e-shards.ts';
 
 /** The workflows a `ci` run executes: itself and the ones it calls. */
 export const CI_WORKFLOWS = ['.github/workflows/ci.yml', '.github/workflows/desktop.yml', '.github/workflows/server-verify.yml', '.github/workflows/android-server.yml'];
 
 /**
- * Scripts only the nightly, a release or another workflow outside
- * CI_WORKFLOWS runs, or only their tests import. `changes.test.ts` fails when
+ * Scripts only the nightly, a release, another workflow outside CI_WORKFLOWS
+ * or a person runs, or only their tests import. `changes.test.ts` fails when
  * a job of CI_WORKFLOWS or a package starts using one.
  */
-export const REPOSITORY_SCRIPTS = ['changelog.ts', 'commit-ci.ts', 'feature-modules.ts', 'nightly-retry.ts', 'nightly.ts', 'pr-comment.ts', 'pr-title.ts', 'server-provenance.ts', 'version-note.ts'].map((name) => `scripts/ci/${name}`);
+export const REPOSITORY_SCRIPTS = ['changelog.ts', 'commit-ci.ts', 'feature-modules.ts', 'nightly-retry.ts', 'nightly.ts', 'pr-comment.ts', 'pr-title.ts', 'queue-health.ts', 'server-provenance.ts', 'version-note.ts'].map((name) => `scripts/ci/${name}`);
 
 /** The script tests the Windows installer job runs (desktop.yml), and the helper they share. */
 export const INSTALLER_SCRIPTS = ['installer-hooks.test.ts', 'installer-shortcuts.test.ts', 'installed-cli-windows.test.ts', 'stop-core.test.ts', 'installer-prerequisites.ts', 'installer-prerequisites.test.ts'].map((name) => `scripts/ci/${name}`);
@@ -102,6 +103,8 @@ export function needsWorkflowLint(files: string[]): boolean {
 /** Protection and shared inputs need the actual Windows boundary, including on pull requests. */
 export function needsNativeWindows(files: string[]): boolean {
   return files.some((file) => /^packages\/core\/(src\/(platform\/|execution-|drivers\/(?:[^/]+\/)?protected[^/]*\.ts$|contacts\/native-execution\.ts$)|bin\/install-windows-sandbox\.ts$|test\/protected)/.test(file)
+    // Both native helpers run its opt-in provider scope tests in ci.yml.
+    || file === 'packages/core/test/shared-access.test.ts'
     || ['package.json', 'bun.lock', '.github/workflows/ci.yml', '.github/actions/setup/action.yml', 'scripts/ci/changes.ts', 'scripts/ci/changes.test.ts'].includes(file))
     || Object.values(affectedChecks(files)).every(Boolean);
 }
@@ -115,30 +118,42 @@ const LINUX_X64: Platform = { id: 'linux-x64', name: 'Linux x64', runner: 'ubunt
 const LINUX_ARM64: Platform = { id: 'linux-arm64', name: 'Linux arm64', runner: 'ubuntu-22.04-arm' };
 const MACOS_ARM64: Platform = { id: 'macos-arm64', name: 'macOS arm64', runner: 'macos-15' };
 const MACOS_X64: Platform = { id: 'macos-x64', name: 'macOS x64', runner: 'macos-15', target: 'x86_64-apple-darwin' };
-const PORTABLE_QUEUE = [LINUX_X64, MACOS_ARM64];
+// The merge queue builds no Mac and no arm64 package: main does, after the merge.
+const PORTABLE_QUEUE = [LINUX_X64];
 export const PORTABLE_ALL = [LINUX_X64, LINUX_ARM64, MACOS_ARM64, MACOS_X64];
 
-// The core suite still needs a real Intel Mac, a scarce runner: 322 to 409 s a
-// PR on 2026-10-17. The merge queue skips it like the Intel desktop leg; main
-// pushes, releases and manual runs keep it.
+// The merge queue runs the core suite where every pull request's users are and
+// where its jobs start at once: Linux x64 and Windows. Three groups of the old
+// matrix asked for nine Mac jobs where the organization gets five at a time, so
+// a group's Mac suite ended up to 70 minutes after it started, and that suite
+// failed in 54 of the 210 groups that reached a verdict from 2026-12-15 to
+// 2026-12-17. Main pushes, releases and manual runs keep the Linux arm64 and
+// both Mac suites, the Intel one on a scarce runner (322 to 409 s a PR on
+// 2026-10-17): a failure only they can see shows on main, which the nightly
+// publishes from only when green.
 // `shards` splits a runner's files over that many jobs, cut on recorded seconds
 // (scripts/ci/core-shards.ts): Linux x64 gates every pull request and Windows
-// is the slowest suite; both Macs' ran out of their 15 minutes. Each shard
+// is the slowest suite; both Macs' and Linux arm64's ran out of their 15 minutes. Each shard
 // is a job of its own in ci.yml.
 export type CoreRunner = { os: string; name: string; shards?: number };
 const CORE_QUEUE: CoreRunner[] = [
   { os: 'ubuntu-24.04', name: 'Linux x64', shards: 2 },
-  { os: 'ubuntu-24.04-arm', name: 'Linux arm64' },
   { os: 'windows-2025', name: 'Windows x64', shards: 2 },
-  { os: 'macos-15', name: 'macOS arm64', shards: 2 },
 ];
-export const CORE_ALL: CoreRunner[] = [...CORE_QUEUE, { os: 'macos-15-intel', name: 'macOS x64', shards: 3 }];
+export const CORE_ALL: CoreRunner[] = [
+  CORE_QUEUE[0]!,
+  { os: 'ubuntu-24.04-arm', name: 'Linux arm64', shards: 2 },
+  CORE_QUEUE[1]!,
+  { os: 'macos-15', name: 'macOS arm64', shards: 2 },
+  { os: 'macos-15-intel', name: 'macOS x64', shards: 3 },
+];
 
 // `queue` gates a merge in the merge queue, `warm` follows it on main, `full`
-// is a release or a manual run. Main runs the extra portable architectures,
-// the Intel Mac core suite, and refreshes caches. `pr`, a pull request draft
+// is a release or a manual run. Main runs the Mac and arm64 packages and core
+// suites the queue leaves out, and refreshes caches. `pr`, a pull request draft
 // or ready, normally runs the Linux checks; protection inputs add native
-// Windows. The queue runs the rest on top of main (docs/internals/ci.md#pull-request-runs).
+// Windows. The queue runs the Windows and Linux x64 rest on top of main
+// (docs/internals/ci.md#pull-request-runs).
 // A push event alone provides no proof that its tree passed PR tests, so every
 // mode runs the affected suites. A main push compares with the last main commit
 // whose CI passed, not the previous push: a cancelled or failed run's changes
@@ -157,7 +172,8 @@ export function ciMode(event: string, force: boolean): Mode {
 // A pull request keeps the Linux core suite, type checks, UI tests, focused
 // checks and its bundle sizes; protection inputs also select Windows
 // core/native tests and browser inputs add a focused desktop/phone shard.
-// macOS, desktop packages, full E2E, stress, Docker and APKs wait for the queue.
+// Desktop packages, full E2E, stress, Docker and APKs wait for the queue;
+// macOS and Linux arm64 for main.
 const CORE_PR: CoreRunner[] = CORE_QUEUE.slice(0, 1);
 
 type Plan = ReturnType<typeof affectedChecks> & {
@@ -167,6 +183,7 @@ type Plan = ReturnType<typeof affectedChecks> & {
   e2ePr: boolean;
   portable: string;
   coreRunners: string;
+  skipE2E?: string;
 };
 
 export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nativeWindows = false): Plan {
@@ -187,6 +204,68 @@ export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nati
     e2ePr: false,
     portable: JSON.stringify(mode === 'queue' ? PORTABLE_QUEUE : PORTABLE_ALL),
     coreRunners: JSON.stringify(mode === 'queue' ? CORE_QUEUE : CORE_ALL),
+  };
+}
+
+// A queue base can itself be another pending group. Only narrow queue jobs
+// when both the event diff and every change since main are isolated test edits.
+export function queueTests(base: string, head = 'HEAD', main = 'refs/remotes/origin/main', cwd = process.cwd()): string[] | undefined {
+  function git(...args: string[]) {
+    const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+    return result.exitCode === 0 ? result.stdout.toString() : undefined;
+  }
+  if (git('merge-base', '--is-ancestor', base, head) === undefined) return;
+  const start = git('merge-base', '--all', main, base)?.trim();
+  if (!start || !/^[a-f0-9]{40}$/.test(start)) return;
+  const files = new Set<string>();
+  const ranges = [[base, head] as const];
+  if (start !== base) ranges.push([start, base]);
+  for (const [from, to] of ranges) {
+    // No rename detection: moves, additions, deletions and symlinks all fall back.
+    const raw = git('diff', '--raw', '--no-renames', '-z', from, to);
+    if (!raw?.endsWith('\0')) return;
+    const entries = raw.slice(0, -1).split('\0');
+    for (let i = 0; i < entries.length; i += 2) {
+      const file = entries[i + 1];
+      if (!/^:100644 100644 [a-f0-9]+ [a-f0-9]+ M$/.test(entries[i]!) ||
+          !file || !/^(packages\/core\/test|tests\/e2e)\/[a-zA-Z0-9_-]+\.test\.ts$/.test(file)) return;
+      // ALLGREEN requires each predecessor to pass its own jobs. Validate
+      // both ranges, but schedule only the entries edited by this group.
+      if (from === base) files.add(file);
+    }
+  }
+  return [...files];
+}
+
+// shell.test.ts spawns these again with BOITE_E2E_SHELL_EXE set.
+const nativeBrowserTests = ['browser-parity', 'browser-remote', 'browser-placement'].map(name => `tests/e2e/${name}.test.ts`);
+
+function skippedBrowserShards(entries: string[]): string | undefined {
+  if (!entries.length) return '';
+  const files = e2eFiles();
+  if (entries.some(file => !files.includes(file))) return;
+  return assignShards(files, readDurations().seconds, 5)
+    .flatMap((shard, index) => shard.files.some(file => entries.includes(file)) ? [] : [index + 1]).join(',');
+}
+
+export function queuePlan(checks: ReturnType<typeof affectedChecks>, nativeWindows: boolean, tests?: string[]) {
+  if (!tests?.length) return plan(checks, 'queue', nativeWindows);
+  const jobs = plan(checks, 'queue', nativeWindows || needsNativeWindows(tests));
+  const browser = tests.filter(file => file.startsWith('tests/e2e/') && file !== NATIVE);
+  const skipE2E = skippedBrowserShards(browser);
+  if (skipE2E === undefined) return jobs;
+  const core = tests.filter(file => file.startsWith('packages/core/test/')).map(file => file.slice('packages/core/test/'.length));
+  // Core test entries feed neither the sidecar nor browser fixtures. Keep
+  // both UI shards for Core edits (one type-checks Core).
+  return {
+    ...jobs,
+    desktop: tests.includes(NATIVE) || browser.some(file => nativeBrowserTests.includes(file)),
+    e2e: browser.length > 0,
+    skipE2E,
+    stress: false,
+    server: false,
+    portable: '[]',
+    queueCoreTests: JSON.stringify(core),
   };
 }
 
@@ -221,20 +300,25 @@ if (import.meta.main) {
   const mainPush = process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/main';
   const base = force ? undefined : mainPush ? await mainBase(head) : process.env.BASE_SHA;
   if (mainPush && base) console.log(`Comparing with ${base}, the last main commit whose CI passed`);
+  const mode = ciMode(process.env.GITHUB_EVENT_NAME ?? '', force);
+  let tests: string[] | undefined;
   let checks = affectedChecks(['unknown']);
   let workflows = true;
   let nativeWindows = true;
   if (!force && base && /^[a-f0-9]{40}$/.test(base) && !/^0+$/.test(base)) {
     // A move between packages affects both its old and new runtime.
     const diff = Bun.spawnSync(['git', 'diff', '--no-renames', '--name-only', '-z', base, 'HEAD'], { stdout: 'pipe', stderr: 'pipe' });
-    if (diff.exitCode !== 0) throw new Error(diff.stderr.toString());
-    const files = diff.stdout.toString().split('\0').filter(Boolean);
-    checks = affectedChecks(files);
-    workflows = needsWorkflowLint(files);
-    nativeWindows = needsNativeWindows(files);
+    if (diff.exitCode !== 0) console.warn('::warning::Cannot read change history, running every check');
+    else {
+      const files = diff.stdout.toString().split('\0').filter(Boolean);
+      checks = affectedChecks(files);
+      workflows = needsWorkflowLint(files);
+      nativeWindows = needsNativeWindows(files);
+      if (mode === 'queue') tests = queueTests(base);
+    }
   }
-  const mode = ciMode(process.env.GITHUB_EVENT_NAME ?? '', force);
-  const output = Object.entries({ ...plan(checks, mode, nativeWindows), workflows, mode }).map(([key, value]) => `${key}=${value}\n`).join('');
+  const jobs = mode === 'queue' ? queuePlan(checks, nativeWindows, tests) : plan(checks, mode, nativeWindows);
+  const output = Object.entries({ ...jobs, workflows, mode }).map(([key, value]) => `${key}=${value}\n`).join('');
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output);
   process.stdout.write(output);
 }

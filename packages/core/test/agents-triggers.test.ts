@@ -949,17 +949,23 @@ test('file events arriving during cooldown coalesce and dispatch once cooldown e
   mkdirSync(folder);
   const project = await owner.call('projects.add', { path: folder, name: 'Project' });
   const { agent, threadId } = await makeAgent(h, owner, { projectIds: [project.id] });
-  const { trigger } = await saveWatching(folder, agent.id, { kind: 'file', projectId: project.id, patterns: ['*.txt'], debounceMs: 50 });
+  const { trigger, seen } = await saveWatching(folder, agent.id, { kind: 'file', projectId: project.id, patterns: ['*.txt'], debounceMs: 50 });
+  const queuedPaths = () => {
+    const event = h.core.workforce.triggers.queued(trigger.id);
+    return event?.kind === 'file' ? event.paths : [];
+  };
 
-  writeFileSync(join(folder, 'first.txt'), '');
+  await writeUntilSeen(seen, 'first.txt', () => writeFileSync(join(folder, 'first.txt'), ''));
   await waitFor(() => driver.prompts.get(threadId)?.length === 2 && settled(h, threadId));
   const firstFiredAt = read(trigger).lastFiredAt!;
 
-  writeFileSync(join(folder, 'during-1.txt'), '');
+  await writeUntilSeen(seen, 'during-1.txt', () => writeFileSync(join(folder, 'during-1.txt'), ''));
   await waitFor(() => read(trigger).lastOutcome === 'queued');
   expect(read(trigger).lastFiredAt).toBe(firstFiredAt);
-  writeFileSync(join(folder, 'during-2.txt'), '');
-  await Bun.sleep(100);
+  // The second event joins the queued one once its debounce and root check end, which a loaded runner takes its time over.
+  await writeUntilSeen(seen, 'during-2.txt', () => writeFileSync(join(folder, 'during-2.txt'), ''));
+  await waitFor(() => queuedPaths().includes('during-2.txt'));
+  expect(queuedPaths()).toContain('during-1.txt');
   expect(turnsOf(h, threadId)).toHaveLength(2);
 
   oldEnough(trigger);
@@ -1014,11 +1020,11 @@ test('file triggers anchor symlinked project roots, reject ancestor symlink esca
   symlinkSync(realRoot, linkedRoot, process.platform === 'win32' ? 'junction' : 'dir');
   const linkedProject = await owner.call('projects.add', { path: linkedRoot, name: 'Linked' });
   const { agent: linkedAgent, threadId: linkedThread } = await makeAgent(h, owner, { projectIds: [linkedProject.id] });
-  const { trigger: linkedTrigger } = await saveWatching(linkedRoot, linkedAgent.id, {
+  const { trigger: linkedTrigger, seen } = await saveWatching(linkedRoot, linkedAgent.id, {
     kind: 'file', projectId: linkedProject.id, patterns: ['*.txt'], debounceMs: 50,
   });
   expect(read(linkedTrigger).watchUnavailable).toBeUndefined();
-  writeFileSync(join(realRoot, 'hello.txt'), '');
+  await writeUntilSeen(seen, 'hello.txt', () => writeFileSync(join(realRoot, 'hello.txt'), ''));
   await waitFor(() => driver.prompts.get(linkedThread)?.length === 2 && settled(h, linkedThread));
   expect(driver.prompts.get(linkedThread)!.at(-1)).toContain('hello.txt');
 

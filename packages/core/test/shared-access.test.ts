@@ -3,7 +3,8 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SharedProjectRef } from '@boite/contracts';
-import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { removeDir } from '../src/fs-retry.ts';
 import { connect } from '../src/client.ts';
 import { thrown } from './settle.ts';
 import { waitForComputeJob } from './shared-compute-fixture.ts';
@@ -17,9 +18,8 @@ const cores: TestCore[] = [], dirs: string[] = [];
 afterEach(async () => {
   for (const h of cores.splice(0).reverse()) await h.stop();
   for (const dir of dirs.splice(0)) {
-    await removeDir(dir);
-    // The harness retries transient locks silently. Surface a persistent failure.
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    // Wait out the same Windows locks as a private checkout. Surface a persistent failure.
+    if (!await removeDir(dir)) rmSync(dir, { recursive: true, force: true });
   }
 });
 async function git(h: TestCore, cwd: string, ...args: string[]) {

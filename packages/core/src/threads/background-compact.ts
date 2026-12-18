@@ -527,8 +527,8 @@ export class BackgroundCompaction {
     if (thread.sessionId === null) return null;
     // Echo has no transcript to cut: its fork is named after the turn.
     if (provider.protocol === 'echo') return { sessionId: thread.sessionId, entry: turn.id };
-    // pi's in-process extension owns the copy and its eventual swap.
-    if (provider.protocol === 'pi') return null;
+    // pi's in-process extension and DeepSeek Harness's compaction plugin own the copy and its eventual swap.
+    if (provider.protocol === 'pi' || provider.protocol === 'dsh') return null;
     if (provider.protocol !== 'claude-sdk' && getDriver(provider.protocol).forkSession === undefined) return null;
     const checkpoint = turn.checkpoint ?? null;
     return checkpoint !== null && checkpoint.sessionId === thread.sessionId && checkpoint.entry.length > 0 ? checkpoint : null;

@@ -3,10 +3,10 @@
 </p>
 <h1 align="center">boite <sub>[bwat]</sub></h1>
 <p align="center">
-  An agentic development environment (ADE) for the coding agents you already use.
+  Run coding agents on your computers and review their work from a desktop or phone.
 </p>
 <p align="center">
-  <a href="https://github.com/mtsu-dev/boite/releases">Download</a> ·
+  <a href="https://github.com/mtsu-dev/boite/releases">Downloads</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="docs/server.md">Self-host</a>
 </p>
@@ -16,41 +16,10 @@
   <img src="docs/media/boite-light.gif" alt="A finished conversation in Boite: the panel opens on its surfaces, shows the two reviewer subagents, then the code changes" width="100%" />
 </picture>
 
-## An ADE, not an IDE
-
-An IDE is built around a code editor: you write the code and an assistant
-helps. An ADE is built around agents: they write the code, you give them
-tasks, review what they did and decide what ships.
-
-Boite runs Claude Code, Codex and
-[the other supported agents](docs/supported-agents.md) with your own accounts,
-and gives each task its own conversation. Everything the task touches opens in
-a panel beside the chat: the diff, the project's files, a web page the agent
-is testing, a phone emulator, a terminal. The agents run on the computer that
-holds the project; you follow them from your desktop or your phone.
-
-## What it does
-
-- One app for every agent: pick the agent, model, effort and account per
-  conversation, and switch them mid-conversation.
-- Review beside the chat: streamed answers and tool calls next to diffs,
-  files, previews, the agent's browser and device screens.
-- Isolated tasks: give a conversation its own Git worktree and branch, and
-  follow its pull request from the same place.
-- Agents working together: subagents, workflows of delegated steps, a council
-  of models reviewing one request, and mochis, persistent agents with memory
-  and schedules.
-- Everywhere your work is: pair a phone, connect several computers into one
-  group, or run Boite as a headless server.
-- Keep control: permission prompts, usage and subscription limits per account,
-  and a task manager showing what each agent uses on each machine.
-
 ## Get started
 
-Boite is open source and in beta. The
-[download page](https://github.com/mtsu-dev/boite/releases) has builds for
-Windows, macOS and Linux, including Apple Silicon and Linux ARM64. Or install
-the latest stable release with one command:
+Boite is open source and in beta. Install the latest stable release with one
+command, or download it as in step 1:
 
 ```sh
 # Linux and macOS
@@ -66,22 +35,37 @@ irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/instal
 > Nightly prereleases are unstable and may contain bugs or unfinished changes.
 > Back up your Boite data before installing or switching channels.
 
-1. Install Boite for your system.
-2. In Settings, Providers, connect your agents. Boite installs them when it
-   can, and you sign in with your existing accounts.
-3. Open a project folder, pick a model and send a first message.
+1. [Download the latest stable release](https://github.com/mtsu-dev/boite/releases/latest)
+   for Windows, macOS or Linux. The [install guide](docs/install.md) lists
+   the packages by processor and explains when to choose Nightly.
+2. Open Settings, Providers. Choose a [supported agent](docs/supported-agents.md)
+   such as Claude Code or Codex. Boite installs it when it can. Use an
+   existing command-line login or [sign in](docs/accounts.md) from Boite.
+3. Choose Work in a folder of mine to open a project, or start in Drafts.
+   Pick a model and a [permission mode](docs/permissions.md) below the
+   message box. Send a task.
+4. Open the [right panel](docs/panel.md) and choose Changes to review the
+   diff. Open Files to read or edit a file. You can also follow the
+   [agent's browser](docs/browser.md) while it tests a page.
 
-See [installation](docs/install.md), [first steps](docs/first-steps.md),
-[phone pairing](docs/phone.md) and [updates](docs/updates.md). To run agents
-on another machine, read the [server guide](docs/server.md).
+The agent works on the machine that holds the folder. You can close the
+conversation and come back to it from a [paired phone](docs/phone.md).
+Keep the host running. To work across computers, [connect your machines](docs/machines.md)
+or [run a server](docs/server.md).
 
-## Documentation
+## Work on a project
 
-The [user guide](docs/README.md) has one short page per feature. Good places
-to start: [supported agents](docs/supported-agents.md),
-[the right panel](docs/panel.md), [subagents](docs/subagents.md),
-[machines](docs/machines.md) and [mochis](docs/mochis.md). The
-[technical reference](docs/internals/README.md) covers the implementation.
+- Give each task a [conversation](docs/conversations.md). Use a separate
+  Git worktree when two tasks need to edit the same project independently.
+- Ask [subagents](docs/subagents.md) to review different parts of a change.
+  For work that must happen in order, use a [workflow](docs/workflows.md).
+- Put recurring work on a [mochi's schedule](docs/mochis.md). Follow its
+  results in Activity and check [account limits and usage](docs/usage.md).
+- Ask a [council](docs/council.md) for independent opinions. To keep an
+  agent working until a reviewer accepts the result, set a [reviewed goal](docs/goals.md).
+
+The [user guide](docs/README.md) covers the current source tree. Some
+features may reach [Nightly](docs/updates.md) before the next stable release.
 
 ## Development
 
@@ -102,14 +86,13 @@ bun run build:shell
 
 [Build from source](docs/internals/building.md) gives the full sequence for
 each system and where the installers land.
-[Contributing](CONTRIBUTING.md) covers what we accept and the checks;
-[development](docs/internals/development.md) covers the real core, desktop
-builds and how the media on this page is recorded.
+[Contributing](CONTRIBUTING.md) covers contributions and checks. The
+[development guide](docs/internals/development.md) covers the real core, desktop
+builds and the sample project. See the [technical reference](docs/internals/README.md) for details.
 
 ## Thanks
 
-Thanks to [T3 Code](https://github.com/pingdotgg/t3code) for the inspiration behind
-boite. We definitely took stuff from there, shoutout to them!
+Thanks to [T3 Code](https://github.com/pingdotgg/t3code) for inspiring Boite.
 
 This project also follows
 [Boite Legacy](https://github.com/beboite/boite-legacy), the earlier terminal-based app.

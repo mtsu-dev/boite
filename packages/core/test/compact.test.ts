@@ -127,9 +127,18 @@ describe('automatic compaction', () => {
     const client = await h.connect();
     const { threadId } = await quiet(client);
     await client.call('settings.set', { autoCompact: { tokens: null, moments: ['turn-end'] } });
-    await turn(client, threadId, 'first');
     const compacted = client.next('turn.finished', t => t.threadId === threadId && t.execution?.operation === 'compact');
-    await turn(client, threadId, 'second');
+    // Start after settlement, before the timer can fire even on a busy runner.
+    const auto = h.core.threads.autoCompact;
+    const armed = new Promise<void>(resolve => onceArmed(threadId, resolve));
+    await Promise.all([
+      turn(client, threadId, 'first'),
+      armed.then(() => {
+        expect(auto.planned(threadId)).toBe(true);
+        h.core.threads.startTurn(threadId, 'second');
+        expect(auto.planned(threadId)).toBe(false);
+      })
+    ]);
     await compacted;
     // No size condition, so only the rule that a compaction never chains keeps this at one.
     await pause(400);

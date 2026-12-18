@@ -39,6 +39,8 @@ function routine(agentId: string, over: Partial<AgentRoutine> = {}) {
 function due(routineId: string): void {
   const current = h.core.workforce.records.get('routine', routineId);
   h.core.workforce.records.update('routine', current.id, current.revision, { ...current, nextAt: Date.now() - 1000 });
+  // A write behind the API's back wakes the scheduler as the API's own writes do; else it sleeps up to 15 s.
+  h.core.workforce.changed();
 }
 const read = (routineId: string) => h.core.workforce.records.get('routine', routineId);
 /** What a thread's system lines say. */
@@ -1182,6 +1184,7 @@ test('three [quiet] occurrences in a row tell the bot to give the routine a chec
   const plain = await routine(agent.id, { name: 'Plain' });
   const p = read(plain.id);
   h.core.workforce.records.update('routine', p.id, p.revision, { ...p, quietRun: 3, nextAt: Date.now() - 1000 });
+  h.core.workforce.changed();
   await waitFor(() => read(plain.id).lastTurnId !== null && settled(h, threadId));
   expect(sent().at(-1)).toContain('ask the user to add one in the routine\'s editor');
 }, 30_000);

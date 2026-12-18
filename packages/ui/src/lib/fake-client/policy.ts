@@ -214,6 +214,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'desktop.run': desktopOff,
   'desktop.tool': desktopOff,
   'desktop.computerUse': desktopOff,
+  'desktop.point': desktopOff,
   'agents.mail.plan': mailOff,
   'agents.mail.client': mailOff,
   'agents.mail.access': mailOff,

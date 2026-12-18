@@ -3,7 +3,7 @@ import { KEYBINDING_COMMANDS, MACHINE_SETTINGS, parseKeybindingEntry, RpcErrorCo
 import type { Settings } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
-import { gatewayQuotas } from './accounts';
+import { gatewayQuotas, syncGatewayOnlyAccounts } from './accounts';
 import { fakeCore } from './coordination';
 import { settleMachineSetting, settleSettings } from './requests';
 import { applyPolicy, checkPolicySettings } from './policy';
@@ -26,6 +26,7 @@ export function settingsMethods(ctx: FakeContext) {
       ctx.emit('settings.updated', ctx.settingsInForce());
       // As the core: another gateway starts its quotas over.
       ctx.emit('subscriptionProxy.quotasUpdated', gatewayQuotas(ctx));
+      syncGatewayOnlyAccounts(ctx);
       return ctx.settingsInForce();
     },
     'subscriptionProxy.setEnabled': async ({ enabled }) => {
@@ -36,6 +37,8 @@ export function settingsMethods(ctx: FakeContext) {
       ctx.settings = { ...ctx.settings, subscriptionProxy: { ...proxy, enabled } };
       ctx.emit('settings.updated', ctx.settingsInForce());
       ctx.emit('subscriptionProxy.quotasUpdated', gatewayQuotas(ctx));
+      // As the core: an agent that runs behind the gateway alone signs in or out with it.
+      syncGatewayOnlyAccounts(ctx);
       return ctx.settingsInForce();
     },
     'scheduler.get': async () => {
@@ -136,7 +139,10 @@ export function settingsMethods(ctx: FakeContext) {
     // As `LimitResumes`: automatic resume off cancels every limit resume, planned or still open to a switch.
     if (ctx.settings.autoResumeLimitedThreads === false) cancelLimitRetries(ctx, 'automatic resume was turned off');
     settleSettings(ctx, ctx.settingsInForce());
-    if (checked.patch.subscriptionProxy) ctx.emit('subscriptionProxy.quotasUpdated', gatewayQuotas(ctx));
+    if (checked.patch.subscriptionProxy) {
+      ctx.emit('subscriptionProxy.quotasUpdated', gatewayQuotas(ctx));
+      syncGatewayOnlyAccounts(ctx);
+    }
     return ctx.settingsInForce();
   }
   return methods;

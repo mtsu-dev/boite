@@ -224,6 +224,13 @@ export const ANTIGRAVITY_TOOLS: readonly string[] = ['list_directory', 'search_d
   'ask_question', 'generate_image', 'search_web', 'read_url_content', 'schedule', 'finish'];
 export const ANTIGRAVITY_LIGHT_TOOLS: readonly string[] = ['run_command', 'view_file', 'create_file', 'edit_file', 'find_file', 'search_directory', 'list_directory'];
 
+/**
+ * What `light` keeps of DeepSeek Harness's tools (`dsh-tool-fs`, `dsh-tool-fs-search`, `dsh-tool-bash`,
+ * `dsh-tool-pwsh`, 0.3.0-rc.3). `edit` and `apply_patch` are both offered by default; `read_image` registers only
+ * where an attachment store is mounted, and `pwsh` only on Windows: a name the agent does not offer is ignored.
+ */
+export const DSH_LIGHT_TOOLS: readonly string[] = ['bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep'];
+
 const ALL: ContextAbility = { instructions: 'all', mcp: 'all', hooks: 'all', tools: 'subset', light: LIGHT_TOOLS };
 const NOTHING: ContextAbility = { instructions: 'none', mcp: 'none', hooks: 'none', tools: 'none' };
 
@@ -235,6 +242,9 @@ const NOTHING: ContextAbility = { instructions: 'none', mcp: 'none', hooks: 'non
  */
 export function contextAbility(provider: Omit<ContextProvider, 'name'>): ContextAbility {
   if (provider.protocol === 'claude-sdk' || provider.protocol === 'echo') return ALL;
+  // DeepSeek Harness starts from a profile its driver writes: instructions, MCP servers and hooks are rows it leaves
+  // out, and `tool-registry-native`'s `allow` keeps any list of its tool names.
+  if (provider.protocol === 'dsh') return { ...ALL, light: DSH_LIGHT_TOOLS };
   // pi has no switch for its SYSTEM.md, and loads an extension named on its command line even under --no-extensions.
   if (provider.protocol === 'pi') {
     const args = Object.values(provider.profiles ?? {}).flatMap(profile => profile?.launch?.args ?? []);

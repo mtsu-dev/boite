@@ -238,7 +238,7 @@ export class ThreadCards {
   readonly ownerOnly = new Set<RequestId>();
   #ownerAnswers(questionId: RequestId, by: string): void {
     if (by === 'user') return;
-    if (this.ownerOnly.has(questionId)) throw refused('only the owner answers this card', { questionId });
+    if (this.questions.get(questionId)?.request.modelSwitch || this.ownerOnly.has(questionId)) throw refused('only the owner answers this card', { questionId });
     if (this.questions.get(questionId)?.request.decision !== undefined) throw refused(`only the owner answers a decision card; ${by} cannot`, { questionId, by });
     if (this.questions.get(questionId)?.request.mailAccess !== undefined) throw refused(`only the owner answers a mailbox access card; ${by} cannot`, { questionId, by });
   }
@@ -318,6 +318,16 @@ export class ThreadCards {
   /** An asynchronous card answered: folded where it was drawn, and the answer goes to the agent as a message. */
   #settleAsync(pending: PendingQuestion, answer: QuestionAnswer, by: string): void {
     const request = pending.request;
+    // A model card changes the picker only. Never steer or wake a conversation with its answer.
+    if (request.modelSwitch) {
+      this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
+        this.#recordAnswer(request, answer, by);
+        this.#foldAsyncCard(request.id, answer);
+      })());
+      this.#asyncChanged(request.threadId);
+      pending.resolve(answer);
+      return;
+    }
     const text = request.agentSetting === undefined ? answerTextOf(request, answer) : this.#core.workforce.settingCards.answerText(request.agentSetting, answer);
     const prompt = `> ${request.text}\n\n${text}`;
     this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
@@ -549,6 +559,7 @@ export class ThreadCards {
       options: ask.options,
       allowText: ask.allowText,
       multiple: ask.multiple,
+      ...(ask.modelSwitch ? { modelSwitch: true as const } : {}),
       ...(ask.async === true ? { async: true } : {}),
       ...(ask.setting === undefined ? {} : { setting: ask.setting }),
       ...(ask.agentSetting === undefined ? {} : { agentSetting: ask.agentSetting }),
@@ -584,6 +595,7 @@ export class ThreadCards {
   restoreAsyncQuestions(): number {
     let restored = 0;
     for (const request of this.#core.journal.openAsyncQuestions()) {
+      if (request.modelSwitch) { this.#closeUnanswered(request); continue; }
       if (this.questions.has(request.id) || this.#core.journal.getThread(request.threadId)?.archived !== false) continue;
       for (const message of this.#core.journal.walkTurnMessages(request.threadId, request.turnId, { blobs: false })) {
         const partIndex = message.parts.findIndex(part => part.type === 'question' && part.questionId === request.id && (part.answer ?? null) === null);

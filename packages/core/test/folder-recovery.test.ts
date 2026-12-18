@@ -324,15 +324,32 @@ test('a fresh worktree undone by a removal keeps the branch it checked out again
   expect(git(project.path, 'branch', '--list', 'boite/kept-work')).toContain('boite/kept-work');
 });
 
-test('a thread archived while its fresh worktree is being made keeps its row and leaves no checkout behind', async () => {
+test.each(['inspection', 'checkout'])('a thread archived during worktree recovery keeps its row and leaves no checkout behind (%s)', async phase => {
   const project = await folderProject('repo', true);
   const lost = await lostWorktree(project.id, project.path);
   await rejection(client.call('turns.start', { threadId: lost.id, prompt: 'first try' }));
   const worktreesBefore = git(project.path, 'worktree', 'list');
 
-  const recovering = rejection(client.call('threads.recoverFolder', { threadId: lost.id, action: 'worktree' }));
-  await client.call('threads.archive', { threadId: lost.id, archived: true });
-  expect((await recovering).reason).toMatchObject({ rpc: { data: { field: 'threadId' } } });
+  const trees = harness.core.worktrees;
+  const archive = () => client.call('threads.archive', { threadId: lost.id, archived: true });
+  if (phase === 'inspection') {
+    // Archive can stop the thread's Git process before it produces any diagnostic.
+    const run = trees.git.bind(trees);
+    trees.git = async (...args) => {
+      if (args[0] !== lost.id || args[2][0] !== 'worktree' || args[2][1] !== 'list') return run(...args);
+      await archive();
+      return { code: 1, stdout: '', stderr: '' };
+    };
+  } else {
+    const add = trees.add.bind(trees);
+    trees.add = async (...args) => {
+      const placed = await add(...args);
+      await archive();
+      return placed;
+    };
+  }
+  const recovering = await rejection(client.call('threads.recoverFolder', { threadId: lost.id, action: 'worktree' }));
+  expect(recovering.reason).toMatchObject({ rpc: { data: { field: 'threadId' } } });
   expect(harness.core.threads.require(lost.id as never)).toMatchObject({ archived: true, cwd: lost.cwd });
   expect(git(project.path, 'worktree', 'list')).toBe(worktreesBefore);
 });

@@ -1,4 +1,4 @@
-import { afterEach, expect } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
 import { test } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
 import ConnectFlow from './ConnectFlow.svelte';
@@ -37,4 +37,24 @@ test('the sign-in for more models opens the agent\'s own sign-in on its account'
   flushSync();
   (document.querySelector('[data-testid=connect-sign-in-more]') as HTMLButtonElement).click();
   await expect.poll(() => store.loginTerminals).toEqual(['a-opencode-v2']);
+});
+
+test('an agent that runs only through Douane sends you to Douane, then closes', async ({ createStore }) => {
+  localStorage.clear();
+  const { store, client } = createStore({ delayMs: 0 });
+  store.attach(client);
+  await store.connect();
+  const shown = vi.spyOn(store, 'showSettings');
+  mounted = mount(ConnectFlow, { target: document.body, props: { store } });
+  store.openConnect('dsh');
+  flushSync();
+  const step = document.querySelector('[data-testid=connect-step]');
+  expect(step?.getAttribute('data-step')).toBe('gateway');
+  expect(step?.textContent).toContain('DeepSeek Harness runs only through Douane.');
+  // Nothing of its own to sign in to or check again: the one way on is the gateway.
+  expect([...step!.querySelectorAll('button')].map((button) => button.getAttribute('data-testid'))).toEqual(['connect-gateway']);
+  (step!.querySelector('[data-testid=connect-gateway]') as HTMLButtonElement).click();
+  flushSync();
+  expect(store.connectDialog).toBeNull();
+  expect(shown).toHaveBeenCalledWith('accounts', 'subscription-proxy', { flash: true });
 });

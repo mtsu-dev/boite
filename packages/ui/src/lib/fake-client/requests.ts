@@ -257,7 +257,7 @@ export function drawAsync(
   thread: Thread,
   turn: Turn,
   running: Message | null,
-  asked: { text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; team?: TeamAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk }
+  asked: { modelSwitch?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; team?: TeamAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk }
 ): string {
   const questionId = `qst-${++ctx.seq}`;
   const text = asked.text;
@@ -279,6 +279,7 @@ export function drawAsync(
     resolve: (answer) => {
       settleQuestion(ctx, thread, host, partIndex, request, answer);
       countOpenQuestions(ctx, thread);
+      if (asked.modelSwitch) { ctx.agentModels.answer(questionId, answer?.optionIds[0]); return; }
       if (answer === null) return;
       settledDecision(ctx, request, answer);
       if (asked.decision) {

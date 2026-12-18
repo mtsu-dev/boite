@@ -390,7 +390,7 @@ export const strings = {
     questionSkip: 'Skip question',
     /** After the pager of several questions, where there is room: the title of the one it goes to next. */
     questionUpNext: 'Next: {title}',
-    questionOpenPage: 'Open',
+    questionOpenPage: 'Open the page',
     questionWrite: 'Answer in writing',
     /** The timeline's line for a question waiting in the dock at the top of the composer, where it is answered. */
     questionDocked: 'Answer below',

@@ -126,9 +126,13 @@ test('a view published during a turn is drawn at the end of the finished answer,
         await page.waitFor(`${READY} && document.querySelector("[data-testid=inline-view] iframe").src.split("#")[0] !== ${JSON.stringify(address.split('#')[0])}`);
       }
 
-      await page.send('Page.reload', {});
+      await page.reload();
       await page.waitFor('document.querySelector("[data-testid=status-connection]")?.dataset.state === "ready"');
-      if (mobile) await mobileAction(page, 'mobile-conversations');
+      if (mobile) {
+        // The phone briefly shows the list before restoring the conversation over it.
+        await page.waitFor('document.querySelector("[data-testid=mobile-back]")');
+        await mobileAction(page, 'mobile-conversations');
+      }
       await page.click(mobile ? `[data-testid="mobile-thread-${thread.id}"]` : `[data-thread-id="${thread.id}"]`);
       await page.waitFor(READY);
       expect(await page.evaluate('!!Array.from(document.querySelectorAll("[data-testid=message]")).at(-1)?.querySelector("[data-testid=inline-view]")')).toBe(true);

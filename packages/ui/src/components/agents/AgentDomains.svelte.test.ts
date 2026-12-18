@@ -140,7 +140,6 @@ test('a card saves its name, role and rules to the notebook alone; a stale card 
   const refusal = one('[data-testid="agent-domain-refusal"]', card('bea'))!.textContent!;
   // Its one part holds 32,000 characters less its heading line and the blank line under it.
   expect(refusal).toMatch(/^Too long: 40,\d{3} characters for the 31,977 its notebook holds\. Shorten a field\./);
-  expect(32_000 - '# bea: domain of Bea'.length - 3).toBe(31_977);
   expect(one('[data-testid="agent-domain-reload"]', card('bea'))).toBeNull();
 
   // A line its notebook reads as a heading is caught before anything is sent.

@@ -1,6 +1,7 @@
 /** The seeded state: two projects, four threads and an archived one, one of each interesting state. */
 import type { PermissionRequest, QuestionRequest } from '@boite/contracts';
 import { seedAccounts } from './accounts-seed';
+import { syncGatewayOnlyAccounts } from './accounts';
 import { QUESTION_OPTIONS, QUESTION_TEXT } from './conversation';
 import { T0 } from './shared';
 import { heavyThread } from './heavy-thread';
@@ -68,6 +69,8 @@ export function seed(ctx: FakeContext): void {
   const { providers, accounts } = seedAccounts();
   ctx.providers = providers;
   ctx.accounts = accounts;
+  // A `?gateway=douane&gatewayOn=1` demo starts DeepSeek Harness signed in, as the core reads it.
+  syncGatewayOnlyAccounts(ctx, false);
 
   const { finished, running, waiting, unread } = seedThreads();
   finished.memoryEvents = [{ threadId: finished.id, kind: 'killed', reason: 'thread-quota', limitBytes: 9728 * 1048576, exe: 'cargo.exe', bytes: 2147483648, state: 'critical', at: finished.updatedAt + 1 }];

@@ -320,7 +320,7 @@ export const fr: Translation = {
     questionEarlierOne: 'Voir 1 choix précédent',
     questionSkip: 'Passer la question',
     questionUpNext: 'Ensuite : {title}',
-    questionOpenPage: 'Ouvrir',
+    questionOpenPage: 'Ouvrir la page',
     questionWrite: 'Répondre par écrit',
     questionDocked: 'Réponse en bas',
     questionOpen: 'Y répondre',

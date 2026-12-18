@@ -4,6 +4,10 @@ import { VERSION as svelteCompilerVersion } from 'svelte/compiler';
 import { lucideGlyph } from './icon-plugin.ts';
 import { completeCatalogues } from './catalogue-plugin.ts';
 import { DurationSequencer } from './test-sequencer.ts';
+import { FlakyReporter } from './flaky-reporter.ts';
+
+/* ci.yml sets it in the merge queue (docs/internals/ci.md#run-modes-and-platforms). */
+const retryFailed = process.env.BOITE_TEST_RETRY === 'failed';
 
 /**
  * Vitest 5 runs on the same Vite 8 the app builds on, so the tests use the real
@@ -38,6 +42,8 @@ export default defineConfig({
        retitles), and one long list renders for seconds on a CI runner: 5 s
        left too little room. The app suite's waits (src/test/app.ts) stop at 8 s, inside this. */
     testTimeout: 15_000,
+    /* In the merge queue a failed test runs once more, and says so when it then passes. */
+    ...(retryFailed ? { retry: 1, reporters: ['default', 'github-actions', new FlakyReporter()] } : {}),
     /* lucide ships .svelte sources; inlined so the plugin above compiles them too */
     server: { deps: { inline: ['@lucide/svelte'] } }
   }

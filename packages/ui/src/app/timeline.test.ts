@@ -1,7 +1,7 @@
 import { expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { store } from '../lib/store.svelte';
-import { SEEDED_THINKING, STREAMED_TOOL_INPUT, query, sendPrompt, test, waitFor } from '../test/app';
+import { SEEDED_THINKING, STREAMED_TOOL_INPUT, query, sendPrompt, test, waitFor, mountOnFake } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 
@@ -268,4 +268,52 @@ test('a finished thread ends on one footer under the last message: how long it w
   expect(last.contains(footer)).toBe(true);
   expect(last.textContent!.match(/Worked for/g)).toHaveLength(1);
   expect(last.nextElementSibling?.textContent ?? '').not.toMatch(/Worked for/);
+});
+
+test('a question answered while the agent works leaves the composer and its receipt stays in the transcript, the field in place', async () => {
+  await mountOnFake();
+  const threadId = store.openThread!.id;
+  const question = await store.client!.call('questions.ask', { threadId, text: 'Which checks?', options: ['Unit', 'Browser'] });
+  await waitFor(() => document.querySelector('[data-testid=composer] [data-testid=question-option]') !== null);
+  // The agent keeps working while the question waits (`boite ask`).
+  store.openThread!.status = 'running';
+  query<HTMLButtonElement>('[data-testid=question-option]').click();
+  // While a question waits, the turn's Stop lives on the foot's line, never in the field; the composer's Answer sends.
+  await waitFor(() => document.querySelector<HTMLButtonElement>('[data-testid=composer-send][data-answers]')?.disabled === false);
+  expect(document.querySelector('[data-testid=question-submit]')).toBeNull();
+  expect(document.querySelector('[data-testid=composer-stop]')).toBeNull();
+  await waitFor(() => document.querySelector('[data-testid=agent-dock-stop]') !== null);
+  const field = query('[data-testid=composer-input]');
+  query<HTMLButtonElement>('[data-testid=composer-send]').click();
+  await waitFor(() => !store.pendingQuestions.some((pending) => pending.id === question.questionId));
+  // Gone from the composer at once, nothing left in its place.
+  await waitFor(() => document.querySelector('[data-testid=thread-decision]') === null);
+  await waitFor(() => document.querySelector('[data-testid=timeline] [data-testid=question-verdict]') !== null);
+  expect(query('[data-testid=timeline] [data-testid=question-verdict]').textContent?.trim()).toBe('You answered: Unit');
+  // The same field, never remounted by the card's change.
+  expect(query('[data-testid=composer-input]')).toBe(field);
+});
+
+test('a permission left pending is read back on connect and answered from its card', async ({ app: _app }) => {
+  // Nothing streamed here: the request comes from permissions.list, not the event.
+  await waitFor(() => store.pendingPermissions.some((p) => p.threadId === 't-bench'));
+  await waitFor(() => document.querySelector('[data-thread-id="t-bench"]') !== null);
+
+  query<HTMLButtonElement>('[data-thread-id="t-bench"]').click();
+  await waitFor(() => store.openThread?.id === 't-bench');
+  // It is a card at the end of the timeline, the only card that decides it.
+  await waitFor(() => document.querySelector('[data-testid=timeline] [data-testid=permission-card]') !== null);
+  expect(query('[data-testid=permission-card]').getAttribute('data-decision')).toBe('pending');
+  expect(document.querySelectorAll('[data-testid=permission-card]')).toHaveLength(1);
+  // The technical details sit behind the "i".
+  query<HTMLButtonElement>('[data-testid=permission-input]').click();
+  await waitFor(() => document.querySelector('[data-testid=permission-input-text]') !== null);
+  expect(query('[data-testid=permission-input-text]').textContent).toContain('run.ts');
+
+  query<HTMLButtonElement>('[data-testid=permission-allow]').click();
+  await waitFor(() => query('[data-testid=permission-card]').getAttribute('data-decision') === 'allow');
+  expect(store.pendingPermissions.some((p) => p.threadId === 't-bench')).toBe(false);
+  // The receipt: the verdict, then what was allowed, on one line.
+  expect(query('[data-testid=permission-verdict]').textContent?.trim()).toBe('Allowed:');
+  expect(query('[data-testid=permission-sentence]').textContent).toMatch(/^Allowed: \S/);
 });

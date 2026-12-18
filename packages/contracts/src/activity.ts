@@ -16,7 +16,7 @@ import type { ThreadSummary } from './threads';
  * user, failed, finished something not read yet, waits for a slot, ended its
  * turn waiting on the agents it delegated to, or ended it with work still
  * running in the background (a monitor, a shell), or watching a pull request
- * whose checks still run. A delegated agent whose
+ * not merged yet. A delegated agent whose
  * background work ended without waking it is `interrupted`. Null for a thread
  * at rest the user has seen, which shows when it was last used.
  */
@@ -34,7 +34,7 @@ export function needsUser(thread: Pick<ThreadSummary, 'status' | 'openQuestions'
 }
 
 /** What a parent's delegated agents add to its state: how many are at work, and how many wait on the user. */
-export type Delegated = number | { count: number; asking: number } | null;
+export type Delegated = number | Pick<WorkingChildren, 'count' | 'asking' | 'watching'> | null;
 
 /**
  * `delegated`: how many of the thread's delegated agents still have a turn
@@ -66,24 +66,31 @@ export function threadState(thread: ThreadStateFields, delegated: Delegated = 0)
       if (kinds.length > 0) return kinds.every(kind => kind === 'monitor') ? 'monitoring' : 'background';
       // The work ended a moment ago and its wake turn has not started yet.
       if (wait?.state === 'waiting') return 'background';
-      // A pull request whose checks still run will wake it: not done yet, read or not.
-      if (thread.pullRequestWatches?.some(pullRequestWatchWaits)) return 'watching';
+      // A watched pull request not merged yet will wake it (checks, a review, the merge): the agent still waits on it,
+      // read or not. The watch ends when it merges or closes, so only then can the thread read as done.
+      if ((thread.pullRequestWatches?.length ?? 0) > 0) return 'watching';
       return thread.unread ? 'done' : null;
     }
   }
 }
 
+/** A PR watch can keep a subagent visible between turns even after it delivered its result. */
+export function subagentWorking(thread: ThreadSummary): boolean {
+  return threadBusy(thread) || (thread.status === 'idle' && !thread.archived && thread.backgroundWait?.state !== 'interrupted'
+    && !!thread.pullRequestWatches?.some(pullRequestWatchWaits));
+}
+
 /**
  * A parent's delegated agents still at work, a turn under way or a wait on
- * their own background work, and when the first of them started (null before
+ * background work or PR checks, and when the first of them started (null before
  * any has); `asking`, those waiting on the user, busy or not; `blocked`, those
- * of `count` whose turn stopped on the user (a permission or a plan card),
- * missing from older cores. One that asks without stopping still works.
+ * of `count` waiting on a user card; `watching`, those counted only for a PR
+ * wait. Both let the screen sleep. Older cores can omit these counts.
  * `timed` of them have a known start and `startSum` adds those starts, so
  * `timed * now - startSum` is the time they have worked together; both are
  * missing from older cores.
  */
-export type WorkingChildren = { count: number; since: number | null; asking: number; blocked?: number; timed?: number; startSum?: number };
+export type WorkingChildren = { count: number; since: number | null; asking: number; blocked?: number; watching?: number; timed?: number; startSum?: number };
 
 /** The time the timed children have worked together at `now`, null when none has a known start. */
 export function childrenWorked(children: WorkingChildren | null, now: number): number | null {
@@ -95,10 +102,12 @@ export function mergeWorkingChildren(local: WorkingChildren | null, remote: Work
   if (local === null) return remote;
   if (remote === null) return local;
   const { since } = local;
+  const watching = (local.watching ?? 0) + (remote.watching ?? 0);
   return {
     count: local.count + remote.count,
     asking: local.asking + remote.asking,
     blocked: (local.blocked ?? 0) + (remote.blocked ?? 0),
+    ...(watching ? { watching } : {}),
     since: since === null ? remote.since : remote.since === null ? since : Math.min(since, remote.since),
     // An older core's children have no sum: the total would leave their time out.
     ...local.timed === undefined || remote.timed === undefined ? {} : { timed: local.timed + remote.timed, startSum: (local.startSum ?? 0) + (remote.startSum ?? 0) },
@@ -111,16 +120,19 @@ export function workingChildren(threads: readonly ThreadSummary[]): Map<ThreadId
   for (const thread of threads) {
     const parent = thread.parentThreadId;
     if (!parent || thread.archived) continue;
-    const busy = threadBusy(thread), asks = needsUser(thread);
+    const busy = subagentWorking(thread), asks = needsUser(thread);
     if (!busy && !asks) continue;
     const held = parents.get(parent) ?? { count: 0, since: null, asking: 0, blocked: 0, timed: 0, startSum: 0 };
+    const watching = (held.watching ?? 0) + (busy && !threadBusy(thread) ? 1 : 0);
     const wait = thread.backgroundWait;
-    const started = busy ? thread.runningSince ?? (wait?.state === 'waiting' ? wait.since : null) : null;
+    const waitingSince = wait?.state === 'waiting' ? wait.since : thread.status === 'idle' ? thread.requestSince : null;
+    const started = busy ? thread.runningSince ?? waitingSince ?? null : null;
     parents.set(parent, {
       count: held.count + (busy ? 1 : 0),
       since: started === null ? held.since : held.since === null ? started : Math.min(held.since, started),
       asking: held.asking + (asks ? 1 : 0),
       blocked: (held.blocked ?? 0) + (thread.status === 'waiting' ? 1 : 0),
+      ...(watching ? { watching } : {}),
       timed: (held.timed ?? 0) + (started === null ? 0 : 1),
       startSum: (held.startSum ?? 0) + (started ?? 0)
     });
@@ -216,8 +228,9 @@ export function unreadInterruptionAt(thread: ThreadSummary): number | undefined 
 export function activityThreadState(thread: ThreadSummary, delegated: Delegated): ThreadState | null {
   // A remote child's request is actionable on its own machine. The parent still counts as busy.
   const remoteAsks = thread.remoteSubagents?.asking ?? 0;
-  if (remoteAsks > 0 && delegated && typeof delegated !== 'number') {
-    delegated = { ...delegated, asking: Math.max(0, delegated.asking - remoteAsks) };
+  // A passive PR wait must not hide an unread result or a sibling's failure.
+  if (delegated && typeof delegated !== 'number' && (remoteAsks > 0 || delegated.watching)) {
+    delegated = { count: delegated.count - (delegated.watching ?? 0), asking: Math.max(0, delegated.asking - remoteAsks) };
   }
   const kind = threadState(thread, delegated);
   return kind === 'interrupted' && unreadInterruptionAt(thread) === undefined

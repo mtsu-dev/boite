@@ -85,3 +85,9 @@ Without write access, read [CONTRIBUTING.md](CONTRIBUTING.md) first. Before
 pushing or answering a review, read
 [pull request reviews](docs/internals/ci.md#pull-request-reviews). Never call
 an unchecked head, or one with a confirmed open bug, ready to merge.
+
+Whoever queues a pull request owns it until it lands
+([merge queue](docs/internals/ci.md#merge-queue)). Read the failed job before
+queuing a removed one again, and never dequeue or requeue to reorder. While
+`bun scripts/ci/queue-health.ts` says the queue is frozen, only test and CI
+fixes enter it.

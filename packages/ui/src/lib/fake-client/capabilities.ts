@@ -57,7 +57,7 @@ export function capabilityMethods(ctx: FakeContext): Pick<FakeMethods, 'threads.
         conversationReason: thread.archived ? 'archived' : !thread.agentSessionId && thread.projectId === null ? 'agent-session' : null,
         busy: threadActive(thread.status) || Boolean(running), steeringSupported, steeringReason,
         compactionReason: !thread.sessionId ? 'no-session' : null,
-        preparationSupported: protocol === 'claude-sdk' || protocol === 'codex-appserver' || protocol === 'pi',
+        preparationSupported: protocol === 'claude-sdk' || protocol === 'codex-appserver' || protocol === 'pi' || protocol === 'dsh',
         pendingApprovals, pendingQuestions: pendingQuestions.length > 0,
         hasForkHistory: thread.messages.some(message => message.state !== 'streaming'),
         hasRewindHistory: thread.messages.some(message => message.role === 'user'),

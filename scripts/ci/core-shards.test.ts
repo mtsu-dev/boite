@@ -19,6 +19,18 @@ test('a core job log gives each file the seconds the runner printed, Windows pat
     .toEqual({ 'linux-x64': { 'a.test.ts': 5 }, 'win32-x64': { 'a.test.ts': 9 } });
 });
 
+test('a filtered Mac refresh updates measured files, retains unmeasured ones and drops deleted tests', () => {
+  const previous = {
+    'darwin-arm64': { 'changed.test.ts': 9, 'kept.test.ts': 5, 'deleted.test.ts': 7 },
+    'linux-x64': { 'kept.test.ts': 4, 'deleted.test.ts': 8 },
+  };
+  const logs = [{ key: 'darwin-arm64', seconds: { 'changed.test.ts': 2, 'deleted.test.ts': 3 } }];
+  expect(mergeDurations(logs, previous, new Set(['changed.test.ts', 'kept.test.ts']))).toEqual({
+    'darwin-arm64': { 'changed.test.ts': 2, 'kept.test.ts': 5 },
+    'linux-x64': { 'kept.test.ts': 4 },
+  });
+});
+
 test('a shard lists its files longest first, with the unrecorded ones last', () => {
   const durations = { refreshed: '', runs: [], seconds: { 'linux-x64': { 'a.test.ts': 1, 'b.test.ts': 9, 'c.test.ts': 4, 'd.test.ts': 3 } } };
   const shards = coreShards(['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts', 'new.test.ts'], 2, 'linux-x64', durations);
@@ -63,5 +75,23 @@ test('no recorded core file comes within a fifth of the file deadline on any run
   const files = coreFiles();
   for (const [key, record] of Object.entries(seconds)) {
     for (const [file, value] of Object.entries(record)) if (files.includes(file)) expect(value, `${key} ${file}`).toBeLessThan(240);
+  }
+});
+
+test('only Windows queue shards narrow to changed entries and platform checks', () => {
+  const files = coreFiles();
+  for (const key of ['win32-x64', 'linux-arm64', 'linux-x64', 'darwin-arm64', 'darwin-x64']) {
+    const split = (selection: string) => coreShards(files, key === 'linux-arm64' ? 1 : 2, key, readCoreDurations(), selection);
+    const all = split('');
+    const selected = split('["teams.test.ts","background-compact.test.ts"]');
+    const kept = selected.flatMap(shard => shard.files);
+    for (const file of ['teams.test.ts', 'background-compact.test.ts', 'windows.test.ts', 'linux-launcher.test.ts', 'protected-windows.test.ts', 'window-capture-x11.test.ts']) expect(kept).toContain(file);
+    if (key !== 'win32-x64') expect(selected).toEqual(all);
+    else expect(kept.length).toBeLessThan(files.length);
+    for (const [i, shard] of selected.entries()) {
+      expect(shard.files.length).toBeGreaterThan(0);
+      expect(shard.files).toEqual(all[i]!.files.filter(file => kept.includes(file)));
+    }
+    for (const invalid of ['[]', 'broken', '["missing.test.ts"]']) expect(split(invalid)).toEqual(all);
   }
 });

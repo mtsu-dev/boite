@@ -1477,6 +1477,7 @@ never OS evidence.
 | ACP | Verified OpenCode 1.19.3 core plugin denies other tools/commands; a private core-only MCP enters the same OS executor. Private normalized config prevents discovered plugins/MCP, external SDK imports and remote configuration. Native extension readiness and version are mandatory. | OpenCode 1.19.3, default/build or plan only, on an available native host. Other ACP implementations remain refused. |
 | Muse | Verified native 1.4.13 mandatory named MCP toolset rejects forged native calls before invocation. Required private MCP resolves before the first API request. Core-only HOME/XDG roots and an empty workspace prevent account/project hook, plugin and instruction discovery. Native auth remains on trusted control. | Native 1.4.13 with the verified MSP fingerprint and an available OS executor. Other runtimes fail closed. |
 | pi | Native extension registers protected tools and blocks other calls, including nested extension calls. Builtins and external discovery are disabled. Native account auth remains on trusted control; model selection is captured and command-valued keys/headers refused. | YOLO/bypass only on an available native host. RPC approvals remain unavailable. |
+| dsh | Unavailable for shared execution. The local driver requires its own filesystem boundary. |
 | echo | Deterministic in-process provider with tool launches refused. | Default no-tools only. |
 
 `contacts/native-execution.ts` captures jobs, board claims and associated contact

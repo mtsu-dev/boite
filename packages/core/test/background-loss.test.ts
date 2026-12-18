@@ -2,12 +2,20 @@ import { afterEach, expect, test } from 'bun:test';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnHandle, TurnResult } from '../src/drivers/types.ts';
 import { newId } from '../src/ids.ts';
+import { BACKGROUND_RECOVERY } from '../src/threads/background-loss.ts';
 import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let h: TestCore;
 let restore: (() => void) | undefined;
-afterEach(async () => { await h?.stop(); restore?.(); restore = undefined; });
+const RECOVERY_DELAY_MS = BACKGROUND_RECOVERY.delayMs;
+afterEach(async () => { await h?.stop(); restore?.(); restore = undefined; BACKGROUND_RECOVERY.delayMs = RECOVERY_DELAY_MS; });
+
+/**
+ * For a test whose prompt or rewind must reach the loss before its automatic recovery does: a loaded runner
+ * can spend the 250 ms between the report and the next call, and the recovery would then take the notice.
+ */
+function promptFirst(): void { BACKGROUND_RECOVERY.delayMs = 60_000; }
 
 const LINE = 'Background work did not finish before the agent process exited: "watch CI".';
 type Step = (ctx: TurnContext, done: { resolve(result: TurnResult): void }) => void;
@@ -37,11 +45,12 @@ async function open(steps: (Step | null | undefined)[] = []) {
   };
   const lose = (work = ['watch CI']) => h.core.threads.backgroundLosses.report(threadId, { providerId: 'echo', sessionGeneration: 0, parentTurnId: null }, work);
   const owed = () => h.core.threads.backgroundLosses.owed(threadId);
-  const recovered = () => client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.backgroundRecovery === true, 3000);
+  const recovered = () => client.next('turn.finished', turn => turn.threadId === threadId && turn.execution?.backgroundRecovery === true);
   return { client, threadId, prompts, contexts, run, lose, owed, recovered };
 }
 
 test('a Stop that lands after the agent answered keeps the notice for the next prompt', async () => {
+  promptFirst();
   const t = await open([undefined, (ctx, done) => {
     h.core.journal.requestStop(ctx.turn.id);
     done.resolve({ status: 'done', sessionId: 'native-1', usage: null });
@@ -57,6 +66,7 @@ test('a Stop that lands after the agent answered keeps the notice for the next p
 });
 
 test('a result whose turn another execution took over leaves the notice owed', async () => {
+  promptFirst();
   const t = await open([undefined, (ctx, done) => {
     h.core.journal.putTurn({ ...h.core.journal.getTurn(ctx.turn.id)!, startedAt: 1 });
     done.resolve({ status: 'done', sessionId: 'native-1', usage: null });
@@ -74,6 +84,7 @@ test('a result whose turn another execution took over leaves the notice owed', a
 test('a capacity retry that continues the same session acknowledges what the first attempt sent', async () => {
   const delays = CAPACITY_RETRY.delaysMs;
   CAPACITY_RETRY.delaysMs = [5];
+  promptFirst();
   try {
     const t = await open([undefined, (ctx, done) => {
       const message = ctx.emit.startMessage('assistant');
@@ -112,6 +123,7 @@ test('the automatic recovery gets one attempt and keeps the notice when it fails
 });
 
 test('a scheduled wake does not consume the notice; the next regular prompt carries it', async () => {
+  promptFirst();
   const t = await open();
   expect((await t.run('first')).status).toBe('done');
   t.lose();
@@ -299,6 +311,7 @@ test('a raw prompt standing in for a task name is cut, and every name stays', as
 });
 
 test('a rewind into earlier history drops the owed line and its recovery wake', async () => {
+  promptFirst();
   const t = await open();
   expect((await t.run('first')).status).toBe('done');
   expect((await t.run('second')).status).toBe('done');
@@ -307,7 +320,8 @@ test('a rewind into earlier history drops the owed line and its recovery wake', 
   const target = h.core.journal.listMessages(t.threadId).filter(message => message.role === 'user').at(-1)!;
   await t.client.call('threads.rewind', { threadId: t.threadId, messageId: target.id });
   expect(t.owed()).toBe(false);
-  await Bun.sleep(400);
+  // The rewind cancelled the wake: none is left to cancel.
+  expect(h.core.threads.backgroundLosses.cancelWake(t.threadId)).toBe(false);
   expect(t.prompts).toHaveLength(2);
   expect((await t.run('edited second')).status).toBe('done');
   expect(t.prompts.at(-1)).not.toContain(LINE);

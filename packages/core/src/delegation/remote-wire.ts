@@ -26,6 +26,8 @@ export interface Start {
 /** A child as the member last saw it: what `delegate list` shows on the caller's machine. */
 export interface ChildState {
   thread: ThreadSummary;
+  /** This member sends fresh state when a PR wait starts or ends between turns. */
+  reportsWatchChanges?: true;
   lastTurn: Turn | null;
   result: string | null;
   needsInput?: DelegationInput[];
@@ -153,6 +155,7 @@ export const readableState = (value: unknown): value is ChildState => {
   return typeof state?.thread?.id === 'string' && typeof state.thread.status === 'string' && typeof state.thread.title === 'string'
     && (state.lastTurn === null || typeof state.lastTurn?.id === 'string') && (state.result === null || typeof state.result === 'string')
     && (state.needsInput === undefined || Array.isArray(state.needsInput))
+    && (state.reportsWatchChanges === undefined || state.reportsWatchChanges === true)
     && (state.workflowStop === undefined || Number.isSafeInteger(state.workflowStop?.seq) && typeof state.workflowStop.turn?.id === 'string');
 };
 

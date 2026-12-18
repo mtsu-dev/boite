@@ -204,15 +204,16 @@ test('an owner post that names nobody wakes every member; mentions, replies, pri
 test('a private post reaches only its recipient: not the others\' letters, reads, search, directory or transcript reads', async () => {
   const { h, owner, bots: [ada, bob], team, key, post } = await setup(['Ada', 'Bob']);
   const driver = teamDriver();
-  post('The launch code is 4321', { audience: 'private', to: [bob!.agent.id] });
+  // The secret holds an l and a u, which no generated ID can: a random thread ID in the letter never matches it.
+  post('The launch code is plum', { audience: 'private', to: [bob!.agent.id] });
   await waitFor(() => wakes(h, bob!.threadId).length === 1 && settledWakes(h, bob!.threadId));
-  expect(driver.of(bob!.threadId)[0]).toContain('owner privately to you, for you:\nThe launch code is 4321');
+  expect(driver.of(bob!.threadId)[0]).toContain('owner privately to you, for you:\nThe launch code is plum');
   expect(driver.of(bob!.threadId)[0]).toContain('Your final answer is posted privately to owner');
   post('@Ada what is new?');
   await waitFor(() => wakes(h, ada!.threadId).length === 1 && settledWakes(h, ada!.threadId));
-  expect(driver.of(ada!.threadId).join('\n')).not.toContain('4321');
+  expect(driver.of(ada!.threadId).join('\n')).not.toContain('plum');
   expect(h.core.teams.read({ threadId: ada!.threadId, team: 'Crew' }).posts.map(entry => entry.text)).toEqual(['@Ada what is new?']);
-  expect(h.core.teams.read({ threadId: bob!.threadId, team: 'Crew' }).posts.map(entry => entry.text)).toContain('The launch code is 4321');
+  expect(h.core.teams.read({ threadId: bob!.threadId, team: 'Crew' }).posts.map(entry => entry.text)).toContain('The launch code is plum');
   expect(h.core.teams.read({ threadId: ada!.threadId, team: 'Crew' }).deliveries).toEqual([]);
   // Coordination never opens the team chat to anyone.
   const brief: CoordinationConfig = { mode: 'brief', resources: '', remote: true, paused: false };
@@ -220,7 +221,7 @@ test('a private post reaches only its recipient: not the others\' letters, reads
   h.core.coordination.configure(other, brief);
   h.core.coordination.configure(team.threadId, brief);
   expect((await h.core.coordination.directory(other)).agents.map(contact => contact.threadId)).not.toContain(team.threadId);
-  const found = await h.core.coordination.search(other, '4321');
+  const found = await h.core.coordination.search(other, 'plum');
   expect(found.matches.map(match => match.threadId)).not.toContain(team.threadId);
   expect((await failure(() => h.core.coordination.read(other, { coreId: h.core.coordination.card().coreId, threadId: team.threadId }))).message).toContain('not a contact this thread may reach');
   expect((await failure(() => h.core.coordination.send({ threadId: other, to: { coreId: h.core.coordination.card().coreId, threadId: team.threadId }, text: 'hi', requestId: crypto.randomUUID() }))).message).toContain('recipient is unavailable');

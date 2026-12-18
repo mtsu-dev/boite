@@ -1,18 +1,16 @@
 # Discord rich presence
 
-Your Discord profile can show "Playing Boite" while the desktop app is open,
-with what your agents do: how many agents (mochis included) and sub agents
-work, the tokens your machines burned today, and for how long, in English
-whatever language Boite speaks, since every friend reads it. A Release shows
-"Boite" with its icon, a Nightly "boite (de nuit)" with its night icon, and Boite Dev its
-own name and icon. Friends who open your profile also see a Get Boite button.
-Discord never shows you your own buttons: check from a friend's account.
+Let friends see how many agents and subagents are working, how many tokens
+your machines used today and how long you have been active. Boite leaves
+this off by default. The status appears in English and includes mochis.
+The name and icon match the build you run.
 
-It is off until you turn it on, in every build.
+1. Open Settings, General and find Discord rich presence.
+2. Turn on Show in Discord. Leave Show project names off to keep names private.
+3. Open Discord. The status appears within 15 seconds. Friends can see
+   a Get Boite button on your profile. Discord hides that button from you.
 
-1. In Settings, General, turn on Show in Discord in the Discord rich presence
-   card. Searching Settings for "Discord" finds it too.
-2. Open Discord. The status appears within 15 seconds.
+![Discord preview with project names and the daily whip count turned off](images/discord.png)
 
 Under the switch, a preview shows what your friends see, in English like the
 status itself: in another language, its caption says so. A line says
@@ -45,4 +43,4 @@ the same time.
 ## Going further
 
 - [Privacy and network](privacy.md): what leaves your machine.
-- Technical reference: [Discord rich presence](internals/presence.md).
+- See the technical reference on [Discord rich presence](internals/presence.md).

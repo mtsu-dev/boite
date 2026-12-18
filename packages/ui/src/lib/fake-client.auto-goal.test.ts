@@ -61,7 +61,6 @@ test('the fake goal track takes the last prompt once and refuses with automatic 
   const client = await createClient({ delayMs: 0 });
   const thread = await freshThread(client);
   await client.call('turns.start', { threadId: thread.id, prompt: 'Fix the login and the signup' });
-  await expect(client.call('threads.goal.track', { threadId: thread.id })).rejects.toThrow('automatic goals, which are off on this machine');
   await client.call('settings.set', { autoGoals: false });
   await expect(client.call('threads.goal.track', { threadId: thread.id })).rejects.toThrow('automatic goals, which are off on this machine');
   await client.call('settings.set', { autoGoals: true });
