@@ -422,7 +422,7 @@ export function threadMethods(ctx: FakeContext) {
       if (params.speed !== undefined) thread.speed = params.speed;
       if (params.permissionMode !== undefined) {
         // As the core: what the user always allowed holds under one mode only.
-        if (params.permissionMode !== thread.permissionMode) ctx.alwaysAllowed.delete(thread.id);
+        if (params.permissionMode !== thread.permissionMode) { ctx.alwaysAllowed.delete(thread.id); ctx.alwaysFolders.delete(thread.id); }
         thread.permissionMode = params.permissionMode;
         for (const turn of thread.turns) {
           if (turn.status === 'running' && turn.execution) turn.execution.permissionMode = params.permissionMode;
@@ -459,6 +459,9 @@ export function threadMethods(ctx: FakeContext) {
       if (thread.archived) {
         delete thread.archiveReason;
         thread.pullRequestWatches = [];
+        // As the core's `forgetAlways`: what the user always allowed here ends with the conversation put away.
+        ctx.alwaysAllowed.delete(thread.id);
+        ctx.alwaysFolders.delete(thread.id);
         cancelFamilySideQuestions(ctx, thread.id);
         // As the core: a conversation put away stops its runs, a paused one included.
         if (!thread.parentThreadId) ctx.workflows.stopRoot(thread.id, 'The thread was archived.');

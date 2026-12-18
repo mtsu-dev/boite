@@ -441,7 +441,11 @@ export interface TurnContext {
    * what the driver draws itself (a blocked prompt, a stopped turn).
    */
   hook?(report: import('../hooks.ts').HookReport): void;
-  requestPermission(toolName: string, input: unknown, description: string | null): PermissionTicket;
+  /**
+   * `filePath`: the one file the call reaches, given only for a tool the driver knows works on a single path.
+   * Without it the card offers no folder and no folder grant covers the call: a command or a call naming several targets never gets one.
+   */
+  requestPermission(toolName: string, input: unknown, description: string | null, filePath?: string): PermissionTicket;
   /** The inline question card. One call per question, and they are asked in order. */
   askQuestion(ask: QuestionAsk): QuestionTicket;
   /**

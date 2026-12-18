@@ -1302,6 +1302,46 @@ function asks(): typeof store.pendingPermissions {
   return store.pendingPermissions.filter((request) => request.threadId === 't-trace');
 }
 
+test('in the emptied field Shift+Enter always allows and Ctrl+Shift+Enter allows the folder; with words in it Shift+Enter stays a new line', async ({ app: _app }) => {
+  await store.open('t-trace');
+  const rpc = vi.spyOn(store.client!, 'call');
+  const answers = () => rpc.mock.calls.filter(([method]) => method === 'permissions.answer').map(([, params]) => params);
+  await type('Read it [permission-file:/workspace/reports/q3.pdf]');
+  press('Enter');
+  await waitFor(() => asks().length > 0);
+  expect(asks()[0]?.folder).toBe('/workspace/reports');
+  // Words in the box: Shift+Enter is theirs, a new line, and nothing is answered.
+  await type('wait');
+  expect(press('Enter', { shiftKey: true })).toBe(true);
+  expect(answers()).toEqual([]);
+  await type('');
+  input().focus();
+  expect(press('Enter', { shiftKey: true, ctrlKey: true })).toBe(false);
+  await waitFor(() => asks().length === 0);
+  await waitFor(() => !store.busy);
+  // The folder is granted: another file in it asks nothing.
+  await type('And this one [permission-file:/workspace/reports/q4.pdf]');
+  press('Enter');
+  await waitFor(() => !store.busy);
+  expect(asks()).toHaveLength(0);
+  // A card without a folder: Ctrl+Shift+Enter is left alone, Shift+Enter is Always allow.
+  await type('Hold on [permission]');
+  press('Enter');
+  await waitFor(() => asks().length > 0);
+  input().focus();
+  press('Enter', { shiftKey: true, ctrlKey: true });
+  expect(asks()).toHaveLength(1);
+  input().focus();
+  press('Enter', { shiftKey: true });
+  await waitFor(() => asks().length === 0);
+  expect(answers()).toEqual([
+    { requestId: expect.any(String), decision: 'allow', always: true, scope: 'folder' },
+    { requestId: expect.any(String), decision: 'allow', always: true }
+  ]);
+  await waitFor(() => !store.busy);
+});
+
+
 test('the permission waits on its command row in the timeline, the field says a message is the other way out, and Enter or Escape in the emptied field answer it', async ({ app: _app }) => {
   await store.open('t-trace');
   await type('Hold on [permission]');
@@ -1322,10 +1362,6 @@ test('the permission waits on its command row in the timeline, the field says a 
   expect(row()).toEqual(['composer-options', 'composer-picker', 'composer-stop']);
   expect(query('[data-testid=composer-picker]').querySelector('.label')?.textContent?.trim()).toBeTruthy();
   const rpc = vi.spyOn(store.client!, 'call');
-  // Shift+Enter starts a line, never a decision.
-  input().focus();
-  press('Enter', { shiftKey: true });
-  expect(asks()).toHaveLength(1);
   input().focus();
   press('Enter');
   await waitFor(() => asks().length === 0);
