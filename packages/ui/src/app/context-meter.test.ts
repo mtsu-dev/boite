@@ -1,5 +1,6 @@
 import { expect, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
+import { work } from '../lib/work-prefs.svelte';
 import { count } from '../lib/format';
 import { query, test, waitFor } from '../test/app';
 
@@ -93,15 +94,40 @@ test('a compaction that names no size leaves the ring empty and broken until the
   expect(Number(bar()!.dataset.percent)).toBeGreaterThan(0);
 });
 
-test('a new draft shows the empty ring, and its details say nothing is measured yet', async ({ app: _app }) => {
+test('a first prompt has no context ring, even with an image, until it belongs to a thread', async ({ app: _app }) => {
   await waitFor(() => store.openThread?.id === 't-descriptors');
+  const bar = () => document.querySelector<HTMLElement>('[data-testid=composer] .bar [data-testid=context-meter]');
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null && store.openThread === null);
-  const bar = () => document.querySelector<HTMLElement>('[data-testid=composer] .bar [data-testid=context-meter]');
-  await waitFor(() => bar() !== null);
-  expect(bar()!.dataset.percent).toBe('');
+  await waitFor(() => document.querySelector('[data-testid=composer-input]') !== null);
+  expect(bar()).toBeNull();
+  const input = query<HTMLTextAreaElement>('[data-testid=composer-input]');
+  input.value = 'Describe this picture';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  store.composerStates.draft!.attachments = [{ kind: 'image', mimeType: 'image/png', data: 'aW1hZ2U=', name: 'scene.png' }];
+  await waitFor(() => document.querySelector('[data-testid=composer-attachment]') !== null);
+  expect(bar()).toBeNull();
+
+  await store.open('t-descriptors');
+  await waitFor(() => bar()?.dataset.percent === '16');
+});
+
+test('a thread without a session keeps its empty context details', async ({ app: _app }) => {
+  await waitFor(() => store.openThread?.id === 't-descriptors');
+  store.openThread!.sessionId = null;
+  store.openThread!.context = null;
+  await waitFor(() => document.querySelector('[data-testid=context-meter]')?.getAttribute('data-percent') === '');
   query<HTMLButtonElement>('[data-testid=context-trigger]').click();
   await waitFor(() => document.querySelector('[data-testid=context-popup]') !== null);
   expect(query('[data-testid=context-popup]').textContent).toContain('No measurement received from this agent yet.');
   expect(query<HTMLButtonElement>('[data-testid=context-compact]').disabled).toBe(true);
+});
+
+test('a nearly full context still warns when the meter is hidden', async ({ app: _app }) => {
+  await waitFor(() => store.openThread?.id === 't-descriptors');
+  work.show('header.context', false);
+  await waitFor(() => document.querySelector('[data-testid=context-meter]') === null);
+  store.openThread!.context = { tokens: 190_000, window: 200_000, at: Date.now() };
+  await waitFor(() => document.querySelector('[data-testid=context-meter]') !== null);
+  expect(query('[data-testid=context-trigger]').textContent?.trim()).toBe('5% context left');
 });

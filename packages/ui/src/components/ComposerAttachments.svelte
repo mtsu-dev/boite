@@ -181,10 +181,20 @@
     flex-wrap: nowrap;
     gap: 6px;
     padding: 8px 12px 0;
+    /* The field scrolls through its own padding. Keep a gap even at the last line. */
+    margin-bottom: var(--space-2);
     overflow: hidden;
   }
   /* Opened, the tiles wrap and scroll past three and a half rows, the half row telling there is more: fifty would push the bar off a phone. */
-  .attachments.expanded { flex-wrap: wrap; max-height: calc(8px + 3.5 * 42px + 3 * 6px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+  .attachments.expanded {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    min-height: calc(8px + 42px);
+    max-height: calc(8px + 3.5 * 42px + 3 * 6px);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
 
   .attachment, .more {
     position: relative;
