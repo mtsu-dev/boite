@@ -62,7 +62,7 @@
   import { tourRequested, tourSeen } from './lib/onboarding.svelte';
   import { needsAnAI } from './lib/first-run';
   import { whenIdle } from './lib/idle';
-  import { prefetchAllowed, prefetchNames, warmPages } from './lib/prefetch';
+  import { scheduleIdlePrefetch, warmPages } from './lib/prefetch';
   import { parts, prefetchParts } from './lib/deferred-parts';
   import { LazyComponent } from './lib/lazy-component.svelte';
   import { appViews } from './lib/app-views';
@@ -160,7 +160,7 @@
   if (desktopStartup || !narrow.current || readStoredEndpoint() || opensFromLink()) {
     if (!inShell && narrow.current) loadMobileNavigation();
     if (desktopStartup) void activityPage.load().catch(() => undefined);
-    const views = desktopStartup ? [sidebar, chatView, agentsLayout] : [sidebar, chatView];
+    const views = desktopStartup ? [sidebar, chatView, agentsLayout] : (!inShell && narrow.current) ? [chatView] : [sidebar, chatView];
     // Connect the core while the desktop's views load, then draw them together.
     void Promise.allSettled(views.map(view => view.load())).then(() => { desktopViewsSettled = true; });
   }
@@ -218,15 +218,21 @@
         store.error = strings.phone.dialogOffline;
       });
   }
-  function needAll(): void {
-    const names = Object.keys(appViews) as AppView[];
-    for (const name of prefetchNames(names, { tourSeen: tourSeen(), owner: store.owner })) need(name);
-  }
   // Once the first load has landed rather than against it, and the rest only on a
   // link that can spare the bytes (lib/prefetch.ts). The plugin update notice reads its own list, so it loads on any link, as does the analytics question that waits for a quiet moment.
   $effect(() => {
     if (!booted || earlyPairing) return;
-    return whenIdle(() => { need('PluginUiHost'); if (store.owner) need('TelemetryAsk'); if (!prefetchAllowed()) return need('PluginUpdateNotice'); needAll(); prefetchParts(); warmPages(store, experimentOn('resident-agents')); });
+    return scheduleIdlePrefetch({
+      names: Object.keys(appViews) as AppView[],
+      tourSeen: tourSeen(),
+      owner: store.owner,
+      narrow: () => narrow.current,
+      loading: () => store.loadingThreadId !== null,
+      whenIdle,
+      need,
+      onImmediate: () => { need('PluginUiHost'); need('PluginUpdateNotice'); if (store.owner) need('TelemetryAsk'); },
+      onFinished: () => { prefetchParts(); warmPages(store, experimentOn('resident-agents')); },
+    });
   });
   // With the first open thread, so the corner is there before a stop lands in it; a stop elsewhere asks for it too.
   $effect(() => { if (store.openThread || store.memoryStop) need('MemoryCorner'); });

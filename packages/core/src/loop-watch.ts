@@ -30,29 +30,42 @@ export interface LoopStall {
 
 export class LoopWatch {
   #notes: { label: string; ms: number }[] = [];
-  #timer: ReturnType<typeof setInterval> | null = null;
+  #timer: ReturnType<typeof setTimeout> | null = null;
   #last = 0;
   #cpu = 0;
+  #currentMs = 0;
+  #quietTicks = 0;
+  readonly #adaptive: boolean;
 
   constructor(
     private readonly report: (stall: LoopStall) => void,
     private readonly tickMs = TICK_MS,
     private readonly minStallMs = MIN_STALL_MS,
-  ) {}
+  ) {
+    this.#adaptive = tickMs === TICK_MS;
+  }
 
   start(): () => void {
     if (this.#timer !== null) return () => this.stop();
     this.#last = performance.now();
     this.#cpu = cpuMs();
-    this.#timer = setInterval(() => this.#tick(), this.tickMs);
-    this.#timer.unref?.();
+    this.#quietTicks = 0;
+    this.#arm(this.tickMs);
     return () => this.stop();
   }
 
   stop(): void {
-    if (this.#timer !== null) clearInterval(this.#timer);
+    if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     this.#notes = [];
+    this.#quietTicks = 0;
+  }
+
+  #arm(delayMs: number): void {
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#currentMs = delayMs;
+    this.#timer = setTimeout(() => this.#tick(), delayMs);
+    this.#timer.unref?.();
   }
 
   /** Runs `fn` and names it in a stall it took part in. */
@@ -64,6 +77,7 @@ export class LoopWatch {
   /** Synchronous work of `ms` that just ended, named in the next stall it took part in. */
   note(label: string, ms: number): void {
     if (ms < NOTE_MS || this.#timer === null) return;
+    this.#quietTicks = 0;
     this.#notes.push({ label, ms });
     if (this.#notes.length > NOTES_KEPT) {
       this.#notes.sort((a, b) => b.ms - a.ms);
@@ -74,17 +88,25 @@ export class LoopWatch {
   #tick(): void {
     const now = performance.now();
     const cpu = cpuMs();
-    const late = now - this.#last - this.tickMs;
+    const late = now - this.#last - this.#currentMs;
     const spent = cpu - this.#cpu;
     const notes = this.#notes;
     this.#last = now;
     this.#cpu = cpu;
     this.#notes = [];
-    if (late < this.minStallMs) return;
-    const byLabel = new Map<string, number>();
-    for (const { label, ms } of notes) byLabel.set(label, (byLabel.get(label) ?? 0) + ms);
-    const held = [...byLabel].map(([label, ms]) => ({ label, ms: Math.round(ms) })).sort((a, b) => b.ms - a.ms).slice(0, 3);
-    this.report({ ms: Math.round(late), cpuMs: Math.round(spent), held });
+    if (late >= this.minStallMs) {
+      this.#quietTicks = 0;
+      const byLabel = new Map<string, number>();
+      for (const { label, ms } of notes) byLabel.set(label, (byLabel.get(label) ?? 0) + ms);
+      const held = [...byLabel].map(([label, ms]) => ({ label, ms: Math.round(ms) })).sort((a, b) => b.ms - a.ms).slice(0, 3);
+      this.report({ ms: Math.round(late), cpuMs: Math.round(spent), held });
+    } else if (notes.length > 0 || spent >= 10) {
+      this.#quietTicks = 0;
+    } else {
+      this.#quietTicks += 1;
+    }
+    const nextMs = this.#adaptive && this.#quietTicks >= 3 ? this.tickMs * 5 : this.tickMs;
+    if (this.#timer !== null) this.#arm(nextMs);
   }
 }
 
