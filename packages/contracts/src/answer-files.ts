@@ -3,6 +3,9 @@ import { inlineGroups } from './markdown-blocks';
 import { FenceScan } from './fences';
 import type { InlineView } from './view';
 
+/** A finished turn can append this many image messages after its last text. */
+export const MAX_ANSWER_IMAGES = 16;
+
 export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
 
 /** The view a message is, when it is nothing else: `boite view` publishes each one as its own message. */
@@ -80,8 +83,12 @@ export function placedPath(line: string): string | null {
   return match ? (match[1] ?? match[2])!.trim() : null;
 }
 
-/** A path as `boite view` and `boite attach` store it: forward slashes, no leading `./`. */
-const slashes = (path: string) => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+/** Match local paths as stored by the core. Leave parent traversals visible for rejection. */
+function slashes(path: string): string {
+  const local = path.replaceAll('\\', '/');
+  if (local.startsWith('//')) return '';
+  return local.replace(/\/+/g, '/').replace(/(^|\/)(?:\.\/)+/g, '$1');
+}
 
 /**
  * The paths a line names: with `%XX` read first, since the CLI prints `%`,

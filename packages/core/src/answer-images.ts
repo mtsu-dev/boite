@@ -1,12 +1,11 @@
 import { isAbsolute } from 'node:path';
-import { CHAT_PREVIEW_IMAGES, FenceScan, placementCodeLines, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
+import { CHAT_PREVIEW_IMAGES, FenceScan, MAX_ANSWER_IMAGES, placementCodeLines, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { publishAnswerImage } from './artifacts.ts';
 import { mediaOf, resolveInside } from './workdir.ts';
 
 // A reply can name arbitrarily many paths. Bound misses as well as successful copies.
 const MAX_PATHS = 32;
-const MAX_IMAGES = 16;
 const MAX_BYTES = 64 * 1024 * 1024;
 
 function* imageLines(reply: string[]): Generator<string> {
@@ -85,7 +84,7 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
       const aliases = sources.get(relative);
       if (!aliases) continue;
       sources.delete(relative);
-      if (count >= MAX_IMAGES || bytes <= 0 || core.stopping || core.threads.require(threadId).cwd !== cwd) return;
+      if (count >= MAX_ANSWER_IMAGES || bytes <= 0 || core.stopping || core.threads.require(threadId).cwd !== cwd) return;
       try {
         const image = await publishAnswerImage(core, turn, relative, bytes, aliases);
         if (!image) return;

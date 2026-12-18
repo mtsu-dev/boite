@@ -145,6 +145,9 @@ test('a file `boite attach` sent is drawn where a line of its answer places it, 
   const nested = [attached('root', 'one', 'menu.png'), attached('nested', 'one', 'captures/menu.png')];
   expect(viewAt(nested, '/project/captures/menu.png')?.id).toBe('nested');
   expect(viewAt(nested, 'menu.png')?.id).toBe('root');
+  expect(viewAt(nested, 'captures/./menu.png')?.id).toBe('nested');
+  expect(viewAt(nested, 'captures\\.\\\\menu.png')?.id).toBe('nested');
+  expect(viewAt(nested, 'captures/../menu.png')).toBeNull();
   expect(viewAt([nested[0]!], 'captures/menu.png')).toBeNull();
   expect(viewAt([nested[1]!], 'menu.png')?.id).toBe('nested');
   expect(viewAt(views.get('one')!, 'menu.png')?.id).toBe('f1');
