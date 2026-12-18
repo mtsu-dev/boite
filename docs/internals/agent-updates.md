@@ -217,10 +217,18 @@ again, which spawns nothing, so a Boite build that pins a newer release offers
 it at once; a kept row whose agent is gone, changed route or now resolves to
 another program is dropped. An agent that updates itself keeps its kept reading until
 the next check. The first automatic check comes ten minutes after start, or six
-hours after the kept reading when that is later, unless a row was dropped
-because its program moved, which brings the check back to ten minutes, and waits
-ten more minutes while any turn is queued, running or waiting. A check started
-from the card counts: the timer does not read again within six hours of it.
+hours after the kept reading when that is later. A moved program brings the
+check back to ten minutes. With automatic updates on, a pending release or an
+agent missing from the last check also brings it back to ten minutes. The
+check waits for executable detection, including the major version that tells
+OpenCode 1 and 2 apart. A check started from the card counts too.
+
+With automatic updates off, the scheduled check waits ten more minutes while
+any turn is queued, running or waiting. With them on, other agents' turns do
+not hold up detection. Each update waits for its own agent as described below.
+If the owner turns off automatic updates, disables the agent or skips the release
+while it waits, the core drops the automatic update before releasing sessions.
+It also drops the update if the agent now resolves to another installation.
 An owner client also checks when it connects or its window is shown again and
 the newest reading is more than 15 minutes old, unless a row is checking,
 updating or shows a failure.
@@ -352,7 +360,7 @@ agents of the machine picked above the Providers page, including when provider
 IDs match on different machines.
 
 With `autoUpdateHarnesses` enabled, a headless core checks ten minutes after
-startup and every six hours, postponing checks while work is active, and
+startup and every six hours, even while other agents work, and
 updates an agent by pausing its turns in flight between two tool calls. Enable it
 on that machine's Providers page, under its agents. Providers
 without a managed release use the self route as the core user. An unwritable

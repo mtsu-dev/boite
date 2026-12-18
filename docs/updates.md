@@ -124,8 +124,10 @@ for that machine and find the Agent updates card:
 - Check for updates reads the versions again; each agent then says Up to
   date, shows the newer version with Update, or says Checks by itself when
   only its own updater knows.
-- Update agents automatically makes that machine update its agents by
-  itself. It is off by default.
+- Update agents automatically lets that machine update its agents even
+  when nobody is connected. Other agents can keep working. After a restart,
+  the machine checks pending releases again after ten minutes. The setting
+  is off by default.
 - An agent installed with npm that no longer starts after its update is
   reinstalled at the version it had before, and the broken version is
   skipped. If that reinstall fails too, the agent shows the error. An agent

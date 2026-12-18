@@ -9,7 +9,7 @@ import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
 import { npmInstallOf } from '../src/providers/npm.ts';
-import { resolveCommand } from '../src/providers/resolve.ts';
+import { profileFor, resolveCommand, resolveLaunch } from '../src/providers/resolve.ts';
 import { AptPackages } from '../src/providers/termux.ts';
 import { inside, readVersion } from '../src/providers/updates.ts';
 import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
@@ -948,6 +948,7 @@ describe('harness updates', () => {
     const release = core.threads.releaseAgent.bind(core.threads);
     core.threads.releaseAgent = (id) => { released.push(id); release(id); };
 
+    core.settings.set({ autoUpdateHarnesses: true });
     const asked = await core.updates.update('update-fake', true);
     await new Promise((done) => setTimeout(done, 300));
     expect(released).toEqual([]);
@@ -991,6 +992,7 @@ describe('harness updates', () => {
     core.threads.agentState.noteBackground(server.id, [{ id: 'bg-dev', kind: 'shell', description: 'dev server', toolId: null, startedAt: during(server.id) }]);
     const started = Date.now();
 
+    core.settings.set({ autoUpdateHarnesses: true });
     expect((await core.updates.update('update-fake', true)).waitingFor).toBe(2);
     await client.next('providers.updatesChanged', (list) => list[0]?.state === 'idle' && list[0]?.current === '1.2.0', 20000);
     expect(readFileSync(state, 'utf8')).toBe('1.2.0');
@@ -1019,6 +1021,7 @@ describe('harness updates', () => {
     await waitFor(() => core.threads.runner.handles.has(thread.id), 20000);
     core.threads.agentState.noteBackground(thread.id, [{ id: 'bg-ci', kind: 'shell', description: 'CI loop', toolId: null, startedAt: Date.now() }]);
 
+    core.settings.set({ autoUpdateHarnesses: true });
     await core.updates.update('update-fake', true);
     await waitFor(() => core.threads.runner.isPaused(thread.id), 20000);
     await new Promise((done) => setTimeout(done, 400));
@@ -1112,6 +1115,7 @@ describe('harness updates', () => {
     const turn = await client.call('turns.start', { threadId: thread.id, prompt: 'start the dev server' });
     await waitFor(() => core.journal.getTurn(turn.id)?.status === 'done', 20000);
     core.threads.agentState.noteBackground(thread.id, [{ id: 'bg-dev', kind: 'shell', description: 'dev server', toolId: null, startedAt: core.journal.getTurn(turn.id)!.finishedAt! - 1 }]);
+    core.settings.set({ autoUpdateHarnesses: true });
     expect((await core.updates.update('update-fake', true)).waitingFor).toBe(1);
     await new Promise((done) => setTimeout(done, 200));
     expect(readFileSync(state, 'utf8')).toBe('1.0.0');
@@ -1292,6 +1296,89 @@ describe('harness updates', () => {
     // The first automatic check waits ten minutes, not one.
     expect(harness!.core.updates.firstDelay()).toBe(10 * 60 * 1000);
   });
+
+  test.skipIf(process.platform === 'win32')('a check waits for the ACP major and updates the executable selected for the next launch', async () => {
+    harness = await startTestCore({ settings: { autoUpdateHarnesses: true } });
+    const { core, dataDir } = harness;
+    const profile = profileFor(core.providers.require('opencode'))!;
+    const state = join(dataDir, 'installed');
+    const agent = join(dataDir, 'opencode');
+    writeFileSync(state, '1.0.0');
+    writeFileSync(agent, `#!/bin/sh\nif [ "$1" = upgrade ]; then set -- update; fi\nexec '${process.execPath}' '${FAKE}' '${state}' "$@"\n`, { mode: 0o755 });
+    profile.executable = [{ kind: 'file', value: agent, major: 1 }];
+    core.updates.only = new Set(['opencode']);
+    core.updates.npmLatest = async () => '1.2.0';
+    // The program changes after startup. Its major is unknown at the next check.
+    await core.providers.settle();
+    writeFileSync(agent, readFileSync(agent, 'utf8') + '# replaced\n');
+    core.updates.firstDelay = () => 0;
+    core.updates.start();
+    const rows = await core.updates.check();
+    expect(rows).toMatchObject([{ providerId: 'opencode', route: 'self', current: '1.0.0', latest: '1.2.0' }]);
+    await waitFor(() => core.updates.current('opencode') === '1.2.0');
+    expect(resolveLaunch(profile)?.executable).toBe(agent);
+    expect(readFileSync(state, 'utf8')).toBe('1.2.0');
+  }, 15000);
+
+  test('the automatic check runs while another provider has a queued turn', async () => {
+    const { client, state } = await start('command');
+    const { core } = harness!;
+    await client.call('settings.set', { autoUpdateHarnesses: true });
+    const { threadId, accountId } = await echoThread(harness!, client);
+    const release = holdAccountTurns(harness!, accountId);
+    try {
+      const turn = await client.call('turns.start', { threadId, prompt: 'queued' });
+      core.updates.firstDelay = () => 0;
+      core.updates.start();
+      await waitFor(() => core.updates.current('update-fake') === '1.2.0');
+      expect(core.journal.getTurn(turn.id)?.status).toBe('queued');
+      expect(readFileSync(state, 'utf8')).toBe('1.2.0');
+    } finally { release(); }
+  }, 15000);
+
+  test.each([true, false])('a headless restart checks a pending or previously absent agent (previously detected: %s)', async (detected) => {
+    const { client, state } = await start('command');
+    await client.call('settings.set', { autoUpdateHarnesses: true });
+    if (!detected) harness!.core.updates.only = new Set();
+    const readings = await client.call('providers.updates', { refresh: true });
+    expect(readings.some(row => row.pending)).toBe(detected);
+    const second = new Core({ dataDir: harness!.dataDir, token: newToken() });
+    try {
+      second.updates.only = new Set(['update-fake']);
+      second.updates.refreshRestored();
+      expect(second.updates.firstDelay()).toBe(10 * 60 * 1000);
+      second.updates.firstDelay = () => 0;
+      second.updates.start();
+      await waitFor(() => second.updates.current('update-fake') === '1.2.0');
+      expect(readFileSync(state, 'utf8')).toBe('1.2.0');
+    } finally { await second.close(); }
+  }, 15000);
+
+  test.each(['automatic updates off', 'provider off', 'release skipped', 'program changed'])('an automatic update rechecks before releasing a busy agent: %s', async (change) => {
+    const { client, state } = await start('command');
+    const { core, dataDir } = harness!;
+    core.settings.set({ autoUpdateHarnesses: true });
+    const project = await client.call('projects.add', { path: dataDir, name: 'updates' });
+    const account = await client.call('accounts.add', { providerId: 'update-fake', label: 'Fake', useDefaultLocation: true });
+    const thread = await client.call('threads.create', { projectId: project.id, providerId: 'update-fake', accountId: account.id, title: 'busy' });
+    core.threads.agentState.noteBackground(thread.id, [{ id: 'bg', kind: 'shell', description: 'CI', toolId: null, startedAt: Date.now() }]);
+    core.updates.firstDelay = () => 0;
+    core.updates.start();
+    await client.next('providers.updatesChanged', list => list[0]?.waitingFor === 1);
+    if (change === 'automatic updates off') core.settings.set({ autoUpdateHarnesses: false });
+    if (change === 'provider off') await client.call('providers.setEnabled', { providerId: 'update-fake', enabled: false });
+    if (change === 'release skipped') core.updates.skip('update-fake', '1.2.0');
+    if (change === 'program changed') {
+      const profile = profileFor(core.providers.require('update-fake'))!;
+      profile.executable = [{ kind: 'file', value: join(dataDir, 'gone') }];
+    }
+    const owner = { providerId: thread.providerId, sessionGeneration: thread.sessionGeneration ?? 0, parentTurnId: null };
+    if (change !== 'program changed') await waitFor(() => !core.updates.busy);
+    core.threads.agentState.finishBackground(thread.id, 'bg', owner, 'completed');
+    await waitFor(() => !core.updates.busy);
+    expect(readFileSync(state, 'utf8')).toBe('1.0.0');
+    expect((await core.updates.list())[0]?.state).not.toBe('failed');
+  }, 15000);
 
   test('a restart shows the last reading without running the agent, and waits out the six hours', async () => {
     const { client } = await start('npm');
