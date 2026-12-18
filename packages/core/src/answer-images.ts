@@ -22,17 +22,15 @@ function* imageLines(text: string): Generator<string> {
 export async function publishAnswerImages(core: Core, turn: Turn): Promise<void> {
   const { threadId } = turn;
   const copies = new Set<string>();
-  let reply: string[] = [];
+  const reply: string[] = [];
   for (const message of core.journal.walkTurnMessages(threadId, turn.id, { blobs: false })) {
     if (message.role !== 'assistant' || message.state !== 'complete') continue;
     const placed = placeable(message);
     if (placed) { copies.add(placementSource(placed)); continue; }
-    const text: string[] = [];
     for (const part of message.parts) {
-      if (part.type === 'tool' || part.type === 'compaction') { reply = []; text.length = 0; }
-      if (part.type === 'text' && !part.proof && part.text.trim()) text.push(part.text);
+      if (part.type === 'tool' || part.type === 'compaction') reply.length = 0;
+      if (part.type === 'text' && !part.proof && part.text.trim()) reply.push(part.text);
     }
-    if (text.length) reply = text;
   }
   const cwd = core.threads.require(threadId).cwd;
   const tried = new Set<string>();

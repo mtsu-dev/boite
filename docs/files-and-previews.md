@@ -66,7 +66,7 @@ When the agent puts a local image on a line of its own in a reply, Boite
 copies it from the thread's folder as the reply finishes. You can open the
 image on your phone even if the original changes. A missing file, an image
 outside the folder or a web address stays a link. Examples in code blocks
-stay as code.
+stay as code. Boite skips automatic copies in incognito conversations.
 
 The agent can place a file inside its answer, under the paragraph it
 illustrates, with a short caption under the file. Its other files show where

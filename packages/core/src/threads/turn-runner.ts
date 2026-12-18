@@ -236,7 +236,8 @@ export class TurnRunner {
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'checkpoint', error); }
     }
     const remoteParent = this.#core.delegation.remote.parentOf(threadId);
-    if (result.status === 'done' && !summary && !remoteParent && !thread.parentThreadId && !thread.councilId && !thread.teamId && !this.#core.journal.isClosed()) {
+    if (result.status === 'done' && !summary && !remoteParent && !thread.incognito && !thread.parentThreadId
+      && !thread.councilId && !thread.teamId && !this.#core.journal.isClosed()) {
       try { await publishAnswerImages(this.#core, running); }
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'answer images', error); }
     }

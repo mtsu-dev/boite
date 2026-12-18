@@ -38,7 +38,18 @@ function imageHeader(mime: string, data: Buffer, size: number): boolean {
     case 'image/jpeg': return head.startsWith('\xff\xd8\xff');
     case 'image/gif': return /^GIF8[79]a/.test(head);
     case 'image/webp': return head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP';
-    case 'image/avif': return /^ftypavi[fs]/.test(head.slice(4));
+    case 'image/avif': {
+      if (head.slice(4, 8) !== 'ftyp') return false;
+      const end = data.readUInt32BE(0);
+      if (end < 16 || end > size || end % 4 !== 0) return false;
+      // The major brand is followed by a minor version, then compatible brands.
+      for (let offset = 8; offset + 4 <= Math.min(end, data.length, 4096); offset += 4) {
+        if (offset === 12) continue;
+        const brand = data.toString('latin1', offset, offset + 4);
+        if (brand === 'avif' || brand === 'avis') return true;
+      }
+      return false;
+    }
     case 'image/bmp': {
       if (!head.startsWith('BM') || data.length < 26 || data.readUInt32LE(2) !== size) return false;
       const pixels = data.readUInt32LE(10);

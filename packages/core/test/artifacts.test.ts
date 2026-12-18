@@ -115,6 +115,31 @@ test('a failed image reply leaves no automatic copy', async () => {
     .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
 });
 
+test('incognito answers leave no automatic image in the persistent store', async () => {
+  const { accountId } = harness.core.threads.require(threadId);
+  const thread = await client.call('threads.create', {
+    projectId: harness.core.projects.drafts().id, accountId, providerId: 'echo', incognito: true,
+  });
+  const dir = join(harness.dataDir, 'artifacts');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(thread.cwd, 'private.png'), png);
+  const turn = await client.call('turns.start', { threadId: thread.id, prompt: 'Private\n![](private.png)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+test('AVIF accepts compatible brands only inside the declared file type box', async () => {
+  const header = Buffer.from('00000018667479706d696631000000006d69663161766966', 'hex');
+  writeFileSync(join(harness.dataDir, 'valid.avif'), header);
+  header.writeUInt32BE(20);
+  writeFileSync(join(harness.dataDir, 'other.avif'), header);
+  const turn = await client.call('turns.start', { threadId, prompt: 'Files\n![](other.avif)\n![](valid.avif)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(['valid.avif']);
+});
+
 test('a BMP header needs a plausible size and pixel offset, not just the two signature bytes', async () => {
   const bmp = Buffer.from('424d3a0000000000000036000000280000000100000001000000010018000000000004000000000000000000000000000000000000000000ff00', 'hex');
   writeFileSync(join(harness.dataDir, 'valid.bmp'), bmp);

@@ -283,6 +283,7 @@ test('an archive that rolls back keeps the planned resume, which still fires', a
 test('a code fence across answer parts keeps the example private and publishes the following image', async () => {
   const h = await startTestCore();
   scripted(ctx => {
+    say(ctx, { type: 'text', text: '![](first.png)' });
     say(ctx, { type: 'text', text: '~~~md' }, { type: 'text', text: '![](example.png)' },
       { type: 'text', text: '~~~' }, { type: 'text', text: '![](answer.png)' });
     return done;
@@ -290,11 +291,11 @@ test('a code fence across answer parts keeps the example private and publishes t
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
-    for (const name of ['example.png', 'answer.png']) writeFileSync(join(h.dataDir, name), pixel);
+    for (const name of ['first.png', 'example.png', 'answer.png']) writeFileSync(join(h.dataDir, name), pixel);
     const turn = await client.call('turns.start', { threadId, prompt: 'Show the example and the result.' });
     await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'done');
     const parts = h.core.threads.get(threadId).messages.flatMap(m => m.parts);
-    expect(parts.filter(p => p.type === 'artifact').map(p => p.source)).toEqual(['answer.png']);
+    expect(parts.filter(p => p.type === 'artifact').map(p => p.source)).toEqual(['first.png', 'answer.png']);
   } finally { await h.stop(); }
 });
 
