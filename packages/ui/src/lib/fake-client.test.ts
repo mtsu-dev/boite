@@ -1302,6 +1302,26 @@ test('fake probes use descriptor models for protocols without probing', async ({
   }
 });
 
+test('fake validates the Antigravity CLI and drops model lists when its installation changes', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const add = (antigravityCli: string) => client.call('accounts.add', { providerId: 'antigravity', label: 'Work', antigravityCli });
+  const dropped = vi.fn();
+  client.on('providers.catalogsDropped', dropped);
+  for (const command of ['bin/agy', '/local/wrong', 'C:/tools/agy.exe\n']) {
+    await expect(add(command)).rejects.toMatchObject({ code: RpcErrorCode.InvalidParams, data: { field: 'antigravityCli', expected: expect.any(String) } });
+  }
+  const cli = await add('/local/bin/agy');
+  await client.call('accounts.remove', { accountId: cli.id });
+  expect(dropped.mock.calls.map(([event]) => event.providerIds)).toEqual([['antigravity'], ['antigravity']]);
+  const attached = await add('agy');
+  await client.call('subscriptionProxy.configure', { subscriptionProxy: {
+    enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/',
+  } });
+  await expect(client.call('providers.probe', { providerId: 'antigravity', accountId: attached.id })).rejects.toThrow(/gateway/);
+  await client.call('accounts.remove', { accountId: attached.id });
+  await expect(add('agy')).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+});
+
 test('fake keeps forced isolation when a provider forbids default accounts', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const account = await client.call('accounts.add', { providerId: 'antigravity', label: 'Isolated', useDefaultLocation: true });
@@ -1807,6 +1827,19 @@ test('fake agent.done puts its own thread in Done when the turn ends, refuses a 
   expect(await client.call('agent.done', { threadId: openedId })).toEqual({ threadId: openedId, when: 'read' });
   await client.call('threads.get', { threadId: openedId, open: { markRead: true } });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: openedId })).archived).toBe(true));
+
+  // With now, the user asked to close it: Done does not wait for the read, at the turn's end or at once.
+  const { id: nowId } = await newThread(client);
+  await client.call('turns.start', { threadId: nowId, prompt: 'Nothing left to do.' });
+  expect(await client.call('agent.done', { threadId: nowId, now: true })).toEqual({ threadId: nowId, when: 'turn-end' });
+  expect(await client.call('agent.done', { threadId: nowId })).toEqual({ threadId: nowId, when: 'turn-end' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: nowId })).archived).toBe(true));
+  expect(await client.call('threads.get', { threadId: nowId })).toMatchObject({ unread: true, doneAt: expect.any(Number) });
+  const { id: idleNowId } = await newThread(client);
+  const idleAnswer = await client.call('turns.start', { threadId: idleNowId, prompt: 'Report.' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: idleNowId })).turns.find(row => row.id === idleAnswer.id)?.status).toBe('done'));
+  expect(await client.call('agent.done', { threadId: idleNowId, now: true })).toEqual({ threadId: idleNowId, when: 'done' });
+  expect((await client.call('threads.get', { threadId: idleNowId })).archived).toBe(true);
 
   // A sub-thread goes with its parent.
   const { id: rootId } = await newThread(client);

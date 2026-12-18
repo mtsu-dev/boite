@@ -145,5 +145,7 @@ export class Retirements {
     const archived = { ...child, archived: true, doneAt: now, archivedAt: now, updatedAt: now };
     this.#core.journal.putThread(archived);
     this.#core.bus.emit('thread.updated', archived);
+    // Its result is in: its worktree goes soon, by the cleanup's rules.
+    this.#core.worktreeCleanup?.soon();
   }
 }

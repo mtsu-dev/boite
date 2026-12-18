@@ -10,6 +10,8 @@ import { paragraphBlocks, visibleAnswer } from './message-display';
 import { FenceScan } from './fences';
 import { writtenPlan } from './plan';
 import { blockText } from './markdown';
+import { placedPath } from './answer-text';
+export { placedPath };
 
 export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
 
@@ -39,19 +41,6 @@ export function placeable(message: Message): ViewPart | PlacedFilePart | null {
 function sourceOf(part: ViewPart | PlacedFilePart): string {
   if (part.type === 'artifact' && part.view) return part.view.source ?? part.name;
   return part.source ?? part.name ?? '';
-}
-
-/**
- * A line of an answer that places a view where it stands: `![title](path)`
- * alone on its line, the path the one `boite view` was run on. The angle
- * bracket form takes a path with spaces.
- */
-const PLACE = /^ {0,3}!\[[^\]\r\n]*\]\([\t ]*(?:<([^>\r\n]+)>|([^\s()]+))[\t ]*\)[\t ]*$/;
-
-/** The path a line places, or null for any other line. */
-export function placedPath(line: string): string | null {
-  const match = PLACE.exec(line);
-  return match ? (match[1] ?? match[2])!.trim() : null;
 }
 
 /** The caption a placing line writes between its brackets, empty for none. */

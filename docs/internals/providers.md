@@ -1018,7 +1018,8 @@ The Claude driver loads the SDK's `/core` entry on demand for queries, quota
 reads and protected tools. This entry shares installed dependencies and leaves
 the SDK's unused session helpers out of the core bundle.
 
-Antigravity requires a managed install and always-isolated accounts. Its
+Antigravity uses a managed install for personal sign-in and an explicit
+[CLI account](#gemini-enterprise) for an existing login. Its
 descriptor uses additional fields available to other providers:
 
 - `env`, on an OS profile, is environment every process of the provider gets,
@@ -1307,6 +1308,26 @@ processes and removes the file; when the reload after it fails, the file
 comes back and the provider stays. Accounts and threads stay, and come back when
 the same name is added again. Both methods are the owner's; there is no edit,
 only remove and add.
+
+### Gemini Enterprise
+
+The Antigravity row calls `accounts.add` with `providerId: "antigravity"`
+and `antigravityCli` set to `agy` or its absolute path. After PATH, Boite
+checks `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows and `~/.local/bin/agy` on
+Linux and macOS. An absolute path has no fallback.
+
+The owner may attach one CLI account. Its resolved path is stored with the
+account in the journal and cleared on removal. For interactive sign-in,
+`accounts.loginTerminal` starts the linked executable without arguments in
+the home directory. Linking an existing session skips this step. The status
+reports executable availability only. Probes and turns use
+`agy acp` with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and the CLI's own
+environment. The managed server keeps its isolated settings. Both accounts
+share one provider switch and policy. The CLI alone makes Antigravity
+available, even before a managed install. Only managed accounts use the
+Antigravity quota reader. Enabling the Antigravity gateway blocks the CLI
+account's probes and turns until the gateway is off. A missing CLI or an
+active gateway never redirects the CLI account to the managed server.
 
 ## Turning a provider off
 

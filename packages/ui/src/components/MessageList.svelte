@@ -74,12 +74,12 @@
     if (store.findOpen && !FindBar) void lazyFindBar.load().catch(() => { store.findOpen = false; });
   });
   const mail = $derived(agentMailFor(store, threadId));
-  /** The thread's account is signed out and no other of its agent can take the next turn: an error carries the way back in. */
+  /** The thread's account is signed out, and no other takes the next turn unasked: an error carries the way back in. */
   const signedOut = $derived.by(() => {
     const thread = store.openThread;
     if (!thread || thread.id !== threadId) return null;
     const account = store.accountOf(thread.accountId);
-    return account?.status === 'unauthenticated' && store.usableAccountOf(account.providerId, account.id) === null ? account : null;
+    return account?.status === 'unauthenticated' ? account : null;
   });
   /** Launches, workflow runs and contact requests, each a card where it happened, live or ended (`timelineCards`). */
   const cards = $derived(timelineCards(store, threadId, messages));

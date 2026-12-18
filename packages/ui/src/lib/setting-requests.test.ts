@@ -58,6 +58,11 @@ test('an automatic compaction change that only adds a moment reads differently f
   expect(after.startsWith(before)).toBe(true);
 });
 
+test('a storage cleanup card with idle retention off says it never retires, not after 0 days', () => {
+  expect(settingValueText('storageCleanup', { worktreeIdleDays: 0 })).toContain(strings.settingRequest.cleanupIdleNever);
+  expect(settingValueText('storageCleanup', { worktreeIdleDays: 14 })).not.toContain(strings.settingRequest.cleanupIdleNever);
+});
+
 test('a reading is a copy: sorting or pushing to it leaves the settings and the defaults alone', () => {
   const settings = { browserOrigins: ['https://b.example', 'https://a.example'] } as Settings;
   const origins = (reading: ReturnType<typeof readSettings>) => reading.find((entry) => entry.key === 'browserOrigins')!.value as string[];

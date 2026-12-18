@@ -1,7 +1,7 @@
 # Accounts
 
-Open Settings, Providers on the machine that runs the agent. Expand its row
-to check the account before signing in. You can reuse [a command-line
+Open Settings, Providers on the machine that runs the agent. Expand the
+agent's row to check its accounts. You can reuse [a command-line
 login](#your-command-line-login), [add another
 account](#add-a-second-account-for-the-same-agent) or use [a subscription
 proxy](#the-subscription-proxy).
@@ -10,47 +10,84 @@ proxy](#the-subscription-proxy).
 
 [See Providers on desktop](images/provider-connect.png) or [on a phone with owner access](images/provider-connect-phone.png).
 
-1. Find the agent in Providers. If it appears under Add an agent, follow
-   the [installation steps](supported-agents.md#connect-an-agent) first.
-2. On the agent's row, press Sign in.
-3. Press Open the sign-in page and finish in your browser. The row turns
-   ready on its own.
-4. If the page gives you a code, paste it in the field under the row and
-   press Send. Codex works the other way: Boite shows a code and you enter it
-   on the sign-in page.
+1. Find the agent in Providers. If it is missing, look under **Add an agent**.
+2. Press **Sign in** beside the agent. If you see **Set up**, follow the
+   [installation steps](supported-agents.md#connect-an-agent) first.
+3. Choose a sign-in method. **Use terminal login** links an existing login
+   on this computer when available. **Install and sign in** downloads the
+   agent before starting sign-in.
+4. For a browser sign-in, press **Open the sign-in page**. If the page gives
+   you a code, paste it in Boite and press **Send**. For Codex, enter the
+   code Boite shows you on the ChatGPT sign-in page instead.
 
-OpenCode needs no sign-in for its free models: its row reads Ready · free
-models as soon as it is installed. Sign in only to use your own plan or key.
+For OpenCode, choose **Set up**, then **Install** to use the free models
+without an account. Sign in only to use your own plan or key.
+If Boite reports that installed files are missing, choose **Reinstall**.
+
+If Boite is waiting for a gateway account, choose **Check again** to refresh
+the list. The gateway handles sign-in.
 
 OpenCode, Grok, Hermes Agent, Mistral Vibe and pi open a terminal under the
 row. In pi, type `/login` and choose your sign-in method. In Hermes Agent,
 choose a model and enter its key. Follow the terminal's prompts, then press
 Close the terminal once you are signed in.
 
-- Antigravity signs in with a Google account.
+- The Antigravity copy Boite installs uses a personal Google account.
+  For a work account, see [Gemini Enterprise](#gemini-enterprise).
 - On a phone connected as the owner, Settings, Providers works as on a
   computer. Other paired devices cannot open it.
 
+## Gemini Enterprise
+
+1. Install the Antigravity CLI (`agy`) on the computer that runs your
+   agents. You can skip the download for personal Google accounts.
+2. In Settings, Providers, choose **Sign in** beside Antigravity. If you
+   already have a personal account, open Antigravity and choose **Add
+   another account**.
+3. Choose **Connect my work account**. In the terminal, select Gemini
+   Enterprise and finish in the browser with your work account. Close the
+   terminal when you finish. If already signed in, choose **Already signed
+   in? Use terminal login** to skip opening the terminal.
+4. In the model picker, open Antigravity and choose the account you linked.
+   New links are named **Gemini Enterprise**. Older links may still be named
+   **Antigravity CLI**.
+
+If Boite cannot find `agy`, enter its full path and try again. On Windows,
+run `(Get-Command agy.exe).Source` in PowerShell to see the path.
+
+**CLI linked** means Boite found the program. Check the active Google account
+in the terminal before starting a conversation. Changing it there changes the
+login used by the next CLI process. Choose **Open terminal** in the account
+menu to check it again. Removing the link leaves the CLI signed in.
+
+For a personal account, choose **Add another account**, then **Sign in with
+Google**. Boite installs its own copy if needed.
+
+If you use the Douane gateway for Antigravity, turn it off before adding
+or using the CLI account.
+
 ## Your command-line login
 
-An agent already signed in on this computer shows up on its own as Your
-command-line login. Boite uses that login where it is and moves nothing.
+Most agents already signed in on this computer show up on their own as
+Your command-line login. Antigravity asks you to choose this explicitly.
+Boite uses the login where it is and moves nothing.
 
 Removing it only tells Boite to stop using it: the agent stays signed in on
-your computer, and Boite does not pick it up again by itself. Use my
-command-line login brings it back.
+your computer, and Boite does not pick it up again by itself. Choose **Use terminal login** to bring it back.
 
 ## Add a second account for the same agent
 
 1. Open Settings, Providers and find the agent's row.
 2. Press Add another account.
 3. Sign in as above, with the other account.
-4. Press Rename to give it a name you will recognize.
+4. Open the account menu and choose **Rename** to give it a name you
+   will recognize. You can also check the connection or remove the account
+   from this menu.
 
 A second account is a Boite account: it keeps its own configuration and
 login files, in Boite's data folder, apart from your terminal login. Pick it
 for a conversation from the account chips in the model picker. Antigravity
-has no command-line login in Boite: each of its accounts is a Boite account.
+keeps each Boite account separate from the local CLI.
 
 pi can also use API keys from the environment or from the account's own
 `models.json`. Then open its terminal once and close it: the account is ready.
@@ -95,11 +132,12 @@ without it.
 
 ## When an account is signed out or removed
 
-- A conversation is not tied to one account. If its account is signed out or
-  removed, its next message moves it to another signed-in account of the same
-  agent, which reloads its whole context.
-- With no other account available, the message box shows Sign in again, or
-  Account removed. Press it to sign in or pick another model.
+- If the account signs out or you remove it, Boite keeps the conversation
+  and waits for you to sign in again or select another account. This keeps
+  work conversations from continuing under a personal login.
+- Press Sign in again or Account removed in the message box to reconnect or
+  pick another account. Switching accounts shares the conversation context
+  with the account you choose.
 - Removing a Boite account signs it out of Boite and deletes its files. The
   confirmation says how many conversations still use it. You cannot remove
   an account while one of its turns runs or waits in the queue, or while a
@@ -163,7 +201,7 @@ Connect a Douane gateway with an OpenCode Go subscription and enable it.
 The agent uses that subscription for DeepSeek V4.1 Flash 1214. There is no
 separate DeepSeek sign-in. Turning off Douane makes this agent unavailable.
 
-![The DeepSeek Harness account before and after connecting Douane on a phone](images/dsh-account.png)
+![Set up Douane beside DeepSeek Harness on a phone](images/dsh-account.png)
 
 Pick DeepSeek Harness in the composer. Effort starts at Max. You can attach
 images or ask the agent to read an image file in the project. If you need

@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdtempSync } from 'node:fs';
-import { link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rmdir, symlink, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, rmdir, symlink, unlink } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
@@ -26,7 +26,8 @@ export async function realKey(path: string): Promise<string> {
 interface Occupant { thread: ThreadSummary; draft: boolean }
 
 /** Resolve folders asynchronously, then re-read every occupant in the final synchronous check. */
-async function occupancy(core: Core, path: string, retiringThreadId?: ThreadId): Promise<() => Occupant | null | 'moved'> {
+async function occupancy(core: Core, path: string, retiring: ThreadId | readonly ThreadId[] = []): Promise<() => Occupant | null | 'moved'> {
+  const retiringIds: readonly ThreadId[] = typeof retiring === 'string' ? [retiring] : retiring;
   const key = await realKey(path);
   const threads = (): Occupant[] => [
     ...core.threads.list({ includeArchived: true }).map(thread => ({ thread, draft: false })),
@@ -40,9 +41,9 @@ async function occupancy(core: Core, path: string, retiringThreadId?: ThreadId):
       const { thread, draft } = occupant;
       const at = keys.get(thread.cwd);
       if (at === undefined) return 'moved';
-      // Only the cleanup's own idle row may relinquish its checkout without archive.
+      // Only the cleanup's own idle rows may relinquish their checkout without archive.
       // Processes, terminals or a resumed turn still hold it, just like any other occupant.
-      const retiring = thread.id === retiringThreadId && (thread.status === 'idle' || thread.status === 'error');
+      const retiring = retiringIds.includes(thread.id) && (thread.status === 'idle' || thread.status === 'error');
       if (holder === null && inside(key, at) && occupiesCheckout(core, draft || retiring ? { ...thread, deleted: true } : thread)) holder = occupant;
     }
     return holder;
@@ -60,9 +61,9 @@ function refuseOccupied(project: Project, path: string, occupant: Occupant | nul
   });
 }
 
-export async function assertCheckoutVacant(core: Core, project: Project, path: string): Promise<void> {
+export async function assertCheckoutVacant(core: Core, project: Project, path: string, retiring: readonly ThreadId[] = []): Promise<void> {
   for (;;) {
-    const holder = (await occupancy(core, path))();
+    const holder = (await occupancy(core, path, retiring))();
     if (holder === 'moved') continue;
     refuseOccupied(project, path, holder);
     return;
@@ -73,10 +74,10 @@ export async function assertCheckoutVacant(core: Core, project: Project, path: s
  * No await separates the final occupancy check, `late` and the reservation,
  * held through the actual deletion.
  */
-export async function withVacantCheckout<T>(core: Core, project: Project, path: string, remove: () => Promise<T>, aliases: readonly string[] = [], retiringThreadId?: ThreadId, late?: () => string | null): Promise<T> {
+export async function withVacantCheckout<T>(core: Core, project: Project, path: string, remove: () => Promise<T>, aliases: readonly string[] = [], retiring?: ThreadId | readonly ThreadId[], late?: () => string | null): Promise<T> {
   const keys = await Promise.all([path, ...aliases].map(realKey));
   for (;;) {
-    const holder = (await occupancy(core, path, retiringThreadId))();
+    const holder = (await occupancy(core, path, retiring))();
     if (holder === 'moved') continue;
     refuseOccupied(project, path, holder);
     const why = late?.() ?? null;
@@ -113,6 +114,87 @@ async function checkoutAdmin(path: string, dotGit = join(path, '.git')): Promise
 
 const failure = (stderr: string): CheckoutGitResult => ({ code: 1, stdout: '', stderr });
 const statusArgs = (path: string) => ['-C', path, '-c', 'core.fsmonitor=', 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=matching'];
+
+/** Folders whose contents are rebuilt by tools, never a repository someone works in. */
+const REBUILT = new Set(['node_modules']);
+/** Entries an ignored folder may hold before the search for a nested repository gives up. */
+const IGNORED_SCAN_MAX = 200_000;
+
+/** The first `.git` entry under `root`, `null` when none, or `'too-many'` past the bound. Symlinks are not followed. */
+export async function nestedRepository(root: string, budget = { left: IGNORED_SCAN_MAX }): Promise<string | null | 'too-many'> {
+  const pending = [root];
+  while (pending.length > 0) {
+    const dir = pending.pop()!;
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); }
+    catch (error) {
+      if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) continue;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (--budget.left < 0) return 'too-many';
+      if (entry.name === '.git') return join(dir, entry.name);
+      if (entry.isDirectory() && !REBUILT.has(entry.name)) pending.push(join(dir, entry.name));
+    }
+  }
+  return null;
+}
+
+/**
+ * Deletes what git ignores in a staged checkout, after checking that no
+ * ignored folder holds a repository of its own. Tracked and untracked files
+ * are left for the status check that follows. Null once done, else why not.
+ */
+async function dropIgnored(staged: string, git: CheckoutGit): Promise<string | null> {
+  const status = await git(['-C', staged, '-c', 'core.fsmonitor=', 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignored=matching']);
+  if (status.code !== 0) return `git status failed: ${status.stderr.trim() || `exit ${status.code}`}`;
+  const records = status.stdout.split('\0').filter(Boolean);
+  const ignored = records.filter(record => record.startsWith('!! ')).map(record => record.slice(3).replace(/\/$/, ''));
+  // Anything else keeps the checkout; the status check names it.
+  if (ignored.length === 0 || ignored.length < records.length) return null;
+  const root = await realKey(staged);
+  const budget = { left: IGNORED_SCAN_MAX };
+  for (const name of ignored) {
+    const target = resolve(staged, name);
+    if (!inside(keyOf(staged), keyOf(target)) || target === staged) return `git named an ignored path outside the checkout: ${name}`;
+    await containedParent(root, target);
+    const info = await lstat(target).catch(() => null);
+    if (info?.isDirectory()) {
+      const nested = await nestedRepository(target, budget);
+      if (nested === 'too-many') return `its ignored files are too many to check for a repository inside them (over ${IGNORED_SCAN_MAX})`;
+      if (nested !== null) return `the ignored folder ${name} holds a git repository (${relative(staged, nested)})`;
+    }
+  }
+  for (const name of ignored) await rm(resolve(staged, name), { recursive: true, force: true });
+  return null;
+}
+
+/**
+ * Commits only the checkout's own HEAD log and per-worktree refs reach: they
+ * go with its administrative folder, so each gets a ref under `prefix`.
+ */
+async function keepOrphans(core: Core, staged: string, prefix: string, git: CheckoutGit): Promise<string | null> {
+  const log = await git(['-C', staged, 'log', '-g', '--format=%H', 'HEAD', '--']);
+  // A HEAD with no log yet (`core.logAllRefUpdates` off) has nothing only it holds.
+  const own = await git(['-C', staged, 'for-each-ref', '--format=%(objectname)', 'refs/worktree/', 'refs/bisect/']);
+  if (own.code !== 0) return `git could not list the checkout's own refs: ${own.stderr.trim() || `exit ${own.code}`}`;
+  const candidates = [...new Set([...(log.code === 0 ? log.stdout : '').split('\n'), ...own.stdout.split('\n')].map(line => line.trim()).filter(Boolean))];
+  if (candidates.length === 0) return null;
+  if (candidates.length > 2_000) return `its HEAD log names ${candidates.length} commits: too many to check one by one`;
+  const orphans = await git(['-C', staged, 'rev-list', '--ignore-missing', ...candidates, '--not', '--branches', '--tags', '--remotes']);
+  if (orphans.code !== 0) return `git could not tell which commits only this checkout holds: ${orphans.stderr.trim() || `exit ${orphans.code}`}`;
+  const unreached = new Set(orphans.stdout.split('\n').map(line => line.trim()).filter(Boolean));
+  // Each commit of the log no branch, tag or remote reaches gets its own ref; its ancestors come with it.
+  const tips = candidates.filter(sha => unreached.has(sha));
+  if (tips.length === 0) return null;
+  if (tips.length > 100) return `${tips.length} commits only its HEAD log holds: too many to keep by ref`;
+  for (const sha of tips) {
+    const created = await git(['-C', staged, 'update-ref', `${prefix}/${sha}`, sha]);
+    if (created.code !== 0) return `git could not keep the commit ${sha} only this checkout holds: ${created.stderr.trim() || `exit ${created.code}`}`;
+  }
+  core.log('info', `kept ${tips.length} commit${tips.length === 1 ? '' : 's'} only the HEAD log of ${staged} reached under ${prefix}`, { source: 'worktree-cleanup', event: 'worktrees.orphansKept' });
+  return null;
+}
 
 /** Resolves directory aliases without following a tracked symlink itself. */
 async function containedParent(root: string, file: string): Promise<void> {
@@ -292,6 +374,18 @@ export interface SettledCheckout {
   branch: string;
   head: string;
   folder: { dev: bigint; ino: bigint };
+  /**
+   * Files git ignores (`node_modules`, build output) are deleted rather than
+   * keeping the checkout, once it is staged where no process may start. An
+   * ignored folder holding a git repository still keeps it.
+   */
+  dropIgnored?: boolean;
+  /**
+   * Commits only this checkout's HEAD log or its own refs (`refs/worktree/`,
+   * `refs/bisect/`) reach would go with its administrative folder: each gets a
+   * ref under this prefix first, so nothing committed is ever lost.
+   */
+  keepOrphansUnder?: string;
 }
 
 /**
@@ -348,6 +442,14 @@ export async function removeCleanCheckout(core: Core, path: string, git: Checkou
         if (obstruction !== null) throw refused(obstruction, { path });
         return saved;
       });
+    }
+    if (settled?.dropIgnored) {
+      const dropped = await dropIgnored(staged, git);
+      if (dropped !== null) return failure(dropped);
+    }
+    if (settled?.keepOrphansUnder) {
+      const kept = await keepOrphans(core, staged, settled.keepOrphansUnder, git);
+      if (kept !== null) return failure(kept);
     }
     const status = await git(statusArgs(staged));
     if (status.code !== 0) return status;

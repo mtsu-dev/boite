@@ -8,7 +8,7 @@ export const strings = {
     },
     'draft-backdrop': {
       title: 'New conversation background',
-      hint: 'An animated scene in the manner of an early 2000s console behind the empty new conversation screen. Pick it under Appearance. Respects reduced motion'
+      hint: 'Choose an animated scene for new conversations in Appearance. It uses your accent colour and respects reduced motion'
     },
     contacts: {
       title: 'Contacts',

@@ -1,6 +1,6 @@
 import { type Attachment, type Message, type MessageId, type PreviewReference } from '@boite/contracts';
 import { readExperiments } from './experiments';
-import { promptText } from './message-display';
+import { promptText } from './answer-text';
 import { secureId } from './secure-id';
 import { runCommandOf, userRunOf } from './user-run';
 import type { Store } from './store.svelte';

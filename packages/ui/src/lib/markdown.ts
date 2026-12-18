@@ -1,6 +1,7 @@
 import { inline, mathHtml } from './markdown-inline';
 import { FenceScan, closesFence, fenceLanguage, openFence, type Fence } from './fences';
 import { workerIdle } from './worker-idle';
+import { ITEM } from './answer-text';
 /**
  * The markdown an agent answer needs: paragraphs, headings, nested and task
  * lists, block quotes, tables, rules, fenced and inline code, bold, italic,
@@ -55,8 +56,8 @@ export function headingAt(text: string, id: string): number {
   }
   return -1;
 }
+export { ITEM };
 export const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-export const ITEM = /^(\s*)(?:[-*+]|(\d+)([.)]))\s+(.*)\r?$/;
 export const LIST_CONT = /^\s{2,}\S/;
 const TASK = /^\[([ xX])\]\s+(.*)$/;
 /** A quoted line: its text is a document of its own once the mark is off (`readQuote`). */

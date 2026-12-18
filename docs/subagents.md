@@ -128,8 +128,11 @@ something it cannot is refused, naming what it keeps.
 Children share the parent's folder by default, so tell the agent which files
 each one owns. A child can instead get its own Git worktree on a new branch.
 When it ends with no commit and no change, Boite removes the worktree and its
-branch. Otherwise both stay, and the result names the branch to merge. Boite
-does not merge for you. Uncommitted edits in your folder are not in the
+branch. Otherwise the result names the branch to merge; Boite does not merge
+for you. Once the child is done and its result is back, Boite deletes the
+worktree folder unless it holds uncommitted changes. The branch keeps the
+commits, and goes too only when they are on another branch or in a merged
+pull request ([conversations](conversations.md#worktrees)). Uncommitted edits in your folder are not in the
 worktree.
 
 ## Limits

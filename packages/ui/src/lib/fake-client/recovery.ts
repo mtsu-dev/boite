@@ -43,7 +43,7 @@ export async function recoverTurn(ctx: FakeContext, params: RpcParams<'turns.rec
   const provider = ctx.providers.find(entry => entry.id === turn.execution!.providerId);
   const account = ctx.accounts.find(entry => entry.id === turn.execution!.accountId);
   if (!provider || !account || account.providerId !== provider.id) throw refusal('the saved provider and account must be available');
-  checkRunnable(provider, account);
+  checkRunnable(ctx, provider, account);
   const input = thread.messages.find(message => message.turnId === turn.id && message.role === 'user');
   const text = input?.parts.find(part => part.type === 'text');
   const attachments: Attachment[] = (input?.parts ?? []).flatMap((part): Attachment[] => part.type === 'image'
@@ -99,7 +99,7 @@ export function resumeTurn(ctx: FakeContext, { threadId, turnId, model, effort, 
   const provider = ctx.providers.find(entry => entry.id === thread.providerId);
   const account = ctx.accounts.find(entry => entry.id === thread.accountId);
   if (!provider || !account) throw refusal('the saved provider and account must be available');
-  checkRunnable(provider, account);
+  checkRunnable(ctx, provider, account);
   const selected = changed ? checkModel(provider, account.id, models, requestedModel, ctx.modelCatalogs.has(`${provider.id}::${account.id}`)) : null;
   if (changed) checkEffort(provider, models, selected, nextEffort);
   const { text, attachments } = interruptedInput(thread, turnId);

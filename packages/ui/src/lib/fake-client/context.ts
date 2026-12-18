@@ -311,6 +311,7 @@ export class FakeContext {
   accounts: Account[] = [];
   readonly mergedPrFixtures = new Map<ThreadId, MergedPrFixture>();
   readonly mergedPrArchive = new Map<ThreadId, FakeArchiveState>();
+  antigravityCli: string | null = null;
   readonly removedDefaultProviders = new Set<string>();
   readonly threads = new Map<ThreadId, Thread>();
   readonly deletedThreads = new Map<ThreadId, { threads: Thread[]; archived: boolean[]; deletedAt: number }>();
@@ -351,8 +352,8 @@ export class FakeContext {
   /** Moves asked for during a turn, applied when it ends, as the core's `ThreadMove.waiting`. Memory only. */
   readonly waitingMoves = new Map<ThreadId, { projectId: string; by: 'user' | 'agent'; stopBackground: boolean | undefined; at: number }>();
   readonly agentModels = fakeAgentModels(this);
-  /** Threads whose agent asked for Done during a turn, applied when it ends, as the core's `AgentDoneRequests`. Memory only. */
-  readonly waitingDone = new Set<ThreadId>();
+  /** Threads whose agent asked for Done during a turn, each with its `now`, applied when it ends, as the core's `AgentDoneRequests`. Memory only. */
+  readonly waitingDone = new Map<ThreadId, boolean>();
   /** The user's Mark done (`threads.archive` with `onlyIfIdle`), wired by `threadMethods`. */
   markDone: (threadId: ThreadId) => Promise<unknown> = async () => { throw new Error('the fake thread methods are not wired'); };
   /** Threads a detected merge found at work: checked again once their turn ends, as the core's `MergedPrAsk` does. */

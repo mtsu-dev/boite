@@ -7,7 +7,7 @@
  */
 import type { Message, MessagePart } from '@boite/contracts';
 import { closesFence, fenceLanguage, openFence, FenceScan } from './fences';
-import { visibleAnswer, type AnswerReader } from './message-display';
+import { visibleAnswer, type AnswerReader } from './answer-text';
 
 /** A cheap first look: no line opens a `decisions` fence, nothing to cut. */
 const MAY_HOLD = /^ {0,3}(?:`{3,}|~{3,})[\t ]*decisions\b/im;

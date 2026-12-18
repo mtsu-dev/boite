@@ -9,6 +9,7 @@
  * where that data goes, so the owner still sees everything Boite adds.
  */
 import { VIEW_GUIDE_LINE } from './view';
+import { EDITABLE_BOITE_INSTRUCTION_IDS, type BoiteInstructions } from './boite-instructions-check';
 
 /** Where a block is written, in the order Settings lists them. */
 export const BOITE_INSTRUCTION_GROUPS = ['every', 'agent', 'mochi', 'delegation', 'coordination'] as const;
@@ -28,14 +29,6 @@ export interface BoiteInstructionBlock {
    */
   variants?: readonly { id: string; text: string }[];
 }
-
-/** One edited block, at most. The longest default is about a third of it. */
-export const BOITE_INSTRUCTION_MAX = 4000;
-/** Every edited block together, at most. */
-export const BOITE_INSTRUCTIONS_TOTAL_MAX = 40000;
-
-/** The owner's edits: block id to text, an empty text leaving the block out. A missing id keeps the default. */
-export type BoiteInstructions = Record<string, string>;
 
 /**
  * Sent before every normal turn while Settings > General > Short answers is on.
@@ -151,7 +144,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'every.shortAnswers', group: 'every', editable: true, text: SHORT_ANSWERS },
 
   { id: 'agent.intro', group: 'agent', editable: true, text: 'You run in Boite: Markdown chat on desktop and phone, with a panel and process tracing. `boite help` lists commands.' },
-  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops.' },
+  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops. Delete scratch folders you created once done.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },
   { id: 'agent.done', group: 'agent', editable: true, text: OWN_DONE },
   { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. `boite attach <file>` (512 MB). Put `![caption](file)` alone on a line. `boite proof <output-line> <unchecked> [capture]` shares the newest command whose output holds that line.' },
@@ -289,8 +282,14 @@ export const BOITE_INSTRUCTION_BLOCKS = [
 export type BoiteInstructionId = (typeof BOITE_INSTRUCTION_BLOCKS)[number]['id'];
 export type EditableBoiteInstructionId = Extract<(typeof BOITE_INSTRUCTION_BLOCKS)[number], { editable: true }>['id'];
 
+type CheckedEditableId = (typeof EDITABLE_BOITE_INSTRUCTION_IDS)[number];
+type _EditableIdsMatch = [EditableBoiteInstructionId] extends [CheckedEditableId]
+  ? ([CheckedEditableId] extends [EditableBoiteInstructionId] ? true : never)
+  : never;
+const _editableIdsMatch: _EditableIdsMatch = true;
+void _editableIdsMatch;
+
 const BLOCKS = new Map<string, BoiteInstructionBlock>(BOITE_INSTRUCTION_BLOCKS.map(block => [block.id, block]));
-const EDITABLE_IDS = BOITE_INSTRUCTION_BLOCKS.filter(block => block.editable).map(block => block.id).join(', ');
 
 /**
  * The block's default text. A read-only block's text is its full template:
@@ -303,41 +302,4 @@ export function defaultInstruction(id: BoiteInstructionId): string {
 /** The text an agent reads for `id`: the owner's edit, '' when they left the block out, else the default. */
 export function boiteInstruction(edits: BoiteInstructions | null | undefined, id: EditableBoiteInstructionId): string {
   return edits && Object.hasOwn(edits, id) ? edits[id]! : defaultInstruction(id);
-}
-
-/**
- * The edits as stored, or why they are refused, naming the field and what it
- * expects: known editable ids only, each text at most `BOITE_INSTRUCTION_MAX`
- * characters and all of them at most `BOITE_INSTRUCTIONS_TOTAL_MAX`. Line
- * endings are stored as `\n`.
- */
-export function checkBoiteInstructions(value: unknown): { ok: true; value: BoiteInstructions } | { ok: false; field: string; message: string } {
-  const refuse = (field: string, message: string) => ({ ok: false as const, field, message });
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return refuse('boiteInstructions', 'boiteInstructions must be an object of block id to text');
-  const kept: BoiteInstructions = {};
-  let total = 0;
-  for (const [id, text] of Object.entries(value as Record<string, unknown>)) {
-    const block = BLOCKS.get(id);
-    if (!block?.editable) return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be the id of an editable block, one of ${EDITABLE_IDS}`);
-    if (typeof text !== 'string') return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be a string`);
-    const normalized = text.replace(/\r\n?/g, '\n');
-    if (normalized.length > BOITE_INSTRUCTION_MAX) return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be at most ${BOITE_INSTRUCTION_MAX} characters`);
-    total += normalized.length;
-    kept[id] = normalized;
-  }
-  if (total > BOITE_INSTRUCTIONS_TOTAL_MAX) return refuse('boiteInstructions', `boiteInstructions must total at most ${BOITE_INSTRUCTIONS_TOTAL_MAX} characters`);
-  return { ok: true, value: kept };
-}
-
-/**
- * `settings.boiteInstruction`: the stored edits with one block changed, `text`
- * null putting the default back. The core applies it to the edits it holds
- * at that moment, so two windows saving different blocks keep both.
- */
-export function withBoiteInstruction(edits: BoiteInstructions | null | undefined, params: unknown): { ok: true; value: BoiteInstructions } | { ok: false; field: string; message: string } {
-  const { id, text } = (params ?? {}) as Record<string, unknown>;
-  if (typeof id !== 'string' || !BLOCKS.get(id)?.editable) return { ok: false, field: 'id', message: `boiteInstructions.${String(id)} must be the id of an editable block, one of ${EDITABLE_IDS}` };
-  if (text !== null && typeof text !== 'string') return { ok: false, field: 'text', message: 'text must be a string, or null to reset the block' };
-  const { [id]: _old, ...rest } = edits ?? {};
-  return checkBoiteInstructions(text === null ? rest : { ...rest, [id]: text });
 }
