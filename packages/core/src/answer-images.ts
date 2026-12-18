@@ -18,7 +18,7 @@ function* imageLines(text: string): Generator<string> {
   }
 }
 
-/** Only the last assistant reply, after its last tool. An example in an earlier progress report is not a request to publish. */
+/** Only the last assistant reply, after its last tool or compaction. An example in an earlier progress report is not a request to publish. */
 export async function publishAnswerImages(core: Core, turn: Turn): Promise<void> {
   const { threadId } = turn;
   const copies = new Set<string>();
@@ -29,7 +29,7 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
     if (placed) { copies.add(placementSource(placed)); continue; }
     const text: string[] = [];
     for (const part of message.parts) {
-      if (part.type === 'tool') { reply = []; text.length = 0; }
+      if (part.type === 'tool' || part.type === 'compaction') { reply = []; text.length = 0; }
       if (part.type === 'text' && !part.proof && part.text.trim()) text.push(part.text);
     }
     if (text.length) reply = text;
@@ -37,7 +37,7 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
   const cwd = core.threads.require(threadId).cwd;
   const tried = new Set<string>();
   let bytes = MAX_BYTES, count = 0;
-  for (const text of reply) for (const raw of imageLines(text)) {
+  for (const raw of imageLines(reply.join('\n'))) {
     for (const path of wantedPaths(raw)) {
       if (tried.has(path)) break;
       if (!CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) continue;
