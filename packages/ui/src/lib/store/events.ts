@@ -57,6 +57,8 @@ export function listen(ctx: StoreContext, client: Client): void {
         s.connection = state;
         ctx.connection.watchLocalCore(client, state);
         if (state === 'ready') {
+          // A retry can finish pairing after the first connect() already failed.
+          ctx.connection.pairingRequired = false;
           resetPullRequestSupport(client);
           models.probeEpoch++;
           models.probeAttempts.clear();

@@ -1,14 +1,15 @@
 # Terminal
 
-In Conversations, each chat has its own shells in a drawer, opened in the
-conversation's working directory. Use them to run a command yourself while the
-agent works, or to finish a sign-in that asks questions in a terminal.
+Open a terminal to run your own commands while the agent works. The shell
+starts in the conversation's working folder on the machine that runs it.
+Check the folder before you run a command, especially if you use several
+worktrees.
 
 ## Open and close the terminal
 
 The shortcuts on this page use Ctrl. On macOS, press Cmd instead.
 
-1. Press `Ctrl+J`, or press Panel in the conversation header and pick
+1. Press `Ctrl+J`, or open the panel menu in the conversation header and pick
    Terminal in its menu. On a computer, the menu lists Terminal once Settings,
    Appearance, Buttons shows it; on a phone it is always there. The shell
    takes the keyboard at once: what you type while it starts is sent to it.
@@ -26,6 +27,8 @@ On macOS and Linux it also keeps running through an update or a restart of
 Boite, with what it printed meanwhile. To turn that off, set `BOITE_KEEPER=0` in
 the environment Boite starts with. Archiving the conversation closes its
 shells. Stopping a turn ends what the agent started, never your shell.
+
+![A terminal drawer below the conversation with the Orbit project open](images/terminal.png)
 
 ## Tabs and splits
 
@@ -161,4 +164,4 @@ opens that sign-in in the same kind of shell.
 - [Accounts](accounts.md): signing in to each agent.
 - [The right panel](panel.md): files, changes and tools beside the chat.
 - [Phone](phone.md): what a paired phone can and cannot do.
-- Technical reference: [terminal](internals/terminal.md)
+- See the technical reference on [terminal](internals/terminal.md)

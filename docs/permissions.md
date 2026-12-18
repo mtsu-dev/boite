@@ -1,8 +1,8 @@
 # Permissions
 
-A permission mode sets what the agent may do without asking you first. You
-pick it per conversation from the mode chip (Permissions) under the message
-box, and the agent asks in the chat for anything the mode does not cover.
+Choose Permissions below the message box. The button shows the current mode,
+such as Ask first. The modes and the actions that require approval depend on
+the agent. Check [your agent](#per-agent) before allowing unattended work.
 
 ## The modes
 
@@ -33,6 +33,8 @@ box, and the agent asks in the chat for anything the mode does not cover.
 - A mode never answers a question for you. No limits does not fill in a form or
   complete a sign-in.
 
+![The permission menu for Claude with Ask first selected](images/permissions.png)
+
 ## Change the mode
 
 1. Open the Permissions chip under the message box.
@@ -55,6 +57,7 @@ new mode, in the same conversation.
 | OpenCode, Grok and other ACP agents | Boite picks the agent's own mode with the same meaning. An agent that has no such mode runs the turn anyway. |
 | Antigravity | No limits uses the agent's own option to skip permissions. |
 | pi | No Permissions chip. pi never asks, so no mode can hold it back. |
+| DeepSeek Harness | Ask first starts read-only. Plan mode rejects requests to write. Even No limits keeps the agent inside the project and its own account for file changes. |
 
 ## Approve a request
 
@@ -63,20 +66,52 @@ saying what it wants, such as Run a command or Change followed by the
 file name.
 
 1. Read the line, and open Technical details for the exact command or input.
-2. Press Allow once, Always allow or Deny.
+2. Press Allow once, Always allow or Deny. When the request names a file or a
+   folder, a fourth choice reads Always in followed by the folder's name; point
+   at it for the full path.
 
 The call then carries a shield with Allowed or Denied.
 
-The same three choices stand on the bar over the message box while the card
-is scrolled out of view, and on the conversation's row in Activity. With several
-requests waiting, both say how many. Sending a message while a card waits
-declines it first, as the empty message box says.
+The same choices stand on the bar over the message box while the card is
+scrolled out of view. The conversation's row in Activity offers Allow once,
+Always allow and Deny. With several requests waiting, both say how many.
+Sending a message while a card waits declines it first, as the empty message
+box says.
+
+With the message box empty and a card waiting, the keyboard answers it:
+
+| Key | Choice |
+| --- | --- |
+| Enter | Allow once |
+| Shift+Enter | Always allow |
+| Ctrl+Shift+Enter (Cmd+Shift+Enter on macOS) | Always in the folder, when the card offers it |
+| Escape | Deny |
+
+With words in the message box, Enter sends them and Shift+Enter starts a new
+line, as always.
 
 Always allow lets the same call run again without a card for the rest of the
 conversation: the same command, the same file for a file tool, or else the
 very same input, for the same tool. A card already waiting for that same call
 is allowed with it. Each time it runs, its line still reads Allowed. It ends when you change the conversation's mode, archive it, or close
 Boite. A deny is never remembered.
+
+Always in a folder goes further: the same tool may then reach any file in that
+folder and the folders under it without a card, for example every PDF the agent
+reads in a reports folder. Cards already waiting for that tool in that folder
+are allowed with it. It lasts as long as Always allow: until you change the
+conversation's mode, archive it, or close Boite. Only a card for a tool that
+works on one file offers it, such as reading or editing a file.
+
+What Always in a folder never covers:
+
+- Another tool: allowing reads there does not allow edits there.
+- A file outside the folder, including one reached through a link inside the
+  folder that points elsewhere, or a folder whose name only starts the same.
+- A command: a command names no folder, so its card offers no folder choice.
+- The top of a drive or the whole home folder: a file there offers no folder
+  choice.
+- Another conversation.
 
 While a card waits, the round Stop button stays at the end of the empty
 message box. If you stop the turn, or Boite closes or restarts, while a card
@@ -121,4 +156,4 @@ account.
   ask before acting.
 - [Models](models.md): change the agent or model in a conversation.
 - [Secrets](secrets.md): give an agent a key without pasting it in the chat.
-- Technical reference: [providers](internals/providers.md#permission-modes).
+- See the technical reference on [providers](internals/providers.md#permission-modes).

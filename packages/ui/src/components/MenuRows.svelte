@@ -167,6 +167,9 @@
   .item.clip .label { min-width: 0; }
   .item.clip .label .ui-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  /* A row whose rows stand open beside it keeps the hover fill, as a native menu's does. */
+  .item:global([aria-expanded='true']):not(:disabled) { background: var(--color-hover); }
+
   /* A row that opens more rows: its chevron at the far edge. */
   .submenu .label { align-self: stretch; }
   .more { display: inline-flex; margin-left: auto; color: var(--color-subtle); }

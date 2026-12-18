@@ -11,7 +11,7 @@ import { PLUGIN_PERMISSIONS, pluginClosedReason, pluginPermissionFor, type Plugi
 
 /** Dedicated stores can sit inside an otherwise legitimate project root. */
 export const DEVICE_HOME_CREDENTIAL_STORES: readonly string[] = [
-  '.codex', '.claude', '.gemini', '.grok', '.hermes', '.pi', '.vibe', '.password-store', '.mozilla',
+  '.codex', '.claude', '.dsh', '.gemini', '.grok', '.hermes', '.pi', '.vibe', '.password-store', '.mozilla',
   '.config/gh', '.config/rclone', '.config/google-chrome', '.config/chromium',
   '.config/muse', '.local/share/muse', '.local/state/muse',
   '.config/opencode', '.local/share/opencode',
@@ -256,6 +256,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // refuses an answer over an unencrypted link (core secrets/rpc.ts): the value must not cross a
   // LAN in clear. The list carries names and dates, never a value.
   'secrets.answer', 'secrets.list',
+  'secrets.protect', // A paired device can protect a paste under the same encrypted-link check as a card.
   'secrets.pending', // Restore open cards independently of history; metadata only, never values.
   // What conversations hold (names, lifetimes, use counts) and revoking one: taking a key back
   // from the phone only removes access, and the list carries no value.
@@ -501,6 +502,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agent.spawn', 'a new top-level thread in a project the owner added, on its own model, account and permission mode, within its communication settings and an hourly budget; a thread an agent started cannot start another until the user writes in it'],
   ['agent.move', 'its own thread into a project the owner already registered, applied when its turn ends; never another thread, never a folder the owner did not add'],
   ['agent.proposeMachineMove', 'a card in its own thread; only the owner can pick a destination and move the conversation'],
+  ['agent.model', 'a next-turn model request on its own thread or a local target, subject to owner approval and coordination reach'],
   ['agent.done', 'its own thread into Done once its turn ends, as the user\'s Mark done would; never another thread, and the user can restore it'],
   ['design.list', 'designs stored under .boite/designs/ in its working directory'],
   ['design.get', 'artboards, tokens and user pins of one design in its working directory'],

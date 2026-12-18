@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 // The Reviewed goals experiment on the fake core: the first review fails, the
 // agent works on the finding, the second passes. Captures the bar mid-review
@@ -26,7 +26,7 @@ const verdicts = () => page.evaluate<string[]>(`Array.from(document.querySelecto
 
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent` });
   await page.waitFor(`document.querySelector('${id('composer-input')}')`);
 }, 60_000);

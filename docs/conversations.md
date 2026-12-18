@@ -1,18 +1,19 @@
 # Conversations and projects
 
-A project is a folder on your machine. Each conversation runs an
-agent in a project, in that folder, in a git worktree of its own, or in a
-draft folder when you have no project yet.
+Start a conversation for each task. Choose the folder before sending the
+first message. The agent can work in the project itself, on a separate
+[worktree](#worktrees) or in [Drafts](#drafts-without-a-project) when you
+have no project yet.
 
 ## Start a conversation
 
 1. Press New conversation at the top of the sidebar, or pick New conversation in a
    project's menu.
-2. The heading reads Start a conversation, followed by the project. Open the project
-   name to change it, or pick Open a folder to add one. What you already typed
-   moves with it, even to a project on another machine.
+2. Open the project name in the heading. Pick a different project or
+   choose Open a folder. Boite keeps the text you typed even if you
+   switch to a project on another machine.
 3. Turn on Worktree in the + menu of the message box (Add to the message) to
-   work in a git worktree on its own branch instead of the project folder.
+   work in a Git worktree on its own branch instead of the project folder.
 4. Type your request and send it.
 
 While Boite creates the conversation, Starting on shows which machine is
@@ -64,12 +65,16 @@ lasted when the start time is available. In the conversation list, rows waiting 
 sub-agents (including ones on another machine), pull requests, monitors or
 background work show a pulsing icon and the elapsed time (with full details in
 the tooltip), while rows waiting on your answer keep the steady Needs you dot.
+A conversation whose agent watches a pull request never reads as Done before
+that pull request merges or closes: once its checks pass, the row keeps its
+pulsing pull request icon and elapsed time until a review, the merge or a new
+failure wakes the agent.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
 
 ### Follow work as it happens
 
-In Nightly or Dev, turn on **Work details** in Settings > Experiments.
+In Nightly or Dev, turn on Work details in Settings > Experiments.
 The switch starts off. Turn it off to close the panel and hide the activity
 buttons. See [how devices share experiments](experiments.md#how-the-switches-work).
 
@@ -235,10 +240,16 @@ gets the line. It stays at the first one as more arrive. Scroll to the end or
 jump to the latest message to clear it.
 
 When an agent shares a verification, the result and what remains unchecked
-appear together. Choose **Show command** to inspect or copy the exact command
-that produced the result. **Hide command** folds it back up.
+appear together. Choose Show command to inspect or copy the exact command
+that produced the result. Hide command folds it back up.
+
+![A project in the sidebar and a finished conversation with two reviews](images/chat-controls.png)
+
+[See the same conversation on a phone](images/phone/chat.png).
 
 ## Find conversations and messages
+
+![General settings for grouping conversations, file previews and comments](images/settings-general.png)
 
 Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the
 conversation list or Activity and choose Search all: what you typed there is the
@@ -299,7 +310,7 @@ The folder keeps its name when the title changes later. A folder Boite made
 ready while you were still typing the first message keeps a provisional name,
 the day then `Draft-` and a code, since the agent already works there.
 
-- The drafts folder is not a git repository, so the Worktree switch is hidden
+- The drafts folder is not a Git repository, so the Worktree switch is hidden
   there.
 - Under the message box, Work in a folder of mine opens a folder instead.
 - A draft that grew can become a project: right-click its row, or press and
@@ -527,12 +538,17 @@ logo, pick Refresh icon in Manage project.
 - [Models](models.md): change the agent or model in a conversation.
 - [Secrets](secrets.md): give an agent a key without pasting it in the chat.
 - [Experiments](experiments.md): unfinished features, in Nightly builds, such as the animated background of a new conversation.
-- Technical reference: [drafts](internals/drafts.md),
+- See the technical reference on [drafts](internals/drafts.md),
   [titles](internals/titles.md), [imports](internals/imports.md),
   [project icons](internals/project-icons.md).
 
 
 ## Conversation storage
+
+To see how a preset would affect your files, open Settings, General,
+Conversation storage and choose Compare. [Compacting the context](context.md#compact-the-conversation)
+changes what the agent reads during a task. Storage presets control what
+Boite keeps on disk.
 
 Agents write a lot to disk as they work. Conversation storage, under
 Settings, General (Settings, General, Archived conversations on a phone), decides

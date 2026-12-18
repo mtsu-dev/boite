@@ -3,6 +3,8 @@
   import { AnchoredPopover } from '../lib/anchored-popover.svelte';
   import { floating } from '../lib/floating';
   import { dangerLast, menuRows, moveMenuFocus, type MenuItem } from '../lib/menu';
+  import { cascades, MenuCascade as Cascade } from '../lib/menu-cascade.svelte';
+  import MenuCascade from './MenuCascade.svelte';
   import MenuRows from './MenuRows.svelte';
 
   let {
@@ -73,6 +75,10 @@
   let opening = false;
   /** The list opened as a phone sheet (lib/floating.ts marks it), which shows a title. */
   let sheet = $state(false);
+  /** On a desktop a row's own rows open beside it, as a native menu's do; a sheet or a panel swaps them in place. */
+  const cascade = new Cascade(() => surface, () => shownItems);
+  let cascading = $derived(!sheet && !panel);
+  $effect(() => () => cascade.reset());
 
   /** The list was open since its last close: what puts the first level back waits for the exit to end. */
   let wasOpen = false;
@@ -84,6 +90,7 @@
       go back to its first level and tell the caller. */
   $effect(() => {
     if (!popover.open) {
+      cascade.reset();
       if (popover.shown || !wasOpen) return;
       wasOpen = false; sheet = false; nested = null; onclose?.();
       return;
@@ -91,7 +98,7 @@
     wasOpen = true;
     void popover.focusOnOpen(() => surface, (atSheet) => {
       sheet = atSheet;
-      return panel || byPointer ? surface : menuRows(root)[0];
+      return panel || byPointer ? surface : menuRows(surface)[0];
     });
   });
 
@@ -125,6 +132,7 @@
 
   function pick(item: MenuItem) {
     if (disabled || item.disabled) return;
+    if (cascading && cascades(item)) { cascade.open(0, item); return; }
     // The picked row leaves with the list: the keyboard goes back to the trigger first, so a dialog the pick opens
     // gives it back there, as Escape does.
     // A submenu or its way back swaps the rows in place: the list stays, the keys land on its first row.
@@ -132,7 +140,7 @@
       if (item.items) nested = item.items;
       else if (item.back && nested) nested = null;
       else onpick?.(item.id);
-      void tick().then(() => menuRows(root)[0]?.focus({ preventScroll: true }));
+      void tick().then(() => menuRows(surface)[0]?.focus({ preventScroll: true }));
       return;
     }
     if (!switches || item.checked === undefined) close();
@@ -148,6 +156,7 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (disabled) return;
+    if (popover.open && cascading && cascade.keydown(event)) return;
     if (event.key === 'Escape') {
       if (!popover.open && !opening) return;
       event.preventDefault();
@@ -162,7 +171,7 @@
       if (!opening) void show();
       return;
     }
-    const list = menuRows(root);
+    const list = menuRows(surface);
     if (list.length === 0) return;
     const active = document.activeElement as HTMLElement | null;
     const focused = shownItems.find((item) => item.id === active?.dataset['value']);
@@ -230,6 +239,8 @@
         cap: panel ? 460 : cap, dismiss: () => close(false) }}
       onanimationend={popover.end}
       data-testid={popupTestid ?? (testid ? `${testid}-menu` : undefined)}
+      onpointerover={(event) => { if (cascading) cascade.over(event); }}
+      onpointerleave={() => cascade.leave()}
     >
       {#snippet itemRows()}
         <MenuRows {ordered} {pick} {sheet} {switches} />
@@ -243,6 +254,7 @@
         {@render itemRows()}
       {/if}
     </div>
+    {#if cascading && !popover.closing}<MenuCascade {cascade} {pick} {onkeydown} />{/if}
   {/if}
 </div>
 

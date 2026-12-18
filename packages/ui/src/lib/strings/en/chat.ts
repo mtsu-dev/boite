@@ -352,6 +352,11 @@ export const strings = {
     /** The same call (same command, file or input) runs unasked for the rest of the conversation, until its mode changes. */
     alwaysAllow: 'Always allow',
     alwaysAllowKey: 'Lets this same call run without asking again in this conversation, until its mode changes',
+    /** The same, where Shift+Enter in the empty message box gives it (the card, the bar over the box). */
+    alwaysAllowShortcut: 'Lets this same call run without asking again in this conversation, until its mode changes (Shift+Enter)',
+    /** `{folder}`: the last name of the folder the call reaches, cut short on a narrow screen; the full path is in the tooltip. */
+    alwaysInFolder: 'Always in {folder}',
+    alwaysInFolderKey: 'Lets {tool} run without asking anywhere in {path}, in this conversation, until its mode changes ({keys})',
     deny: 'Deny',
     denyKey: 'Deny (Esc)',
     /** A decided ask with no call to carry it: one line in the run, the verdict then what it was about. */
@@ -385,7 +390,7 @@ export const strings = {
     questionSkip: 'Skip question',
     /** After the pager of several questions, where there is room: the title of the one it goes to next. */
     questionUpNext: 'Next: {title}',
-    questionOpenPage: 'Open',
+    questionOpenPage: 'Open the page',
     questionWrite: 'Answer in writing',
     /** The timeline's line for a question waiting in the dock at the top of the composer, where it is answered. */
     questionDocked: 'Answer below',

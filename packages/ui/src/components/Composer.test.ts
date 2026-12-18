@@ -1,7 +1,8 @@
 import { afterEach, expect, onTestFinished, vi } from 'vitest';
+import { setExperiment } from '../lib/experiments';
 import { test as fixtureTest } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
-import { RpcErrorCode, type RpcParams } from '@boite/contracts';
+import { RpcErrorCode, SECRET_PASTE_BATCH_LIMIT, type RpcParams } from '@boite/contracts';
 import App from '../App.svelte';
 import { FakeClient } from '../lib/fake-client';
 import { fakeCore } from '../lib/fake-client/coordination';
@@ -16,6 +17,7 @@ import { Store, store } from '../lib/store.svelte';
 import { repliesOf, sendAnswer, TYPING_PAUSE_MS } from '../lib/question-reply.svelte';
 import { closeTour } from '../lib/onboarding.svelte';
 import { freshWork, work, WORK_STORAGE_KEY } from '../lib/work-prefs.svelte';
+import { followRead } from '../lib/draft-attachments';
 import { retryTurn } from '../lib/composer-edit';
 import { fill, strings } from '../lib/strings';
 import { phoneWidth } from '../test/phone-width';
@@ -1300,6 +1302,46 @@ function asks(): typeof store.pendingPermissions {
   return store.pendingPermissions.filter((request) => request.threadId === 't-trace');
 }
 
+test('in the emptied field Shift+Enter always allows and Ctrl+Shift+Enter allows the folder; with words in it Shift+Enter stays a new line', async ({ app: _app }) => {
+  await store.open('t-trace');
+  const rpc = vi.spyOn(store.client!, 'call');
+  const answers = () => rpc.mock.calls.filter(([method]) => method === 'permissions.answer').map(([, params]) => params);
+  await type('Read it [permission-file:/workspace/reports/q3.pdf]');
+  press('Enter');
+  await waitFor(() => asks().length > 0);
+  expect(asks()[0]?.folder).toBe('/workspace/reports');
+  // Words in the box: Shift+Enter is theirs, a new line, and nothing is answered.
+  await type('wait');
+  expect(press('Enter', { shiftKey: true })).toBe(true);
+  expect(answers()).toEqual([]);
+  await type('');
+  input().focus();
+  expect(press('Enter', { shiftKey: true, ctrlKey: true })).toBe(false);
+  await waitFor(() => asks().length === 0);
+  await waitFor(() => !store.busy);
+  // The folder is granted: another file in it asks nothing.
+  await type('And this one [permission-file:/workspace/reports/q4.pdf]');
+  press('Enter');
+  await waitFor(() => !store.busy);
+  expect(asks()).toHaveLength(0);
+  // A card without a folder: Ctrl+Shift+Enter is left alone, Shift+Enter is Always allow.
+  await type('Hold on [permission]');
+  press('Enter');
+  await waitFor(() => asks().length > 0);
+  input().focus();
+  press('Enter', { shiftKey: true, ctrlKey: true });
+  expect(asks()).toHaveLength(1);
+  input().focus();
+  press('Enter', { shiftKey: true });
+  await waitFor(() => asks().length === 0);
+  expect(answers()).toEqual([
+    { requestId: expect.any(String), decision: 'allow', always: true, scope: 'folder' },
+    { requestId: expect.any(String), decision: 'allow', always: true }
+  ]);
+  await waitFor(() => !store.busy);
+});
+
+
 test('the permission waits on its command row in the timeline, the field says a message is the other way out, and Enter or Escape in the emptied field answer it', async ({ app: _app }) => {
   await store.open('t-trace');
   await type('Hold on [permission]');
@@ -1320,10 +1362,6 @@ test('the permission waits on its command row in the timeline, the field says a 
   expect(row()).toEqual(['composer-options', 'composer-picker', 'composer-stop']);
   expect(query('[data-testid=composer-picker]').querySelector('.label')?.textContent?.trim()).toBeTruthy();
   const rpc = vi.spyOn(store.client!, 'call');
-  // Shift+Enter starts a line, never a decision.
-  input().focus();
-  press('Enter', { shiftKey: true });
-  expect(asks()).toHaveLength(1);
   input().focus();
   press('Enter');
   await waitFor(() => asks().length === 0);
@@ -1716,6 +1754,125 @@ function paste(file: File): void {
   });
   input().dispatchEvent(event);
 }
+
+function pasteText(text: string): boolean {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { items: [], getData: () => text } });
+  return input().dispatchEvent(event);
+}
+
+test('pasting a key waits outside the draft and undo history, then replaces just the selection with safe text', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  await type('Keep this sentence');
+  input().setSelectionRange(5, 9);
+  const key = 'sk-' + 'sample'.repeat(7);
+  expect(pasteText('normal text')).toBe(true);
+  expect(pasteText(`using ${key}`)).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  const dialog = query('[data-testid=paste-key]');
+  expect(dialog.textContent).not.toContain(key);
+  expect(dialog.querySelector('[aria-checked=true]')?.textContent).toBe(strings.secrets.lifetimes.hour);
+  expect(input().value).toBe('Keep this sentence');
+  expect(JSON.stringify(store.composerStates)).not.toContain(key);
+  query('[data-testid=protect-key]').click();
+  await waitFor(() => input().value.includes('secret:sec_'));
+  expect(input().value).toMatch(/^Keep using secret:sec_\w+ sentence$/);
+  expect(JSON.stringify(store.composerStates)).not.toContain(key);
+  input().focus();
+  press('z', { ctrlKey: true });
+  await waitFor(() => input().value === 'Keep this sentence');
+});
+
+test('pasted keys are previewed in order and revealed individually without entering the draft', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const first = 'sk-' + 'sample'.repeat(5) + '1234';
+  const next = 'hf_' + 'another'.repeat(5) + '5678';
+  const raw = [first, next, first].join('\n');
+  expect(pasteText(raw)).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  const dialog = query('[data-testid=paste-key]');
+  const keys = () => [...dialog.querySelectorAll('li code')].map(code => code.textContent);
+  expect(keys()).toEqual([expect.stringMatching(/^sk-.*1234$/), expect.stringMatching(/^hf_.*5678$/)]);
+  expect(dialog.innerHTML).not.toContain(first);
+  expect(dialog.innerHTML).not.toContain(next);
+  const buttons = dialog.querySelectorAll<HTMLButtonElement>('li button');
+  buttons[1]!.click();
+  await waitFor(() => keys()[1] === next);
+  expect(dialog.innerHTML).not.toContain(first);
+  expect(input().value).toBe('');
+  expect(JSON.stringify(store.composerStates)).not.toContain(next);
+  buttons[0]!.click();
+  await waitFor(() => keys()[0] === first && !dialog.innerHTML.includes(next));
+  window.dispatchEvent(new Event('blur'));
+  await waitFor(() => !dialog.innerHTML.includes(first));
+  query('[data-testid=protect-key]').click();
+  await waitFor(() => input().value.includes('secret:sec_'));
+  const refs = input().value.split('\n');
+  expect(refs).toHaveLength(3);
+  expect(refs.every(ref => /^secret:sec_paste_\w+$/.test(ref))).toBe(true);
+  expect(refs[0]).toBe(refs[2]);
+  expect(refs[0]).not.toBe(refs[1]);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') === null);
+  expect(pasteText(first)).toBe(false);
+  await waitFor(() => document.querySelectorAll('[data-testid=paste-key] li').length === 1);
+  expect(query('[data-testid=paste-key]').innerHTML).not.toContain(first);
+});
+
+test('the paste limit allows a full batch and keeps an oversized batch out of the draft until override', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const max = SECRET_PASTE_BATCH_LIMIT;
+  const keys = Array.from({ length: max + 1 }, (_, i) => 'sk-' + 'sample'.repeat(6) + i);
+  expect(pasteText(keys.slice(0, max).join('\n'))).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=protect-key]') !== null);
+  expect(query<HTMLButtonElement>('[data-testid=protect-key]').disabled).toBe(false);
+  press('Escape');
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') === null);
+
+  const raw = keys.join('\n');
+  expect(pasteText(raw)).toBe(false);
+  await waitFor(() => document.activeElement?.matches('[data-testid=paste-key]') === true);
+  const dialog = query('[data-testid=paste-key]');
+  expect(dialog.querySelectorAll('li')).toHaveLength(max);
+  expect(dialog.querySelector('[role=alert]')?.textContent).toBe(fill(strings.secrets.tooMany, { max: String(max) }));
+  expect(query<HTMLButtonElement>('[data-testid=protect-key]').disabled).toBe(true);
+  expect(input().value).toBe('');
+  query('[data-testid=paste-anyway]').click();
+  expect(input().value).toBe(raw);
+});
+
+test('Escape discards the paste and only Paste anyway inserts the original text', async ({ app: _app }) => {
+  await type('Start ');
+  const raw = 'API_KEY=synthetic-value';
+  expect(pasteText(raw)).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  expect(query('[data-testid=paste-key] code').textContent).toBe('••••ue');
+  press('Escape');
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') === null);
+  expect(input().value).toBe('Start ');
+  expect(pasteText(raw)).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  query('[data-testid=paste-anyway]').click();
+  expect(input().value).toBe('Start ' + raw);
+});
+
+test('a plain link never receives the pasted value even when Protect is clicked', async () => {
+  await mountOnFake(0);
+  const client = store.client!;
+  const call = client.call.bind(client);
+  const sent: string[] = [];
+  client.call = ((method: Parameters<typeof call>[0], params: never) => {
+    sent.push(JSON.stringify(params));
+    if (method === 'secrets.list') return Promise.resolve({ encrypted: false, protectPaste: true });
+    return call(method, params);
+  }) as typeof client.call;
+  await type('Unchanged');
+  expect(pasteText('API_KEY=synthetic-value')).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=protect-key]') !== null);
+  query('[data-testid=protect-key]').click();
+  await waitFor(() => document.querySelector('[data-testid=paste-key] [role=alert]')?.textContent === strings.secrets.plainLinkPaste);
+  expect(sent.join('')).not.toContain('synthetic-value');
+  expect(input().value).toBe('Unchanged');
+});
 
 function chips(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-testid=composer-attachment]'));
@@ -2935,6 +3092,8 @@ test('a picture pasted while the core reads pi\'s own model is held, and Send wa
 });
 
 test('switching from audio to a text model keeps the recorded note as a playable file through send', async ({ app: _app }) => {
+  setExperiment('raw-audio', true);
+  onTestFinished(() => setExperiment('raw-audio', false));
   await openDraft();
   const account = store.accountsOf('codex')[0]!;
   await store.probeModels('codex', account.id);
@@ -2964,6 +3123,8 @@ test('switching from audio to a text model keeps the recorded note as a playable
 });
 
 test('changing the model keeps the same microphone, so a note being recorded survives the switch', async ({ app: _app }) => {
+  setExperiment('raw-audio', true);
+  onTestFinished(() => setExperiment('raw-audio', false));
   await openDraft();
   const account = store.accountsOf('codex')[0]!;
   await store.probeModels('codex', account.id);
@@ -4218,10 +4379,13 @@ test('a loading tile removed before its read ends stays gone once the read lands
   });
   paste(pngFile('gone.png'));
   await waitFor(() => input().value === 'Look at [Image 1] ' && release !== undefined);
+  const placeholder = store.composerStates['t-trace']!.attachments[0]!;
+  const read = new Promise<void>(resolve => followRead(placeholder, () => resolve()));
   query<HTMLButtonElement>('[data-testid=composer-attachment-remove]').click();
   await waitFor(() => chips().length === 0);
   release!();
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await read;
+  flushSync();
   expect(chips()).toEqual([]);
   expect(input().value).toBe('Look at  ');
   // Undo back past the removal brings the tile back as the read left it: loaded, its reference beside it.

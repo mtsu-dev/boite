@@ -11,6 +11,28 @@ The implementation is `packages/core/src/secrets/`, `secret-cli.ts`, and the UI
 components `SecretCard.svelte` (the card and its receipt) and
 `SecretsCard.svelte` (the held list in Settings > Accounts).
 
+## Protected pastes
+
+`PasteKeyDialog.svelte` intercepts a recognized text paste before native
+insertion. The local detector in `lib/pasted-keys.ts` finds token formats,
+credential fields, authorization headers and standalone opaque values.
+The dialog lists masked previews in first-occurrence order. Revealing a
+value renders it locally until hidden, another reveal, window blur or close.
+The client checks the link and host support with `secrets.list`
+before sending values through `secrets.protect`. A refusal leaves the draft
+alone. Only an explicit override inserts the raw paste.
+
+The core stages up to 64 values per paste and 256 pending values in memory.
+Drafts contain opaque references that expire in ten minutes. A queued send
+keeps its references until delivery. Removing the message restores the
+original deadline. An expired or out-of-scope reference blocks delivery.
+A committed user message activates only the
+references it contains, for its own thread or, for a new draft, a new thread
+in the selected project. The message supplies the turn for Once and This
+turn. From then on the normal masking, lifetime and revocation rules apply.
+The generic label is `API_KEY`. The agent supplies the target variable with
+`--as` or `--key`.
+
 ## The flow
 
 1. The agent runs `boite secret ask API_KEY --why "to call the billing API"`.

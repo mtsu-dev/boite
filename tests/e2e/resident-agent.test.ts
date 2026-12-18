@@ -34,10 +34,14 @@ test('an agent entrusted with a project shows on its threads, and opens its conv
   })()`) as { agent: string; name: string; thread: string };
   // The header no longer carries a chip: the bot heads the title menu's named group, its row keeping the chip's id.
   const menu = '[data-testid="thread-menu-trigger-menu"]';
-  const chip = `${menu} [data-value="thread-resident-chip"]`;
+  // A phone swaps the group in place; a desktop opens it beside its row.
+  const chip = `${menu} [data-value="thread-resident-chip"], [data-testid="menu-cascade"] [data-value="thread-resident-chip"]`;
   const closeMenu = async () => {
-    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    // A desktop's first Escape closes the group's panel, the second the menu.
+    for (let i = 0; i < 2 && await page.evaluate<boolean>(`!!document.querySelector('${menu}:not(.closing)')`); i++) {
+      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    }
     await page.waitFor(`!document.querySelector('${menu}')`);
   };
   const openGroup = async () => {

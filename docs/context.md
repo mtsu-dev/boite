@@ -1,8 +1,10 @@
 # Context, queued messages and side questions
 
-The context is what the agent holds of your conversation. Boite shows how full
-it is, compacts it when you ask or when a limit you set is reached, and lets
-you keep writing while the agent works.
+Open the ring beside the message box to check how much of the conversation
+the agent can still read. [Compact it](#compact-the-conversation) to make
+room, [queue a message](#queue-a-message-while-the-agent-works) to steer the
+task or [ask a side question](#ask-a-side-question) without adding it to the
+conversation.
 
 ## Read the context meter
 
@@ -45,9 +47,15 @@ too short to summarize, or was just summarized, a line says so and nothing chang
 
 ### Automatic compaction
 
-Settings, System, Automatic compaction sets when Boite compacts for you.
-It starts on, with Before the prompt cache expires only. Turned off, each
-agent keeps its own behaviour.
+Open Settings, System. Under Compaction defaults by agent type, choose
+Common for shared defaults or select Conversations, Subagents or Mochis.
+Automatic compaction lets you set a token limit and choose idle moments.
+
+![Automatic compaction and idle moments in System settings](images/settings-advanced.png)
+
+By default, automatic compaction is on and Boite selects only Before the
+prompt cache expires under Idle moments. If you turn it off, each agent
+keeps its own behavior.
 
 | Setting | What it does |
 | --- | --- |
@@ -202,7 +210,7 @@ leaves it out. With nothing to take back, `/undo` says so and sends nothing to
 the agent; so does `/redo`.
 
 Changed your mind? Until you send another message, Boite keeps what `/undo`
-removed. Click **Put back** on the notice that follows, or type `/redo`, to put
+removed. Click Put back on the notice that follows, or type `/redo`, to put
 back the same answer and the files as it left them; the message leaves the
 box again. If you edited one of those files since, Boite names it and changes
 nothing. A restart of Boite also ends the way back.
@@ -212,5 +220,5 @@ nothing. A restart of Boite also ends the way back.
 - [Models](models.md): what carries over when you change model.
 - [Usage](usage.md): tokens, cost and the prompt cache timer.
 - [Goals](goals.md): reviewed goals and the project board.
-- Technical reference: [context](internals/context.md),
+- See the technical reference on [context](internals/context.md),
   [prompt cache](internals/prompt-cache.md).

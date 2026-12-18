@@ -36,8 +36,9 @@ import type { Core } from './core.ts';
 import type { MemoryRelief } from './memory-relief.ts';
 import type { Connection } from './router.ts';
 import { refused } from './errors.ts';
+import { keepOffUserTab } from './browser/user-hold.ts';
 import { machineName } from './paths.ts';
-import { findChromium } from './browser/chromium.ts';
+import { findChromium, showIdentity } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
 import { TabRecorder } from './browser/recorder.ts';
 import { errorDocument, freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
@@ -56,6 +57,7 @@ import { readsConsole } from './browser/page-runtime.ts';
 import { linked, sleepState, TabSleep } from './browser/sleep.ts';
 import { TabsJoining } from './browser/joining.ts';
 import { BrowserPopups } from './browser/popups.ts';
+import { refusePasskeys } from './browser/passkeys.ts';
 import { BrowserDownloads } from './browser/downloads.ts';
 import { BrowserRecipes } from './browser/recipes.ts';
 import { historyChallenge, settleChallenge } from './browser/challenge.ts';
@@ -105,7 +107,7 @@ export class AgentBrowser {
   readonly #popups = new BrowserPopups(this.joining, {
     tabAt: (engine, targetId) => this.#tabAt(engine, targetId),
     full: threadId => this.#full(threadId) !== null,
-    attach: (engine, threadId, targetId, url, ready) => this.#attach(engine, threadId, targetId, url, null, undefined, ready),
+    attach: (engine, threadId, targetId, url) => this.#attach(engine, threadId, targetId, url),
   });
   #announce = new Map<ThreadId, ReturnType<typeof setTimeout>>();
   #closed = false;
@@ -276,7 +278,7 @@ export class AgentBrowser {
 
   // ---------- tabs ----------
 
-  async #attach(engine: Engine, threadId: ThreadId, targetId: string, url: string, running: Running | null = null, replacing?: Tab, ready?: () => void): Promise<Tab> {
+  async #attach(engine: Engine, threadId: ThreadId, targetId: string, url: string, running: Running | null = null, replacing?: Tab): Promise<Tab> {
     const { sessionId } = await engine.cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
     const tab: Tab = {
       id: replacing?.id ?? `browser:${crypto.randomUUID()}`, threadId, engine, targetId, sessionId, url, title: replacing?.title ?? '', titled: 0,
@@ -303,9 +305,8 @@ export class AgentBrowser {
     on('Page.frameNavigated', params => { const frame = params.frame as { id: string }; if (tab.frames.size < 500) tab.frames.add(String(frame.id)); });
     // A frame moving to another process (`swap`) is still the page's: only a removed one goes.
     on('Page.frameDetached', params => { if (params.reason !== 'swap') tab.frames.delete(String(params.frameId)); });
-    // Before its first request: the page, its workers and its requests say what a browser with a window says.
-    if (engine.identity) await engine.cdp.send('Emulation.setUserAgentOverride', { userAgent: engine.identity.userAgent, userAgentMetadata: engine.identity.metadata }, sessionId).catch(() => {});
-    ready?.();
+    // Before its first request: a windowed browser's identity, and passkey requests refused at once (`browser/passkeys.ts`).
+    await Promise.all([showIdentity(engine.cdp, engine.identity, sessionId), !engine.hosted && refusePasskeys(tab, this.#core.logs)]);
     // Only `browser network` reads response bodies (`Network.getResponseBody`): until it starts, Chromium keeps none for this tab.
     await Promise.all([
       engine.cdp.send('Page.enable', {}, sessionId).then(() => engine.cdp.send('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId).catch(() => {})),
@@ -594,6 +595,7 @@ export class AgentBrowser {
         const current = action.reuse && action.profile === undefined ? this.#threads.get(threadId)?.active : null;
         const tab = current ? this.#tabs.get(current) : undefined;
         if (!tab) return this.#open(threadId, action, running);
+        keepOffUserTab(tab, action);
         return { ...await this.#command(tab, action, () => this.#navigate(tab, action.url, action.manual), running), profile: tab.engine.profile };
       }
       default: break;
@@ -602,6 +604,7 @@ export class AgentBrowser {
     const tab = this.#tabOf(threadId, tabId);
     const state = this.#thread(threadId);
     if (action.kind === 'profile-switch') return this.#switchProfile(tab, action.profile, running);
+    keepOffUserTab(tab, action); // Before the tab becomes the active one: the panel stays where the user works.
     if (state.active !== tab.id) { state.active = tab.id; this.#changed(threadId); }
     if (action.kind === 'show') { this.#changed(threadId, true, true); return { tabId: tab.id, value: { ok: true } }; }
     return this.#command(tab, action, () => this.#act(tab, action), running);

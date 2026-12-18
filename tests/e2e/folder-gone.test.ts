@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 /*
  * A project whose folder was deleted outside the app, on the fake client: the
@@ -19,7 +19,7 @@ async function capture(name: string) {
 
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent` });
   await page.waitFor(`document.querySelector('[data-testid=composer-picker]')`);
 }, 60_000);
@@ -28,13 +28,13 @@ afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
 test('a project whose folder is gone is marked, its thread offers the recovery card, and the project is removable', async () => {
   expect(await page.evaluate(`document.querySelector('[data-testid=folder-recovery]') === null && document.querySelector('[data-testid=project-missing]') === null`)).toBe(true);
-  const projectId = await page.evaluate<string>(`import('/src/lib/workspace.svelte.ts').then(async ({ workspace }) => {
+  const projectId = await page.evaluate<string>(`(async () => { const { workspace } = globalThis.__boiteTest;
     const store = workspace.active;
     const project = store.openProject;
     store.client.loseFolder(project.path);
     await store.refreshProjects();
     return project.id;
-  })`);
+  })()`);
   await page.waitFor(`document.querySelector('[data-testid=folder-recovery]') && document.querySelector('[data-project-id="${projectId}"] [data-testid=project-missing]')`);
   expect(await page.evaluate(`document.querySelectorAll('[data-testid=project-missing]').length`)).toBe(1);
   // One card in the composer's place; the why, with the path, sits behind its "i".
@@ -60,8 +60,8 @@ test('a project whose folder is gone is marked, its thread offers the recovery c
   // Removing the project stays in its menu, under Manage project.
   await page.click(`[data-project-id="${projectId}"] [data-testid=project-menu]`);
   await page.click('[data-testid=context-menu] [data-value=manage]');
-  await page.waitFor(`document.querySelector('[data-testid=context-menu] [data-value=remove]')`);
-  await page.click('[data-testid=context-menu] [data-value=remove]');
+  await page.waitFor(`document.querySelector('[data-testid=menu-cascade] [data-value=remove]')`);
+  await page.click('[data-testid=menu-cascade] [data-value=remove]');
   await page.waitFor(`document.querySelector('[data-testid=confirm-ok]')`);
   await page.click('[data-testid=confirm-ok]');
   await page.waitFor(`!document.querySelector('[data-project-id="${projectId}"]') && !document.querySelector('[data-testid=folder-recovery]')`);

@@ -84,6 +84,7 @@ core (`BOITE_HOST_AGENTS=0`) shares nothing.
 | Codex | `config.toml`, `hooks.json`, `AGENTS.md`, `skills`, `rules`, `prompts`, `plugins` |
 | Grok | `config.toml`, `hooks`, `AGENTS.md`, `AGENT.md`, `skills`, `trusted_folders.toml`, `installed-plugins` |
 | pi | `settings.json`, `AGENTS.md`, `APPEND_SYSTEM.md`, `SYSTEM.md`, `extensions`, `skills`, `prompts`, `themes` |
+| dsh | Copies of `hooks/claude.json` and `hooks/codex.json` only. Sessions and credentials are private to the isolated home. |
 | OpenCode | `opencode/opencode.json`, `opencode/opencode.jsonc`, `opencode/AGENTS.md`, `opencode/package.json`, plugin/agent/command/skill directories and `opencode/node_modules` |
 | Mistral Vibe | `config.toml`, `AGENTS.md`, `agents`, `prompts`, `skills`, `skills.toml`, `tools`, `plugins`, `hooks.toml`, `trusted_folders.toml` |
 

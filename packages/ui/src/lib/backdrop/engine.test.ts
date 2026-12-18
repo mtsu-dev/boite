@@ -219,6 +219,7 @@ test('a backdrop whose WebGL context restores or resizes while hidden redraws on
 
 test('a backdrop nobody stirs eases to a stop and holds its last frame, and a key or the mouse sets it going again', () => {
   const { gl, drawArrays } = fakeGl();
+  const clear = vi.spyOn(gl, 'clear');
   makeCanvas(gl);
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const pending = new Map<number, FrameRequestCallback>();
@@ -242,7 +243,8 @@ test('a backdrop nobody stirs eases to a stop and holds its last frame, and a ke
     return (now - from) / 1000;
   };
 
-  const running = startBackdrop(document.querySelector('canvas')!, 'tunnel', {});
+  // Relief draws one screen quad per frame, keeping thousands of simulated frames cheap.
+  const running = startBackdrop(document.querySelector('canvas')!, 'relief', {});
   // Typing keeps it going: only a quiet page lets it stop.
   play(20);
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
@@ -252,6 +254,8 @@ test('a backdrop nobody stirs eases to a stop and holds its last frame, and a ke
   expect(ran).toBeLessThan(60);
   expect(pending.size).toBe(0);
   const drawn = drawArrays.mock.calls.length;
+  expect(drawn).toBeGreaterThan(0);
+  expect(clear.mock.invocationCallOrder.at(-1)).toBeLessThan(drawArrays.mock.invocationCallOrder.at(-1)!);
 
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
   expect(pending.size).toBe(1);
@@ -259,8 +263,11 @@ test('a backdrop nobody stirs eases to a stop and holds its last frame, and a ke
   expect(drawArrays.mock.calls.length).toBeGreaterThan(drawn);
   play(120);
   expect(pending.size).toBe(0);
+  const beforeMove = drawArrays.mock.calls.length;
   window.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 200 }));
   expect(pending.size).toBe(1);
+  play(1);
+  expect(drawArrays.mock.calls.length).toBeGreaterThan(beforeMove);
 
   running!.stop();
 });

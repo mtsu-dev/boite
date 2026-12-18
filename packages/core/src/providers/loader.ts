@@ -26,6 +26,7 @@ import { invalidParams, notFound, refused } from '../errors.ts';
 import antigravityShipped from './shipped/antigravity.json';
 import claudeShipped from './shipped/claude.json';
 import codexShipped from './shipped/codex.json';
+import dshShipped from './shipped/dsh.json';
 import grokShipped from './shipped/grok.json';
 import hermesShipped from './shipped/hermes.json';
 import museShipped from './shipped/muse.json';
@@ -56,6 +57,7 @@ const SHIPPED_SOURCES: { file: string; raw: unknown; when?: () => boolean }[] = 
   { file: 'shipped/antigravity.json', raw: antigravityShipped },
   { file: 'shipped/claude.json', raw: claudeShipped },
   { file: 'shipped/codex.json', raw: codexShipped },
+  { file: 'shipped/dsh.json', raw: dshShipped },
   { file: 'shipped/grok.json', raw: grokShipped },
   { file: 'shipped/hermes.json', raw: hermesShipped },
   { file: 'shipped/muse.json', raw: museShipped },

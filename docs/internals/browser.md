@@ -158,10 +158,11 @@ that race in the same runs, but nothing made it win. The core's own browser
 now auto-attaches to every new page with `waitForDebuggerOnStart`
 (`Target.setAutoAttach` in `browser/engines.ts`), so Chrome holds the page
 before its first request. When a conversation's tab opened it,
-`browser/popups.ts` sends that profile's override on the session that holds
-it, then `Runtime.runIfWaitingForDebugger`, without waiting for either answer:
-Chrome applies a session's commands in the order they arrive. That session
-stays until the window's own tab has the same override, then detaches. Any
+`browser/popups.ts` sends that profile's override and the refusal of passkey
+requests ([Passkeys](#passkeys)) on the session that holds it, then
+`Runtime.runIfWaitingForDebugger`, without waiting for any answer: Chrome
+applies a session's commands in the order they arrive. That session stays
+until the window closes, since its detach would end the refusal. Any
 other new page, the core's own tabs included, goes on at once. Nothing on that
 path may wait: the page that opened the window is stopped too, its
 `window.open` returning only once the window goes on, and a window that a link
@@ -295,6 +296,54 @@ deviceandbrowserinfo.com answered `isBot: false`, while Cloudflare's managed
 check on scrapingcourse.com ticked the box, verified, and showed it again, and
 nowsecure.nl stayed on its Turnstile: what passes there is Chrome stable, a
 profile with the cookies of earlier visits, and an address sites trust.
+
+### Passkeys
+
+Headless Chrome cannot draw the dialog of a WebAuthn request. Until
+2026-12-16 `navigator.credentials.get` and `create` waited there until the
+page gave up: Microsoft's sign-in moved to its `fido/get` page ("Face,
+fingerprint, PIN or security key") and stayed, so it never offered the
+password, and neither the agent nor the person in the panel could answer or
+cancel a dialog nobody saw.
+
+`browser/passkeys.ts` gives each tab of the core's own browser Chrome's
+virtual authenticator environment (`WebAuthn.enable`) on the tab's session
+before the tab leaves `about:blank` for its first address, with five
+authenticators, one per transport a site names: `internal`, `usb`, `nfc`,
+`ble` and `cable`, which answers `hybrid`. None holds a credential and each fails user verification:
+a sign-in finds no credential, and a registration fails because Chrome asks
+an authenticator that verifies its user to do so before it makes a credential,
+`userVerification: 'discouraged'` included. Every call settles within
+milliseconds with `NotAllowedError`, what a person who cancels gets, and no
+site is given a credential of a key that does not exist. Measured on
+2026-12-16 with Chrome for Testing 157 on Linux, calls with a credential the
+site knows on each transport, a discoverable one, conditional mediation and
+four kinds of registration: with no authenticator every one waited, and a
+single authenticator left out the transports it does not serve (a `usb` one
+alone left a `hybrid` credential waiting), and one of this computer that
+cannot verify its user made a credential. Chrome has no virtual authenticator
+for `smart-card`, so a credential a site lists for that transport alone still
+waits. A page's `isUserVerifyingPlatformAuthenticatorAvailable()` answers true.
+
+Chrome ends a page's environment when any session of that page detaches, not
+only the one that enabled it, and a request made before the next setting
+waits as before: with no environment a discoverable request fails with
+`NotSupportedError`, one for a known credential waits. A window a tab opens
+gets the environment on the session that held it, before its first script,
+and that session stays until the window closes. Headless Chrome cuts the
+WebAuthn connection of some new windows, and every request of that page then
+fails at once with `NotSupportedError` ("Error connecting to Web
+Authentication service") rather than `NotAllowedError`. Measured on
+2026-12-17 over raw CDP, it did so in 6 windows out of 60 with no environment
+at all, where the 53 others waited, and in 10 out of 80 with the
+environment; waiting for the setting's answers before the window ran did not
+prevent it. A viewer's stream detaches
+its session when it closes or once nobody looked for 3 seconds, and the core's own tabs start
+with a hold that detaches: the tab's session sets the environment again on
+each `Target.detachedFromTarget` of its target, all six commands sent at
+once. Measured the same day with a request every 2 ms, 15 detaches in 200 let one
+request through before the next setting. A tab the desktop app hosts keeps
+its webview's own WebAuthn.
 
 ## Processes and profiles
 
@@ -519,6 +568,37 @@ A command whose caller closed its connection before the command's turn came
 never runs; one already running finishes, since it may be changing the page.
 
 ### Actions and input
+
+A tab a viewer drives is theirs for `BROWSER_USER_HOLD_MS` (15 s) after
+their last gesture (`browser/user-hold.ts`): a tap, a drag, a press or a drag
+of the pointer, a key, text, a scroll, a navigation or a pick. A pointer that
+only passes over the view and a panel resized on its own do not count. In
+that window the agent's commands that would move the page's focus, scroll it
+or change it (`click`, `fill`, `type`, `press`, `scroll`, `navigate`, `back`,
+a resize and the rest of `MOVES_THE_PAGE`, `open` reusing the tab, and
+`close` unless the panel's × sent it with `manual`, which counts only from
+the owner or a paired device: `callerAction` drops it from an agent's or a
+plugin's call) are
+refused before the tab becomes the conversation's active one, with how long
+the hold has left. Reads answer, `evaluate` included, since agents read
+pages through it. Before 2026-12-16 an agent that asked the user to sign in
+and went on working clicked and typed in the page the user was typing in.
+The panel keeps the same tab: a pointer press in the page picks it, as a
+click in the strip does, and each gesture `RemoteBrowser` forwards renews
+that (`ondrive`, the same `isUserGesture` as the core), so the agent acting
+in another tab no longer swaps the view and the keyboard away, and an
+agent's `show` within the hold leaves it there (`AgentBrowserSurface.svelte`). A tab the desktop app hosts
+gets its input in its own webview, which the core does not see: only the
+panel's pick applies there.
+
+A question's Open (`questions.openPage`) shows the tab it showed before,
+else the conversation's tab already on that page (`browserTabFor`: the same
+address, then the same host, port and path with every query parameter and
+the fragment the question names, then a sign-in wall whose query names that
+page to come back to, read against the wall's own origin; another page of
+the same site, another video id or another port never matches; the active
+tab on a tie), and opens a new tab only when none is. It answers the tab, which the panel
+picks (`browserPicks`).
 
 `open` and `navigate` wait up to 10 seconds for the next page's DOM, never for
 the load event, which an image or a script that never finishes can hold back;
@@ -1217,7 +1297,7 @@ profile across a restart, a profile copied in by the owner, an MP4 recording
 read back, a recording discarded at the end of a turn, a page that sleeps
 once nobody uses it and meets the next command and viewer awake and focused
 (its page busy 400 ms each time it is hidden, so each freeze lands late),
-a background tab whose screenshot answers once it wakes, one kept awake by `browser.remoteWatch`, and a machine without a browser. `browser-stuck.test.ts`, with no browser and a desktop app that never answers, checks that `status` answers and names the command stuck at its `start` step, that a step past its bound fails with the step named, logs `browser.command-stalled` and lets the next command run, and that a command whose caller left before its turn never runs. `browser-abandoned.test.ts` checks, with a real browser, that an `open` given up while a held desktop app started its browser leaves no tab, no request for its page and no change of active tab once the browser answers and the next `open` ran, and that an `evaluate` given up in its `act` step marks its tab: a `snapshot` on it is refused at once, `status` shows the mark until the evaluate ends, and `close` works while it runs. `browser-sleep.test.ts` checks, with the page
+a background tab whose screenshot answers once it wakes, one kept awake by `browser.remoteWatch`, and a machine without a browser. `browser-passkeys.test.ts` checks, in a real browser, that passkey sign-ins on each transport and registrations fail at once with `NotAllowedError` on a new tab, after a viewer's stream ended, after a move to another site and in a window the page opened. `browser-stuck.test.ts`, with no browser and a desktop app that never answers, checks that `status` answers and names the command stuck at its `start` step, that a step past its bound fails with the step named, logs `browser.command-stalled` and lets the next command run, and that a command whose caller left before its turn never runs. `browser-abandoned.test.ts` checks, with a real browser, that an `open` given up while a held desktop app started its browser leaves no tab, no request for its page and no change of active tab once the browser answers and the next `open` ran, and that an `evaluate` given up in its `act` step marks its tab: a `snapshot` on it is refused at once, `status` shows the mark until the evaluate ends, and `close` works while it runs. `browser-sleep.test.ts` checks, with the page
 stubbed, that a command arriving during a freeze runs after the wake, and that
 a held or closed tab never sleeps, that a running turn holds an unused
 tab only 5 minutes, and that a wake call that misses its time fails at once and then names who stalled. `AgentBrowserSurface.test.ts` checks that the desktop app

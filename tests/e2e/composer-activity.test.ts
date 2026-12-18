@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
@@ -22,7 +22,7 @@ async function command(text: string) {
 }
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent` });
   await page.waitFor(`document.querySelector('${id('new-thread')}')`);
   await size(false);
@@ -51,7 +51,7 @@ test('commands are colored with aligned wrapping and four permission choices', a
   }
   await page.type(id('composer-input'), '');
   for (const [mode, label] of [['plan', 'Plan'], ['dontAsk', 'Auto-deny']]) {
-    await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.permissionMode = '${mode}'; })`);
+    await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.permissionMode = '${mode}'; })()`);
     await page.waitFor(`document.querySelector('${id('composer-mode')}').textContent.trim() === '${label}'`);
     await page.click(id('composer-mode'));
     await page.waitFor(`document.querySelector('${id('composer-mode-menu')}')`);
@@ -161,24 +161,29 @@ test('default models can be changed on each provider row in Providers', async ()
 }, 30_000);
 
 test('tasks stay folded until requested and never move the reading position', async () => {
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(async ({store}) => { await store.open('t-trace'); })`);
+  await page.evaluate(`(async () => { const { store } = globalThis.__boiteTest; await store.open('t-trace'); })()`);
   await page.waitFor(`document.querySelector('${id('timeline')}')`);
   // History navigation requires overflow: a short thread at scrollTop 0 is still pinned.
   await page.evaluate(`globalThis.__boiteTest.workspace.active.openThread.messages.at(-1).parts.push({ type: 'text', text: 'Earlier conversation context.\\n'.repeat(80) })`);
-  // Opening the thread schedules layout measurements and scroll restoration.
-  // Finish those before choosing the reading position this test must preserve.
+  // A late row measurement can take a pinned list back to the bottom before a
+  // scrollTop write fires its scroll event. The wheel releases the pin first.
   await page.settleAnimations();
-  await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
-  await page.evaluate(`document.querySelector('${id('timeline')}').scrollTop = 0`);
-  await page.waitFor(`document.querySelector('[data-testid="jump-to-latest"]')`);
+  const timeline = `document.querySelector('${id('timeline')}')`;
+  await page.waitFor(`${timeline}.scrollTop > 0`);
+  const wheel = await page.evaluate<{ x: number; y: number; deltaY: number }>(`(() => {
+    const box = ${timeline}, rect = box.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, deltaY: -box.scrollHeight };
+  })()`);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...wheel, deltaX: 0 });
+  await page.waitFor(`${timeline}.scrollTop === 0 && document.querySelector('${id('jump-to-latest')}')`);
   await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
   const before = await page.evaluate<{ top: number; height: number; scroll: number; first: number }>(`(() => { const el = document.querySelector('${id('timeline')}'); const r = el.getBoundingClientRect(); return {top:r.top,height:r.height,scroll:el.scrollTop,first:document.querySelector('[data-mid]').getBoundingClientRect().top}; })()`);
   expect(before.scroll).toBe(0);
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.activity = {goal:{objective:'Verify queued prompts',status:'paused',iterations:1,error:null},loop:null,tasks:[
+  await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.activity = {goal:{objective:'Verify queued prompts',status:'paused',iterations:1,error:null},loop:null,tasks:[
     {id:'check-input',text:'Check queued input and attachments',status:'completed'},
     {id:'test-stop',text:'Verify Escape sends queued prompts',status:'in_progress'},
     {id:'capture-phone',text:'Capture the phone layout',status:'pending'}
-  ]}; })`);
+  ]}; })()`);
   await page.waitFor(`document.querySelector('${id('activity-tasks-toggle')}')`);
   expect(await page.evaluate(`(() => { const panel = document.querySelector('${id('thread-activity')}').getBoundingClientRect(); const composer = document.querySelector('.composer').getBoundingClientRect(); return composer.top - panel.bottom; })()`)).toBeLessThanOrEqual(4);
   await page.evaluate(`document.querySelector('${id('thread-activity')}').dispatchEvent(new PointerEvent('pointerenter'))`);
@@ -186,7 +191,7 @@ test('tasks stay folded until requested and never move the reading position', as
   expect(await page.evaluate(`document.querySelector('${id('activity-tasks-toggle')}').textContent`)).toContain('Verify Escape sends queued prompts');
   expect(await page.evaluate(`document.querySelector('${id('thread-activity')} progress').value`)).toBe(1);
   await capture('composer-activity-desktop');
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.activity.tasks[1].status = 'completed'; store.openThread.activity.tasks[2].status = 'in_progress'; })`);
+  await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.activity.tasks[1].status = 'completed'; store.openThread.activity.tasks[2].status = 'in_progress'; })()`);
   await page.waitFor(`document.querySelector('${id('activity-tasks-toggle')}').textContent.includes('Capture the phone layout')`);
   await page.click(id('activity-tasks-toggle'));
   await page.waitFor(`document.querySelector('${id('activity-tasks-toggle')}').getAttribute('aria-expanded') === 'true'`);
@@ -202,7 +207,7 @@ test('tasks stay folded until requested and never move the reading position', as
 }, 30_000);
 
 test('counted loops finish after two iterations and disclose the results', async () => {
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.activity = null; })`);
+  await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.activity = null; })()`);
   await command('/loop 2 pong');
   await page.waitFor(`document.querySelector('${id('activity-loop')}')?.textContent.includes('Complete')`);
   expect(await page.evaluate(`document.querySelector('${id('activity-loop')}').textContent`)).toContain('Iteration 2 of 2');
@@ -221,7 +226,7 @@ test('counted loops finish after two iterations and disclose the results', async
 test('completed goals and tasks fade after the next prompt and new tasks return', async () => {
   await command('/goal Verify the latest UI');
   await page.waitFor(`document.querySelector('${id('activity-goal')}')?.textContent.includes('Complete')`);
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.activity.tasks = [{id:'checked',text:'Verify the latest UI',status:'completed'}]; })`);
+  await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.activity.tasks = [{id:'checked',text:'Verify the latest UI',status:'completed'}]; })()`);
   await page.waitFor(`document.querySelector('${id('thread-activity')} progress')?.value === 1`);
   expect(await page.evaluate(`document.querySelector('${id('activity-goal')}').textContent.split('Verify the latest UI').length - 1`)).toBe(1);
   await capture('goal-complete-desktop');
@@ -230,7 +235,7 @@ test('completed goals and tasks fade after the next prompt and new tasks return'
   await capture('goal-dismissed-desktop');
   // The final thread update must arrive before replacing its tasks in the fixture.
   await page.waitFor(`!document.querySelector('${id('composer-stop')}')`);
-  await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => { store.openThread.activity.tasks = [{id:'new-work',text:'Check the next change',status:'in_progress'}]; store.openThread.activity.tasksDismissed = false; })`);
+  await page.evaluate(`(() => { const { store } = globalThis.__boiteTest; store.openThread.activity.tasks = [{id:'new-work',text:'Check the next change',status:'in_progress'}]; store.openThread.activity.tasksDismissed = false; })()`);
   await page.waitFor(`!document.querySelector('${id('thread-activity')}').classList.contains('hidden')`);
   if (await page.evaluate(`document.querySelector('${id('activity-tasks-toggle')}').getAttribute('aria-expanded') === 'true'`)) await page.click(id('activity-tasks-toggle'));
   await page.waitFor(`!document.querySelector('${id('composer-stop')}')`);
@@ -252,7 +257,7 @@ test('new questions keep the oldest open and the last answer readable on desktop
   const visibleQuestion = `${id('activity-question')}:not([hidden])`;
   const oldest = await page.evaluate<string>(`document.querySelector('${visibleQuestion}').dataset.question`);
   await page.evaluate(`(async () => {
-    const { store } = await import('/src/lib/store.svelte.ts');
+    const { store } = globalThis.__boiteTest;
     await store.client.call('questions.ask', { threadId: store.openThread.id, text: 'Which module should come next?', options: ['Parser', 'Renderer'] });
     await store.client.call('questions.ask', { threadId: store.openThread.id, text: 'Which checks should run afterwards?', options: ['Unit tests', 'Browser tests'] });
   })()`);

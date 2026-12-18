@@ -1,8 +1,8 @@
 # Subagents
 
-A subagent is a child conversation that your agent starts to take one part of
-a task. It works on its own and its answer comes back to the conversation that
-started it. Delegation is on by default, with nothing to set up.
+Ask your agent to hand part of a task to a subagent. Each subagent works in a
+child conversation and returns its answer to the parent. Delegation starts
+enabled. For steps that depend on each other, use a [workflow](workflows.md).
 
 ## Hand out work
 
@@ -30,6 +30,8 @@ usage. It starts in the parent's project, folder and permission mode.
 
 ## Follow the children
 
+![Two completed reviews in the Subagents tab beside their parent conversation](images/subagents.png)
+
 - The Subagents tab lists the conversation's workflow runs, then its
   subagents, then the agents the provider started itself. Its header counts
   them as at work, done, failed and stopped: a stopped or failed child is
@@ -47,6 +49,10 @@ usage. It starts in the parent's project, folder and permission mode.
   elapsed time, with the known model and reasoning level when they fit, and an
   orange dot on a child that waits on you. Narrow rows hide the reasoning level
   first, then the model. A long list scrolls.
+- A child watching a pull request stays in the count while checks run or
+  the pull request waits in the merge queue. Once both finish, the child
+  leaves the count even if it still listens for new reviews. For a child on
+  another machine, update both machines so the parent can follow these waits.
 - Click a child to open its conversation. Its header reads "parent title /
   child title"; the parent's title takes you back. On a phone the parent's
   title is the line under the child's, and the back arrow returns to it.
@@ -156,5 +162,5 @@ worktree.
 - [Council](council.md): several models review one request.
 - [Coordination](coordination.md): conversations that message each other.
 - [Permissions](permissions.md) and [Models](models.md).
-- Technical reference: [delegation](internals/delegation.md),
+- See the technical reference on [delegation](internals/delegation.md),
   [context modes](internals/context-modes.md).

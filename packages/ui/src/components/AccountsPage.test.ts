@@ -183,6 +183,32 @@ test('a proxied provider shows only the gateway account, without actions, and it
   expect([...row('claude')!.querySelectorAll('[data-testid="account-row"]')].map(entry => entry.getAttribute('data-account-id'))).toEqual(['a-claude-main', 'a-claude-side']);
   expect(row('claude')!.querySelector('[data-testid="account-add"]')).not.toBeNull();
 });
+test('DeepSeek Harness asks for Douane, opens its card, and reads ready once Douane serves it', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  await store.reload();
+  const shown = vi.spyOn(store, 'showSettings');
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  // No sign-in of its own and no app to check again: one step, the gateway.
+  expect(row('dsh')?.getAttribute('data-step')).toBe('gateway');
+  expect(row('dsh')?.textContent).toContain('Needs Douane');
+  expect(row('dsh')?.querySelector('[data-testid="provider-needs"]')?.textContent).toBe('Needs an OpenCode Go plan in Douane.');
+  for (const testId of ['provider-sign-in', 'providers-refresh']) expect(row('dsh')?.querySelector(`[data-testid="${testId}"]`), testId).toBeNull();
+  (row('dsh')!.querySelector('[data-testid="provider-gateway"]') as HTMLButtonElement).click();
+  expect(shown).toHaveBeenCalledWith('accounts', 'subscription-proxy', { flash: true });
+  // The step lands on the gateway card of this very page.
+  expect(document.getElementById('settings-subscription-proxy')?.classList.contains('proxy-settings')).toBe(true);
+
+  const douane = { enabled: true, kind: 'douane' as const, baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/' };
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: douane });
+  flushSync();
+  expect(row('dsh')?.textContent).toContain('Ready · via Douane');
+  expect(row('dsh')?.querySelector('[data-testid="provider-gateway"]')).toBeNull();
+  // CLIProxyAPI does not serve it: the step comes back.
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: { ...douane, kind: 'cliproxyapi' } });
+  flushSync();
+  expect(row('dsh')?.getAttribute('data-step')).toBe('gateway');
+});
 const toggle = (id: string) => document.querySelector<HTMLInputElement>(`[data-testid="provider-enabled"][data-provider-id="${id}"]`)!;
 
 test('Muse recognizes the native Meta pool and restores Sign in when Douane is disabled', async ({ ready }) => {

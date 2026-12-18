@@ -10,7 +10,8 @@ export const strings = {
       claude: 'Uses a Claude Pro or Max plan',
       codex: 'Uses a ChatGPT plan',
       opencode: 'Free models, no account needed',
-      'opencode-v2': 'Free models, no account needed'
+      'opencode-v2': 'Free models, no account needed',
+      dsh: 'Uses Douane\'s OpenCode Go subscription'
     },
     otherPlan: 'Uses your {provider} account',
     install: 'Install {provider}',
@@ -20,6 +21,9 @@ export const strings = {
     manual: '{provider} installs with its own installer. Run it, then check again here.',
     manualOpen: 'Open the installer page',
     external: '{provider} signs in from its own window. Sign in there, then check again.',
+    /** A provider that runs only behind Douane, which is off or not set up. */
+    gateway: '{provider} runs only through Douane. Turn Douane on in Providers, then come back.',
+    gatewayOpen: 'Set up Douane',
     checkAgain: 'Check again',
     ready: '{provider} is connected.',
     readyFree: '{provider} is ready on its free models. No account needed.',

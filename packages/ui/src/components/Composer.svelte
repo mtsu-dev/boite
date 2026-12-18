@@ -8,7 +8,7 @@
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
-  import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles } from '../lib/composer-attachments';
+  import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles, takePastedFiles } from '../lib/composer-attachments';
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
   import { addedOnly, fitHeight, growHeight, selfSizing } from '../lib/composer-size';
@@ -31,6 +31,7 @@
   import { composerStash } from '../lib/composer-stash';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
+  import { permissionKeyChoice } from '../lib/permission-choice';
   import type { Choice, Store } from '../lib/store.svelte';
   import { TakenPrompt } from '../lib/composer-taken.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
@@ -38,6 +39,7 @@
   import { designEntry } from '../lib/design-entry';
   import { experimentOn } from '../lib/experiments.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
+  import PasteKeyDialog from './PasteKeyDialog.svelte';
   import AccountGoneNotice from './AccountGoneNotice.svelte';
   import ComposerBar from './ComposerBar.svelte';
   import ComposerIntent from './ComposerIntent.svelte';
@@ -502,15 +504,12 @@
     void takeFiles(store, into, files, imageRefusal, () => { if (sendWhenLoaded?.state === into) sendWhenLoaded = null; });
   }
 
+  let pasteDialog: ReturnType<typeof PasteKeyDialog>;
   function onpaste(event: ClipboardEvent) {
-    const files = Array.from(event.clipboardData?.items ?? [])
-      .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    if (files.length === 0) { resumed.refresh(bringsPictures([], event.clipboardData)); pasteImages(editing(), event); return; }
-    // The text of a clipboard that also carries an image stays out of the box.
-    event.preventDefault();
-    void take(files);
+    if (takePastedFiles(event, take)) return;
+    if (box && pasteDialog.intercept(event, box)) { keys.cancel(); sendWhenLoaded = null; return; }
+    resumed.refresh(bringsPictures([], event.clipboardData));
+    pasteImages(editing(), event);
   }
 
   $effect(() => receiveDroppedFiles(take)); // File drops belong to the composer, in the shell too (`lib/native-drop.ts`).
@@ -727,18 +726,18 @@
       stash();
       return;
     }
+    // An empty field lends its keys to the waiting permission (see permission-choice.ts): never while typing, answering a question or offline.
+    const permissionChoice = boxEmpty && permission && !reply && !offline && !composer?.editing ? permissionKeyChoice(event, !!permission.folder) : null;
+    if (permission && permissionChoice && (permissionChoice.decision === 'deny' || !touchScreen())) {
+      event.preventDefault();
+      void (permissionChoice.always ? store.answer(permission.id, permissionChoice.decision, permissionChoice.always) : store.answer(permission.id, permissionChoice.decision));
+      return;
+    }
     if (meta || event.altKey) return;
     // The menu takes the arrows, Enter, Tab and Escape while it is open; every
     // other key, the recall and the send included, is untouched.
     if (!event.shiftKey && menuKey(event)) {
       event.preventDefault();
-      return;
-    }
-    // An empty field lends the keyboard to the permission on its command row; typing is never taken.
-    // Not while the field answers a question (its keys are the answer's), nor with the machine out of reach.
-    if (boxEmpty && permission && !reply && !offline && !composer?.editing && (event.key === 'Enter' && !event.shiftKey && !touchScreen() || event.key === 'Escape')) {
-      event.preventDefault();
-      void store.answer(permission.id, event.key === 'Enter' ? 'allow' : 'deny');
       return;
     }
     if (boxEmpty && docked && pickOption(store, docked, choiceDigit(event) ?? '')) { event.preventDefault(); return; }
@@ -772,6 +771,7 @@
 </script>
 
 <svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; }} />
+<PasteKeyDialog bind:this={pasteDialog} {store} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered class:stopped onkeydowncapture={(event) => {
   if (!event.isComposing && event.key === 'Escape' && !mentionOpen && !slashOpen && (attachmentStrip?.closePreview() || pinStrip?.closePreview())) {

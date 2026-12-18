@@ -234,6 +234,21 @@ export const SCENARIOS: Record<string, Scenario> = {
     same([part.status, part.exitCode, part.input], ['done', 0, { command: 'echo contract' }], 'the run part');
     same(await env.call('terminals.runStop', { threadId, runId: 'run-contract-gone' }), { stopped: false }, 'stopping a run that ended');
   },
+  'secrets.protect grants access only when a user sends the reference': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    for (const [scope, field] of [[{}, 'projectId'], [{ threadId: 7 }, 'threadId'], [{ projectId: false }, 'projectId']] as const) {
+      const malformed = { ...scope, lifetime: 'hour', values: ['synthetic'] } as unknown as RpcParams<'secrets.protect'>;
+      const data = await refusedWith(env.call('secrets.protect', malformed), RpcErrorCode.Refused, ['field', 'expected']);
+      same(data['field'], field, 'invalid key scope');
+    }
+    await refusedWith(env.call('secrets.protect', { threadId, lifetime: 'hour', values: Array(65).fill('synthetic') }), RpcErrorCode.Refused);
+    const { refs } = await env.call('secrets.protect', { threadId, lifetime: 'hour', values: ['synthetic key for this contract'] });
+    same(await env.call('secrets.held', { threadId }), { held: [] }, 'no grant before sending');
+    await env.call('turns.start', { threadId, prompt: `Use ${refs[0]}` });
+    const { held } = await env.call('secrets.held', { threadId });
+    same(held.map(entry => entry.ref), refs, 'only the sent key');
+    same(await env.call('secrets.revoke', { threadId, ref: refs[0]! }), { revoked: true }, 'take it back');
+  },
   'secrets.held and secrets.revoke answer for a conversation, refuse an unknown one and a malformed ref': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     same(await env.call('secrets.held', { threadId }), { held: [] }, 'keys a new conversation holds');
@@ -378,6 +393,27 @@ export const SCENARIOS: Record<string, Scenario> = {
     } finally {
       agent.disconnect();
     }
+  },
+  'agent.model holds the selection until the owner approves and never starts another turn': async env => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup);
+    const before = await env.call('agent.model', { threadId });
+    const effort = setup.levels.find(level => level !== before.effort);
+    check(effort !== undefined, 'echo has no other effort level');
+    await refusedWith(env.call('agent.model', { threadId, effort }), RpcErrorCode.Refused);
+    const turn = await env.call('turns.start', { threadId, prompt: '[question]' });
+    const questions = () => env.call('questions.list', { threadId });
+    await until('the echo question', async () => (await questions()).length === 1);
+    const question = (await questions())[0]!;
+    same((await env.call('agent.model', { threadId, effort })).when, 'turn-end', 'request held');
+    same(await env.call('agent.model', { threadId }), before, 'running selection');
+    await env.call('questions.answer', { threadId, questionId: question.id, optionIds: [question.options[0]!.id] });
+    await until('the model approval', async () => (await questions()).some(q => q.modelSwitch));
+    const approval = (await questions()).find(q => q.modelSwitch)!;
+    same(await env.call('agent.model', { threadId }), before, 'selection before approval');
+    await env.call('questions.answer', { threadId, questionId: approval.id, optionIds: ['once'] });
+    same(await env.call('agent.model', { threadId }), { ...before, effort }, 'approved selection');
+    same((await env.call('threads.get', { threadId })).turns.map(t => t.id), [turn.id], 'approval starts no turn');
   },
   'agent.done refuses another thread, puts an idle one in Done and refuses it there': async (env) => {
     const setup = await echo(env);

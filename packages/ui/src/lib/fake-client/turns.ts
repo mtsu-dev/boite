@@ -293,7 +293,7 @@ async function stream(
 
   for (const marker of TURN_MARKERS) {
     if (record.cancelled || !marker.matches(prompt)) continue;
-    const pending = marker.run(ctx, thread, turn, message, record);
+    const pending = marker.run(ctx, thread, turn, message, record, prompt);
     // Cards are synchronous; only tools and blocking requests yield between markers.
     if (pending) await pending;
   }
@@ -321,12 +321,15 @@ async function sleepFor(prompt: string, record: StreamRecord): Promise<void> {
 }
 type TurnMarker = {
   matches: (prompt: string) => boolean;
-  run: (ctx: FakeContext, thread: Thread, turn: Turn, message: Message, record: StreamRecord) => Promise<void> | void;
+  run: (ctx: FakeContext, thread: Thread, turn: Turn, message: Message, record: StreamRecord, prompt: string) => Promise<void> | void;
 };
+const PERMISSION_FILE = /\[permission-file:([^\]|]+)\]/;
 
 // Marker order matches the echo driver, including settings before tools.
 const TURN_MARKERS: TurnMarker[] = [
   { matches: prompt => prompt.includes('[permission]'), run: (ctx, thread, turn, message) => askPermission(ctx, thread, turn, message) },
+  // As the echo agent's: a read of that file, whose card offers its folder.
+  { matches: prompt => PERMISSION_FILE.test(prompt), run: (ctx, thread, turn, message, _record, prompt) => askPermission(ctx, thread, turn, message, PERMISSION_FILE.exec(prompt)?.[1]) },
   { matches: prompt => /\bquestion\b/.test(prompt), run: (ctx, thread, turn, message) => askQuestion(ctx, thread, turn, message) },
   { matches: prompt => prompt.includes('[ask]'), run: (ctx, thread, turn, message) => { askAsync(ctx, thread, turn, message, ASYNC_QUESTION_TEXT, ASYNC_QUESTION_OPTIONS, false); } },
   ...SETTING_MARKERS.map(([marker, params]): TurnMarker => ({
@@ -502,6 +505,7 @@ function finishTurn(ctx: FakeContext, thread: Thread, turn: Turn, message: Messa
   pushScheduler(ctx, turn, 'finished');
   if (!record.cancelled && prompt.includes('[notices]')) exitNotice(ctx, thread, turn);
   // A move the agent asked for during the turn happens now, as the core's turn runner does.
+  ctx.agentModels.finished(thread.id);
   applyFakeMachineMove(ctx, thread);
   applyWaitingMove(ctx, thread.id);
   // Then the Done its agent asked for, as the core's turn runner calls `agentDone.applyWaiting`.

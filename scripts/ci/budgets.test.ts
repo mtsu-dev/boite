@@ -99,13 +99,14 @@ test('takes measurements only from a bundle size push run on main of this reposi
   expect(mainRun([{ ...ci, head_branch: 'feature' }], sha)).toBeUndefined();
 });
 
-test('the ceiling follows the newest published release, drafts and branch targets left out', () => {
-  const release = (tag: string, published_at: string | null, target = tag.at(-1)!.repeat(40), draft = false) => ({ tag_name: tag, published_at, target_commitish: target, draft });
+test('the ceiling follows the newest published build, drafts and branch targets left out', () => {
+  const release = (tag: string, created_at: string, published_at: string | null, target = tag.at(-1)!.repeat(40), draft = false) => ({ tag_name: tag, created_at, published_at, target_commitish: target, draft });
   expect(publishedCommits([
-    release('v1', '2026-10-17T00:00:00Z'),
-    release('v2', '2026-10-18T00:00:00Z'),
-    release('v3', null, 'c'.repeat(40), true),
-    release('v4', '2026-10-19T00:00:00Z', 'main'),
+    // v1 published after v2, as the 2026-12-15 nightly was after the 16th's: v2 is still the newer build.
+    release('v1', '2026-10-17T00:00:00Z', '2026-10-19T00:00:00Z'),
+    release('v2', '2026-10-18T00:00:00Z', '2026-10-18T00:00:00Z'),
+    release('v3', '2026-10-19T00:00:00Z', null, 'c'.repeat(40), true),
+    release('v4', '2026-10-19T00:00:00Z', '2026-10-19T00:00:00Z', 'main'),
   ])).toEqual([{ tag: 'v2', sha: '2'.repeat(40) }, { tag: 'v1', sha: '1'.repeat(40) }]);
 });
 

@@ -1,8 +1,16 @@
 # Voice notes and dictation
 
-The button beside Send follows the model you choose. A colored waveform
-records a voice note when the model accepts audio. A microphone turns your
-speech into text for other models and for answers to questions.
+Look beside Send. A microphone means you can dictate text, which is the
+default. A waveform means the model gets the recording itself as a voice
+note. Boite also uses dictation when you answer a question.
+
+Raw audio is a Nightly [experiment](experiments.md). Turn it on in Settings,
+Experiments, and a Raw audio switch appears in Settings, Voice. The switch is
+kept on this device and is on by default. With both on, a model that accepts
+audio gets the recording, so it hears your tone and emphasis as well as the
+words. Boite asks the conversation's computer which audio formats the model
+accepts and records in one of them. Other models still get the transcript.
+With Raw audio off, Boite does not ask.
 
 ## Record a voice note
 
@@ -44,6 +52,8 @@ If the settings cannot be read, the page says so with Retry.
 Engine, Provider and the model lists are radio groups: Tab reaches the chosen
 one and the arrow keys move to the others. On the model lists the arrows only
 move, so that an arrow never starts a download.
+
+![Voice settings with a microphone test and local dictation models](images/settings-voice.png)
 
 ## Dictate
 
@@ -140,4 +150,4 @@ The button disappears. Any installed dictation model stays available for later.
 - [Phone](phone.md): pair a phone and open Boite over HTTPS.
 - [Server](server.md): run Boite on another machine.
 - [Privacy](privacy.md): what leaves your machine.
-- Technical reference: [voice](internals/voice.md).
+- See the technical reference on [voice](internals/voice.md).

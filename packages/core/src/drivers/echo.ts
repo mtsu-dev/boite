@@ -60,6 +60,9 @@ const ECHO_COMMANDS: AgentCommand[] = [
   { name: 'whisper', description: 'The prompt back as it came', hint: null },
 ];
 
+/** The tool `[permission-file:<path>]` asks for, a file read like an agent's. */
+const ECHO_READ_TOOL = 'fake_read';
+
 type Segment =
   | { kind: 'text'; text: string }
   | { kind: 'sleep'; ms: number }
@@ -75,8 +78,11 @@ type Segment =
   | { kind: 'diff' }
   | { kind: 'doc' }
   | { kind: 'image' }
-  /** `[permission:2]` raises two cards at once, the way parallel tool calls do. */
-  | { kind: 'permission'; count: number }
+  /**
+   * `[permission:2]` raises two cards at once, the way parallel tool calls do.
+   * `[permission-file:/a/b.pdf|/a/c.pdf]` asks to read each file at once, so each card offers its folder.
+   */
+  | { kind: 'permission'; count: number; paths?: string[] }
   | { kind: 'question' }
   | { kind: 'think' }
   /** `[compact-unmeasured]` compacts and names no size after, like an agent that measures only at its next request. */
@@ -128,7 +134,7 @@ const TOOL_CONTEXT_TOKENS = 25;
  * letter that tells a parent its child asks something: data, never a directive.
  */
 const DIRECTIVE =
-  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|question|think|compact(?:-unmeasured)?|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|(?<!")\bquestion\b(?!")/g;
+  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|permission-file:[^\]]+|question|think|compact(?:-unmeasured)?|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|(?<!")\bquestion\b(?!")/g;
 
 function parsePrompt(prompt: string): Segment[] {
   const segments: Segment[] = [];
@@ -151,6 +157,10 @@ function parsePrompt(prompt: string): Segment[] {
     else if (body === 'diff') segments.push({ kind: 'diff' });
     else if (body === 'doc') segments.push({ kind: 'doc' });
     else if (body === 'image') segments.push({ kind: 'image' });
+    else if (body.startsWith('permission-file:')) {
+      const paths = body.slice('permission-file:'.length).split('|');
+      segments.push({ kind: 'permission', count: paths.length, paths });
+    }
     else if (body.startsWith('permission')) {
       const count = body.startsWith('permission:') ? Number(body.slice('permission:'.length)) : 1;
       segments.push({ kind: 'permission', count: Number.isInteger(count) && count > 0 ? count : 1 });
@@ -542,24 +552,28 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
         // does, and what the thread status has to survive.
         const cards = [];
         for (let card = 0; card < segment.count; card += 1) {
-          const ticket = ctx.requestPermission('fake_tool', { echo: true }, 'the echo driver asks for a fake tool');
+          const path = segment.paths?.[card];
+          const toolName = path === undefined ? 'fake_tool' : ECHO_READ_TOOL;
+          const ticket = path === undefined
+            ? ctx.requestPermission(toolName, { echo: true }, 'the echo driver asks for a fake tool')
+            : ctx.requestPermission(toolName, { file_path: path }, `the echo driver asks to read ${path}`, path);
           const index = takeIndex();
           ctx.emit.part(messageId, index, {
             type: 'permission',
             requestId: ticket.requestId,
-            toolName: 'fake_tool',
+            toolName,
             decision: null,
           });
-          cards.push({ ticket, index });
+          cards.push({ ticket, index, toolName });
         }
         // Each card settles as its own answer lands, the way an agent's call
         // goes on once approved: answering one leaves no stale part behind.
-        const decisions = await Promise.all(cards.map(async ({ ticket, index }) => {
+        const decisions = await Promise.all(cards.map(async ({ ticket, index, toolName }) => {
           const decision = await ticket;
           ctx.emit.part(messageId, index, {
             type: 'permission',
             requestId: ticket.requestId,
-            toolName: 'fake_tool',
+            toolName,
             decision,
           });
           return decision;

@@ -1004,6 +1004,7 @@ and deny rules, the mochi's connectors and MCP servers, and Boite's own guards.
 | Claude Code | every CLAUDE.md, `.claude/CLAUDE.md`, CLAUDE.local.md and rules file at any level (`claudeMdExcludes: ['**']`), the user's and project hooks (`disableAllHooks`), skills of the profile, the project and plugins (`skills: []`: the listing is empty and the Skill tool refuses them), the output style (`outputStyle: 'default'`) | managed policy files and managed hooks, which no setting excludes; permissions, deny rules, environment and sandbox of the same settings files (`settingSources` unchanged); MCP servers; Boite's SDK hooks and `canUseTool` |
 | Codex | hooks (`features.hooks=false`), project AGENTS.md files (`project_doc_max_bytes=0`) | the global `$CODEX_HOME/AGENTS.md` and Codex skills: no setting leaves them out; MCP servers, plugins and apps |
 | pi | context files, skills and prompt templates (`--no-context-files --no-skills --no-prompt-templates`) | extensions, which carry its MCP servers and the guards together with the hooks; `SYSTEM.md` and `APPEND_SYSTEM.md` if pi reads them without `--no-context-files` (unverified) |
+| dsh | instruction files, skills and user hooks | the SDK and the Boite compaction plugin |
 | ACP agents, Muse | the Boite brain only | their own instruction files, hooks and skills |
 
 `claude.mochi.test.ts` checks the options a mochi's turn opens with against a

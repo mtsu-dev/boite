@@ -52,6 +52,9 @@
   /** The states that count time: the turn, its sub-agents, or the work it left running. */
   let live = $derived(form === 'work' && kind !== 'queued');
   let { active: watches, paused: pausedWatch } = $derived(pullRequestWait(thread.pullRequestWatches));
+  /** The watches the row counts from: those still waiting on checks, else every open one, since a pull request whose
+   * checks settled still waits on a review or its merge and the agent still watches it. */
+  let watched = $derived(watches.length || pausedWatch ? watches : thread.pullRequestWatches ?? []);
   let mergeQueue = $derived(!pausedWatch && watches.length > 0 && watches.every(watch => watch.seen?.queue && watch.seen.checks.running === 0));
   let bgKind = $derived((['workflow', 'agent', 'shell'] as const).find(each => (thread.backgroundWork?.kinds ?? []).includes(each)) ?? ('other' as const));
   /** What was under way when the machine went away is only its last known state. */
@@ -67,7 +70,7 @@
     stale ? null
     : kind === 'working' ? earliest(thread.requestSince, thread.runningSince)
     : kind === 'monitoring' ? thread.requestSince ?? thread.backgroundWork?.since ?? null
-    : kind === 'watching' ? pausedWatch ? null : thread.requestSince ?? (watches.length ? Math.min(...watches.map(watch => watch.since)) : null)
+    : kind === 'watching' ? pausedWatch ? null : thread.requestSince ?? (watched.length ? Math.min(...watched.map(watch => watch.since)) : null)
     : kind === 'delegating' ? subagents?.since ?? null
     : live ? thread.backgroundWork?.since ?? (wait?.state === 'waiting' ? wait.since : null) : null);
   /** Counting time reads the second clock, only while the agent works: the list's clock ticks far slower. */
@@ -104,9 +107,9 @@
     }
     if (kind === 'watching') {
       if (pausedWatch) return `#${pausedWatch.number} · ${watchStatus(pausedWatch)}`;
-      const head = watches.length === 1 ? state.watching : fill(state.watchingMany, { count: String(watches.length) });
+      const head = watched.length === 1 ? state.watching : fill(state.watchingMany, { count: String(watched.length) });
       const queued = (watch: (typeof watches)[number]) => watch.seen?.queue ? ` (${fill(strings.tasks.watchQueued, { position: String(watch.seen.queue.position) })})` : '';
-      return `${head}\n${watches.map(watch => `#${watch.number}${queued(watch)}`).join(', ')}${spent === null ? '' : `\n${spent}`}`;
+      return `${head}\n${watched.map(watch => `#${watch.number}${queued(watch)}`).join(', ')}${spent === null ? '' : `\n${spent}`}`;
     }
     if (kind === 'interrupted' && wait?.state === 'interrupted') {
       return `${state.interrupted}\n${fill(state.interruptedBy, { what: wait.for, reason: state.interruption[wait.reason] })}`;

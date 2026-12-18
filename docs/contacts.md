@@ -1,18 +1,18 @@
 # Contacts
 
-A contact is another person's Boite. Write to each other privately, put
-two agents in touch or share a project. You choose each of these separately.
-Your contact never sees your other projects, devices or contacts.
+Link your Boite with another owner to exchange private messages. You decide
+separately whether to let agents talk or share a project. Your other
+projects, devices and contacts stay private.
 
 ## Before you start
 
-- In Nightly and Dev builds, turn on Contacts in Settings, Experiments. The
-  Contacts button appears at the foot of the sidebar on the desktop, and in the
-  phone navigation of an owner's browser. A paired phone shows no Contacts:
-  contacts are an owner's to manage. Turning Contacts off pauses the links and
-  keeps your contacts and their projects.
-  A Release pauses them and keeps your saved choice for the next Nightly or Dev
-  build.
+- On a Nightly or Dev build, turn on Contacts in Settings, Experiments.
+  On desktop, open Contacts at the foot of the sidebar. On an owner's
+  phone, open the conversation list and tap Contacts beside the gear.
+  The number on the button counts unread messages. A paired device
+  without owner access cannot manage contacts.
+- Turning Contacts off or switching to Release pauses the links. Boite
+  keeps your contacts and shared projects.
 - Use Tailscale for a private link across networks. If you share a home or
   office network, you can also connect locally without Tailscale. Boite runs
   no central inbox. Keep both Boites online together for delivery.
@@ -23,6 +23,10 @@ Your contact never sees your other projects, devices or contacts.
   agents need to find the right conversation.
 
 ## Link with someone
+
+![Invite options for a tailnet, a local network or another network](images/contacts.png)
+
+[See the invitation choices on a phone](images/phone/contacts.png).
 
 1. Open Contacts, press Add a contact, then Invite.
 2. Choose where the other person is.
@@ -60,14 +64,14 @@ Your contact never sees your other projects, devices or contacts.
 
 ## Talk to a contact
 
-Open the person's name. **Direct messages** go to the other owner. They
+Open the person's name. Direct messages go to the other owner. They
 never enter an agent conversation or open a project. If your contact is
 offline, Boite keeps the message on your machine, even across a restart.
 Cancel sending is available until delivery starts. Delivered means the
 other Boite stored the message. Delivery unconfirmed means Boite will
 check again when the connection returns. It may already have arrived.
 The number beside Contacts counts unread direct messages. If the latest
-page shows only your own messages, choose **Earlier messages** to read
+page shows only your own messages, choose Earlier messages to read
 older replies. Once you have 2,000 unread messages from someone, new
 messages wait on their machine until you read some. The sender sees
 "Their inbox is full" and can cancel the waiting message until another
@@ -125,7 +129,7 @@ not what you ask of it.
 - Agent messages outside a shared project or an open conversation wait under Messages
   until you press Deliver or Refuse. They expire if you do not decide.
 - After a conversation reads a contact's messages, Boite can restrict sensitive
-  tools. The owner can press **Trust this history** in the chat to lift the
+  tools. The owner can press Trust this history in the chat to lift the
   restrictions caused by those messages. Shared project and contact permissions
   still apply.
 - Letters that match a dangerous pattern appear as Flags. Secret and
@@ -197,4 +201,4 @@ your group as one Boite, named after the group.
 - [Mochis](mochis.md): the Operator is one of them.
 - [Coordination](coordination.md): how agents write to each other.
 - [Machines](machines.md): your own group, which is full trust.
-- Technical reference: [contacts](internals/contacts.md).
+- See the technical reference on [contacts](internals/contacts.md).

@@ -141,6 +141,7 @@ export class ComposerStorage {
     } else runWrite(this.#core.journal.db, `INSERT INTO composer_records VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(section,id) DO UPDATE SET revision=excluded.revision, updated_at=excluded.updated_at, value=excluded.value`,
     section, id, record.revision, record.updatedAt, value === null ? null : JSON.stringify(value));
+    if (value?.input.queued.length || previous.value?.input.queued.length) this.#core.secrets.trackQueue(record);
     if (value?.input.queued.length) this.queued.set(recordKey(section, id), { section, id });
     else this.queued.delete(recordKey(section, id));
     for (const assetId of references) {
@@ -251,7 +252,10 @@ export class ComposerStorage {
         if (value) for (const reference of this.references(value)) assets.add(reference.assetId);
         const queued = this.queued.get(key);
         this.#privateRecords.delete(key); this.#privateOwners.delete(key); this.queued.delete(key); records.add(key);
-        if (queued) this.#queueEmptied(queued);
+        if (queued) {
+          this.#core.secrets.trackQueue({ ...queued, value: null });
+          this.#queueEmptied(queued);
+        }
       }
       // Consumed ids stay in memory until their thread is forgotten or the core exits.
       // A reconnect can bring an unacknowledged copy plus new input: discarding these

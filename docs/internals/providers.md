@@ -5,7 +5,7 @@ Boite runs and how to connect one, read [supported agents](../supported-agents.m
 
 ## MCP servers
 
-Boite's [MCP server manager](mcp.md) passes configured servers to Claude, Codex,
+Boite's [MCP server manager](mcp.md) passes configured servers to Claude, Codex, dsh,
 Muse versions with host config overrides, and ACP agents that support HTTP MCP.
 OpenCode 2 receives them in its native remote MCP config. Pi and echo
 have no Boite-managed MCP transport.
@@ -14,6 +14,7 @@ have no Boite-managed MCP transport.
 
 Settings, Providers offers an optional subscription proxy for Claude, Codex and
 both OpenCode versions, and for Grok and Antigravity when the gateway is Douane.
+DeepSeek Harness requires [Douane and OpenCode Go](#deepseek-harness).
 Choose Douane or CLIProxyAPI, enter the gateway's API URL and its limits dashboard
 URL, enable the switch and save. The API URL accepts an origin or a path ending
 in `/v1`. Model discovery runs on the machine hosting the core. The agent's own
@@ -988,9 +989,8 @@ left for the next of those moments.
 
 ## What ships
 
-Eleven descriptors ship, and only the first ten are ever visible to a user: `echo`
-is the deterministic fake the tests and the bench run on, loaded only under
-`BOITE_ECHO=1`.
+Only `echo` is hidden from users. Tests and benchmarks load this deterministic
+agent with `BOITE_ECHO=1`.
 
 | Provider | Protocol | Launch |
 | --- | --- | --- |
@@ -1004,6 +1004,7 @@ is the deterministic fake the tests and the bench run on, loaded only under
 | Codex | `codex-appserver` | `codex app-server` |
 | Muse Code | `muse` | `muse serve --trust-workspace [MUSE_HOST_SETTINGS] [mode flags]` |
 | pi | `pi` | Package bin through Node or `pi --mode rpc` |
+| DeepSeek Harness | `dsh` | `dsh --profile sdk --patch <private patch>` over JSON-RPC |
 | Echo | `echo` | In-process fixture |
 
 [Accounts](accounts.md#the-isolation-directory) owns isolation variables,
@@ -1804,6 +1805,51 @@ agent reads them with its own tools (Read, `view_image`). The journalled answer
 and the card keep only each file's kind, type, name and size, never its bytes
 or path. ACP and Antigravity questions offer options only, so they take no files.
 
+### Always allow and folder grants
+
+`permissions.answer` with `always: true` and `decision: 'allow'` remembers the
+answer per thread and permission mode in memory (`threads/cards.ts`), cleared
+by a mode change, archive or core restart. The journal's `permission.resolved`
+records `always`, plus `scope: 'folder'` and `folder` for a folder grant.
+
+- `scope: 'call'`, the default, keys the grant by `rememberedCall` (contracts
+  `permissions.ts`): the tool and every target the input names.
+- `scope: 'folder'` keys it by tool name and the request's `folder`. A request
+  without `folder` refuses it with `invalidParams` naming the field.
+
+The core sets `PermissionRequest.folder` (`threads/permission-folder.ts`) from
+the `filePath` a driver passes to `requestPermission`, a relative one resolved
+from the thread's `cwd`. A driver passes it only for a tool it knows works on
+one file: Claude's `Read`, `Write`, `Edit`, `MultiEdit` (`file_path`) and
+`NotebookEdit` (`notebook_path`), and echo's `fake_read`. A command, a call
+naming several targets, and every Codex, ACP, pi or Muse call get no folder,
+and no folder grant covers them, even when Claude gives a `blockedPath` for a
+Bash call. Neither does a Claude call the CLI marks `suppressAlwaysAllowRule`.
+The folder is real: the path is followed through its links first, an existing
+directory is its own folder, anything else its parent. No folder is offered for
+a filesystem root or the home folder, also when reached through a link. The
+grant keeps that real folder; a later call matches by its own real path against
+it, so a link put in the folder's place afterwards does not move the grant.
+
+A later request of the same tool passes without a card when `pathInside`
+(contracts) holds for its path in the granted folder: whole segments after
+normalisation, `..` resolved, never above the root; on Windows both separators
+and any case, the root a drive or a share. The core first follows the call's
+path on disk (`realReach`). It only steps back over a directory verified by
+`lstat`, then resolves the deepest existing part and appends the names still
+to be made. A `..` across a link or missing name, a dangling or looping link, or an unreadable
+folder makes the path ambiguous: no folder is offered and no grant covers it,
+so a link inside the folder that points out of it asks again. Cards already waiting
+that the new grant covers resolve `allow` at once, as identical calls do for a
+call grant. The fake client matches with the same `pathInside`, without the
+disk.
+
+The grant lives in the core only, keyed by tool, folder, conversation and
+mode: no driver hears of it, and the Claude driver answers a covered call with
+a plain `allow`, never widening the CLI session. The echo driver's
+`[permission-file:<path>|<path>]` raises one `fake_read` card per path at once,
+the fake client's the same with `Read` and the first path.
+
 ## Claude's system prompt
 
 Without a `systemPrompt` option the Agent SDK sends an empty one, and the CLI
@@ -2171,6 +2217,67 @@ disabled. Protected cold starts create a new private session and use the core's
 captured continuation; ordinary local resume is unchanged. Native 1.3.0 and
 unverified versions/fingerprints remain refused. These guarantees depend on the
 verified native registry gate, not its shell sandbox or a permission callback.
+
+### DeepSeek Harness
+
+Use Node and `@deepseek-ai/dsh` (tested at `0.3.0-rc.3`). The native driver
+in `packages/core/src/drivers/dsh.ts` loads on demand. One traced SDK process
+serves a thread and stays warm under the usual retention policy. Its
+Cordis server wraps the installed SDK JSON-RPC server. It projects text and
+reasoning deltas, tool calls and results, questions, approval requests,
+hook reports and token counts. A prompt receipt opens steering. Stop cancels
+the current agent and a deadline closes an unresponsive process. A change of
+permission or account starts a new process. [Context](context.md) covers
+checkpoints and the compaction engine.
+
+Only Douane with `opencode_go/deepseek-v4.1-flash` in `GET /v1/models` can
+supply this agent. Its fixed row offers off, low, high and max (default).
+The quota row belongs to `opencode_go`. The built-in DeepSeek adapters,
+DeepSeek session logging and telemetry are disabled. The core runs a private
+loopback relay per process. It accepts POST to one random chat completions
+path, validates the model, builds its own authorization and
+`x-opencode-session` headers, and refuses redirects. The real key stays
+in the core. Titles and side questions use the same route. The relay checks
+`usage.opencode.billing_source` on streamed and JSON responses. Missing or
+non-Go billing at completion stops the session and blocks retries on that
+relay. Go reports billing at the end of a request, so the fixed route is
+the check before sending. The relay removes historical image blocks.
+It keeps the SDK's paths to normalized copies for later `read_image` calls.
+Images after the last assistant message keep their order.
+
+Each account has a private `DSH_HOME`. Boite builds a temporary SDK patch
+and two JS modules outside the project. It starts the CLI with an environment
+allowlist and a local placeholder key. Linux requires `setpriv` with
+Landlock, including truncate rules, and seccomp. Boite omits the BoiteOS
+daemon environment and denies new Unix sockets on Linux. Bun reads its
+own memory map at startup. A per-session Node shim passes the arguments
+and streams of `boite` to a traced copy of the real CLI. It starts with
+the same policy and access to its own `/proc/self/maps` only. Linux still
+allows directory listings outside the grants. The SDK opens each parent
+of `DSH_HOME` up to `/` to sync image attachments. Landlock would extend
+a directory grant on `/` to the whole tree. File contents stay restricted.
+On macOS the system sandbox allows outbound connections only to loopback
+IP addresses. It grants the SDK each parent directory by its exact path.
+The agent and shell inherit access to the checkout, its registered project's
+Git metadata, runtime, scratch and isolated account. Keep project secrets
+out of the granted checkout. The core refuses
+a project overlapping its own data directory and refuses to launch without
+an OS boundary. Windows clients can use an eligible remote machine.
+Protected execution for contacts is unavailable.
+
+Boite passes the thread's MCP registration through `mcp-manager`. Native
+subagent tools are disabled. Use `boite delegate` or a workflow with model
+`dsh/opencode_go/deepseek-v4.1-flash` so Boite owns the child. In a light
+context the native tool registry enforces the requested allowlist.
+
+For the SDK test, install the CLI and both hook packages at the same
+version. Set `BOITE_DSH_BIN` to the absolute path of the package's
+`lib/bin.js`. Run `bun test test/dsh-sdk.test.ts` in `packages/core`.
+It uses a local model fixture. The separate `test/dsh.live.test.ts`
+uses a real Go subscription only with `BOITE_E2E_DSH=1`,
+`BOITE_SUBSCRIPTION_PROXY_URL` (including `/v1`) and
+`BOITE_SUBSCRIPTION_PROXY_KEY`. Add `BOITE_E2E_DSH_COMPACT=1` for the
+long turn. The ordinary driver tests use a fake CLI and a temporary core.
 
 ### pi
 

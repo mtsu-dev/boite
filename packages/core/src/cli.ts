@@ -84,7 +84,9 @@ function targetOf(parsed: Parsed, env: CliIo['env']): Target {
   if (url && token && own) {
     // Inside a thread the CLI speaks for that thread and no other: `--thread`
     // is the owner's way in from a terminal, not an agent's way out of its own.
-    if (parsed.thread !== undefined && parsed.thread !== own) {
+    // Only thread model treats --thread as a target. The source stays bound to the environment.
+    const modelTarget = parsed.positional[0] === 'thread' && parsed.positional[1] === 'model';
+    if (parsed.thread !== undefined && parsed.thread !== own && !modelTarget) {
       throw new Error(`this CLI speaks for thread ${own}, not thread ${parsed.thread}`);
     }
     if (parsed.core !== undefined) throw new Error(`this CLI speaks for thread ${own} on its own core; --core is for a terminal`);
@@ -398,7 +400,19 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     },
     projects: async () => { await (await families()).projectsCommand(client, caller, threadId, parsed, io.cwd, print); },
     thread: async () => {
-      const action = want(0, 'move, propose-move or new');
+      const action = want(0, 'model, move, propose-move or new');
+      if (action === 'model') {
+        if (rest.length > 2 || parsed.speed || parsed.model || parsed.machine) throw new Usage('thread model [provider/model] [--effort <level>] [--thread <local-id>]');
+        const result = await client.call('agent.model', {
+          threadId, ...(parsed.thread ? { target: parsed.thread } : {}),
+          ...(rest[1] === undefined ? {} : { model: rest[1] }), ...(parsed.effort ? { effort: parsed.effort } : {}),
+        });
+        print([
+          `${result.threadId} ${result.providerId}/${result.model ?? 'default'} effort=${result.effort ?? 'default'} speed=${result.speed ?? 'standard'}`,
+          result.when === 'turn-end' ? 'Requested for future turns after successful completion and any required owner approval. Do not wait or retry.' : result.when,
+        ], result);
+        return;
+      }
       if (action === 'propose-move') {
         const reason = requiredText(rest, 1, 'thread propose-move needs a reason');
         const proposal = await client.call('agent.proposeMachineMove', { threadId, reason });

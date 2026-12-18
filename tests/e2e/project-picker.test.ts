@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { clickAddProject } from './lib/views.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 let server: { close(): Promise<void> };
 let page: BrowserPage;
 async function capture(name: string) {
@@ -11,7 +11,7 @@ async function capture(name: string) {
 }
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent` });
   await page.waitFor(`document.querySelector('[data-testid=composer-picker]')`);
 }, 60_000);
@@ -37,7 +37,7 @@ test('project picker browses folders, opens a draft, and fits a phone', async ()
 }, 30_000);
 test('an unreachable remembered machine appears as a problem without counting as connected', async () => {
   const port = await freePort();
-  await page.evaluate(`import('/src/lib/workspace.svelte.ts').then(({workspace}) => { void workspace.add({url:'http://127.0.0.1:${port}',token:'test-only',paired:false}, 'Build server'); })`);
+  await page.evaluate(`(() => { const { workspace } = globalThis.__boiteTest; void workspace.add({url:'http://127.0.0.1:${port}',token:'test-only',paired:false}, 'Build server'); })()`);
   // One status grammar: the machine out of reach puts the offline ring on the rail's monitor (MachineStatus.svelte),
   // while this PC still answers, so the monitor is not crossed out.
   await page.waitFor(`!!document.querySelector('[data-testid=status-connection] [data-testid=machine-offline]')`, 15_000);
@@ -47,5 +47,5 @@ test('an unreachable remembered machine appears as a problem without counting as
   await page.click('[data-testid=machine-status]');
   await page.waitFor(`document.querySelector('[data-testid=status-connection]')?.textContent.includes('Build server')`);
   await capture('polish-machine-problem.png');
-  await page.evaluate(`import('/src/lib/workspace.svelte.ts').then(({workspace}) => workspace.remove('http://127.0.0.1:${port}'))`);
+  await page.evaluate(`globalThis.__boiteTest.workspace.remove('http://127.0.0.1:${port}')`);
 }, 20_000);

@@ -8,6 +8,7 @@ import { BUILD_STORAGE_KEY, writeExperiments } from '../lib/experiments';
 import { closeTour } from '../lib/onboarding.svelte';
 import { work } from '../lib/work-prefs.svelte';
 import { rightPanel } from '../lib/right-panel.svelte';
+import { undo } from '../lib/undo.svelte';
 import { openUrl } from './opener';
 import { mockPhoneViewport } from './phone-width';
 
@@ -40,6 +41,8 @@ afterEach(() => {
   writeExperiments([]);
   // The store outlives the app: a link left open would keep Add a device from drawing the next test's own.
   store.closeDeviceInvite();
+  // So does an undo offer, for eight seconds: the next test's app would draw its toast.
+  undo.dismiss();
   rightPanel.floating = false;
   rightPanel.maximized = false;
   window.localStorage.clear();
@@ -136,6 +139,13 @@ export function paletteIds(): (string | null)[] {
 /** The ids of the rows the open context menu is showing, separators aside. */
 export function menuValues(): (string | null)[] {
   return Array.from(document.querySelectorAll('[data-testid=context-menu] [data-value]')).map((el) =>
+    el.getAttribute('data-value')
+  );
+}
+
+/** The ids of the rows the open submenu beside a desktop menu is showing. */
+export function cascadeValues(): (string | null)[] {
+  return Array.from(document.querySelectorAll('[data-testid=menu-cascade] [data-value]')).map((el) =>
     el.getAttribute('data-value')
   );
 }

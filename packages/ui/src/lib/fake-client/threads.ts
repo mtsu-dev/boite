@@ -1,3 +1,4 @@
+import { checkPaste } from './secrets';
 import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
 import { noteUserMessage } from './checklist';
 import { fakeContextModeOn } from './context-mode';
@@ -79,6 +80,7 @@ export async function putAway(ctx: FakeContext, thread: Thread): Promise<void> {
   cancelSide(ctx, thread.id);
   // A waiting move or Done goes with the thread, before its turn ends and would apply it.
   dropWaitingMove(ctx, thread);
+  ctx.agentModels.forget(thread.id);
   ctx.waitingDone.delete(thread.id);
   await ctx.stopTurn(thread.id);
   for (const [questionId, pending] of [...ctx.pendingQuestions]) {
@@ -420,7 +422,7 @@ export function threadMethods(ctx: FakeContext) {
       if (params.speed !== undefined) thread.speed = params.speed;
       if (params.permissionMode !== undefined) {
         // As the core: what the user always allowed holds under one mode only.
-        if (params.permissionMode !== thread.permissionMode) ctx.alwaysAllowed.delete(thread.id);
+        if (params.permissionMode !== thread.permissionMode) { ctx.alwaysAllowed.delete(thread.id); ctx.alwaysFolders.delete(thread.id); }
         thread.permissionMode = params.permissionMode;
         for (const turn of thread.turns) {
           if (turn.status === 'running' && turn.execution) turn.execution.permissionMode = params.permissionMode;
@@ -457,6 +459,9 @@ export function threadMethods(ctx: FakeContext) {
       if (thread.archived) {
         delete thread.archiveReason;
         thread.pullRequestWatches = [];
+        // As the core's `forgetAlways`: what the user always allowed here ends with the conversation put away.
+        ctx.alwaysAllowed.delete(thread.id);
+        ctx.alwaysFolders.delete(thread.id);
         cancelFamilySideQuestions(ctx, thread.id);
         // As the core: a conversation put away stops its runs, a paused one included.
         if (!thread.parentThreadId) ctx.workflows.stopRoot(thread.id, 'The thread was archived.');
@@ -623,6 +628,7 @@ export function threadMethods(ctx: FakeContext) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model selection changed; review the selected model and send again' });
       }
       const thread = ctx.thread(params.threadId);
+      checkPaste(ctx, thread, params.prompt);
       const revive = ctx.canRevive(thread);
       const providerId = thread.providerId;
       const provider = ctx.providers.find(p => p.id === providerId);
@@ -785,6 +791,7 @@ export function threadMethods(ctx: FakeContext) {
       };
       return where;
     },
+    'agent.model': async params => ctx.agentModels.request(params),
     ...agentDoneMethods(ctx),
   } satisfies Partial<FakeMethods>;
   // `agent.done` goes through the user's Mark done, as the core's does.

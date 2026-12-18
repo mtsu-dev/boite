@@ -101,8 +101,9 @@ test('conversation menus copy the thread ID and keep a long working directory re
     await page.waitFor(`navigator.clipboard.readText().then(text => text === ${JSON.stringify(expectedId)})`);
 
     await page.evaluate(openMenu);
-    const copy = `${menu} [data-value=copy]`;
-    // Copy path sits in the menu's named group of where the thread goes (lib/thread-menu.ts), one step in.
+    // Copy path sits in the menu's named group of where the thread goes (lib/thread-menu.ts), one step in,
+    // which a desktop opens beside its row.
+    const copy = `${menu} [data-value=copy], ${id('menu-cascade')} [data-value=copy]`;
     await page.waitFor(`document.querySelector('${copy}, ${menu} [data-value=more]')`);
     if (await page.evaluate(`!document.querySelector('${copy}')`)) await page.click(`${menu} [data-value=more]`);
     await page.waitFor(`document.querySelector('${copy}')`);
@@ -172,14 +173,14 @@ test('projects follow user activity, then keep a dragged custom order after relo
   await page.click(id('project-menu'));
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('context-menu')} [data-value]')).map(e => e.dataset.value)`)).toEqual(['new', 'copy', 'rename', 'manage']);
   await page.click(`${id('context-menu')} [data-value=manage]`);
-  await page.waitFor(`document.querySelector('${id('context-menu')} [data-value=move-up]')`);
-  expect(await page.evaluate(`document.querySelector('${id('context-menu')} [data-value=move-up]').disabled`)).toBe(true);
-  await page.click(`${id('context-menu')} [data-value=move-down]`);
+  await page.waitFor(`document.querySelector('${id('menu-cascade')} [data-value=move-up]')`);
+  expect(await page.evaluate(`document.querySelector('${id('menu-cascade')} [data-value=move-up]').disabled`)).toBe(true);
+  await page.click(`${id('menu-cascade')} [data-value=move-down]`);
   await page.waitFor(`!document.querySelector('${id('context-menu')}')`);
   expect(await keys()).toEqual([before[1]!, before[0]!, ...before.slice(2)]);
   await page.click(id('project-menu'));
   await page.click(`${id('context-menu')} [data-value=manage]`);
-  await page.click(`${id('context-menu')} [data-value=move-down]`);
+  await page.click(`${id('menu-cascade')} [data-value=move-down]`);
   await page.waitFor(`!document.querySelector('${id('context-menu')}')`);
   expect(await keys()).toEqual(before);
   // A real mouse drag: the header is taken past the threshold, then dropped on the upper half of the first project.
