@@ -2,7 +2,9 @@
   import { appMark } from '../lib/app-update.svelte';
   import { teamChat as lazyTeamChat, councilSalon as lazyCouncilSalon } from '../lib/chat-views';
   import { experimentOn } from '../lib/experiments.svelte';
-  import { untrack } from 'svelte';
+  import { getContext, untrack } from 'svelte';
+  import { agentBrowserActivity } from '../lib/agent-browser-watch.svelte';
+  import BackgroundBrowser from './BackgroundBrowser.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { pinnedQuotas, PINNED_QUOTA_WIDTH } from '../lib/pinned-quotas.svelte';
   import Deferred from './Deferred.svelte';
@@ -134,6 +136,7 @@
     if (composer && leftFrom !== null) slideFrom(composer, leftFrom);
     leftFrom = null;
   });
+  const browser = getContext<ReturnType<typeof agentBrowserActivity> | undefined>(agentBrowserActivity);
 </script>
 
 <svelte:window onkeydown={selectConversation} />
@@ -219,6 +222,9 @@
 
     {#if pinnedHere && pinnedQuotas.crowded.get(store) && (thread || sending)}<Deferred part={parts.PinnedQuota} quiet>{#snippet children(PinnedQuota)}<PinnedQuota {store} inline area={discussion} />{/snippet}</Deferred>{/if}
 
+    {#if thread && browser?.belongsTo(store, thread.id) && browser.background}
+      <BackgroundBrowser onclick={browser.open} host={browser.host} agent={store.providerOf(thread.providerId)?.name ?? thread.providerId} />
+    {/if}
     {#if thread && !machineMoveLocks(thread.machineMove)}<ThreadRecovery {store} /><ThreadRetry {store} />{/if}
     {#if thread?.contactToolsHeld && !thread.contactHold && !thread.archived && !locked}
       <ContactHoldNotice {store} threadId={thread.id} contacts={null} />

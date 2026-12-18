@@ -1,6 +1,7 @@
 export const strings = {
   /** The browser the thread's agent drives on the machine that runs it, watched from any client. */
   agentBrowser: {
+    openPage: 'Open page',
     background: 'Boite browser in the background',
     cookies: 'Cookies: {name}',
     changeCookies: 'Change cookies and reload',

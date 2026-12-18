@@ -2,6 +2,7 @@ import type { Translation } from '../../i18n.svelte';
 
 export const fr: Translation = {
   agentBrowser: {
+    openPage: 'Ouvrir la page',
     background: 'Navigateur Boite en arrière-plan',
     cookies: 'Cookies : {name}',
     changeCookies: 'Changer de cookies et recharger',

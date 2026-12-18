@@ -1,6 +1,12 @@
 export const strings = {
 
   usage: {
+    today: 'Tokens today',
+    yesterday: 'Yesterday',
+    modelsToday: 'Models today',
+    localHour: 'By local hour',
+    others: 'Other models',
+    topTwoDays: 'Top conversations over both days',
     heading: 'Usage',
     note: 'Costs are the tokens at each model\'s public API rates, from models.dev. A model with no listed rate uses the cost its agent reported. On a subscription this is not an invoice.',
     thread: 'Conversation',

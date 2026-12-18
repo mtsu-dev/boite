@@ -1,5 +1,5 @@
 import { rowAsks, threadActive, threadState, type BackgroundTask, type PermissionRequest, type QuestionRequest, type RowSource, type ThreadSummary, type WorkingChildren } from '@boite/contracts';
-import { pullRequestWait, watchStatus } from './pull-request-watch';
+import { pullRequestWait, watchDetails, watchStatus } from './pull-request-watch';
 import { fill, strings } from './strings';
 
 /** `1 shell still running`, `2 shells, 1 monitor still running`; empty for no task. */
@@ -12,6 +12,7 @@ export function backgroundLabel(kinds: readonly BackgroundTask['kind'][]): strin
 }
 
 export interface ThreadWait {
+  hint?: string;
   detail?: string | null;
   label: string;
   since: number | null;
@@ -58,7 +59,7 @@ export function threadWait(thread: ThreadSummary | null, store: Requests & RowSo
   if (watches.length) {
     const words = strings.sidebar.state.workWord;
     const queue = watches.every(watch => watch.seen?.queue && watch.seen.checks.running === 0);
-    return { label: [queue ? words.mergeQueue : words.ci, ...watches.map(watch => `#${watch.number}`)].join(' '), since: Math.min(...watches.map(watch => watch.since)) };
+    return { hint: watches.map(watch => `#${watch.number} · ${watchDetails(watch)}`).join('\n'), label: [queue ? words.mergeQueue : words.ci, ...watches.map(watch => `#${watch.number}`)].join(' '), since: Math.min(...watches.map(watch => watch.since)) };
   }
   const work = thread.backgroundWork;
   return work?.kinds.length ? { label: backgroundLabel(work.kinds), since: work.since } : null;

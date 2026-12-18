@@ -68,6 +68,7 @@ interface Drain {
   limit: ReturnType<typeof setTimeout> | null;
   resume: ReturnType<typeof Promise.withResolvers<Resume | null>>;
   waitingFor: number;
+  waitingThreadIds?: ThreadId[];
   /** Set once background work no longer holds the update: asked by hand, or past the background limit. */
   forced: boolean;
   bound: ReturnType<typeof setTimeout> | null;
@@ -282,8 +283,9 @@ export class HarnessUpdates {
       drain.bound.unref?.();
     }
     if (!held) for (const threadId of this.#runningThreads(providerId)) this.#core.threads.runner.requestPause(threadId, providerId);
-    drain.waitingFor = this.#waitingFor(providerId, drain);
-    // `advance` logs only a change of this count: the first wait is said here.
+    drain.waitingThreadIds = this.#waitingFor(providerId, drain);
+    drain.waitingFor = drain.waitingThreadIds.length;
+    // The first wait is logged here. Later events report changes of blockers.
     if (drain.waitingFor > 0) logUpdate(this.#core, providerId, 'waiting', { running: drain.waitingFor });
     this.#emit();
     this.#advance(providerId);
@@ -721,21 +723,17 @@ export class HarnessUpdates {
     return [...threads];
   }
 
-  /**
-   * What the updater waits for: the running turns of this provider that have
-   * not paused, and, until the update is forced, the agents at rest whose
-   * background work still runs.
-   */
-  #waitingFor(providerId: ProviderId, drain: Drain): number {
-    const turns = this.#runningThreads(providerId).filter((threadId) => !this.#core.threads.runner.isPaused(threadId)).length;
-    return turns + (drain.forced ? 0 : backgroundHolders(this.#core, providerId).size);
+  /** Unpaused turns and, until forced, agents still running background work. */
+  #waitingFor(providerId: ProviderId, drain: Drain): ThreadId[] {
+    const turns = this.#runningThreads(providerId).filter((threadId) => !this.#core.threads.runner.isPaused(threadId));
+    return drain.forced ? turns : [...turns, ...backgroundHolders(this.#core, providerId).keys()];
   }
 
   #advanceAll(): void {
     for (const id of [...this.#drains.keys()]) this.#advance(id);
   }
 
-  /** Starts the updater once no turn of the provider runs unpaused and no background work holds it, or says how many it still waits for. */
+  /** Start once all blockers have cleared, otherwise report who is still working. */
   #advance(providerId: ProviderId): void {
     const drain = this.#drains.get(providerId);
     if (drain === undefined || drain.phase === 'run' || this.#closed) return;
@@ -744,10 +742,12 @@ export class HarnessUpdates {
       drain.phase = 'pause';
       for (const threadId of this.#runningThreads(providerId)) this.#core.threads.runner.requestPause(threadId, providerId);
     }
-    const waiting = this.#waitingFor(providerId, drain);
+    const threads = this.#waitingFor(providerId, drain);
+    const waiting = threads.length;
     if (waiting > 0) {
-      if (waiting !== drain.waitingFor) {
-        logUpdate(this.#core, providerId, 'waiting', { running: waiting });
+      if (waiting !== drain.waitingFor || threads.some((id, i) => id !== drain.waitingThreadIds?.[i])) {
+        drain.waitingThreadIds = threads;
+        if (waiting !== drain.waitingFor) logUpdate(this.#core, providerId, 'waiting', { running: waiting });
         drain.waitingFor = waiting;
         this.#emit();
       }
@@ -755,6 +755,7 @@ export class HarnessUpdates {
     }
     drain.phase = 'run';
     drain.waitingFor = 0;
+    drain.waitingThreadIds = [];
     if (drain.limit !== null) clearTimeout(drain.limit);
     if (drain.bound !== null) clearTimeout(drain.bound);
     drain.limit = null;
@@ -858,7 +859,7 @@ export class HarnessUpdates {
       message: entry.message,
       ...(entry.state === 'failed' && entry.failedPhase ? { failedPhase: entry.failedPhase } : {}),
       checkedAt: entry.checkedAt,
-      ...(entry.state === 'updating' ? { waitingFor: this.#drains.get(providerId)?.waitingFor ?? 0 } : {}),
+      ...(entry.state === 'updating' ? { waitingFor: this.#drains.get(providerId)?.waitingFor ?? 0, waitingThreadIds: this.#drains.get(providerId)?.waitingThreadIds ?? [] } : {}),
     };
   }
 

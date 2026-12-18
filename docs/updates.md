@@ -160,6 +160,10 @@ updates and restarts. After the restart:
 
 ### During an agent update
 
+The update card lists the conversations holding each agent update when the
+machine reports them. Pick one to open it on that machine. Installation
+continues automatically once the agent is free.
+
 An agent update never cuts a tool call. Each running turn goes on until no
 tool runs and no card waits for you, then pauses: the conversation shows, for
 example, Paused while Codex updates. Once the update is done, the same turn

@@ -100,6 +100,8 @@ test('a paused pull request watch shows its reason and next read instead of its 
   await settle();
   const wait = () => document.querySelector('[data-testid=thread-header] [data-testid=thread-wait]');
   expect(wait()?.textContent).toContain('CI running #12');
+  expect(wait()?.getAttribute('title')).toContain('Last checked');
+  expect(wait()?.getAttribute('title')).toContain('Next: check result');
   const paused = { ...watch, paused: { reason: 'rate-limit' as const, until: Date.now() + 60_000, message: 'rate limit' } };
   store.openThread = { ...thread, pullRequestWatches: [paused] };
   await settle();

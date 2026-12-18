@@ -1036,8 +1036,8 @@ plain browser on the same machine is not told it is local and keeps the cover. A
 the machine, "This agent controls a browser on m2", with the page's title, and
 a **Show** button; nothing is captured or sent before that. Show starts the
 live view and, while a page shows, the eye in the tab strip covers it again.
-When the agent opens a tab in the conversation on screen, the navigation shows
-**Boite browser in the background**. Selecting that row or an explicit `show`
+When the agent opens a tab in the conversation on screen, **Open page** appears
+above its composer with the agent and host. Selecting that row or an explicit `show`
 command reveals the live tab. On a phone, **Chat** or Back returns to the
 conversation without closing any agent tabs. The
 launcher's **B** opens it by hand, and `boite browse <url>` opens a page in a

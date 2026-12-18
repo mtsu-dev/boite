@@ -62,8 +62,8 @@ Engine is Chrome.
 
 ## Watch the agent's pages
 
-For the conversation you're viewing, Boite browser in the background
-appears above the conversation list while the agent has tabs open. Select it
+While the agent has tabs open, its name and the active site's hostname
+appear above the message box in that conversation. Select **Open page**
 to see the active tab. The agent can also show a tab when it has something
 to share or needs you to act on the page.
 

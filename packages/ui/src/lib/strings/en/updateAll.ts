@@ -15,6 +15,7 @@ export const strings = {
     waiting: 'Waits for work to finish',
     installing: 'Restarting',
     updating: 'Updating',
+    whenFree: 'Installs automatically when conversations are free',
     waitingFor: (count: number) => count === 1 ? 'Waits for a conversation to pause' : `Waits for ${count} conversations to pause`,
     failed: 'Failed',
     done: 'Up to date',

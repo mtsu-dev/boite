@@ -23,7 +23,7 @@
   import { machineName, workspace } from '../lib/workspace.svelte';
   import Menu from './Menu.svelte';
   import { ThreadRename, commitOnUnmount } from '../lib/thread-rename.svelte';
-  import { watchStatus } from '../lib/pull-request-watch';
+  import { watchDetails } from '../lib/pull-request-watch';
   import ContextModeBadge from './ContextModeBadge.svelte';
   import PanelDoor from './PanelDoor.svelte';
   import MachinePlace from './MachinePlace.svelte';
@@ -147,15 +147,18 @@
   });
   /** The thread's pull request, opened from its menu: a phone row draws no mark, and a desktop row's mark is pointer-only. */
   let pullRequest = $state<NonNullable<ThreadSummary['pullRequest']> | null>(null);
+  const watchItems = $derived((thread?.pullRequestWatches ?? []).flatMap((watch): MenuItem[] => [
+    { id: `checks:${watch.url}`, label: `${strings.thread.openChecks} #${watch.number}`, hint: watchDetails(watch), title: watch.url, glyph: GitPullRequest },
+    { id: `watch:${watch.url}`, label: fill(strings.tasks.stopWatchOf, { number: String(watch.number) }), title: watch.url, glyph: Pause },
+  ]));
   /** Where it lives, first in the group's folder rows: its pull request, then its watches on a phone, its branch on a desktop. */
   let where = $derived.by((): MenuItem[] => {
     if (!thread) return [];
-    const watches = thread.pullRequestWatches ?? [];
     const pr = pullRequest;
     const start = thread.worktreeStart;
     return [
       ...(pr ? [{ id: 'thread-pr', label: pullRequestLabel(pr), title: pr.url, glyph: pr.state === 'MERGED' ? GitMerge : pr.state === 'CLOSED' ? GitPullRequestClosed : GitPullRequest }] : []),
-      ...(mobile.current ? watches.map((watch): MenuItem => ({ id: `watch:${watch.url}`, label: fill(strings.tasks.stopWatchOf, { number: String(watch.number) }), hint: watchStatus(watch), title: watch.url, glyph: GitPullRequest })) : []),
+      ...(mobile.current ? watchItems : []),
       ...(start ? [{
         id: 'thread-base', glyph: GitBranch, label: fill(strings.thread.copyBase, { commit: start.commit.slice(0, 8) }), title: start.commit,
         hint: start.fallback ? fill(start.diverged ? strings.thread.divergedBase : strings.thread.offlineBase, { ref: start.fallback }) : undefined
@@ -199,6 +202,7 @@
     else if (action === 'thread-base' && open.worktreeStart) void store.copy(open.worktreeStart.commit);
     else if (action === 'thread-branch' && open.branch) void store.copy(open.branch);
     else if (action === 'thread-pr' && pullRequest) void openExternal(pullRequest.url);
+    else if (action.startsWith('checks:')) void openExternal(action.slice('checks:'.length) + '/checks');
     else if (action.startsWith('watch:')) void store.unwatchPullRequest(open.id, action.slice('watch:'.length));
     else if (action === 'subagents') store.showTeam();
     else if (action === 'palette') store.paletteOpen = true;
@@ -346,8 +350,8 @@
         <!-- What a watch saw and its Stop; a phone finds them in its menu. -->
         <span class="watch-chip" data-testid="thread-watches">
           <Menu
-            items={watches.map((watch): MenuItem => ({ id: watch.url, label: fill(strings.tasks.stopWatchOf, { number: String(watch.number) }), hint: watchStatus(watch), title: watch.url, glyph: GitPullRequest }))}
-            onpick={(url) => void store.unwatchPullRequest(thread.id, url)}
+            items={watchItems}
+            onpick={titleAction}
             label={strings.tasks.watchSection}
             placement="bottom"
             testid="thread-watches-trigger"

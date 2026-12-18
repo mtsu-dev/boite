@@ -61,7 +61,8 @@ afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
 test('an agent page stays in the background until shown, and a tap reaches the page', async () => {
   await page.evaluate(`${store}.client.call('browser.command', { threadId: 't-trace', action: { kind: 'open', url: 'https://example.com/docs' } })`);
-  await page.waitFor(`document.querySelector('${id('agent-browser-background')}')`);
+  await page.waitFor(`document.querySelector('${id('chat')} ${id('agent-browser-background')}')?.textContent.includes('example.com')`);
+  expect(await page.evaluate(`document.querySelectorAll('${id('agent-browser-background')}').length`)).toBe(1);
   expect(await page.evaluate<number>(`document.querySelectorAll('${id('remote-browser-frame')}').length`)).toBe(0);
   await capture('agent-browser-background-desktop.png');
 

@@ -13,6 +13,8 @@
   import { tick, untrack } from 'svelte';
   import { Activity, X } from '@lucide/svelte';
   import { childrenWorked, threadActive, type ThreadSummary } from '@boite/contracts';
+  import { watchStatus } from '../lib/pull-request-watch';
+  import { openExternal } from '../lib/links';
   import { threadWait } from '../lib/background';
   import { Closing } from '../lib/closing.svelte';
   import { secondClock } from '../lib/clock.svelte';
@@ -50,10 +52,15 @@
       progress ? strings.chat.progress[progress.phase] : live ? strings.chat.working :
       thread.status === 'error' ? strings.sidebar.state.error : strings.thread.workEnded));
   const detail = $derived(wait ? wait.detail : progress?.detail?.trim());
-  const since = $derived(ready && live ? thread.runningSince ?? wait?.since ?? progress?.since : null);
+  const now = $derived(secondClock.now + (store.clockOffset ?? 0));
+  const since = $derived(ready && live ? thread.runningSince ?? wait?.since : null);
+  const next = $derived(!ready ? null : thread.status === 'waiting' ? strings.thread.nextAnswer :
+    progress?.phase === 'tool' ? strings.thread.nextTool : progress?.phase === 'waiting' ? strings.thread.nextProvider : null);
+  const watches = $derived(ready ? thread.pullRequestWatches ?? [] : []);
   /** Several agents at work add up their time: the oldest one's clock alone says little. */
-  const worked = $derived(since === wait?.since && wait?.children && wait.children.count > 1 ? childrenWorked(wait.children, secondClock.now) : null);
-  const spent = $derived(worked !== null ? fill(strings.thread.workTotal, { time: elapsed(worked) }) : since == null ? null : elapsed(secondClock.now - since));
+  const worked = $derived(since === wait?.since && wait?.children && wait.children.count > 1 ? childrenWorked(wait.children, now) : null);
+  const spent = $derived(worked !== null ? fill(strings.thread.workTotal, { time: elapsed(worked) }) : since == null ? null :
+    wait?.children ? elapsed(now - since) : fill(thread.runningSince != null ? strings.thread.workTurn : strings.thread.workWait, { time: elapsed(Math.max(0, now - since)) }));
 
   // The trigger can disappear without a pointerleave or blur between turns.
   $effect(() => {
@@ -127,9 +134,21 @@
     </div>
   {/if}
   {#if detail}<div class="detail">{detail}</div>{/if}
-  {#if wait?.since != null && wait.since !== since}
-    <div class="detail">{fill(strings.thread.workWait, { time: elapsed(secondClock.now - wait.since) })}</div>
+  {#if wait?.since != null && thread.runningSince != null}
+    <div class="detail">{fill(strings.thread.workWait, { time: elapsed(Math.max(0, now - wait.since)) })}</div>
+  {:else if !wait && progress?.since != null}
+    <div class="detail">{fill(strings.thread.workStep, { time: elapsed(Math.max(0, now - progress.since)) })}</div>
   {/if}
+  {#if progress}<div class="detail">{fill(strings.thread.workChange, { time: elapsed(Math.max(0, now - progress.at)) })}</div>{/if}
+  {#if next}<div class="detail">{next}</div>{/if}
+  {#each watches as watch (watch.url)}
+    <div class="detail">
+      <strong>#{watch.number}</strong> · {watchStatus(watch)}
+      {#if watch.seen} · {fill(strings.thread.workChecked, { time: elapsed(Math.max(0, now - watch.seen.checkedAt)) })}{/if}
+      {#if !watch.paused && watch.seen?.checks.running} · {strings.thread.nextCheck}
+      {:else if !watch.paused && watch.seen?.queue} · {strings.thread.nextQueue}{/if}
+    </div>
+  {/each}
 {/snippet}
 
 {#if (live && ready) || panel.shown}
@@ -163,6 +182,9 @@
       </header>
       <div class="scroll">
         <div class="current">{@render status()}</div>
+        {#each watches as watch (watch.url)}
+          <button type="button" class="ghost small" data-testid="work-checks" onclick={() => void openExternal(watch.url + '/checks')}>{strings.thread.openChecks} #{watch.number}</button>
+        {/each}
         <Deferred part={details}>{#snippet children(Details)}
           <Details {store} thread={open} close={() => close()} />
         {/snippet}</Deferred>
