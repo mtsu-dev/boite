@@ -1,8 +1,8 @@
 <script lang="ts">
   import { markFeature } from '@boite/contracts';
-  import { BACKDROP_SCENES, backdrop } from '../../lib/backdrop/choice.svelte';
+  import { backdrop } from '../../lib/backdrop/choice.svelte';
   import type { CalmBox, RunningBackdrop } from '../../lib/backdrop/engine';
-  import type { SceneId } from '../../lib/backdrop/scenes';
+  import { BACKDROP_SCENES, scenes, type SceneId } from '../../lib/backdrop/scenes';
 
   markFeature('boite-feature:draft-backdrop');
 
@@ -18,7 +18,7 @@
   $effect(() => { live?.cover(covered); });
 
   // Random settles once per empty screen: the scene holds while the screen stays.
-  const drawn = BACKDROP_SCENES[Math.floor(Math.random() * BACKDROP_SCENES.length)] ?? 'glyphs';
+  const drawn = BACKDROP_SCENES[Math.floor(Math.random() * BACKDROP_SCENES.length)] ?? 'neon';
   let scene = $derived(backdrop.shown === 'random' ? drawn : backdrop.shown);
 
   /** The words on screen: a piece the layout hides has no box and is left out. */
@@ -54,9 +54,9 @@
     const settle = () => running?.settle();
     const moved = new ResizeObserver(settle);
     let column: HTMLElement | null = null;
-    void import('../../lib/backdrop/engine').then(({ startBackdrop }) => {
+    void Promise.all([import('../../lib/backdrop/engine'), scenes[id]()]).then(([{ startBackdrop }, { default: create }]) => {
       if (gone) return;
-      running = live = startBackdrop(node, id, { ready: () => { node.dataset['ready'] = ''; }, calm: () => around(node, words()), heart: () => around(node, block()), covered });
+      running = live = startBackdrop(node, create, { ready: () => { node.dataset['ready'] = ''; }, calm: () => around(node, words()), heart: () => around(node, block()), covered });
       if (!running || !area) return;
       for (const piece of area.querySelectorAll<HTMLElement>('[data-backdrop-calm], [data-testid=composer]')) moved.observe(piece);
       column = area;
@@ -86,20 +86,27 @@
 
 <style>
   /* Under the heading and the composer, which come after it in the column,
-     and never in the way of a click. The renderer reads the text colour, the
-     accent and the code face from here. */
+     and never in the way of a click. */
   .backdrop {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     pointer-events: none;
-    font-family: var(--font-mono);
     opacity: 0;
     transition: opacity calc(var(--dur-3) * 3) var(--ease-out-quint);
   }
 
   .backdrop:global([data-ready]) {
     opacity: 1;
+  }
+
+  /* Blend the whole illustration, including scenes that paint a solid sky.
+     As on the chat surface, the window material takes precedence over Grain. */
+  :global(html[data-theme='grain']) .backdrop:global([data-ready]) {
+    opacity: .62;
+  }
+  :global(html[data-glass]) .backdrop:global([data-ready]) {
+    opacity: .9;
   }
 </style>

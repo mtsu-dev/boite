@@ -15,8 +15,9 @@ const STALL_MS = 1000;
 export function slowPace(frames: readonly number[]): boolean {
   if (frames.reduce((duration, gap) => duration + gap, 0) < PACE_WINDOW_MS) return false;
   const sorted = [...frames].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  const median = sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+  // The two middle positions coincide for an odd number of frames.
+  const n = sorted.length;
+  const median = (sorted[(n - 1) >>> 1]! + sorted[n >>> 1]!) / 2;
   return median > SLOW_FRAME_MS;
 }
 
@@ -37,8 +38,9 @@ export function slowPace(frames: readonly number[]): boolean {
  */
 export function watchPace(doc: Document = document): () => void {
   const view = doc.defaultView;
-  if (!view || typeof view.requestAnimationFrame !== 'function' || view.navigator.webdriver === true) return () => undefined;
+  if (!view?.requestAnimationFrame || view.navigator.webdriver) return () => undefined;
   const root = doc.documentElement;
+  const event = 'animationstart';
   let raf = 0;
   let slow = 0;
   let restUntil = 0;
@@ -47,17 +49,16 @@ export function watchPace(doc: Document = document): () => void {
   const unseen = () => doc.hidden || root.hasAttribute('data-at-rest');
   const measure = (start?: number) => {
     const frames: number[] = [];
-    let first = start;
     let last = start;
     const tick = (now: number) => {
       raf = 0;
       if (stopped || stilled()) return;
-      const gap = last === undefined ? 0 : now - last;
+      const gap = now - (last ?? now);
       if (unseen() || gap > STALL_MS) { slow = 0; return; }
       if (last !== undefined) frames.push(gap);
-      first ??= now;
+      start ??= now;
       last = now;
-      if (now - first < PACE_WINDOW_MS) { raf = view.requestAnimationFrame(tick); return; }
+      if (now - start < PACE_WINDOW_MS) { raf = view.requestAnimationFrame(tick); return; }
       if (!slowPace(frames)) { slow = 0; restUntil = now + PACE_REST_MS; return; }
       slow += 1;
       if (slow >= SLOW_WINDOWS) { root.dataset['motion'] = 'reduced'; stop(); return; }
@@ -74,8 +75,8 @@ export function watchPace(doc: Document = document): () => void {
     stopped = true;
     if (raf) view.cancelAnimationFrame(raf);
     raf = 0;
-    doc.removeEventListener('animationstart', started);
+    doc.removeEventListener(event, started);
   };
-  doc.addEventListener('animationstart', started);
+  doc.addEventListener(event, started);
   return stop;
 }

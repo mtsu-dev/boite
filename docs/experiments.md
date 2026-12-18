@@ -42,20 +42,20 @@ Changing a switch on the phone gives it a local override.
 
 ## New conversation background
 
-An animated scene plays behind the empty new conversation screen, drawn in thin
-dark lines around the heading and the message box: a wire tunnel, a tunnel of
-characters, contour lines or a belt of wire crates. It follows your theme and
-accent colour, and stays dim around the heading so the words remain easy to
-read.
+Choose a scene for the empty conversation screen on this device. The
+background uses your theme and accent colour. Move your pointer or tap the
+scene to interact with it. For example, tap the lake to make ripples or
+brush the leaves aside in Park.
 
-1. In Settings, Experiments, turn on New conversation background.
-2. In Settings, Appearance, pick it under New conversation background: Off,
-   Random or one of the four scenes. Random draws a scene each time the
-   screen opens, and may draw the same one again.
+1. In Settings > Experiments, turn on New conversation background.
+2. In Settings > Appearance, find New conversation background. Pick a
+   thumbnail from Neon, Lake, Park, Silk, Dial, Swell, Chrome, MiniDisc,
+   Aqua, Memory, Riviera and Echoes.
+3. Choose Random to draw a scene each time the screen opens, or Off to
+   leave the background empty. Random can pick the same scene twice.
 
-The pick belongs to the device. A device that asks for reduced motion gets a
-still picture. On a device whose browser cannot draw it, the screen stays as
-it was.
+The scene disappears when you send a message. If your device asks for
+reduced motion, Boite shows a still picture.
 
 ## Codex Computer Use
 

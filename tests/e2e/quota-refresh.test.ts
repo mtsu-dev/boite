@@ -50,7 +50,8 @@ test('limits identify the owning machine in the desktop glance and desktop and p
       const whip = '[data-testid=whip-button]';
       const setWhip = (enabled: boolean) => page.evaluate(`import('/src/lib/features.ts').then(({ setFeature }) => setFeature('whip', ${enabled}))`);
       await setWhip(false);
-      await page.waitFor(`!document.querySelector('${whip}')`);
+      // Whip is also absent while the sidebar is still loading.
+      await page.waitFor(`document.querySelector('${machines}') && !document.querySelector('${whip}')`);
       // Limits opens beside the rail; Machines opens on its own button, where its hover card shows (MachineStatus.svelte).
       const railPanel = async (button: string, panel: string, footerLabel: string, afterOpen?: () => Promise<void>, anchored = false) => {
         await page.evaluate(`document.querySelector('${button}').focus()`);
