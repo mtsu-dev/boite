@@ -366,6 +366,7 @@ export const strings = {
     questionHeading: 'Needs you',
     questionAsyncHeading: 'Needs you',
     questionAsyncHint: 'The agent keeps working. Without an answer it goes on with a default.',
+    questionPending: 'Sending',
     questionAnswer: 'Answer',
     /** Answer's tooltip on a question another one follows: it answers this one and shows the next. */
     questionAnswerNextHint: 'Answer and show the next question',

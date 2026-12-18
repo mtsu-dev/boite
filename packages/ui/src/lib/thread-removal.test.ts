@@ -250,3 +250,12 @@ test('deleting offline before the settings arrived says why nothing happened', a
   expect(confirm.current).toBeNull();
   expect(store.error).toBe(strings.connection.unavailable);
 });
+
+test('one undo restores consecutive archives on their own machines, even for identical thread ids', async () => {
+  const a = await ready(), b = await ready();
+  await archiveThread(a, 't-trace');
+  await archiveThread(b, 't-trace');
+  await undo.take();
+  for (const owner of [a, b]) expect(owner.threads.some(thread => thread.id === 't-trace')).toBe(true);
+  expect(undo.current).toBeNull();
+});

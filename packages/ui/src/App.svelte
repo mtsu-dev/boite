@@ -41,8 +41,9 @@
   import { installDropNavigationGuard } from './lib/drop-navigation';
   import QuitHint from './components/QuitHint.svelte';
   import { closingStores, confirmedQuitHold, desktopQuit, installQuitGuard } from './lib/shell-quit';
-  import { notificationWords, onNotificationOpen, storeNotificationWords, storeWorkerLocale } from './lib/notify';
-  import { strings } from './lib/strings';
+  import { actionNotice } from './lib/action-notice.svelte';
+  import { claimUpdate, notificationWords, onNotificationOpen, storeNotificationWords, storeWorkerLocale } from './lib/notify';
+  import { fill, strings } from './lib/strings';
   import { activeLocale } from './lib/i18n.svelte';
   import { retryOrReload } from './lib/retry-load';
   import { warmOfflineConversations } from './lib/sw';
@@ -72,7 +73,7 @@
   import { keepPhonePlace, startupFrame } from './lib/mobile-chrome.svelte';
   import { voice } from './lib/voice-prefs.svelte';
   import { startTheme } from './lib/theme';
-  import { appName, appUpdater } from './lib/app-update.svelte';
+  import { androidApp, appName, appUpdater } from './lib/app-update.svelte';
   import { reportDesktopUpdates } from './lib/desktop-update.svelte';
   import { watchUpdates } from './lib/update-watch';
   import MobileConnect from './components/MobileConnect.svelte';
@@ -284,6 +285,12 @@
   });
 
 
+  $effect(() => {
+    const update = appUpdater.snapshot;
+    if (!androidApp() || !store.notifications || !claimUpdate(update, store.notificationKinds)) return;
+    actionNotice.show({ title: strings.appUpdate.heading, detail: fill(strings.appUpdate.available, { version: update.version! }),
+      action: strings.appUpdate.updates, run: () => store.showSettings('machines', 'updates') });
+  });
   // This computer's own setting decides whether the window's updater installs by itself.
   $effect(() => { appUpdater.autoInstall = workspace.machines.find((machine) => machine.store.localCore)?.store.settings?.autoInstallUpdates === true; });
 

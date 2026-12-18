@@ -54,8 +54,6 @@ const hasContent = (local: Local | null) => !!local && (!boxEmpty(local.input) |
 export class ComposerSync {
   /** True when this core answered that it has no composer records. */
   #refused = $state(false);
-  /** The over-limit warning this sync raised, and the box it is about: only that box, accepted, takes it back. */
-  #overLimit: { key: string; message: string } | null = null;
   #epoch = 0;
   #private = new Set<string>();
   #privateEntries = new Set<string>();
@@ -702,9 +700,7 @@ export class ComposerSync {
 
   /** The over-limit warning `key` raised ends once that box no longer has to reach the core. */
   #fits(key: string): void {
-    if (this.#overLimit?.key !== key) return;
-    if (this.ctx.store.error === this.#overLimit.message) this.ctx.store.error = null;
-    this.#overLimit = null;
+    this.ctx.store.recovered('draft-size:' + key);
   }
 
   async #flush(key: string): Promise<void> {
@@ -800,8 +796,7 @@ export class ComposerSync {
         // An edit made while this put was on its way found the key busy: that edit is the next try.
         const message = fill(strings.errors.draftOverLimit, { count: String(ATTACHMENTS_PER_TURN), max: bytes(ATTACHMENTS_TOTAL_MAX_BYTES) });
         // A background put never covers what the user's own action just said, such as Send refused over the same total.
-        this.ctx.store.error ??= message;
-        this.#overLimit = { key, message };
+        if (!this.ctx.store.error) this.ctx.store.reportError(message, 'major', 'draft-size:' + key);
         failed = this.#parts(this.#shape(this.#localOf(this.#source(key)))).hash === this.#parts(value).hash;
         return;
       }

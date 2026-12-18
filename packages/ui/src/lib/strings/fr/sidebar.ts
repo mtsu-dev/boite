@@ -202,6 +202,7 @@ export const fr: Translation = {
     deletedToast: '« {title} » supprimée. Restaurez-la depuis Conversations supprimées, dans Réglages, Général.',
     deleteThreadRestoreDevice: 'Restaurez-les depuis Conversations supprimées, dans Réglages, Général, sur {machine}.',
     deletedToastDevice: '« {title} » supprimée. Restaurez-la depuis Conversations supprimées, dans Réglages, Général, sur {machine}.',
+    archivedBatch: '{count} conversations archivées',
     archivedToast: '« {title} » archivée',
     undo: 'Annuler',
     undoHint: 'Annuler (Ctrl+Z)',

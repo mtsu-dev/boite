@@ -304,6 +304,7 @@ export const fr: Translation = {
     questionHeading: 'Vous attend',
     questionAsyncHeading: 'Vous attend',
     questionAsyncHint: 'L\'agent continue. Sans réponse, il poursuit avec un choix par défaut.',
+    questionPending: 'Envoi en cours',
     questionAnswer: 'Répondre',
     questionAnswerNextHint: 'Répondre et afficher la question suivante',
     questionPickFirst: 'Choisissez d\'abord une option',

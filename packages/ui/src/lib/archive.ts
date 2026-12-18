@@ -28,12 +28,15 @@ export async function archiveThread(store: Store, threadId: ThreadId, options: {
   // Done conversations are deleted after the retention set in Settings: the toast says when.
   const retention = store.settings?.threadDoneRetentionDays ?? DEFAULT_THREAD_DONE_RETENTION_DAYS;
   const done = retention > 0 ? fill(strings.sidebar.doneToastDeletes, { title, date: longDay(Date.now() + retention * 86_400_000) }) : fill(strings.sidebar.doneToast, { title });
-  undo.offer(options.done ? done : fill(strings.sidebar.archivedToast, { title }), async () => {
+  const restore = async () => {
     await restoreThread(store, threadId);
     // The thread that was on screen comes back on screen.
     if (wasOpen) await workspace.select(store, threadId);
-  });
-  entry.undoId = undo.current?.id ?? 0;
+  };
+  if (options.done) {
+    undo.offer(done, restore);
+    entry.undoId = undo.current?.id ?? 0;
+  } else entry.undoId = undo.archive(fill(strings.sidebar.archivedToast, { title }), restore);
   await tick();
   focusComposer();
   return true;

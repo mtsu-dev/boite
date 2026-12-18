@@ -202,6 +202,7 @@ test('Skip sends no answer, prevents duplicate presses and allows retry after fa
   button.click();
   flushSync();
   expect(skip).toHaveBeenCalledTimes(1);
+  expect(query('[data-testid=question-submit]').textContent?.trim()).toBe('Answer');
   expect(submit).not.toHaveBeenCalled();
   expect(button.disabled).toBe(true);
   settle(false);

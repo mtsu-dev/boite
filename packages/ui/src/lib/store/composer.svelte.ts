@@ -167,6 +167,7 @@ export class Composer {
         clientRequestId: request.id, expectedSelectionVersion: selectionVersion });
       if (!result.accepted && !this.ctx.currentClient(client, clientGeneration)) return null;
       if (this.ctx.currentClient(client, clientGeneration) && result.accepted) {
+        s.recovered('steer:' + request.id);
         this.steerRequests.delete(threadId);
         this.promptFocus = { threadId, turnId, after };
       }
@@ -175,7 +176,7 @@ export class Composer {
       if (!this.ctx.currentClient(client, clientGeneration)) return null;
       // An older core keeps the original end-of-turn queue. An uncertain submission stays paused.
       if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return false;
-      this.ctx.fail(error);
+      this.ctx.fail(error, request ? 'steer:' + request.id : undefined);
       return null;
     }
   }
@@ -747,6 +748,7 @@ export class Composer {
       const accepted = await this.retryUnanswered(start, client, clientGeneration, threadId, ask, request);
       if (this.ctx.currentClient(client, clientGeneration)) {
         this.ctx.draftStartup.uploads.forget(attachments);
+        s.recovered('send:' + ask.id);
         if (!request) { this.pendingSends.delete(threadId); this.accepted(threadId, accepted); }
         this.promptFocus = { threadId, turnId: accepted.id, after: null };
       }
@@ -859,7 +861,7 @@ export class Composer {
       delete this.staged[threadId];
       return 'sent';
     }
-    this.ctx.fail(error);
+    this.ctx.fail(error, sent ? 'send:' + sent.id : undefined);
     return { failed: this.ctx.reason(error) };
   }
 

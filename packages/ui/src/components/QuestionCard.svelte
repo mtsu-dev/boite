@@ -18,6 +18,10 @@
     async = false,
     docked = false,
     folded = false,
+    compact = false,
+    written = $bindable(''),
+    ontoggle,
+    count = 1,
     head,
     answer,
     pending,
@@ -48,6 +52,10 @@
     docked?: boolean;
     /** Docked and folded: the head alone, the question on one line. */
     folded?: boolean;
+    compact?: boolean;
+    written?: string;
+    count?: number;
+    ontoggle?: () => void;
     /** What the dock adds to the head's end: its fold. */
     head?: Snippet;
     answer: QuestionAnswer | null;
@@ -72,13 +80,14 @@
     onopen?: () => unknown;
   } = $props();
 
-  let sent = $state(false);
+  let sending = $state<'answer' | 'skip' | null>(null);
+  const sent = $derived(sending !== null);
   let open = $state(false);
   const verdict = $derived(strings.chat.questionAnswered.split('{answer}') as [string, string?]);
   let built = $state(false);
   $effect(() => { if (open) built = true; });
 
-  const ready = $derived(picked.length > 0 || drafted);
+  const ready = $derived(picked.length > 0 || drafted || !!written.trim());
   /** The card's own Answer: on the timeline, and docked whenever the composer does not answer this question. */
   const answers = $derived(!docked || !replying);
   /**
@@ -86,7 +95,8 @@
    * its tooltip says what makes it act, and a press goes to the first choice.
    * At the first pick it becomes the primary.
    */
-  const waiting = $derived(options.length > 0 && !ready);
+  const waiting = $derived((options.length > 0 || compact) && !ready);
+  let responseField = $state<HTMLInputElement>();
 
   /**
    * The docked choices get a room: the composer's cap on the question
@@ -172,12 +182,12 @@
   async function send(): Promise<void> {
     if (!pending || sent) return;
     if (!ready) {
-      if (options.length === 0) { onwrite?.(); return; }
+      if (options.length === 0) { if (responseField) responseField.focus(); else onwrite?.(); return; }
       list?.querySelector<HTMLButtonElement>('button')?.focus();
       return;
     }
-    sent = true;
-    if ((await submit(picked)) === false) sent = false;
+    sending = 'answer';
+    if ((await submit(picked)) === false) sending = null;
   }
 
   /** The composer's 1 to 9 still pick once the focus moved onto the choices. */
@@ -190,8 +200,8 @@
 
   async function pass(): Promise<void> {
     if (!pending || sent || !skip) return;
-    sent = true;
-    if ((await skip()) === false) sent = false;
+    sending = 'skip';
+    if ((await skip()) === false) sending = null;
   }
   /** What the folded card says (`lib/answer-receipt.ts`). */
   function summary(given: QuestionAnswer): string {
@@ -252,9 +262,20 @@
     </button>
   {:else}
   {#if docked}
+    {#if compact && folded}
+      <DecisionHead as="button" class="ghost" aria-expanded="false" onclick={ontoggle} data-testid="activity-question-toggle">
+        <span class="prompt folded" data-testid="question-text"><CodeText {text} /></span>
+        {#snippet end()}
+          {#if count > 1}<span class="total">{count}</span>{/if}
+          {#if picked.length || written}<Check size={16} aria-hidden="true" />{/if}
+          <ChevronUp size={18} />
+        {/snippet}
+      </DecisionHead>
+    {:else}
     <DecisionHead end={head}>
       <span class="prompt" class:folded data-testid="question-text"><CodeText {text} /></span>
     </DecisionHead>
+    {/if}
   {:else}
     <div class="head">
       <span class="glyph"><MessageCircleQuestionMark size={15} strokeWidth={1.75} /></span>
@@ -308,6 +329,18 @@
         <button type="button" class="ghost more" data-testid="question-earlier" onmousedown={keepFocus} onclick={earlier}><span class="ui-label">{above === 1 ? strings.chat.questionEarlierOne : fill(strings.chat.questionEarlier, { count: String(above) })}</span><ChevronUp size={14} strokeWidth={2} aria-hidden="true" /></button>
       {/if}
     {/if}
+    {#if compact && allowText && !replying}
+      <div class="writing">
+      <input bind:this={responseField} class="written" aria-label={strings.chat.questionWrite} placeholder={strings.chat.questionWrite} value={written} oninput={event => written = event.currentTarget.value} disabled={sent} />
+      {#if onwrite && !written}
+        <button type="button" class="ghost icon" aria-label={strings.composer.attach} onclick={(event) => {
+          const picker = event.currentTarget.closest('.composer')?.querySelector<HTMLInputElement>('[data-testid=composer-file]');
+          onwrite?.();
+          picker?.click();
+        }} disabled={sent}><Paperclip size={17} /></button>
+      {/if}
+      </div>
+    {/if}
     <!-- The decision's pair closes the card: Skip question, then the card's own Answer when the composer's Send is not the commit. -->
     {#if pending && (skip || answers || page || (allowText && !replying && onwrite))}
       <DecisionActions>
@@ -315,14 +348,14 @@
           <!-- The page the agent asks the user to act on is the card's way in: a button that reads as one, never a bare label. -->
           <button type="button" class="secondary" data-testid="question-open" title={page} onmousedown={keepFocus} onclick={onopen}><Globe size={14} strokeWidth={2} aria-hidden="true" /><span class="ui-label">{strings.chat.questionOpenPage}</span></button>
         {/if}
-        {#if allowText && !replying && onwrite}
+        {#if allowText && !replying && onwrite && !written && !compact}
           <button type="button" class="ghost" data-testid="question-write" disabled={sent} onclick={onwrite}><span class="ui-label">{strings.chat.questionWrite}</span></button>
         {/if}
         {#if skip}
           <button type="button" class="secondary" data-testid="question-skip" disabled={sent} onmousedown={keepFocus} onclick={pass}><span class="ui-label">{strings.chat.questionSkip}</span></button>
         {/if}
         {#if answers}
-          <button type="button" class={waiting ? 'secondary waiting' : 'primary'} data-testid="question-submit" disabled={sent} aria-disabled={waiting ? 'true' : undefined} title={waiting ? strings.chat.questionPickFirst : next ? strings.chat.questionAnswerNextHint : undefined} onmousedown={keepFocus} onclick={send}><span class="ui-label">{strings.chat.questionAnswer}</span></button>
+          <button type="button" class={waiting ? 'secondary waiting' : 'primary'} data-testid="question-submit" disabled={sent} aria-disabled={waiting ? 'true' : undefined} title={waiting ? (options.length ? strings.chat.questionPickFirst : strings.chat.questionWrite) : next ? strings.chat.questionAnswerNextHint : undefined} onmousedown={keepFocus} onclick={send}><span class="ui-label">{sending === 'answer' ? strings.chat.questionPending : strings.chat.questionAnswer}</span></button>
         {/if}
       </DecisionActions>
     {/if}
@@ -331,6 +364,10 @@
 </div>
 
 <style>
+  .writing { display: flex; align-items: center; gap: 4px; }
+  .written { width: 100%; min-width: 0; min-height: var(--touch-target); font-size: max(16px, var(--text-base)); }
+  .total { color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .docked :global(button.decision-head) { --decision-title: 0px; min-height: var(--touch-target); align-items: center; }
   .question {
     border-radius: var(--radius-lg);
     background: var(--color-surface);
@@ -556,6 +593,8 @@
 
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .options, .docked .options { gap: 6px; }
+    :global(html[data-keyboard='open']) .docked .option { padding-block: 4px; }
+    :global(html[data-keyboard='open']) .docked .labels { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
     .option, .docked .option { min-height: 48px; padding: 10px 12px; gap: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-2); }
     .option.picked { border-color: var(--color-live); }
     .docked .option.picked, .docked .option.picked:is(:hover, :focus-visible):not(:disabled) { background: var(--color-accent-soft); border-color: color-mix(in oklch, var(--color-accent) 55%, transparent); }

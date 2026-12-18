@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
-import { ATTENTION_LEASE_MS, notificationExcerpt, type RpcEvents, type Turn, type TurnExecution } from '@boite/contracts';
+import { PHONE_DEFAULT_KINDS, ATTENTION_LEASE_MS, notificationExcerpt, type RpcEvents, type Turn, type TurnExecution } from '@boite/contracts';
 import { createECDH, randomBytes } from 'node:crypto';
 import { request, type IncomingMessage, type RequestOptions } from 'node:http';
 import https from 'node:https';
@@ -114,7 +114,7 @@ test('a recreated push store retains its keys and delivers completed turns to th
   const deliveries: { threadId: string; body: string }[] = [];
   restarted.send = async (_target, payload) => { deliveries.push(JSON.parse(payload)); };
   try {
-    expect(await restarted.status(paired.id)).toEqual({ ...before, subscribed: true, kinds: ['approvals', 'questions', 'finished', 'errors', 'limits'] });
+    expect(await restarted.status(paired.id)).toEqual({ ...before, subscribed: true, kinds: ['approvals', 'questions', 'direct', 'updates', 'optional', 'finished', 'errors', 'limits'] });
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);
     // The body is the start of the reply, as one line of plain text cut at a word.
@@ -196,6 +196,22 @@ test('a reply that lands while its sender is on the thread reaches the phone onc
     setSystemTime(new Date(Date.now() + ATTENTION_LEASE_MS + 1));
     harness.core.push.releaseHeld();
     await delivered(2);
+
+    // Reading a mochi reply at the desk also cancels the phone alert.
+    setSystemTime();
+    harness.core.journal.putThread({ ...thread, agentSessionId: 'active_mochi' });
+    const walk = spyOn(harness.core.journal, 'walkAgentMessagesBackwards').mockReturnValue([
+      { role: 'assistant', parts: [{ type: 'text', text: 'Ready' }] } as RpcEvents['message.started']
+    ]);
+    try {
+      await desktop.call('threads.focus', { threadId, attentive: true, idleMs: 0 });
+      finish();
+      await desktop.call('threads.focus', { threadId, attentive: true, idleMs: 0 });
+      await desktop.call('threads.focus', { threadId: null });
+      await delivered(2);
+      finish();
+      await delivered(3);
+    } finally { walk.mockRestore(); }
   } finally { setSystemTime(); phone.close(); }
 });
 
@@ -406,6 +422,16 @@ test('a device that kept only approvals gets the permission push and not the fin
     expect(deliveries).toHaveLength(4);
     await phone.call('push.test', {});
     expect(deliveries).toHaveLength(5);
+    // Muting an optional question must not silently mute the separate finish switch.
+    const questions = spyOn(harness.core.threads.cards, 'listQuestions').mockReturnValue([
+      { id: 'later', threadId, turnId: 'finished_only', async: true, text: 'Later?', options: [], multiple: false, allowText: true, createdAt: Date.now() }
+    ]);
+    try {
+      await phone.call('push.kinds', { kinds: ['finished'] });
+      finish('finished_only', 'done');
+      await waitFor(() => deliveries.length === 6);
+      expect(deliveries.at(-1)?.kind).toBe('finished');
+    } finally { questions.mockRestore(); }
     expect(await thrown(phone.call('push.kinds', { kinds: ['everything'] as never }))).toThrow('kinds must be a list');
     await phone.call('push.unsubscribe', {});
     expect(await thrown(phone.call('push.kinds', { kinds: ['approvals'] }))).toThrow('Enable notifications');
@@ -416,7 +442,7 @@ test('a device that kept only approvals gets the permission push and not the fin
 test('a subscription stored before kinds existed receives every kind', async () => {
   const paired = session();
   harness.core.push.subscribe(paired.id, subscription());
-  expect((await harness.core.push.status(paired.id)).kinds).toEqual(['approvals', 'questions', 'finished', 'errors', 'limits']);
+  expect((await harness.core.push.status(paired.id)).kinds).toEqual(['approvals', 'questions', 'direct', 'updates', 'optional', 'finished', 'errors', 'limits']);
   const deliveries: { kind?: string }[] = [];
   harness.core.push.send = async (_target, payload) => { deliveries.push(JSON.parse(payload)); };
   const owner = await harness.connect();
@@ -425,5 +451,57 @@ test('a subscription stored before kinds existed receives every kind', async () 
   harness.core.bus.emit('permission.requested', { id: 'old_permission', threadId, turnId: 't', toolName: 'Edit', input: {}, description: null, createdAt: Date.now() });
   await waitFor(() => deliveries.length === 2);
   expect(deliveries.map(row => row.kind).sort()).toEqual(['approvals', 'questions']);
+  owner.close();
+});
+
+test('an active phone sees its own question once on screen while a second phone gets one push despite replay', async () => {
+  const active = session(), away = session();
+  const here = subscription(), there = subscription();
+  harness.core.push.subscribe(active.id, here);
+  harness.core.push.subscribe(away.id, there);
+  const deliveries: string[] = [];
+  harness.core.push.send = async target => { deliveries.push(target.endpoint); };
+  const phone = await connect(harness.url, active.token);
+  try {
+    const { threadId } = await echoThread(harness, await harness.connect());
+    await phone.call('threads.focus', { threadId, attentive: true, idleMs: 0 });
+    const question = { threadId, id: 'one', turnId: 'turn', text: 'Ready?', options: [], multiple: false, allowText: true, createdAt: Date.now() };
+    harness.core.bus.emit('question.asked', question);
+    harness.core.bus.emit('question.asked', question);
+    await waitFor(() => deliveries.includes(there.endpoint));
+    await harness.core.push.close();
+    expect(deliveries).toEqual([there.endpoint]);
+  } finally { phone.close(); }
+});
+
+test('the phone defaults keep a private post and a blocking question, dropping optional and routine news', async () => {
+  const paired = session();
+  harness.core.push.subscribe(paired.id, { ...subscription(), kinds: ['approvals', 'questions'], phoneKinds: [...PHONE_DEFAULT_KINDS] });
+  const deliveries: { kind: string; body: string }[] = [];
+  harness.core.push.send = async (_target, payload) => { deliveries.push(JSON.parse(payload)); };
+  const owner = await harness.connect();
+  const { threadId } = await echoThread(harness, owner);
+  const question = { threadId, turnId: 'turn', text: 'Ready?', options: [], multiple: false, allowText: true, createdAt: Date.now() };
+  harness.core.bus.emit('question.asked', { ...question, id: 'later', async: true });
+  harness.core.bus.emit('question.asked', { ...question, id: 'now' });
+  harness.core.push.teamPost(threadId, 'Review is ready', 'direct-1');
+  harness.core.push.teamPost(threadId, 'Review is ready', 'direct-1');
+  await waitFor(() => deliveries.length >= 2);
+  await harness.core.push.close();
+  expect(deliveries.map(row => row.kind).sort()).toEqual(['direct', 'questions']);
+  owner.close();
+});
+
+test('desktop subscriptions retain private posts and optional questions under their existing switches', async () => {
+  const paired = session();
+  harness.core.push.subscribe(paired.id, { ...subscription(), kinds: ['finished', 'questions'] });
+  const kinds: string[] = [];
+  harness.core.push.send = async (_target, payload) => { kinds.push(JSON.parse(payload).kind); };
+  const owner = await harness.connect();
+  const { threadId } = await echoThread(harness, owner);
+  harness.core.bus.emit('question.asked', { threadId, turnId: 'turn', text: 'Ready?', options: [], multiple: false, allowText: true, createdAt: Date.now(), id: 'later', async: true });
+  harness.core.push.teamPost(threadId, 'Review is ready', 'private');
+  await waitFor(() => kinds.length === 2);
+  expect(kinds.sort()).toEqual(['direct', 'optional']);
   owner.close();
 });
