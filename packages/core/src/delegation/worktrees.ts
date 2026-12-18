@@ -58,6 +58,17 @@ export class ChildWorktrees {
     return { branch: `${BRANCH_PREFIX}${slug}`, path: join(worktreeRoot(project.path, this.#core.settings.get().worktreeStorage, project.id), slug), base: null, state: 'pending' };
   }
 
+  /**
+   * The settled-worktree cleanup removed this child's checkout and its
+   * branch, whose commit another branch or a merged pull request holds: a turn
+   * after a revival makes a fresh one instead of looking for the branch.
+   */
+  removedByCleanup(threadId: ThreadId, path: string): void {
+    const record = this.get(threadId);
+    if (!record || record.path !== path || record.state === 'removed') return;
+    this.#mark(threadId, { ...record, state: 'removed' });
+  }
+
   /** Written in the transaction that creates the child. */
   record(threadId: ThreadId, worktree: DelegationWorktree): void { this.#save(threadId, worktree); }
 

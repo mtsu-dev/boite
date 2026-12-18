@@ -352,9 +352,9 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
   for every new conversation there.
 - Settings, General, Worktrees sets where new worktrees go: In each project
   (under `.boite/worktrees`) or One shared folder.
-- A worktree stays on disk after its conversation is archived. Show worktrees lists
-  them; Remove deletes the folder and its branch, and Remove the clean ones
-  clears those with nothing to lose.
+- Show worktrees lists the worktrees still on disk; Remove deletes the folder
+  and its branch, and Remove the clean ones clears those with nothing to lose.
+  Cleanup, on the same page, sets what Boite deletes by itself (below).
 - When a worktree's folder is deleted by hand or by a script while its branch
   stays, the next message to its conversation, yours or one Boite sends,
   checks the branch out there again with all its commits. Changes that were never committed are gone with
@@ -374,18 +374,36 @@ group whose name starts with Branch; pick it to copy the name. The conversation'
 
   The card is the same on the phone. An agent or a mochi gets the same choices
   with `boite thread recover`.
-- Remove settled worktrees, in Manage project, retires a worktree an hour
-  after all its conversations are done or archived, only when its last commit
-  is on another branch or in a merged pull request. It keeps worktrees with
-  uncommitted changes, including files Git ignores such as `node_modules`, and
-  worktrees on a detached HEAD. A worktree whose commits are on no other branch
-  stays even when its committed changes match the default branch, unless a
-  merged pull request names its exact last commit; Settings marks it so you
-  can remove it yourself. Boite logs where it saved
+- Remove settled worktrees, in Manage project, deletes a worktree an hour
+  after all its conversations are done or archived, and a subagent's as soon
+  as its result is back. Uncommitted changes and untracked files keep it, and
+  so does a detached HEAD. Files Git ignores, such as `node_modules` or build
+  output, go with it unless an ignored folder holds a repository of its own;
+  set Cleanup, Keep a worktree that has, to Any local file to keep those too.
+  When its last commit is on another branch, or a merged pull request names
+  that exact commit, the branch goes too. Otherwise only the folder goes: the
+  branch keeps every commit and the next message to the conversation checks
+  it out again. A commit that only the worktree's reflog still held gets a
+  ref under `refs/boite/kept/` first. Boite logs where it saved
   files that changed during removal or that Boite could not verify. Run
   `boite projects recoveries` from your terminal to find those files and
   check them before deleting them by hand. Deleted copies drop out of the list
   the next time you run the command.
+- Retire unused worktrees after (Cleanup, 14 days by default, 0 never) does
+  the same for a conversation still open but idle that long with no process
+  in its folder: the folder goes, the branch stays, the next message brings it
+  back.
+- Scratch folders (Cleanup) are folders whose subfolders agents make for one
+  task, such as `~/projects/.temp`. Boite deletes a subfolder nothing changed
+  in for Delete scratch after (7 days by default), unless its name is under
+  Never delete, a Boite project or an open conversation is in it, a process
+  works in it, or a Git repository in it has uncommitted changes, untracked
+  files, commits no remote has (stashes included) or worktrees elsewhere.
+  Agents are asked to delete the scratch folders they made once done.
+- `boite projects cleanup`, from your terminal, lists what the rules above
+  would delete now and why everything else stays, across every project and
+  scratch folder, without the hour of grace for subagents and with no limit
+  per pass. `boite projects cleanup apply` does it.
 - Ask to finish after merge: once every pull request of a worktree conversation
   is merged or closed, Boite asks its agent whether the conversation is done.
   The agent moves it to Done or keeps it open when it still has something to

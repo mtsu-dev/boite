@@ -30,6 +30,7 @@ import { MERGE_SCENARIOS } from './merge.ts';
 import { DOMAIN_SCENARIOS } from './domains.ts';
 import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
 import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
+import { STORAGE_CLEANUP_SCENARIOS } from './storage-cleanup.ts';
 import { JOB_WAKE_SCENARIOS } from './job-wakes.ts';
 import { REWIND_SCENARIOS } from './rewind.ts';
 import { AGENT_CHANGES_SCENARIOS } from './agent-changes.ts';
@@ -373,6 +374,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...DOMAIN_SCENARIOS,
   ...MOVE_PREVIEW_SCENARIOS,
   ...THREAD_SNOOZE_SCENARIOS,
+  ...STORAGE_CLEANUP_SCENARIOS,
   ...JOB_WAKE_SCENARIOS,
   ...REWIND_SCENARIOS,
   ...AGENT_CHANGES_SCENARIOS,
