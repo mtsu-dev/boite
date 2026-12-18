@@ -389,3 +389,73 @@ test('this computer, named in the new-tab sentence, reads in lower case', async 
   const hint = query('agent-browser-start')!.textContent ?? '';
   expect(hint).toContain('browser on this computer.');
 });
+
+test('a page waiting on a passkey shows a sheet over the cover and the page, counts down and Cancel refuses it', async () => {
+  vi.useFakeTimers();
+  const docs = await open('https://example.com/docs');
+  const shop = await open('https://shop.example/cart');
+  const ask = (tabId: string | undefined, call: string) => client.call('browser.command', { threadId: thread, ...(tabId ? { tabId } : {}), action: { kind: 'evaluate', expression: `navigator.credentials.${call}({ publicKey: {} })` } });
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  expect(query('agent-browser-passkey')).toBeNull();
+  await ask(shop.tabId, 'get'); await settle();
+  // Over the cover: someone who never showed the page still sees what it waits for.
+  const sheet = query('agent-browser-passkey')!;
+  expect(query('agent-browser-cover')).not.toBeNull();
+  expect(sheet.getAttribute('role')).toBe('region');
+  expect(sheet.querySelector('[role=alert]')!.textContent).toBe('shop.example asks to sign in with a passkey');
+  expect(sheet.textContent).toContain('shop.example asks to sign in with a passkey');
+  expect(query('agent-browser-passkey-left')!.textContent).toBe('Refused in 120 s without an answer');
+  await vi.advanceTimersByTimeAsync(5000); await settle();
+  expect(query('agent-browser-passkey-left')!.textContent).toBe('Refused in 115 s without an answer');
+
+  // Another tab's request marks that tab in the strip; only the tab on screen carries the sheet.
+  await ask(docs.tabId, 'create'); await settle();
+  const tabs = document.querySelectorAll<HTMLButtonElement>('[data-testid=agent-browser-tab]');
+  expect([...tabs].map(tab => !!tab.querySelector('.waits'))).toEqual([true, true]);
+  tabs[0]!.click(); await settle();
+  expect(query('agent-browser-passkey')!.dataset.kind).toBe('create');
+  expect(query('agent-browser-passkey')!.textContent).toContain('example.com wants to make a passkey');
+  expect(query('agent-browser-passkey')!.textContent).toContain('For Sam Example');
+
+  query('agent-browser-show')!.click(); await settle();
+  expect(query('remote-browser-frame') ?? query('agent-browser-cover')).not.toBeNull();
+  expect(query('agent-browser-passkey')).not.toBeNull();
+  query('agent-browser-passkey-cancel')!.click(); await settle();
+  expect(query('agent-browser-passkey')).toBeNull();
+  const { value } = await client.call('browser.command', { threadId: thread, action: { kind: 'passkey', decision: 'status' } });
+  expect((value as { requests: { tabId: string }[] }).requests.map(one => one.tabId)).toEqual([shop.tabId]);
+
+  // A request answered elsewhere meanwhile is no failure: the sheet just goes.
+  tabs[1]!.click(); await settle();
+  const [request] = (value as { requests: { id: string }[] }).requests;
+  await client.call('browser.command', { threadId: thread, action: { kind: 'passkey', decision: 'cancel', requestId: request!.id } });
+  await settle();
+  expect(query('agent-browser-passkey')).toBeNull();
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  // Unanswered, the request goes after its two minutes.
+  await ask(shop.tabId, 'get'); await settle();
+  expect(query('agent-browser-passkey')).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(120_000); await settle();
+  expect(query('agent-browser-passkey')).toBeNull();
+});
+
+test('the demo browser answers passkey requests as the core does', async () => {
+  const tab = await open('https://shop.example/login');
+  const run = (action: object) => client.call('browser.command', { threadId: thread, action: action as never });
+  await run({ kind: 'evaluate', expression: 'navigator.credentials.create({ publicKey: {} })' });
+  const [request] = ((await run({ kind: 'passkey', decision: 'status' })).value as { requests: { id: string; tabId: string; rpId: string }[] }).requests;
+  expect(request).toMatchObject({ tabId: tab.tabId, rpId: 'shop.example' });
+  await expect(run({ kind: 'passkey', decision: 'use', requestId: request!.id, passkeys: [{ credentialId: 'AQ', rpId: 'shop.example', privateKey: 'AQ' }] })).rejects.toThrow('makes a passkey: answer it with create or cancel');
+  const made = (await run({ kind: 'passkey', decision: 'create', requestId: request!.id })).value as { passkey: { rpId: string; privateKey: string; userName: string } };
+  expect(made.passkey).toMatchObject({ rpId: 'shop.example', userName: 'sam@example.com' });
+  await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(made.passkey.privateKey.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  await run({ kind: 'evaluate', expression: 'navigator.credentials.get({ publicKey: {} })' });
+  const [signIn] = ((await run({ kind: 'passkey', decision: 'status' })).value as { requests: { id: string }[] }).requests;
+  await expect(run({ kind: 'passkey', decision: 'use', requestId: signIn!.id, passkeys: [{ credentialId: 'AQ', rpId: 'shop.example', privateKey: 'AQ' }] })).rejects.toThrow('none of the 1 passkeys given is for shop.example with the userHandle a sign-in that names no credential needs; the request still waits');
+  expect((await run({ kind: 'passkey', decision: 'use', requestId: signIn!.id, passkeys: [{ credentialId: 'AQ', rpId: 'other.example', privateKey: 'AQ', userHandle: 'AQ' }, { credentialId: 'AQ', rpId: 'Shop.Example', privateKey: 'AQ', userHandle: 'AQ' }] })).value).toEqual({ ok: true, credentialId: 'AQ', rpId: 'shop.example' });
+  await expect(client.call('browser.remotePasskeyCancel', { threadId: thread, requestId: signIn!.id })).rejects.toThrow(`no passkey request ${signIn!.id} waits`);
+  // Leaving the page drops its request.
+  await run({ kind: 'evaluate', expression: 'navigator.credentials.get({ publicKey: {} })' });
+  await run({ kind: 'navigate', url: 'https://shop.example/' });
+  expect(((await run({ kind: 'passkey', decision: 'status' })).value as { requests: unknown[] }).requests).toEqual([]);
+});

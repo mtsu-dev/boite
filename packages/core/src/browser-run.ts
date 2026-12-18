@@ -12,7 +12,8 @@ import { basename, resolve } from 'node:path';
 import { browserActionError, type BrowserAction, type BrowserReply } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import type { CliIo } from './cli.ts';
-import { browserAction, browserStep } from './browser-cli.ts';
+import { browserAction, browserStep, OBSERVED } from './browser-cli.ts';
+import { passkeyNotice } from './browser-passkey-cli.ts';
 
 type ScriptBody = (...values: unknown[]) => Promise<unknown>;
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (...args: string[]) => ScriptBody;
@@ -163,6 +164,8 @@ export async function runBrowserScript(script: BrowserScript, io: CliIo, client:
       const problem = browserActionError(action);
       if (problem) throw new Error(problem);
       const { lines, value } = await browserStep(action, tab, output, io, client, threadId);
+      // A passkey request the step led to waits with no dialog anyone sees, as after a command.
+      if (OBSERVED.has(action.kind)) lines.push(...await passkeyNotice(client, threadId));
       // Both the address asked for and the one reached: a redirect can lead to another site.
       if (action.kind === 'open' || action.kind === 'navigate') { visit(action.url); visit(String((value as BrowserReply).url ?? '')); }
       // A tab the run was aimed at stays its own; a new one it opens becomes the run's.

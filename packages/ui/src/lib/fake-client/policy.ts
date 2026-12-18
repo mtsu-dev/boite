@@ -191,6 +191,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'browser.remoteWatch': browserOff,
   'browser.remoteInput': browserOff,
   'browser.remoteSelection': browserOff,
+  'browser.remotePasskeyCancel': browserOff,
   'tailscale.enable': net('tailscaleServe'),
   'group.create': net('groups'),
   'group.join': net('groups'),
