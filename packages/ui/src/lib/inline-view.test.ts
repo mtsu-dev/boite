@@ -3,7 +3,7 @@ import { placementCodeLines, type Message } from '@boite/contracts';
 import { answerPieces, placeViews, placedCaption, placedPath, turnViews, viewAt, viewPart, viewTheme, ViewPlacement } from './inline-view';
 import { filesLast } from './message-order';
 import { renderMarkdown } from './markdown';
-import { paragraphBlocks } from './message-display';
+import { ParagraphScan, paragraphBlocks } from './message-display';
 
 let at = 0;
 const text = (id: string, turnId: string, role: Message['role'] = 'assistant', body = id): Message =>
@@ -79,8 +79,13 @@ test('unclosed math openers do not repeatedly scan the rest of the answer', () =
 });
 
 test('a fence marker inside display math cannot invert the next example', () => {
-  const blocks = paragraphBlocks('$$\na\n~~~+b\n$$\n~~~\n![](hidden.png)\n~~~\n\n![](result.png)', false);
-  expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
+  const text = '$$\na\n~~~+b\n$$\n~~~\n\n![](hidden.png)\n~~~\n\n![](result.png)';
+  const scan = new ParagraphScan();
+  scan.blocks(text, true);
+  for (const blocks of [paragraphBlocks(text, false), scan.blocks(text, false)]) {
+    expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
+    expect(blocks.map(block => renderMarkdown(block)).join('')).toContain('<code>\n![](hidden.png)</code>');
+  }
 });
 
 test('an image in a list fence stays code and the next image is placed', () => {
