@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { StorageCleanupItem } from '@boite/contracts';
@@ -140,6 +140,32 @@ describe('scratch folders', () => {
     } finally {
       sleeper?.kill();
     }
+  });
+
+  test('a project or a conversation named through a link to the scratch folder still keeps it, even when its folder is gone', async () => {
+    // macOS names a temporary folder /var/... and its real path /private/var/...: a link stands for that on every system.
+    const alias = join(harness.dataDir, 'alias');
+    symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    folder('old');
+    folder('linked-project');
+    mkdirSync(join(folder('linked-thread'), 'gone'));
+    await client.call('projects.add', { path: join(alias, 'linked-project'), name: 'through a link' });
+    // The link itself is a project: the scratch root holds every subfolder, so it keeps none of them.
+    const outer = await client.call('projects.add', { path: alias, name: 'the scratch root' });
+    const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'echo');
+    const thread = await client.call('threads.create', { projectId: outer.id, providerId: 'echo', accountId: account?.id ?? '', title: 'linked', cwd: join(alias, 'linked-thread', 'gone') });
+    rmSync(join(root, 'linked-thread', 'gone'), { recursive: true });
+    for (const name of readdirSync(root)) age(join(root, name), 10);
+    await client.call('settings.set', { storageCleanup: { scratchFolders: [alias] } });
+
+    const listed = {
+      old: ['remove', expect.stringContaining('untouched for 7 days')],
+      'linked-project': ['keep', 'the Boite project through a link is inside it'],
+      'linked-thread': ['keep', `the conversation "linked" (${thread.id}) works in it`],
+    };
+    expect(byName(await scratch.sweep(false))).toEqual(listed);
+    expect(byName(await scratch.sweep(true))).toEqual(listed);
+    expect(readdirSync(root).sort()).toEqual(['linked-project', 'linked-thread']);
   });
 
   test('a deletion that stopped half way is finished by the next pass, and a detached head no branch has keeps its worktree', async () => {
