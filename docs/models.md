@@ -125,12 +125,15 @@ device. A conversation with no message yet shows nothing.
 | --- | --- |
 | Model, same account | The agent keeps its session. |
 | Account or agent | The new agent starts a fresh session with excerpts of the conversation. |
-| Back to an account used before | The session left there resumes, with what you missed since. |
+| Back to an account used before | A valid session resumes with what it missed. |
 
 - The excerpts cover the opening and the most recent exchanges, about 20k
   tokens, plus tool results and recent images. Older details may be missing.
   After a compaction Boite made by asking for a summary, the summary goes
-  first and the excerpts start after it. Switching does not compact.
+  first and the excerpts start after it. When a background copy replaces the
+  session, the native summary stays with that agent. A fresh session, even on
+  the same account if the original session was lost, gets the exchanges
+  since the copy began and any interrupted request from that turn. Switching does not compact.
   Private reasoning and past approvals do not carry over.
 - When the conversation holds more than 200,000 tokens, Boite asks before an
   account switch that starts a fresh session. It switches directly when the

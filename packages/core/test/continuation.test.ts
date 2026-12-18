@@ -123,6 +123,21 @@ test('the bounded walks build the prompt and images the full walk built, byte fo
   expect(() => switchBackInput(journal, 'thr_long', missed, 'current', { prompt: 'x', attachments: [] }, { ...provider, capabilities: { ...provider.capabilities, images: false } })).toThrow('historical images');
 });
 
+test('a native copy keeps the parts after the fork even when they precede the divider', () => {
+  const threadId = 'thr_fork';
+  const base = { threadId, turnId: 'turn', state: 'complete' as const, createdAt: 1 };
+  journal.putMessage({ ...base, id: 'step', role: 'assistant', parts: [
+    { type: 'text', text: 'already compressed' },
+    { type: 'text', text: 'sent while compacting' },
+  ] });
+  journal.putMessage({ ...base, id: 'divider', role: 'system', parts: [
+    { type: 'compaction', trigger: 'auto', preTokens: null, postTokens: null, background: true, fork: { messageId: 'step', partIndex: 1 } },
+  ] });
+  const result = continuationInput(journal, threadId, 'next', { prompt: 'continue', attachments: [] }, provider);
+  expect(result.prompt).not.toContain('already compressed');
+  expect(result.prompt).toContain('sent while compacting');
+});
+
 test('a summary compaction stands for every message before its divider, until a rewind removes it or a new conversation starts', () => {
   const put = (id: string, turnId: string, role: 'user' | 'assistant', parts: MessagePart[], at: number): void => journal.putMessage({ id, threadId: 'thr_sum', turnId, role, state: 'complete', createdAt: at, parts });
   const divider = (summary: string): MessagePart[] => [{ type: 'compaction', trigger: 'auto', preTokens: 250_000, postTokens: null, summary }];
