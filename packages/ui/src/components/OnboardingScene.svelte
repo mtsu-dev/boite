@@ -397,7 +397,9 @@
     /* A narrow scene wraps a long task name (French) rather than cut it beside its state. */
     .task strong { white-space: normal; }
     .split-view { grid-template-columns: 1fr; } .chat-side { flex-direction: row; align-items: start; gap: 12px; } .chat-side .user { flex: 1; } .chat-side .assistant { flex: 1; } .file-chip { display: none; }
-    .diff-side { border-left: 0; border-top: 1px solid var(--color-edge); } .preview { grid-template-columns: 1fr 1fr; align-items: center; } .preview > span { grid-column: 1; } .preview > div { grid-column: 2; } .old-button { justify-self: stretch; text-align: center; }
+    .diff-side { border-left: 0; border-top: 1px solid var(--color-edge); }
+    /* Let the longer button size its column. A wrapped label makes all three demos taller. */
+    .preview { grid-template-columns: 1fr auto; align-items: center; } .preview > span { grid-column: 1; } .preview > div { grid-column: 2; } .old-button { justify-self: stretch; text-align: center; }
     .devices { gap: 8px; } .monitor { width: 160px; height: 112px; padding: 12px; } .sync-link { width: 24px; }
     .notification { left: 12px; right: 0; gap: 7px; font-size: var(--text-xs); }
     .quota-popup { margin-right: 14px; } .tray-instruction { margin-right: 16px; } .desktop-app { display: none; }

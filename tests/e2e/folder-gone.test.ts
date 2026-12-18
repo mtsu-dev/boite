@@ -60,8 +60,8 @@ test('a project whose folder is gone is marked, its thread offers the recovery c
   // Removing the project stays in its menu, under Manage project.
   await page.click(`[data-project-id="${projectId}"] [data-testid=project-menu]`);
   await page.click('[data-testid=context-menu] [data-value=manage]');
-  await page.waitFor(`document.querySelector('[data-testid=context-menu] [data-value=remove]')`);
-  await page.click('[data-testid=context-menu] [data-value=remove]');
+  await page.waitFor(`document.querySelector('[data-testid=menu-cascade] [data-value=remove]')`);
+  await page.click('[data-testid=menu-cascade] [data-value=remove]');
   await page.waitFor(`document.querySelector('[data-testid=confirm-ok]')`);
   await page.click('[data-testid=confirm-ok]');
   await page.waitFor(`!document.querySelector('[data-project-id="${projectId}"]') && !document.querySelector('[data-testid=folder-recovery]')`);

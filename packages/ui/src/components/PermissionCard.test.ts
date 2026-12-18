@@ -13,7 +13,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function button(id: 'permission-allow' | 'permission-deny' | 'permission-always'): HTMLButtonElement {
+function button(id: 'permission-allow' | 'permission-deny' | 'permission-always' | 'permission-always-folder' | 'decision-pill-always-folder'): HTMLButtonElement {
   const node = document.querySelector<HTMLButtonElement>(`[data-testid=${id}]`);
   if (!node) throw new Error(`no ${id}`);
   return node;
@@ -156,7 +156,8 @@ test('Always allow sends allow with always, and says what it covers', () => {
   });
   flushSync();
   expect(button('permission-always').textContent?.trim()).toBe('Always allow');
-  expect(button('permission-always').title).toBe('Lets this same call run without asking again in this conversation, until its mode changes');
+  expect(button('permission-always').title).toBe('Lets this same call run without asking again in this conversation, until its mode changes (Shift+Enter)');
+  expect(document.querySelector('[data-testid=permission-always-folder]')).toBeNull();
   button('permission-always').click();
   flushSync();
   expect(sent).toEqual([['allow', true]]);
@@ -195,4 +196,68 @@ test('the raw call sits behind an "i" named Technical details, under that headin
   const source = (await import('./PermissionCard.svelte?raw')).default;
   expect(source).toMatch(/<InfoTip [^>]*placement="top"[^>]*testid="permission-input"/);
   vi.unstubAllGlobals();
+});
+
+test('a request that reaches a folder offers Always in it, between Deny and Always allow, named by its last segment', () => {
+  const sent: unknown[][] = [];
+  const request: PermissionRequest = { id: 'r-folder', threadId: 'thread', turnId: 'turn', toolName: 'Read', input: { file_path: '/workspace/reports/q3.pdf' }, description: null, createdAt: 1, folder: '/workspace/reports' };
+  running = mount(PermissionCard, {
+    target: document.body,
+    props: { toolName: 'Read', decision: null, request, answer: (...args: unknown[]) => { sent.push(args); return new Promise<boolean>(() => undefined); } }
+  });
+  flushSync();
+  const order = [...document.querySelectorAll<HTMLButtonElement>('.decision-actions > button')].map((entry) => entry.dataset.testid);
+  expect(order).toEqual(['permission-deny', 'permission-always-folder', 'permission-always', 'permission-allow']);
+  expect(button('permission-always-folder').textContent?.trim()).toBe('Always in reports');
+  expect(button('permission-always-folder').title).toBe('Lets Read run without asking anywhere in /workspace/reports, in this conversation, until its mode changes (Ctrl+Shift+Enter)');
+  expect(button('permission-always-folder').getAttribute('aria-label')).toBe('Always in /workspace/reports');
+  expect(button('permission-always-folder').classList.contains('secondary')).toBe(true);
+  expect(button('permission-allow').classList.contains('primary')).toBe(true);
+  button('permission-always-folder').click();
+  flushSync();
+  expect(sent).toEqual([['allow', 'folder']]);
+});
+
+test('the focused card takes Shift+Enter for Always allow and Ctrl+Shift+Enter for its folder, which a card without one ignores', async () => {
+  const sent: unknown[][] = [];
+  const answer = (...args: unknown[]) => { sent.push(args); return false; };
+  const card = (folder?: string) => {
+    if (running) unmount(running, { outro: false });
+    const request: PermissionRequest = { id: 'r-keys', threadId: 'thread', turnId: 'turn', toolName: 'Read', input: { file_path: 'C:\\Users\\sam\\Reports\\q3.pdf' }, description: null, createdAt: 1, ...(folder ? { folder } : {}) };
+    running = mount(PermissionCard, { target: document.body, props: { toolName: 'Read', decision: null, request, answer } });
+    flushSync();
+    return document.querySelector<HTMLElement>('[data-testid=permission-card]')!;
+  };
+  // Each answer is refused, so the buttons come back for the next key.
+  const press = async (node: HTMLElement, init: KeyboardEventInit) => { node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })); await new Promise((done) => setTimeout(done)); flushSync(); };
+  let row = card('C:\\Users\\sam\\Reports');
+  expect(button('permission-always-folder').textContent?.trim()).toBe('Always in Reports');
+  await press(row, { shiftKey: true });
+  await press(row, { shiftKey: true, ctrlKey: true });
+  await press(row, {});
+  expect(sent).toEqual([['allow', true], ['allow', 'folder'], ['allow']]);
+  sent.length = 0;
+  row = card();
+  await press(row, { shiftKey: true, ctrlKey: true });
+  await press(row, { altKey: true });
+  expect(sent).toEqual([]);
+});
+
+test('the bar over the message box offers the same folder choice', () => {
+  const strip = document.body.appendChild(document.createElement('div'));
+  const was = decisionTail.away;
+  decisionTail.away = true;
+  const sent: unknown[][] = [];
+  const permission = { id: 'r-pill', toolName: 'Read', input: { file_path: '/workspace/reports/q3.pdf' }, folder: '/workspace/reports' };
+  running = mount(DecisionPill, { target: strip, props: { permission, count: 1, answer: (...args: unknown[]) => { sent.push(args); return new Promise<boolean>(() => undefined); } } });
+  flushSync();
+  try {
+    expect([...strip.querySelectorAll<HTMLButtonElement>('.decision-actions > button')].map((entry) => entry.dataset.testid)).toEqual(['decision-pill-deny', 'decision-pill-always-folder', 'decision-pill-always', 'decision-pill-allow']);
+    expect(button('decision-pill-always-folder').textContent?.trim()).toBe('Always in reports');
+    expect(button('decision-pill-always-folder').title).toContain('/workspace/reports');
+    button('decision-pill-always-folder').click();
+    expect(sent).toEqual([['allow', 'folder']]);
+  } finally {
+    decisionTail.away = was;
+  }
 });

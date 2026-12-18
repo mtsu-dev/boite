@@ -338,7 +338,9 @@ test('a provider the policy denies stays listed, off, saying so, with a lock and
   expect(row.textContent).toContain(strings.policy.providerOff);
   expect(row.querySelector<HTMLInputElement>('[data-testid="provider-enabled"]')?.disabled).toBe(true);
   expect(row.querySelector('[data-testid="policy-lock"][data-key="providers.deny"]')).not.toBeNull();
-  // Another provider keeps its own switch.
+  // Another provider keeps its own switch under advanced settings.
+  find<HTMLButtonElement>('[data-testid="provider-settings"][data-provider-id="codex"] [data-testid="provider-details-toggle"]')!.click();
+  await vi.waitFor(() => expect(find('[data-provider-id="codex"] [data-testid="provider-advanced"]')).not.toBeNull());
   expect(find<HTMLInputElement>('[data-testid="provider-settings"][data-provider-id="codex"] [data-testid="provider-enabled"]')?.disabled).toBe(false);
 });
 

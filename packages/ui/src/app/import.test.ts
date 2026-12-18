@@ -17,8 +17,8 @@ test('the project menu hides session import until the experiment is enabled', as
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
   // The submenu is open once its Secrets entry, always there, shows.
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=secrets]') !== null);
-  expect(document.querySelector('[data-testid=context-menu] [data-value=import]')).toBeNull();
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=secrets]') !== null);
+  expect(document.querySelector('[data-testid=menu-cascade] [data-value=import]')).toBeNull();
 });
 
 test('Import a session in the project menu lists the transcripts and opens the imported thread', async () => {
@@ -31,7 +31,7 @@ test('Import a session in the project menu lists the transcripts and opens the i
   head.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40 }));
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=import]') !== null);
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=import]') !== null);
 
   // The dialog opens at once and says it is reading; the rows follow.
   const client = store.client as FakeClient;
@@ -43,7 +43,7 @@ test('Import a session in the project menu lists the transcripts and opens the i
     return call(method as never, params as never);
   }) as typeof client.call);
   try {
-    query<HTMLButtonElement>('[data-testid=context-menu] [data-value=import]').click();
+    query<HTMLButtonElement>('[data-testid=menu-cascade] [data-value=import]').click();
     await waitFor(() => document.querySelector('[data-testid=import-dialog]') !== null);
     expect(document.querySelector('[data-testid=import-loading]')).not.toBeNull();
   } finally {
@@ -73,8 +73,8 @@ test('Import a session in the project menu lists the transcripts and opens the i
   head.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40 }));
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
-  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=import]') !== null);
-  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=import]').click();
+  await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=import]') !== null);
+  query<HTMLButtonElement>('[data-testid=menu-cascade] [data-value=import]').click();
   await waitFor(() => document.querySelectorAll('[data-testid=import-row]').length === 3);
   expect(Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid=import-row]')).map((row) => row.disabled)).toEqual([true, true, false]);
   press('Escape');

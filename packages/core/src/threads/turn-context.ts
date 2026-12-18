@@ -1,3 +1,4 @@
+import { accountProvider } from '../providers/antigravity-cli.ts';
 import { OPENCODE_V2, openCodeChildEnv } from '../providers/opencode.ts';
 import { builtinSkills, COUNCIL_SKILL, DESIGN_SKILL, mochiSkills, PROVE_IT_SKILL } from '../builtin-skills.ts';
 import type {
@@ -10,7 +11,7 @@ import { boiteosGuide } from '../boiteos-guide.ts';
 import { nativeSkillFiles } from '../brain.ts';
 import { takesSystemGuide } from '../drivers/index.ts';
 import { nativeMediaOf, piCatalogOf } from './selection.ts';
-import { catalogIdentity } from '../providers/catalog-identity.ts';
+import { accountCatalogIdentity } from '../providers/catalog-identity.ts';
 import { boiteInstruction, effectiveCompaction, contextRulesBlock, featureRuns, type CompactionPolicy } from '@boite/contracts';
 import { nativeImage, prepareAttachments, prepareHistoryImages, FileReferences } from '../attachments.ts';
 import { continuationInput, switchBackInput, tailInput, type HistoryInput, type PartPlace } from '../continuation.ts';
@@ -126,8 +127,7 @@ export class TurnContexts {
   #catalogIdentity(provider: ProviderDescriptor, account: Account): () => string | null {
     return () => {
       // A file the core cannot stat counts as missing; an error here must not cost the turn.
-      try { return catalogIdentity(provider, this.#core.accounts.profileEnv(account, provider), account.isolationDir !== null); }
-      catch { return null; }
+      try { return accountCatalogIdentity(this.#core, provider, account); } catch { return null; }
     };
   }
 
@@ -175,7 +175,7 @@ export class TurnContexts {
     const backgroundOwner = { providerId: provider.id, sessionGeneration: thread.sessionGeneration ?? 0, parentTurnId: null };
     const current = (): boolean => this.#core.journal.getThread(threadId)?.selectionVersion === thread.selectionVersion;
     return {
-      thread, provider, account,
+      thread, provider: accountProvider(this.#core, provider, account), account,
       protectedExecution: this.#core.sharedAccess.execution.context(threadId),
       modeRequired: thread.permissionMode === 'plan' && this.#core.council?.owns(threadId) === true,
       sessionId: thread.sessionId,
@@ -633,7 +633,7 @@ export class TurnContexts {
         protectedExecution,
         modeRequired: thread.permissionMode === 'plan' && this.#core.council?.owns(thread.id) === true,
         account,
-        provider,
+        provider: accountProvider(this.#core, provider, account),
         turn,
         get prompt() { return prompt ??= compose(preparedPrompt, thread.sessionId); },
         set prompt(value) {
@@ -711,7 +711,7 @@ export class TurnContexts {
         wake: (text, display) => this.#threads.deferred.wake(threadId, text, display),
         notice: part => this.#notice(threadId, part),
         loopWake: scheduledFor => this.#core.wakes.cliFired(threadId, scheduledFor),
-        requestPermission: (toolName: string, input: unknown, description: string | null): PermissionTicket => {
+        requestPermission: (toolName: string, input: unknown, description: string | null, filePath?: string): PermissionTicket => {
           // Shared contexts hide native tools. Approval of the attested protected
           // facade still follows the host's original context and permission mode.
           let permissionThread = thread;
@@ -719,7 +719,7 @@ export class TurnContexts {
             protectedExecution.check();
             permissionThread = {...thread, contextMode: hostContextMode};
           }
-          return this.#threads.cards.requestPermission(permissionThread, turn, toolName, input, description);
+          return this.#threads.cards.requestPermission(permissionThread, turn, toolName, input, description, filePath);
         },
         askQuestion: (ask: QuestionAsk): QuestionTicket => this.#threads.cards.askQuestion(thread, turn, ask),
         withdrawQuestion: (questionId) => {

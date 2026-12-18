@@ -289,7 +289,7 @@ export interface AccountsRpcMethods {
 
   'accounts.list': { params: Record<string, never>; result: Account[] };
   'accounts.add': {
-    params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean };
+    params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean; antigravityCli?: string };
     result: Account;
   };
   /** How many top-level conversations still name the account, archived ones included: what a removal warns about. */

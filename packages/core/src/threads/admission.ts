@@ -1,6 +1,7 @@
 import { previewReferencesError, type Attachment, type ComposerChoice, type PreviewReference, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { assertDriverRunnable } from '../drivers/index.ts';
+import { isAgyCli, requireAgy } from '../providers/antigravity-cli.ts';
 import { uploadedCopy } from '../large-uploads.ts';
 import { refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
@@ -55,6 +56,7 @@ export function prepareTurnExecution(core: Core, thread: ThreadSummary, attachme
     field: 'accountId', accountId: account.id, providerId: account.providerId, expected: provider.id,
   });
   assertDriverRunnable(provider.protocol, core.providers.summary(provider.id), account, () => core.providers.launcherScriptOnly(provider.id));
+  if (isAgyCli(account)) requireAgy(core, provider);
   checkStoredEffort(provider, account.id, thread.model, thread.effort);
   checkStoredSpeed(provider, account.id, thread.model, thread.speed ?? null);
   checkAttachments(attachments, provider, () => imageInputModel(core, provider, thread));

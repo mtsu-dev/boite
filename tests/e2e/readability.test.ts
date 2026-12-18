@@ -70,17 +70,22 @@ test('connecting another machine keeps thread rows at their single-machine heigh
         && (builder.includes(e) ? label.textContent === 'Builder' : label.textContent !== 'Builder');
     });
   })()`)).toBe(true);
-  // The project's tile leads its header, the machine after it; under the keyboard (or a mouse) the tile gives way to the fold chevron.
+  // The tile leads its header, the machine after it. The fold chevron stays visible alongside both.
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('project-row')}')).filter(e => e.querySelector('${id('project-host')}')).every(e => !!(e.querySelector('${id('project-tile')}').compareDocumentPosition(e.querySelector('${id('project-host')}')) & Node.DOCUMENT_POSITION_FOLLOWING))`)).toBe(true);
-  const swapped = (tile: string, caret: string) => `(() => { const r = document.querySelector('${id('project-row')}'); return getComputedStyle(r.querySelector('${id('project-tile')}')).opacity === '${tile}' && getComputedStyle(r.querySelector('.fold-caret')).opacity === '${caret}'; })()`;
-  expect(await page.evaluate<boolean>(swapped('1', '0'))).toBe(true);
+  const visible = `(() => {
+    const row = document.querySelector('${id('project-row')}');
+    const tile = row.querySelector('${id('project-tile')}'), caret = row.querySelector('.fold-caret');
+    return getComputedStyle(tile).opacity === '1' && getComputedStyle(caret).opacity === '1'
+      && tile.getBoundingClientRect().right <= caret.getBoundingClientRect().left;
+  })()`;
+  expect(await page.evaluate<boolean>(visible)).toBe(true);
   // A key first, so the focus that follows reads as the keyboard's.
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
   await page.evaluate(`document.querySelector('${id('project-row')}').focus()`);
-  await page.waitFor(swapped('0', '1'));
+  await page.settleAnimations();
+  expect(await page.evaluate<boolean>(visible)).toBe(true);
   await page.evaluate(`document.querySelector('${id('project-row')}').blur()`);
-  await page.waitFor(swapped('1', '0'));
   await showThreadView(page, 'recent');
   // Recent's card says where a row lives once, on the line under its title: another machine as a named icon,
   // then the project in words. No tile leads the title.

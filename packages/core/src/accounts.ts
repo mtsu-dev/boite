@@ -1,15 +1,16 @@
+import { AGY_CLI, attachedAgy, isAgyCli, requireAgy, resolveAgy, accountProvider } from './providers/antigravity-cli.ts';
 import { providerOffFailure } from './policy.ts';
 import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { effectiveCompaction } from '@boite/contracts';
-import type { Account, AccountId, ProviderDescriptor, ProviderId, RpcEvents, TerminalState, ThreadSummary } from '@boite/contracts';
+import type { Account, AccountId, ProviderDescriptor, ProviderId, RpcEvents, RpcParams, TerminalState, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { newId } from './ids.ts';
 import { stripAnsi } from './ansi.ts';
 import { invalidParams, messageOf, notFound, refused } from './errors.ts';
 import { runAcpLogin, type AcpLoginRun } from './drivers/acp/login.ts';
 import { antigravityCertificates } from './drivers/antigravity.ts';
-import { loginFolders, publishLoginCatalog } from './account-login.ts';
+import { loginCommand, loginFolders, publishLoginCatalog, pumpLoginLines } from './account-login.ts';
 import { AccountOperations } from './account-operations.ts';
 import { IdentityReads, readsIdentity } from './account-identity.ts';
 import { openCodeBackgroundCompaction } from './providers/opencode.ts';
@@ -118,19 +119,20 @@ export class AccountStore {
     return row.count;
   }
 
-  add(params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean }): Account {
+  add(params: RpcParams<'accounts.add'>): Account {
     const { account, provider } = this.#store(params);
-    this.prepare(account, provider);
+    if (isAgyCli(account)) this.#core.bus.emit('providers.updated', this.#core.providers.list());
+    else this.prepare(account, provider);
     return this.check(account.id, true);
   }
 
   /** Writes the account, and nothing else: no client hears of it, and its directory is the only file it leaves. */
-  #store(params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean }): { account: Account; provider: ProviderDescriptor } {
+  #store(params: RpcParams<'accounts.add'>): { account: Account; provider: ProviderDescriptor } {
     const provider = this.#core.providers.require(params.providerId);
     const id = newId('acc_');
-    // A provider that is always isolated has no default location to fall back
-    // on: its own login belongs to the user's IDE and is never Boite's to use.
-    const useDefault = params.useDefaultLocation === true && provider.isolation?.alwaysIsolated !== true;
+    // Only the explicit CLI action opts in. A default add never inherits an IDE login.
+    const cli = params.antigravityCli === undefined ? null : resolveAgy(this.#core, provider, params.antigravityCli);
+    const useDefault = cli !== null || (params.useDefaultLocation === true && provider.isolation?.alwaysIsolated !== true);
     if (!useDefault) refuseUnisolable(provider);
     let isolationDir: string | null = null;
     if (!useDefault) {
@@ -149,6 +151,7 @@ export class AccountStore {
     try {
       this.#core.journal.append({ type: 'account.added', threadId: null, version: 1, payload: account }, () => {
         this.#core.journal.putAccount(account);
+        if (cli !== null) this.#core.journal.setSetting(AGY_CLI, cli);
         if (useDefault) this.#core.journal.deleteSetting(`account-default-removed:${provider.id}`);
       });
     } catch (error) {
@@ -201,6 +204,7 @@ export class AccountStore {
         { type: 'account.removed', threadId: null, version: 1, payload: { accountId } },
         () => {
           this.#core.journal.deleteAccount(accountId);
+          if (isAgyCli(account)) this.#core.journal.deleteSetting(AGY_CLI);
           if (account.isolationDir === null) this.#core.journal.setSetting(`account-default-removed:${account.providerId}`, true);
           this.#core.journal.deleteSetting(`account-auth-rejected:${accountId}`);
           dropLoginRevision(this.#core, accountId);
@@ -210,6 +214,7 @@ export class AccountStore {
         },
       );
       this.#refusals.delete(accountId); this.#core.bus.emit('accounts.removed', { accountId });
+      if (isAgyCli(account)) this.#core.bus.emit('providers.updated', this.#core.providers.list());
     } finally { this.#removing.delete(accountId); }
   }
 
@@ -233,7 +238,7 @@ export class AccountStore {
   #statusOf(account: Account): Account['status'] {
     // Judged on what the clients were told of: a reload still running (a removal) may yet put the provider back.
     const provider = this.#core.providers.announcedDescriptor(account.providerId);
-    const status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
+    const status = provider === undefined ? 'error' : isAgyCli(account) ? (attachedAgy(this.#core) ? 'ok' : 'error') : this.#sessionStatus(account, provider);
     // A session file cannot overrule an authentication refusal from the agent.
     return status !== 'error' && this.#core.journal.getSetting(`account-auth-rejected:${account.id}`) === true ? 'unauthenticated' : status;
   }
@@ -343,6 +348,7 @@ export class AccountStore {
    * agent's own and lands in the account's directory, whatever the proxy is.
    */
   accountEnv(account: Account, provider: ProviderDescriptor, thread: Pick<ThreadSummary, 'parentThreadId' | 'agentSessionId'> = {}, { gateway = true }: { gateway?: boolean } = {}): Record<string, string> {
+    provider = accountProvider(this.#core, provider, account);
     if (profileFor(provider) === undefined) return {};
     this.prepare(account, provider);
     const env = this.profileEnv(account, provider);
@@ -512,7 +518,7 @@ export class AccountStore {
 
     const [first, ...args] = command;
     if (first === undefined) throw refused('the login command is empty', { accountId, field: 'login.command' });
-    const [executable, ...launchArgs] = this.#loginCommand(provider, first, args);
+    const [executable, ...launchArgs] = loginCommand(provider, first, args);
 
     let spawned: SpawnedPipedProcess;
     this.#core.providers.installs.acquire(provider.id);
@@ -545,8 +551,10 @@ export class AccountStore {
     const account = this.require(accountId);
     const provider = this.#core.providers.require(account.providerId);
     this.#assertOn(provider, accountId);
-    const argv = provider.login?.command;
-    if (provider.login?.terminal !== true || argv === undefined) {
+    // A linked agy signs in through its own menu. Its personal counterpart still uses ACP.
+    const cli = isAgyCli(account) ? requireAgy(this.#core, provider) : null;
+    const argv = cli ? [cli] : provider.login?.command;
+    if (argv === undefined || (!cli && provider.login?.terminal !== true)) {
       throw refused(`${provider.name} does not sign in from a terminal`, {
         accountId,
         providerId: provider.id,
@@ -561,8 +569,10 @@ export class AccountStore {
     const isolationDir = account.isolationDir;
     if (isolationDir !== null) mkdirSync(isolationDir, { recursive: true });
     const place = (value: string) => (isolationDir === null ? value : value.split('{isolationDir}').join(isolationDir));
-    const env = agentEnv(provider, this.accountEnv(account, provider, {}, { gateway: false }));
-    for (const [key, value] of Object.entries(provider.login.env ?? {})) env[key] = place(value);
+    // Apply the same inherited environment rules as the account's conversations.
+    const launch = accountProvider(this.#core, provider, account);
+    const env = agentEnv(launch, this.accountEnv(account, launch, {}, { gateway: false }));
+    for (const [key, value] of Object.entries(cli ? {} : provider.login?.env ?? {})) env[key] = place(value);
     const [first, ...args] = argv.map(place);
     if (first === undefined) throw refused('the login command is empty', { accountId, field: 'login.command' });
     const starting = !this.#core.terminals.has(id);
@@ -573,7 +583,7 @@ export class AccountStore {
         env,
         cols,
         rows,
-        type: this.#loginCommand(provider, first, args),
+        type: loginCommand(provider, first, args),
         onExit: () => {
           this.#core.providers.installs.release(provider.id);
           if (this.#core.journal.isClosed()) return;
@@ -814,20 +824,6 @@ export class AccountStore {
     this.#emitLogin(accountId, 'running', line, run);
   }
 
-  /**
-   * A descriptor names its executable the way a shell would (`claude`). When the
-   * OS profile names it, use the resolved launch. An npm install may only have
-   * a package script, so the command also needs its runtime and script prefix.
-   */
-  #loginCommand(provider: ProviderDescriptor, first: string, args: string[]): [string, ...string[]] {
-    const profile = profileFor(provider);
-    const named = profile?.executable.some((candidate) =>
-      (candidate.kind === 'path' && candidate.value === first)
-      || (candidate.kind === 'npm' && candidate.value.endsWith(`#${first}`)));
-    const launch = named ? resolveLaunch(profile) : null;
-    return launch === null ? [first, ...args] : [launch.executable, ...launch.prefix, ...args];
-  }
-
   #emitLogin(
     accountId: AccountId,
     state: 'running' | 'done' | 'failed',
@@ -845,7 +841,7 @@ export class AccountStore {
     const spawned = run.spawned;
     if (spawned === null) return;
     const onLine = (line: string): void => this.#onLoginLine(accountId, line);
-    await Promise.all([pumpLines(spawned.proc.stdout, onLine), pumpLines(spawned.proc.stderr, onLine)]);
+    await Promise.all([pumpLoginLines(spawned.proc.stdout, onLine), pumpLoginLines(spawned.proc.stderr, onLine)]);
     const exitCode = await spawned.exited;
     if (this.#core.journal.isClosed()) { this.#logins.delete(accountId); return; }
     let failure = exitCode === 0 ? null : run.lastLine;
@@ -874,25 +870,4 @@ export class AccountStore {
   defaultLocation(provider: ProviderDescriptor): string | null {
     return providerLoginHome(provider).path;
   }
-}
-
-/** A stream read line by line, CRLF and LF alike, the tail counted as one more line. */
-async function pumpLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
-  const decoder = new TextDecoder();
-  let buffer = '';
-  try {
-    for await (const chunk of stream) {
-      buffer += decoder.decode(chunk, { stream: true });
-      let index = buffer.indexOf('\n');
-      while (index >= 0) {
-        onLine(buffer.slice(0, index).replace(/\r$/, ''));
-        buffer = buffer.slice(index + 1);
-        index = buffer.indexOf('\n');
-      }
-    }
-  } catch {
-    // the process died mid-read; the exit code is what reports that
-  }
-  const tail = buffer.trim();
-  if (tail.length > 0) onLine(tail);
 }

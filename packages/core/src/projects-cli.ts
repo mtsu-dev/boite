@@ -4,6 +4,7 @@
  * (`agent.addProject`, on this machine or with `--machine` another of the group).
  */
 import { isAbsolute, resolve } from 'node:path';
+import type { StorageCleanupItem, StorageCleanupReport } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import { requiredText, Usage, type Parsed } from './cli-args.ts';
 import type { Caller } from './control-cli.ts';
@@ -20,6 +21,13 @@ export async function projectsCommand(client: CoreClient, caller: Caller, thread
     const entries = await client.call('worktrees.recoveries', {});
     print(entries.length === 0 ? ['No worktree recoveries.'] : entries.map(entry =>
       `${entry.recoveryPath} (from ${entry.path}, ${entry.commit ?? 'commit unknown'})`), entries);
+    return;
+  }
+  if (rest[0] === 'cleanup') {
+    if (caller !== 'owner') throw new Usage('projects cleanup is owner only');
+    if (rest.length > 2 || (rest.length === 2 && rest[1] !== 'apply')) throw new Usage('projects cleanup takes only apply');
+    const report = await client.call('storage.cleanup', { apply: rest[1] === 'apply' });
+    print(cleanupLines(report), report);
     return;
   }
   if (caller === 'owner' && threadId === '') {
@@ -60,4 +68,17 @@ export async function projectsCommand(client: CoreClient, caller: Caller, thread
   }
   const projects = await client.call('agent.projects', { threadId });
   print(projects.map(p => `${p.id} ${JSON.stringify(p.name)} ${p.path}${p.current ? ' (this thread)' : ''}${p.repository ? '' : ' no-git'}${p.drafts ? ' drafts' : ''}`), projects);
+}
+
+function cleanupLines(report: StorageCleanupReport): string[] {
+  const lines = report.items.map(item => {
+    const branch = item.branch === null ? '' : ` (${item.branch})`;
+    const state = item.error !== undefined ? ` failed: ${item.error}` : report.applied && item.action !== 'keep' && item.done !== true ? ' not done' : '';
+    return `${item.action} ${item.kind} ${item.path}${branch}: ${item.reason}${state}`;
+  });
+  const count = (action: StorageCleanupItem['action']) => report.items.filter(item => item.action === action).length;
+  const verb = report.applied ? 'done' : 'planned';
+  lines.push(`${count('remove')} to remove, ${count('retire')} to retire (branch kept), ${count('keep')} kept; ${verb}.`);
+  if (!report.applied && count('remove') + count('retire') > 0) lines.push('Run boite projects cleanup apply to do it.');
+  return lines;
 }

@@ -3,6 +3,7 @@
   import type { Project, ProjectId, WorktreeEntry } from '@boite/contracts';
   import SettingsSection from './SettingsSection.svelte';
   import WorktreeStorageSetting from './WorktreeStorageSetting.svelte';
+  import StorageCleanupSetting from './StorageCleanupSetting.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import { projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
@@ -10,9 +11,9 @@
   import { folderName, heldByLive, sweepable } from '../lib/worktrees';
 
   /**
-   * The worktrees the git projects of this machine still carry. Nothing goes on
-   * its own: a thread's worktree stays after the thread is archived, and this
-   * card is where a person clears them. The sweep takes only the ones with
+   * The worktrees the git projects of this machine still carry, and the rules
+   * Boite deletes finished ones by (`StorageCleanupSetting`). This card is
+   * where a person clears the rest by hand. The sweep takes only the ones with
    * nothing to lose; one holding changes or lone commits asks first.
    */
   let { store, showTitle = true }: { store: Store; showTitle?: boolean } = $props();
@@ -102,6 +103,7 @@
 {#if store.owner}
   <SettingsSection id="settings-worktrees" testid="worktrees-card" title={showTitle ? s.heading : undefined} info={s.intro}>
     <WorktreeStorageSetting {store} />
+    <StorageCleanupSetting {store} />
     {#if lists === null}
       <button type="button" data-testid="worktrees-show" disabled={busy || store.connection !== 'ready'} onclick={() => void load()}><span class="ui-label">{s.show}</span></button>
     {:else if projects.length === 0}

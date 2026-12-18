@@ -220,9 +220,10 @@ test(
     const openProjectMenu = `(() => { document.querySelector('${testid('project-row')}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 60 })); return null; })()`;
     await page.evaluate<null>(openProjectMenu);
     await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=copy]')`);
+    // Manage opens beside the menu on desktop.
     await page.click(`${testid('context-menu')} [data-value=manage]`);
-    await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=import]')`);
-    await page.click(`${testid('context-menu')} [data-value=import]`);
+    await page.waitFor(`document.querySelector('${testid('menu-cascade')} [data-value=import]')`);
+    await page.click(`${testid('menu-cascade')} [data-value=import]`);
     await page.waitFor(`document.querySelectorAll('${testid('import-row')}').length === 1`);
     expect(await page.evaluate<string>(`document.querySelector('${testid('import-row')} .title').textContent`)).toBe('Folder listing');
     await page.screenshot(IMPORT_SCREENSHOT);
@@ -562,9 +563,13 @@ test(
     // The header's branch is a row of its menu's folder group, its path in the row's title.
     const menu = '[role=menu]:not(.closing)';
     const branchRow = `${menu} [data-value=thread-branch]`;
+    // Escape closes the innermost menu first: the group open beside the menu, then the menu.
+    const openMenus = `document.querySelectorAll('${menu}').length`;
     const closeMenu = async () => {
-      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-      await page.waitFor(`!document.querySelector('${menu}')`);
+      for (let open = await page.evaluate<number>(openMenus); open > 0; open--) {
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await page.waitFor(`${openMenus} < ${open}`);
+      }
     };
     // The row comes with the branch the core reports once git made the worktree: the menu is opened again until it is there.
     const deadline = Date.now() + 30_000;

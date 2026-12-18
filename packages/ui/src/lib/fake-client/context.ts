@@ -311,6 +311,7 @@ export class FakeContext {
   accounts: Account[] = [];
   readonly mergedPrFixtures = new Map<ThreadId, MergedPrFixture>();
   readonly mergedPrArchive = new Map<ThreadId, FakeArchiveState>();
+  antigravityCli: string | null = null;
   readonly removedDefaultProviders = new Set<string>();
   readonly threads = new Map<ThreadId, Thread>();
   readonly deletedThreads = new Map<ThreadId, { threads: Thread[]; archived: boolean[]; deletedAt: number }>();
@@ -446,6 +447,8 @@ export class FakeContext {
   >();
   /** The calls the user chose to always allow, per conversation, until its mode changes (`rememberedCall`). */
   readonly alwaysAllowed = new Map<ThreadId, Set<string>>();
+  /** "Always in <folder>": per conversation, the tool and the folder it runs in unasked, until its mode changes (`pathInside`). */
+  readonly alwaysFolders = new Map<ThreadId, { tool: string; folder: string }[]>();
   /** Same shape for the questions: the request kept beside what settles it. */
   readonly pendingQuestions = new Map<
     string,

@@ -391,6 +391,21 @@ test('a first message on an account nobody is signed in to creates no empty thre
   expect(store.error).toContain(store.providerOf(choice.providerId)!.name);
 });
 
+test('a first message on a signed-out account creates no thread on another signed-in account of its agent', async () => {
+  const store = await ready();
+  store.startDraft(store.projects[0]!.id);
+  store.editComposerText('draft', 'Only on my own login');
+  const signedIn = store.accounts.find(account => account.providerId === 'claude' && account.status === 'ok')!;
+  const signedOut = store.accounts.find(account => account.providerId === 'claude' && account.status === 'unauthenticated')!;
+  const choice = { ...store.defaultChoice()!, providerId: 'claude', accountId: signedOut.id };
+  vi.spyOn(store, 'prepareDraftChoice').mockImplementation(async (picked) => picked);
+  const count = store.threads.length;
+  expect(await store.submit('Only on my own login', choice)).toBe(false);
+  expect(store.threads).toHaveLength(count);
+  expect(store.threads.some(thread => thread.accountId === signedIn.id && thread.title.includes('Only on my own login'))).toBe(false);
+  expect(store.composerStates.draft?.text).toBe('Only on my own login');
+});
+
 test('moving a draft into a project that has one keeps both', async () => {
   const store = await ready();
   const [a, b] = store.projects;

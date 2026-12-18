@@ -60,7 +60,7 @@ test('the draft worktree chip puts the first send on its own branch, and the hea
   expect(store.openThread?.cwd).toBe(`C:\\src\\notes\\.boite\\worktrees\\${branch.slice(6)}`);
   // The branch is a line of the title menu's named group, under the chip's id.
   const branchItem = async () => {
-    const item = '[data-testid=thread-menu-trigger-menu] [data-value=thread-branch]';
+    const item = '[data-testid=menu-cascade] [data-value=thread-branch]';
     // The group opens through the shared context menu with the rows of the moment it was picked, so a
     // rename by the fake turn after that stays out of the open menu: reopen until the row and the store agree.
     for (let attempt = 0; ; attempt++) {

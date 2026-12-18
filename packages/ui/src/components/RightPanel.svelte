@@ -456,7 +456,7 @@
 
     {#if phone}
       <!-- A phone's panel covers the thread: its title stays on top, and the door beside it names the panel and switches it. -->
-      {#if threadTitle}<span class="thread-line ui-label" data-testid="panel-thread-title">{threadTitle}</span>{/if}
+      {#if threadTitle}<span class="thread-line" data-testid="panel-thread-title">{threadTitle}</span>{/if}
       <PanelDoor {store} testid="panel-toggle" inPanel />
     {/if}
 
@@ -807,7 +807,7 @@
     .strip { gap: 6px; flex-wrap: nowrap; }
     .strip :global(.panel-door) { margin-left: auto; }
     /* Two lines at most, as every phone title. */
-    .thread-line { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: 600; line-height: 1.2; color: var(--color-foreground); margin-block: 0; padding-block: 0; text-box: normal; }
+    .thread-line { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-base); font-weight: 600; line-height: 1.2; color: var(--color-foreground); }
 
     .panel,
     .panel.maximized {

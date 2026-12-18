@@ -1,8 +1,16 @@
 # Voice notes and dictation
 
-Look beside Send. A waveform means the model accepts a voice note as an
-attachment. A microphone means you can dictate text. Boite also uses
-dictation when you answer a question.
+Look beside Send. A microphone means you can dictate text, which is the
+default. A waveform means the model gets the recording itself as a voice
+note. Boite also uses dictation when you answer a question.
+
+Raw audio is a Nightly [experiment](experiments.md). Turn it on in Settings,
+Experiments, and a Raw audio switch appears in Settings, Voice. The switch is
+kept on this device and is on by default. With both on, a model that accepts
+audio gets the recording, so it hears your tone and emphasis as well as the
+words. Boite asks the conversation's computer which audio formats the model
+accepts and records in one of them. Other models still get the transcript.
+With Raw audio off, Boite does not ask.
 
 ## Record a voice note
 
