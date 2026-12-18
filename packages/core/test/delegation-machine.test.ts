@@ -1344,8 +1344,10 @@ test('a remote Stop resumes applying its committed intent after cleanup fails', 
   const request = desk.core.coordination.request.bind(desk.core.coordination);
   let answered = false;
   desk.core.coordination.request = (...args) => {
-    const result = request(...args);
-    return args[1] === 'delegation.stop' ? result.finally(() => { answered = true; }) : result;
+    if (args[1] !== 'delegation.stop') return request(...args);
+    // A retry can already be in flight when we check the first failure.
+    answered = false;
+    return request(...args).finally(() => { answered = true; });
   };
   await owner.call('delegation.stop', { threadId, agentId: child.id });
   await desk.core.delegation.remote.flush(pcId);
