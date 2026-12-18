@@ -612,10 +612,12 @@ headings.
 Each section lists its 8 latest entries (`SECTION_ENTRIES`); one line then
 counts the rest and links the commit history.
 
-For a stable release, the range starts at the previous published stable release
-reachable from that commit. A prerelease may start at a previous prerelease.
-Nightlies compare with the previous published nightly. Drafts and releases from
-unrelated branches never become the baseline. The first release includes the
+For a stable release, the range starts at the highest published stable version
+below it. A prerelease may start at a previous prerelease. A release commit sits
+on its own release branch, never an ancestor of the next version, and
+`v2.0.0..HEAD` still leaves out every commit that release shipped. Nightlies
+compare with the newest published nightly their commit descends from. Drafts and
+later versions never become the baseline. The first release includes the
 repository's history.
 
 The manual release and nightly forms accept an optional `announcement`. It
@@ -623,4 +625,6 @@ appears below the downloads and above the generated changelog. Leave it empty
 for fully automatic notes. Retrying an existing draft refreshes its artifacts
 and generated notes, including download links; put an announcement in the input
 to retain it on retries. The workflow refuses to replace a published release
-or a tag pointing at another commit.
+or a tag pointing at another commit. Publishing the draft creates its tag, whose
+push starts the workflow again: it finds the release published and ends without
+drafting.
