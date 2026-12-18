@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { symlinkSync, writeFileSync, rmSync, openSync, ftruncateSync, closeSync, readdirSync, utimesSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_ENV, ARTIFACT_MAX_BYTES, FILE_TICKET_TTL_MS, secretMask, type Message } from '@boite/contracts';
@@ -113,6 +113,43 @@ test('a failed image reply leaves no automatic copy', async () => {
   await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'error');
   expect([...harness.core.journal.walkTurnMessages(threadId, turn.id)]
     .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
+});
+
+test('a BMP header needs a plausible size and pixel offset, not just the two signature bytes', async () => {
+  const bmp = Buffer.from('424d3a0000000000000036000000280000000100000001000000010018000000000004000000000000000000000000000000000000000000ff00', 'hex');
+  writeFileSync(join(harness.dataDir, 'valid.bmp'), bmp);
+  writeFileSync(join(harness.dataDir, 'report.bmp'), 'BMW maintenance report');
+  const turn = await client.call('turns.start', { threadId, prompt: 'Files\n![](report.bmp)\n![](valid.bmp)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(['valid.bmp']);
+});
+
+test.skipIf(process.platform === 'win32')('a timestamp in a local image name can contain a colon', async () => {
+  writeFileSync(join(harness.dataDir, '12:30.png'), png);
+  const turn = await client.call('turns.start', { threadId, prompt: 'Shot\n![](12:30.png)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const parts = [...harness.core.journal.walkTurnMessages(threadId, turn.id)].flatMap(m => m.parts);
+  expect(parts.some(p => p.type === 'artifact' && p.source === '12:30.png')).toBe(true);
+});
+
+test('Stop during an automatic copy discards the snapshot before it reaches the chat', async () => {
+  const { core, dataDir } = harness;
+  writeFileSync(join(dataDir, 'pic.png'), png);
+  const file = core.sharedAccess.file.bind(core.sharedAccess);
+  const stop = spyOn(core.sharedAccess, 'file').mockImplementation((id, path, action, ...args) => {
+    const permit = file(id, path, action, ...args);
+    if (action === 'publish') core.journal.requestStop(core.journal.runningTurn(id)!.id);
+    return permit;
+  });
+  try {
+    const turn = await client.call('turns.start', { threadId, prompt: 'Example\n![](pic.png)' });
+    await waitFor(() => core.journal.getTurn(turn.id)?.status === 'stopped');
+    expect([...core.journal.walkTurnMessages(threadId, turn.id)]
+      .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
+    expect(readdirSync(join(dataDir, 'artifacts'))).toEqual([]);
+  } finally { stop.mockRestore(); }
 });
 
 test('snapshot tickets evict old reports under the shared budget and expire even after being read', () => {

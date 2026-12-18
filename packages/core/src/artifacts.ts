@@ -31,7 +31,7 @@ export async function snapshotWindowCapture(core: Core, name: string, bytes: Uin
 }
 
 // The extension selects a preview renderer, but cannot by itself authorize an implicit copy.
-function imageHeader(mime: string, data: Buffer): boolean {
+function imageHeader(mime: string, data: Buffer, size: number): boolean {
   const head = data.toString('latin1', 0, 16);
   switch (mime) {
     case 'image/png': return head.startsWith('\x89PNG\r\n\x1a\n');
@@ -39,7 +39,12 @@ function imageHeader(mime: string, data: Buffer): boolean {
     case 'image/gif': return /^GIF8[79]a/.test(head);
     case 'image/webp': return head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP';
     case 'image/avif': return /^ftypavi[fs]/.test(head.slice(4));
-    case 'image/bmp': return head.startsWith('BM') && head.length >= 14;
+    case 'image/bmp': {
+      if (!head.startsWith('BM') || data.length < 26 || data.readUInt32LE(2) !== size) return false;
+      const pixels = data.readUInt32LE(10);
+      const dib = data.readUInt32LE(14);
+      return dib >= 12 && pixels >= 14 + dib && pixels < size;
+    }
     default: return false;
   }
 }
@@ -70,7 +75,7 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
       let tail = '';
       for (;;) {
         const { bytesRead } = await source.read(buffer, 0, buffer.length, null);
-        if (total === 0 && imageBudget !== undefined && !imageHeader(mediaOf(found.relative).mime, buffer.subarray(0, bytesRead))) {
+        if (total === 0 && imageBudget !== undefined && !imageHeader(mediaOf(found.relative).mime, buffer.subarray(0, bytesRead), Number(found.stats.size))) {
           throw refused('Expected an image signature', { path });
         }
         if (!bytesRead) break;
@@ -134,8 +139,13 @@ export async function publishProof(core: Core, params: RpcParams<'artifacts.prov
   return publish(core, threadId, params.path, [core.secrets.maskPart(threadId, proof)]);
 }
 
+function canPublishImage(core: Core, turn: Turn): boolean {
+  return !core.stopping && !core.journal.stopRequested(turn.id) && sameTurnExecution(core.journal.getTurn(turn.id), turn)
+    && !core.sharedAccess.bound(turn.threadId);
+}
+
 export async function publishAnswerImage(core: Core, turn: Turn, path: string, bytes: number): Promise<Message | null> {
-  if (!sameTurnExecution(core.journal.getTurn(turn.id), turn) || core.sharedAccess.bound(turn.threadId)) return null;
+  if (!canPublishImage(core, turn)) return null;
   return publish(core, turn.threadId, path, [], { turn, bytes });
 }
 
@@ -151,8 +161,7 @@ async function publish(core: Core, threadId: string, path: string | undefined, p
   let committed = false;
   try {
     if (core.threads.require(thread.id).archived) throw refused(`${method} needs an active thread`, { threadId });
-    if (image && (!sameTurnExecution(core.journal.getTurn(turn.id), turn) || core.threads.require(thread.id).cwd !== thread.cwd
-        || core.sharedAccess.bound(thread.id))) {
+    if (image && (!canPublishImage(core, turn) || core.threads.require(thread.id).cwd !== thread.cwd)) {
       throw refused('The answer no longer owns this folder', { threadId });
     }
     permit?.check();

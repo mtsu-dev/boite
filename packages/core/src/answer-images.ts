@@ -42,7 +42,8 @@ export async function publishAnswerImages(core: Core, turn: Turn): Promise<void>
       if (tried.has(path)) break;
       if (!CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) continue;
       // Never resolve network paths, device paths, alternate streams or parent traversals.
-      if (path.startsWith('//') || /[\x00-\x1f:]/.test(path.replace(/^[a-z]:\//i, '')) || path.split('/').includes('..')) continue;
+      if (path.startsWith('//') || /[\x00-\x1f]/.test(path) || path.split('/').includes('..')) continue;
+      if (process.platform === 'win32' && path.replace(/^[a-z]:\//i, '').includes(':')) continue;
       if (tried.size >= MAX_PATHS || count >= MAX_IMAGES || bytes <= 0 || core.stopping) return;
       tried.add(path);
       try {
