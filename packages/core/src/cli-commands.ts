@@ -86,7 +86,9 @@ export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
   thread send <id> <text> [--request-id <id>]
                                  queue the owner's prompt, or send an agent's message
   thread done <id>               put a thread that is not at work in Done
-                                 (without <id>: this one, once this turn ends)
+                                 (without <id>: this one, once this turn ends;
+                                 --now: without waiting for the user's read,
+                                 only when the user asked to close it)
   thread unarchive <id>          reopen a Done or archived thread without messaging it
                                  (ordinary agents: local ids from threads --archived)
   thread stop|archive|remove <id>   (remove: owner only)

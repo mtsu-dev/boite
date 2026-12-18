@@ -351,8 +351,8 @@ export class FakeContext {
   /** Moves asked for during a turn, applied when it ends, as the core's `ThreadMove.waiting`. Memory only. */
   readonly waitingMoves = new Map<ThreadId, { projectId: string; by: 'user' | 'agent'; stopBackground: boolean | undefined; at: number }>();
   readonly agentModels = fakeAgentModels(this);
-  /** Threads whose agent asked for Done during a turn, applied when it ends, as the core's `AgentDoneRequests`. Memory only. */
-  readonly waitingDone = new Set<ThreadId>();
+  /** Threads whose agent asked for Done during a turn, each with its `now`, applied when it ends, as the core's `AgentDoneRequests`. Memory only. */
+  readonly waitingDone = new Map<ThreadId, boolean>();
   /** The user's Mark done (`threads.archive` with `onlyIfIdle`), wired by `threadMethods`. */
   markDone: (threadId: ThreadId) => Promise<unknown> = async () => { throw new Error('the fake thread methods are not wired'); };
   /** Threads a detected merge found at work: checked again once their turn ends, as the core's `MergedPrAsk` does. */

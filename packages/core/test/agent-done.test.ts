@@ -153,6 +153,42 @@ describe('agent.done', () => {
     await waitFor(() => h.core.threads.require(threadId).archived);
   });
 
+  test('with now, an answer nobody read does not hold Done: the thread goes at the turn\'s end', async () => {
+    const { release } = holdingEcho();
+    const { threadId } = await echoThread(h, client);
+    const turnId = await holdTurn(threadId);
+    const agent = await connect(h.url, h.core.agents.tokenFor(threadId));
+    try {
+      expect(await agent.call('agent.done', { threadId, now: true })).toEqual({ threadId, when: 'turn-end' });
+    } finally { agent.close(); }
+    expect(h.core.threads.require(threadId).archived).toBe(false);
+    release();
+    await waitFor(() => h.core.journal.getTurn(turnId)?.finishedAt != null);
+    await waitFor(() => h.core.threads.require(threadId).archived);
+    const done = h.core.threads.require(threadId);
+    const finishedAt = h.core.journal.getTurn(turnId)!.finishedAt!;
+    // Nobody read the answer, and Done did not wait for that read.
+    expect(done.unread).toBe(true);
+    expect(done.agentDoneAt ?? null).toBeNull();
+    expect(done.doneAt).toBeNumber();
+    expect(done.doneAt!).toBeGreaterThanOrEqual(finishedAt);
+    expect(systemLines(threadId).at(-1)).toBe('Put in Done by its agent.');
+    expect(stateInbox(h.core.threads.list({}), [], [], () => null).some(row => row.threadId === threadId)).toBe(false);
+  });
+
+  test('with now, an idle unread thread goes to Done at once instead of waiting for the read', async () => {
+    holdingEcho();
+    const { threadId } = await echoThread(h, client);
+    await client.call('turns.start', { threadId, prompt: 'first answer' });
+    await waitFor(() => h.core.threads.require(threadId).status === 'idle' && h.core.threads.require(threadId).unread);
+    const agent = await connect(h.url, h.core.agents.tokenFor(threadId));
+    try {
+      expect(await agent.call('agent.done', { threadId, now: true })).toEqual({ threadId, when: 'done' });
+    } finally { agent.close(); }
+    await waitFor(() => h.core.threads.require(threadId).archived);
+    expect(h.core.threads.require(threadId).doneAt).toBeNumber();
+  });
+
   test('on an idle thread it puts the thread in Done at once', async () => {
     holdingEcho();
     const { threadId } = await echoThread(h, client);
@@ -235,6 +271,20 @@ describe('boite thread done', () => {
     await client.call('threads.markRead', { threadId });
     await waitFor(() => h.core.threads.require(threadId).archived);
     expect(systemLines(threadId).at(-1)).toBe('Put in Done by its agent.');
+
+    const closing = (await echoThread(h, client, 'closing thread')).threadId;
+    // --now names no other thread: the user's read guards every thread but the agent's own.
+    const elsewhere = await boite(closing, ['thread', 'done', threadId, '--now']);
+    expect(elsewhere.code).not.toBe(0);
+    expect(elsewhere.err).toContain('--now is for an agent\'s own thread');
+    const closingTurn = await holdTurn(closing);
+    const asked = await boite(closing, ['thread', 'done', '--now']);
+    expect(asked.code).toBe(0);
+    expect(asked.out.trim()).toBe('This thread goes to Done when this turn ends, read or not; the user can restore it.');
+    release();
+    await waitFor(() => h.core.journal.getTurn(closingTurn)?.finishedAt != null);
+    await waitFor(() => h.core.threads.require(closing).archived);
+    expect(h.core.threads.require(closing).unread).toBe(true);
 
     const other = (await echoThread(h, client, 'idle thread')).threadId;
     const idle = await boite(other, ['thread', 'done', '--json']);

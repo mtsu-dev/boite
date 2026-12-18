@@ -544,7 +544,8 @@ runs).
 boite where                      thread, title, project, cwd, branch, worktree, agent
 boite thread move <project>      move this thread to another project (name, id or
                                  folder) when this turn ends
-boite thread done                put this thread in Done when this turn ends
+boite thread done [--now]        put this thread in Done when this turn ends
+                                 (--now: without waiting for the user's read)
 boite thread new <project> <brief> [--worktree] [--title <title>] [--machine <name>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [context flags]
                                  start a thread in a project, on this machine or
                                  another of the group; its first answer comes
@@ -776,7 +777,10 @@ the same checks as the user's Mark done. Done never hides an answer the user
 has not read: an unread thread keeps the request (`agentDoneAt`), Activity
 lists it under Done by their agent, and it goes to Done when the user reads it
 (`when: 'read'` for an idle request). A turn that starts first takes the
-request back. A refusal that only appears at the end of the turn or at the read
+request back. `--now` (`now: true`) is for a thread the user asked the agent
+to close, such as a catch-up that found the work obsolete: Done does not wait
+for the read, so it never answers `read`; the turn's end and every refusal
+below still apply. Anything else omits it. A refusal that only appears at the end of the turn or at the read
 (the user wrote again, background work still runs) leaves a system line and the
 thread open. A sub-thread, a mochi's thread and an archived one are refused; a
 core restart drops a request that still waits for its turn's end. Boite asks
