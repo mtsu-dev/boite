@@ -101,6 +101,8 @@ export * from './usage';
 export * from './turns';
 export * from './limit-quota';
 export * from './messages';
+export * from './answer-files';
+export * from './fences';
 export * from './message-search';
 export * from './permissions';
 export * from './questions';

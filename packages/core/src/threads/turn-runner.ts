@@ -2,6 +2,7 @@ import type { ProviderId, ThreadId, ThreadRetry, ThreadSummary, Turn, TurnId } f
 import type { Core } from '../core.ts';
 import { assertDriverRunnable, getDriver, releaseThread } from '../drivers/index.ts';
 import type { TurnHandle, TurnResult } from '../drivers/types.ts';
+import { publishAnswerImages } from '../answer-images.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { reportSettlementError, settleTurn } from './turn-settlement.ts';
@@ -233,6 +234,10 @@ export class TurnRunner {
       }
       try { await this.#finishCheckpoint(state); }
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'checkpoint', error); }
+    }
+    if (result.status === 'done' && !summary && !thread.parentThreadId && !thread.councilId && !thread.teamId && !this.#core.journal.isClosed()) {
+      try { await publishAnswerImages(this.#core, running); }
+      catch (error) { reportSettlementError(this.#core, threadId, turnId, 'answer images', error); }
     }
     const finished: Turn = {
       ...running,

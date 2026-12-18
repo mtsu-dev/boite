@@ -2,11 +2,12 @@ import { open, mkdir, rename, unlink, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, proofMessage, proofPart, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
+import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, proofMessage, proofPart, type Turn, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { existingInside, mediaOf } from './workdir.ts';
 import { invalidParams, notFound, refused } from './errors.ts';
 import { newId } from './ids.ts';
+import { sameTurnExecution } from './threads/turn-settlement.ts';
 import type { SharedFilePermit } from './contacts/access-policy.ts';
 
 const tooLarge = (path: string) => refused('artifacts.publish file must be at most 512 MB', { path });
@@ -29,10 +30,25 @@ export async function snapshotWindowCapture(core: Core, name: string, bytes: Uin
   return { part: { type: 'artifact', id, mimeType: 'image/png', name, bytes: bytes.length, windowCapture: true }, discard };
 }
 
+// The extension selects a preview renderer, but cannot by itself authorize an implicit copy.
+function imageHeader(mime: string, data: Buffer): boolean {
+  const head = data.toString('latin1', 0, 16);
+  switch (mime) {
+    case 'image/png': return head.startsWith('\x89PNG\r\n\x1a\n');
+    case 'image/jpeg': return head.startsWith('\xff\xd8\xff');
+    case 'image/gif': return /^GIF8[79]a/.test(head);
+    case 'image/webp': return head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP';
+    case 'image/avif': return /^ftypavi[fs]/.test(head.slice(4));
+    case 'image/bmp': return head.startsWith('BM') && head.length >= 14;
+    default: return false;
+  }
+}
+
 /** Copy in bounded chunks; even a source that grows during the copy cannot exceed the cap. */
-async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFilePermit): Promise<{ part: MessagePart; stored: string | null }> {
+async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFilePermit, imageBudget?: number): Promise<{ part: MessagePart; stored: string | null }> {
   const found = existingInside(cwd, path, 'file', 'artifacts.publish path');
-  if (found.stats.size > ARTIFACT_MAX_BYTES) throw tooLarge(path);
+  const limit = imageBudget ?? ARTIFACT_MAX_BYTES;
+  if (found.stats.size > limit) throw tooLarge(path);
   const source = await open(found.absolute, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   const id = randomUUID();
   const directory = join(core.dataDir, 'artifacts');
@@ -54,6 +70,9 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
       let tail = '';
       for (;;) {
         const { bytesRead } = await source.read(buffer, 0, buffer.length, null);
+        if (total === 0 && imageBudget !== undefined && !imageHeader(mediaOf(found.relative).mime, buffer.subarray(0, bytesRead))) {
+          throw refused('Expected an image signature', { path });
+        }
         if (!bytesRead) break;
         if (permit) {
           const text = buffer.subarray(0, bytesRead).toString('utf8');
@@ -61,7 +80,7 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
         }
         if (total === 0) pdfSignature = buffer.subarray(0, Math.min(5, bytesRead)).toString() === '%PDF-';
         total += bytesRead;
-        if (total > ARTIFACT_MAX_BYTES) throw tooLarge(path);
+        if (total > limit) throw tooLarge(path);
         let written = 0;
         while (written < bytesRead) {
           const result = await output.write(buffer, written, bytesRead - written, null);
@@ -76,7 +95,8 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
     const mimeType = /\.pdf$/i.test(name)
       ? pdfSignature ? 'application/pdf' : 'application/octet-stream'
       : mediaOf(found.relative).mime;
-    if (total <= ATTACHMENT_MAX_BYTES) {
+    // A gallery can contain many small images. Keep automatic copies off the message wire.
+    if (imageBudget === undefined && total <= ATTACHMENT_MAX_BYTES) {
       const data = (await readFile(temporary)).toString('base64');
       return { part: { type: 'file', name, mimeType, data, source: found.relative }, stored: null };
     }
@@ -114,18 +134,27 @@ export async function publishProof(core: Core, params: RpcParams<'artifacts.prov
   return publish(core, threadId, params.path, [core.secrets.maskPart(threadId, proof)]);
 }
 
-async function publish(core: Core, threadId: string, path: string | undefined, parts: MessagePart[]): Promise<Message> {
+export async function publishAnswerImage(core: Core, turn: Turn, path: string, bytes: number): Promise<Message | null> {
+  if (!sameTurnExecution(core.journal.getTurn(turn.id), turn) || core.sharedAccess.bound(turn.threadId)) return null;
+  return publish(core, turn.threadId, path, [], { turn, bytes });
+}
+
+async function publish(core: Core, threadId: string, path: string | undefined, parts: MessagePart[], image?: { turn: Turn; bytes: number }): Promise<Message> {
   const method = parts.length ? 'artifacts.prove' : 'artifacts.publish';
   const thread = core.threads.require(threadId);
   const permit = path === undefined ? undefined : core.sharedAccess.file(thread.id, path, 'publish');
   if (thread.archived) throw refused(`${method} needs an active thread`, { threadId });
-  const turn = core.journal.lastTurn(thread.id);
+  const turn = image?.turn ?? core.journal.lastTurn(thread.id);
   if (!turn) throw refused(`${method} needs a thread with a turn`, { threadId });
   if (path === undefined && !parts.length) throw invalidParams('artifacts.publish.path: expected a file path', { field: 'path' });
-  const file = path === undefined ? undefined : await snapshot(core, thread.cwd, path, permit);
+  const file = path === undefined ? undefined : await snapshot(core, thread.cwd, path, permit, image?.bytes);
   let committed = false;
   try {
     if (core.threads.require(thread.id).archived) throw refused(`${method} needs an active thread`, { threadId });
+    if (image && (!sameTurnExecution(core.journal.getTurn(turn.id), turn) || core.threads.require(thread.id).cwd !== thread.cwd
+        || core.sharedAccess.bound(thread.id))) {
+      throw refused('The answer no longer owns this folder', { threadId });
+    }
     permit?.check();
     const message: Message = {
       id: newId('msg_'), threadId: thread.id, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: Date.now(),
@@ -134,7 +163,7 @@ async function publish(core: Core, threadId: string, path: string | undefined, p
     core.sharedAccess.published(thread.id, message.id, [permit]);
     core.journal.append({ type: 'artifact.published', threadId: thread.id, version: 1, payload: message }, () => core.journal.putMessage(message));
     committed = true;
-    if (core.threads.runner.handles.has(thread.id) && core.journal.getTurn(turn.id)?.status === 'running') {
+    if (!image && core.threads.runner.handles.has(thread.id) && core.journal.getTurn(turn.id)?.status === 'running') {
       core.threads.runner.answerAfter.set(turn.id, message.createdAt);
     }
     core.bus.emit('message.started', message);

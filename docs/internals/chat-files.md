@@ -29,6 +29,15 @@ after a core restart, and with the switch below turned off. Paired phones can
 download the published snapshot. They cannot publish or browse arbitrary host
 files through the file APIs.
 
+At the end of a successful top-level reply, the core also snapshots local
+Markdown image lines that have no matching publication in that turn.
+It uses the same placement and fence grammar as the UI. It checks the file
+signature for PNG, JPEG, GIF, WebP, BMP and AVIF and keeps even small copies
+in the artifact store. Automatic copies have a budget of 32 path attempts,
+16 images and 64 MB per answer. Shared workers, council members and team
+threads do not publish automatically. Missing or rejected images stay links.
+Use `boite attach` for other formats or larger files.
+
 The answer decides where a published file goes. The part keeps the path it
 was published from (`source`, relative to the working directory), and the
 command prints the line that places it:

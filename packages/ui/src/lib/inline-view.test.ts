@@ -122,6 +122,9 @@ test('a file `boite attach` sent is drawn where a line of its answer places it, 
   expect(ids(placeViews(filesLast(timeline, idle), idle, views))).toEqual(['u1', 'n1', 'a1', 'f2', 'v1']);
   // While the turn runs an unplaced file stays where it was sent; the placed one is already in the answer.
   expect(ids(placeViews(filesLast(timeline, live('one')), live('one'), views))).toEqual(['u1', 'n1', 'f2', 'a1']);
+  const nested = [attached('root', 'one', 'menu.png'), attached('nested', 'one', 'captures/menu.png')];
+  expect(viewAt(nested, '/project/captures/menu.png')?.id).toBe('nested');
+  expect(viewAt(nested, 'menu.png')?.id).toBe('root');
   expect(viewAt(views.get('one')!, 'menu.png')?.id).toBe('f1');
   // Attached again, the latest copy is the one placed; the earlier stays a delivery under the answer.
   const again = [...timeline, attached('f3', 'one', 'captures/menu.png')];

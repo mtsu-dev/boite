@@ -138,10 +138,14 @@ export function closeTools(core: Core, threadId: ThreadId, turnId: TurnId): numb
 
 /** Compare the durable execution identity before writing a late provider result. */
 function ownsTurn(owned: Turn | null, { queued, running, started }: Settlement): boolean {
-  if (!owned || owned.threadId !== running.threadId || owned.status !== (started ? 'running' : 'queued')
-    || owned.startedAt !== (started ? running.startedAt : queued.startedAt) || owned.queuedAt !== running.queuedAt) return false;
+  return sameTurnExecution(owned, started ? running : { ...running, status: 'queued', startedAt: queued.startedAt });
+}
+
+export function sameTurnExecution(owned: Turn | null, expected: Turn): boolean {
+  if (!owned || owned.id !== expected.id || owned.threadId !== expected.threadId || owned.status !== expected.status
+    || owned.startedAt !== expected.startedAt || owned.queuedAt !== expected.queuedAt) return false;
   return (['selectionVersion', 'providerId', 'accountId', 'sessionGeneration'] as const)
-    .every(field => owned.execution?.[field] === running.execution?.[field]);
+    .every(field => owned.execution?.[field] === expected.execution?.[field]);
 }
 
 /** A change of session or account prevents a late result from replacing it. */

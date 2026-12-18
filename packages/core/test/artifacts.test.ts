@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { writeFileSync, rmSync, openSync, ftruncateSync, closeSync, readdirSync, utimesSync, mkdirSync } from 'node:fs';
+import { symlinkSync, writeFileSync, rmSync, openSync, ftruncateSync, closeSync, readdirSync, utimesSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_ENV, ARTIFACT_MAX_BYTES, FILE_TICKET_TTL_MS, secretMask, type Message } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
@@ -25,6 +25,73 @@ beforeEach(async () => {
   await waitFor(() => harness.core.threads.require(threadId).status === 'idle');
 });
 afterEach(async () => { agent?.close(); await harness?.stop(); });
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+
+test('standalone project images in a completed answer survive source removal without attach', async () => {
+  const dir = join(harness.dataDir, 'shots');
+  mkdirSync(dir);
+  const a = join(dir, 'a.png');
+  writeFileSync(a, png);
+  writeFileSync(join(dir, 'b copy.png'), png);
+  const prompt = [
+    'Screens', '', `![A](${a})`, '', '![Again](./shots/a.png)', '',
+    '![B](<shots/b copy.png>)', '', '![](shots/b%20copy.png)',
+  ].join('\n');
+  const turn = await client.call('turns.start', { threadId, prompt });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  rmSync(dir, { recursive: true });
+  const { messages } = await client.call('threads.get', { threadId });
+  const images = messages.filter(m => m.turnId === turn.id && m.role === 'assistant')
+    .flatMap(m => m.parts).filter(p => p.type === 'file' || p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(['shots/a.png', 'shots/b copy.png']);
+  const image = images[0]!;
+  if (image.type !== 'artifact') throw new Error('missing snapshot');
+  const messageId = messages.find(m => m.parts.includes(image))!.id;
+  const content = await client.call('artifacts.read', { threadId, messageId, artifactId: image.id });
+  const response = await fetch(new URL(content.url, harness.url.replace(/^ws/, 'http')));
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+});
+
+test('image examples, remote URLs, bad files and paths outside the folder stay links', async () => {
+  const root = harness.dataDir;
+  writeFileSync(join(root, 'real.png'), png);
+  writeFileSync(join(root, 'fake.png'), 'text instead of image bytes');
+  const outside = root + '.png';
+  writeFileSync(outside, png);
+  try {
+    if (process.platform !== 'win32') symlinkSync(outside, join(root, 'link.png'));
+    const prompt = [
+      '~~~md', '![](real.png)', '~~~', '```', '![](real.png)', '```',
+      'inline ![](real.png)', '    ![](real.png)', '![](https://example.test/real.png)',
+      '![](missing.png)', '![](fake.png)', '![](link.png)', `![](<${outside}>)`,
+    ].join('\n');
+    const turn = await client.call('turns.start', { threadId, prompt });
+    await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+    expect([...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+      .flatMap(m => m.parts).filter(p => p.type === 'artifact' || p.type === 'file')).toEqual([]);
+  } finally { rmSync(outside); }
+});
+
+test('a gallery keeps distinct files, the final answer and any explicit attachment', async () => {
+  const paths = Array.from({ length: 10 }, (_, i) => `v${i}/pic.png`);
+  for (const [index, path] of paths.entries()) {
+    mkdirSync(join(harness.dataDir, `v${index}`));
+    writeFileSync(join(harness.dataDir, path), png);
+  }
+  const prompt = '[permission]\nGallery\n\n' + paths.map(path => `![](${path})`).join('\n\n');
+  await client.call('threads.subscribe', { threadId });
+  const requested = client.next('permission.requested');
+  const turn = await client.call('turns.start', { threadId, prompt });
+  const permission = await requested;
+  await agent.call('artifacts.publish', { threadId, path: paths[0]! });
+  await client.call('permissions.answer', { requestId: permission.id, decision: 'allow' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const files = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact' || p.type === 'file');
+  expect(files.map(p => p.source)).toEqual(paths);
+  expect(turnResult(harness.core, harness.core.journal.getTurn(turn.id))).toContain('Gallery');
+});
 
 test('snapshot tickets evict old reports under the shared budget and expire even after being read', () => {
   const tickets = new FileTickets();
