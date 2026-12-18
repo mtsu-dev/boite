@@ -1,4 +1,4 @@
-import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, tableDelimiter, displayMathBlock, paragraphStart } from '@boite/contracts';
+import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, tableDelimiter, displayMathReader, paragraphStart } from '@boite/contracts';
 export { HEADING, ITEM, LIST_CONT, QUOTE, RULE } from '@boite/contracts';
 import { inline, mathHtml } from './markdown-inline';
 import { FenceScan, closesFence, fenceLanguage, openFence, type Fence } from './fences';
@@ -296,6 +296,7 @@ export function trailingOrderedList(source: string, previous: ListMarker | null)
 
 function walkMarkdown(source: string, rich: boolean, html: string[] | null, previous: ListMarker | null = null, copyLabel?: string): OrderedListTail | null {
   const lines = source.replaceAll('\r\n', '\n').split('\n');
+  const readMath = displayMathReader(lines);
   let paragraph: string[] = [];
   const list = html ? new MarkdownList(rich) : null;
   let root = previous;
@@ -343,10 +344,10 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
       continue;
     }
 
-    const math = readDisplayMath(lines, index);
+    const math = readMath(index);
     if (math) {
       flushAll();
-      html?.push(math.html());
+      html?.push(mathHtml('div', math.tex, math.source, true));
       index = math.end;
       continue;
     }
@@ -449,16 +450,6 @@ function renderFence(lines: string[], start: number, end: number, fence: Fence, 
 
 /** The blocks `lib/native-blocks.ts` draws from plain lines; without rich rendering they stay code. */
 const NATIVE = new Set(['steps', 'options', 'bars', 'stats']);
-
-/**
- * A formula on lines of its own: `$$` or `\[` opens it at the start of a
- * line and its closing mark ends a line, the same one or a later one. With no
- * closing mark, the lines stay text.
- */
-function readDisplayMath(lines: string[], start: number): Block | null {
-  const block = displayMathBlock(lines, start);
-  return block && { html: () => mathHtml('div', block.tex, block.source, true), end: block.end };
-}
 
 function readQuote(lines: string[], start: number, rich: boolean, copyLabel?: string): Block | null {
   const quoted: string[] = [];

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import type { Message } from '@boite/contracts';
+import { placementCodeLines, type Message } from '@boite/contracts';
 import { answerPieces, placeViews, placedCaption, placedPath, turnViews, viewAt, viewPart, viewTheme, ViewPlacement } from './inline-view';
 import { filesLast } from './message-order';
 import { renderMarkdown } from './markdown';
@@ -64,6 +64,19 @@ test.each(['Introduction\n\n  ## Tick `', '## Tick `', '> Tick `', '- Tick `', '
     expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
   },
 );
+
+test('unclosed math openers do not repeatedly scan the rest of the answer', () => {
+  const lines = [...Array.from({ length: 256 }, (_, i) => i % 2 ? '$$x' : '\\[x'), '![](result.png)'];
+  let reads = 0;
+  const input = new Proxy(lines, {
+    get(target, key, receiver) {
+      if (key === String(lines.length - 1)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  expect(placementCodeLines(input).at(-1)).toBe(false);
+  expect(reads).toBeLessThan(16);
+});
 
 test('an image in a list fence stays code and the next image is placed', () => {
   const example = '- ```md\n  ![](hidden.png)\n  ```';

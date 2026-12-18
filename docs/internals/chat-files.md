@@ -34,7 +34,8 @@ Markdown image lines that have no matching publication in that turn.
 It uses the UI's placement and fence grammar, keeping a code fence open
 across text parts so a split example cannot publish a file. The scanner
 also skips multiline code spans and display math. The gallery commits
-with the turn, so Stop during any copy discards the whole batch. Automatic
+with the turn, so Stop during any copy discards the whole batch. A slow
+filesystem can delay settlement until the current copy returns. Automatic
 copies record the matching paths from the answer, so a missing path cannot
 place another copy by filename alone. The core checks the file
 signature for PNG, JPEG, GIF, WebP, BMP and AVIF and keeps even small copies

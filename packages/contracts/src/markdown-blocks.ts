@@ -18,25 +18,42 @@ export function paragraphStart(line: string): string {
   return openFence(trimmed) || ITEM.test(line) ? line : trimmed;
 }
 
-export function displayMathBlock(lines: string[], start: number): { tex: string; source: string; end: number } | null {
-  const first = (lines[start] ?? '').trim();
-  const close = first.startsWith('$$') ? '$$' : first.startsWith('\\[') ? '\\]' : null;
-  if (!close) return null;
-  for (let end = start; end < lines.length; end++) {
-    const line = (lines[end] ?? '').trim();
-    if (!line.endsWith(close) || (end === start && line.length < 4)) continue;
+// Readers visit lines in order. Remember each delimiter's next occurrence,
+// including a failed search, so unfinished formulas never rescan the tail.
+export function displayMathReader(lines: string[]) {
+  const dollars = { token: '$$', row: -1, closes: false };
+  const brackets = { token: '\\]', row: -1, closes: false };
+  return (start: number) => {
+    const first = lines[start]!.trim();
+    const marker = first.startsWith('$$') ? dollars : first.startsWith('\\[') ? brackets : null;
+    if (!marker) return null;
+    const { token } = marker;
+    let end = start;
+    if (first.length < 4 || !first.endsWith(token)) {
+      if (first.slice(2).includes(token)) return null;
+      if (marker.row <= start) {
+        marker.closes = false;
+        for (marker.row = start + 1; marker.row < lines.length; marker.row++) {
+          const line = lines[marker.row]!.trim();
+          if (!line.includes(token)) continue;
+          // An internal delimiter rules out a single display formula.
+          marker.closes = line.endsWith(token) && !line.slice(0, -2).includes(token);
+          break;
+        }
+      }
+      if (!marker.closes) return null;
+      end = marker.row;
+    }
     const source = lines.slice(start, end + 1).map(text => text.trim()).join('\n');
     const tex = source.slice(2, -2).trim();
-    // `$$a$$ and $$b$$` on one line is two formulas in a paragraph, not one from `a` to `b`.
-    if (!tex || tex.includes(close === '$$' ? '$$' : '\\]')) return null;
-    return { tex, source, end };
-  }
-  return null;
+    return tex && !tex.includes(token) ? { tex, source, end } : null;
+  };
 }
 
 /** Paragraph boundaries for inline code in answers. A list item can continue on indented lines. */
 export function inlineGroups(lines: string[], code: boolean[]): number[] {
   const groups: number[] = [];
+  const readMath = displayMathReader(lines);
   let group = 0, list = false;
   for (let i = 0; i < lines.length; i++) {
     const line = i === 0 || !lines[i - 1]!.trim() ? paragraphStart(lines[i]!) : lines[i]!;
@@ -45,7 +62,7 @@ export function inlineGroups(lines: string[], code: boolean[]): number[] {
       group++;
       continue;
     }
-    const math = displayMathBlock(lines, i);
+    const math = readMath(i);
     if (math) {
       code.fill(true, i, math.end + 1);
       i = math.end;
