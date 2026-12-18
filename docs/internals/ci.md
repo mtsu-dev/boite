@@ -22,13 +22,44 @@ does not require an up-to-date branch, and requiring one would rerun every open
 pull request's CI after each merge.
 
 `ci` and `PR title` also run on `merge_group`. A group runs `ci` in `queue`
-mode against its `main` base: the same path rules as a pull request, with the
-diff covering every pull request ahead of it, and the Windows, Linux x64
-desktop, full E2E, stress, Docker and APK jobs
-([pull request runs](#pull-request-runs)). It runs no Mac and no Linux arm64
-job: those follow on `main` ([run modes](#run-modes-and-platforms)). `Bundle size` and `Thread transfer`
+mode against the event base, which can be another queued commit. The path
+rules also select Windows and Linux x64 desktop, full E2E, stress, Docker
+and APK jobs ([pull request runs](#pull-request-runs)). The Mac and Linux
+arm64 Core and desktop jobs follow on `main` ([run modes](#run-modes-and-platforms)).
+The server still builds on both Linux architectures. `Bundle size` and `Thread transfer`
 skip there, since they compare a pull request with its base. A group's `PR
 title` checks the squash title of its last commit, the one `main` receives.
+
+Only in the queue, `queueTests` checks both the event diff and the diff from
+the common ancestor of main and the group base to that base. Both must contain
+only edits to existing top-level `*.test.ts` files in `packages/core/test` or
+`tests/e2e`. A missing history, rename, deletion, new file, shared fixture or
+any other input keeps the normal plan.
+
+The queue's `ALLGREEN` rule requires each preceding group to pass its own
+checks. After validating both diffs, the plan selects entries edited in this
+group alone. The tests of `changes.ts` check that other files do not import
+these entries and that browser files launched by the shell keep native coverage.
+
+These isolated edits skip portable desktop builds, server images and stress.
+Core edits keep both UI shards (including type checks) and all Linux x64
+Core tests. Each changed browser file keeps its entire shard and the shared
+UI build. An entry without a known owner restores the normal plan.
+
+Only `shell.test.ts` and the three browser files it starts with the packaged
+executable (`browser-parity`, `browser-remote` and `browser-placement`) require
+the Windows installer. It builds its own UI and runs native E2E independently
+of the browser shards. Editing just `shell.test.ts` runs no browser shard.
+A mix of shell and browser edits selects both paths.
+
+On Windows x64, Core runs changed entries and platform checks in their
+original shards and order. The filter also keeps native and protection
+checks. Native Windows jobs and X11 steps
+keep their existing gates. Each file runs in a fresh process.
+If filtering would leave a shard empty, it runs every file assigned to it.
+A missing or invalid file selection runs the full shards. Main, manual runs
+and release builds never use this selection.
+
 The queue builds up to three groups at once, each on top of the ones ahead of
 it, without waiting to fill a group: with five, the full matrices shared the
 organization's 20 hosted runners and groups timed out (2026-10-28). Pull
@@ -213,7 +244,7 @@ and blocks nothing.
 ### Run modes and platforms
 
 PRs against any branch use `pr` mode and compare with their base; merge queue
-groups use `queue` mode against their `main` base. Main pushes
+groups use `queue` mode against their event base. Main pushes
 use `warm`: they run affected core and E2E suites too, add Linux ARM64 and macOS
 Intel desktop legs, and save caches. A push event does not prove that an
 equivalent PR tree passed. A main push compares with the last main commit whose
@@ -222,7 +253,8 @@ run are tested again. A green main commit therefore has every suite passing on
 a tree no later change affected, as far as the path rules above hold; the
 nightly publishes on that. Without an answer from the API, the run selects every
 check. Tags, reusable full calls and manual runs use `full`. The queue's
-portable desktop leg is Linux x64; warm/full runs use both architectures of
+portable desktop leg is Linux x64, skipped for [isolated test edits](#merge-queue).
+Warm/full runs use both architectures of
 each OS. The core suite follows the same rule: a group runs it on Linux x64 and
 Windows, and warm/full runs add Linux ARM64, macOS ARM64 and `Core tests
 (macOS x64)` on `macos-15-intel` (`coreRunners` in `changes.ts`). The Intel
@@ -255,9 +287,10 @@ Only the core suite still runs on an Intel runner. On 2026-10-04 the Intel
 desktop leg took 14.0 minutes and the Apple Silicon one 8.1 (nightly run
 37234148865, the longest job of that run).
 
-Core changes run the full core suite on Windows and Linux x64 in the queue,
-and on Linux ARM64 and both Macs too on main and in full runs; a pull request
-runs it on Linux x64, plus Windows for protection
+Core changes run the full core suite on Windows and Linux x64 in the queue.
+Only [isolated test edits](#merge-queue) narrow the Windows shards. Main and
+full runs also cover Linux ARM64 and both Macs. A pull request runs the suite
+on Linux x64, plus Windows for protection
 inputs ([pull request runs](#pull-request-runs)). The first Linux arm64 and
 Linux x64 shards then install `xvfb` and `libxcomposite1` with apt and run
 `packages/core/test/window-capture-x11.test.ts` alone under `xvfb-run` at
@@ -364,7 +397,9 @@ checks, the two Linux x64 core shards, the two UI shards, `Bundle size`,
 the focused telemetry and E2E type checks, each only when its paths changed.
 Protection code, protected fixtures and shared toolchain inputs also select
 the two Windows core shards, `Native Windows protection` and `Native Windows
-protection (MinGW)`. Each Windows core shard builds the userspace sandbox
+protection (MinGW)`. This includes edits to `packages/core/test/shared-access.test.ts`
+in every mode. Its provider scope tests require `BOITE_TEST_NATIVE_EXECUTION=1`,
+which both native jobs set. Each Windows core shard builds the userspace sandbox
 helper and runs its half of the ordinary suite with it. The two native jobs
 build both helpers and run the opt-in native protection fixtures alongside
 the core shards, one job per helper (`NATIVE_HELPER`). The SDK job also runs
@@ -375,9 +410,10 @@ Changes to the UI, contracts, E2E fixtures or unknown inputs also run
 `E2E 1/5` on Windows. It covers Changes and keyboard focus at desktop and
 phone widths, and stopping a running Mochi on a phone. The job uploads its
 test log and available captures even if another job fails. The
-[merge queue](#merge-queue) runs all five shards, the Windows and Linux x64
-desktop packages, stress, Docker and APKs on top of `main`; macOS and Linux
-arm64 wait for the main push.
+[merge queue](#merge-queue) runs the affected suites on top of `main`,
+including all five browser shards for product changes that select E2E.
+For isolated test edits it runs only the browser shards owning changed
+entries and builds the Windows installer only for native E2E inputs.
 
 The SDK job also archives `windows-null-access-matrix`: a standalone,
 opt-in comparison of host and LPAC NUL opens with four requested access masks.
@@ -556,6 +592,10 @@ last. The runner prints each file's seconds (`=== jobs.test.ts (exit 0, 3.21 s)
 ```sh
 bun scripts/ci/core-shards.ts refresh <run id> [<run id> ...]
 ```
+
+A refresh averages the new samples for each file and runner. A filtered log
+keeps earlier times for files it did not run. Deleted files leave the record
+even when old logs still mention them.
 
 The first record (2026-11-17) was rebuilt from three runs' logs before the
 runner printed seconds, replaying its four workers from each file's end time.
@@ -876,8 +916,9 @@ count and ran 285 to 317, 410 to 417 and 501 to 519 s of tests; the recorded
 seconds of 2026-10-17 split into 376, 376 and 376 s. Three shards held the
 merge queue at about 15 minutes, its longest job (`E2E 2/3`, median of 17
 groups, 2026-11-16); those of 2026-11-17 split 1993 s into five shards of 399 s.
-Refresh the record after
-adding or reshaping heavy files, from one or more green `ci.yml` runs:
+Refresh the record after adding or reshaping heavy files. Use green `ci.yml`
+runs in which all five browser shards completed their full file lists.
+A focused PR run or a queue run with skipped shards cannot supply the record.
 
 ```sh
 bun scripts/ci/e2e-shards.ts refresh <run id> [<run id> ...]

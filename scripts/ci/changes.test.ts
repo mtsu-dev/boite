@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
-import { CI_WORKFLOWS, INSTALLER_SCRIPTS, REPOSITORY_SCRIPTS, affectedChecks, ciMode, lastGreen, needsCodeChecks, needsNativeWindows, needsWorkflowLint, plan } from './changes.ts';
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CI_WORKFLOWS, INSTALLER_SCRIPTS, REPOSITORY_SCRIPTS, affectedChecks, ciMode, lastGreen, needsCodeChecks, needsNativeWindows, needsWorkflowLint, plan, queuePlan, queueTests } from './changes.ts';
+import { assignShards, e2eFiles, readDurations } from './e2e-shards.ts';
 
 const none = { core: false, web: false, desktop: false, shellRust: false, server: false, androidServer: false, telemetry: false, e2eTypes: false, stress: false, browser: false };
 const allChecks = { core: true, web: true, desktop: true, shellRust: true, server: true, androidServer: true, telemetry: true, e2eTypes: true, stress: true, browser: true };
@@ -171,6 +175,18 @@ test('native Windows proof follows protection code and shared toolchain inputs',
   }
 });
 
+test('shared-access exercises native Windows scopes in every mode', () => {
+  const files = ['packages/core/test/shared-access.test.ts'];
+  const checks = affectedChecks(files);
+  const native = needsNativeWindows(files);
+  for (const mode of ['pr', 'queue', 'warm', 'full'] as const) {
+    const jobs = mode === 'queue' ? queuePlan(checks, native, files) : plan(checks, mode, native);
+    expect(jobs, mode).toMatchObject({ core: true, nativeWindows: true });
+    expect(jobs.coreRunners, mode).toContain('"os":"windows-2025"');
+  }
+  expect(needsNativeWindows(['packages/core/test/shared-access-other.test.ts'])).toBe(false);
+});
+
 test('runtime, build inputs and unknown files require the complete suite', () => {
   for (const path of ['packages/core/src/main.ts', 'bun.lock', 'Dockerfile', '.github/workflows/ci.yml', 'new-config.json', 'docs/example.ts']) {
     expect(needsCodeChecks(['README.md', path])).toBe(true);
@@ -253,4 +269,129 @@ test('a main push compares with the last main commit whose CI passed, skipping c
 test('focused checks are covered by the full core and web jobs when both apply', () => {
   expect(plan(affectedChecks(['telemetry/src/index.ts', 'packages/core/src/main.ts']), 'warm'))
     .toMatchObject({ core: true, telemetry: false, web: true, e2eTypes: false });
+});
+
+test('only edits to existing test entries across the queue can narrow queue jobs', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'queue-'));
+  function git(...args: string[]) {
+    const result = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return result.stdout.toString().trim();
+  }
+  function commit() {
+    git('add', '-A');
+    git('commit', '-qm', 'fixture');
+    return git('rev-parse', 'HEAD');
+  }
+  const a = 'packages/core/test/a.test.ts';
+  const b = 'packages/core/test/b.test.ts';
+  const e = 'tests/e2e/inline-views.test.ts';
+  const edit = (file: string, value = 'edited') => writeFileSync(join(cwd, file), value);
+  try {
+    git('init', '-q');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    mkdirSync(join(cwd, 'packages/core/test'), { recursive: true });
+    mkdirSync(join(cwd, 'tests/e2e'), { recursive: true });
+    for (const path of [a, b, e, 'bun.lock']) edit(path, 'original');
+    const sharedInputs = ['tests/e2e/lib/client.ts', 'packages/core/test/harness.ts', 'packages/core/test/settle.ts',
+      'apps/shell/scripts/stage-sidecar.ts', 'scripts/ci/desktop-smoke.ts', 'packages/ui/src/App.svelte', 'packages/contracts/src/index.ts'];
+    for (const file of sharedInputs) {
+      mkdirSync(join(cwd, file, '..'), { recursive: true });
+      edit(file, 'original');
+    }
+    const inputs = commit();
+    edit(e);
+    const e2e = commit();
+    expect(queueTests(inputs, e2e, inputs, cwd)).toEqual([e]);
+    for (const file of sharedInputs) {
+      edit(file);
+      const mixed = commit();
+      expect(queueTests(inputs, mixed, inputs, cwd), file).toBeUndefined();
+      edit(file, 'original');
+    }
+    edit(e, 'original');
+    const start = commit();
+    edit(a);
+    const first = commit();
+    edit(e);
+    edit(b);
+    const second = commit();
+    const tests = queueTests(first, second, start, cwd);
+    expect(tests).toEqual([b, e]);
+    const isolated = queuePlan(affectedChecks([a]), false, queueTests(start, first, start, cwd));
+    expect(isolated).toMatchObject({ core: true, web: true, desktop: false, e2e: false, stress: false, server: false, queueCoreTests: '["a.test.ts"]' });
+    edit(a, 'again');
+    const coreOnly = commit();
+    expect(queueTests(second, coreOnly, start, cwd)).toEqual([a]);
+    git('checkout', '-q', second);
+    expect(queuePlan(affectedChecks([a]), false, [a, 'packages/core/test/protected-windows.test.ts'])).toMatchObject({ nativeWindows: true });
+    git('update-ref', 'refs/remotes/origin/main', start);
+    const output = join(cwd, '.git', 'plan');
+    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, 'changes.ts')], {
+      cwd, env: { ...process.env, GITHUB_EVENT_NAME: 'merge_group', BASE_SHA: first, GITHUB_OUTPUT: output, FORCE_CHECKS: 'false' },
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(readFileSync(output, 'utf8').split('\n')).toContain('queueCoreTests=["b.test.ts"]');
+    // Build the trees in the index so this also works without native symlink privileges.
+    for (const mode of ['100755', '120000']) {
+      git('update-index', '--cacheinfo', mode, git('rev-parse', 'HEAD:' + a), a);
+      const changed = git('commit-tree', git('write-tree'), '-p', second, '-m', 'mode');
+      expect(queueTests(second, changed, second, cwd), mode).toBeUndefined();
+    }
+    git('restore', '--staged', a);
+    const checks = affectedChecks([e, b]);
+    const jobs = queuePlan(checks, false, tests);
+    expect(jobs).toMatchObject({ ...plan(checks, 'queue'), portable: '[]', desktop: false, server: false, stress: false, queueCoreTests: '["b.test.ts"]' });
+
+    expect(queueTests(start, first, 'missing', cwd)).toBeUndefined();
+    expect(queueTests(second, first, start, cwd)).toBeUndefined();
+    edit('bun.lock');
+    const shared = commit();
+    edit(a, 'third');
+    const third = commit();
+    expect(queueTests(shared, third, start, cwd)).toBeUndefined();
+    git('mv', a, 'packages/core/test/c.test.ts');
+    const renamed = commit();
+    git('rm', b);
+    const removed = commit();
+    for (const [from, to] of [[third, renamed], [renamed, removed]] as const) {
+      expect(queueTests(from, to, from, cwd)).toBeUndefined();
+    }
+    expect(queuePlan(checks, true, undefined)).toEqual(plan(checks, 'queue', true));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('Core and E2E test entries are never imported as helpers or application inputs', () => {
+  const imports = grep(`(from |import[ (]|require[(])['"][^'"]*[.]test([.]ts)?['"]`);
+  expect(imports.filter(([file]) => /^(apps|packages|tests)\//.test(file))).toEqual([]);
+});
+
+test('the queue builds the installer only for the shell and the browser tests it launches', () => {
+  const shell = 'tests/e2e/shell.test.ts';
+  const browser = 'tests/e2e/inline-views.test.ts';
+  const select = (...files: string[]) => queuePlan(affectedChecks(files), false, files);
+  expect(select(browser)).toMatchObject({ desktop: false, e2e: true, e2eTypes: true, portable: '[]' });
+  expect(select(shell)).toMatchObject({ desktop: true, e2e: false, e2eTypes: true, portable: '[]' });
+  expect(select(shell, browser)).toMatchObject({ desktop: true, e2e: true, skipE2E: select(browser).skipE2E });
+  const launched = readFileSync(join(root, shell), 'utf8').match(/tests\/e2e\/[a-z-]+\.test\.ts/g);
+  expect(launched?.length).toBeGreaterThan(0);
+  for (const file of launched!) {
+    expect(select(file), file).toMatchObject({ desktop: true, e2e: true, portable: '[]' });
+  }
+  const unknown = 'tests/e2e/unknown.test.ts';
+  expect(select(unknown, browser)).toEqual(plan(affectedChecks([unknown, browser]), 'queue'));
+});
+
+test('only skip browser shards without a changed entry', () => {
+  const tests = ['tests/e2e/inline-views.test.ts', 'tests/e2e/phone-stop.test.ts'];
+  const checks = affectedChecks(tests);
+  const shards = assignShards(e2eFiles(), readDurations().seconds, 5);
+  const selected = queuePlan(checks, false, tests);
+  expect(selected.skipE2E?.length).toBeGreaterThan(0);
+  for (const [i, shard] of shards.entries()) {
+    expect(selected.skipE2E?.includes(String(i + 1))).toBe(!tests.some(file => shard.files.includes(file)));
+  }
 });

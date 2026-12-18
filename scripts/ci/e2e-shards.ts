@@ -19,7 +19,7 @@ export { assignShards, type Shard } from './shards.mts';
 const ROOT = join(import.meta.dir, '..', '..');
 const DURATIONS = join(import.meta.dir, 'e2e-durations.json');
 /** It runs against the installer in the desktop job. */
-const NATIVE = 'tests/e2e/shell.test.ts';
+export const NATIVE = 'tests/e2e/shell.test.ts';
 
 export type Durations = { refreshed: string; runs: string[]; seconds: Record<string, number> };
 
