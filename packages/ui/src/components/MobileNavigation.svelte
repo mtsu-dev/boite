@@ -22,7 +22,7 @@
   import { tabOnScreen } from '../lib/thread-tab-open';
   import { ADD_MENTION, addMention } from '../lib/composer-mention.svelte';
   import { projectMenu } from '../lib/project-menu';
-  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryMenu, categoryRollup, looseGroup } from '../lib/project-categories.svelte';
+  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryMenu, categoryCounts, looseGroup } from '../lib/project-categories.svelte';
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
   import Menu from './Menu.svelte';
@@ -596,7 +596,7 @@
             key: category.key, name: category.name, open,
             ontoggle: () => categoryFolds.toggle(category.key),
             onmenu: event => categoryMenu(event, category, grouped.categories, machines.map(each => each.store)),
-            rollup: open ? null : categoryRollup(category)
+            counts: open ? null : categoryCounts(category)
           }}>
             {@render projectRows(category.entries)}
             {#if category.entries.length === 0}<p class="empty">{strings.sidebar.emptyCategory}</p>{/if}
@@ -608,7 +608,7 @@
           <ProjectCardsSection kind="category" count={loose.entries.length} category={{
             key: '', name: loose.name, open, loose: true,
             ontoggle: () => categoryFolds.toggle(''),
-            rollup: open ? null : categoryRollup(loose)
+            counts: open ? null : categoryCounts(loose)
           }}>{@render projectRows(loose.entries)}</ProjectCardsSection>
         {:else}{@render projectRows(grouped.loose)}{/if}
         <ProjectShelf kind="archived" projects={shelved} {homonyms} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />

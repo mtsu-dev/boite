@@ -14,8 +14,8 @@ import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
 import type { CategoryChoice } from './project-menu';
 import { experimentOn } from './experiments.svelte';
-import { projectRollup } from './thread-state';
-import { rowAsks } from './status-order';
+import { storeNeeds } from './activity-feed';
+import { workingThread } from './recent.svelte';
 import { fill, strings } from './strings';
 import { projectKey, projectView, type ProjectEntry } from './project-view.svelte';
 import type { Store } from './store.svelte';
@@ -80,11 +80,20 @@ export function looseGroup(grouped: Categorized): CategoryGroup | null {
   return grouped.categories.length > 0 && grouped.loose.length > 0 ? { key: '', name: strings.sidebar.noCategory, entries: grouped.loose } : null;
 }
 
-/** What a folded category's head says beside its count: the most urgent state among its projects' threads, as a folded card's mark. */
-export function categoryRollup(group: CategoryGroup): ReturnType<typeof projectRollup> {
-  const owners = new Map(group.entries.flatMap(({ machine, project }) => machine.store.threadsOf(project.id).map(thread => [thread, machine.store] as const)));
-  const rollup = projectRollup([...owners.keys()], thread => rowAsks(owners.get(thread)!, thread.id));
-  return rollup && rollup.kind !== 'done' ? rollup : null;
+/** What a folded category's head counts over its projects' threads: those that need the user (`failed` of them failures), as a project card's count, and those at work. */
+export interface CategoryCounts { waiting: number; failed: number; working: number }
+
+export function categoryCounts(group: CategoryGroup): CategoryCounts | null {
+  const counts: CategoryCounts = { waiting: 0, failed: 0, working: 0 };
+  for (const { machine, project } of group.entries) {
+    const store = machine.store;
+    const threads = store.threadsOf(project.id);
+    const needs = storeNeeds(store, threads);
+    counts.waiting += needs.count;
+    counts.failed += needs.failed;
+    counts.working += threads.filter(thread => workingThread(store, thread)).length;
+  }
+  return counts.waiting + counts.working > 0 ? counts : null;
 }
 
 const FOLDS = 'boite.categoryFolds.v1';

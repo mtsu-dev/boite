@@ -2,10 +2,10 @@
   import type { Snippet } from 'svelte';
   import { Ellipsis, LoaderCircle, Pause } from '@lucide/svelte';
   import { projectThreadView } from '../lib/project-threads.svelte';
-  import type { projectRollup } from '../lib/thread-state';
+  import type { CategoryCounts } from '../lib/project-categories.svelte';
   import { strings } from '../lib/strings';
   import FoldHeader from './FoldHeader.svelte';
-  import ProjectRollup from './ProjectRollup.svelte';
+  import CategoryCounters from './CategoryCounters.svelte';
 
   /**
    * A section of project cards in the Projects view, on desktop and phone:
@@ -14,7 +14,7 @@
    * the cards stay mounted under the fold.
    * `category` is one of the user's own categories in the custom order
    * (lib/project-categories.svelte.ts): its name, its fold kept by the device,
-   * while folded the mark a folded project card shows (`rollup`), its menu
+   * while folded how many of its threads need the user or work (`counts`), its menu
    * (`onmenu`), and a head that drags (`ongrab`) and takes a dragged project
    * (`target`). `loose` is the fold of the projects in no category, under the
    * categories: it folds and takes a dragged project, but never moves.
@@ -28,7 +28,7 @@
     target?: boolean;
     lifted?: boolean;
     insert?: 'before' | 'after' | null;
-    rollup?: ReturnType<typeof projectRollup>;
+    counts?: CategoryCounts | null;
     onmenu?: (event: MouseEvent) => void;
     loose?: boolean;
   };
@@ -39,7 +39,7 @@
   const hint = $derived(kind === 'working' ? strings.sidebar.workingProjectsHint : kind === 'paused' ? strings.sidebar.pausedProjectsHint : undefined);
 </script>
 
-{#snippet rollupBadge()}{#if category?.rollup}<ProjectRollup rollup={category.rollup} />{/if}{/snippet}
+{#snippet countsBadge()}{#if category?.counts}<CategoryCounters counts={category.counts} name={category.name} />{/if}{/snippet}
 
 {#if kind === 'category' && category}
   <section class="section category" class:lifted={category.lifted} class:target={category.target} class:insert-before={category.insert === 'before'} class:insert-after={category.insert === 'after'}
@@ -50,7 +50,7 @@
       onpointerdown={(event) => { if (!(event.target instanceof Element && event.target.closest('.category-actions'))) category.ongrab?.(event); }}
       ondragstart={(event) => event.preventDefault()}
       oncontextmenu={(event) => { if (category.onmenu) { event.preventDefault(); category.onmenu(event); } }}>
-      <FoldHeader {label} {count} {open} controls={uid} testid="category-projects-toggle" onclick={category.ontoggle} badge={!open && category.rollup ? rollupBadge : undefined} />
+      <FoldHeader {label} {count} {open} controls={uid} testid="category-projects-toggle" onclick={category.ontoggle} badge={!open && category.counts ? countsBadge : undefined} />
       {#if category.onmenu}
         <button type="button" class="ghost small icon category-actions" data-testid="category-menu" title={strings.sidebar.categoryMenu} aria-label={strings.sidebar.categoryMenu}
           onclick={(event) => category.onmenu?.(event)}><Ellipsis size={15} /></button>

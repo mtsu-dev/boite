@@ -28,7 +28,7 @@
   import { ListFlip } from '../lib/list-flip';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { categoryDragKey, projectDrag, reorders, startProjectDrag } from '../lib/project-drag.svelte';
-  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryKeys, categoryMenu, categoryRollup, looseGroup, moveCategory, placeProject, type CategoryGroup } from '../lib/project-categories.svelte';
+  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryKeys, categoryMenu, categoryCounts, looseGroup, moveCategory, placeProject, type CategoryGroup } from '../lib/project-categories.svelte';
   import { activeProject, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
   import ProjectViews from './ProjectViews.svelte';
   import SharedProjectThreads from './shared/SharedProjectThreadsLoader.svelte';
@@ -511,7 +511,7 @@
             target: projectDrag.category === group.key,
             lifted: projectDrag.current === categoryDragKey(group.key),
             insert: projectDrag.over === categoryDragKey(group.key) ? (projectDrag.after ? 'after' : 'before') : null,
-            rollup: open ? null : categoryRollup(group)
+            counts: open ? null : categoryCounts(group)
           }}>
             {#each group.entries as entry (projectKey(entry))}{@render card(entry, group.entries)}{/each}
             {#if group.entries.length === 0}<p class="none" data-testid="category-empty">{strings.sidebar.emptyCategory}</p>{/if}
@@ -524,7 +524,7 @@
             key: '', name: loose.name, open, loose: true,
             ontoggle: () => categoryFolds.toggle(''),
             target: projectDrag.category === '',
-            rollup: open ? null : categoryRollup(loose)
+            counts: open ? null : categoryCounts(loose)
           }}>
             {#each loose.entries as entry (projectKey(entry))}{@render card(entry, loose.entries)}{/each}
           </ProjectCardsSection>

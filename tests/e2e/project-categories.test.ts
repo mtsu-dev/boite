@@ -80,3 +80,26 @@ test('a project dropped among an open category\'s cards joins it, and the projec
   await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts', 'project-categories-desktop.png'));
 }, 30_000);
+
+test('a folded category counts its threads that need the user or work apart from its projects', async () => {
+  await page.evaluate(`(async () => {
+    const s = ${store};
+    await s.setProjectCategory('p-notes', s.projectCategories.find(c => c.name === 'Later').id);
+    // The seed's p-boite asks the user twice; p-notes gets to work.
+    const notes = s.threadsOf('p-notes').map(t => t.id);
+    s.threads = s.threads.map(t => notes.includes(t.id) ? { ...t, status: 'running' } : t);
+  })()`);
+  await page.waitFor(`document.querySelector('${id('category-projects')}[data-category-name="Later"] [data-project-id="p-notes"]')`);
+  for (const name of ['Focus', 'Later']) await page.evaluate(`document.querySelector('${id('category-projects')}[data-category-name="${name}"] ${id('category-projects-toggle')}').click()`);
+  const head = (name: string) => `document.querySelector('${id('category-projects')}[data-category-name="${name}"] ${id('category-projects-toggle')}')`;
+  await page.waitFor(`${head('Focus')}.querySelector('${id('category-counts')}')?.dataset.state === 'waiting' && ${head('Later')}.querySelector('${id('category-counts')}')?.dataset.state === 'working'`);
+  expect(await page.evaluate(`${head('Focus')}.querySelector('.fold-count').textContent`)).toBe('2');
+  expect(await page.evaluate(`${head('Focus')}.querySelector('${id('category-counts')}').textContent`)).toBe('Needs you2');
+  expect(await page.evaluate(`${head('Later')}.querySelector('${id('category-counts')}').textContent`)).toBe('Working1');
+  expect(await page.evaluate(`${head('Later')}.querySelector('.fold-count').textContent`)).toBe('1');
+  await page.settleAnimations();
+  await page.screenshot(join(import.meta.dir, '.artifacts', 'project-categories-counts.png'));
+  await page.evaluate(`delete document.documentElement.dataset.theme`);
+  await page.settleAnimations();
+  await page.screenshot(join(import.meta.dir, '.artifacts', 'project-categories-counts-dark.png'));
+}, 30_000);
