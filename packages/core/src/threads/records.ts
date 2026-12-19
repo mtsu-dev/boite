@@ -108,6 +108,7 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     remoteSubagents: remoteSubagents === undefined && options?.delegationChanged ? null : remoteSubagents,
     retry: core.threads?.runner?.retryOf(thread.id) ?? core.threads?.resumes?.retryOf(thread.id) ?? null,
     recovery: core.threads?.resumes?.recoveryOf(thread) ?? null,
+    activityControls: thread.archived ? null : core.activity?.controls(thread.id) ?? null,
     pullRequestWatches: watches,
     wake: core.wakes?.of(thread.id) ?? null,
     // Null, not absent, once it comes back, as above.

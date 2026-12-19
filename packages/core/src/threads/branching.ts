@@ -404,17 +404,18 @@ export class ThreadBranching {
         this.#core.journal.putThread(thread);
         for (const turn of turns) this.#core.journal.putTurn(turn);
         messages.forEach((message, index) => write(message, copies[index]!));
-        // Published proofs start with a text part. Only rewrite its source when
-        // the command itself was copied, without decoding every message body.
+        // Remap references in copied proof and background compaction messages.
         const db = this.#core.journal.db;
-        const proofs = db.query<{ id: string; source: string }, [string]>(`
-          SELECT id, parts->>'$[0].proofSource.messageId' AS source FROM messages
-          WHERE thread_id = ? AND instr(parts, '"proofSource"') > 0`).all(thread.id);
-        if (proofs.length) {
+        const refs = db.query<{ id: string; path: string; source: string }, [string]>(`
+          SELECT id, path, json_extract(parts, path) AS source FROM (
+            SELECT id, parts, CASE WHEN instr(parts, '"type":"compaction"') > 0 AND role = 'system' THEN '$[0].fork.messageId' ELSE '$[0].proofSource.messageId' END AS path
+            FROM messages WHERE thread_id = ? AND (instr(parts, '"proofSource"') > 0 OR instr(parts, '"fork"') > 0)
+          ) WHERE json_extract(parts, path) IS NOT NULL`).all(thread.id);
+        if (refs.length) {
           const ids = new Map(messages.map((message, i) => [message.id, copies[i]!.id]));
-          for (const proof of proofs) {
-            const sourceId = ids.get(proof.source);
-            if (sourceId) db.query("UPDATE messages SET parts = json_set(parts, '$[0].proofSource.messageId', ?) WHERE id = ?").run(sourceId, proof.id);
+          for (const ref of refs) {
+            const sourceId = ids.get(ref.source);
+            if (sourceId) db.query('UPDATE messages SET parts = json_set(parts, ?, ?) WHERE id = ?').run(ref.path, sourceId, ref.id);
           }
         }
       },

@@ -221,9 +221,10 @@ export type MessagePart =
    * An immutable published file; resolve its bytes with artifacts.read, never as a disk path.
    * With `view` it is a page the agent published with `boite view`: a client draws it at the
    * end of its turn instead of a file card, and one that does not know the field still offers
-   * the download. `source` is as on a `file` part.
+   * the download. `source` is as on a `file` part. Automatic image copies carry only
+   * the paths in the answer that resolved to this file in `answerPaths`.
    */
-  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true; source?: string }
+  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true; source?: string; answerPaths?: string[] }
   /**
    * The model's reasoning as the provider streams it, folded in the UI. A page
    * asked with `compactThinking` sends a finished step past
@@ -333,10 +334,12 @@ export type MessagePart =
    * left after when it says so. Drawn as a divider in the timeline.
    * `background`: the summary was made ahead, on a copy of the session, and
    * the thread switched to it between turns (`backgroundCompaction`).
+   * `fork`: first part outside a native background summary. Fresh sessions
+   * can carry only the exchanges since this point.
    * `summary`: Boite asked the agent for it, the agent having no compaction
    * of its own; each fresh session starts from the newest one. Not drawn.
    */
-  | { type: 'compaction'; trigger: 'auto' | 'manual'; preTokens: number | null; postTokens: number | null; background?: true; summary?: string }
+  | { type: 'compaction'; trigger: 'auto' | 'manual'; preTokens: number | null; postTokens: number | null; background?: true; fork?: { messageId: string; partIndex: number }; summary?: string }
   /**
    * One of the user's own hooks ended the turn: it blocked the prompt, or told
    * the agent to stop. `event` is the agent's own name for the hook event. A

@@ -16,14 +16,15 @@ condition that already decides whether it is sent, and giving it a label in
 | Group | Where it is written | Blocks |
 | --- | --- | --- |
 | `every` | Ahead of each normal turn while Short answers is on (`threads/turn-context.ts`) | `every.shortAnswers` |
-| `agent` | The Boite guide, once a session (`agentGuide` in `agent-guide.ts`) | `agent.intro`, `agent.where`, `agent.pr`, `agent.done`, `agent.panel`, `agent.web`, `agent.windows`, `agent.desktop`, `agent.visuals`, `agent.view`, `agent.ask`, `agent.secrets`, `agent.state`, `agent.tasks`, `agent.goals`, `agent.projects`, `agent.skills`; read-only `agent.logs`, `agent.skillList`, `agent.plugins` |
+| `agent` | The Boite guide, once a session (`agentGuide` in `agent-guide.ts`) | `agent.intro`, `agent.where`, `agent.pr`, `agent.done`, `agent.panel`, `agent.web`, `agent.windows`, `agent.desktop`, `agent.visuals`, `agent.view`, `agent.decisions`, `agent.ask`, `agent.secrets`, `agent.state`, `agent.tasks`, `agent.goals`, `agent.projects`, `agent.skills`; read-only `agent.logs`, `agent.skillList`, `agent.plugins` |
 | `mochi` | A mochi's own prompt (`mochiGuide`), and its context block while the guide is off (`unguidedMochiGuide`) | `mochi.intro`, `mochi.who`, `mochi.talk`, `mochi.alone`, `mochi.memory`, `mochi.wakes`, `mochi.threads`, `mochi.teams`, `mochi.tools`, `mochi.settings` |
 | `delegation` | The subagents guide and reminders (`delegation/guide.ts`) | `delegation.head`, `delegation.off`, `delegation.brief`, `delegation.results`, `delegation.workflow`, `delegation.council`, `delegation.reminderWorkflow`, `delegation.reminderDelegate`; read-only `delegation.spawn`, `delegation.pausedByOwner`, `delegation.pausedByAgent`, `delegation.pausedByRestart`, `delegation.pausedByStop`, `delegation.role`, `delegation.workflowStep`, `delegation.reviewer`, `delegation.councilMember`, `delegation.routineApart` |
 | `coordination` | The coordination guide (`coordinationGuide` in `coordination-letter.ts`) | `coordination.guide`, `coordination.contactsList`, `coordination.contactsAsk`, `coordination.contactsSelf`, `coordination.contactsLimits`; read-only `coordination.paused` |
 
 A block keeps its condition: `agent.done` only in a top-level conversation,
 `agent.desktop` only on Linux, `agent.ask` while asynchronous questions are on,
-`agent.goals` while automatic goals are on, `mochi.teams` when the build runs
+`agent.goals` while automatic goals are on, `agent.decisions` while the
+`decisions-note` experiment is on, `mochi.teams` when the build runs
 Teams, `delegation.off` when subagents are off, the reminders on a request
 that names workflows, subagents or a council, and each contacts block in the
 case `coordinationGuide` picks it. An edit replaces the text only where the

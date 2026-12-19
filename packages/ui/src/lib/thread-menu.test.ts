@@ -227,3 +227,16 @@ test('a picked time hides the thread until then, and Show now lists it again', (
   expect(pickThreadAction(store, thread(), 'unsnooze', { rename })).toBe(true);
   expect(store.client.call).toHaveBeenLastCalledWith('threads.snooze', { threadId: 't1', until: null });
 });
+
+test('a phone row uses the owning machine for activity, snooze and retention', () => {
+  const store = Object.assign(stub(), { settings: { threadDoneRetentionDays: 0, threadDeletionRetentionDays: 1 } });
+  const row = thread({ activityControls: { loop: 'paused' }, snoozedUntil: Date.now() + 60_000 });
+  const menu = threadMenuItems(store, row, { phone: true, shortcuts: true, destinations: true, showDone: true });
+  expect(menu.map(item => item.id)).toEqual(expect.arrayContaining(['resume-loop', 'unsnooze', 'archive']));
+  expect(menu.find(item => item.id === 'done')?.hint).toContain('No automatic deletion');
+  expect(menu.find(item => item.id === 'delete')?.hint).toContain('Purged after 1 day');
+  pickThreadAction(store, row, 'resume-loop', { rename: vi.fn() });
+  expect(store.client.call).toHaveBeenCalledWith('threads.activity.control', { threadId: 't1', kind: 'loop', action: 'resume' });
+  Object.assign(store, { connection: 'offline' });
+  expect(threadMenuItems(store, row, { phone: true, shortcuts: true }).some(item => item.id === 'resume-loop')).toBe(false);
+});

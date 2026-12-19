@@ -325,6 +325,8 @@ export interface ThreadSummary {
   retry?: ThreadRetry | null;
   /** The interrupted turn the owner can resume without resending its request. */
   recovery?: ThreadRecovery | null;
+  /** Controls for list rows. Prompts and iteration history stay in the open conversation. */
+  activityControls?: ActivityControls | null;
   /**
    * The wake the agent asked for with its ScheduleWakeup tool, which the core
    * keeps across restarts and opens as a turn when it is due (`ThreadWake`).
@@ -491,6 +493,16 @@ export interface ThreadActivity {
   loop: { prompt: string; intervalMs: number; maxIterations?: number | null; status: 'active' | 'paused' | 'complete'; iterations: number; nextRunAt: number | null; error: string | null; history?: ActivityIteration[] } | null;
   tasks: AgentTask[];
   tasksDismissed?: boolean;
+}
+
+export type ActivityControls = Partial<Record<'goal' | 'loop', 'active' | 'paused'>>;
+
+export function activityControls(activity?: ThreadActivity): ActivityControls | null {
+  const { goal, loop } = activity ?? {};
+  const controls: ActivityControls = {};
+  if (goal && goal.status !== 'complete' && !goal.blocked) controls.goal = goal.status;
+  if (loop && loop.status !== 'complete' && !(loop.status === 'paused' && loop.maxIterations && loop.iterations >= loop.maxIterations)) controls.loop = loop.status;
+  return controls.goal || controls.loop ? controls : null;
 }
 
 export interface ActivityIteration {

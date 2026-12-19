@@ -1,4 +1,4 @@
-import { TRACE_LIMIT, lastAgentText, requestExcerpt, requestKind, type ProviderInstallState, type RpcEventName, type ThreadId, type TurnId } from '@boite/contracts';
+import { MAX_ANSWER_IMAGES, TRACE_LIMIT, lastAgentText, requestExcerpt, requestKind, type ProviderInstallState, type RpcEventName, type ThreadId, type TurnId } from '@boite/contracts';
 import { proxyRevision } from './proxy-revision';
 import type { Client, EventHandler } from '../client';
 import { noteThisComputer } from '../device';
@@ -251,7 +251,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     const held = [...threads.threadSnapshots(threadId)];
     if (held.length) return lastAgentText(held[0]!.messages.filter(message => message.turnId === turnId));
     if (!current()) return null;
-    const thread = await client.call('threads.get', { threadId, limit: 4, ...lightPage(ctx) });
+    const thread = await client.call('threads.get', { threadId, limit: 4 + MAX_ANSWER_IMAGES, ...lightPage(ctx) });
     return lastAgentText(thread.messages.filter(message => message.turnId === turnId));
   };
 

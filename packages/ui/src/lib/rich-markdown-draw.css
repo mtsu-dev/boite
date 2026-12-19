@@ -123,7 +123,7 @@ div.md-math:not(.md-drawn) { white-space: pre-wrap; }
   cursor: help;
 }
 
-/* ```steps, ```options, ```bars and ```stats (lib/native-blocks.ts): drawn
+/* ```steps, ```options, ```bars, ```stats and ```decisions (lib/native-blocks.ts): drawn
    from their lines with the app's own tokens, no frame of their own. The
    accent marks the highlighted item only. */
 /* No container query here: a size container has no width of its own, so one
@@ -178,6 +178,14 @@ div.md-math:not(.md-drawn) { white-space: pre-wrap; }
 .md-option { padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
 .md-option.md-accent { border-color: var(--color-accent); background: var(--color-accent-soft); }
 .md-option.md-accent .md-native-title { font-weight: 600; }
+
+/* A ```decisions block read outside an answer (an answer draws its own as a
+   note under its body, UnaskedChoices.svelte): the same quiet note, the
+   other reading as its muted detail. */
+.md-decisions-note { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; }
+.md-decisions-title { margin: 0 0 6px; color: var(--color-subtle); }
+.md-decisions { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.md-decision .md-native-title { font-weight: 400; }
 
 /* Each row is its own grid with the same columns: the label takes a share of
    the row and the value the width of the longest one (`--md-bar-value`, set

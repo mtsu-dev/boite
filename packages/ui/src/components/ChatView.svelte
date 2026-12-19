@@ -37,6 +37,7 @@
   import { restingTurn } from '../lib/resting-turn';
   import { backdropEntry } from '../lib/backdrop-entry.svelte';
   import { machineMoveLocks } from '@boite/contracts';
+  import { provideComposerReach } from '../lib/composer-reach';
 
   /**
    * `locked`: the conversation reads but takes nothing more, said in place of the composer (an archived agent's).
@@ -101,6 +102,9 @@
     ? restingTurn(thread.turns) : null);
   // The timeline still needs agent messages after reload, even with settings hidden.
   let threadId = $derived(thread?.id);
+  /** The composer is drawn (the markup below): a message that writes into it asks first (`lib/composer-reach.ts`). */
+  const composes = $derived(!locked && !thread?.archived && !thread?.teamId && !machineMoveLocks(thread?.machineMove));
+  provideComposerReach(() => composes);
   let agentSession = $derived(!!thread?.agentSessionId);
   /** A team's chat runs no agent: no coordination letters, and its own composer (`teams/TeamChat.svelte`). A council's salon neither (`council/CouncilSalon.svelte`). */
   let teamChat = $derived(!!thread?.teamId || !!thread?.councilId);
@@ -245,7 +249,7 @@
       <DoneThreadNotice {store} threadId={thread.id} removal={thread.worktreeRemoved ?? null} />
     {:else}
       {#if thread?.machineMove}<ThreadMachineMoveNotice {store} threadId={thread.id} move={thread.machineMove} />{/if}
-      {#if !thread?.teamId && !machineMoveLocks(thread?.machineMove)}<Composer {store} centered={!thread && !sending} notice={stopNotice} />{/if}
+      {#if composes}<Composer {store} centered={!thread && !sending} notice={stopNotice} />{/if}
     {/if}
 
     <!-- The draft's heading and composer are one block in the middle of the

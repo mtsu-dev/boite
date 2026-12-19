@@ -1,6 +1,7 @@
 import { afterEach, expect, vi } from 'vitest';
-import { flushSync } from 'svelte';
+import { flushSync, tick } from 'svelte';
 import { store } from '../lib/store.svelte';
+import { workspace } from '../lib/workspace.svelte';
 import { confirm } from '../lib/confirm.svelte';
 import { mountOnFake, press, query, test, waitFor } from '../test/app';
 
@@ -181,6 +182,28 @@ test('typing in a phone answer leaves the message draft alone and survives foldi
   await openQuestion();
   expect(query<HTMLInputElement>(field).value).toBe('Tomorrow');
   expect(query<HTMLTextAreaElement>('[data-testid=composer-input]').value).toBe('');
+});
+
+test('one sidebar click returns the keyboard to the open conversation before its refresh finishes', async ({ app: _app }) => {
+  const row = query<HTMLButtonElement>('[data-testid=sidebar] [data-testid=thread-row][aria-current=page]');
+  const field = query<HTMLTextAreaElement>('[data-testid=composer-input]');
+  field.value = 'Half a thought';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  let finish!: () => void;
+  const refresh = new Promise<void>(resolve => { finish = resolve; });
+  vi.spyOn(store, 'open').mockReturnValueOnce(refresh);
+  const select = vi.spyOn(workspace, 'select');
+  row.focus();
+  row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  await waitFor(() => document.activeElement === field);
+  expect(field.value).toBe('Half a thought');
+
+  const gear = query<HTMLButtonElement>('[data-testid=nav-settings]');
+  gear.focus();
+  finish();
+  await select.mock.results[0]!.value;
+  await tick();
+  expect(document.activeElement).toBe(gear);
 });
 
 test('desktop navigation and overlay dismissal retain composer focus', async ({ app: _app }) => {

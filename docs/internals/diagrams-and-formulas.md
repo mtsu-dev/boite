@@ -3,7 +3,7 @@
 An answer, a reasoning block, a plan, a side answer, a Markdown preview
 and the Agents page draw the blocks the Markdown engine
 (`packages/ui/src/lib/markdown.ts`) marks: Mermaid diagrams, LaTeX formulas
-and view blocks everywhere, plus four native blocks drawn from plain
+and view blocks everywhere, plus five native blocks drawn from plain
 lines in rich `Prose` rendering ([native blocks](#native-blocks); in reasoning
 they stay code). A block holds a placeholder until its
 drawing is ready, and shows its source when the drawing fails or never loads.
@@ -16,7 +16,7 @@ drawing is ready, and shows its source when the drawing fails or never loads.
 | `$$…$$`, `\[…\]` or a ```` ```math ```` block | a display formula |
 | `\(…\)` | a formula in the line |
 | ```` ```view ```` fenced block of HTML, SVG, CSS and script | a page in a sandboxed frame ([view blocks](#view-blocks)) |
-| ```` ```steps ````, ```` ```options ````, ```` ```bars ````, ```` ```stats ```` fenced block | elements the client builds ([native blocks](#native-blocks)) |
+| ```` ```steps ````, ```` ```options ````, ```` ```bars ````, ```` ```stats ````, ```` ```decisions ```` fenced block | elements the client builds ([native blocks](#native-blocks)) |
 | `$…$` | text: a price or `$PATH` stays as written |
 
 `$$` and `\[` open a display formula on a line of their own when the closing
@@ -138,7 +138,7 @@ plans, side answers, tool Markdown previews, council and team chat, when Chat
 files and previews or direct links is on); elsewhere, reasoning included, they
 stay code.
 
-One grammar serves all four. A line is an item and blank lines are skipped; `|`
+One grammar serves all five. A line is an item and blank lines are skipped; `|`
 splits its fields and `\|` is a literal pipe; a leading `* ` highlights the
 item in the accent, setting `aria-current="step"` when one step is highlighted
 and adding a visually hidden localized cue (`Highlighted` / `Mis en avant`) on
@@ -183,6 +183,45 @@ formula inside a block still copies whole, as its TeX. A bubble or a run of text
 width. Options and stats are cards that wrap on their own (an auto-fit grid);
 under 720px a bar's track goes below its label and value, and a value is drawn at
 most 14 characters wide, cut with an ellipsis, its whole text in a tooltip.
+
+### Choices the agent made unasked
+
+```` ```decisions ```` uses the same grammar, `[* ]chosen [\| other reading]`,
+with a different place. In an answer (`lib/unasked-choices.ts`) a closed,
+top-level block leaves the text once the part has settled (the message is no
+longer streaming, or the part is `complete`) and its rows become one note under
+the whole message (`components/UnaskedChoices.svelte`), drawn by the row that
+draws the message's end. The note keeps the first `MAX_CHOICES` (three) rows of
+the message, and find reads that same list. The cut waits for the settle on purpose: the streaming
+readers (`ParagraphScan`, `TextCutScan`) assume a part only grows, and a
+settled part that shrinks makes them read it again from the start. While it
+streams, an open block shows the native placeholder like the other four. In a
+settled block a line that does not fit is dropped; with no line left the block
+draws no note at all, so a malformed fence never leaves a stray code block. A
+block nested in another fence, or still open, stays text. Copying an answer
+leaves a settled block out too (`copiedText`). `lib/decisions-fence.ts` finds
+the blocks without reading their rows, so the timeline rows and the command
+palette, both part of the boot, cut and copy without loading the native
+blocks' grammar. A row's other
+reading is a button that appends `Take the other reading: <other>` to the
+composer draft (`appendComposerText`), puts the caret at its end and focuses
+the box; nothing is sent. Where the chat draws no composer (archived, locked,
+a team thread, a machine move), `ChatView` says so through
+`lib/composer-reach.ts` and the reading is plain text, its "or" read aloud.
+A notification's excerpt drops the block too (`unfence` in
+`packages/contracts/src/notification-text.ts`). The note starts closed: a pill counts the choices
+(`chat.choices.one` / `many`) and toggles a drawer with `aria-expanded`; the
+closed drawer is `inert`. The drawer carries `data-fold`, and the note
+registers an opener in `revealFold` (`lib/find.ts`): the find bar and the
+palette's search jump call `unfold` on a hit inside a closed note, wait a tick
+and then scroll to it. Outside an answer (a Markdown preview, a plan) the
+block draws like `options` rows under the same title. The agent is told about
+it by the editable `agent.decisions` instruction (`UNASKED_CHOICES`), which
+sets a high bar (a choice that changes scope, behaviour, data or UX; at most
+three lines) and costs no extra model call. The instruction is only sent while
+the `decisions-note` experiment is on
+([experiments](experiments.md#choices-you-didnt-ask-for)); the drawing is not
+gated, so notes written meanwhile stay.
 
 ## What the agent is told
 

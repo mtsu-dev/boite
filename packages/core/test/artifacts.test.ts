@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { writeFileSync, rmSync, openSync, ftruncateSync, closeSync, readdirSync, utimesSync, mkdirSync } from 'node:fs';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { symlinkSync, writeFileSync, rmSync, openSync, ftruncateSync, closeSync, readdirSync, utimesSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_ENV, ARTIFACT_MAX_BYTES, FILE_TICKET_TTL_MS, secretMask, type Message } from '@boite/contracts';
+import { AGENT_ENV, ARTIFACT_MAX_BYTES, FILE_TICKET_TTL_MS, secretMask, viewAt, type Message } from '@boite/contracts';
 import { Journal } from '../src/journal.ts';
 import { FileTickets } from '../src/workdir.ts';
 import { readArtifact } from '../src/artifacts.ts';
@@ -25,6 +25,229 @@ beforeEach(async () => {
   await waitFor(() => harness.core.threads.require(threadId).status === 'idle');
 });
 afterEach(async () => { agent?.close(); await harness?.stop(); });
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+
+test('standalone project images in a completed answer survive source removal without attach', async () => {
+  const dir = join(harness.dataDir, 'shots');
+  mkdirSync(dir);
+  const a = join(dir, 'a.png');
+  writeFileSync(a, png);
+  writeFileSync(join(dir, 'b copy.png'), png);
+  const prompt = [
+    'Screens', '', `![A](${a})`, '', '![Again](./shots/a.png)', '',
+    '![B](<shots/b copy.png>)', '', '![](shots/b%20copy.png)',
+  ].join('\n');
+  const turn = await client.call('turns.start', { threadId, prompt });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  rmSync(dir, { recursive: true });
+  const { messages } = await client.call('threads.get', { threadId });
+  const images = messages.filter(m => m.turnId === turn.id && m.role === 'assistant')
+    .flatMap(m => m.parts).filter(p => p.type === 'file' || p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(['shots/a.png', 'shots/b copy.png']);
+  const cards = messages.filter(m => m.turnId === turn.id);
+  const aCard = viewAt(cards, a);
+  expect(aCard?.parts[0]).toBe(images[0]!);
+  expect(viewAt(cards, './shots/a.png')).toBe(aCard);
+  expect(viewAt(cards, join(harness.dataDir, 'missing/shots/a.png'))).toBeNull();
+  expect(viewAt(cards, '/outside/shots/a.png')).toBeNull();
+  expect(viewAt(cards, 'a.png')).toBeNull();
+  const image = images[0]!;
+  if (image.type !== 'artifact') throw new Error('missing snapshot');
+  const messageId = messages.find(m => m.parts.includes(image))!.id;
+  const content = await client.call('artifacts.read', { threadId, messageId, artifactId: image.id });
+  const response = await fetch(new URL(content.url, harness.url.replace(/^ws/, 'http')));
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+});
+
+test('image examples, remote URLs, bad files and paths outside the folder stay links', async () => {
+  const root = harness.dataDir;
+  writeFileSync(join(root, 'real.png'), png);
+  writeFileSync(join(root, 'empty.png'), '');
+  writeFileSync(join(root, 'fake.png'), 'text instead of image bytes');
+  const outside = root + '.png';
+  writeFileSync(outside, png);
+  try {
+    if (process.platform !== 'win32') symlinkSync(outside, join(root, 'link.png'));
+    const prompt = [
+      '~~~md', '![](real.png)', '~~~', '```', '![](real.png)', '```',
+      '', '  ## The character `', 'Example `', '![](real.png)', '` to copy.', '',
+      '## The character `', 'Example `', '![](real.png)', '` to copy.', 'Use `` with `', '![](real.png)', '`` here.',
+      'inline ![](real.png)', '    ![](real.png)', '![](https://example.test/real.png)',
+      '![](missing.png)', '![](empty.png)', '![](fake.png)', '![](link.png)', `![](<${outside}>)`,
+    ].join('\n');
+    const turn = await client.call('turns.start', { threadId, prompt });
+    await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+    expect([...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+      .flatMap(m => m.parts).filter(p => p.type === 'artifact' || p.type === 'file')).toEqual([]);
+  } finally { rmSync(outside); }
+});
+
+test.each([
+  ['a list fence', '- ```md\n  ![](hidden.png)\n  ```'],
+  ['a fence after display math', '$$\na\n~~~+b\n$$\n~~~\n![](hidden.png)\n~~~'],
+])('%s protects the example and closes before the next image', async (_, example) => {
+  for (const name of ['hidden.png', 'result.png']) writeFileSync(join(harness.dataDir, name), png);
+  const prompt = 'Gallery\n' + example + '\n\n![](result.png)';
+  const turn = await client.call('turns.start', { threadId, prompt });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(['result.png']);
+});
+
+test('a gallery keeps distinct files, the final answer and any explicit attachment', async () => {
+  const paths = ['pic.png', ...Array.from({ length: 9 }, (_, i) => `v${i + 1}/pic.png`)];
+  for (const [index, path] of paths.entries()) {
+    mkdirSync(join(harness.dataDir, `v${index}`));
+    writeFileSync(join(harness.dataDir, path), png);
+  }
+  mkdirSync(join(harness.dataDir, 'branch'));
+  writeFileSync(join(harness.dataDir, 'branch/fresh.png'), png);
+  writeFileSync(join(harness.dataDir, 'fresh.png'), png);
+  const misses = Array.from({ length: 23 }, (_, i) => `missing${i}.png`);
+  const prompt = '[permission]\nGallery\n\n' + ['fresh.png', ...misses, ...paths].map(path => `![](${path})`).join('\n\n');
+  await client.call('threads.subscribe', { threadId });
+  const requested = client.next('permission.requested');
+  const turn = await client.call('turns.start', { threadId, prompt });
+  const permission = await requested;
+  await agent.call('artifacts.publish', { threadId, path: 'branch/fresh.png' });
+  await agent.call('artifacts.publish', { threadId, path: paths[0]! });
+  await client.call('permissions.answer', { requestId: permission.id, decision: 'allow' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const files = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact' || p.type === 'file');
+  expect(files.map(p => p.source)).toEqual(['branch/fresh.png', ...paths]);
+  expect(turnResult(harness.core, harness.core.journal.getTurn(turn.id))).toContain('Gallery');
+});
+
+test('automatic image limits count oversized attempts and cap the gallery', async () => {
+  const fd = openSync(join(harness.dataDir, 'large.png'), 'w');
+  try { ftruncateSync(fd, 65 * 1024 * 1024); } finally { closeSync(fd); }
+  const paths = Array.from({ length: 18 }, (_, i) => `${i}.png`);
+  for (const path of paths) writeFileSync(join(harness.dataDir, path), png);
+  const missing = Array.from({ length: 15 }, (_, i) => `missing${i}.png`);
+  const prompt = ['Cards', ...['large.png', ...missing, ...paths].map(path => `![](${path})`)].join('\n');
+  const turn = await client.call('turns.start', { threadId, prompt });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(paths.slice(0, 16));
+}, 15000);
+
+test('a failed image reply leaves no automatic copy', async () => {
+  writeFileSync(join(harness.dataDir, 'pic.png'), png);
+  const turn = await client.call('turns.start', { threadId, prompt: 'Example\n![](pic.png)\n[error]' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'error');
+  expect([...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
+});
+
+test('incognito answers leave no automatic image in the persistent store', async () => {
+  const { accountId } = harness.core.threads.require(threadId);
+  const thread = await client.call('threads.create', {
+    projectId: harness.core.projects.drafts().id, accountId, providerId: 'echo', incognito: true,
+  });
+  const dir = join(harness.dataDir, 'artifacts');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(thread.cwd, 'private.png'), png);
+  const turn = await client.call('turns.start', { threadId: thread.id, prompt: 'Private\n![](private.png)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+test('AVIF accepts compatible brands only inside the declared file type box', async () => {
+  const header = Buffer.from('00000018667479706d696631000000006d69663161766966', 'hex');
+  writeFileSync(join(harness.dataDir, 'valid.avif'), header);
+  header.writeUInt32BE(20);
+  writeFileSync(join(harness.dataDir, 'other.avif'), header);
+  const turn = await client.call('turns.start', { threadId, prompt: 'Files\n![](other.avif)\n![](valid.avif)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(['valid.avif']);
+});
+
+test('a BMP header needs a plausible size and pixel offset, not just the two signature bytes', async () => {
+  const bmp = Buffer.from('424d3a0000000000000036000000280000000100000001000000010018000000000004000000000000000000000000000000000000000000ff00', 'hex');
+  writeFileSync(join(harness.dataDir, 'valid.bmp'), bmp);
+  writeFileSync(join(harness.dataDir, 'report.bmp'), 'BMW maintenance report');
+  const turn = await client.call('turns.start', { threadId, prompt: 'Files\n![](report.bmp)\n![](valid.bmp)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const images = [...harness.core.journal.walkTurnMessages(threadId, turn.id)]
+    .flatMap(m => m.parts).filter(p => p.type === 'artifact');
+  expect(images.map(p => p.source)).toEqual(['valid.bmp']);
+});
+
+test.skipIf(process.platform === 'win32')('a timestamp in a local image name can contain a colon', async () => {
+  writeFileSync(join(harness.dataDir, '12:30.png'), png);
+  const turn = await client.call('turns.start', { threadId, prompt: 'Shot\n![](12:30.png)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  const parts = [...harness.core.journal.walkTurnMessages(threadId, turn.id)].flatMap(m => m.parts);
+  expect(parts.some(p => p.type === 'artifact' && p.source === '12:30.png')).toBe(true);
+});
+
+test('a change of folder during the first copy cannot publish the next image from the new folder', async () => {
+  const { core, dataDir } = harness;
+  const cwd = join(dataDir, 'moved');
+  mkdirSync(cwd);
+  writeFileSync(join(dataDir, 'first.png'), png);
+  writeFileSync(join(cwd, 'second.png'), png);
+  const file = core.sharedAccess.file.bind(core.sharedAccess);
+  const move = spyOn(core.sharedAccess, 'file').mockImplementation((id, path, action, ...args) => {
+    const permit = file(id, path, action, ...args);
+    if (action === 'publish') core.journal.putThread({ ...core.threads.require(id), cwd });
+    return permit;
+  });
+  try {
+    const turn = await client.call('turns.start', { threadId, prompt: 'Gallery\n![](first.png)\n![](second.png)' });
+    await waitFor(() => core.journal.getTurn(turn.id)?.status === 'done');
+    await waitFor(() => readdirSync(join(dataDir, 'artifacts')).length === 0);
+  } finally { move.mockRestore(); }
+});
+
+test.each(['first.png', 'pic.png'])('Stop during the copy of %s discards the whole gallery', async stopped => {
+  const { core, dataDir } = harness;
+  writeFileSync(join(dataDir, 'first.png'), png);
+  writeFileSync(join(dataDir, 'pic.png'), png);
+  const file = core.sharedAccess.file.bind(core.sharedAccess);
+  const stop = spyOn(core.sharedAccess, 'file').mockImplementation((id, path, action, ...args) => {
+    const permit = file(id, path, action, ...args);
+    if (action === 'publish' && path === stopped) core.journal.requestStop(core.journal.runningTurn(id)!.id);
+    return permit;
+  });
+  try {
+    const turn = await client.call('turns.start', { threadId, prompt: 'Example\n![](first.png)\n![](pic.png)' });
+    await waitFor(() => core.journal.getTurn(turn.id)?.status === 'stopped');
+    expect([...core.journal.walkTurnMessages(threadId, turn.id)]
+      .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
+    await waitFor(() => readdirSync(join(dataDir, 'artifacts')).length === 0);
+  } finally { stop.mockRestore(); }
+});
+
+test('a failed gallery write leaves no partial messages or files and the turn still finishes', async () => {
+  const { core, dataDir } = harness;
+  for (const name of ['first.png', 'last.png']) writeFileSync(join(dataDir, name), png);
+  const put = core.journal.putMessage.bind(core.journal);
+  let writes = 0;
+  const write = spyOn(core.journal, 'putMessage').mockImplementation(message => {
+    if (message.parts[0]?.type === 'artifact' && ++writes === 2) throw new Error('injected gallery failure');
+    return put(message);
+  });
+  const published: string[] = [];
+  core.bus.onCommitted((name, event) => {
+    if (name === 'message.started' && (event as Message).parts[0]?.type === 'artifact') published.push((event as Message).id);
+  });
+  try {
+    const turn = await client.call('turns.start', { threadId, prompt: 'Gallery\n![](first.png)\n![](last.png)' });
+    await waitFor(() => core.journal.getTurn(turn.id)?.status === 'done');
+    expect(writes).toBe(2);
+    expect(published).toEqual([]);
+    expect([...core.journal.walkTurnMessages(threadId, turn.id)]
+      .flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
+    await waitFor(() => readdirSync(join(dataDir, 'artifacts')).length === 0);
+  } finally { write.mockRestore(); }
+});
 
 test('snapshot tickets evict old reports under the shared budget and expire even after being read', () => {
   const tickets = new FileTickets();

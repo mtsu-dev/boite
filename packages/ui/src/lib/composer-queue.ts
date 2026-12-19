@@ -25,6 +25,16 @@ export function emptyBox(state: ComposerState): void {
 }
 
 /**
+ * A queue drain still shows the batch it is sending. When that send comes back
+ * as one entry at the head of the queue, the batch leaves first, so no saved
+ * snapshot holds both and a reload cannot send the prompts twice.
+ */
+export function takeOutgoing(state: Pick<ComposerState, 'queued' | 'outgoing'>): void {
+  if (state.outgoing) state.queued.splice(0, state.outgoing);
+  state.outgoing = 0;
+}
+
+/**
  * A prompt the core refused, or whose send was lost, back where it can be sent
  * again. An empty box takes it. A box already holding the next prompt keeps
  * that one, and this one waits, held, at the head of the queue.

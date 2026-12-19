@@ -1,6 +1,6 @@
 import { RpcErrorCode, PREVIEW_REFERENCES_PER_TURN, DESIGN_PIN_REFERENCES_PER_TURN, isDesignPinReference, previewReferencesError, threadActive, type PreviewReference, type RpcParams } from '@boite/contracts';
 import type { Attachment, ExperimentId, Message, MessageId, MessagePart, SentFrom, ThreadId, ThreadSummary, Turn, TurnInFlightData } from '@boite/contracts';
-import { SENDING_PREFIX, sentPrompt } from '../composer-queue';
+import { SENDING_PREFIX, sentPrompt, takeOutgoing } from '../composer-queue';
 import { checkpoint } from '../composer-history';
 import { restorePreviewMentions } from '../preview-mentions';
 import { composerActivity, isComposerActivity } from '@boite/contracts';
@@ -62,16 +62,6 @@ function turnInFlight(error: unknown): TurnInFlightData | null {
   if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.Refused) return null;
   const data = error.data as Partial<TurnInFlightData> | null | undefined;
   return data?.reason === 'turn-in-flight' && data.thread ? data as TurnInFlightData : null;
-}
-
-/**
- * A queue drain still shows the batch it is sending. When that send comes back
- * as one entry at the head of the queue, the batch leaves first, so no saved
- * snapshot holds both and a reload cannot send the prompts twice.
- */
-function takeOutgoing(state: { queued: QueuedPrompt[]; outgoing?: number }): void {
-  if (state.outgoing) state.queued.splice(0, state.outgoing);
-  state.outgoing = 0;
 }
 
 /** The unsent prompt of each thread, and the send path that turns one into a turn. */
@@ -327,14 +317,18 @@ export class Composer {
     draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
   }
 
-  /** Add reviewed context to this machine's unsent draft without queuing a turn. */
+  /**
+   * Adds `text` as a paragraph of this machine's unsent draft, caret after it,
+   * without queuing a turn: the draft is kept as a typed one is.
+   */
   appendComposerText(threadId: string, text: string): void {
     if (!text.trim()) return;
-    this.composerStates[threadId] ??= {
-      text: '', attachments: [], queued: [], sending: false, paused: false
-    };
+    const before = this.composerStates[threadId]?.text.trimEnd() ?? '';
+    const value = before ? `${before}\n\n${text}` : text;
+    this.editComposerText(threadId, value);
     const draft = this.composerStates[threadId]!;
-    draft.text = draft.text ? `${draft.text}\n\n${text}` : text;
+    draft.selection = { start: value.length, end: value.length };
+    draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
   }
 
   /**

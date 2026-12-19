@@ -264,6 +264,12 @@ type `opus orchard` to find Orchard conversations that used Opus.
 You can type right after the shortcut: the keys go to the search, not to
 the message box, even while it opens.
 
+A project result lists its conversations on that machine, including Done and
+Archived. Type to filter them. The back arrow or Esc returns to your search.
+Your open conversation and draft stay in place until you choose a conversation.
+The section headings and Enter key hint distinguish opening a conversation,
+jumping to a matching passage and running a command.
+
 Mentions in messages, at the end of the list, shows the best matching message
 in each conversation, including archives. It arrives last, so the rows above
 never move under the pointer or Enter. Put a phrase in double quotes, or in « » guillemets, to find its words together.
@@ -428,8 +434,9 @@ replaced.
 
 - Rename a conversation with Rename in its conversation menu, in the header, or with F2:
   on its row in the sidebar it renames that row, anywhere else the open conversation. In the header, Enter keeps the new title; Escape keeps the old
-  one and puts the cursor back in the message box. A double click on a row opens the conversation and puts
-  the cursor in its message box.
+  one and puts the cursor back in the message box.
+- On a computer, click a conversation in the sidebar to type in its message box.
+  Click the open conversation again to return to the box without losing your place in the chat.
 - Choose Copy conversation ID in the conversation menu to put the conversation's ID on the clipboard.
 - Pin and Unpin, in the conversation menu, pin a conversation in the sidebar or release
   it. Move to a project, in the same menu, moves a conversation to another
@@ -490,6 +497,11 @@ The time must be in the future and within a year.
   or moving it to another machine cancels the hide.
 - Incognito and archived conversations cannot be hidden.
 
+Hold Shift over a conversation or press Shift on a focused row, then Tab to
+the shortcuts. Pause or resume a goal or loop, hide the conversation until
+later, copy its machine-qualified link or archive it. Pausing an activity
+prevents the next iteration. On a phone, press and hold the row for its menu.
+
 ## Done, archived and deleted
 
 - Mark done moves a conversation to the Done group; its toast says the day the
@@ -516,8 +528,8 @@ The time must be in the future and within a year.
   desktop, point to the row or focus it with the keyboard. Restore is visible
   on touch screens.
 - Delete done conversations after (days) defaults to 3. Manual archives are kept.
-- Delete shows how long the conversation's machine keeps its history and where
-  to restore it. Choose Archive in the same dialog to put a current
+- Delete tells you how long you have to restore the conversation and where
+  to find it. By default, you have 30 days. Choose Archive in the same dialog to put a current
   conversation aside. Its toast offers Undo for a few seconds.
 - The owner can restore a deleted conversation from Show deleted conversations
   for the number of days set in Keep deleted conversations for. Find both under
@@ -527,7 +539,9 @@ The time must be in the future and within a year.
   deleting a conversation; later, restore it from the machine the dialog and
   the toast name.
 - Once a mode is picked in Conversation storage, it replaces Keep deleted
-  conversations for: see [Conversation storage](#conversation-storage).
+  conversations for. The dialog distinguishes the end of restoration from
+  permanent erasure. With a zero-day storage rule, you can undo the deletion
+  until the next cleanup runs. See [Conversation storage](#conversation-storage).
 - Archive project takes a project out of the list. Its conversations keep running,
   and a new conversation in it, or adding its folder again, brings it back. Remove from Boite stops its conversations
   and hides the project. Add the same folder again to recover its history and

@@ -1276,6 +1276,17 @@ test('a thread that is not a mochi shows a thread it reaches, by its id or its f
   }
 });
 
+test('owner thread show keeps the reply when an image follows it', async () => {
+  const client = await harness.connect();
+  const other = (await echoThread(harness, client, 'Gallery')).threadId;
+  writeFileSync(join(harness.dataDir, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+  const turn = await client.call('turns.start', { threadId: other, prompt: 'Staging is back up.\n\n![](shot.png)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  expect(harness.core.threads.get(other).messages.at(-1)?.parts[0]?.type).toBe('artifact');
+  const shown = await ownerBoite(['thread', 'show', other, '--json']);
+  expect(JSON.parse(shown.out).lastAnswer).toContain('Staging is back up.');
+});
+
 test('the line that places a published file keeps its path readable back', () => {
   expect(placeLine('', 'captures/menu.png')).toBe('![](captures/menu.png)');
   expect(placeLine('A [beta]\nbuild', 'two words (1).png')).toBe('![A beta build](<two words (1).png>)');
