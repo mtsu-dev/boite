@@ -112,18 +112,18 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   'todos.read': { methods: ['todos.list'], events: ['todos.updated'] },
   // Adds, edits, moves and removes cards, a done one included, as the owner would.
   'todos.write': { methods: ['todos.add', 'todos.update', 'todos.remove'], events: [] },
-  // Bots, delegated children, workflows, teams, councils and the coordination inbox, read only.
+  // Bots, delegated children, workflows, councils and the coordination inbox, read only.
   'agents.read': {
     methods: [
       'agents.snapshot', 'agents.runtime.get', 'agents.brain.get', 'agents.picture.get',
       'delegation.get', 'delegation.result', 'delegation.wait', 'workflows.list', 'workflows.get', 'workflows.templates.list',
-      'teams.list', 'council.list', 'council.get', 'collaboration.get', 'collaboration.directory',
+      'council.list', 'council.get', 'collaboration.get', 'collaboration.directory',
     ],
-    events: ['agents.changed', 'delegation.changed', 'workflows.changed', 'collaboration.changed', 'teams.changed', 'council.changed'],
+    events: ['agents.changed', 'delegation.changed', 'workflows.changed', 'collaboration.changed', 'council.changed'],
   },
-  // Wakes a bot, writes to children and teams, pauses or stops their work.
+  // Wakes a bot, writes to children, pauses or stops their work.
   'agents.write': {
-    methods: ['agents.open', 'agents.event', 'delegation.send', 'delegation.stop', 'workflows.control', 'teams.post', 'council.post', 'council.closeRound', 'council.stop'],
+    methods: ['agents.open', 'agents.event', 'delegation.send', 'delegation.stop', 'workflows.control', 'council.post', 'council.closeRound', 'council.stop'],
     events: [],
   },
   // The working trees: changed files, their diffs, any file, and the folders of this machine.

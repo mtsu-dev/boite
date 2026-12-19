@@ -74,7 +74,6 @@ import type { TraceRpcEvents, TraceRpcMethods } from './trace';
 import type { TurnsRpcEvents, TurnsRpcMethods } from './turns';
 import type { UsageRpcMethods } from './usage';
 import type { PolicyRpcEvents, PolicyRpcMethods } from './policy';
-import type { TeamsRpcEvents, TeamsRpcMethods } from './teams';
 import type { CouncilRpcEvents, CouncilRpcMethods } from './council';
 import type { PresenceRpcEvents, PresenceRpcMethods } from './presence';
 import type { WhipsRpcMethods } from './whips';
@@ -145,7 +144,6 @@ export * from './terminals';
 export * from './shared-projects';
 export * from './wire';
 export * from './policy';
-export * from './teams';
 export * from './council';
 export * from './presence';
 export * from './whips';
@@ -228,7 +226,6 @@ export interface RpcMethods extends
   HooksRpcMethods,
   SharedProjectsRpcMethods,
   TerminalsRpcMethods,
-  TeamsRpcMethods,
   CouncilRpcMethods,
   PresenceRpcMethods,
   WhipsRpcMethods,
@@ -278,7 +275,6 @@ export interface RpcEvents extends
   HooksRpcEvents,
   SharedProjectsRpcEvents,
   TerminalsRpcEvents,
-  TeamsRpcEvents,
   CouncilRpcEvents,
   PresenceRpcEvents,
   AnnouncementsRpcEvents,

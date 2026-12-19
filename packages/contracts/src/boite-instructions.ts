@@ -216,12 +216,6 @@ export const BOITE_INSTRUCTION_BLOCKS = [
     '- Put a thread on or off your desk with `boite mochi watch|unwatch <thread-id>`: a watched thread wakes you, one you only wrote to waits for your routines; `boite threads` lists your projects\' threads and your desk.',
     '- A pull request to see through CI, reviews and merge: the boite-pr-guard skill.',
   ) },
-  /** A bot's part in teams of bots (`docs/internals/teams.md`). */
-  { id: 'mochi.teams', group: 'mochi', editable: true, text: lines(
-    '- Teams (`boite team help`): a team letter brings the posts meant for you; your final answer is posted where the letter says, so write it as your reply, and answer `[quiet]` when nothing needs saying.',
-    '- Post in the group whatever the team should know: `boite team say <team> <text>`, where `@name` or `@tous` picks who wakes. Go private only for what concerns one member or the owner: `boite team dm <team> <member|owner> <text>`.',
-    '- When the same mochis keep working on one goal, propose a team: `boite team propose --name <name> --members <mochi,mochi>`, a mochi of another machine of your group written `<machine>/<mochi>`; `boite team invite|leave` asks the owner for a change.',
-  ) },
   { id: 'mochi.tools', group: 'mochi', editable: true, text: lines(
     '## Boite tools',
     '- `boite help` lists every command; `boite <command> help` explains one.',

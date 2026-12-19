@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'dexter-pointer'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'dexter-pointer'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -61,7 +61,6 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   'draft-backdrop': 'nightly',
   // Released on 2026-11-20 (#1176) before they had run for real, back to nightly on 2026-11-26.
   contacts: 'nightly',
-  teams: 'nightly',
   'session-import': 'nightly',
   'device-stream': 'nightly',
   'work-details': 'nightly',
@@ -179,7 +178,6 @@ declare global {
   const __BOITE_HAS_DRAFT_BACKDROP__: boolean | undefined;
   const __BOITE_HAS_AUTO_GOAL__: boolean | undefined;
   const __BOITE_HAS_CONTACTS__: boolean | undefined;
-  const __BOITE_HAS_TEAMS__: boolean | undefined;
   const __BOITE_HAS_DESIGN__: boolean | undefined;
 }
 
@@ -217,7 +215,6 @@ export const FEATURE_CUTS: Partial<Record<ExperimentId, { ui: boolean; core: boo
   'draft-backdrop': { ui: true, core: false },
   'work-details': { ui: true, core: false },
   contacts: { ui: true, core: false },
-  teams: { ui: true, core: true },
   design: { ui: true, core: true },
 };
 

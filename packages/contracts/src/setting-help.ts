@@ -49,7 +49,6 @@ export const SETTING_HELP: Readonly<Record<string, string>> = {
   "contacts": "A Home page beside Conversations where you link your Boite with another owner's through Tailscale. A built-in mochi, the Operator, carries every request between your agents and theirs. Applies to this machine. Not ready for everyday use.",
   "experiment.draft-backdrop": "Choose an animated scene for new conversations in Appearance. It uses your accent colour and respects reduced motion.",
   "experiment.contacts": "A Home page beside Conversations where you link your Boite with another owner's through Tailscale. A built-in mochi, the Operator, carries every request between your agents and theirs. Applies to this machine. Not ready for everyday use.",
-  "experiment.teams": "Mochis that work together in a shared chat, listed above them on the Mochis page: a post wakes the mochis it names, and each answers in the group or privately. Your mochis post with boite team. Not ready for everyday use.",
   "experiment.session-import": "Open a Claude Code or Codex session started outside Boite as a conversation, from the command palette. Not ready for everyday use.",
   "experiment.device-stream": "The Device panel plays an Android phone plugged into this machine as live video through scrcpy, and sends touches, keys, text and the clipboard through it. Applies to this machine. Not ready for everyday use.",
   "experiment.work-details": "Preview progress from the conversation list. Open the activity button to see tasks, logs and captures.",

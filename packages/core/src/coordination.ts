@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { defaultCoordinationConfig, reachRefusal, TEAM_LETTERS_PER_BATCH } from '@boite/contracts';
+import { defaultCoordinationConfig, reachRefusal } from '@boite/contracts';
 import type { AgentAddress, AgentContact, AgentLetter, AgentMatch, AgentTranscript, CoordinationBridgeResponse, CoordinationConfig, CoordinationPeer, CoordinationView, RpcParams } from '@boite/contracts';
 import { checkRemoteContact } from './coordination-lookup.ts';
 import { coordinationScope, type CoordinationScope } from './coordination-scope.ts';
@@ -7,8 +7,8 @@ import { CoordinationLookups } from './coordination-directory.ts';
 import { PeerDesk } from './coordination-peer.ts';
 import { askContact, askMember, CoordinationBridge } from './coordination-bridge.ts';
 import { dropGroupRead, policedRoutes, policyAllowsLetter } from './coordination-group.ts';
-import { address, coordinationGuide, coordinationUrl, LETTER_TTL_MS, RESIDENT_LETTER_TTL_MS, same, text, SWEEP_PROBES } from './coordination-letter.ts';
-import { withProjects, withRelations } from './coordination-relation.ts';
+import { address, coordinationGuide, coordinationUrl, LETTER_TTL_MS, letterPrompt, RESIDENT_LETTER_TTL_MS, same, text, SWEEP_PROBES } from './coordination-letter.ts';
+import { senderContext, withProjects, withRelations } from './coordination-relation.ts';
 import { pauseInterruptedCoordination, replaceAutoPause, wakesAfterRestart, wakesOnNewLetter, type AutoPauseReason } from './coordination-recovery.ts';
 import { deadlineOf, PeerGone, PeerRefusal, post, settle, type Answer, type Envelope, type Operation, type RequestOptions } from './coordination-wire.ts';
 import { checkTailnetName } from './contacts/invite.ts';
@@ -26,7 +26,6 @@ import { contactsBot } from './contacts/bot.ts';
 import { forwardCoordination } from './coordination-rpc.ts';
 import { datedByPeer, PeerClocks } from './peer-clock.ts';
 import { trustCoordination, trustedCoordinationPeers } from './coordination-trust.ts';
-import { TeamLetters } from './coordination-team.ts';
 import { contactsOff } from './contacts/switch.ts';
 import { DeadlineTimer } from './timers.ts';
 import { CoordinationKey } from './coordination-key.ts';
@@ -40,6 +39,8 @@ const AUTO_PAUSE_PREFIX = 'coordination-autopause:';
  * messages threads without the owner turning it on, and still reaches the threads of its projects as theirs (`resident` letters) whatever this says. */
 function savedConfig(saved: unknown): CoordinationConfig { return (saved as CoordinationConfig | undefined) || defaultCoordinationConfig(); }
 function opens(config: CoordinationConfig, remote: boolean): boolean { return config.mode !== 'off' && (!remote || config.remote); }
+/** A letter of the removed teams of mochis: its row stays, and nothing delivers or rejects it. */
+function legacyTeamLetter(letter: AgentLetter): boolean { return 'team' in letter && Boolean((letter as { team?: unknown }).team); }
 /** Letters one hook, steer or wake hands over. */
 const BATCH = 4;
 /** The longest `collaboration.wait`: a CLI call stays under its five-minute RPC deadline. */
@@ -51,7 +52,6 @@ export class Coordination {
   readonly bridge = new CoordinationBridge();
   readonly clocks = new PeerClocks(); // what each peer said of its own clock, for the date signed on requests to it
   readonly mailboxes: ContactMailboxes;
-  readonly teamLetters: TeamLetters;
   readonly #lookups: CoordinationLookups;
   readonly #keys: CoordinationKey;
   get #coreId(): string { return this.#keys.coreId; }
@@ -78,9 +78,6 @@ export class Coordination {
     this.#core = core;
     this.#keys = new CoordinationKey(core.dataDir);
     this.mailboxes = new ContactMailboxes(core, () => this.#schedule(2000));
-    this.teamLetters = new TeamLetters(core, { rows: (where, ...params) => this.rows(where, ...params), update: (letter, status, error) => this.update(letter, status, error), accept: letter => this.acceptLetter(letter),
-      receive: (letter, threadId) => this.#core.journal.append({ type: 'coordination.received', threadId, version: 1, payload: letter }, () => this.#put(letter, 'in', threadId)),
-      kick: threadId => this.#kick(threadId), changed: threadId => this.#changed(threadId), handToWaiter: threadId => this.#handToWaiter(threadId, null), self: threadId => this.#self(threadId) });
     this.#lookups = new CoordinationLookups(core, {
       selfId: () => this.#self('').coreId, config: threadId => this.scope(threadId), own: threadId => this.config(threadId), trusted: () => this.trusted(), localReach: threadId => this.localReach(threadId), readable: (threadId, targetId) => this.#readable(threadId, targetId),
       contact: (threadId, resident, finished) => this.#contact(threadId, resident, finished), checkLookupAccess: (threadId, remote) => this.checkLookupAccess(threadId, remote), mailboxes: this.mailboxes,
@@ -165,18 +162,17 @@ export class Coordination {
     // The owner's own choice, pause included, is never lifted by a later message.
     this.#core.journal.deleteSetting(`${AUTO_PAUSE_PREFIX}${threadId}`);
     this.#saveConfig(threadId, { mode: config.mode, resources: config.resources, remote: config.remote, paused: config.paused });
-    // Team letters answer to their team (`docs/internals/teams.md`), not to this switch: their wakes and inbox stay.
-    if (config.paused && !this.teamLetters.onlyQueued(threadId)) this.#core.threads.stopQueuedCoordination(threadId);
+    if (config.paused) this.#core.threads.stopQueuedCoordination(threadId);
     if (config.mode === 'off' || !config.remote) {
       const queued = this.rows("thread_id = ? AND status = 'uncertain'", threadId).map(row => JSON.parse(row.data) as AgentLetter)
-        .filter(letter => !letter.team && letter.error === 'Queued for provider delivery' && (config.mode === 'off' || !this.#inProject(letter)));
+        .filter(letter => !legacyTeamLetter(letter) && letter.error === 'Queued for provider delivery' && (config.mode === 'off' || !this.#inProject(letter)));
       for (const target of new Set(queued.filter(letter => letter.to.coreId === this.#self('').coreId).map(letter => letter.to.threadId))) {
         this.#core.threads.stopQueuedCoordination(target);
       }
     }
     for (const row of config.mode === 'off' || !config.remote ? this.rows("thread_id = ? AND status IN ('queued', 'received')", threadId) : []) {
       const letter = JSON.parse(row.data) as AgentLetter;
-      if (letter.team) continue;
+      if (legacyTeamLetter(letter)) continue;
       if (config.mode === 'off') this.update(letter, 'rejected', 'Coordination disabled');
       else if (!this.#inProject(letter)) this.update(letter, 'rejected', 'Cross-project or cross-machine coordination disabled');
     }
@@ -244,7 +240,7 @@ export class Coordination {
     const reader = this.#core.threads.require(threadId);
     const target = this.#core.journal.getThread(targetId);
     const config = this.scope(threadId);
-    if (!target || reader.archived || config.mode === 'off' || target.teamId || target.councilId || this.config(targetId).mode === 'off') return undefined;
+    if (!target || reader.archived || config.mode === 'off' || target.councilId || this.config(targetId).mode === 'off') return undefined;
     const sameProject = reader.projectId !== null && target.projectId === reader.projectId;
     return sameProject || (config.projects && this.config(targetId).remote) ? this.#contact(targetId, false, true) : undefined;
   }
@@ -252,8 +248,8 @@ export class Coordination {
   #contact(threadId: string, resident = false, finished = false): AgentContact {
     const thread = this.#core.threads.require(threadId);
     const config = this.config(threadId);
-    // A team chat or a council's salon is no contact: its posts reach only its members, through the team or the council.
-    if ((thread.archived && !finished) || thread.teamId || thread.councilId || (config.mode === 'off' && !resident)) throw refused('recipient is unavailable or coordination is disabled');
+    // A council's salon is no contact: its posts reach only its members, through the council.
+    if ((thread.archived && !finished) || thread.councilId || (config.mode === 'off' && !resident)) throw refused('recipient is unavailable or coordination is disabled');
     const project = thread.projectId === null ? null : this.#core.journal.getProject(thread.projectId);
     return this.#card({ ...thread, project: project && { name: project.name, archived: project.archived === true }, lastCompletedAt: this.#core.journal.lastCompletedAt(threadId), config, autoPause: config.paused ? this.#core.journal.getSetting(`${AUTO_PAUSE_PREFIX}${threadId}`) : undefined });
   }
@@ -292,8 +288,8 @@ export class Coordination {
       if (open.length >= 100 || rows.length < limit) return open.slice(0, 100).map(row => this.#card(row));
     }
   }
-  /** The directory's rule, which another machine's read of a finished thread shares: no team or council, on, and `remote` asks open to other machines. */
-  #open(t: { id: string; teamId?: string | null; councilId?: string | null }, remote: boolean): boolean { return !t.teamId && !t.councilId && opens(this.config(t.id), remote); }
+  /** The directory's rule, which another machine's read of a finished thread shares: no council, on, and `remote` asks open to other machines. */
+  #open(t: { id: string; councilId?: string | null }, remote: boolean): boolean { return !t.councilId && opens(this.config(t.id), remote); }
   /** What this thread may reach on its own core: its project, and every remote-enabled thread when it is one too. */
   localReach(threadId: string): AgentContact[] {
     const thread = this.#core.threads.require(threadId);
@@ -345,10 +341,8 @@ export class Coordination {
   private claim(threadId: string, from: AgentAddress | null): AgentLetter[] {
     return this.admit(threadId, this.#ready(threadId, Infinity, from), batch => {
       if (batch.length > 0) this.#restoreProject(threadId);
-      // A waiter reads a team letter as rendered, never its raw triggers.
-      const { texts } = this.teamLetters.render(threadId, batch, 'seen');
       for (const letter of batch) this.update(letter, 'delivered');
-      return withRelations(this.#core, this.#self('').coreId, threadId, batch.map(letter => ({ ...letter, ...(texts.has(letter.id) ? { text: texts.get(letter.id)! } : {}), status: 'delivered' as const })));
+      return withRelations(this.#core, this.#self('').coreId, threadId, batch.map(letter => ({ ...letter, status: 'delivered' as const })));
     }, () => this.#ready(threadId, Infinity, from, true));
   }
   /**
@@ -515,8 +509,6 @@ export class Coordination {
     this.#core.journal.append({ type: 'coordination.status', threadId: letter.to.coreId === this.#self('').coreId ? letter.to.threadId : letter.from.threadId, version: 1, payload: { id: letter.id, status, error } }, () => {
       // Each endpoint retains its own send or receipt time when acknowledgement metadata arrives.
       this.#core.journal.db.query("UPDATE coordination_letters SET status = ?, data = json_set(?, '$.createdAt', created_at) WHERE id = ?").run(status, JSON.stringify(next), letter.id);
-      // A team letter's snapshot is marked seen or released with its state (`teams/store.ts`).
-      if (next.team && letter.to.coreId === this.#self('').coreId) this.#core.teams.snapshots.letterChanged(next);
     });
     if (status === 'queued' || status === 'received' || status === 'uncertain') this.#schedule(2000);
     for (const endpoint of [letter.from, letter.to]) if (endpoint.coreId === this.#coreId) this.#changed(endpoint.threadId);
@@ -568,6 +560,11 @@ export class Coordination {
     return coordinationGuide(config.paused, config.remote && !contactsOff(this.#core) && (this.#core.contacts.list().length > 0 || this.#core.contacts.members.relayed().length > 0 || this.#core.group.peers().length > 0), role, this.#core.settings.get().boiteInstructions);
   }
 
+  /** What a batch of letters reads as in the agent's prompt. */
+  #prompt(threadId: string, batch: AgentLetter[]): string {
+    return letterPrompt(batch, senderContext(this.#core, this.#self('').coreId, threadId));
+  }
+
   /** Hook delivery: one batch at a provider's next safe tool boundary. */
   take(threadId: string, turnId: string): string | null {
     // Off and paused hold ordinary letters through mayReceive; a persistent agent's still pass.
@@ -577,7 +574,7 @@ export class Coordination {
     return this.admit(threadId, letters, batch => {
       if (!batch.length) return null;
       this.#restoreProject(threadId);
-      const { prompt } = this.teamLetters.render(threadId, batch, 'seen');
+      const prompt = this.#prompt(threadId, batch);
       this.#core.threads.noteCoordination(threadId, turnId, prompt);
       for (const letter of batch) this.update(letter, 'delivered');
       return prompt;
@@ -591,7 +588,6 @@ export class Coordination {
    */
   #ready(threadId: string, limit: number, from: AgentAddress | null = null, local = false): AgentLetter[] {
     const letters: AgentLetter[] = [];
-    let teams = 0;
     let gate: ReturnType<typeof contactMailGate> | undefined;
     const waits = (letter: AgentLetter) => Boolean(letter.contact) && ((gate ??= contactMailGate(this.#core, threadId)).held(letter) || local && !gate.cleared(letter));
     // Its own statement: a cached one left half read at the limit breaks the next selection.
@@ -599,8 +595,7 @@ export class Coordination {
     try {
       for (const row of statement.iterate(threadId) as Iterable<Row>) {
         const letter = JSON.parse(row.data) as AgentLetter;
-        // A batch takes at most two team letters; the others wait for the next one.
-        if (letter.expiresAt > Date.now() && !waits(letter) && (from === null || same(letter.from, from)) && this.#mayReceive(letter) && !(letter.team && teams++ >= TEAM_LETTERS_PER_BATCH)) letters.push(letter);
+        if (letter.expiresAt > Date.now() && !waits(letter) && (from === null || same(letter.from, from)) && this.#mayReceive(letter)) letters.push(letter);
         if (letters.length >= limit) break;
       }
     } finally { statement.finalize(); }
@@ -636,8 +631,8 @@ export class Coordination {
     if (!policyAllowsLetter(this.#core, letter)) return false;
     const thread = this.#core.journal.getThread(letter.to.threadId);
     if (!thread || thread.archived) return false;
-    // A team letter follows its team, not the thread's communication settings.
-    if (letter.team) return this.#core.teams.snapshots.mayReceive(letter);
+    // A letter of the removed teams of mochis stays in the inbox, delivered to no one.
+    if (legacyTeamLetter(letter)) return false;
     const resident = this.#core.workforce.projects.mayReceive(letter, letter.from.coreId === this.#self('').coreId);
     if (resident !== null) return resident;
     const recipient = this.config(letter.to.threadId);
@@ -693,11 +688,10 @@ export class Coordination {
     const local = () => this.#ready(threadId, BATCH, null, true);
     try {
       if (thread.status === 'running') {
-        // A steer's team posts are in flight with its letters: seen once the provider takes them, released otherwise.
         const steered = this.admit(threadId, ready, batch => {
           if (!batch.length || !this.#core.threads.canSteer(threadId)) return null;
           this.#restoreProject(threadId);
-          const { prompt } = this.teamLetters.render(threadId, batch, 'flight');
+          const prompt = this.#prompt(threadId, batch);
           for (const letter of batch) this.update(letter, 'uncertain', 'Awaiting provider acknowledgement');
           return { letters: batch, prompt };
         }, local);
@@ -720,14 +714,10 @@ export class Coordination {
         let held: RpcFailure | null = null;
         // One transaction records the wake, message states and scheduled turn.
         const woke = this.admit(threadId, ready, batch => batch.length > 0 && this.#core.journal.db.transaction(() => {
-          const { prompt, channel } = this.teamLetters.render(threadId, batch, 'flight', true);
+          const prompt = this.#prompt(threadId, batch);
           for (const letter of batch) this.update(letter, 'uncertain', 'Queued for provider delivery');
           this.#core.journal.db.query('INSERT INTO coordination_wakes VALUES (?, ?)').run(threadId, Date.now());
-          // An owner's team post wakes the bot as the owner's own message would: no bot pause or budget holds it.
-          const owner = batch.some(letter => letter.team?.owner);
-          const turn = this.#core.threads.startTurn(threadId, prompt, owner ? { kind: 'coordination', owner: true } : { kind: 'coordination' });
-          // The wake's reply envelope: where its final answer goes, fixed now, whatever a steer brings later.
-          if (channel) this.#core.teams.snapshots.envelope(turn.id, threadId, channel);
+          this.#core.threads.startTurn(threadId, prompt, { kind: 'coordination' });
           return true;
         })(), refusal => { held = refusal; return local(); });
         // No turn of an idle thread ends to retry its refused contact mail: the refusal pauses coordination until the owner's trust or message.

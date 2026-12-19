@@ -160,7 +160,6 @@ ${PLUGIN_HELP}
                                  the answer names the thread to write to
   contacts [help]                the Contacts mochi's own commands
 ${BOT_HELP}
-  team <command>                 a mochi's teams: post, read, propose (boite team help)
   --request-id <id>              reuse to retry send or delegate spawn
   delegate models                models, reasoning levels and speeds a subagent can use
                                  (--refresh: read again; --machine <name>: another
@@ -218,7 +217,7 @@ ${BOT_HELP}
                                  drive a thread from outside it, as the owner
   --                             ends Boite's flags: the words after it are the command's`;
 
-export const DEFAULT_HELP = new Set(['bot', 'contacts', 'design', 'secret', 'team', 'view', 'window', 'workflow']);
+export const DEFAULT_HELP = new Set(['bot', 'contacts', 'design', 'secret', 'view', 'window', 'workflow']);
 const FAMILY_HELP = {
   browser: 'BROWSER_HELP', contacts: 'CONTACTS_HELP', logs: 'LOGS_HELP',
   transcripts: 'TRANSCRIPTS_HELP',
@@ -251,7 +250,6 @@ export async function cliHelp([command, action]: string[], version = CORE_VERSIO
   if (Object.hasOwn(FAMILY_HELP, command)) return (await families())[FAMILY_HELP[command as keyof typeof FAMILY_HELP]];
   if (command === 'report' || command === 'incidents') return (await import('./incidents-cli.ts')).INCIDENTS_HELP;
   if (command === 'desktop') return (await import('./desktop-cli.ts')).DESKTOP_HELP;
-  if (command === 'team') return (await (await families()).teamCli()).TEAM_HELP;
   if (command === 'design') return (await (await families()).designCli()).DESIGN_HELP;
   const name = commandName(command);
   if (name === 'mochi' && action === 'mail') return (await families()).MAIL_HELP;

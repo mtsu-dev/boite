@@ -21,7 +21,6 @@ import type {
   AgentSettingAsk,
   DecisionAsk,
   AgentMailAccessAsk,
-  TeamAsk,
   RequestId,
   ThreadId,
   ThreadSummary,
@@ -91,8 +90,6 @@ export interface QuestionAsk {
   setting?: SettingCardAsk;
   /** An agent setting card (`agents.settings.request`), always asynchronous. */
   agentSetting?: AgentSettingAsk;
-  /** A bot's team proposal (`teams.propose`, `invite`, `leave`), always asynchronous. */
-  team?: TeamAsk;
   /** A page the card opens (`boite ask --open`). */
   open?: { url: string };
   /** A mochi's decision card (`boite ask --decide`), always asynchronous. */

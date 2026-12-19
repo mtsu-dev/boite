@@ -11,7 +11,7 @@ const NIGHTLY = '2.0.1-nightly.20261113.1';
 const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
 const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
-const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents'];
+const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents'];
 /** The switches tagged `dev`: listed in a Dev build only. */
 const DEV_ONLY: ExperimentId[] = ['dexter-pointer'];
 /** The finished features: on in every build, with no switch. */
@@ -110,11 +110,10 @@ test('a build is compiled with one constant for its kind and one flag per tagged
   expect(featureMarker('resident-agents')).toBe('boite-feature:resident-agents');
 });
 
-test('a Release core can read teams and councils before any app reported', async () => {
+test('a Release core can read councils before any app reported', async () => {
   const h = await core(RELEASE);
   const owner = await h.connect();
   expect(h.core.clients.desktopExperiments()).toBeNull();
-  expect((await owner.call('teams.list', {})).teams).toEqual([]);
   expect((await owner.call('council.list', {})).councils).toEqual([]);
   owner.close();
 });
@@ -164,7 +163,7 @@ test('a Nightly core keeps the experiment an app chose beside the finished featu
   expect(await owner.call('client.preferences', report([]))).toEqual({ ok: true, desktop: withFinished(FINISHED), desktopChosen: withFinished([]) });
   const read = await owner.call('agent.settings', { threadId });
   expect(read.settings.filter(setting => setting.key.startsWith('experiment.')).map(setting => [setting.key, setting.value])).toEqual([
-    ['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false], ['experiment.work-details', false], ['experiment.design', false], ['experiment.raw-audio', false], ['experiment.project-categories', false],
+    ['experiment.draft-backdrop', false], ['experiment.session-import', false], ['experiment.work-details', false], ['experiment.design', false], ['experiment.raw-audio', false], ['experiment.project-categories', false],
   ]);
   const { setting } = await owner.call('settings.request', { threadId, reason: 'Try the background', key: 'experiment.draft-backdrop', value: true });
   expect(setting).toMatchObject({ kind: 'change', key: 'experiment.draft-backdrop', value: true, previous: false });

@@ -477,7 +477,7 @@ test('an active phone sees its own question once on screen while a second phone 
   } finally { phone.close(); }
 });
 
-test('the phone defaults keep a private post and a blocking question, dropping optional and routine news', async () => {
+test('the phone defaults keep a blocking question, dropping optional and routine news', async () => {
   const paired = session();
   harness.core.push.subscribe(paired.id, { ...subscription(), kinds: ['approvals', 'questions'], phoneKinds: [...PHONE_DEFAULT_KINDS] });
   const deliveries: { kind: string; body: string }[] = [];
@@ -487,15 +487,13 @@ test('the phone defaults keep a private post and a blocking question, dropping o
   const question = { threadId, turnId: 'turn', text: 'Ready?', options: [], multiple: false, allowText: true, createdAt: Date.now() };
   harness.core.bus.emit('question.asked', { ...question, id: 'later', async: true });
   harness.core.bus.emit('question.asked', { ...question, id: 'now' });
-  harness.core.push.teamPost(threadId, 'Review is ready', 'direct-1');
-  harness.core.push.teamPost(threadId, 'Review is ready', 'direct-1');
-  await waitFor(() => deliveries.length >= 2);
+  await waitFor(() => deliveries.length >= 1);
   await harness.core.push.close();
-  expect(deliveries.map(row => row.kind).sort()).toEqual(['direct', 'questions']);
+  expect(deliveries.map(row => row.kind).sort()).toEqual(['questions']);
   owner.close();
 });
 
-test('desktop subscriptions retain private posts and optional questions under their existing switches', async () => {
+test('desktop subscriptions retain optional questions under their existing switches', async () => {
   const paired = session();
   harness.core.push.subscribe(paired.id, { ...subscription(), kinds: ['finished', 'questions'] });
   const kinds: string[] = [];
@@ -503,8 +501,7 @@ test('desktop subscriptions retain private posts and optional questions under th
   const owner = await harness.connect();
   const { threadId } = await echoThread(harness, owner);
   harness.core.bus.emit('question.asked', { threadId, turnId: 'turn', text: 'Ready?', options: [], multiple: false, allowText: true, createdAt: Date.now(), id: 'later', async: true });
-  harness.core.push.teamPost(threadId, 'Review is ready', 'private');
-  await waitFor(() => kinds.length === 2);
-  expect(kinds.sort()).toEqual(['direct', 'optional']);
+  await waitFor(() => kinds.length === 1);
+  expect(kinds.sort()).toEqual(['optional']);
   owner.close();
 });

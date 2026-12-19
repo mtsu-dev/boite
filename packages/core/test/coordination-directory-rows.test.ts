@@ -13,7 +13,7 @@ type Directory = (projectId?: string) => AgentContact[];
 function wholeRows(h: TestCore): Directory {
   const coordination = h.core.coordination;
   return projectId => h.core.journal.listThreads(projectId, { includeArchived: false })
-    .filter(t => { const config = coordination.config(t.id); return !t.teamId && !t.councilId && config.mode !== 'off' && (projectId !== undefined || config.remote); })
+    .filter(t => { const config = coordination.config(t.id); return !t.councilId && config.mode !== 'off' && (projectId !== undefined || config.remote); })
     .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100).map(t => coordination.describe(t.id));
 }
 
@@ -47,7 +47,7 @@ async function fixture() {
       // Ties of three at every update time, the cap among them.
       const thread: ThreadSummary = { ...parent, id, projectId, title: `Task ${i}`, branch: i % 9 === 0 ? null : `topic-${i % 7}`, model: i % 4 === 0 ? null : parent.model,
         createdAt: time + i, updatedAt: time + Math.floor(i / 3) * 40, archived: i % 37 === 0, incognito: i % 23 === 0 ? true : undefined,
-        teamId: i % 47 === 0 ? 'team' : undefined, councilId: i % 41 === 0 ? 'council' : undefined, status: i % 6 === 0 ? 'running' : 'idle' };
+        councilId: i % 41 === 0 ? 'council' : undefined, status: i % 6 === 0 ? 'running' : 'idle' };
       j.putThread(thread);
       const config = i % 2 === 0 ? CONFIGS[(i / 2) % CONFIGS.length] : null;
       if (config) setting.run(`coordination:${id}`, config);

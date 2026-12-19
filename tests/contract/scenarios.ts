@@ -12,7 +12,6 @@ import { DESIGN_SCENARIOS } from './design.ts';
 import { CONTACT_MAIL_SCENARIOS } from './contact-mail.ts';
 import { CONTACTS_BOT_SCENARIOS } from './contacts-bot.ts';
 import { SHARED_SCENARIOS } from './shared-projects.ts';
-import { TEAM_SCENARIOS } from './teams.ts';
 import { COUNCIL_SCENARIOS } from './council.ts';
 import { MCP_SCENARIOS } from './mcp.ts';
 import { STATE_SCENARIOS } from './state.ts';
@@ -214,7 +213,6 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...DESIGN_SCENARIOS,
   ...CONTACT_MAIL_SCENARIOS,
   ...CONTACTS_BOT_SCENARIOS,
-  ...TEAM_SCENARIOS,
   'terminals.run records a command as a system message of the last turn, without a turn of its own, and refuses what it cannot run': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     await refusedWith(env.call('terminals.run', { threadId, command: 'echo contract' }), RpcErrorCode.Refused);

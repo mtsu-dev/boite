@@ -259,7 +259,7 @@ export class CouncilStore {
   admit(params: RpcParams<'council.start'>) {
     const parent = this.#core.threads.require(text(params?.threadId, 'threadId', 128));
     if (parent.parentThreadId || this.#core.delegation.remote.parentOf(parent.id)) throw refused('a subagent cannot start a council; ask its parent', { threadId: parent.id });
-    if (parent.teamId || parent.councilId) throw refused('a team chat or a council salon cannot start a council', { threadId: parent.id });
+    if (parent.councilId) throw refused('a council salon cannot start a council', { threadId: parent.id });
     if (parent.archived) throw refused('the thread is archived', { threadId: parent.id });
     const request = text(params.request, 'request', COUNCIL_LIMITS.requestChars);
     const named = params.models !== undefined && params.models !== null;

@@ -151,6 +151,6 @@ test('every other form of a read-only block is a fragment the core builds that b
 
 test('a mochi guide with every block emptied and nothing installed is empty, not blank lines', () => {
   const emptied = Object.fromEntries(BOITE_INSTRUCTION_BLOCKS.filter(block => block.id.startsWith('mochi.') && block.editable).map(block => [block.id, '']));
-  expect(mochiGuide(false, [], [], false, emptied)).toBe('');
-  expect(mochiGuide(false, [], [], false, {})).toEndWith('\n\n');
+  expect(mochiGuide(false, [], [], emptied)).toBe('');
+  expect(mochiGuide(false, [], [], {})).toEndWith('\n\n');
 });

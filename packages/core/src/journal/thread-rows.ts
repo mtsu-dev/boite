@@ -27,7 +27,9 @@ export const PRIVATE_THREADS = privateThreads(false);
 /** Private, or of a lineage no one could vouch for: kept out of what others see. */
 export const HIDDEN_THREADS = privateThreads(true);
 export const REMOVED_PROJECTS = 'SELECT id FROM projects WHERE removed_at IS NOT NULL';
+/** The chats of the removed teams of mochis keep their rows, which no client sees any more. */
 export const VISIBLE_THREAD_ROWS = `FROM threads WHERE id NOT IN (SELECT thread_id FROM thread_deletions)
+  AND team_id IS NULL
   AND (project_id IS NULL OR project_id NOT IN (${REMOVED_PROJECTS}))`;
 
 /** Whole thread rows a client can see, with the time of their last prompt. Callers add `AND ...` filters. */
@@ -97,8 +99,8 @@ export function writeThread(db: Database, thread: ThreadSummary): void {
 function writeThreadRow(db: Database, thread: ThreadSummary): void {
   db.query(
     `INSERT OR REPLACE INTO threads
-     (id, project_id, title, title_source, provider_id, account_id, model, effort, cwd, branch, permission_mode, status, unread, archived, pinned, session_id, context, created_at, updated_at, session_generation, selection_version, speed, parent_thread_id, prompt_cache, agent_session_id, session_resume_at, title_state, branch_naming_pending, fork_origin, done_at, incognito, archived_at, context_mode, team_id, debate_id, interruption_read_at, agent_done_at, first_unread_message_id, worktree_start)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     (id, project_id, title, title_source, provider_id, account_id, model, effort, cwd, branch, permission_mode, status, unread, archived, pinned, session_id, context, created_at, updated_at, session_generation, selection_version, speed, parent_thread_id, prompt_cache, agent_session_id, session_resume_at, title_state, branch_naming_pending, fork_origin, done_at, incognito, archived_at, context_mode, debate_id, interruption_read_at, agent_done_at, first_unread_message_id, worktree_start)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     thread.id,
     thread.projectId,
@@ -132,7 +134,6 @@ function writeThreadRow(db: Database, thread: ThreadSummary): void {
     thread.doneAt ?? null,
     thread.incognito ? 1 : 0,
     thread.archived ? (thread.archivedAt ?? null) : null, thread.contextMode ? JSON.stringify(thread.contextMode) : null,
-    thread.teamId ?? null,
     thread.councilId ?? null,
     thread.interruptionReadAt ?? null,
     thread.archived ? null : thread.agentDoneAt ?? null,

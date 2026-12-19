@@ -228,11 +228,6 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'turns.start',
   // Paired phones can send the same user follow-ups as the owner's composer.
   'turns.steer',
-  // The owner's team chats on a phone (docs/internals/teams.md). The list names the teams and their members,
-  // whose chats the device already reads as threads; a post is the owner's, as `turns.start` is,
-  // and wakes only the bots the core's routing picks. Creating, pausing, archiving and membership stay the owner's.
-  'teams.list',
-  'teams.post',
   // The owner's councils on a phone (docs/internals/council.md): the salon is a thread the device already reads; a post, Close the round
   // and Stop act as the owner's salon buttons do. Starting a council or a new round stays the owner's or an agent's.
   'council.list',
@@ -353,7 +348,6 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'client.desktopExperiments',
   'group.updated', // Invalidation only; group.get applies the device read policy.
   'group.presence', // Invalidation only, as group.updated: a device reads its own dates.
-  'teams.changed', // A team's id and version only; the device reads it again with teams.list.
   'council.changed', // A council's ids and version only; the device reads it again with council.get.
   'providers.updated', 'providers.installProgress', 'providers.probed', 'providers.catalogsDropped',
   'plugins.uiUpdated', // A digest only; the device reads the interfaces again with plugins.ui.
@@ -429,14 +423,6 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['council.list', 'the councils its own thread started'],
   ['council.table', 'the scores of a council its own thread started'],
   ['council.stop', 'stop a council its own thread started, never another'],
-  // Teams (docs/internals/teams.md): a bot reaches the teams it is a member of, filtered to the posts it may see.
-  ['teams.list', 'the teams its own mochi is a member of, with their members'],
-  ['teams.read', 'the posts of a team of its own mochi that it may see: group posts and its own private ones'],
-  ['teams.say', 'a group post in a team of its own mochi, as that mochi; wakes only the members it names'],
-  ['teams.dm', 'a private post in a team of its own mochi to one member or the owner'],
-  ['teams.propose', 'a card asking the owner to create a team; nothing is created until the owner applies it'],
-  ['teams.invite', 'a card asking the owner to add a mochi to one of its teams; nobody joins until the owner applies it'],
-  ['teams.leave', 'a card asking the owner to take its own mochi out of a team; it stays until the owner applies it'],
   ['workflows.get', 'one run of its own thread, or of its parent for a step'],
   ['workflows.check', 'validating a plan against its own profiles, without starting anything'],
   ['workflows.start', 'a graph of child threads on its own model or its owner-approved profiles, with concurrency set in its plan'],

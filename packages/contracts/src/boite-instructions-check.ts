@@ -36,7 +36,6 @@ export const EDITABLE_BOITE_INSTRUCTION_IDS = [
   'mochi.memory',
   'mochi.wakes',
   'mochi.threads',
-  'mochi.teams',
   'mochi.tools',
   'mochi.settings',
   'delegation.head',

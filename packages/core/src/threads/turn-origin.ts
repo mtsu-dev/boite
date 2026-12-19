@@ -39,8 +39,7 @@ export type TurnOrigin =
   | Keyed & { kind: 'keepalive' }
   | Keyed & { kind: 'resume'; reason: 'manual'; plugin?: PluginActor }
   | Keyed & { kind: 'resume'; reason: Exclude<ResumeReason, 'manual'> }
-  /** `owner`: a team letter with the owner's post among its triggers, a wake no bot pause or budget holds (`docs/internals/teams.md`). */
-  | Keyed & { kind: 'coordination'; owner?: true }
+  | Keyed & { kind: 'coordination' }
   /** `followUp`: whoever delegated this thread's work writes to it again, as opposed to its own agents reporting or Boite running a step. */
   /** `opensRequest`: a report on work asked while the thread was at rest, such as a council the owner started between turns. */
   | Keyed & { kind: 'delegation'; followUp?: true; workflowSummary?: true; opensRequest?: true }
@@ -98,7 +97,7 @@ export function originAgentWrites(origin: TurnOrigin): boolean {
 export function autonomousSource(origin: TurnOrigin): AutonomousSource | null {
   switch (origin.kind) {
     case 'goal': return 'goal';
-    case 'coordination': return origin.owner ? null : 'coordination';
+    case 'coordination': return 'coordination';
     case 'background': case 'delegation': case 'pull-request': return origin.kind;
     case 'goal-check': return 'delegation';
     case 'resume': return origin.reason === 'handoff' || origin.reason === 'delegation-restart' || origin.reason === 'manual' ? null : 'resume';

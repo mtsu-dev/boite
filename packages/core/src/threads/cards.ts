@@ -565,7 +565,6 @@ export class ThreadCards {
       ...(ask.async === true ? { async: true } : {}),
       ...(ask.setting === undefined ? {} : { setting: ask.setting }),
       ...(ask.agentSetting === undefined ? {} : { agentSetting: ask.agentSetting }),
-      ...(ask.team === undefined ? {} : { team: ask.team }),
       ...(ask.open === undefined ? {} : { open: ask.open }),
       ...(ask.decision === undefined ? {} : { decision: ask.decision }),
       ...(ask.mailAccess === undefined ? {} : { mailAccess: ask.mailAccess }),

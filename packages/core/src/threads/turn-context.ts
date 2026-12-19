@@ -102,7 +102,7 @@ export class TurnContexts {
     const plugins = pluginGuideLines(this.#core.plugins.installedPlugins(), message => { try { this.#core.logs.warn(message, { source: 'plugins', event: 'plugins.skill-write-failed' }); } catch { /* The guide is built without that skill. */ } });
     const incidents = incidentsGuide(this.#core);
     // On BoiteOS, the `os` guide Claude Code reads by itself, for every other harness.
-    return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, plugins, !thread.parentThreadId && !thread.agentSessionId, featureRuns('teams', this.#core.version), settings.boiteInstructions, settings.decisionsNote === true)
+    return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, plugins, !thread.parentThreadId && !thread.agentSessionId, settings.boiteInstructions, settings.decisionsNote === true)
       + boiteosGuide(provider.protocol)
       + (incidents === null ? '' : `\n${incidents}\n`);
   }
@@ -141,13 +141,13 @@ export class TurnContexts {
   /**
    * The agent's own next-message prediction, for a conversation the owner
    * drives (`Settings.promptSuggestions`): never for a delegated child or a
-   * workflow step, a council member, a mochi, a team chat or a salon.
+   * workflow step, a council member, a mochi or a salon.
    */
   #suggestions(thread: ThreadSummary): Pick<SessionContext, 'promptSuggestions' | 'suggestion'> {
     // Explicitly off: a turn's context also overrides the session context a prepared session started with.
     const off = { promptSuggestions: false, suggestion: undefined };
     if (this.#core.settings.get().promptSuggestions === false) return off;
-    if (thread.parentThreadId || thread.agentSessionId || thread.teamId || thread.councilId || this.#core.council?.owns(thread.id) === true) return off;
+    if (thread.parentThreadId || thread.agentSessionId || thread.councilId || this.#core.council?.owns(thread.id) === true) return off;
     const threadId = thread.id;
     return {
       promptSuggestions: true,
@@ -561,7 +561,7 @@ export class TurnContexts {
       carried.letters ??= bare ? '' : this.#core.delegation.initialInput(threadId, turn.id);
       let backgroundLoss: BackgroundLossNotice | undefined;
       const deferred = carried.deferred;
-      // A context mode without guides gets its brief and the letters meant for it, nothing from the brain, Boite or the team.
+      // A context mode without guides gets its brief and the letters meant for it, nothing from the brain or Boite.
       const mode = thread.contextMode ?? null;
       const noGuides = mode !== null && !mode.guides;
       const origin = input.sentFrom;
