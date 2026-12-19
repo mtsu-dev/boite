@@ -70,7 +70,6 @@
     "tests/e2e/feature-stages.test.ts": 20.3,
     "tests/e2e/fold-reveal.test.ts": 2.9,
     "tests/e2e/folder-gone.test.ts": 8.6,
-    "tests/e2e/goal-review.test.ts": 18.7,
     "tests/e2e/grok-effort.test.ts": 10.8,
     "tests/e2e/group-devices.test.ts": 8.7,
     "tests/e2e/group-relay.test.ts": 7.1,
