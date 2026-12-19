@@ -118,6 +118,7 @@ export function settingHelp(key: RequestableKey): string | null {
     browserOrigins: [strings.machines.browserOriginsHint],
     warmProcessMinutes: [s.warmProcessMinutesHint],
     autoCompact: [effects.autoCompact, s.autoCompactHint],
+    backgroundCompaction: [effects.backgroundCompaction, s.backgroundCompactionHint],
     compactionByType: [s.compactionInheritanceHint],
     compactionSummary: [s.compactionSummaryHint],
     autoResumeLimitedThreads: [effects.autoResume, strings.quotas.autoResumeHint],
