@@ -28,7 +28,7 @@
   import { ListFlip } from '../lib/list-flip';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { categoryDragKey, projectDrag, reorders, startProjectDrag } from '../lib/project-drag.svelte';
-  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryKeys, categoryMenu, categoryRollup, moveCategory, placeProject, type CategoryGroup } from '../lib/project-categories.svelte';
+  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryKeys, categoryMenu, categoryRollup, looseGroup, moveCategory, placeProject, type CategoryGroup } from '../lib/project-categories.svelte';
   import { activeProject, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
   import ProjectViews from './ProjectViews.svelte';
   import SharedProjectThreads from './shared/SharedProjectThreadsLoader.svelte';
@@ -218,7 +218,7 @@
   const layout = $derived(!showRows ? '' : workspace.view === 'recent'
     ? JSON.stringify([working, attention].map(rows => rows.map(({ machine, thread }) => [machine.id, thread.id])))
     : JSON.stringify([sections.working, sections.open, sections.paused, sections.idle].map(list => list.map(projectKey)).concat(
-      [grouped ? grouped.categories.map(group => `${categoryFolds.open(group.key) ? "+" : "-"}${group.key}`) : []],
+      [grouped ? [...grouped.categories.map(group => group.key), ''].map(key => `${categoryFolds.open(key) ? "+" : "-"}${key}`) : []],
       activeGroups.map(entry => { const lists = projectLists.get(projectKey(entry))?.lists; return lists ? [...lists.attention, ...lists.working].map(thread => thread.id) : []; }))));
   const flip = new ListFlip();
   $effect.pre(() => { if (!showRows) return; void layout; untrack(() => flip.measure(scrollRoot)); });
@@ -499,11 +499,7 @@
         </section>
       {/snippet}
       {#if grouped}
-        <!-- Project categories: the projects in none first, then each category the user made, in their order; no automatic section. -->
-        {#each grouped.loose as entry (projectKey(entry))}{@render card(entry, grouped.loose)}{/each}
-        {#if grouped.loose.length === 0 && projectDrag.current !== null && (placedIn.get(projectDrag.current) ?? '') !== ''}
-          <div class="no-category ui-label" class:target={projectDrag.category === ''} data-category-head data-category-key="" data-testid="no-category-drop">{strings.sidebar.dropNoCategory}</div>
-        {/if}
+        <!-- Project categories: each category the user made, in their order, then the projects in none; no automatic section. -->
         {#each grouped.categories as group (group.key)}
           {@const open = categoryFolds.open(group.key)}
           {@const all = grouped.categories}
@@ -521,6 +517,23 @@
             {#if group.entries.length === 0}<p class="none" data-testid="category-empty">{strings.sidebar.emptyCategory}</p>{/if}
           </ProjectCardsSection>
         {/each}
+        {@const loose = looseGroup(grouped)}
+        {#if loose}
+          {@const open = categoryFolds.open('')}
+          <ProjectCardsSection kind="category" count={loose.entries.length} category={{
+            key: '', name: loose.name, open, loose: true,
+            ontoggle: () => categoryFolds.toggle(''),
+            target: projectDrag.category === '',
+            rollup: open ? null : categoryRollup(loose)
+          }}>
+            {#each loose.entries as entry (projectKey(entry))}{@render card(entry, loose.entries)}{/each}
+          </ProjectCardsSection>
+        {:else}
+          {#each grouped.loose as entry (projectKey(entry))}{@render card(entry, grouped.loose)}{/each}
+        {/if}
+        {#if grouped.loose.length === 0 && projectDrag.current !== null && (placedIn.get(projectDrag.current) ?? '') !== ''}
+          <div class="no-category ui-label" class:target={projectDrag.category === ''} data-category-head data-category-key="" data-testid="no-category-drop">{strings.sidebar.dropNoCategory}</div>
+        {/if}
         <div class="project-folds">
           <ProjectShelf kind="archived" projects={shelved} {homonyms} {multi} {now} {scrollRoot} />
         </div>
@@ -555,7 +568,7 @@
   .project-folds { margin-top: auto; }
   /* Where a project dragged out of its category lands when no project sits outside one. */
   .no-category {
-    margin-bottom: 8px;
+    margin: 8px 0;
     padding: 10px;
     border: 1px dashed var(--color-edge);
     border-radius: var(--radius-lg);
