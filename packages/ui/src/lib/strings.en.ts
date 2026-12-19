@@ -72,7 +72,6 @@ import { strings as rightPanel } from './strings/en/rightPanel';
 import { strings as changes } from './strings/en/changes';
 import { strings as tasks } from './strings/en/tasks';
 import { strings as incidents } from './strings/en/incidents';
-import { strings as board } from './strings/en/board';
 import { strings as files } from './strings/en/files';
 import { strings as browserTools } from './strings/en/browserTools';
 import { strings as browser } from './strings/en/browser';
@@ -112,8 +111,6 @@ import { strings as contactInvite } from './strings/en/contactInvite';
 import { strings as shared } from './strings/en/shared';
 import { strings as windows } from './strings/en/windows';
 import { strings as policy } from './strings/en/policy';
-import { strings as teamRequest } from './strings/en/teamRequest';
-import { strings as teamChat } from './strings/en/teamChat';
 import { strings as council } from './strings/en/council';
 
 export const strings = {
@@ -123,8 +120,6 @@ export const strings = {
   ...decisions,
   ...mailAccess,
   ...agentRights,
-  ...teamRequest,
-  ...teamChat,
   ...council,
   ...remoteBrowser,
   ...agentBrowser,
@@ -186,7 +181,6 @@ export const strings = {
   ...changes,
   ...tasks,
   ...incidents,
-  ...board,
   ...files,
   ...browserTools,
   ...browser,

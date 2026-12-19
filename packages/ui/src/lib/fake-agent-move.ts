@@ -86,7 +86,7 @@ export function fakeMovePreview(source: FakeMoveSource): AgentMovePreview {
   const { brain, books, open, archived, merge } = source;
   const texts = [brain.instructions, brain.memory, ...(archived.length ? [archived.join('\n')] : []), ...books, ...(open === undefined ? [] : [open])];
   // A merge whose undo waits only for the mochi to be free may still be undone here: the move ends that.
-  const undoable = merge !== null && (merge.undo === null || merge.undo === 'busy' || merge.undo === 'team-full');
+  const undoable = merge !== null && (merge.undo === null || merge.undo === 'busy');
   const counted = source.problem === null;
   return {
     brain: counted

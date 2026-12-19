@@ -16,7 +16,6 @@ export { browserRecipe } from './browser-recipe.ts';
 export { deviceCommand, deviceHelp } from './device-cli.ts';
 export { WINDOW_HELP, WINDOW_REQUEST_TIMEOUT_MS, windowCommand } from './window-cli.ts';
 export { SECRET_HELP, secretCommand } from './secret-cli.ts';
-export { teamCli } from './teams-entry.ts';
 export { designCli } from './design-entry.ts';
 export { LOGS_HELP, issueCommand, logsCommand } from './logs-cli.ts';
 export { TRANSCRIPTS_HELP, transcriptsCommand } from './transcripts-cli.ts';

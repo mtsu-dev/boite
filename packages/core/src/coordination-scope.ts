@@ -21,7 +21,7 @@ export interface CoordinationScope extends CoordinationConfig {
  * directory, search, read and send all read it; it only narrows the config.
  * The Contacts bot keeps its config whole: it is the gateway other threads
  * ask, under the contacts' own rules. What follows another rule never reads
- * this: a bot over its entrusted projects (`resident`), team letters,
+ * this: a bot over its entrusted projects (`resident`),
  * delegation and workflow steps, a contact-shared project
  * (`projectCoordination`), and what a thread accepts from elsewhere.
  *

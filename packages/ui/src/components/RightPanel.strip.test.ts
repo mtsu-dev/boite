@@ -143,8 +143,8 @@ test('a right click on a surface row of the launcher offers to put it away, as i
   expect(contextMenu.current?.items.map((item) => item.id)).toEqual(['hide', 'customize']);
   contextMenu.current!.onpick('hide'); contextMenu.close(); await settle();
   expect(work.shows('panel.files')).toBe(false);
-  // A row that is no surface (the board's drawer) keeps the browser's own menu.
-  row('board-toggle')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  // A row that is no surface (the terminal's drawer) keeps the browser's own menu.
+  row('terminal-toggle')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   await settle();
   expect(contextMenu.current).toBeNull();
 });

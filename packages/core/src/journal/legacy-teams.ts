@@ -1,8 +1,9 @@
 import type { Database } from 'bun:sqlite';
 
 /**
- * Teams of bots (`docs/internals/teams.md`). Member keys are `<coreId>/<botId>`. A team's
- * row and the posts its machine may have also stand on each member's machine.
+ * The tables of the removed teams of mochis, kept so schema 46 and older
+ * cores still find what they wrote. Nothing reads or writes them any more:
+ * their rows stay as they are. Member keys were `<coreId>/<botId>`.
  *
  * - `teams`: the team as JSON (`Team` without its live seq), its version and its chat thread.
  * - `team_posts`: every post in the host's order; `id` is the writer's, `fingerprint` refuses a reused id with other content.
@@ -79,7 +80,7 @@ export function createTeams(db: Database): void {
 }
 
 /**
- * What goes between the machines of a team (`peers.ts`). Created at every open,
+ * What went between the machines of a team. Created at every open,
  * like the contacts' shared tables, so an older core can still read the file.
  *
  * - `team_machines`: on the machine holding a team, the seq and version each member's machine took.

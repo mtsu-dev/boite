@@ -1,4 +1,4 @@
-import { Network, SquareKanban, SquareTerminal } from '@lucide/svelte';
+import { Network, SquareTerminal } from '@lucide/svelte';
 import type { ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { separator, type MenuItem } from './menu';
@@ -19,7 +19,7 @@ const GROUPS: { name: () => string; ids: string[] }[] = [
   { name: () => strings.rightPanel.groups.tools, ids: ['tasks', 'incidents', 'trace'] }
 ];
 /** The rows that open no tab: the drawers under the chat and the linked threads' dialog, set apart after the panels. */
-const OUTSIDE = ['terminal-toggle', 'board-toggle', 'coordination'];
+const OUTSIDE = ['terminal-toggle', 'coordination'];
 
 /**
  * The panels each thread used, newest first, by Store and thread: the
@@ -72,8 +72,7 @@ const FORMERLY: Record<string, () => string> = {
 const formerly = (id: string, name: string) => fill(FORMERLY[id]!(), { name });
 
 /**
- * The plain line under every row: what the panel holds. The board and the
- * goal both hold work to do: theirs say whose, the project's or the thread's.
+ * The plain line under every row: what the panel holds.
  */
 const ROLES: Record<string, () => string> = {
   changes: () => strings.rightPanel.roles.changes,
@@ -86,7 +85,6 @@ const ROLES: Record<string, () => string> = {
   messages: () => strings.rightPanel.roles.messages,
   coordination: () => strings.rightPanel.roles.coordination,
   'terminal-toggle': () => strings.rightPanel.roles.terminal,
-  'board-toggle': () => strings.rightPanel.roles.board,
   tasks: () => strings.rightPanel.roles.tasks,
   incidents: () => strings.rightPanel.roles.incidents,
   trace: () => strings.rightPanel.roles.trace,
@@ -105,15 +103,15 @@ export function hiddenPanels(): { label: string; hint: string }[] {
  * behind a door. The ones this thread used lead, newest first (`used`, from
  * `usedPanels`); the rest follow in their named groups (Work, Agents, Tools), the rows that open no tab (the drawers, the linked threads) under a divider,
  * then the Appearance page that hides some (a desktop's only). Every row says in one line what
- * it holds. Ids are the kinds, plus the drawers (`terminal-toggle`,
- * `board-toggle`) and `coordination`. The panel showing is checked; a kind
+ * it holds. Ids are the kinds, plus the drawer (`terminal-toggle`) and
+ * `coordination`. The panel showing is checked; a kind
  * this device cannot show stays listed, greyed with why.
  */
 export function panelChoices(store: Store, thread: ThreadSummary | null, options: { phone?: boolean; available?: (kind: SurfaceKind) => boolean; showing?: SurfaceKind; used?: readonly string[]; plugins?: readonly MenuItem[]; apps?: readonly MenuItem[] } = {}): MenuItem[] {
   const inShell = typeof window !== 'undefined' && desktopShell();
   const can = options.available ?? ((kind: SurfaceKind) => availableTo(kind, inShell, store.owner));
   const showing = 'showing' in options ? options.showing : store.panelOpen ? store.panel.active?.kind : undefined;
-  const plain = !!thread && !thread.teamId && !thread.councilId;
+  const plain = !!thread && !thread.councilId;
   const terminalKey = store.keyLabel('terminal');
   const kinds: SurfaceKind[] = [...(thread?.agentSessionId ? ['desk' as const] : []), ...offeredCards().map((card) => card.kind)];
   const rows = new Map<string, MenuItem>();
@@ -134,7 +132,6 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
       title: terminalKey ? `${strings.thread.terminalHint} (${terminalKey})` : strings.thread.terminalHint
     });
   }
-  if (store.boardAvailable()) rows.set('board-toggle', { id: 'board-toggle', preload: 'board', label: strings.board.open, glyph: SquareKanban, active: store.boardShown });
   if (plain) rows.set('coordination', { id: 'coordination', label: strings.coordination.heading, glyph: Network });
   for (const [id, row] of rows) {
     if (FORMERLY[id] && !row.title) row.title = formerly(id, row.label);

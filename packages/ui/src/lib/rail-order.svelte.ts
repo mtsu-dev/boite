@@ -1,8 +1,8 @@
 /**
- * The order of the mochis at the head of the desktop's list (SidebarMochis.svelte), bots and teams mixed, as the
- * user dragged them. Each entry is `machineId:bot:id` or `machineId:team:id`; this device keeps it, the way it keeps
+ * The order of the mochis at the head of the desktop's list (SidebarMochis.svelte), as the
+ * user dragged them. Each entry is `machineId:bot:id`; this device keeps it, the way it keeps
  * its column widths. With nothing saved, or for an entry the saved order does not name yet, the list's own order
- * stands: teams first, then pinned bots, then the rest as they were made.
+ * stands: pinned bots, then the rest as they were made.
  */
 const STORAGE_KEY = 'boite.rail.order';
 

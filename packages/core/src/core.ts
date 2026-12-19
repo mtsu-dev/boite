@@ -75,14 +75,11 @@ import { SpeechStore } from './speech.ts';
 import { Telemetry } from './telemetry.ts';
 import { HarnessUpdates } from './providers/updates.ts';
 import { Coordination } from './coordination.ts';
-import type { TeamStore } from './teams/store.ts';
-import { teamStore } from './teams-entry.ts';
 import type { CouncilStore } from './council/store.ts';
 import { councilStore } from './council-entry.ts';
 import { GroupStore, type NetworkSink } from './group.ts';
 import { ContactStore } from './contacts/store.ts';
 import { SharedProjects } from './contacts/projects.ts';
-import { SharedBoard } from './contacts/board.ts';
 import type { RelaySink } from './group/relay.ts';
 import { Delegation } from './delegation.ts';
 import { SharedCompute } from './contacts/compute.ts';
@@ -251,8 +248,6 @@ export class Core {
   /** The desktop app's updater as this machine's own window reports it. */
   readonly desktopUpdates: DesktopUpdates;
   readonly coordination: Coordination;
-  /** Teams of bots (`docs/internals/teams.md`). */
-  readonly teams: TeamStore;
   /** Models of several providers review one request alone (`docs/internals/council.md`). */
   readonly council: CouncilStore;
   /** The machines this core trusts as one owner's, and what it hands their clients. */
@@ -260,7 +255,6 @@ export class Core {
   /** Other owners' Boites linked for agent work on the projects each side opens. */
   readonly contacts: ContactStore;
   readonly sharedProjects: SharedProjects;
-  readonly sharedBoard: SharedBoard;
   readonly sharedCompute: SharedCompute;
   readonly sharedAccess: SharedAccess;
   readonly sharedReview: SharedReview;
@@ -479,7 +473,7 @@ export class Core {
     this.procs.memory.reliefs.set(BROWSER_SCOPE, this.browser.memoryRelief);
     this.scheduler = new Scheduler(this);
     this.threads = new ThreadStore(this);
-    // Read before any recovery writes, the team and workflow ones included: whether the previous core died at work within the hour.
+    // Read before any recovery writes, the workflow ones included: whether the previous core died at work within the hour.
     this.threads.autoContinue.previousRunCut();
     this.wakes = new ScheduledWakes(this, this.threads);
     this.jobWakes = new JobWakes(this, this.threads);
@@ -515,7 +509,6 @@ export class Core {
     this.settings.seedContacts();
     this.contacts = new ContactStore(this);
     this.sharedProjects = new SharedProjects(this);
-    this.sharedBoard = new SharedBoard(this);
     this.delegation = new Delegation(this);
     this.sharedCompute = new SharedCompute(this);
     this.sharedAccess = new SharedAccess(this);
@@ -532,7 +525,6 @@ export class Core {
 
     this.mailOptions = options.mail ?? {};
     this.workforce = new AgentStore(this);
-    this.teams = teamStore(this);
     this.council = councilStore(this);
     this.designs = designStore(this);
     this.pullRequests = new PullRequests(this);
@@ -570,8 +562,6 @@ export class Core {
     const interrupted = this.threads.agentState.backgroundHistory.interruptLive();
     const recovered = this.threads.recoverStuckTurns();
     this.workflows.finishRecovery();
-    // Then what a stopped core left between a team post and its letters, or a team wake and its answer.
-    try { this.teams.recover(); } catch (error) { this.log('warn', `teams recovery failed: ${String(error)}`); }
     // After recovery: a resume planned before the previous core stopped, a usage limit's among them, goes on.
     this.threads.resumes.start();
     this.threads.machineMoves.start();
@@ -659,7 +649,7 @@ export class Core {
       version: this.version,
       ...(this.bundleHash ? { bundleHash: this.bundleHash } : {}),
       protocolVersion: PROTOCOL_VERSION,
-      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, chunkedUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
+      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, chunkedUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
       coreId: this.coordination.card().coreId,
       hostname: machineName(),
       os: currentOs(),
@@ -693,7 +683,6 @@ export class Core {
     this.council.beginClose();
     this.coordination.beginClose();
     this.threads.machineMoves.close();
-    this.teams.close();
     void this.mergedPrAsk.close();
     void this.worktreeCleanup.close();
     void this.scratchCleanup.close();
@@ -702,7 +691,6 @@ export class Core {
     this.group.beginClose();
     this.contacts.beginClose();
     this.sharedProjects.beginClose();
-    this.sharedBoard.beginClose();
     this.sharedCompute.beginClose();
     this.sharedReview.beginClose();
     this.activity.close();
@@ -794,7 +782,6 @@ export class Core {
     await this.group.close();
     await this.contacts.close();
     await this.sharedProjects.close();
-    await this.sharedBoard.close();
     await this.sharedCompute.close();
     await this.sharedReview.close();
     await this.delegation.worktrees.close();

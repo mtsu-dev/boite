@@ -14,7 +14,7 @@ const RUN_MODULE = 'pi-compaction-run.mjs';
 
 /**
  * The value of `BOITE_COMPACTION` for a launch, or null when the thread has no
- * background compaction (the experiment off, or no token limit): pi then runs
+ * background compaction (the setting off, or no token limit): pi then runs
  * without the extension. A session launched with another value is replaced at
  * its next idle turn.
  */

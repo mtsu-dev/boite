@@ -55,6 +55,51 @@ test('missing credentials, internal changes or no useful news produce no card', 
   expect(await draftNote(tag, subjects, 'test', 'test', (async () => response({ en: [] })) as typeof fetch)).toBeNull();
 });
 
+test('the target channel gates both the subjects sent and the English note kept', async () => {
+  const stable = 'feat: allow background compaction on all builds';
+  const preview = 'fix(design): keep pins attached to the canvas';
+  const experimental = 'feat: add an experimental voice recorder';
+  const dev = 'feat(desktop): point the mouse through a Dexter-1 server behind a Dev experiment';
+  const sent: { system: string; messages: { content: string }[] }[] = [];
+  const request = (async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)));
+    return response({ en: [
+      { heading: 'Conversations', changes: ['Background compaction is available.', 'Try the experimental recorder.', 'Use raw audio.'] },
+      { heading: 'Design canvas', changes: ['Pins stay in place.'] },
+      { heading: 'Pointer', changes: ['Dexter pointer is more precise.'] },
+    ] });
+  }) as typeof fetch;
+  const choices = 'feat(ui): note the choices an agent made unasked under its answer';
+  const changes = [stable, preview, experimental, dev, choices];
+  const release = await draftNote('v2.1.0', changes, 'test', 'test', request);
+  expect(JSON.parse(sent[0]!.messages[0]!.content)).toEqual([stable]);
+  expect(sent[0]!.system).toContain('Release');
+  expect(release?.text.en).toEqual([{ heading: 'Conversations', changes: ['Background compaction is available.'] }]);
+  const nightly = await draftNote(tag, changes, 'test', 'test', request);
+  expect(JSON.parse(sent[1]!.messages[0]!.content)).toEqual([stable, preview, experimental, choices]);
+  expect(sent[1]!.system).toContain('Nightly');
+  expect(nightly?.text.en.map(section => section.heading)).toEqual(['Conversations', 'Design canvas']);
+  expect(await draftNote('v2.1.0', [preview, dev], 'test', 'test', request)).toBeNull();
+  expect(sent).toHaveLength(2);
+});
+
+test('a stable channel change survives, while settings and retired previews stay out', async () => {
+  const update = 'feat(core): choose a managed server’s update channel and move it off Nightly';
+  const sent: string[][] = [];
+  const request = (async (_url, init) => {
+    sent.push(JSON.parse(JSON.parse(String(init?.body)).messages[0].content));
+    return response(text);
+  }) as typeof fetch;
+  await draftNote('v2.1.0', [
+    update, 'fix: persist deviceStream across reloads', 'fix: connect scrcpy over USB',
+    'feat: add a Nightly-only screen', 'feat(goals): automatic goals start off by default',
+    'feat(teams): add a shared chat', 'fix: restore the DecisionsNote switch',
+    'fix: update a project category', 'fix: keep pins when duplicating an artboard',
+    'fix: open a contact request', 'fix: restore an incident report', 'fix: edit the autoGoal switch',
+  ], 'test', 'test', request);
+  expect(sent).toEqual([[update]]);
+});
+
 test('partial, malformed and unsafe summaries are rejected before reaching the package', async () => {
   for (const data of [{}, { fr: text.en }, { en: [{ heading: 'Threads', changes: [] }] },
     ...['@mention', 'line\nbreak', '<img>', 'x'.repeat(181)].map(heading => ({ ...text, en: [{ heading, changes: ['change'] }] }))]) {

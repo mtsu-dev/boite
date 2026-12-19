@@ -8,7 +8,7 @@ import type { SharedPeerContext, SharedProjects } from './projects.ts';
 
 const LEASE_MS = 60_000;
 const RENEW_MS = 20_000;
-type Kind = 'threads' | 'board' | 'compute' | 'access';
+type Kind = 'threads' | 'compute' | 'access';
 interface Watch { id: string; connection: Connection; scope: SharedProjectScope; context: SharedPeerContext; off?: () => void }
 interface Lease { id: string; context: SharedPeerContext; expiresAt: number }
 
@@ -108,19 +108,21 @@ export class SharedProjectSubscriptions {
       return {ok: true};
     }
     const id = text(p?.subscriptionId, 'subscriptionId', 100);
-    if (!Array.isArray(p.kinds) || p.kinds.length > 4 || p.kinds.some(k => !['threads', 'board', 'compute', 'access'].includes(k))) throw invalidParams('changed.kinds: expected threads, board, compute or access');
+    if (!Array.isArray(p.kinds) || p.kinds.length > 4 || p.kinds.some(k => !['threads', 'board', 'compute', 'access'].includes(k as string))) throw invalidParams('changed.kinds: expected threads, compute or access');
+    // An older peer still names its shared board, which this core no longer keeps.
+    const kinds = (p.kinds as string[]).filter((k): k is Kind => k !== 'board');
     const found = [...this.#watches.values()].filter(w => w.id === id && w.scope.sharedProjectId === ctx.shared.id);
     if (!found.length) throw refused('subscriptionId: expected a live local subscription');
-    for (const watch of found) this.#deliver(watch, p.kinds);
+    for (const watch of found) this.#deliver(watch, kinds);
     return { ok: true };
   }
-  #deliver(watch: Watch, kinds: Kind[] = ['threads', 'board', 'compute', 'access']): void {
+  #deliver(watch: Watch, kinds: Kind[] = ['threads', 'compute', 'access']): void {
     const key = this.#key(watch.connection, watch.scope);
     if (!this.#watches.has(key) || this.#closed) return;
     try { this.#service.scope(watch.scope, watch.connection); }
     catch {
       // The last invalidation lets this exact view discard its data, then its subscription ends.
-      watch.connection.sendEvent('sharedProjects.changed', {...watch.scope, kinds: ['threads', 'board', 'compute', 'access']});
+      watch.connection.sendEvent('sharedProjects.changed', {...watch.scope, kinds: ['threads', 'compute', 'access']});
       this.#remove(key);
       this.#background(this.#renew(watch, false));
       return;
@@ -139,7 +141,7 @@ export class SharedProjectSubscriptions {
     }
   }
   invalidateAll(): void {
-    for (const watch of this.#watches.values()) this.changed(watch.scope.sharedProjectId, ['threads', 'board', 'compute', 'access']);
+    for (const watch of this.#watches.values()) this.changed(watch.scope.sharedProjectId, ['threads', 'compute', 'access']);
   }
   sourceChanged(threadId: string): void {
     for (const watch of this.#watches.values()) if (watch.scope.threadId === threadId) {

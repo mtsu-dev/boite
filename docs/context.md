@@ -77,11 +77,11 @@ keeps its own behavior.
   `/compact` followed by your own instructions wins over it.
 - Automatic compactions wait while a goal or a loop is active.
 - On a phone connected as the owner, Automatic compaction is a card under
-  Settings, System.
+  [Settings, System](images/compaction-phone.png).
 
-Background compaction is available in Nightly and Dev builds and is off by
-default. Turn it on for a machine in Settings, Experiments. Customize it for
-each conversation type under Settings, System, Automatic compaction. An
+Background compaction is off by default. In Settings, System, select the
+machine and turn on Background compaction under Automatic compaction.
+Use the common setting or customize it for each conversation type. An
 automatic compaction then runs on a copy of the session when one can start,
 and otherwise compacts the conversation as usual. With a copy,
 no compaction shows in the conversation, which stays free and takes the
@@ -219,6 +219,6 @@ nothing. A restart of Boite also ends the way back.
 
 - [Models](models.md): what carries over when you change model.
 - [Usage](usage.md): tokens, cost and the prompt cache timer.
-- [Goals](goals.md): reviewed goals and the project board.
+- [Goals](goals.md): start, pause and resume an objective.
 - See the technical reference on [context](internals/context.md),
   [prompt cache](internals/prompt-cache.md).

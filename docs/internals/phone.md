@@ -288,8 +288,8 @@ app's language. A paired device can
 already start agents that run commands in those projects. `settings.set` and
 `accounts.add` stay the owner's.
 
-A paired device reads and moves the project's todos for the board
-([board.md](board.md)): `todos.list`, `todos.add`, `todos.update` and
+A paired device can manage project todos with
+`todos.list`, `todos.add`, `todos.update` and
 `todos.remove`, with `todos.updated` for every project. It confirms and removes
 cards as the owner does; an agent only claims one.
 
@@ -645,9 +645,7 @@ operate only on the authenticated pairing. Subscription URLs and encryption
 keys are not placed in events or logs. The encryption library loads on demand.
 
 Finished turns, errors, permission requests and questions trigger notifications
-through the shared core event bus, and so does a mochi's private post to the
-owner in a team chat ([teams](teams.md)), as a direct message whose
-body is `<mochi>: <text>`. Stopped turns do not, and neither do the
+through the shared core event bus. Stopped turns do not, and neither do the
 turns under a thread that are not news of their own: a delegated agent's turns
 (its parent's next turn reports the result), a parent's turn that ends while
 its agents still work, a mochi's quiet wake (a routine or event turn

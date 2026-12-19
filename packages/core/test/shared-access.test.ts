@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SharedProjectRef } from '@boite/contracts';
@@ -210,7 +210,7 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
 }, 60000);
 
 // Actual provider processes use the same scope preparation as ordinary turns.
-test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TEST_NATIVE_EXECUTION !== '1').each(nativeProviders.flatMap(protocol => (['letter', 'board'] as const).map(route => [protocol, route] as const)))('protected %s %s scopes retire ordinary warm control, inherit, replace overrides and stop tools', async (protocol, route) => {
+test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TEST_NATIVE_EXECUTION !== '1').each(nativeProviders.flatMap(protocol => (['letter'] as const).map(route => [protocol, route] as const)))('protected %s %s scopes retire ordinary warm control, inherit, replace overrides and stop tools', async (protocol, route) => {
   const {a, b, sharedProjectId, job, agent} = await fixture(); agent.close();
   await a.client.call('sharedCompute.cancel', {sharedProjectId, threadId: a.threadId, jobId: job.id, requestId: 'cancel-initial'});
   // Give the fixture a title so a separate title turn cannot consume its actions.
@@ -226,15 +226,7 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
     expect(b.h.core.procs.liveCount(b.threadId)).toBeGreaterThan(0);
     const name = nativeName(protocol);
     api.enqueue({name, input: nativeCommand("const fs=require('fs'); if(fs.existsSync('.env')||fs.existsSync('.git')) throw new Error('hidden files'); fs.writeFileSync('answer.txt','42');")});
-    if (route === 'letter') {
-      await a.client.call('collaboration.send', {threadId: a.threadId, to: {coreId: b.coreId, threadId: b.threadId}, text: 'Edit the ordinary project file with protected tools', requestId: 'native-letter'});
-    } else {
-      for (const host of [a, b]) await host.client.call('sharedProjects.configure', {sharedProjectId, board: true});
-      const scope = {threadId: b.threadId, sharedProjectId};
-      const added = await b.client.call('sharedBoard.apply', {...scope, command: {kind: 'add', cardId: 'native', requestId: 'add', text: 'Edit the ordinary project file with protected tools'}});
-      const claimed = await b.client.call('sharedBoard.apply', {...scope, command: {kind: 'claim', cardId: 'native', requestId: 'claim', expectedRevision: added.card!.revision, worker: {project: b.ref, threadId: b.threadId, address: {coreId: b.coreId, threadId: b.threadId}}}});
-      await b.client.call('sharedBoard.start', {...scope, cardId: 'native', claimId: claimed.card!.assignment!.claimId});
-    }
+    await a.client.call('collaboration.send', {threadId: a.threadId, to: {coreId: b.coreId, threadId: b.threadId}, text: 'Edit the ordinary project file with protected tools', requestId: 'native-letter'});
     await waitFor(() => readFileSync(join(b.path, 'answer.txt'), 'utf8').trim() === '42', 30000).catch(error => {
       const {journal} = b.h.core;
       const turn = journal.lastTurn(b.threadId);
@@ -248,7 +240,6 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
       throw new Error(`Native scope did not publish edits: ${JSON.stringify({turn, scope, requestedTools, toolResults})}`, {cause: error});
     });
     await waitFor(() => b.h.core.threads.require(b.threadId).status === 'idle');
-    if (route === 'board') b.h.core.activity.control({threadId: b.threadId, kind: 'goal', action: 'pause'});
     const execution = b.h.core.sharedAccess.execution.context(b.threadId)!;
     expect(b.h.core.procs.protection.policy(b.threadId)?.scope.kind).toBe(route);
     expect(b.h.core.threads.require(b.threadId)).toMatchObject({accountId: account.id, permissionMode: nativeMode(protocol)});
@@ -280,19 +271,10 @@ test.skipIf(!nativePlatforms.includes(process.platform) || process.env.BOITE_TES
     expect(() => active.check()).toThrow();
     await waitFor(() => b.h.core.procs.liveCount(b.threadId) === 0);
     await waitFor(() => b.h.core.journal.getTurn(stopped.id)?.finishedAt != null);
-    if (route === 'board') {
-      b.h.core.activity.set({threadId: b.threadId, goal: null});
-      await b.h.core.sharedAccess.execution.prepare(b.threadId);
-      expect(b.h.core.procs.protection.policy(b.threadId)).toBeNull();
-      const local = b.h.core.procs.spawn(b.threadId, ...nativeRead('.env'), {cwd: b.path});
-      expect(await new Response(local.proc.stdout).text()).toBe('SYNTHETIC_EXACT_OVERRIDE'); await local.exited;
-      expect(() => b.h.core.sharedAccess.execution.context(child.id)).toThrow();
-    } else {
-      await b.h.core.sharedAccess.execution.prepare(b.threadId);
-      const restored = b.h.core.sharedAccess.execution.context(b.threadId)!;
-      await b.client.call('contacts.revoke', {coreId: a.coreId, projectId: b.ref.projectId});
-      expect(() => restored.check()).toThrow();
-    }
+    await b.h.core.sharedAccess.execution.prepare(b.threadId);
+    const restored = b.h.core.sharedAccess.execution.context(b.threadId)!;
+    await b.client.call('contacts.revoke', {coreId: a.coreId, projectId: b.ref.projectId});
+    expect(() => restored.check()).toThrow();
   } finally {api.stop();}
 }, 90000);
 
@@ -307,47 +289,6 @@ test('shared file reads deny secret names and aliases while ordinary local work 
     expect(await agent.call('files.read', {threadId: worker.id, path: 'readme.txt'})).toMatchObject({kind: 'text', text: 'ordinary file'});
     writeFileSync(join(b.path, '.env.production'), 'TOKEN=local-only-canary');
     expect(await b.client.call('files.read', {threadId: b.threadId, path: '.env.production'})).toMatchObject({text: 'TOKEN=local-only-canary'});
-  } finally {agent.close();}
-}, 30000);
-
-test('a shared board goal and its tracker cannot escape the no-tools boundary', async () => {
-  const {a, b, sharedProjectId, agent} = await fixture();
-  try {
-    for (const side of [a, b]) await side.client.call('sharedProjects.configure', {sharedProjectId, board: true});
-    const scope = {threadId: b.threadId, sharedProjectId};
-    const marker = join(b.path, 'board-shell-marker');
-    const add = await b.client.call('sharedBoard.apply', {...scope, command: {kind: 'add', cardId: 'escape', requestId: 'add', text: `[spawn:touch ${marker}]`}});
-    const claim = await b.client.call('sharedBoard.apply', {...scope, command: {kind: 'claim', cardId: 'escape', requestId: 'claim', expectedRevision: add.card!.revision, worker: {project: b.ref, threadId: b.threadId, address: {coreId: b.coreId, threadId: b.threadId}}}});
-    await b.client.call('sharedBoard.start', {...scope, cardId: 'escape', claimId: claim.card!.assignment!.claimId});
-    await waitFor(() => b.h.core.journal.lastTurn(b.threadId)?.finishedAt !== null);
-    expect(existsSync(marker)).toBe(false);
-    for (const name of ['.env', 'ordinary-upload.txt']) {
-      const attachments = [{kind: 'file' as const, name, mimeType: 'text/plain', data: Buffer.from('TOKEN=uploaded-secret-canary').toString('base64')}];
-      expect(await thrown(b.client.call('turns.start', {threadId: b.threadId, prompt: 'Read attachment', attachments}))).toThrow('shared file policy');
-    }
-    const upload = await b.client.call('turns.start', {threadId: b.threadId, prompt: 'Read attachment', attachments: [{kind: 'file', name: 'ordinary-upload.txt', mimeType: 'text/plain', data: Buffer.from('ordinary upload').toString('base64')}]});
-    await waitFor(() => b.h.core.journal.getTurn(upload.id)?.status === 'done');
-    writeFileSync(join(b.path, '.env'), 'TOKEN=board-secret-canary');
-    expect(await thrown(b.client.call('files.read', {threadId: b.threadId, path: '.env'}))).toThrow('shared file policy');
-    const children = b.h.core.journal.listChildThreads().filter(t => t.parentThreadId === b.threadId && t.id !== b.h.core.sharedCompute.journal.worker(t.id)?.job.worker?.threadId);
-    expect(children.length).toBeGreaterThan(0);
-    // Capture a tracker scope before its parent is replaced. The old child never becomes a local unrestricted agent.
-    const child = children[0]!;
-    b.h.core.sharedAccess.bound(child.id);
-    const dormant = b.h.core.threads.create({projectId: b.ref.projectId, providerId: 'echo', accountId: b.h.core.threads.require(b.threadId).accountId}, {id: 'thr_dormant_shared', branch: null, parentThreadId: b.threadId});
-    const override = await b.client.call('sharedAccess.override', {sharedProjectId, requestId: 'board-override', override: {path: '.env', actions: ['read'], jobId: null, reason: 'fixture', expiresAt: Date.now() + 60000}});
-    expect(await b.client.call('files.read', {threadId: b.threadId, path: '.env'})).toMatchObject({text: 'TOKEN=board-secret-canary'});
-    await b.client.call('sharedAccess.revokeOverride', {sharedProjectId, overrideId: override.id});
-    writeFileSync(join(b.path, 'board.png'), 'ordinary board publication');
-    const published = await b.client.call('artifacts.publish', {threadId: b.threadId, path: 'board.png'});
-    const attachment = {threadId: b.threadId, messageId: published.id, partIndex: 0, ticket: true};
-    const ticket = await b.client.call('messages.attachment', attachment);
-    b.h.core.activity.set({threadId: b.threadId, goal: null});
-    expect(await b.client.call('files.read', {threadId: b.threadId, path: '.env'})).toMatchObject({text: 'TOKEN=board-secret-canary'});
-    expect(await thrown(b.client.call('files.read', {threadId: child.id, path: '.env'}))).toThrow('shared file policy');
-    expect(await thrown(b.client.call('files.read', {threadId: dormant.id, path: '.env'}))).toThrow('shared file policy');
-    expect((await fetch(`${b.h.url}${ticket.url}`)).status).toBe(404);
-    expect(await thrown(b.client.call('messages.attachment', attachment))).toThrow('shared file policy');
   } finally {agent.close();}
 }, 30000);
 

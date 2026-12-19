@@ -437,7 +437,7 @@ anything starts there.
 
 ## Shared-project hosts
 
-An associated project can offer compute separately from its read and board
+An associated project can offer compute separately from its read
 permissions ([Contacts](contacts.md#compute-and-results)). The host owner binds
 the offer to an enabled local parent, its delegation profiles, permission mode
 and optional contribution limit. `sharedCompute.models/start/list/get/send/cancel`

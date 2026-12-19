@@ -119,9 +119,6 @@ async function three(h: TestCore, owner: CoreClient) {
   await owner.call('agents.watch', { agentId: docs.id, watchThreadId: guide, watched: true });
   await owner.call('agents.entrust', { threadId: beds, agentId: garden.id, objective: 'Keep the beds tidy' });
 
-  // A team with two of them and the one that stays.
-  const crew = h.core.teams.create({ name: 'Crew', members: [ops.id, docs.id, spare.id] });
-
   // Connectors: Tracker reaches Ops alone, Calendar none of them.
   const server = (name: string, port: number) => owner.call('mcp.save', { name, transport: 'http', enabled: true, scope: 'global', projectIds: [], url: `http://127.0.0.1:${port}/mcp` });
   const tracker = await server('Tracker', 1);
@@ -132,7 +129,7 @@ async function three(h: TestCore, owner: CoreClient) {
   // The echo account for all four only.
   await owner.call('agents.accounts.set', { grants: [{ accountId: account, agentIds: [ops.id, docs.id, garden.id, spare.id] }] });
 
-  return { site, handbook, ops, docs, garden, spare, opsBrain, docsBrain, gardenBrain, checkCi, opsHook, docsHook, login, guide, beds, crew, account };
+  return { site, handbook, ops, docs, garden, spare, opsBrain, docsBrain, gardenBrain, checkCi, opsHook, docsHook, login, guide, beds, account };
 }
 
 /** What a mochi holds, as an undo must put it back. */
@@ -159,7 +156,7 @@ function held(h: TestCore, agentId: string) {
 const post = (h: TestCore, trigger: AgentTrigger, secret: string) => fetch(new URL(trigger.webhookPath!, h.url.replace(/^ws/, 'http')), { method: 'POST', headers: { 'x-boite-secret': secret }, body: '{}' });
 const merging = (h: TestCore) => h.core.journal.db.query("SELECT key FROM settings WHERE key LIKE 'agents:merging:%'").all();
 
-test('three mochis become one: a light map, a notebook each, their open items, skills, projects, routines, triggers, desk, rights and team place; the undo puts each back field by field', async () => {
+test('three mochis become one: a light map, a notebook each, their open items, skills, projects, routines, triggers, desk and rights; the undo puts each back field by field', async () => {
   const { h, owner } = await start();
   const s = await three(h, owner);
   const ws = h.core.workforce;
@@ -275,9 +272,6 @@ test('three mochis become one: a light map, a notebook each, their open items, s
   // 8: every connector linked to one of them follows; the others stay off for it.
   expect(h.core.mcp.connectors(merged.id).connectors.map(connector => [connector.server.name, connector.on])).toEqual([['Tracker', true], ['Calendar', false]]);
 
-  // 11: one place in the team where two of them stood.
-  expect(h.core.teams.get(s.crew.id)!.members.map(member => member.botId)).toEqual([merged.id, s.spare.id]);
-
   // 12: the old ones archived with everything they held; the one left out untouched.
   for (const id of ids) {
     expect(ws.records.get('profile', id).status).toBe('archived');
@@ -296,7 +290,6 @@ test('three mochis become one: a light map, a notebook each, their open items, s
   expect(await owner.call('agents.merge.undo', { agentId: merged.id, requestId: 'undo-atelier-0001' })).toEqual({ agentIds: ids });
   expect(await owner.call('agents.merge.undo', { agentId: merged.id, requestId: 'undo-atelier-0001' })).toEqual({ agentIds: ids });
   for (const id of ids) expect(held(h, id)).toEqual(before[id]!);
-  expect(h.core.teams.get(s.crew.id)!.members.map(member => member.botId)).toEqual([s.ops.id, s.docs.id, s.spare.id]);
   expect(ws.records.get('profile', merged.id).status).toBe('archived');
   expect(read('MEMORY.md')).toContain('# Atelier: map');
   expect(ws.merges.info(merged.id)).toBeNull();
@@ -375,7 +368,6 @@ test('all or nothing: a merge that fails before its write commits leaves everyth
     routines: h.core.workforce.records.list('routine').map(routine => [routine.id, routine.agentId, routine.revision]),
     triggers: h.core.workforce.records.list('trigger').map(trigger => [trigger.id, trigger.agentId, trigger.revision]),
     entrusted: h.core.workforce.entrusted.list(),
-    team: h.core.teams.get(s.crew.id)!.members.map(member => member.key),
     grants: h.core.workforce.resident.grants(),
     connectors: h.core.mcp.connectors(s.ops.id).connectors.map(connector => connector.server.agents ?? null),
     workspaces: readdirSync(join(dataDir, 'agent-workspaces')).sort(),

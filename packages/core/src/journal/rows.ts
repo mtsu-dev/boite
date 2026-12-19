@@ -33,7 +33,6 @@ export interface ThreadRow {
   id: string;
   project_id: string | null;
   agent_session_id?: string | null;
-  team_id?: string | null;
   debate_id?: string | null;
   title: string;
   title_source: string;
@@ -141,7 +140,6 @@ export function toThread(row: ThreadRow): ThreadSummary {
     id: row.id,
     projectId: row.project_id,
     ...(row.agent_session_id ? { agentSessionId: row.agent_session_id } : {}),
-    ...(row.team_id ? { teamId: row.team_id } : {}),
     ...(row.debate_id ? { councilId: row.debate_id } : {}),
     ...(row.incognito ? { incognito: true as const } : {}),
     title: row.title,

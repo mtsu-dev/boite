@@ -626,7 +626,6 @@ boite secret pipe <ref> [--check <arg>] -- <cmd> [args ...]
 boite secret revoke <ref>
 boite task list|add <text>|start <id>|done <id>|remove <id>|clear
 boite todo list|add <text>|claim <id>
-boite goal track
 boite threads inbox
 boite threads find <words>
 boite threads read <thread> [--last <n>] [--before <ms>] [--entry <id> [--tool <id>] [--offset <n>]]
@@ -654,7 +653,6 @@ boite mochi unschedule <routine-id>
 boite mochi watch|unwatch <thread-id>
 boite mochi new-session [--note <text>]
 boite mochi event <mochi> [--key <key>] <text>
-boite team list|say|dm|read|propose|invite|leave
 boite delegate models [--machine <name>]
 boite delegate profiles
 boite delegate list [--details]
@@ -753,10 +751,6 @@ and the table arrive as one message, `council again` asks the same members for o
 Coordination commands are documented in [coordination](coordination.md#agent-commands),
 child controls in [delegation](delegation.md#agent-commands), and plan/output
 commands in [workflows](workflows.md#commands).
-
-`team` lets a mochi talk with the other mochis of its teams: group or
-private posts, reading, and cards that ask the owner to
-create, join or leave a team ([teams](teams.md#commands)).
 
 Mochis schedule work from their own conversation. `mochi schedule` accepts `name`, `prompt`, `schedule` and an optional `check`
 (a command; the routine wakes the mochi only when it prints something new, see [routines](mochis.md#routines)).
@@ -1045,15 +1039,8 @@ ID `2` when it exists and falls back to `t2` otherwise. `task` rows print as `t1
 progress, `[x]` completed. A todo is a card of the project's list, shared by
 every thread of the project: an agent adds one or claims one, which marks it
 finished and awaiting the user's confirmation; `done` and removal are the user's
-in the Tasks surface and on the project board ([board.md](board.md)). An agent's add is refused once the project holds 200 open
+in the Tasks surface. An agent's add is refused once the project holds 200 open
 or claimed cards, with the count in the refusal; the user's adds have no limit.
-
-`goal track` starts a reviewed goal on the agent's own thread whose objective is
-the user's last prompt (a steer included), verbatim, and a linked card on the
-project board for a project thread outside incognito. A Release refuses with
-reason `experiment-off`. Nightly and Dev refuse if automatic goals are off
-(`auto-goals-off`), a goal or loop is under way, or that prompt already started a goal
-([automatic goals](goals.md#automatic-goals)).
 
 `ask` draws a question card in the thread without stopping the agent: the
 thread does not turn `waiting` and the card stays open after the turn ends.

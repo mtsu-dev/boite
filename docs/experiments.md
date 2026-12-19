@@ -9,14 +9,12 @@ Look at the machine name before changing a setting for its agents.
 | On this device | On the selected machine |
 | --- | --- |
 | [New conversation background](#new-conversation-background) changes the empty chat. | [Contacts](contacts.md) connects you with another owner. |
-| [Teams](mochis.md#teams) gives several mochis a shared chat. | [Automatic goals](goals.md#automatic-goals) can start a reviewed goal from a long request. |
-| [Session import](conversations.md#import-a-claude-code-or-codex-session) opens an existing Claude Code or Codex session. | [Background compaction](context.md#automatic-compaction) can summarize a copy while you work. |
-| [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
-| [Design canvas](design.md) opens artboards in the panel. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
-| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Choices you didn't ask for](#choices-you-didnt-ask-for) puts a note under an answer when the agent picked something for you. |
-| [Project categories](#project-categories) sorts your projects into folds you name, in the custom order. | [Incidents](panel.md#incidents) lets you and your agents track problems by project. |
+| [Session import](conversations.md#import-a-claude-code-or-codex-session) opens an existing Claude Code or Codex session. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
+| [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
+| [Design canvas](design.md) opens artboards in the panel. | [Choices you didn't ask for](#choices-you-didnt-ask-for) puts a note under an answer when the agent picked something for you. |
+| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Incidents](panel.md#incidents) lets you and your agents track problems by project. |
+| [Project categories](#project-categories) sorts your projects into folds you name, in the custom order. | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 | | [Panel apps](panel.md#panel-apps) lets you ask for a custom app in its own tab. |
-| | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 
 ## Where they exist
 

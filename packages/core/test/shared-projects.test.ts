@@ -58,7 +58,7 @@ async function associated() {
 test.each(['unsubscribe', 'disconnect'] as const)('a current grant revision closes the peer lease on %s', async action => {
   const {a,b,scope}=await associated();
   await a.client.call('sharedProjects.subscribe',{...scope,enabled:true});
-  await b.client.call('sharedProjects.configure',{sharedProjectId:scope.sharedProjectId,board:true});
+  await b.client.call('sharedProjects.configure',{sharedProjectId:scope.sharedProjectId,compute:{enabled:false,profiles:[],permissionMode:'default',maxConcurrent:1}});
   await waitFor(()=>a.h.core.sharedProjects.require(scope.sharedProjectId).access[1].revision===b.h.core.sharedProjects.require(scope.sharedProjectId).access[1].revision);
   if(action==='unsubscribe') await a.client.call('sharedProjects.subscribe',{...scope,enabled:false});
   else a.client.close();
@@ -139,11 +139,6 @@ test('chat search is scoped to the destination project and its current readThrea
   // Finished, out of the shared list, it still reads by the address a mention gives it, under the same grant.
   b.h.core.threads.archive(b.threadId, true);
   expect((await a.h.core.coordination.read(a.threadId, { coreId: b.coreId, threadId: b.threadId })).entries[0]?.text).toBe('confidentialmarker');
-  // A team's chat in that project is no contact, finished or not.
-  const thread = b.h.core.journal.getThread(b.threadId)!;
-  b.h.core.journal.putThread({ ...thread, teamId: 'team_fixture' });
-  expect(await thrown(a.h.core.coordination.read(a.threadId, { coreId: b.coreId, threadId: b.threadId }))).toThrow();
-  b.h.core.journal.putThread(thread);
   await b.client.call('contacts.grant', { coreId: a.coreId, projectId: b.ref.projectId, readThreads: false });
   await b.h.core.sharedProjects.flush(a.coreId);
   expect(await thrown(a.h.core.coordination.read(a.threadId, { coreId: b.coreId, threadId: b.threadId }))).toThrow();

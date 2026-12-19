@@ -12,7 +12,7 @@
   import Deferred from '../Deferred.svelte';
   import Menu from '../Menu.svelte';
   let { store, contact, projectId }: { store: Store; contact: Contact; projectId: string } = $props();
-  let thread = $derived(store.projectBoardThread(projectId) ?? store.threadsOf(projectId).find(t => !t.archived && !t.incognito));
+  let thread = $derived(store.threadsOf(projectId).find(t => !t.archived && !t.incognito));
   let projects = $derived(thread ? (store.shared.projects[thread.id] ?? []).filter(p => p.contact.coreId === contact.coreId) : []);
   let busy = $state(false), loadError = $state(''), actionError = $state('');
   let error = $derived(actionError || loadError);

@@ -19,7 +19,7 @@ The shortcuts on this page use Ctrl. On macOS, press Cmd instead.
 3. Hiding the drawer stops nothing. The cross ends the shell that has the
    keyboard, and a tab's cross ends every shell of that tab.
 
-In a mochi or team chat, `Ctrl+J` keeps you in that conversation.
+In a mochi chat, `Ctrl+J` keeps you in that conversation.
 
 The shell keeps running when you switch conversations, reload the app, open a
 second window or quit the app: the screen comes back with its recent output.
@@ -28,7 +28,7 @@ Boite, with what it printed meanwhile. To turn that off, set `BOITE_KEEPER=0` in
 the environment Boite starts with. Archiving the conversation closes its
 shells. Stopping a turn ends what the agent started, never your shell.
 
-![A terminal drawer below the conversation with the Orbit project open](images/terminal.png)
+![A terminal drawer below the conversation](images/terminal.png)
 
 ## Tabs and splits
 

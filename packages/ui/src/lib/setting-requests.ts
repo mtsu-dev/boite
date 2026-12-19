@@ -32,7 +32,7 @@ function graduated(key: string): { title: string; switched: boolean } | null {
   if (id === 'preview-comments') return { title: strings.features.previewComments.title, switched: true };
   if (id === 'edge-scrollbars') return { title: strings.features.edgeScrollbars.title, switched: true };
   if (id === 'whip') return { title: strings.features.whip.title, switched: true };
-  // Its switch is the `discordPresence` setting, in Settings > General.
+  if (id === 'background-compaction') return { title: strings.settings.backgroundCompaction, switched: true };
   if (id === 'discord-presence') return { title: strings.presence.title, switched: true };
   if (id === 'press-preload') return { title: strings.settingRequest.loadOnPress, switched: false };
   // Finished since: on in every build, with no switch (`EXPERIMENT_STAGES`).
@@ -73,6 +73,7 @@ export function settingLabel(key: RequestableKey): string {
 
 /** What the setting does, as the Settings page explains it; null where the card's name says enough. */
 export function settingHint(key: RequestableKey): string | null {
+  if (key === 'backgroundCompaction') return strings.settings.backgroundCompactionHint;
   if (key === 'discordPresence') return strings.presence.hint;
   const experiment = experimentOf(key) ?? experimentOfSetting(key);
   return experiment === null ? null : experimentCopy()[experiment]?.hint ?? null;
@@ -118,6 +119,7 @@ export function settingHelp(key: RequestableKey): string | null {
     browserOrigins: [strings.machines.browserOriginsHint],
     warmProcessMinutes: [s.warmProcessMinutesHint],
     autoCompact: [effects.autoCompact, s.autoCompactHint],
+    backgroundCompaction: [effects.backgroundCompaction, s.backgroundCompactionHint],
     compactionByType: [s.compactionInheritanceHint],
     compactionSummary: [s.compactionSummaryHint],
     autoResumeLimitedThreads: [effects.autoResume, strings.quotas.autoResumeHint],
@@ -245,6 +247,7 @@ export function settingsSectionLabel(section: string, providers: readonly Provid
     execution: settings.execution,
     origins: strings.machines.browserOrigins,
     'auto-compact': settings.autoCompact,
+    'background-compaction': settings.backgroundCompaction,
     'cache-keepalive': settings.cacheKeepalive,
   };
   return labels[section] ?? null;

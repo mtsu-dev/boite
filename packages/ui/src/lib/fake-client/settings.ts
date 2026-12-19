@@ -118,14 +118,10 @@ export function settingsMethods(ctx: FakeContext) {
     if (titleModel && ctx.providers.find(p => p.id === titleModel.providerId)?.titles !== true) {
       throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `titleModel names ${titleModel.providerId}, which is not a loaded provider that writes titles`, data: { field: 'titleModel' } });
     }
-    const tracker = checked.patch.goalTracker;
-    if (tracker && !ctx.providers.some(p => p.id === tracker.providerId)) {
-      throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `goalTracker names ${tracker.providerId}, which is not a loaded provider`, data: { field: 'goalTracker' } });
-    }
     checkPolicySettings(ctx, checked.patch);
     const before = Object.fromEntries(MACHINE_SETTINGS.map(key => [key, ctx.settings[key] === true]));
     // A Release only shows the experiments as off: a save that hands that back leaves them as stored.
-    ctx.settings = { ...ctx.settings, ...keepLaterFavorites(ctx.settings, followed ? checked.patch : keepStoredExperimentalSettings(ctx.settings, checked.patch, ctx.core.version)) };
+    ctx.settings = { ...ctx.settings, ...keepLaterFavorites(ctx.settings, followed ? checked.patch : keepStoredExperimentalSettings(checked.patch, ctx.core.version)) };
     // As the core's `setting.changed`: the other members' cards about this machine settle.
     for (const key of MACHINE_SETTINGS) {
       if ((ctx.settings[key] === true) === before[key]) continue;

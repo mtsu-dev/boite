@@ -79,7 +79,7 @@ test('read-only shared calls do not invalidate their own watched view', async ()
 
 test('access-only invalidations update verdicts without recursively reading watched threads', async () => {
   const {a,sa,as}=await setup();
-  releases.push(sa.shared.watch(as,['threads','access','board','compute']));
+  releases.push(sa.shared.watch(as,['threads','access','compute']));
   await vi.waitFor(()=>expect(sa.shared.view(as)?.loading).toBe(false));
   await vi.waitFor(()=>expect(sa.shared.view(as)?.threads.length).toBeGreaterThan(1));
   const calls=vi.spyOn(a,'call');
@@ -87,7 +87,7 @@ test('access-only invalidations update verdicts without recursively reading watc
   await vi.waitFor(()=>expect(calls.mock.calls.some(([m])=>m==='sharedAccess.get')).toBe(true));
   await vi.waitFor(()=>expect(sa.shared.view(as)?.loading).toBe(false));
   expect(calls.mock.calls.filter(([m])=>m==='sharedProjects.threads')).toHaveLength(0);
-  expect(calls.mock.calls.filter(([m])=>m==='sharedCompute.list'||m==='sharedBoard.get')).toHaveLength(0);
+  expect(calls.mock.calls.filter(([m])=>m==='sharedCompute.list')).toHaveLength(0);
   expect(calls.mock.calls.filter(([m])=>m==='sharedProjects.get')).toHaveLength(1);
 });
 

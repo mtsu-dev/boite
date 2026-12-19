@@ -1,7 +1,7 @@
 <script lang="ts">
   import { markFeature } from '@boite/contracts';
   import { untrack, type Snippet } from 'svelte';
-  import { MessageSquare, Settings2, SquareKanban } from '@lucide/svelte';
+  import { MessageSquare, Settings2 } from '@lucide/svelte';
   import type { SharedProjectScope, SharedProjectThread } from '@boite/contracts';
   import type { Store } from '../../lib/store.svelte';
   import { errorText } from '../../lib/errors';
@@ -9,7 +9,7 @@
   import { fill, strings } from '../../lib/strings';
   import ProviderLogo from '../ProviderLogo.svelte';
   let { store, projectId, active, children }: { store: Store; projectId: string; active: boolean; children?: Snippet } = $props();
-  let thread = $derived(store.projectBoardThread(projectId) ?? store.threadsOf(projectId).find(t => !t.archived && !t.incognito));
+  let thread = $derived(store.threadsOf(projectId).find(t => !t.archived && !t.incognito));
   let projects = $derived(thread ? (store.shared.projects[thread.id] ?? []).filter(p => p.shared.state === 'active') : []);
   let localMachine = $derived(projects.map(p => store.shared.view({threadId: thread!.id, sharedProjectId: p.shared.id})?.threads.find(row => sameSharedProject(row.ref.project, p.local))?.machine).find(Boolean) ?? store.core?.hostname ?? strings.machines.local);
   let settings = $state<SharedProjectScope | null>(null);
@@ -36,11 +36,6 @@
     const releases = untrack(() => ids.map(sharedProjectId => store.shared.watch({threadId: id, sharedProjectId}, ['threads'])));
     return () => { for (const release of releases) release(); };
   });
-  async function board(scope: SharedProjectScope) {
-    await store.open(scope.threadId);
-    store.shared.boards[scope.threadId] = scope.sharedProjectId;
-    store.showBoard();
-  }
   markFeature('boite-feature:contacts');
 </script>
 
@@ -53,7 +48,6 @@
     {@const remote = view?.threads.filter(row => sameSharedProject(row.ref.project, project.remote)) ?? []}
     <section class="shared" data-testid="shared-project-people" data-shared-project={project.shared.id}>
       <header><span class="person">{project.contact.name} · {remote[0]?.machine ?? ''}</span>
-        {#if store.core?.features?.projectBoard}<button type="button" class="ghost icon" aria-label={strings.shared.board} disabled={!project.shared.access.every(a => a.board)} onclick={() => void board(scope)} data-testid="shared-open-board"><SquareKanban size={13} /></button>{/if}
         <button type="button" class="ghost icon" aria-label={strings.shared.heading} onclick={() => { settings = scope; }} data-testid="shared-open-settings"><Settings2 size={13} /></button>
       </header>
       {#each remote as row (store.shared.threadKey(row.ref))}

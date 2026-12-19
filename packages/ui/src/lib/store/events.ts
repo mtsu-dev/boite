@@ -240,7 +240,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     // is often a stack or a provider's JSON: the thread shows it, not the toast.
     if (turn.status === 'done') {
       const thread = s.threads.find(row => row.id === turn.threadId);
-      if (thread?.teamId || s.pendingQuestions.some(q => q.turnId === turn.id && readNotificationKinds().includes(deviceKind(requestKind(q))))) return;
+      if (s.pendingQuestions.some(q => q.turnId === turn.id && readNotificationKinds().includes(deviceKind(requestKind(q))))) return;
       layout.notify(thread?.agentSessionId ? 'direct' : 'finished', turn.threadId, () => lastReply(turn.threadId, turn.id), 'turn-' + turn.id);
     }
     else if (turn.status === 'error') layout.notify('errors', turn.threadId, null, 'turn-' + turn.id);
@@ -256,11 +256,6 @@ export function listen(ctx: StoreContext, client: Client): void {
   };
 
   on('message.started', (message) => {
-    for (const part of message.parts) {
-      if (part.type === 'text' && part.teamPost?.audience === 'private' && part.teamPost.to[0] === 'owner') {
-        layout.notify('direct', message.threadId, part.text, 'team-post-' + part.teamPost.id);
-      }
-    }
     threads.invalidateSync(message.threadId);
     // Before the push: the local row and the core's copy never share a frame.
     ctx.composer.landed(message);

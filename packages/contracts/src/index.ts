@@ -76,7 +76,6 @@ import type { TraceRpcEvents, TraceRpcMethods } from './trace';
 import type { TurnsRpcEvents, TurnsRpcMethods } from './turns';
 import type { UsageRpcMethods } from './usage';
 import type { PolicyRpcEvents, PolicyRpcMethods } from './policy';
-import type { TeamsRpcEvents, TeamsRpcMethods } from './teams';
 import type { CouncilRpcEvents, CouncilRpcMethods } from './council';
 import type { PresenceRpcEvents, PresenceRpcMethods } from './presence';
 import type { WhipsRpcMethods } from './whips';
@@ -147,7 +146,6 @@ export * from './terminals';
 export * from './shared-projects';
 export * from './wire';
 export * from './policy';
-export * from './teams';
 export * from './council';
 export * from './presence';
 export * from './whips';
@@ -231,7 +229,6 @@ export interface RpcMethods extends
   HooksRpcMethods,
   SharedProjectsRpcMethods,
   TerminalsRpcMethods,
-  TeamsRpcMethods,
   CouncilRpcMethods,
   PresenceRpcMethods,
   WhipsRpcMethods,
@@ -282,7 +279,6 @@ export interface RpcEvents extends
   HooksRpcEvents,
   SharedProjectsRpcEvents,
   TerminalsRpcEvents,
-  TeamsRpcEvents,
   CouncilRpcEvents,
   PresenceRpcEvents,
   AnnouncementsRpcEvents,
@@ -291,11 +287,10 @@ export interface RpcEvents extends
 export type RpcEventName = keyof RpcEvents;
 
 export { uploadedFile, UPLOAD_CHUNK_BYTES, uploadChunkBytes, attachmentError, answerAttachmentError, decodedBytes, imageAttachmentBlocker, mediaInputOf } from './attachment-validation.ts';
-export { AUTO_COMPACT_CACHE_SECONDS, AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, AUTO_GOAL_MIN_CHARS, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, DEXTER_URL_EXPECTED, dexterServerUrl, keepLaterFavorites, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
+export { AUTO_COMPACT_CACHE_SECONDS, AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, DEXTER_URL_EXPECTED, dexterServerUrl, keepLaterFavorites, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
 export { checkRpcParams } from './rpc-params.ts';
 export { defaultTitleModel } from './title-models.ts';
 export { ChangeLog, LIST_CHANGES_IDS, listCursorProblem, THREAD_LIST_PAGE_BYTES, ThreadListPages } from './list-changes.ts';
-export { GOAL_TRACKER_DEFAULTS, GOAL_CHECKLIST_MAX_ITEMS, GOAL_CHECKLIST_SOURCE_MAX, GOAL_CHECKLIST_TEXT_MAX, defaultTrackerModel, trackerEffort } from './goal-tracker.ts';
 export { DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, DEVICE_METHODS, DEVICE_EVENTS, AGENT_EVENTS, AGENT_METHODS, SUBSCRIBED_EVENTS, accessRefusal, agentHearsEvent, pluginMayCall, deviceBound, eventThreadId, mayHearEvent, PLUGIN_SELF_EVENTS, type Caller } from './access.ts';
 export {
   APP_LANGUAGES, FORMER_EXPERIMENT_SETTINGS, MACHINE_SETTINGS, PLUGIN_ADD_SECTION, REQUESTABLE_SETTINGS, REQUESTABLE_SETTING_KEYS, SETTINGS_PAGES, botCard, checkClientPreferences, checkSettingRequest, settledExperiment, currentSetting, effectiveSetting, experimentOf, formerExperimentSetting, isExperimentKey, isMachineSetting, isSettingsPage, readSettings, settingExperimentKey,

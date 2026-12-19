@@ -11,7 +11,7 @@ import { createSharedBoard } from '../contacts/board-journal.ts';
 import { createSharedCompute } from '../contacts/compute-journal.ts';
 import { createSharedAccess } from '../contacts/access-journal.ts';
 import { createSharedReview } from '../contacts/review-journal.ts';
-import { createTeamMachines, createTeams } from '../teams/journal.ts';
+import { createTeamMachines, createTeams } from './legacy-teams.ts';
 import { createCouncil } from '../council/journal.ts';
 import { createRemovedTurnUsage } from './usage-sums.ts';
 import { createUsageSlots } from './usage-slots.ts';
@@ -489,7 +489,7 @@ export function migrate(db: Database, file: string): { from: number; to: number 
     createPendingQuestions(db, (row?.user_version ?? 0) > 0);
     version = 45;
   }
-  // Teams of bots (`docs/internals/teams.md`): the teams, their posts, what each member saw and each delivery.
+  // The removed teams of mochis: the teams, their posts, what each member saw and each delivery (`legacy-teams.ts`).
   if (version < 46) {
     if (!hasColumn('threads', 'team_id')) db.exec('ALTER TABLE threads ADD COLUMN team_id TEXT');
     createTeams(db);

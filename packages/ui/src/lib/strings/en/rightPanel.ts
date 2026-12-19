@@ -44,11 +44,11 @@ export const strings = {
     findPanel: 'Find a panel',
     noPanelMatch: 'No panel matches',
     hiddenPanel: '{name} is hidden from this list.',
-    /** The plain line under every panel's name in the launcher: what it holds. The board and the goal read apart by whose work it is. */
+    /** The plain line under every panel's name in the launcher: what it holds. */
     roles: {
       design: 'Review artboards and send pinned feedback to the chat',
       incidents: "Incidents this agent created or resolved",
-      board: "The whole project's todos, in columns", tasks: "This conversation's goal, loop, todos and watches",
+      tasks: "This conversation's goal, loop, todos and watches",
       trace: 'The programs this conversation runs', messages: 'What this agent and other agents wrote each other',
       coordination: 'Let other agents find and message this conversation',
       changes: 'What this conversation changed in the code, file by file', files: "Browse and read the project's files",

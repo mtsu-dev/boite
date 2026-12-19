@@ -9,7 +9,7 @@ import { runCli } from '../src/cli.ts';
 import { AGENT_ONCE_KEPT_MS, notifiesOnFinish } from '@boite/contracts';
 import { AgentRuntime, EVENT_PROMPT_MAX, eventPrompt, isAgentHeld, NOTICES_PER_HOUR } from '../src/agents/runtime.ts';
 import { agentSpend, rootThread } from '../src/agents/spend.ts';
-import { agentGuide, BOT_GUIDE, OWN_SETTINGS, TEAM_GUIDE } from '../src/agent-guide.ts';
+import { agentGuide, BOT_GUIDE, OWN_SETTINGS } from '../src/agent-guide.ts';
 import { DELEGATION_WORDS } from '../src/delegation/guide.ts';
 import { agentContext } from '../src/agents/context.ts';
 import { runCheck } from '../src/agents/checks.ts';
@@ -47,14 +47,9 @@ const read = (routineId: string) => h.core.workforce.records.get('routine', rout
 const lines = (threadId: string) => h.core.journal.listMessages(threadId).filter(m => m.role === 'system').flatMap(m => m.parts.flatMap(p => p.type === 'text' ? [p.text] : []));
 
 test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s project-bound commands; its block carries that prompt less the tools section only with the guide off', async () => {
-  const bot = agentGuide(true, false, [], true, false, [], false, true);
+  const bot = agentGuide(true, false, [], true, [], false);
   const thread = agentGuide(true, false, [], false);
-  // A bot also learns its teams: where its answer goes, group or private, when to propose one.
-  expect(bot).toContain(`\n${TEAM_GUIDE}\n`);
-  expect(agentGuide(true, false, [], true)).not.toContain(TEAM_GUIDE);
-  expect(agentGuide(true, false, [], false)).not.toContain(TEAM_GUIDE);
-  for (const team of ['[quiet]', 'boite team say', 'boite team dm', 'boite team propose', 'Go private only']) expect(TEAM_GUIDE).toContain(team);
-  expect(TEAM_GUIDE).not.toMatch(/question/i);
+  expect(bot).not.toContain('boite team');
   expect(thread).not.toContain('# Mochi');
   for (const command of ['boite help', 'boite ask', 'boite settings mochi', 'boite attach', 'boite browse <url>', 'boite browser help']) expect(bot).toContain(command);
   for (const projectBound of ['boite where', 'Stay in the checkout', 'boite todo', 'projects add', 'boite pr link']) {
@@ -461,7 +456,7 @@ test('a turn the core starts by itself meets the pause and the budget: held with
   const held = () => lines(threadId).filter(text => text.startsWith('Held the turn its background work asked for'));
   expect(held()).toEqual(['Held the turn its background work asked for: mochis are paused. It runs once mochis resume.']);
   // Every other way the core starts a turn by itself meets the same gate.
-  for (const origin of [{ kind: 'coordination' }, { kind: 'delegation' }, { kind: 'goal-check' }, { kind: 'pull-request' }, { kind: 'resume', reason: 'carry-on', requestId: 'auto-continue_trn_x' }] as const) {
+  for (const origin of [{ kind: 'coordination' }, { kind: 'delegation' }, { kind: 'pull-request' }, { kind: 'resume', reason: 'carry-on', requestId: 'auto-continue_trn_x' }] as const) {
     let error: unknown = null;
     try { h.core.threads.startTurn(threadId, 'autonomous', origin); } catch (caught) { error = caught; }
     expect(isAgentHeld(error)).toBe(true);

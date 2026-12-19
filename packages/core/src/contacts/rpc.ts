@@ -1,7 +1,6 @@
 /** The contact methods: `contacts.*` for the owner, `collaboration.contacts` and `collaboration.ask` for agents. Who may call which is in `access.ts`. */
 import type { Core } from '../core.ts';
 import { registerSharedProjectMethods } from './projects.ts';
-import { registerSharedBoardMethods } from './board.ts';
 import { registerSharedAccess } from './access-policy.ts';
 import { registerContactsBot } from './bot.ts';
 import { decideMail, heldMail, releaseMail } from './letter-scopes.ts';
@@ -14,7 +13,6 @@ import { assertContacts } from './switch.ts';
  */
 export function registerContactMethods(core: Core): void {
   registerSharedProjectMethods(core);
-  registerSharedBoardMethods(core);
   registerSharedAccess(core);
   core.router.register('contacts.topicHistory', p => core.contacts.messages.topicHistory(p));
   core.router.register('contacts.history', p => core.contacts.messages.history(p));

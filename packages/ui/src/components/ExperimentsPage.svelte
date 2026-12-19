@@ -6,7 +6,6 @@
   import { canFollowDesktop, desktopExperiments, experimentsBuild, followsDesktop, listedSwitches, readExperiments, setExperiment, setFollowDesktop, subscribeExperiments, type ExperimentId } from '../lib/experiments';
   import { errorText } from '../lib/errors';
   import { experimentCopy } from '../lib/experiment-copy';
-  import { loadAutoGoalSetting } from '../lib/auto-goal-entry';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
@@ -131,11 +130,6 @@
             <part.default {store} />
           {:catch error}
             <p role="alert">{errorText(error)}</p>
-          {/await}
-        {/if}
-        {#if id === 'auto-goal' && store.owner && on(id)}
-          {#await loadAutoGoalSetting() then part}
-            {#if part}<part.default {store} />{/if}
           {/await}
         {/if}
       {/each}

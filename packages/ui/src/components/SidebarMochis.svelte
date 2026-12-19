@@ -15,9 +15,7 @@
   import { agentMenuItems, askName, pickAgentAction } from '../lib/agent-menu';
   import { moveBot, moveItems } from '../lib/agent-move-flow';
   import type { AgentPane } from '../lib/store/layout.svelte';
-  import { watchTeams, type TeamRow } from '../lib/teams.svelte';
-  import { botEngine, newBot, newTeam, showTeam } from '../lib/agents-view.svelte';
-  import { teamsParts } from '../lib/teams-entry';
+  import { botEngine, newBot } from '../lib/agents-view.svelte';
   import { separator, type MenuItem } from '../lib/menu';
   import { contextMenu } from '../lib/context-menu.svelte';
   import { railBotState, type RailBotState } from '../lib/app-rail';
@@ -33,15 +31,15 @@
 
   /**
    * The head of the desktop's sidebar, above the project cards: the Mochis category (what the mochis ask the user is
-   * listed in Activity too), a fold like Inactive or No threads whose open state the list's layout keeps. Its header counts the mochis and
-   * teams of every machine and, folded or open, says how many need the user. Inside, a card each (MochiCard.svelte):
+   * listed in Activity too), a fold like Inactive or No threads whose open state the list's layout keeps. Its header counts the mochis
+   * of every machine and, folded or open, says how many need the user. Inside, a card each (MochiCard.svelte):
    * the ones the user pinned first, in their place whatever they do, then the ones that need the user, then the ones at
    * work, then the rest, each group in the order the user dragged
    * (lib/rail-order.svelte.ts), the arrow keys, Home and End moving a focused card within its group. Under a card, the
    * threads its mochi still handles (MochiDeskRows.svelte), which its project's card lists as well: folded, its line
    * saying their most urgent state, until its conversation or one of them is on screen, one card at a time. Past four cards at
    * rest without threads, the others fold under "N more at rest". A right click or a long press gives the menu the
-   * mochi lists share (``agentMenuItems``), a team's its chat's. The "+" makes a mochi or a team. Folded or open, the
+   * mochi lists share (``agentMenuItems``), and the "+" makes a mochi. Folded or open, the
    * header keeps two ways in: To do lists the mochis that ask something, To read the ones with replies not read; a
    * conversation can be in both, and listing them marks nothing read.
    */
@@ -52,20 +50,17 @@
   /** A name card says its machine once there are two. */
   const several = $derived(machines.length > 1);
   const botsOn = $derived(experimentOn('resident-agents'));
-  const teamsOn = $derived(botsOn && experimentOn('teams'));
-  const watchedTeams = watchTeams(() => teamsOn ? machines : []);
   const uid = $props.id();
   const open = $derived(projectThreadView.foldOpen('mochis'));
   /** The cards at rest past the fourth, shown for the session. */
   let restingOpen = $state(false);
 
-  type Bot = Extract<MochiEntry, { kind: 'bot' }>['bot'];
+  type Bot = MochiEntry['bot'];
 
   /** Pinned bots first, then in the order they were made: a mochi keeps its place as it talks. */
   const bots = $derived(botsOn ? machines
     .flatMap(machine => agentRows(agentDirectory(machine.store).snapshot).map(row => ({ machine, row })))
     .sort((a, b) => Number(b.row.profile.pinned === true) - Number(a.row.profile.pinned === true) || a.row.profile.createdAt - b.row.profile.createdAt) : []);
-  const teams = $derived(teamsOn ? watchedTeams() : []);
   const reorder = new QuotaReorder({
     order: () => railOrder.current,
     onreorder: () => async (order: string[]) => { railOrder.save(order); return true; },
@@ -73,16 +68,14 @@
     scroller: (root) => root.closest<HTMLElement>('.scroll')
   });
   const entries = $derived(reorder.sort<MochiEntry>([
-    ...teams.map(team => ({ key: teamKey(team), kind: 'team' as const, team, state: teamState(team) })),
-    ...bots.map(bot => ({ key: botKey(bot.machine, bot.row.profile.id), kind: 'bot' as const, bot, state: botState(bot) }))
+    ...bots.map(bot => ({ key: botKey(bot.machine, bot.row.profile.id), bot, state: botState(bot) }))
   ], entry => entry.key));
   function botKey(machine: Machine, id: string): string { return `${machine.id}:bot:${id}`; }
-  function teamKey({ machine, team }: TeamRow): string { return `${machine.id}:team:${team.id}`; }
 
   /** The threads each mochi still handles, from its machine's desks (read while the category is open), each on the machine that holds it. */
   const desks = $derived(new Map(entries.map(entry => [entry.key, deskOf(entry)])));
   function deskOf(entry: MochiEntry): DeskThread[] {
-    if (!DESK_UNDER_MOCHI || entry.kind !== 'bot') return [];
+    if (!DESK_UNDER_MOCHI) return [];
     const watches = deskInHand(agentDirectory(entry.bot.machine.store).snapshot?.watches ?? [], entry.bot.row.profile.id);
     return deskThreads(entry.bot.machine, watches, machines);
   }
@@ -116,7 +109,7 @@
   const asking = $derived(entries.filter(entry => mochiGroup(entry.state) === 'asks'));
   const toRead = $derived(entries.filter(entry => unreadOf(entry) > 0));
   function pinnedOf(entry: MochiEntry): boolean {
-    return entry.kind === 'bot' && entry.bot.row.profile.pinned === true;
+    return entry.bot.row.profile.pinned === true;
   }
 
   /** The bot whose conversation the Mochis page shows, on the window's machine. */
@@ -126,7 +119,6 @@
     const directory = agentDirectory(store);
     return directory.agentOfThread(thread.id)?.id ?? directory.ownerOf(thread)?.id ?? null;
   });
-  const openTeam = $derived(store.page === 'agents' ? store.openThread?.teamId ?? null : null);
 
   /**
    * The category heads the project cards: a card that folds away or comes out as a turn ends or starts leaves them
@@ -159,15 +151,7 @@
     const threadId = row.status?.threadId;
     return railBotState(row.profile, row.status, threadOf(machine, threadId), waitingOn(machine.store, threadId) !== null);
   }
-  /** A team stands as its chat does: at work while a turn runs in it, waiting while it asks you something. */
-  function teamState({ machine, team, chat }: TeamRow): RailBotState {
-    return railBotState({ status: team.paused ? 'paused' : 'active' }, null, chat ?? null, waitingOn(machine.store, team.threadId) !== null);
-  }
   function lineOf(entry: MochiEntry) {
-    if (entry.kind === 'team') {
-      const { machine, team, chat } = entry.team;
-      return mochiLine(entry.state, { asking: waitingOn(machine.store, team.threadId), since: chat?.status === 'running' ? chat.runningSince ?? null : null });
-    }
     const { machine, row } = entry.bot;
     const thread = threadOf(machine, row.status?.threadId);
     const wake = row.profile.status === 'active' ? row.status?.nextWake : null;
@@ -181,7 +165,6 @@
   }
   /** A bot's next wake: its routine's name goes under its name, the time to the card's right end, whole. */
   function wakeOf(entry: MochiEntry): { at: number; short: string; full: string } | null {
-    if (entry.kind !== 'bot') return null;
     const { machine, row } = entry.bot;
     const wake = row.profile.status === 'active' ? row.status?.nextWake : null;
     if (!wake) return null;
@@ -191,23 +174,21 @@
     return { at: wake.at, short: wakeShort(wake.at, minuteClock.now), full: wakeFull(wake.at, remote ? { zone } : null) };
   }
   function selectedOf(entry: MochiEntry): boolean {
-    return entry.kind === 'bot'
-      ? entry.bot.machine.store === store && openBot === entry.bot.row.profile.id
-      : entry.team.machine.store === store && openTeam === entry.team.team.id;
+    return entry.bot.machine.store === store && openBot === entry.bot.row.profile.id;
   }
   function nameOf(entry: MochiEntry): string {
-    return entry.kind === 'bot' ? entry.bot.row.profile.name : entry.team.team.name;
+    return entry.bot.row.profile.name;
   }
   function machineOf(entry: MochiEntry): Machine {
-    return entry.kind === 'bot' ? entry.bot.machine : entry.team.machine;
+    return entry.bot.machine;
   }
-  const unreadOf = (entry: MochiEntry) => selectedOf(entry) ? 0 : entry.kind === 'bot' ? entry.bot.row.status?.unread ?? 0 : entry.team.chat?.unread ? 1 : 0;
+  const unreadOf = (entry: MochiEntry) => selectedOf(entry) ? 0 : entry.bot.row.status?.unread ?? 0;
   /** What a card says of itself, read out joined by commas: its name, its line, its replies not read yet, then its machine once there are several. */
   function partsOf(entry: MochiEntry, unread: number, line: string, wake: string | null = null): string[] {
     return [nameOf(entry), line, wake, unreadWords(entry, unread), several ? machineName(machineOf(entry)) : null].filter((part): part is string => !!part);
   }
   function unreadWords(entry: MochiEntry, unread: number): string | null {
-    return !unread ? null : entry.kind === 'team' ? strings.app.rail.unread : unread === 1 ? strings.app.rail.unreadOne : fill(strings.app.rail.unreadMany, { count: String(unread) });
+    return !unread ? null : unread === 1 ? strings.app.rail.unreadOne : fill(strings.app.rail.unreadMany, { count: String(unread) });
   }
 
   /**
@@ -264,14 +245,8 @@
   }
 
   function openEntry(entry: MochiEntry) {
-    if (entry.kind === 'bot') { opening = entry.key; workspace.showAgents(entry.bot.machine.store, entry.bot.row.profile.id); }
-    else openTeamChat(entry.team);
-  }
-  /** A team's chat, in place of any form the Mochis page shows; with `edit` its edit dialog over it. */
-  function openTeamChat(row: TeamRow, edit = false) {
-    opening = teamKey(row);
-    workspace.showAgents(row.machine.store);
-    showTeam(row.machine.store, row.team, edit);
+    opening = entry.key;
+    workspace.showAgents(entry.bot.machine.store, entry.bot.row.profile.id);
   }
 
   /** The keyboard moves a card within the group it is drawn in, so the eye sees every move. */
@@ -297,7 +272,6 @@
 
   function menu(event: MouseEvent, entry: MochiEntry) {
     if (reorder.dragging !== null) { event.preventDefault(); return; }
-    if (entry.kind === 'team') { teamMenu(event, entry.team); return; }
     const { machine, row } = entry.bot;
     const agent = row.profile;
     const items = agentMenuItems(machine.store, agent, { open: machine.store === store && openBot === agent.id, leaving: !!row.status?.leaving, merged: row.status?.merged ?? null });
@@ -337,62 +311,18 @@
     return null;
   }
 
-  /**
-   * A team has the menu of its chat's head (`teamMenuItems`) after Open, answered through its own machine. The menu's
-   * module comes with the Teams' screens (`lib/teams-entry.ts`), fetched once a team shows; a right click that comes
-   * before it waits for it, unless a newer click, key or menu takes over meanwhile.
-   */
-  type TeamMenuModule = typeof import('../lib/team-menu');
-  let teamMenuModule: TeamMenuModule | null = null;
-  let teamMenuAsk = 0;
-  $effect(() => {
-    if (teams.length && !teamMenuModule && teamsParts) void teamsParts.teamMenu().then(module => { teamMenuModule = module; }).catch(() => {});
-  });
-  function teamMenu(event: MouseEvent, row: TeamRow) {
-    if (!teamsParts) return;
-    const ask = ++teamMenuAsk;
-    if (teamMenuModule) { contextMenu.open(event, teamMenuItemsOf(teamMenuModule, row), action => pickTeam(teamMenuModule!, row, action)); return; }
-    event.preventDefault();
-    event.stopPropagation();
-    const opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-    const rect = opener?.getBoundingClientRect();
-    const at = event.clientX === 0 && event.clientY === 0 && rect ? { x: rect.left + 8, y: rect.bottom } : { x: event.clientX, y: event.clientY };
-    const before = contextMenu.current;
-    let overtaken = false;
-    const overtake = () => { overtaken = true; };
-    window.addEventListener('pointerdown', overtake, true);
-    window.addEventListener('keydown', overtake, true);
-    void teamsParts.teamMenu().then(module => {
-      teamMenuModule = module;
-      if (overtaken || ask !== teamMenuAsk || contextMenu.current !== before) return;
-      contextMenu.show(at, teamMenuItemsOf(module, row), action => pickTeam(module, row, action), opener);
-    }).catch(error => store.reportError(error, 'minor')).finally(() => {
-      window.removeEventListener('pointerdown', overtake, true);
-      window.removeEventListener('keydown', overtake, true);
-    });
-  }
-  function teamMenuItemsOf(module: TeamMenuModule, row: TeamRow): MenuItem[] {
-    return [{ id: 'open', label: strings.common.open, glyph: MessageSquare }, separator('sep-open'), ...module.teamMenuItems(row.machine.store, row.team)];
-  }
-  function pickTeam(module: TeamMenuModule, row: TeamRow, action: string) {
-    if (action === 'open') openTeamChat(row);
-    else if (action === 'edit') openTeamChat(row, true);
-    else void module.pickTeamAction(row.machine.store, row.team, action, store);
-  }
 
   let addButton = $state<HTMLButtonElement>();
   const addOpen = $derived(contextMenu.current !== null && contextMenu.anchor === addButton);
-  /** It promises a team only when its menu offers one. */
-  const addLabel = $derived(teamsOn && store.owner ? labels.add : strings.agents.newAgent);
+  const addLabel = $derived(strings.agents.newAgent);
   /** What the Mochis page's forms offer, from here: the page owns them (agents-view.svelte.ts). */
   function addMenu(anchor: HTMLElement) {
     hidePreview();
     const rect = anchor.getBoundingClientRect();
     contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, [
       { id: 'bot', label: strings.agents.newAgent },
-      ...(teamsOn && store.owner ? [{ id: 'team', label: strings.teamChat.newTeam, hint: strings.teamChat.newTeamHint }] : []),
       ...(store.owner ? [separator('sep-engine'), { id: 'engine', label: strings.agents.engineSettings, hint: strings.agents.engineSettingsHint }] : [])
-    ], id => { if (id === 'bot') newBot(store); else if (id === 'team') newTeam(store); else botEngine(store); }, anchor);
+    ], id => { if (id === 'bot') newBot(store); else botEngine(store); }, anchor);
   }
 </script>
 
@@ -419,7 +349,7 @@
 
 <div class="sidebar-mochis" data-testid="sidebar-mochis" use:steady.track>
   {#if botsOn && entries.length === 0}
-    <!-- No mochi and no team on any machine: one quiet row to the Mochis page, whose empty state explains and creates. -->
+    <!-- No mochi on any machine: one quiet row to the Mochis page, whose empty state explains and creates. -->
     <section class="category empty" aria-label={labels.heading} data-testid="sidebar-mochis-category">
       <div class="category-head">
         <button type="button" class="ghost empty-row" title={labels.none} data-testid="sidebar-mochis-open" onclick={() => workspace.showAgents(store)}>

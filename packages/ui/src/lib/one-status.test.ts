@@ -1,13 +1,17 @@
 import { expect, test } from 'vitest';
+import type { AgentSettingAsk, QuestionRequest, SettingCardAsk } from '@boite/contracts';
 import { asksDocked } from './one-status';
 import type { Store } from './store.svelte';
 
-const store = (asks: object[]) => ({ openThread: { id: 't1' }, pendingQuestions: asks.map((ask, at) => ({ id: `q${at}`, threadId: 't1', ...ask })) }) as unknown as Store;
+const store = (asks: Partial<QuestionRequest>[]) => ({ openThread: { id: 't1' }, pendingQuestions: asks.map((ask, at) => ({ id: `q${at}`, threadId: 't1', ...ask })) }) as unknown as Store;
 
-test('only a question that waits at the top of the composer counts as docked: a settings or team card keeps its own', () => {
+test('only asynchronous settings requests join ordinary questions at the open composer', () => {
+  const setting: SettingCardAsk = { kind: 'open', page: 'general', section: null };
+  const agentSetting: AgentSettingAsk = { agentId: 'a1', agentName: 'Iris', key: 'name', previous: 'Iris', value: 'Nova' };
   expect(asksDocked(store([{}]), 't1')).toBe(true);
-  expect(asksDocked(store([{ setting: { key: 'model' } }]), 't1')).toBe(false);
-  expect(asksDocked(store([{ team: { id: 'x' } }]), 't1')).toBe(false);
-  expect(asksDocked(store([{ team: { id: 'x' }, async: true }]), 't1')).toBe(true);
+  expect(asksDocked(store([{ setting }]), 't1')).toBe(false);
+  expect(asksDocked(store([{ setting, async: true }]), 't1')).toBe(true);
+  expect(asksDocked(store([{ agentSetting }]), 't1')).toBe(false);
+  expect(asksDocked(store([{ agentSetting, async: true }]), 't1')).toBe(true);
   expect(asksDocked(store([{}]), 't2')).toBe(false);
 });

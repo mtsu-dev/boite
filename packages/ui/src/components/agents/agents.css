@@ -9,17 +9,7 @@
 /* The column stands in the thread list's frame (RailFrame); on a phone it is the list of bots under the phone header. */
 .agents-rail { --ring: var(--color-frame); }
 .agents-rail .agents-card { margin-bottom: 10px; padding: 4px; border-radius: var(--radius-lg); background: var(--card-fill); }
-/* With teams listed, each card stands under its heading: Teams, then Bots. */
-.agents-rail .agents-section { margin: 4px 10px 6px; }
-/* The Teams heading carries its New team button; the line under it stands in for the card before the first team. */
-.agents-rail .agents-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 4px 10px; min-height: var(--control-sm); }
-.agents-rail .agents-section-head .section-label { margin: 0; }
-.agents-rail .agents-section-head [aria-disabled='true'] { opacity: 0.5; }
-.agents-rail .agents-teams-note { margin: 0 10px 12px; font-size: var(--text-xs); line-height: 1.5; color: var(--color-muted-foreground); }
-/* No team yet: the line, then the one button that makes one, on the line's edge. */
-.agents-rail .agents-teams-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.agents-rail .agents-teams-empty p { margin: 0; }
-.agents-rail .agents-teams-empty button { gap: 5px; margin-left: -8px; }
+.agents-rail .agents-guest-note { margin: 0 10px 12px; font-size: var(--text-xs); line-height: 1.5; color: var(--color-muted-foreground); }
 
 /* The threads a mochi handles and the ones it is done with, in its panel's Activity tab (BotWorkList.svelte). */
 .bot-work { display: flex; flex-direction: column; }
@@ -51,8 +41,6 @@
 .agent-head-identity { flex: 1; min-width: 0; height: auto; justify-content: flex-start; gap: 12px; padding: 4px 10px 4px 7px; margin-left: -4px; border-radius: var(--radius-lg); text-align: left; color: var(--color-foreground); overflow: hidden; }
 .agent-head-identity:hover:not(:disabled) { background: var(--color-hover); }
 .agent-head-robot { display: inline-flex; flex: none; }
-/* A team's chat: its members' pictures, its name, who talks there. Nothing to open: the band under it names the members. */
-.team-head-identity { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 4px 10px 4px 7px; overflow: hidden; }
 .agent-head-text { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 .agent-head-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .agent-head-text strong { font-size: var(--text-md); font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

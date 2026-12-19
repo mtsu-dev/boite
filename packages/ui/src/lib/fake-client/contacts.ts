@@ -224,7 +224,7 @@ function relate(ctx: FakeContext, request: ContactRequest, local: Thread, by: 'b
 function routeTarget(ctx: FakeContext, request: ContactRequest, contact: Contact): void {
   if (request.want !== 'talk' || !request.target || request.target.threadId.includes('~')) return;
   const thread = ctx.threads.get(request.target.threadId);
-  if (!thread || thread.archived || thread.teamId || thread.councilId || thread.id === ctx.agents.builtinThread('contacts')) return;
+  if (!thread || thread.archived || thread.councilId || thread.id === ctx.agents.builtinThread('contacts')) return;
   const project = ctx.projects.find(entry => entry.id === thread.projectId);
   if (contact.trusted && project && contact.grants.some(grant => !grant.machine && grant.projectId === project.id)) {
     // A full contact stays with the Operator, who can end a relation or refuse the request.
@@ -334,7 +334,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
   const connectable = (id: unknown): Thread => {
     const target = typeof id === 'string' ? ctx.threads.get(id) : undefined;
     if (!target || target.archived) throw invalid('target: expected an unarchived thread of this core', 'target');
-    if (target.teamId || target.councilId) throw invalid('target: expected a thread other than a team chat or a council', 'target');
+    if (target.councilId) throw invalid('target: expected a thread other than a council', 'target');
     if (target.id === ctx.agents.builtinThread('contacts')) throw invalid('target: expected a thread other than the Operator\'s own', 'target');
     return target;
   };

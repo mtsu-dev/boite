@@ -293,9 +293,6 @@ test('fake pages keep a complete legal attachment bundle above the byte budget a
   expect(centred.messages[0]!.parts).toEqual(page.messages[0]!.parts);
   expect(centred.messagesBefore).toBe(anchor);
   expect(centred.messagesAfter).toBe(anchor);
-  // Automatic goals, where the owner turned them on, would make this prompt a goal whose objective is the whole prompt:
-  // kept out here, where the message alone is measured.
-  await client.call('settings.set', { autoGoals: false });
   await client.call('turns.start', { threadId: thread.id, prompt: 'x'.repeat(RPC_MAX_FRAME_BYTES) });
   await client.settled();
   await expect(client.call('threads.get', { threadId: thread.id })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'messages', expected: `a complete message below ${RPC_MAX_FRAME_BYTES} serialized UTF-8 bytes` } });
@@ -1078,85 +1075,6 @@ test('a fake blocked goal waits for the reply, then runs again', async ({ create
   await vi.runAllTimersAsync();
   // The objective still asks, so the next goal turn blocks again.
   expect((await client.call('threads.get', { threadId })).activity?.goal).toMatchObject({ status: 'paused', blocked: true, iterations: 2 });
-});
-
-test('a fake reviewed goal fails its first review, works on the finding and passes the second', async ({ createClient }) => {
-  vi.useFakeTimers();
-  const client = await createClient({ delayMs: 1 });
-  const { id: threadId } = await newThread(client);
-  await client.call('threads.activity.set', { threadId, goal: { objective: 'Rename the empty state', review: true } });
-  for (let i = 0; i < 100 && !(await client.call('threads.get', { threadId })).activity?.goal?.review?.reviewerThreadId; i++) await vi.advanceTimersByTimeAsync(50);
-  expect((await client.call('threads.get', { threadId })).activity?.goal?.review?.reviewerThreadId).toBeTruthy();
-  // A task list replaces the activity with a copy while the reviewer works; its verdict still lands.
-  await client.call('threads.tasks.set', { threadId, tasks: [{ id: '1', text: 'Rename', status: 'in_progress' }] });
-  await vi.runAllTimersAsync();
-  const thread = await client.call('threads.get', { threadId });
-  const review = thread.activity!.goal!.review!;
-  expect(thread.activity!.goal).toMatchObject({ status: 'complete', iterations: 2 });
-  expect(review.verdicts.map(v => v.verdict)).toEqual(['fail', 'pass']);
-  expect(review).toMatchObject({ phase: 'working', reviewerThreadId: null, delivered: 1 });
-  for (const verdict of review.verdicts) expect((await client.call('threads.get', { threadId: verdict.threadId })).parentThreadId).toBe(threadId);
-  expect(thread.messages.filter(m => m.role === 'user').map(m => m.parts[0]?.type === 'text' && m.parts[0].text)).toEqual(['/goal-reviewed Rename the empty state', '/goal-reviewed Rename the empty state']);
-});
-
-test('a fake reviewed goal keeps a checklist and sends a claim back while items stay open', async ({ createClient }) => {
-  vi.useFakeTimers();
-  const client = await createClient({ delayMs: 1 });
-  const { id: threadId } = await newThread(client);
-  await client.call('threads.activity.set', { threadId, goal: { objective: 'Rename the empty state, add a test and update the docs. Keep the old label', review: true } });
-  await vi.runAllTimersAsync();
-  const thread = await client.call('threads.get', { threadId });
-  const goal = thread.activity!.goal!;
-  // One item per clause, two ticked per turn: the first claim went back with two still open.
-  expect(goal.checklist!.items.map(item => [item.text, item.status, item.bounced ?? 0])).toEqual([
-    ['Rename the empty state', 'done', 0], ['Add a test', 'done', 0], ['Update the docs', 'done', 1], ['Keep the old label', 'done', 1],
-  ]);
-  expect(goal).toMatchObject({ status: 'complete', iterations: 3, checklist: { phase: 'idle', error: null } });
-  expect(goal.review!.verdicts.map(v => v.verdict)).toEqual(['fail', 'pass']);
-  expect((await client.call('threads.get', { threadId: goal.checklist!.threadId! })).parentThreadId).toBe(threadId);
-});
-
-test('a message sent while the fake tracker still writes the first list waits for it, as the core runs its passes', async ({ createClient }) => {
-  vi.useFakeTimers();
-  const client = await createClient({ delayMs: 1 });
-  const { id: threadId } = await newThread(client);
-  await client.call('threads.activity.set', { threadId, goal: { objective: 'Rename the empty state and add a test', review: true } });
-  // The claim's check waits behind the first list, so the thread is free for a message before either ran.
-  const free = async () => { const thread = await client.call('threads.get', { threadId }); return thread.status === 'idle' && thread.activity?.goal?.review?.phase === 'reviewing' && thread.activity.goal.checklist?.items.length === 0; };
-  for (let i = 0; i < 100 && !(await free()); i++) await vi.advanceTimersByTimeAsync(5);
-  expect(await free()).toBe(true);
-  await client.call('turns.start', { threadId, prompt: 'Also update the docs' });
-  await vi.runAllTimersAsync();
-  const goal = (await client.call('threads.get', { threadId })).activity!.goal!;
-  expect(goal.checklist!.items.map(item => [item.text, item.added ?? false])).toEqual([['Rename the empty state', false], ['Add a test', false], ['Also update the docs', true]]);
-  expect(goal.status).toBe('complete');
-});
-
-test('a fake goal removed while its tracker writes the first list stops the checklist conversation, as the core stops its turn', async ({ createClient }) => {
-  vi.useFakeTimers();
-  const client = await createClient({ delayMs: 1 });
-  const { id: threadId } = await newThread(client);
-  await client.call('threads.activity.set', { threadId, goal: { objective: 'Rename the empty state', review: true } });
-  const tracker = (await client.call('threads.get', { threadId })).activity!.goal!.checklist!.threadId!;
-  await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'remove' });
-  await vi.runAllTimersAsync();
-  const child = await client.call('threads.get', { threadId: tracker });
-  expect(child.status).toBe('idle');
-  expect(child.turns.at(-1)).toMatchObject({ status: 'error', error: 'Stopped' });
-});
-
-test('a task list set after the fake claim, before its review starts, still gets a verdict', async ({ createClient }) => {
-  vi.useFakeTimers();
-  const client = await createClient({ delayMs: 1 });
-  const { id: threadId } = await newThread(client);
-  await client.call('threads.activity.set', { threadId, goal: { objective: 'Rename the empty state', review: true } });
-  const claimed = async () => { const review = (await client.call('threads.get', { threadId })).activity?.goal?.review; return review?.phase === 'reviewing' && !review.reviewerThreadId; };
-  for (let i = 0; i < 400 && !(await claimed()); i++) await vi.advanceTimersByTimeAsync(5);
-  expect(await claimed()).toBe(true);
-  // The run that starts the review was scheduled on the activity this copy replaces.
-  await client.call('threads.tasks.set', { threadId, tasks: [{ id: '1', text: 'Rename', status: 'in_progress' }] });
-  await vi.runAllTimersAsync();
-  expect((await client.call('threads.get', { threadId })).activity?.goal).toMatchObject({ status: 'complete', review: { verdicts: [{ verdict: 'fail' }, { verdict: 'pass' }] } });
 });
 
 async function newThread(client: FakeClient, projectId = 'p-boite') {
@@ -1952,7 +1870,8 @@ test('with Codex Computer Use enabled the fake has no broker and keeps agent-des
 
 test('a fake Release core refuses the machine experiment settings and retains cache keepalive', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0, version: '2.0.0' });
-  for (const patch of [{ deviceStream: true }, { backgroundCompaction: true }, { codexComputerUse: true }]) {
+  expect(await client.call('settings.set', { backgroundCompaction: true })).toMatchObject({ backgroundCompaction: true });
+  for (const patch of [{ deviceStream: true }, { codexComputerUse: true }]) {
     await expect(client.call('settings.set', patch)).rejects.toMatchObject({ message: expect.stringContaining('runs in Nightly and Dev builds only') });
   }
   expect(await client.call('settings.set', { cacheKeepalive: { hours: 2 } })).toMatchObject({ cacheKeepalive: { hours: 2 } });
@@ -1964,8 +1883,7 @@ test('a fake Release core names no build when it answers a shared project or the
   const scope = { threadId: 't-trace', sharedProjectId: 'shared-none' };
   const calls: Promise<unknown>[] = [
     client.call('sharedProjects.decide', { sharedProjectId: 'shared-none', accept: true, requestId: 'r1' }),
-    client.call('sharedProjects.configure', { sharedProjectId: 'shared-none', board: true }),
-    client.call('sharedBoard.apply', { ...scope, command: { requestId: 'r2', cardId: 'c1', kind: 'add', text: 'New' } }),
+    client.call('sharedProjects.configure', { sharedProjectId: 'shared-none' }),
     client.call('sharedCompute.send', { ...scope, jobId: 'job-none', text: 'Go on', requestId: 'r5' }),
     client.call('contacts.bot.askOwner', { threadId: 't-trace', id: 'req-none', start: { project: 'none', brief: 'Docs' } }),
     client.call('contacts.bot.flag', { threadId: 't-trace', id: 'cflag-none', deliver: true }),

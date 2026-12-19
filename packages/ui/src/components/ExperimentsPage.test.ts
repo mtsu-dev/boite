@@ -25,9 +25,9 @@ const APP = ALL.filter(id => !isSettingExperiment(id));
 const FINISHED = EXPERIMENT_IDS.filter((id) => EXPERIMENT_STAGES[id] === 'release');
 
 test('desktop and phone hide experimental settings in Release and offer them on the Nightly Experiments page', async () => {
-  const ids = ['contacts', 'auto-goal', 'background-compaction', 'device-stream', 'codex-computer-use'];
-  // The per-type background switch stays in Advanced (checked below); the rows here left General and Advanced.
-  const oldRows = ['setting-contacts', 'setting-auto-goals', 'auto-goal-min-chars', 'device-stream-on'];
+  const ids = ['contacts', 'device-stream', 'codex-computer-use'];
+  // Both background switches stay in System (checked below); the rows here left General and Advanced.
+  const oldRows = ['setting-contacts', 'device-stream-on'];
   const get = <T extends Element = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
   const settle = async () => { for (let i = 0; i < 10; i++) { await Promise.resolve(); flushSync(); } };
   onTestFinished(() => { vi.unstubAllGlobals(); });
@@ -51,32 +51,30 @@ test('desktop and phone hide experimental settings in Release and offer them on 
           await settle();
           for (const id of oldRows) expect(get(id), `${version} ${phone ? 'phone' : 'desktop'} ${id}`).toBeNull();
         }
+        expect(get('background-compaction-on')).not.toBeNull();
         get('compaction-target-agent')!.click();
         await vi.waitFor(() => expect(get('compaction-customize')).not.toBeNull());
-        expect(!!get('background-compaction-on')).toBe(version === NIGHTLY);
+        expect(get('background-compaction-on')).not.toBeNull();
         store.showSettings('experiments');
         await settle();
         if (version === RELEASE) expect(get('experiments-page')).toBeNull();
         else {
+          expect(get('experiment-background-compaction')).toBeNull();
           for (const id of ids) expect(get(`experiment-${id}`)).not.toBeNull();
           // One card of this device and one of the machine: neither is the page's, so each says where it applies.
           const tags = [...document.querySelectorAll<HTMLElement>('[data-testid=experiments-page] [data-testid=card-scope]')];
           expect(tags.map((tag) => tag.dataset.kind), phone ? 'phone' : 'desktop').toEqual(['device', 'machine']);
-          setExperiment('auto-goal', true);
-          expect(isExperimentEnabled('auto-goal')).toBe(false);
-          get<HTMLInputElement>('experiment-auto-goal')!.click();
-          await vi.waitFor(() => expect(get('auto-goal-min-chars')).not.toBeNull());
-          expect(await client.call('settings.get', {})).toMatchObject({ autoGoals: true });
-          expect(experimentOn('auto-goal')).toBe(true);
+          setExperiment('incidents', true);
+          expect(isExperimentEnabled('incidents')).toBe(false);
+          get<HTMLInputElement>('experiment-incidents')!.click();
+          await vi.waitFor(() => expect(store.settings?.incidents).toBe(true));
+          expect(await client.call('settings.get', {})).toMatchObject({ incidents: true });
+          expect(experimentOn('incidents')).toBe(true);
           const contacts = get<HTMLInputElement>('experiment-contacts')!;
           for (const on of [true, false]) {
             contacts.click();
             await vi.waitFor(() => expect(store.settings?.contacts).toBe(on));
           }
-          // With automatic goals on, their threshold shows on Experiments and still not in General.
-          store.showSettings('general', 'agent-replies');
-          await settle();
-          for (const id of ['setting-auto-goals', 'auto-goal-min-chars']) expect(get(id), `${phone ? 'phone' : 'desktop'} ${id} on`).toBeNull();
         }
       } finally {
         if (running) await unmount(running, { outro: false });

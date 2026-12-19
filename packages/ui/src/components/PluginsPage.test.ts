@@ -114,7 +114,7 @@ test('one grid holds every plugin as a card: name, author, chips, switch and gea
   expect(bots.querySelector('[data-testid="plugin-home"]')?.getAttribute('href')).toBe('https://github.com/Skollheim/bots');
   expect(bots.querySelector<HTMLInputElement>('[data-testid="plugin-enabled"]')?.checked).toBe(true);
   expect(bots.textContent).toContain('Desktop app');
-  // A URL plugin's source is its author; the dev one wears its tag, and as chips what the owner granted of what it asks for: the board's writes were left out.
+  // A URL plugin's source is its author; the dev one wears its tag, and as chips what the owner granted of what it asks for: the todo writes were left out.
   expect(row('seat-pool')?.querySelector('[data-testid="plugin-author"]')?.textContent).toBe('by example');
   expect(row('standup')?.querySelector('[data-testid="plugin-dev"]')?.textContent).toBe('Dev');
   expect([...row('standup')!.querySelectorAll('[data-testid="plugin-permission"]')].map((el) => el.getAttribute('title'))).toEqual(['threads.read', 'todos.read']);

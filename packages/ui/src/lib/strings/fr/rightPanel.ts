@@ -45,7 +45,7 @@ export const fr: Translation = {
     roles: {
       design: 'Examiner les maquettes et envoyer les annotations dans la conversation',
       incidents: 'Les incidents créés ou résolus par cet agent',
-      board: 'Les tâches de tout le projet, en colonnes', tasks: 'Objectif, boucle, tâches et suivis de cette conversation',
+      tasks: 'Objectif, boucle, tâches et suivis de cette conversation',
       trace: 'Les programmes que lance cette conversation', messages: 'Ce que cet agent et les autres agents se sont écrit',
       coordination: "Laisser d'autres agents trouver cette conversation et lui écrire",
       changes: 'Ce que cette conversation a changé dans le code, fichier par fichier', files: 'Parcourir et lire les fichiers du projet',

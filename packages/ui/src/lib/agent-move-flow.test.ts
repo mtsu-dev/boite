@@ -9,7 +9,7 @@ import { bytes } from './format';
 import { RpcFailure } from './rpc-error';
 import { Store, store as primary } from './store.svelte';
 import { fill, strings } from './strings';
-import { listNames } from './teams.svelte';
+import { listNames } from './format';
 import { workspace } from './workspace.svelte';
 
 const opened: { store: Store; client: FakeClient }[] = [];

@@ -12,7 +12,7 @@
    * Common background compaction stays local; per-type policies follow the
    * group's compaction defaults when the machine inherits its settings.
    */
-  let { store, target, writes }: { store: Store; target: CompactionTarget; writes: CompactionWrites } = $props();
+  let { store, target, writes }: { store: Store; target: CompactionTarget | undefined; writes: CompactionWrites } = $props();
   const uid = $props.id();
 
   /** A switch saves when it flips; a refusal puts it back. */
@@ -30,7 +30,7 @@
 
 <!-- The copies run on the core's machine and spend its accounts, so only the owner turns it on; an agent asks through a settings card. -->
 {#if store.owner}
-  <section data-testid="background-compaction-settings">
+  <section id="settings-background-compaction" data-testid="background-compaction-settings">
     <label for="{uid}-on" class="master">
       <span class="words">
         <h2 class="ui-label-box"><span class="ui-label" id="{uid}-on-name">{strings.settings.backgroundCompaction}</span><InfoTip topic={strings.settings.backgroundCompaction} text={strings.settings.backgroundCompactionHint} /></h2>

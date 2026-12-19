@@ -44,7 +44,7 @@ function suggest(ctx: FakeContext, threadId: ThreadId, turnId: string): void {
   const thread = ctx.threads.get(threadId);
   if (!thread || thread.archived || thread.status !== 'idle' || thread.turns.at(-1)?.id !== turnId) return;
   if (ctx.settingsInForce().promptSuggestions === false) return;
-  if (thread.parentThreadId || thread.agentSessionId || thread.teamId || thread.councilId) return;
+  if (thread.parentThreadId || thread.agentSessionId || thread.councilId) return;
   const protocol = ctx.providers.find(provider => provider.id === thread.providerId)?.protocol;
   if (protocol !== 'claude-sdk' && protocol !== 'codex-appserver' && !(ctx.suggestDemo && protocol === 'echo')) return;
   if ([...ctx.pendingQuestions.values()].some(q => q.request.threadId === threadId) || [...ctx.pendingPermissions.values()].some(p => p.request.threadId === threadId)) return;

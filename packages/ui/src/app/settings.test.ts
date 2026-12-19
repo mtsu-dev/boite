@@ -229,14 +229,12 @@ test('the wheel zoom has no chord, records one from a turn of the wheel, and the
   }
 });
 
-test('the checklist model sits with how agents answer on General, with no experiment on', async ({ app: _app }) => {
+test('how agents answer sits on General with the title model, with no experiment on', async ({ app: _app }) => {
   expect(window.localStorage.getItem('boite.experiments')).toBeNull();
   query<HTMLButtonElement>('[data-testid=nav-settings]').click();
   await waitFor(() => document.querySelector('[data-testid=settings-tab-general]') !== null);
   query<HTMLButtonElement>('[data-testid=settings-tab-general]').click();
-  await waitFor(() => document.querySelector('[data-testid=goal-tracker]') !== null);
-  const tracker = query('[data-testid=goal-tracker]');
-  expect(tracker.closest('#settings-agent-replies')?.querySelector('[data-testid=setting-title-model]')).not.toBeNull();
+  await waitFor(() => document.querySelector('#settings-agent-replies [data-testid=setting-title-model]') !== null);
   // This device's switches are said once under the title; the machine's card says its own at its head.
   expect(query('[data-testid=settings-scope]').dataset.scope).toBe('device');
   expect(document.querySelector('#settings-conversations > h2 [data-testid=card-scope]')).toBeNull();
@@ -252,7 +250,6 @@ test('the checklist model sits with how agents answer on General, with no experi
   expect(document.querySelector('#settings-conversations [data-testid=setting-group-working-threads]')).toBeNull();
   expect(query('#settings-notifications [data-testid=setting-notifications]')).toBeTruthy();
   expect(document.querySelector('#settings-conversations [data-testid=setting-notifications]')).toBeNull();
-  expect(query('[data-testid=goal-tracker-model]').textContent).toContain('Automatic');
   for (const id of ['setting-group-working-threads', 'setting-async-questions']) {
     const control = query<HTMLInputElement>(`[data-testid=${id}]`);
     const checked = control.checked;

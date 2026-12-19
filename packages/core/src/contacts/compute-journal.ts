@@ -13,7 +13,7 @@ export interface ComputeRecord {
   cancelRequest?: string;
   notified?: string;
   stopping?: 'cancelled' | 'revoked';
-  /** A released board claim keeps its history but can never accept another turn. */
+  /** A board claim an older version released: the job keeps its history but never accepts another turn. */
   claimClosed?: true;
   checkoutPath?: string;
   repositoryPath?: string;

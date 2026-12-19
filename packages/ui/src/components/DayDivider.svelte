@@ -18,12 +18,13 @@
 </div>
 
 <style>
-  /* A chip, not a bare line: the thin dividers belong to turns, this one to the calendar. */
-  .day { align-self: stretch; display: flex; align-items: center; gap: 12px; margin: 4px 0 16px; }
+  /* A chip, not a bare line: the thin dividers belong to turns, this one to the calendar.
+     It stands apart from the turn line above and the row below, never squeezed between them. */
+  .day { align-self: stretch; display: flex; align-items: center; gap: var(--space-3); margin: var(--space-3) 0 var(--space-6); }
   .rule { flex: 1; min-width: 12px; height: 1px; background: var(--color-border); }
   time {
     flex: none;
-    padding: 2px 10px;
+    padding: 3px var(--space-3);
     border: 1px solid var(--color-border);
     border-radius: 999px;
     background: var(--color-surface-2);

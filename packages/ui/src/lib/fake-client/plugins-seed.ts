@@ -109,7 +109,7 @@ export function fakePlugins(): PluginState[] {
       homepage: null, version: '0.1.0', availableVersion: '0.1.0', status: 'installed', source: null, artifact: null,
       commands: ['bun standup.js standup [--since <time>] (an agent\'s boite standup, in its directory)', 'environment: BOITE_CORE_URL=<this core> BOITE_TOKEN=<standup\'s token: threads.read, todos.read> BOITE_PLUGIN_ID=standup BOITE_PLUGIN_DATA=<its data directory>'], pools: [],
       devPath: 'C:\\Users\\you\\plugins\\standup', permissions: ['threads.read', 'todos.read', 'todos.write'],
-      // The owner left the board's writes out: the token reaches the other two.
+      // The owner left the todo writes out: the token reaches the other two.
       granted: ['threads.read', 'todos.read'], requested: ['threads.read', 'todos.read', 'todos.write'],
       adds: { commands: ['standup'], skills: ['standup-notes'], slashCommands: ['standup'], prompt: true },
       settings: STANDUP_SETTINGS,

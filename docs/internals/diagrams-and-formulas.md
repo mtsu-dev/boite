@@ -134,7 +134,7 @@ comparison, a few figures. The client draws them from their lines
 (`lib/native-blocks.ts`, loaded with `lib/rich-markdown-draw.ts`), with no
 frame, no core round trip and none of the HTML and CSS a view of the same list
 costs in output tokens. They are marked in rich `Prose` rendering (answers,
-plans, side answers, tool Markdown previews, council and team chat, when Chat
+plans, side answers, tool Markdown previews, council chat, when Chat
 files and previews or direct links is on); elsewhere, reasoning included, they
 stay code.
 
@@ -206,7 +206,7 @@ blocks' grammar. A row's other
 reading is a button that appends `Take the other reading: <other>` to the
 composer draft (`appendComposerText`), puts the caret at its end and focuses
 the box; nothing is sent. Where the chat draws no composer (archived, locked,
-a team thread, a machine move), `ChatView` says so through
+a machine move), `ChatView` says so through
 `lib/composer-reach.ts` and the reading is plain text, its "or" read aloud.
 A notification's excerpt drops the block too (`unfence` in
 `packages/contracts/src/notification-text.ts`). The note starts closed: a pill counts the choices

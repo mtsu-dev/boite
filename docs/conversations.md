@@ -155,7 +155,7 @@ Projects and Recent under View in the Filter menu; on a phone, in the list's
 title. Recent puts pinned conversations on top, then groups the rest under Today,
 Yesterday and older dates, by when you last wrote in each; a list from a
 single day has no headings. On a phone, each Recent row names its project
-under its title. On a desktop, your mochis and teams head the
+under its title. On a desktop, your mochis head the
 sidebar, above the conversations ([mochis](mochis.md)), and Activity, Contacts, the work at hand, machines, updates, limits and
 Settings sit in a compact bar at its foot. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,

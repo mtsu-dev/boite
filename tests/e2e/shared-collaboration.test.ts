@@ -29,12 +29,10 @@ const prepare = `(async () => {
   const store = workspace.active;
   store.detach(); store.attach(pair.a); await store.connect(); await store.open(pair.local.id);
   workspace.setView('projects'); store.collapsedProjects = []; store.sidebarOpen = true;
-  await pair.a.call('sharedProjects.configure', {sharedProjectId: pair.as.sharedProjectId, board: true});
-  await pair.b.call('sharedProjects.configure', {sharedProjectId: pair.bs.sharedProjectId, board: true});
   window.__boiteTest.setTheme('dark');
 })()`;
 
-for (const width of [1440, 390]) test(`shared project messages, board ownership and compute consent/results/revoke at ${width}px`, async () => {
+for (const width of [1440, 390]) test(`shared project messages and compute consent/results/revoke at ${width}px`, async () => {
   const page = await BrowserPage.launch({url: `${url}/?fake=1&open=recent`, windowSize: {width, height: width === 390 ? 844 : 900}});
   try {
     await page.waitFor(`window.__boiteTest?.workspace.active.connection === 'ready'`);
@@ -60,29 +58,6 @@ for (const width of [1440, 390]) test(`shared project messages, board ownership 
     expect(await page.evaluate(`(async () => {const pair = window.__sharedFlow;const views = await Promise.all((await pair.b.call('threads.list', {projectId: pair.bp.id})).map(t => pair.b.call('collaboration.get', {threadId: t.id}))); return views.flatMap(v => v.messages).find(m => m.text === 'Please check this shared release.')?.origin;})()`)).toBe('contact-human');
     await capture(page, `shared-human-${width}.png`);
     await page.click(id('shared-dialog-close'));
-
-    await page.click(id('shared-open-board'));
-    await page.waitFor(`document.querySelector('${id('project-board')}')`);
-    await page.click(id('board-add'));
-    await page.type(id('board-add-input'), 'Verify the shared release');
-    await page.evaluate(`document.querySelector('${id('board-add-input')}').closest('form').requestSubmit()`);
-    await page.waitFor(`document.querySelector('${id('board-card')}')`);
-    await page.click(id('board-card-menu')); await page.click('[data-value="move:doing"]');
-    await page.waitFor(`document.querySelector('${id('board-card-progress')}')`, 15_000);
-    expect(await page.text(id('board-card-agent'))).toContain('You');
-    expect(await page.text(id('board-card-agent'))).toContain('echo');
-    expect(await page.evaluate(`(async () => {const pair = window.__sharedFlow;const board = await pair.b.call('sharedBoard.get', pair.bs);return board.cards[0]?.assignment.worker.project.coreId === pair.aid;})()`)).toBe(true);
-    await page.click(id('board-card-text'));
-    await page.waitFor(`document.querySelector('${id('goal-checklist-item')}')`);
-    await page.waitFor(`document.querySelector('[data-column=review] ${id('board-card')}')`);
-    if (width === 390) await page.click('[data-testid=board-page]:nth-child(3)');
-    await page.waitFor(`(() => {const box = document.querySelector('${id('board-card')}').getBoundingClientRect();return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;})()`);
-    if (width === 390) expect(await page.evaluate(`document.querySelector('${id('board-card')}').draggable`)).toBe(false);
-    await capture(page, `shared-board-${width}.png`);
-    expect(await page.evaluate(`(() => {const box = document.querySelector('${id('board-card')}').getBoundingClientRect();return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;})()`)).toBe(true);
-    await page.click(id('board-card-menu')); await page.click('[data-value="move:done"]');
-    await page.waitFor(`document.querySelector('[data-column=done] ${id('board-card')}')`);
-    await page.click(id('board-hide'));
 
     // All host configuration stays behind the owner's existing settings surface.
     await page.evaluate(`window.__boiteTest.workspace.active.sidebarOpen = true`);

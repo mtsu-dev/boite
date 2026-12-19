@@ -255,13 +255,11 @@ export const fr: Translation = {
         busy: 'Au travail en ce moment',
         waiting: 'Attend votre réponse',
         moving: 'Part sur une autre machine',
-        'team-elsewhere': 'Dans une équipe d\'une autre machine',
       },
       fix: {
         busy: 'Ouvrir',
         waiting: 'Répondre',
         moving: 'Revérifier',
-        'team-elsewhere': 'Revérifier',
       },
       unreadTitle: 'À lire avant fusion',
       unreadOne: '{name} : 1 réponse non lue',
@@ -272,7 +270,6 @@ export const fr: Translation = {
         busy: 'Il travaille. Attendez que son tour et les conversations qu\'il a lancées soient finis.',
         waiting: 'Une question, une décision ou une permission vous attend chez lui. Répondez d\'abord.',
         moving: 'Il part sur une autre machine.',
-        'team-elsewhere': 'Il est dans une équipe tenue par une autre machine. Retirez-le de cette équipe sur cette machine ou regroupez-le avant de le déplacer. Un mochi regroupé reste dans ses équipes quand il change de machine.',
       },
       problems: {
         rights: 'Leurs règles « {list} » feraient {count} lignes, au-delà des {max} qu\'un mochi garde. Raccourcissez-les d\'abord chez l\'un d\'eux.',
@@ -286,13 +283,12 @@ export const fr: Translation = {
       },
       undoMenu: 'Défaire le regroupement',
       undoTitle: 'Défaire le regroupement de {name} ?',
-      undoBody: '{names} reviennent comme avant, avec leurs projets, routines, déclencheurs, bureau et équipes. {name} est archivé avec ce qu\'il a appris.',
+      undoBody: '{names} reviennent comme avant, avec leurs projets, routines, déclencheurs et bureau. {name} est archivé avec ce qu\'il a appris.',
       undoBlocked: {
         gone: 'Un des mochis d\'origine n\'existe plus.',
         restored: 'Un des mochis d\'origine a été restauré entre-temps.',
         'merged-again': 'Il a été regroupé à nouveau depuis.',
         busy: 'Il travaille ou vous attend. Défaites-le quand il a fini.',
-        'team-full': 'Une de ses équipes n\'a plus de place pour les mochis d\'origine.',
       },
     },
     domains: {

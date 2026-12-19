@@ -144,8 +144,6 @@ ${PLUGIN_HELP}
   todo claim <id>                mark a card finished, awaiting the user
   report <title>                 report an incident
   incidents [action]             list or update
-  goal track                     a reviewed goal and checklist on the user's
-                                 last prompt, unless automatic goals are off
   threads find <words>           locate threads by words of their chat, title,
                                  project, branch or model
   threads read <thread>          its conversation (--last <n>, --before <ms>; --entry <id> --offset <n>: the rest of a cut entry; --entry <id> --tool <id> [--offset <n>]: your own thread's tool output)
@@ -162,7 +160,6 @@ ${PLUGIN_HELP}
                                  the answer names the thread to write to
   contacts [help]                the Contacts mochi's own commands
 ${BOT_HELP}
-  team <command>                 a mochi's teams: post, read, propose (boite team help)
   --request-id <id>              reuse to retry send or delegate spawn
   delegate models                models, reasoning levels and speeds a subagent can use
                                  (--refresh: read again; --machine <name>: another
@@ -220,7 +217,7 @@ ${BOT_HELP}
                                  drive a thread from outside it, as the owner
   --                             ends Boite's flags: the words after it are the command's`;
 
-export const DEFAULT_HELP = new Set(['app', 'bot', 'contacts', 'design', 'secret', 'team', 'view', 'window', 'workflow']);
+export const DEFAULT_HELP = new Set(['app', 'bot', 'contacts', 'design', 'secret', 'view', 'window', 'workflow']);
 const FAMILY_HELP = {
   browser: 'BROWSER_HELP', contacts: 'CONTACTS_HELP', logs: 'LOGS_HELP',
   transcripts: 'TRANSCRIPTS_HELP',
@@ -253,7 +250,6 @@ export async function cliHelp([command, action]: string[], version = CORE_VERSIO
   if (Object.hasOwn(FAMILY_HELP, command)) return (await families())[FAMILY_HELP[command as keyof typeof FAMILY_HELP]];
   if (command === 'report' || command === 'incidents') return (await import('./incidents-cli.ts')).INCIDENTS_HELP;
   if (command === 'desktop') return (await import('./desktop-cli.ts')).DESKTOP_HELP;
-  if (command === 'team') return (await (await families()).teamCli()).TEAM_HELP;
   if (command === 'design') return (await (await families()).designCli()).DESIGN_HELP;
   if (command === 'app') return (await (await families()).panelAppsCli()).APP_HELP;
   const name = commandName(command);

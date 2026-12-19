@@ -68,7 +68,7 @@ export function appCommands(store: Store, phone: boolean, listShown = false): Pa
     }
   }
   // The composer's own chords, for the box of the open thread or draft (Composer.svelte answers `composerRequest`).
-  if (open ? !open.teamId : store.draft !== null && !listShown) {
+  if (open || (store.draft !== null && !listShown)) {
     items.push(row('send-and-draft', strings.keyboard.commands.sendAndDraft, words.sendAndDraft));
     items.push(row('stash', strings.keyboard.commands.stash, words.stash));
     // Its chips open from the box on screen (lib/composer-control.ts): only the chat draws one.

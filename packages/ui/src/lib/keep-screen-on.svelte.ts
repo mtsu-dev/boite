@@ -109,7 +109,7 @@ export const agentsChat = $state({ shown: false });
 /**
  * How many things cover the conversation and are not pages of their own: a page or picture of the chat
  * opened full screen (`InlineView.svelte`, `ImageViewer.svelte`), a dialog over the chat that `modal` in
- * `App.svelte` does not track (`AgentShapeDialog.svelte`, `SharedDialog.svelte`, `TeamDialog.svelte`).
+ * `App.svelte` does not track (`AgentShapeDialog.svelte`, `SharedDialog.svelte`).
  */
 export const chatCovers = $state({ open: 0 });
 

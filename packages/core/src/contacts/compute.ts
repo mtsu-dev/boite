@@ -193,7 +193,7 @@ export class SharedCompute {
   #newJob(ctx: SharedPeerContext, input: SharedComputeStart, source: SharedThreadRef, id: string, revision: number): SharedComputeJob {
     const now = Date.now();
     return { id, revision: 0, sharedProjectId: ctx.shared.id, requestId: input.requestId, source, host: input.host, worker: null, grantRevision: revision, profileId: input.profileId,
-      providerId: 'pending', model: null, effort: null, permissionMode: 'default', status: 'queued', claimId: input.claimId ?? null, result: null, error: null, createdAt: now, updatedAt: now };
+      providerId: 'pending', model: null, effort: null, permissionMode: 'default', status: 'queued', claimId: null, result: null, error: null, createdAt: now, updatedAt: now };
   }
   async #dispatch(record: ComputeRecord): Promise<SharedComputeJob> {
     const current = this.journal.get(record.job.id, 'source')!;
@@ -209,7 +209,7 @@ export class SharedCompute {
       if (latest.cancelRequest || terminalCompute(latest.job)) return latest.cancelRequest ? this.#dispatch(latest) : latest.job;
     }
     const raw = current.cancelRequest
-      ? await this.core.sharedProjects.request(ctx, 'compute.cancel', { jobId: current.job.id, ...(current.claimClosed ? {closeClaim: true as const} : {}), input: current.input, repository: current.repository, source: current.job.source }, current.cancelRequest)
+      ? await this.core.sharedProjects.request(ctx, 'compute.cancel', { jobId: current.job.id, input: current.input, repository: current.repository, source: current.job.source }, current.cancelRequest)
       : current.job.worker ? await this.core.sharedProjects.request(ctx, 'compute.get', {jobId: current.job.id})
         : await this.core.sharedProjects.request(ctx, 'compute.start', { ...current.input, source: current.job.source, repository: current.repository }, current.input.requestId);
     if (current.cancelRequest && current.job.status === 'revoked' && ['cancelled', 'revoked'].includes(raw.status)) {delete current.cancelRequest; this.journal.put(current); return current.job;}
@@ -324,7 +324,8 @@ export class SharedCompute {
       record.checkoutPath = realpathSync(this.core.threads.require(id).cwd); this.journal.put(record);
       await this.guardStart(ctx, record.job.worker!, record.job);
       this.#assertLive(this.journal.get(record.job.id, 'host')!);
-      if (record.input.claimId) await this.#checkClaim(record);
+      // A job an older version started for a shared card never starts: that board and its claims are gone.
+      if ((record.input as {claimId?: unknown}).claimId !== undefined) throw refused('compute.claimId: the shared board was removed');
       this.#assertLive(this.journal.get(record.job.id, 'host')!);
       record = this.journal.get(record.job.id, 'host')!;
       record.job.status = 'running'; this.#save(record);
@@ -340,24 +341,6 @@ export class SharedCompute {
       }
     }
     return this.journal.get(record.job.id, 'host')!.job;
-  }
-  async #checkClaim(record: ComputeRecord): Promise<void> {
-    const shared = this.core.sharedProjects.require(record.job.sharedProjectId);
-    const page = await this.core.sharedBoard.get({sharedProjectId: shared.id, threadId: record.rootId!});
-    const card = page.kind === 'snapshot' ? page.cards.find(card => card.assignment?.claimId === record.job.claimId && fingerprint(card.assignment.worker) === fingerprint(record.job.source)) : null;
-    if (!card || page.authorityAvailable === false) throw refused('compute.claimId: expected the authority current reservation for the source worker');
-    this.core.sharedBoard.assertClaimOpen(shared.id, card.id, record.job.claimId!);
-  }
-  /** Board release waits for actual cancellation proof, including a delayed remote start's durable fence. */
-  async stopBoardClaim(sharedId: string, claimId: string, worker: SharedThreadRef): Promise<void> {
-    for (const record of this.journal.all(sharedId).filter(r => r.job.claimId === claimId && fingerprint(r.job.source) === fingerprint(worker))) {
-      if (record.role === 'host') {await this.#stop(record, 'cancelled', true); continue;}
-      record.claimClosed = true; record.cancelRequest ??= `board-${claimId}`;
-      if (!terminalCompute(record.job)) {record.job.status = 'uncertain'; record.job.result = null; this.#save(record);}
-      else this.journal.put(record);
-      const stopped = await this.#dispatch(record);
-      if (!terminalCompute(stopped)) throw refused('compute.claim: captured remote job has not confirmed stop');
-    }
   }
   #save(record: ComputeRecord): void {
     if (record.role === 'host') record.job.revision++;
@@ -396,23 +379,21 @@ export class SharedCompute {
   }
   #hostGet(ctx: SharedPeerContext, id: string): SharedComputeJob { return this.#hostRecord(ctx, id).job; }
   #hostCancel(ctx: SharedPeerContext, p: SharedProjectPeerMethods['compute.cancel']['params']): Promise<SharedComputeJob> {
-    if (p.closeClaim !== undefined && p.closeClaim !== true) throw invalidParams('compute.closeClaim: expected true or absent');
     let record = this.journal.get(text(p.jobId, 'jobId', 100), 'host');
     if (record) {
       if (ctx.source.kind === 'human') {
         if (record.job.sharedProjectId !== ctx.shared.id || !sameProject(record.job.source.project, ctx.remote)) throw refused('compute.cancel: expected the sender endpoint job');
-        return this.#stop(record, 'cancelled', p.closeClaim);
+        return this.#stop(record, 'cancelled');
       }
-      return this.#stop(this.#hostRecord(ctx, p.jobId), 'cancelled', p.closeClaim);
+      return this.#stop(this.#hostRecord(ctx, p.jobId), 'cancelled');
     }
     if (!p.input) throw refused('compute.cancel: an unknown job requires its exact source request');
     const input = computeInput(p.input);
-    if (p.closeClaim && !input.claimId) throw refused('compute.claim: expected a captured board claim');
     const source = ctx.source.kind === 'agent' ? threadRef({project: ctx.remote, threadId: ctx.source.threadId, address: ctx.source.address}) : threadRef(p.source);
     if (!sameProject(source.project, ctx.remote)) throw refused('compute.cancel.source: expected the sender endpoint');
     if (this.#jobId(ctx.shared.id, source, input.requestId) !== p.jobId || !sameProject(input.host, ctx.local) || p.repository !== computeRepository(this.core, ctx.local.projectId)) throw refused('compute.cancel: expected the exact project, host and request identity');
     const {index} = this.core.sharedProjects.endpoints(ctx.shared);
-    record = {role: 'host', input, repository: p.repository, fingerprint: fingerprint({input, repository: p.repository}), ...(p.closeClaim ? {claimClosed: true as const} : {}),
+    record = {role: 'host', input, repository: p.repository, fingerprint: fingerprint({input, repository: p.repository}),
       job: {...this.#newJob(ctx, input, source, p.jobId, ctx.shared.access[index].revision), status: 'cancelled'}};
     this.#save(record); return Promise.resolve(record.job);
   }
@@ -495,13 +476,9 @@ export class SharedCompute {
       if (record && !record.stopping && !terminalCompute(record.job)) { record.job.status = 'failed'; record.job.result = null; record.job.error = 'Host could not verify completed execution and git provenance'; this.#save(record); }
     }
   }
-  async #stop(record: ComputeRecord, status: 'cancelled' | 'revoked', closeClaim = false): Promise<SharedComputeJob> {
+  async #stop(record: ComputeRecord, status: 'cancelled' | 'revoked'): Promise<SharedComputeJob> {
     const key = `${record.role}:${record.job.id}`;
     record = this.journal.get(record.job.id, record.role)!;
-    if (closeClaim) {
-      if (!record.job.claimId) throw refused('compute.claim: expected a captured board claim');
-      record.claimClosed = true; this.journal.put(record);
-    }
     const pending = this.#stops.get(key); if (pending) return pending;
     if (record.job.status === 'revoked' || status === 'cancelled' && terminalCompute(record.job)) return record.job;
     record.stopping = status; record.job.status = 'uncertain'; record.job.result = null; record.job.error = 'Cancellation pending';

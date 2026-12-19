@@ -44,7 +44,6 @@ import {
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
-import type { TeamMerge } from '../teams/store.ts';
 import { checkBrainPath, createBrainFile, readBrainFile, TEMPORARY_FILE } from './brain-files.ts';
 import { MEMORY_ARCHIVE } from './context.ts';
 import { NOTEBOOKS } from './notebooks.ts';
@@ -87,14 +86,12 @@ const BLOCKS: Record<AgentMergeBlock, string> = {
   busy: 'it is at work; wait until its turn and those below it end',
   waiting: 'a question, a decision card or a permission waits for the user on it, which archiving would drop; answer it first',
   moving: 'it is moving to another machine',
-  'team-elsewhere': 'it belongs to a team another machine holds, which this merge cannot change; take it out of that team on that machine, or merge before moving: a merged mochi moves with its team places',
 };
 const UNDO_BLOCKS: Record<AgentMergeUndoBlock, string> = {
   gone: 'one of the mochis it was made of, or the merged one, was deleted',
   restored: 'one of the mochis it was made of was restored meanwhile',
   'merged-again': 'it was merged again into another mochi; undo that merge first',
   busy: 'it is at work or waits on the user; wait until it is free',
-  'team-full': 'a team would hold more members than it may',
 };
 
 /** What `AgentStore` lends this file: its thread, its wakes and what a new mochi starts with stay the store's. */
@@ -120,7 +117,6 @@ interface MergeRecord {
   /** Each mailbox that changed hands with its owner before; absent from a record written before mailboxes moved. */
   mailboxes?: { id: string; agentId: string }[];
   entrusted: { threadId: string; agentId: string }[];
-  teams: TeamMerge[];
   /** The desk threads the merged mochi took over: one it follows besides these goes to `into` on undo. */
   follows: string[];
   undoneAt?: number;
@@ -287,7 +283,6 @@ export class BotMerges {
     if (statuses.some(status => status === 'running' || status === 'queued') || threads.some(id => this.#core.threads.isBusy(id))
       || this.#store.memory.passRunning(agent.id) || this.#store.memory.tidy.running(agent.id)) return 'busy';
     if (statuses.includes('waiting') || threads.some(id => this.#core.threads.listQuestions(id).length > 0 || this.#core.threads.listPermissions(id).length > 0)) return 'waiting';
-    if (this.#core.teams.heldElsewhere(agent.id).length) return 'team-elsewhere';
     return null;
   }
 
@@ -754,7 +749,6 @@ export class BotMerges {
     const entrusted = this.#store.entrusted.list().filter(entry => oldIds.includes(entry.agentId)).map(entry => ({ threadId: entry.threadId, agentId: entry.agentId }));
     this.#store.entrusted.reassign(entrusted.map(entry => ({ threadId: entry.threadId, agentId })));
     this.#core.agentRuntime.gather(agentId, oldIds);
-    const teams = this.#core.teams.mergeMembers(oldIds, { coreId: this.#core.group.selfId(), botId: agentId, name });
 
     const session = this.#hooks.createThread(profile, null);
     created(session);
@@ -764,7 +758,7 @@ export class BotMerges {
       this.#store.setStatus(agent, 'archived');
       this.#core.journal.setSetting(`${MERGED_INTO}${agent.id}`, agentId);
     }
-    const record: MergeRecord = { v: 1, at, agentId, into: into.id, from, triggers, mailboxes, entrusted, teams, follows: Object.keys(desk) };
+    const record: MergeRecord = { v: 1, at, agentId, into: into.id, from, triggers, mailboxes, entrusted, follows: Object.keys(desk) };
     this.#core.journal.append({ type: 'agents.merged', threadId: null, version: 1, payload: { agentId, from: oldIds } }, () => this.#core.journal.setSetting(`${MERGE}${agentId}`, record));
     this.#core.journal.deleteSetting(`${MERGING}${agentId}`);
     return { agentId, threadId: session.threadId, name, from: olds.map(agent => agent.name) };
@@ -786,7 +780,6 @@ export class BotMerges {
     if (olds.some(old => old!.status !== 'archived')) return 'restored';
     const blocked = merged.status === 'archived' ? null : this.#block(merged, below);
     if (blocked === 'busy' || blocked === 'waiting' || blocked === 'moving') return 'busy';
-    if (this.#core.teams.unmergeMembers(record.teams, record.agentId, true) !== null) return 'team-full';
     return null;
   }
 
@@ -839,7 +832,6 @@ export class BotMerges {
       const gained = Object.entries(this.#store.projects.saved(agentId)).filter(([threadId]) => !record.follows.includes(threadId));
       if (gained.length) this.#store.projects.setSaved(record.into, { ...this.#store.projects.saved(record.into), ...Object.fromEntries(gained) });
       this.#core.agentRuntime.gather(record.into, [agentId]);
-      this.#core.teams.unmergeMembers(record.teams, agentId);
       this.#store.setStatus(records.get('profile', agentId), 'archived');
       for (const old of record.from) this.#core.journal.deleteSetting(`${MERGED_INTO}${old.agentId}`);
       this.#core.journal.append({ type: 'agents.merge.undone', threadId: null, version: 1, payload: { agentId } }, () => this.#core.journal.setSetting(`${MERGE}${agentId}`, { ...record, undoneAt: Date.now() }));

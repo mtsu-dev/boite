@@ -1,5 +1,4 @@
 import { checkPaste } from './secrets';
-import { noteUserMessage } from './checklist';
 import { attachmentError, previewPrompt, previewReferencesError, providerSupportsSteering, type MessagePart, type Message, type RpcParams } from '@boite/contracts';
 import type { FakeContext } from './context';
 import { threadModel } from './provider-catalog';
@@ -52,7 +51,5 @@ export async function steerUser(ctx: FakeContext, params: RpcParams<'turns.steer
   ctx.emitToThread(thread.id, 'message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
   thread.lastUserMessageAt = message.createdAt;
   ctx.touch(thread);
-  // A `/goal2`'s checklist reads what the user adds while the agent works.
-  noteUserMessage(ctx, thread, params.prompt);
   return { accepted: true };
 }

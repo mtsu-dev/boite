@@ -16,7 +16,7 @@ test('Show and Open are offered only where this client draws the target card', (
   expect(settingsReachable(open('advanced', 'device-stream'), { owner: true, phone: true })).toBe(true);
   // This build lists an experiment, so a card that points at Experiments lands on its page.
   expect(settingsReachable(open('experiments', null), { owner: true, phone: false })).toBe(true);
-  // Except the keepalive moved to System. Background compaction and the stream stay under Experiments.
+  // Old cards for keepalive and background compaction now open System.
   for (const section of ['cache-keepalive', 'background-compaction', 'device-stream']) {
     expect(settingsReachable(open('experiments', section), { owner: true, phone: true }), section).toBe(true);
     expect(settingsReachable(open('experiments', section), { owner: true, phone: false }), section).toBe(true);
@@ -80,6 +80,7 @@ test('a card about a graduated experiment is never settled by a core setting mov
 
 test('a graduated experiment keeps its name, and one with no switch left says it is always on', () => {
   expect(settingLabel('experiment.edge-scrollbars' as RequestableKey)).toBe('Hide scrollbars until the pointer is near');
+  expect(settingLabel('experiment.background-compaction' as RequestableKey)).toBe('Background compaction');
   expect(settingLabel('experiment.press-preload' as RequestableKey)).toBe('Load on press');
   expect(retiredHint('experiment.press-preload')).toBe('This is now on in every build.');
   expect(retiredHint('experiment.preview-comments')).toBe('This experiment has its own switch in Settings now.');

@@ -27,7 +27,6 @@ export const EDITABLE_BOITE_INSTRUCTION_IDS = [
   'agent.secrets',
   'agent.state',
   'agent.tasks',
-  'agent.goals',
   'agent.projects',
   'agent.skills',
   'mochi.intro',
@@ -37,7 +36,6 @@ export const EDITABLE_BOITE_INSTRUCTION_IDS = [
   'mochi.memory',
   'mochi.wakes',
   'mochi.threads',
-  'mochi.teams',
   'mochi.tools',
   'mochi.settings',
   'delegation.head',
@@ -56,6 +54,8 @@ export const EDITABLE_BOITE_INSTRUCTION_IDS = [
 ] as const;
 
 const EDITABLE_SET = new Set<string>(EDITABLE_BOITE_INSTRUCTION_IDS);
+/** Blocks a removed feature used, which saved settings may still edit: dropped, never refused. */
+const RETIRED_IDS = new Set<string>(['agent.goals']);
 const EDITABLE_IDS = EDITABLE_BOITE_INSTRUCTION_IDS.join(', ');
 
 /**
@@ -70,6 +70,7 @@ export function checkBoiteInstructions(value: unknown): { ok: true; value: Boite
   const kept: BoiteInstructions = {};
   let total = 0;
   for (const [id, text] of Object.entries(value as Record<string, unknown>)) {
+    if (RETIRED_IDS.has(id)) continue;
     if (!EDITABLE_SET.has(id)) return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be the id of an editable block, one of ${EDITABLE_IDS}`);
     if (typeof text !== 'string') return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be a string`);
     const normalized = text.replace(/\r\n?/g, '\n');

@@ -1,4 +1,4 @@
-import type { GoalTrackerModel, ModelFavorite, ModelFavorites, Settings, SubscriptionProxy, TitleModel } from './index.ts';
+import type { ModelFavorite, ModelFavorites, Settings, SubscriptionProxy, TitleModel } from './index.ts';
 import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, browserProfileIdError, browserProfileNameError, browserUserAgentError, DEFAULT_BROWSER_PROFILE, type BrowserBuiltinProfiles, type BrowserEngine, type BrowserProfile } from './browser';
 import { checkBoiteInstructions } from './boite-instructions-check';
 import { SYNC_KEY_PATTERN, SYNC_OVERRIDES_MAX } from './settings-sync';
@@ -127,9 +127,6 @@ export interface AutoCompact {
  */
 export const DEFAULT_AUTO_COMPACT: AutoCompact = { tokens: null, moments: ['cache-expiry'] };
 
-/** The bounds of `Settings.autoGoalMinChars`, and the length it reads as when missing. */
-export const AUTO_GOAL_MIN_CHARS = { min: 200, max: 20000, default: 1500 } as const;
-
 /** The bounds of `CacheKeepalive.hours`, and what the setting offers first. */
 export const CACHE_KEEPALIVE_HOURS = { min: 1, max: 24, default: 12 } as const;
 
@@ -185,7 +182,7 @@ export type SettingsPatchCheck =
   | { ok: false; field: string; message: string };
 
 /** Keys older clients and saved settings may still carry: dropped, never refused. */
-const RETIRED_SETTINGS: readonly string[] = ['maxConcurrentTurns', 'perAccountConcurrency'];
+const RETIRED_SETTINGS: readonly string[] = ['maxConcurrentTurns', 'perAccountConcurrency', 'goalTracker', 'autoGoals', 'autoGoalMinChars'];
 
 export const DEXTER_URL_EXPECTED = 'dexterPointerUrl must be a ws:// or wss:// address of at most 2048 characters, without a user name, password or fragment, such as ws://192.0.2.10:8765/ws';
 
@@ -414,10 +411,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   threadMemoryCapMb: amount('threadMemoryCapMb', 1048576) as FieldRule<'threadMemoryCapMb'>,
   agentMemoryBudgetPercent: value => typeof value === 'number' && Number.isInteger(value) && value >= 10 && value <= 90 ? value
     : refuse('agentMemoryBudgetPercent must be an integer between 10 and 90'),
-  autoGoals: bool('autoGoals') as FieldRule<'autoGoals'>,
   contacts: bool('contacts') as FieldRule<'contacts'>,
-  autoGoalMinChars: value => typeof value === 'number' && Number.isInteger(value) && value >= AUTO_GOAL_MIN_CHARS.min && value <= AUTO_GOAL_MIN_CHARS.max ? value
-    : refuse(`autoGoalMinChars must be an integer between ${AUTO_GOAL_MIN_CHARS.min} and ${AUTO_GOAL_MIN_CHARS.max}`),
   memoryReserveMb: value => typeof value === 'number' && Number.isInteger(value) && (value === 0 || (value >= 256 && value <= 1048576)) ? value
     : refuse('memoryReserveMb must be 0 (auto) or an integer between 256 and 1048576 MB'),
   threadDoneRetentionDays: value => retentionDays(value) ? value as number
@@ -463,15 +457,6 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
       return refuse(`titleModel must be null or { providerId, model }, two non-empty strings, the model at most ${TITLE_MODEL_MAX} characters`);
     }
     return { providerId: text(providerId), model: text(model) };
-  },
-  goalTracker: value => {
-    if (value === null) return null;
-    const { providerId, model, effort } = (record(value) ?? {}) as Partial<GoalTrackerModel>;
-    const level = effort === null || effort === undefined ? null : text(effort);
-    if (!text(providerId) || !text(model) || text(model).length > TITLE_MODEL_MAX || level === '' || (level?.length ?? 0) > 40) {
-      return refuse(`goalTracker must be null or { providerId, model, effort }: two non-empty strings, the model at most ${TITLE_MODEL_MAX} characters, and the effort a level name or null`);
-    }
-    return { providerId: text(providerId), model: text(model), effort: level };
   },
   autoCompact: autoCompactRule,
   compactionByType: compactionByTypeRule,

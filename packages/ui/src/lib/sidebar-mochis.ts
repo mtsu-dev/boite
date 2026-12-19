@@ -2,7 +2,6 @@ import type { AgentWatch } from '@boite/contracts';
 import type { RailBotState } from './app-rail';
 import type { Store } from './store.svelte';
 import type { Machine } from './workspace.svelte';
-import type { TeamRow } from './teams.svelte';
 import { agentDirectory } from './agent-directory.svelte';
 import { splitDesk } from './agent-desk';
 import { agentRows, type AgentRowData } from './agents.svelte';
@@ -14,7 +13,7 @@ import { formatDate, localZone } from './schedule';
 
 /**
  * The Mochis category at the head of the desktop's list (SidebarMochis.svelte):
- * a fold like Inactive or No threads, a card per mochi or team inside it, in
+ * a fold like Inactive or No threads, a card per mochi inside it, in
  * the shape of a project card. The cards that need the user come first, then
  * those at work, then the rest, each group in the order the user dragged
  * (lib/rail-order.svelte.ts). A card at rest past the fourth folds under
@@ -32,9 +31,8 @@ export const DESK_UNDER_MOCHI = true;
 /** How many cards at rest show before "N more at rest" folds the others. */
 export const RESTING_SHOWN = 4;
 
-/** One card of the category: a mochi of some machine, or a team. `key` is its place in the rail order. */
-export type MochiEntry = { key: string; state: RailBotState }
-  & ({ kind: 'team'; team: TeamRow } | { kind: 'bot'; bot: { machine: Machine; row: AgentRowData } });
+/** One card of the category: a mochi of some machine. `key` is its place in the rail order. */
+export type MochiEntry = { key: string; state: RailBotState; bot: { machine: Machine; row: AgentRowData } };
 
 export function atRest(state: RailBotState): boolean {
   return state === 'idle' || state === 'paused';

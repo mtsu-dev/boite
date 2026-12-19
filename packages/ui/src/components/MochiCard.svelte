@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { agentDirectory } from '../lib/agent-directory.svelte';
   import type { AgentMood } from '../lib/agents.svelte';
   import { avatarLit } from '../lib/avatar-lit';
   import { count } from '../lib/format';
@@ -7,7 +6,6 @@
   import type { DeskThread, deskRollup } from '../lib/mochi-desk';
   import type { MochiEntry, MochiLine } from '../lib/sidebar-mochis';
   import { strings } from '../lib/strings';
-  import type { TeamRow } from '../lib/teams.svelte';
   import AgentAvatar from './agents/AgentAvatar.svelte';
   import BuiltinBadge from './agents/BuiltinBadge.svelte';
   import Elapsed from './Elapsed.svelte';
@@ -53,8 +51,8 @@
   } = $props();
   const deskId = $props.id();
 
-  const name = $derived(entry.kind === 'bot' ? entry.bot.row.profile.name : entry.team.team.name);
-  const machine = $derived(entry.kind === 'bot' ? entry.bot.machine : entry.team.machine);
+  const name = $derived(entry.bot.row.profile.name);
+  const machine = $derived(entry.bot.machine);
 
   function mood(): AgentMood {
     if (entry.state === 'working') return 'working';
@@ -64,42 +62,32 @@
     if (entry.state === 'paused') return 'asleep';
     return unread ? 'unread' : 'idle';
   }
-  /** The members as pictures: the bot's own when its machine's bots are read, else the robot its id picks. */
-  function pictures({ machine, team }: TeamRow) {
-    const profiles = agentDirectory(machine.store).snapshot?.profiles ?? [];
-    return team.members.map(member => profiles.find(profile => profile.id === member.botId) ?? { id: member.botId, name: member.name, avatar: '' });
-  }
 </script>
 
 <li class="mochi-entry card" class:dragging class:selected class:pinned data-rail-id={entry.key} data-testid="sidebar-mochi-card" data-pinned={pinned ? 'true' : undefined}>
   <button type="button" class="ghost mochi-head" aria-current={selected ? 'page' : undefined} aria-haspopup="menu" aria-label={label} {title}
     aria-expanded={desk.length ? unfolded : undefined} aria-controls={desk.length ? deskId : undefined}
     aria-keyshortcuts="ArrowUp ArrowDown Home End Shift+F10 ContextMenu"
-    data-testid="sidebar-mochi" data-kind={entry.kind} data-state={entry.state}
-    data-agent-id={entry.kind === 'bot' ? entry.bot.row.profile.id : undefined} data-team-id={entry.kind === 'team' ? entry.team.team.id : undefined}
+    data-testid="sidebar-mochi" data-kind="bot" data-state={entry.state}
+    data-agent-id={entry.bot.row.profile.id}
     data-machine-id={machine.id}
-    data-preload-view={entry.kind === 'bot' ? 'agents' : 'team'} data-preload-thread={(entry.kind === 'bot' ? entry.bot.row.status?.threadId : entry.team.team.threadId) ?? undefined}
+    data-preload-view="agents" data-preload-thread={entry.bot.row.status?.threadId ?? undefined}
     use:longPress {onpointerdown} {onkeydown} onclick={onopen} oncontextmenu={onmenu}>
     <span class="face">
-      {#if entry.kind === 'bot'}
-        {@const profile = entry.bot.row.profile}
-        <AgentAvatar kind="profile" id={profile.id} name={profile.name} avatar={profile.avatar} size={26} ring mood={mood()}
+      <AgentAvatar kind="profile" id={entry.bot.row.profile.id} name={name} avatar={entry.bot.row.profile.avatar} size={26} ring mood={mood()}
           lit={entry.state === 'working' || avatarLit({ open: selected, attention: entry.state === 'waiting', failed: entry.state === 'failed', unread: unread > 0 })} />
-      {:else}
-        <AgentAvatar kind="team" id={entry.team.team.id} name={entry.team.team.name} members={pictures(entry.team)} size={26} squircle lit={avatarLit({ open: selected, unread: unread > 0 })} />
-      {/if}
       <!-- The state's mark on the picture's corner: the line beside it keeps the card's width for what it says. -->
       {#if entry.state === 'waiting' || entry.state === 'failed' || entry.state === 'working'}
         <span class="state-mark" data-state={entry.state} data-testid="sidebar-mochi-mark" aria-hidden="true">{#if entry.state === 'waiting'}<span class="dot"></span>{:else if entry.state === 'failed'}<FailMark size={10} />{:else}<span class="work-ring"></span>{/if}</span>
       {/if}
     </span>
     <span class="who">
-      <span class="name-line"><span class="name">{name}</span>{#if entry.kind === 'bot' && entry.bot.row.profile.builtin}<BuiltinBadge />{/if}{#if rollup && !unfolded}<ProjectRollup {rollup} />{/if}</span>
+      <span class="name-line"><span class="name">{name}</span>{#if entry.bot.row.profile.builtin}<BuiltinBadge />{/if}{#if rollup && !unfolded}<ProjectRollup {rollup} />{/if}</span>
       <span class="live" data-tone={line.tone} data-testid="sidebar-mochi-live" title={line.text}><span class="live-text">{line.text}</span>{#if line.since !== null}<span class="live-time">· <Elapsed startedAt={line.since} finishedAt={null} active /></span>{/if}</span>
       {#if wake}<span class="wake-full" data-testid="sidebar-mochi-wake-full">{wake.full}</span>{/if}
     </span>
     {#if wake}<time class="wake" datetime={new Date(wake.at).toISOString()} title={wake.full} data-testid="sidebar-mochi-wake">{wake.short}</time>{/if}
-    {#if unread}<span class="unread" data-testid="sidebar-mochi-unread" aria-hidden="true">{entry.kind === 'team' ? '' : unread > 99 ? '99+' : count(unread)}</span>{/if}
+    {#if unread}<span class="unread" data-testid="sidebar-mochi-unread" aria-hidden="true">{unread > 99 ? '99+' : count(unread)}</span>{/if}
   </button>
   {#if desk.length}
     <div id={deskId} class="disclosure-fold" class:open={unfolded} inert={!unfolded}><div><MochiDeskRows threads={desk} {name} /></div></div>

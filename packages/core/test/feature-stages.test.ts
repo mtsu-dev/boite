@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EXPERIMENT_IDS, EXPERIMENT_STAGES, FEATURE_CUTS, buildKindOf, effectiveExperiments, experimentRefusal, experimentStartRefusal, featureCompiled, featureDefines, featureFlag, featureMarker, stageRuns, isReleaseVersion, listedExperiments, testBuildVersion, withFinished, type ClientPreferences, type ExperimentId } from '@boite/contracts';
+import { EXPERIMENT_SETTINGS, EXPERIMENT_IDS, EXPERIMENT_STAGES, FEATURE_CUTS, buildKindOf, effectiveExperiments, experimentRefusal, experimentStartRefusal, featureCompiled, featureDefines, featureFlag, featureMarker, stageRuns, isReleaseVersion, listedExperiments, testBuildVersion, withFinished, type ClientPreferences, type ExperimentId } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { echoThread, startTestCore, type TestCore } from './harness.ts';
 
@@ -11,7 +11,7 @@ const NIGHTLY = '2.0.1-nightly.20261113.1';
 const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
 const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
-const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'panel-apps'];
+const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'panel-apps'];
 /** The switches tagged `dev`: listed in a Dev build only. */
 const DEV_ONLY: ExperimentId[] = ['dexter-pointer'];
 /** The finished features: on in every build, with no switch. */
@@ -110,31 +110,11 @@ test('a build is compiled with one constant for its kind and one flag per tagged
   expect(featureMarker('resident-agents')).toBe('boite-feature:resident-agents');
 });
 
-test('a Release core can read teams and councils before any app reported', async () => {
+test('a Release core can read councils before any app reported', async () => {
   const h = await core(RELEASE);
   const owner = await h.connect();
   expect(h.core.clients.desktopExperiments()).toBeNull();
-  expect((await owner.call('teams.list', {})).teams).toEqual([]);
   expect((await owner.call('council.list', {})).councils).toEqual([]);
-  owner.close();
-});
-
-test('automatic goals follow the machine\'s own setting: off by default, on only when true, for prompts and goal track alike', async () => {
-  const { startsAutoGoal } = await import('../src/composer-activity.ts');
-  const long = 'x'.repeat(2000);
-  expect(startsAutoGoal(long, {})).toBe(false);
-  expect(startsAutoGoal(long, { autoGoals: true })).toBe(true);
-  expect(startsAutoGoal(long, { autoGoals: true, autoGoalMinChars: 3000 })).toBe(false);
-  expect(startsAutoGoal(long, { autoGoals: false })).toBe(false);
-  const h = await core(NIGHTLY);
-  const owner = await h.connect();
-  const { threadId } = await echoThread(h, owner);
-  expect(() => h.core.activity.track(threadId)).toThrow('goal track needs automatic goals, which are off on this machine');
-  await owner.call('settings.set', { autoGoals: true });
-  expect(() => h.core.activity.track(threadId)).toThrow('this conversation has no prompt of the user to track');
-  await owner.call('settings.set', { autoGoals: false });
-  expect(() => h.core.activity.track(threadId)).toThrow('goal track needs automatic goals, which are off on this machine');
-  expect(await owner.call('settings.set', { autoGoals: 'yes' } as never).catch((error: Error) => error.message)).toContain('autoGoals must be a boolean');
   owner.close();
 });
 
@@ -154,10 +134,16 @@ test('a Release refuses cards for finished and Nightly experiments, and still of
   const read = await owner.call('agent.settings', { threadId });
   // A Release lists no experiment, and says which builds have the one it is asked for.
   expect(read.settings.filter(setting => setting.key.startsWith('experiment.'))).toEqual([]);
-  expect(read.settings.some(setting => setting.key === 'panelApps')).toBe(false);
   expect(await owner.call('settings.set', { panelApps: true }).catch((error: Error) => error.message)).toContain('panelApps is an experiment');
   const asked = await owner.call('settings.request', { threadId, reason: 'Try the background', key: 'experiment.draft-backdrop', value: true }).catch((error: Error) => error.message);
   expect(asked).toContain(`experiment.draft-backdrop runs in Nightly and Dev builds only, and this machine runs a Release (${RELEASE})`);
+  for (const [id, key] of Object.entries(EXPERIMENT_SETTINGS)) {
+    expect(read.settings.some(setting => setting.key === key)).toBe(false);
+    const denial = await owner.call('settings.request', { threadId, key, value: true, reason: 'Enable the experiment' }).catch((error: unknown) => error);
+    expect(denial).toHaveProperty('message', experimentStartRefusal(id as ExperimentId, RELEASE));
+    expect(denial).toHaveProperty('rpc.data.reason', 'experiment-off');
+  }
+  expect(read.settings.find(setting => setting.key === 'backgroundCompaction')).toMatchObject({ value: false, page: 'advanced', section: 'background-compaction' });
   expect(read.settings.find(setting => setting.key === 'cacheKeepalive')).toMatchObject({ value: null, page: 'advanced', section: 'cache-keepalive' });
 
   expect(await owner.call('settings.request', { threadId, reason: 'Try the mochis', key: 'experiment.resident-agents', value: true }).catch((error: Error) => error.message)).toContain('no longer an experiment');
@@ -165,6 +151,8 @@ test('a Release refuses cards for finished and Nightly experiments, and still of
   // The rich presence left the experiments for a setting of this machine, in a Release too, off by
   // default: a card that still names its experiment asks about that setting, on its card in General.
   expect(read.settings.find(setting => setting.key === 'discordPresence')).toMatchObject({ value: false, page: 'general', section: 'discord-presence', sensitive: false });
+  const compaction = await owner.call('settings.request', { threadId, reason: 'Compact while working', key: 'experiment.background-compaction', value: true });
+  expect(compaction.setting).toMatchObject({ kind: 'change', key: 'backgroundCompaction', value: true, previous: false, page: 'advanced', section: 'background-compaction' });
   const presence = await owner.call('settings.request', { threadId, reason: 'Show my agents in Discord', key: 'experiment.discord-presence', value: true });
   expect(presence.setting).toMatchObject({ kind: 'change', key: 'discordPresence', value: true, previous: false, page: 'general', section: 'discord-presence' });
   expect(await owner.call('settings.request', { threadId, reason: 'Again', key: 'discordPresence', value: true }).catch((error: Error) => error.message)).toContain('a card asking about discordPresence is already open');
@@ -182,7 +170,7 @@ test('a Nightly core keeps the experiment an app chose beside the finished featu
   expect(await owner.call('client.preferences', report([]))).toEqual({ ok: true, desktop: withFinished(FINISHED), desktopChosen: withFinished([]) });
   const read = await owner.call('agent.settings', { threadId });
   expect(read.settings.filter(setting => setting.key.startsWith('experiment.')).map(setting => [setting.key, setting.value])).toEqual([
-    ['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false], ['experiment.work-details', false], ['experiment.design', false], ['experiment.raw-audio', false], ['experiment.project-categories', false],
+    ['experiment.draft-backdrop', false], ['experiment.session-import', false], ['experiment.work-details', false], ['experiment.design', false], ['experiment.raw-audio', false], ['experiment.project-categories', false],
   ]);
   const { setting } = await owner.call('settings.request', { threadId, reason: 'Try the background', key: 'experiment.draft-backdrop', value: true });
   expect(setting).toMatchObject({ kind: 'change', key: 'experiment.draft-backdrop', value: true, previous: false });
@@ -206,8 +194,12 @@ test('a Release save preserves the Nightly choice for an experimental setting', 
 
   const release = await core(RELEASE, dataDir);
   owner = await release.connect();
-  await owner.call('settings.set', { deviceStream: false, compactionByType: { bot: { autoCompact: null, backgroundCompaction: false } } });
-  expect(release.core.settings.stored()).toMatchObject({ deviceStream: true, backgroundCompaction: true, cacheKeepalive: { hours: 2 }, compactionByType: { bot: { backgroundCompaction: true } } });
+  const { threadId } = await echoThread(release, owner);
+  expect(await owner.call('devices.list', { threadId })).toMatchObject({ liveStream: false });
+  expect(await owner.call('settings.get', {})).toMatchObject({ deviceStream: false, backgroundCompaction: true, compactionByType: { bot: { backgroundCompaction: true } } });
+  await owner.call('settings.set', { deviceStream: false, backgroundCompaction: false, compactionByType: { bot: { autoCompact: null, backgroundCompaction: false } } });
+  expect(release.core.settings.stored()).toMatchObject({ deviceStream: true, backgroundCompaction: false, cacheKeepalive: { hours: 2 }, compactionByType: { bot: { backgroundCompaction: false } } });
+  expect(await owner.call('settings.set', { backgroundCompaction: true })).toMatchObject({ backgroundCompaction: true });
   owner.close();
 });
 

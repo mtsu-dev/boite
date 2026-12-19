@@ -133,7 +133,7 @@ test('pi default refuses images while pi itself runs a text-only model', async (
   // A goal sent on another account of the same pi starts in the same folder.
   const other = await client.call('accounts.add', { providerId: 'pi-fake', label: 'Other', useDefaultLocation: true });
   await client.call('providers.probe', { providerId: 'pi-fake', accountId: other.id });
-  expect(() => harness!.core.activity.set({ threadId, goal: { objective: 'Read this' }, attachments: [image] }, undefined,
+  expect(() => harness!.core.activity.set({ threadId, goal: { objective: 'Read this' }, attachments: [image] },
     { providerId: 'pi-fake', accountId: other.id, permissionMode: 'default', model: 'default', effort: null })).toThrow('Fake-b / Fake Plain takes no images');
   // The account's trust stays its own.
   rmSync(join(agentDir, 'trust.json'));

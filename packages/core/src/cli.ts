@@ -261,7 +261,6 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     window: async () => childOutput(await (await families()).windowCommand(rest, io, client, threadId), parsed.json, io, print),
     desktop: async () => childOutput(await (await import('./desktop-cli.ts')).desktopCommand(rest, io, client, threadId), parsed.json, io, print),
     secret: async () => childOutput(await (await families()).secretCommand(rest, io, client, threadId), parsed.json, io, print),
-    team: async () => childOutput(await (await (await families()).teamCli()).teamCommand(rest, client, threadId, parsed.requestId), parsed.json, io, print),
     // `boite --limit 5 logs` parsed them as globals: they come first, so the command's own flags still win.
     // A global `--level` yields to the command's own `--min-level`, which it would otherwise override.
     logs: async () => (await families()).logsCommand([...(parsed.limit === undefined ? [] : ['--limit', String(parsed.limit)]), ...(parsed.level === undefined || rest.some(entry => entry === '--min-level' || entry.startsWith('--min-level=')) ? [] : ['--level', parsed.level]), ...rest], client, threadId, agentCaller, io.cwd, print),
@@ -702,13 +701,6 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       await incidentsAction(client, threadId, rest, parsed.why, print, parsed.project);
     },
     plugin: async () => (await families()).pluginAction(client, io, threadId, rest, print),
-    goal: async () => {
-      const action = want(0, 'track');
-      if (action !== 'track') throw new Usage(`goal: unknown action ${action}`);
-      const activity = await client.call('threads.goal.track', { threadId });
-      // This turn is the goal's first: its claim counts, so the agent learns the marker here.
-      print([`goal: reviewed, tracking the user's last prompt (${activity.goal?.objective.length ?? 0} characters)`, 'when it is done and verified, end this turn with [BOITE_GOAL_COMPLETE] alone on its last line; a reviewer then checks it'], activity);
-    },
   };
   const handler = command !== undefined && Object.hasOwn(commands, command) ? commands[command] : undefined;
   if (handler === undefined && isPluginCommandWord(command)) return (await families()).pluginCommand(client, io, threadId, command!, rest);

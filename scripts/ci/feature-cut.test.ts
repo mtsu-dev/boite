@@ -22,35 +22,35 @@ function bundle(files: Record<string, string>): string {
 
 // Two stand-in ids, so the scan is tried on a dev feature cut from both bundles beside a nightly one cut from the UI.
 const WHIP = 'whip' as unknown as ExperimentId;
-const TEAMS = 'teams' as unknown as ExperimentId;
-const stages: Record<ExperimentId, FeatureStage> = { ...EXPERIMENT_STAGES, [WHIP]: 'dev', [TEAMS]: 'nightly' };
-const cuts: Cuts = { [WHIP]: { ui: true, core: true }, [TEAMS]: { ui: true, core: false } };
+const SKETCH = 'sketch' as unknown as ExperimentId;
+const stages: Record<ExperimentId, FeatureStage> = { ...EXPERIMENT_STAGES, [WHIP]: 'dev', [SKETCH]: 'nightly' };
+const cuts: Cuts = { [WHIP]: { ui: true, core: true }, [SKETCH]: { ui: true, core: false } };
 const whip = `mark("${featureMarker(WHIP)}")`;
-const teams = `const m="${featureMarker(TEAMS)}"`;
+const sketch = `const m="${featureMarker(SKETCH)}"`;
 
 test('a bundle that holds exactly the features of its kind passes, for each of the three kinds', () => {
   expect(scanBundle(bundle({ 'index.html': '<html>', 'assets/app.js': 'boot()' }), 'ui', 'release', cuts, stages)).toEqual([]);
-  expect(scanBundle(bundle({ 'assets/app.js': 'boot()', 'assets/teams.js': teams }), 'ui', 'nightly', cuts, stages)).toEqual([]);
-  expect(scanBundle(bundle({ 'assets/app.js': 'boot()', 'assets/teams.js': teams, 'assets/whip.js': whip }), 'ui', 'dev', cuts, stages)).toEqual([]);
-  // The core side reads its own column: teams is not cut from the core, so its marker says nothing there.
-  expect(scanBundle(bundle({ 'main.js': `boot();${teams}` }), 'core', 'release', cuts, stages)).toEqual([]);
+  expect(scanBundle(bundle({ 'assets/app.js': 'boot()', 'assets/sketch.js': sketch }), 'ui', 'nightly', cuts, stages)).toEqual([]);
+  expect(scanBundle(bundle({ 'assets/app.js': 'boot()', 'assets/sketch.js': sketch, 'assets/whip.js': whip }), 'ui', 'dev', cuts, stages)).toEqual([]);
+  // The core side reads its own column: sketch is not cut from the core, so its marker says nothing there.
+  expect(scanBundle(bundle({ 'main.js': `boot();${sketch}` }), 'core', 'release', cuts, stages)).toEqual([]);
 });
 
 test('a planted leak fails: a dev feature in a Nightly or a Release, a nightly feature in a Release', () => {
-  const nightly = scanBundle(bundle({ 'assets/app.js': 'boot()', 'assets/teams.js': teams, 'assets/chunk-9f.js': `a();${whip};b()` }), 'ui', 'nightly', cuts, stages);
+  const nightly = scanBundle(bundle({ 'assets/app.js': 'boot()', 'assets/sketch.js': sketch, 'assets/chunk-9f.js': `a();${whip};b()` }), 'ui', 'nightly', cuts, stages);
   expect(nightly).toEqual([{ side: 'ui', kind: 'nightly', feature: WHIP, problem: 'leak', files: ['assets/chunk-9f.js'] }]);
   expect(describe(nightly[0]!, stages)).toBe('ui bundle (nightly): holds "boite-feature:whip" in assets/chunk-9f.js, but whip is tagged dev. Something imports its code outside its lazy entry (docs/internals/experiments.md#out-of-the-build)');
 
-  const release = scanBundle(bundle({ 'index.html': `<script>${teams}</script>`, 'assets/app.js': whip }), 'ui', 'release', cuts, stages);
-  expect(release.map(finding => [finding.feature, finding.problem, finding.files])).toEqual([['whip', 'leak', ['assets/app.js']], ['teams', 'leak', ['index.html']]]);
+  const release = scanBundle(bundle({ 'index.html': `<script>${sketch}</script>`, 'assets/app.js': whip }), 'ui', 'release', cuts, stages);
+  expect(release.map(finding => [finding.feature, finding.problem, finding.files])).toEqual([['whip', 'leak', ['assets/app.js']], ['sketch', 'leak', ['index.html']]]);
 
   expect(scanBundle(bundle({ 'main.js': 'boot()', 'cli-abc.js': whip }), 'core', 'release', cuts, stages).map(finding => finding.problem)).toEqual(['leak']);
 });
 
 test('a bundle that lost the marker of a feature it must hold fails too, and so does an empty directory', () => {
   const lost = scanBundle(bundle({ 'assets/app.js': 'boot()', 'assets/whip.js': whip }), 'ui', 'dev', cuts, stages);
-  expect(lost).toEqual([{ side: 'ui', kind: 'dev', feature: TEAMS, problem: 'lost', files: [] }]);
-  expect(describe(lost[0]!, stages)).toContain('"boite-feature:teams" is nowhere');
+  expect(lost).toEqual([{ side: 'ui', kind: 'dev', feature: SKETCH, problem: 'lost', files: [] }]);
+  expect(describe(lost[0]!, stages)).toContain('"boite-feature:sketch" is nowhere');
   // The compressed copies and binary assets are not read: a marker is looked for in text.
   expect(() => scanBundle(bundle({ 'assets/app.js.br': 'x', 'assets/font.woff2': 'x' }), 'ui', 'release', cuts, stages)).toThrow('holds no bundle');
 });
@@ -86,9 +86,7 @@ test('every feature declared cut has one lazy entry that writes its flag in full
   const entries: Partial<Record<ExperimentId, { ui?: string; core?: string }>> = {
     'work-details': { ui: 'packages/ui/src/lib/work-entry.ts' },
     'draft-backdrop': { ui: 'packages/ui/src/lib/backdrop-entry.svelte.ts' },
-    'auto-goal': { ui: 'packages/ui/src/lib/auto-goal-entry.ts', core: 'packages/core/src/auto-goal-entry.ts' },
     contacts: { ui: 'packages/ui/src/lib/contacts-entry.ts' },
-    teams: { ui: 'packages/ui/src/lib/teams-entry.ts', core: 'packages/core/src/teams-entry.ts' },
     design: { ui: 'packages/ui/src/lib/design-entry.ts', core: 'packages/core/src/design-entry.ts' },
     'panel-apps': { ui: 'packages/ui/src/lib/panel-app-entry.ts', core: 'packages/core/src/panel-apps.ts' },
   };
@@ -196,9 +194,9 @@ test('a cut module imported directly, outside its entry, is a leak the scan sees
   const id: ExperimentId = 'resident-agents';
   const nightly: Record<ExperimentId, FeatureStage> = { ...EXPERIMENT_STAGES, [id]: 'nightly' };
   const cut: Cuts = { [id]: { ui: false, core: true } };
-  const module = `import { markFeature } from ${contracts};\nexport class TeamStore { size() { return 1; } }\nmarkFeature('${featureMarker(id)}');\n`;
+  const module = `import { markFeature } from ${contracts};\nexport class FeatureStore { size() { return 1; } }\nmarkFeature('${featureMarker(id)}');\n`;
   // What a careless change does: a static import of one name of a cut module. The bundler keeps the code and drops every unused export.
-  const direct = `import { TeamStore } from './store.ts';\n(globalThis as Record<string, unknown>).leaked = TeamStore;\n`;
+  const direct = `import { FeatureStore } from './store.ts';\n(globalThis as Record<string, unknown>).leaked = FeatureStore;\n`;
   // What an entry does: the flag written in full before the require, folded and dropped in a Release.
   const gated = `declare const ${featureFlag(id)}: boolean | undefined;\n(globalThis as Record<string, unknown>).store = typeof ${featureFlag(id)} === 'undefined' || ${featureFlag(id)} ? require('./store.ts') : null;\n`;
   const found: Record<string, string[]> = {};
