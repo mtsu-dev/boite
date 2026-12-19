@@ -30,14 +30,14 @@ test('no canvas while the experiment is off, one per picked scene once it is on'
 
   setExperiment('draft-backdrop', true);
   flushSync();
-  // Nothing picked: the draw settles on one of the twelve and keeps it.
+  // Nothing picked: the draw settles on one of the eleven and keeps it.
   const first = canvas()?.dataset['scene'];
   expect(BACKDROP_SCENES).toContain(first);
   expect(canvas()?.getAttribute('aria-hidden')).toBe('true');
 
-  backdrop.set('minidisc');
+  backdrop.set('chrome');
   flushSync();
-  expect(canvas()?.dataset['scene']).toBe('minidisc');
+  expect(canvas()?.dataset['scene']).toBe('chrome');
   backdrop.set('random');
   flushSync();
   expect(canvas()?.dataset['scene']).toBe(first);

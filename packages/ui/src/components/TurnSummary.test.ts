@@ -31,6 +31,29 @@ function turn(overrides: Partial<Turn> = {}): Turn {
   };
 }
 
+test('a token tip reads its own machine on demand and distinguishes missing reports from zero', async () => {
+  const call = vi.fn(async (_method: string, { edges }: { edges: number[] }) => ({
+    edges, threads: [], rows: [
+      { bucket: 0, turns: 2, reported: 0 },
+      { bucket: 1, providerId: 'echo', model: 'Demo', turns: 1, reported: 1, usage: turn().usage }
+    ]
+  }));
+  const store = { client: { call }, connection: 'ready', core: { hostname: 'Studio' } } as unknown as Store;
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn(), store } });
+  flushSync();
+  expect(call).not.toHaveBeenCalled();
+  document.querySelector<HTMLButtonElement>('[data-testid=turn-tokens]')!.click();
+  await vi.waitFor(() => expect(text('daily-usage')).toContain('Demo'));
+  expect(text('daily-usage')).toContain('Studio');
+  expect(text('daily-usage')).toContain('Not reported');
+  expect(text('daily-usage')).toContain('41.5K');
+  expect(call).toHaveBeenCalledTimes(1);
+  const [method, { edges }] = call.mock.calls[0]!;
+  expect(method).toBe('usage.history');
+  expect(new Date(edges[1]!).getHours()).toBe(0);
+  expect(edges.every((edge, i) => !i || edge > edges[i - 1]!)).toBe(true);
+});
+
 const compactExecution: NonNullable<Turn['execution']> = {
   providerId: 'echo', accountId: 'echo', model: null, effort: null, speed: null,
   permissionMode: 'default', sessionId: 'session', sessionGeneration: 0,
@@ -361,7 +384,7 @@ test('provider signals do not imply new execution progress or text', () => {
   const now = Date.now();
   running = mount(TurnSummary, { target: document.body, props: {
     turn: turn({ status: 'running', startedAt: now - 120_000, finishedAt: null, usage: null }),
-    progress: { turnId: 'turn-1', phase: 'waiting', detail: null, at: now - 75_000, providerAt: now },
+    progress: { turnId: 'turn-1', phase: 'waiting', detail: null, at: now - 75_000, since: now - 90_000, providerAt: now },
   } });
   flushSync();
   expect(text('turn-progress')).toBe('Waiting for provider');
@@ -373,7 +396,7 @@ test('provider signals do not imply new execution progress or text', () => {
   expect(shown[0]).toMatch(/^Working for 2m/);
   document.querySelector<HTMLButtonElement>('[data-testid=turn-activity]')!.click();
   flushSync();
-  expect(text('turn-activity-text')).toBe('Waiting for provider · No new activity for 1m 15s · The provider last answered 0s ago');
+  expect(text('turn-activity-text')).toBe('Waiting for provider · Turn total 2m 00s · Wait time 1m 30s · Next: provider response · No new activity for 1m 15s · The provider last answered 0s ago');
 });
 
 test('a compaction turn identifies maintenance even before provider progress arrives', () => {

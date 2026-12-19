@@ -2,7 +2,9 @@
   import { appMark } from '../lib/app-update.svelte';
   import { teamChat as lazyTeamChat, councilSalon as lazyCouncilSalon } from '../lib/chat-views';
   import { experimentOn } from '../lib/experiments.svelte';
-  import { untrack } from 'svelte';
+  import { getContext, untrack } from 'svelte';
+  import { agentBrowserActivity } from '../lib/agent-browser-watch.svelte';
+  import BackgroundBrowser from './BackgroundBrowser.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { pinnedQuotas, PINNED_QUOTA_WIDTH } from '../lib/pinned-quotas.svelte';
   import Deferred from './Deferred.svelte';
@@ -35,6 +37,7 @@
   import { restingTurn } from '../lib/resting-turn';
   import { backdropEntry } from '../lib/backdrop-entry.svelte';
   import { machineMoveLocks } from '@boite/contracts';
+  import { provideComposerReach } from '../lib/composer-reach';
 
   /**
    * `locked`: the conversation reads but takes nothing more, said in place of the composer (an archived agent's).
@@ -99,6 +102,9 @@
     ? restingTurn(thread.turns) : null);
   // The timeline still needs agent messages after reload, even with settings hidden.
   let threadId = $derived(thread?.id);
+  /** The composer is drawn (the markup below): a message that writes into it asks first (`lib/composer-reach.ts`). */
+  const composes = $derived(!locked && !thread?.archived && !thread?.teamId && !machineMoveLocks(thread?.machineMove));
+  provideComposerReach(() => composes);
   let agentSession = $derived(!!thread?.agentSessionId);
   /** A team's chat runs no agent: no coordination letters, and its own composer (`teams/TeamChat.svelte`). A council's salon neither (`council/CouncilSalon.svelte`). */
   let teamChat = $derived(!!thread?.teamId || !!thread?.councilId);
@@ -135,6 +141,7 @@
     if (composer && leftFrom !== null) slideFrom(composer, leftFrom);
     leftFrom = null;
   });
+  const browser = getContext<ReturnType<typeof agentBrowserActivity> | undefined>(agentBrowserActivity);
 </script>
 
 <svelte:window onkeydown={selectConversation} />
@@ -220,6 +227,9 @@
 
     {#if pinnedHere && pinnedQuotas.crowded.get(store) && (thread || sending)}<Deferred part={parts.PinnedQuota} quiet>{#snippet children(PinnedQuota)}<PinnedQuota {store} inline area={discussion} />{/snippet}</Deferred>{/if}
 
+    {#if thread && browser?.belongsTo(store, thread.id) && browser.background}
+      <BackgroundBrowser onclick={browser.open} host={browser.host} agent={store.providerOf(thread.providerId)?.name ?? thread.providerId} />
+    {/if}
     {#if thread && !machineMoveLocks(thread.machineMove)}<ThreadRecovery {store} /><ThreadRetry {store} />{/if}
     {#if thread?.contactToolsHeld && !thread.contactHold && !thread.archived && !locked}
       <ContactHoldNotice {store} threadId={thread.id} contacts={null} />
@@ -239,7 +249,7 @@
       <DoneThreadNotice {store} threadId={thread.id} removal={thread.worktreeRemoved ?? null} />
     {:else}
       {#if thread?.machineMove}<ThreadMachineMoveNotice {store} threadId={thread.id} move={thread.machineMove} />{/if}
-      {#if !thread?.teamId && !machineMoveLocks(thread?.machineMove)}<Composer {store} centered={!thread && !sending} notice={stopNotice} />{/if}
+      {#if composes}<Composer {store} centered={!thread && !sending} notice={stopNotice} />{/if}
     {/if}
 
     <!-- The draft's heading and composer are one block in the middle of the

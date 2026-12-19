@@ -5,7 +5,6 @@
   import ListDay from './ListDay.svelte';
   import { dayDate } from '../lib/day-breaks';
   import { ChevronRight, Ellipsis, FolderPlus, FolderX, GripVertical, LoaderCircle, PanelRightClose, PanelRightOpen, UserPlus } from '@lucide/svelte';
-  import BackgroundBrowser from './BackgroundBrowser.svelte';
   import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { workspace, type Machine } from '../lib/workspace.svelte';
@@ -57,7 +56,7 @@
   import { contactsParts } from '../lib/contacts-entry';
   import SideHead from './agents/SideHead.svelte';
   import SidebarMochis from './SidebarMochis.svelte';
-  let { store, browserBackground, onbrowser }: { store: Store; browserBackground?: boolean; onbrowser?: () => void } = $props();
+  let { store }: { store: Store; } = $props();
   const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let scrollRoot = $state<HTMLDivElement>();
   let savedScroll = 0;
@@ -338,7 +337,6 @@
         {/snippet}
       </SideHead>
     {:else}
-      {#if browserBackground}<BackgroundBrowser onclick={onbrowser} />{/if}
       <ProjectViews entries={groups} {store} quiet={groups.length === 0 && needsAnAI(store) && !loading} />
       {#if showRows}<ThreadListNotice machines={visible} />{/if}
     {/if}

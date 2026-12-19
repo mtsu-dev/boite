@@ -19,8 +19,10 @@
   import type { Snippet } from 'svelte';
   import InfoTip from './InfoTip.svelte';
   import Spinner from './Spinner.svelte';
-  let { turn, workedBefore = 0, waited = 0, clockOffset = 0, progress, waiting = false, activeTool = false, activeContent = false, background = [], stop, pointed = false, tucked = false, resting = false, steps, memory, compactions = [], actions, heard = null, carded = false, changes }: {
+  import type { Store } from '../lib/store.svelte';
+  let { turn, store, workedBefore = 0, waited = 0, clockOffset = 0, progress, waiting = false, activeTool = false, activeContent = false, background = [], stop, pointed = false, tucked = false, resting = false, steps, memory, compactions = [], actions, heard = null, carded = false, changes }: {
     turn: Turn;
+    store?: Store;
     /** The failure has its own card above (`failureCarded`): the card is its one mark, so the line drops its own. */
     carded?: boolean;
     /**
@@ -132,6 +134,10 @@
     if (!observed) return [];
     const facts: { id: string; text: string }[] = [];
     if (!activeTool && !activeContent || observed.phase === 'retrying' || quiet >= 60_000) facts.push({ id: 'turn-progress', text: observed.detail ? `${activityLabel}: ${observed.detail}` : activityLabel ?? '' });
+    if (turn.startedAt !== null) facts.push({ id: 'turn-total', text: fill(strings.thread.workTurn, { time: elapsed(Math.max(0, now - turn.startedAt)) }) });
+    if (observed.since != null) facts.push({ id: 'turn-step', text: fill(observed.phase === 'waiting' ? strings.thread.workWait : strings.thread.workStep, { time: elapsed(Math.max(0, now - observed.since)) }) });
+    if (quiet < 60_000) facts.push({ id: 'turn-change', text: fill(strings.thread.workChange, { time: elapsed(quiet) }) });
+    if (observed.phase === 'waiting' || observed.phase === 'tool') facts.push({ id: 'turn-next', text: observed.phase === 'waiting' ? strings.thread.nextProvider : strings.thread.nextTool });
     if (quiet >= 60_000) facts.push({ id: 'turn-last-activity', text: fill(strings.chat.noActivity, { time: elapsed(quiet) }) });
     if (quiet >= 60_000 && providerAge !== null && observed.providerAt! > observed.at) facts.push({ id: 'turn-provider-signal', text: fill(strings.chat.providerSignal, { time: elapsed(providerAge) }) });
     return facts;
@@ -147,6 +153,14 @@
   /** Where there is no pointer, a settled line says how long it worked at rest; when it ended and what it spent wait behind one "i". */
   const details = $derived([ownLabel ?? '', finishedLabel, total > 0 ? tokensLabel : ''].filter(Boolean).join(' · '));
 </script>
+
+{#snippet daily()}
+  {#if store && total > 0}
+    {#await import('./DayUsage.svelte') then part}
+      <part.default stores={[store]} showMachine />
+    {:catch}<span>{strings.usage.noUsage}</span>{/await}
+  {/if}
+{/snippet}
 
 {#snippet metric(id: string, text: string | null, title?: string, quiet = false, meta = false)}
   <span class="metric" class:meta><span class="dot ui-label" aria-hidden="true">·</span><span class="ui-label" class:quiet data-testid={id} {title}>{text}</span></span>
@@ -212,7 +226,9 @@
         {#each compactions as part, at (at)}{@render metric('turn-compaction', compactionMark(part), compactionText(part), true)}{/each}
       {/if}
       {#if total > 0}
-        {@render metric('turn-tokens', tokensLabel, breakdown, false, true)}
+        <span class="metric meta"><span class="dot ui-label" aria-hidden="true">·</span>
+          <InfoTip text={breakdown} topic={tokensLabel} testid="turn-tokens" lines textOnly extra={daily}><span class="ui-label">{tokensLabel}</span></InfoTip>
+        </span>
       {/if}
       {#if still}
         <span class="metric">
@@ -230,7 +246,7 @@
       {#if actions && !running}<span class="tail">{@render actions()}</span>{/if}
     {/snippet}
     {#snippet endOfLine()}
-      {#if settled && details}<span class="details"><InfoTip text={details} topic={strings.chat.turnDetails} testid="turn-details" /></span>{/if}
+      {#if settled && details}<span class="details"><InfoTip text={details} topic={strings.chat.turnDetails} testid="turn-details" extra={daily} /></span>{/if}
     {/snippet}
     {#if changes && steps && !running}{@render changes(afterChanges, endOfLine)}{:else}{@render afterChanges()}{@render endOfLine()}{/if}
     {/if}

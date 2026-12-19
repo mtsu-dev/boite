@@ -12,6 +12,7 @@ import { invalidParams } from '../src/errors.ts';
 import { PARENT_REFUSED_RESUME } from '../src/delegation/quota-resume.ts';
 import { LIMIT_RESUME, LimitResumes } from '../src/threads/limit-resume.ts';
 import { echoThread, holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { scripted } from './agent-fixture.ts';
 import { rejection, thrown } from './settle.ts';
 
 /* `boite delegate spawn --machine`: a parent here, its subagent on another machine of the group. */
@@ -95,6 +96,18 @@ const TWIN_MODELS: ModelInfo[] = [
   { id: 'twin-a', name: 'Twin A', default: true, effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' } },
   { id: 'twin-b', name: 'Twin B', aliases: [{ id: 'twin-b-max', effort: 'max' }, { id: 'twin-b-low', effort: 'low' }], effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'max', label: 'Max' }], default: 'max' } },
 ];
+
+test('a remote child leaves project images as links', async () => {
+  restores.push(scripted(() => ({ text: '![Picture](pic.png)' })).restore);
+  const { pc, notesPath, spawn } = await setup();
+  writeFileSync(join(notesPath, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+  const child = await spawn('Show the image', '--project', 'notes');
+  const id = child.thread.id;
+  await waitFor(() => pc.core.journal.lastTurn(id)?.status === 'done');
+  const parts = [...pc.core.journal.walkTurnMessages(id, pc.core.journal.lastTurn(id)!.id)].flatMap(m => m.parts);
+  expect(parts).toContainEqual({ type: 'text', text: '![Picture](pic.png)' });
+  expect(parts.some(p => p.type === 'artifact')).toBe(false);
+}, 15000);
 
 test('a parent row counts its remote subagent before opening the conversation and clears when it finishes', async () => {
   const { held } = answering();
@@ -1339,15 +1352,25 @@ test('a remote Stop resumes applying its committed intent after cleanup fails', 
   await waitFor(() => held.has(child.id));
   const turn = pc.core.journal.runningTurn(child.id)!;
   const pause = pc.core.coordination.pause.bind(pc.core.coordination);
-  pc.core.coordination.pause = id => {
-    pc.core.coordination.pause = pause;
-    throw new Error(`injected coordination pause failure for ${id}`);
+  pc.core.coordination.pause = id => { throw new Error(`injected coordination pause failure for ${id}`); };
+  // An automatic send can win the race with flush, which returns immediately during a send.
+  const request = desk.core.coordination.request.bind(desk.core.coordination);
+  let answered = false;
+  desk.core.coordination.request = (...args) => {
+    if (args[1] !== 'delegation.stop') return request(...args);
+    // A retry can already be in flight when we check the first failure.
+    answered = false;
+    return request(...args).finally(() => { answered = true; });
   };
   await owner.call('delegation.stop', { threadId, agentId: child.id });
   await desk.core.delegation.remote.flush(pcId);
+  await waitFor(() => answered);
   expect(pc.core.journal.stopRequested(turn.id)).toBe(true);
   expect(desk.core.delegation.remote.waiting(pcId).stops).toBe(1);
+  expect(held.has(child.id)).toBe(true);
+  pc.core.coordination.pause = pause;
   await desk.core.delegation.remote.flush(pcId);
+  await waitFor(() => desk.core.delegation.remote.waiting(pcId).stops === 0);
   expect(held.has(child.id)).toBe(false);
   await waitFor(() => pc.core.journal.getTurn(turn.id)?.status === 'stopped');
 });

@@ -1,7 +1,9 @@
 // Where the program an update replaces sits, who may write there, and what its updater runs under.
 import { realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { sep } from 'node:path';
+import { resolve, sep } from 'node:path';
+import type { HarnessUpdate, OsProfile, ProviderDescriptor } from '@boite/contracts';
+import { profileFor, programBehindWrappers, resolveCommand } from './resolve.ts';
 import { currentOs } from '../paths.ts';
 import { PROXY_KEY_ENV, PROXY_URL_ENV } from '../subscription-proxy/config.ts';
 import { npmInstallOf, unwritableDir } from './npm.ts';
@@ -23,6 +25,32 @@ export function programIdentity(program: string): string {
   } catch {
     return program;
   }
+}
+
+export interface Target {
+  descriptor: ProviderDescriptor;
+  profile: OsProfile;
+  route: HarnessUpdate['route'];
+  /** The copy the route runs now, links followed: on the self route, the one behind a wrapper first on PATH. */
+  program: string;
+}
+
+/** Follow the same executable candidate as a turn, even when an unused managed copy also exists. */
+export function updateTarget(descriptor: ProviderDescriptor, currentDir: string, installed: boolean): Target | null {
+  const profile = profileFor(descriptor);
+  if (profile === undefined) return null;
+  const command = resolveCommand(profile);
+  const managedDir = resolve(currentDir);
+  // A release on disk under `current` is what makes the route managed, whatever
+  // the install card is doing: an update under way or a failed one still leave it there.
+  const runsManaged =
+    installed &&
+    command !== null &&
+    inside(managedDir, resolve(command.executable));
+  if (runsManaged && profile.install !== undefined) return { descriptor, profile, route: 'managed', program: programIdentity(command.shown) };
+  // A download in flight belongs to the install card, not to this list.
+  if (profile.update !== undefined && command !== null) return { descriptor, profile, route: 'self', program: programIdentity(programBehindWrappers(command.shown)) };
+  return null;
 }
 
 /** The account the core runs as, for a message about what it may write. */

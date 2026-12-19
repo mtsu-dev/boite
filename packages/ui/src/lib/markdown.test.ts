@@ -278,8 +278,8 @@ describe('diagrams and formulas', () => {
     expect(renderMarkdown('```html\n<p>Hi</p>\n```')).toBe('<pre data-language="html"><code>&lt;p&gt;Hi&lt;/p&gt;</code></pre>');
   });
 
-  test('a closed steps, options, bars or stats block is marked in rich rendering only; one still being written stays code', () => {
-    for (const kind of ['steps', 'options', 'bars', 'stats']) {
+  test('a closed steps, options, bars, stats or decisions block is marked in rich rendering only; one still being written stays code', () => {
+    for (const kind of ['steps', 'options', 'bars', 'stats', 'decisions']) {
       expect(renderMarkdown(`\`\`\`${kind}\n* A | <b>1</b>\n\`\`\``, true)).toBe(
         `<div class="md-native md-native-${kind}" data-kind="${kind}" data-source="* A | &lt;b&gt;1&lt;/b&gt;"><pre data-language="${kind}"><code>* A | &lt;b&gt;1&lt;/b&gt;</code></pre></div>`
       );

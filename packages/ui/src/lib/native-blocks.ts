@@ -1,7 +1,8 @@
 /**
- * The four blocks chat draws from a few plain lines, with no page and no
- * round trip: ```steps, ```options, ```bars and ```stats (`lib/markdown.ts`
- * marks them `md-native`). One grammar for all four: a line is an item, blank
+ * The blocks chat draws from a few plain lines, with no page and no round
+ * trip: ```steps, ```options, ```bars, ```stats and ```decisions
+ * (`lib/markdown.ts` marks them `md-native`; an answer's own decisions are its
+ * note instead, `lib/unasked-choices.ts`). One grammar for all of them: a line is an item, blank
  * lines are skipped, `|` splits its fields (`\|` is a literal pipe, `\\` a
  * literal backslash) and a leading `* ` highlights it. A block with no item,
  * more than `MAX_ITEMS`, a field too many or a bar it cannot measure is not
@@ -13,25 +14,25 @@
 import { inline } from './markdown-inline';
 import { strings } from './strings';
 
-export const NATIVE_KINDS = ['steps', 'options', 'bars', 'stats'] as const;
+export const NATIVE_KINDS = ['steps', 'options', 'bars', 'stats', 'decisions'] as const;
 export type NativeKind = typeof NATIVE_KINDS[number];
 
 export const MAX_ITEMS = 30;
 
 export interface NativeItem {
   accent: boolean;
-  /** The title of a step or an option, the label of a bar or a stat. */
+  /** The title of a step or an option, the label of a bar or a stat, what a decision chose. */
   title: string;
   /** A bar's or a stat's value as written. */
   value?: string;
   /** A bar's share of the longest one, 0 to 1. */
   share?: number;
-  /** A step's or an option's detail, a bar's note, a stat's delta. */
+  /** A step's or an option's detail, a bar's note, a stat's delta, a decision's other reading. */
   detail?: string;
 }
 
 /** The fields each kind takes: the least and the most. */
-const FIELDS: Record<NativeKind, [number, number]> = { steps: [1, 2], options: [1, 2], bars: [2, 3], stats: [2, 3] };
+const FIELDS: Record<NativeKind, [number, number]> = { steps: [1, 2], options: [1, 2], bars: [2, 3], stats: [2, 3], decisions: [1, 2] };
 const STEP_MARK = /^(?:\d{1,3}[.)]|[-+])\s+/;
 
 export function isNativeKind(kind: string): kind is NativeKind {
@@ -51,7 +52,7 @@ export function parseNative(kind: NativeKind, source: string): NativeItem[] | nu
     const fields = split(rest);
     if (fields.length < least || fields.length > most || fields.slice(0, least).some(field => !field)) return null;
     const [title, second, third] = fields as [string, string?, string?];
-    if (kind === 'steps' || kind === 'options') items.push({ accent, title, ...(second ? { detail: second } : {}) });
+    if (kind === 'steps' || kind === 'options' || kind === 'decisions') items.push({ accent, title, ...(second ? { detail: second } : {}) });
     else items.push({ accent, title, value: second!, ...(third ? { detail: third } : {}) });
   }
   if (kind === 'bars' && !measure(items)) return null;
@@ -225,7 +226,7 @@ export function drawNative(kind: NativeKind, items: NativeItem[]): HTMLElement {
       mark.setAttribute('aria-hidden', 'true');
       row.append(mark, body(item, cue));
     }
-    else if (kind === 'options') row.append(body(item, cue));
+    else if (kind === 'options' || kind === 'decisions') row.append(body(item, cue));
     else if (kind === 'bars') {
       const track = part('span', 'md-bar-track', '');
       track.setAttribute('aria-hidden', 'true');
@@ -250,7 +251,11 @@ export function drawNative(kind: NativeKind, items: NativeItem[]): HTMLElement {
     }
     list.append(row);
   }
-  return list;
+  if (kind !== 'decisions') return list;
+  // Read outside an answer (a document, a result): titled as the note an answer draws.
+  const note = part('div', 'md-decisions-note', '');
+  note.append(part('p', 'md-decisions-title', strings.chat.choices.title, true), list);
+  return note;
 }
 
 function body(item: NativeItem, cue: HTMLElement | null): HTMLElement {

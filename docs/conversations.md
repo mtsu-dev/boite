@@ -79,7 +79,10 @@ The switch starts off. Turn it off to close the panel and hide the activity
 buttons. See [how devices share experiments](experiments.md#how-the-switches-work).
 
 Point at the pulse icon on an active conversation or focus it with Tab to
-preview the current step, elapsed time and any known reason for a wait.
+preview the current step, its duration, the turn total and any known wait.
+The last change records progress. A pull request's last check tells you
+when Boite heard from GitHub. Open its checks from Work details or the
+watch menu, also available in the conversation menu on a phone.
 While several subagents work, the time is their working time added up.
 Click or tap the icon to open that conversation with Work details pinned.
 You can also open Work details from the conversation header.

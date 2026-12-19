@@ -462,6 +462,19 @@ export const strings = {
     errorServerHint: 'Try again in a moment.',
     errorDetails: 'Technical details',
     failedAttempts: '{count} failed attempts',
+    /**
+     * The note under an answer listing the choices its agent made that the user
+     * did not ask for (a ```decisions fence, `lib/unasked-choices.ts`). A row's
+     * button puts `prompt` in the composer, never sent by itself.
+     */
+    choices: {
+      title: "Choices you didn't ask for",
+      one: "1 choice you didn't ask for",
+      many: "{count} choices you didn't ask for",
+      or: 'or',
+      takeOther: 'Take the other reading',
+      prompt: 'Take the other reading: {other}'
+    },
     /** A Mermaid block of an answer, drawn (`lib/rich-markdown.ts`). */
     diagram: {
       label: 'Diagram',

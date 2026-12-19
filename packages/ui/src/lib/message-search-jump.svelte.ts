@@ -1,6 +1,6 @@
 import { messageSearchTerms, type Message } from '@boite/contracts';
 import { tick, untrack } from 'svelte';
-import { clearMessageSearch, messageSearchPosition, paintMessageSearch, revealProof } from './find';
+import { clearMessageSearch, messageSearchPosition, paintMessageSearch, revealProof, unfold } from './find';
 import type { Store } from './store.svelte';
 
 /** How long a row's late drawing (a long message's markdown, its rest of blocks) is still marked again. */
@@ -39,7 +39,9 @@ export function useMessageSearchJump(
         const node = nodeOf(row);
         if (targetRow() !== row || !node?.isConnected) return false;
         const words = paintMessageSearch(node, terms);
-        if (words) reveal(words);
+        // A match in a closed note opens it before the page moves to it.
+        if (words && unfold(words)) void tick().then(() => reveal(words));
+        else if (words) reveal(words);
         return true;
       };
       const begin = async (retry: boolean): Promise<void> => {

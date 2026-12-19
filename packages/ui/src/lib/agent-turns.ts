@@ -56,11 +56,15 @@ const isStep = (part: MessagePart) => part.type === 'tool' || part.type === 'thi
 /** Narration is a plain text part; one that carries a notice (a move, a thread started) is not. */
 const narration = (part: MessagePart) => part.type === 'text' && !part.moved && !part.newConversation && !part.started && !part.startedBy && !part.activity;
 
-/** The final text block of a turn's final assistant message, as the core reads it for `[quiet]`. */
+/** The final non-empty assistant text block of a turn, as the core reads it for `[quiet]`. */
 export function finalText(messages: readonly Message[]): string | null {
-  const last = messages.findLast(message => message.role === 'assistant');
-  const part = last?.parts.findLast(part => part.type === 'text');
-  return part?.type === 'text' ? part.text : null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== 'assistant') continue;
+    const part = message.parts.findLast(part => part.type === 'text' && part.text.trim());
+    if (part?.type === 'text') return part.text;
+  }
+  return null;
 }
 
 /**

@@ -3,7 +3,7 @@
   import { Gauge } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { quotaLimitName } from '../lib/format';
+  import { quotaLimitName, quotaResetTime } from '../lib/format';
   import { gatewayReader, quotaReader, shownQuotas } from '../lib/quota-reader.svelte';
   import { countdown, limitsNotice, windowSpan } from '../lib/limits-meter';
   import { outsideNotice } from '../lib/outside-usage';
@@ -82,7 +82,9 @@
   const CIRCLE = 2 * Math.PI * RADIUS;
   /** The name card: the limits' sentence, then a line each for its note and the leak; the leak alone while the limits say nothing. */
   const title = $derived(!meter && leakText ? leakText : text);
-  const lines = $derived([note, meter ? leakText : null].filter((line): line is string => !!line));
+  const next = $derived(meter?.until && meter.untilAccount && meter.untilWindow
+    ? [meter.untilAccount, quotaLimitName(meter.untilWindow), quotaResetTime(meter.until, now)].join(' · ') : null);
+  const lines = $derived([note, next, meter ? leakText : null].filter((line): line is string => !!line));
   const label = $derived([title, ...lines].join(' · '));
 
   const gateway = $derived(gatewayReader(store.endpointUrl ?? 'here'));

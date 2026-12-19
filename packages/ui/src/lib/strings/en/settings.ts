@@ -308,7 +308,6 @@ export const strings = {
       dial: 'Dial',
       swell: 'Swell',
       chrome: 'Chrome',
-      minidisc: 'MiniDisc',
       aqua: 'Aqua',
       memory: 'Memory',
       riviera: 'Riviera',
