@@ -32,6 +32,7 @@ export interface TestCoreOptions {
   serverUpdates?: CoreOptions['serverUpdates'];
   bundleHash?: string;
   helloTimeoutMs?: number;
+  relayCongestionTimeoutMs?: number;
   settings?: Partial<Settings>;
   /** `boot`: keep `agentBotCreation`, `coordinationReach` and `contacts` as the core's own start stored them. */
   agentDefaults?: 'boot';
@@ -124,6 +125,7 @@ export async function startTestCore(options: TestCoreOptions = {}): Promise<Test
     host: '127.0.0.1',
     port: options.port ?? 0,
     ...(options.helloTimeoutMs === undefined ? {} : { helloTimeoutMs: options.helloTimeoutMs }),
+    ...(options.relayCongestionTimeoutMs === undefined ? {} : { relayCongestionTimeoutMs: options.relayCongestionTimeoutMs }),
     // Read now, not when `server.ts` loaded: an end-to-end test names the UI it built first (`tests/e2e/lib/prod-ui.ts`).
     ...(process.env.BOITE_UI_DIR ? { uiDir: process.env.BOITE_UI_DIR } : {}),
   });

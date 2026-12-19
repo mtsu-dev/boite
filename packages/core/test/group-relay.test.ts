@@ -16,8 +16,8 @@ afterEach(async () => {
   for (const core of stopping) await core.stop();
 });
 
-async function machine(): Promise<TestCore> {
-  const core = await startTestCore();
+async function machine(options: Parameters<typeof startTestCore>[0] = {}): Promise<TestCore> {
+  const core = await startTestCore(options);
   cores.push(core);
   return core;
 }
@@ -35,8 +35,8 @@ async function refusal(attempt: Promise<unknown>): Promise<{ code: number | unde
 }
 
 /** Two members, and a phone paired by hand with the first. */
-async function home(): Promise<{ a: TestCore; b: TestCore; phone: Awaited<ReturnType<typeof connect>> }> {
-  const a = await machine();
+async function home(options: Parameters<typeof startTestCore>[0] = {}): Promise<{ a: TestCore; b: TestCore; phone: Awaited<ReturnType<typeof connect>> }> {
+  const a = await machine(options);
   const b = await machine();
   await a.core.group.create('Home');
   const { invite } = await a.core.group.invite();
@@ -121,7 +121,8 @@ test('a relayed socket is deflated for a client at a remote address, as a direct
 });
 
 test('a relayed client that stops reading is told to reconnect at the outgoing budget, rather than losing frames', async () => {
-  const { a, b, phone } = await home();
+  // The congestion clock waits past the test, so a slow runner still meets the byte budget first.
+  const { a, b, phone } = await home({ relayCongestionTimeoutMs: 120_000 });
   const raw = await relayedRaw(a, b, phone, new URL(a.url).host);
   expect(a.core.relays.size).toBe(1);
   raw.socket.pause();
@@ -145,7 +146,7 @@ test('a relayed client that stops reading is told to reconnect at the outgoing b
   expect(close.payload.subarray(2).toString()).toContain('outgoing buffer limit');
   raw.socket.destroy();
   phone.close();
-}, 30_000);
+}, 60_000);
 
 test('a relay route names a machine by its id and carries the socket, files and views only', () => {
   const coreId = 'c'.repeat(64);
