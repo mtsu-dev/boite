@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { AccountQuota } from '@boite/contracts';
 import type { Store } from '../lib/store.svelte';
+import { quotaResetTime } from '../lib/format';
 import LimitsButton from './LimitsButton.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -60,7 +61,7 @@ test('out: a red ring filled by the wait already done, the time left under it, a
   expect(ring.dataset.limit).toBe('out');
   expect(ring.dataset.share).toBe('0.70');
   expect(document.querySelector('[data-testid=limits-countdown]')!.textContent).toBe('1h30');
-  expect(document.querySelector('[data-testid=nav-limits]')!.getAttribute('aria-label')).toBe("Claude's 5-hour limit is used up · back in 1h30");
+  expect(document.querySelector('[data-testid=nav-limits]')!.getAttribute('aria-label')).toBe(`Claude's 5-hour limit is used up · back in 1h30 · Home · 5-hour · ${quotaResetTime(start + 90 * 60_000, start)}`);
 
   vi.advanceTimersByTime(60 * 60_000);
   await settle();

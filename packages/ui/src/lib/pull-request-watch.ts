@@ -1,5 +1,5 @@
 import { pullRequestWatchWaits, type PullRequestWatch } from '@boite/contracts';
-import { dayClock } from './format';
+import { dayClock, exactTime } from './format';
 import { fill, strings } from './strings';
 
 /**
@@ -26,4 +26,10 @@ export function watchStatus(watch: PullRequestWatch): string {
   if (seen.conflicting) parts.push(fill(strings.tasks.watchConflict, { base: seen.base }));
   if (seen.queue) parts.push(fill(strings.tasks.watchQueued, { position: String(seen.queue.position) }));
   return parts.join(' · ');
+}
+
+/** A check time is evidence of a read, not the start of the current CI job. */
+export function watchDetails(watch: PullRequestWatch): string {
+  const next = watch.paused ? null : watch.seen?.checks.running ? strings.thread.nextCheck : watch.seen?.queue ? strings.thread.nextQueue : null;
+  return [watchStatus(watch), watch.seen && fill(strings.thread.readAt, { time: exactTime(watch.seen.checkedAt) }), next].filter(Boolean).join(' · ');
 }

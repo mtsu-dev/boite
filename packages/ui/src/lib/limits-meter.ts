@@ -21,6 +21,7 @@ export interface LimitsNotice {
   until: number | null;
   /** Out: the window that first account waits on, which may be another account's than `window`. */
   untilWindow: string | null;
+  untilAccount: string | null;
   /** The best account's name. */
   account: string;
   /** How many accounts were counted: the line names the account past one. */
@@ -109,6 +110,7 @@ export function limitsNotice(rows: readonly AccountQuota[], now = Date.now()): L
       if (tone === 'out' && scope === null) wholeOut = true;
       notices.push({
         kind: tone, provider: best.row.providerName, window: best.window, scoped: scope !== null, left: Math.floor(best.left),
+        untilAccount: first ? quotaAccountName(first.row) : null,
         until: first?.resetsAt ?? null, untilWindow: first?.window ?? null,
         account: quotaAccountName(best.row), accounts: known.length,
       });

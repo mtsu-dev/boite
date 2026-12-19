@@ -1,3 +1,4 @@
+import type { AgentBrowserTab } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { rightPanel } from './right-panel.svelte';
 import { liveViews } from './live-view.svelte';
@@ -20,7 +21,7 @@ export function showAgentBrowser(store: Store, threadId: string): void {
 }
 
 /** Reports background activity. An explicit show request opens the live tab. */
-export function watchAgentBrowser(store: Store, threadId: string, onlive: (live: boolean) => void = () => {}, onshow?: () => void): () => void {
+export function watchAgentBrowser(store: Store, threadId: string, onlive: (live: boolean) => void = () => {}, onshow?: () => void, ontabs?: (tabs: AgentBrowserTab[]) => void): () => void {
   const client = store.client;
   if (!client) return () => {};
   let received = false, stopped = false;
@@ -29,6 +30,7 @@ export function watchAgentBrowser(store: Store, threadId: string, onlive: (live:
     if (event.threadId !== threadId) return;
     received = true;
     onlive(event.live);
+    ontabs?.(event.tabs);
     if (event.show && event.live) {
       onshow?.();
       showAgentBrowser(store, threadId);
@@ -37,7 +39,7 @@ export function watchAgentBrowser(store: Store, threadId: string, onlive: (live:
   // The subscription to a conversation just opened may still be on its way.
   const ask = (attempt: number) => {
     void client.call('browser.remoteStatus', { threadId }).then(
-      ({ live }) => { if (!stopped && !received) onlive(live); },
+      ({ live, tabs }) => { if (!stopped && !received) { onlive(live); ontabs?.(tabs); } },
       () => { if (!stopped && attempt < 4) retry = setTimeout(() => ask(attempt + 1), 1000); }
     );
   };
@@ -47,18 +49,27 @@ export function watchAgentBrowser(store: Store, threadId: string, onlive: (live:
 
 export function agentBrowserActivity(current: () => Store, onshow: () => void) {
   let live = $state(false);
+  let host = $state('');
+  function page(tabs: AgentBrowserTab[]) {
+    const tab = tabs.find(item => item.active) ?? tabs[0];
+    // Page titles, path segments and queries may contain private sign-in details.
+    host = tab && URL.canParse(tab.url) ? new URL(tab.url).hostname : '';
+  }
   const threadId = $derived(current().openThread?.id);
 
   $effect(() => {
     const store = current();
     void store.connection;
     live = false;
+    host = '';
     if (threadId && store.client?.state === 'ready') {
-      return watchAgentBrowser(store, threadId, value => { live = value; }, onshow);
+      return watchAgentBrowser(store, threadId, value => { live = value; }, onshow, page);
     }
   });
 
   return {
+    get host() { return host; },
+    belongsTo(store: Store, id: string) { return current() === store && threadId === id; },
     get background() {
       if (!live) return false;
       const store = current();
