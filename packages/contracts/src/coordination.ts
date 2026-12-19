@@ -161,13 +161,6 @@ export interface AgentLetter {
    * owns a pull request"). Missing otherwise and on older cores.
    */
   quiet?: true;
-  /**
-   * A team letter (`docs/internals/teams.md`): the posts of one team that woke this
-   * bot, by seq. Later posts join it while it waits; `owner` when one of them
-   * is the owner's, so its wake is the owner's message and no bot budget
-   * holds it. Its text is rendered from the posts when it is delivered.
-   */
-  team?: { teamId: string; triggers: number[]; owner: boolean };
   id: string;
   from: AgentContact;
   to: AgentAddress;
@@ -245,7 +238,7 @@ export function archiveReach(
   source: ThreadSummary, scope: CoordinationConfig & { projects: boolean },
   config: (id: ThreadId) => CoordinationConfig, hasRemoteParent: (id: ThreadId) => boolean,
 ) {
-  const ordinary = (t: ThreadSummary) => !t.agentSessionId && !t.parentThreadId && !t.teamId && !t.councilId && !t.incognito && !t.incognitoParent && !hasRemoteParent(t.id);
+  const ordinary = (t: ThreadSummary) => !t.agentSessionId && !t.parentThreadId && !t.councilId && !t.incognito && !t.incognitoParent && !hasRemoteParent(t.id);
   return (target: ThreadSummary): boolean => {
     if (source.archived || scope.mode === 'off' || !ordinary(source) || !target.archived || !ordinary(target)) return false;
     const other = config(target.id);

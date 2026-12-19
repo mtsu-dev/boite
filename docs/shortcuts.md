@@ -33,7 +33,7 @@ wherever a shortcut says Ctrl.
 | Ctrl+Shift+F | Open the file tree |
 | Ctrl+Shift+K | Open the tasks surface |
 | Ctrl+W | Close the active surface of the panel, never the window |
-| Ctrl+J | In Conversations, open or hide the terminal or project board under the chat |
+| Ctrl+J | In Conversations, open or hide the terminal under the chat |
 
 ## Without a mouse
 

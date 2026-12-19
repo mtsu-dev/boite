@@ -109,8 +109,8 @@ export class Threads {
   /** The conversation to restore when returning to Chat from Agents. */
   lastChatThreadId: ThreadId | null = null;
 
-  /** Agent and team threads open on Agents. Other threads open in Chat. */
-  pageOf(thread: Pick<ThreadSummary, 'agentSessionId' | 'teamId'>): 'chat' | 'agents' {
+  /** Agent threads open on Agents. Other threads open in Chat. */
+  pageOf(thread: Pick<ThreadSummary, 'agentSessionId'>): 'chat' | 'agents' {
     return onBotsPage(thread) ? 'agents' : 'chat';
   }
 

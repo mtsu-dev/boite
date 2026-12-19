@@ -351,3 +351,7 @@ export function agentLabel(
   // An agent whose one model bears its own name (Echo) reads once, not "Echo · Echo".
   return model === provider ? provider : `${provider} · ${model}`;
 }
+
+export function listNames(names: readonly string[]): string {
+  try { return new Intl.ListFormat(formatLocale(), { type: 'conjunction' }).format(names); } catch { return names.join(', '); }
+}

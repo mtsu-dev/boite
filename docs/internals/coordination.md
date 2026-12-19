@@ -23,7 +23,7 @@ the other projects of this machine, `machine(coreId)` for another machine).
 The directory, search and read (`coordination-directory.ts`) and `send`
 take it instead of the thread's config, so the thread's config only narrows.
 Unchanged by the reach: a parent and its subagents, a workflow and its steps,
-team members, a mochi and the threads of the projects entrusted to it, the
+a mochi and the threads of the projects entrusted to it, the
 Contacts mochi's thread, a project shared with a contact (its threads keep
 reaching that contact's machine), and the first answer of a thread an agent
 started with `boite thread new`: `threads/spawn.ts` names that one letter, and
@@ -59,7 +59,7 @@ messages to it.
 `collaboration.archived` lists ordinary top-level conversations on this
 machine under the caller's coordination reach. `collaboration.unarchive`
 checks that reach again before restoring one through the usual archive
-operation. Both exclude incognito conversations, subagents, teams, councils
+operation. Both exclude incognito conversations, subagents, councils
 and mochis. Mochis manage their entrusted conversations through `resident.act`.
 
 Open the conversation title menu and choose Communication between conversations
@@ -269,13 +269,6 @@ holding member refuses all of them while its own `groupBots` setting is off
 `bot.roster` is the exception: it carries the asker's list of mochis and
 answers with the member's, whatever `groupBots` says, since it tells who is
 there and opens nothing ([the other mochis](mochis.md#the-other-mochis)).
-
-The `team.*` operations, also sealed and group-only, carry a team between the
-machines of its members: `team.sync` from the machine holding it, `team.post`,
-`team.read`, `team.report`, `team.moved` and `team.owner` toward it, and
-`team.bot` to name a mochi of a machine. The holder finds who speaks from the
-group identity of the machine asking
-([teams](teams.md#across-machines)).
 
 A group member can relay contact discovery, lookups, requests and letters
 through another member's durable virtual mailbox. The initiating core keeps

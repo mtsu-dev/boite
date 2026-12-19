@@ -1,4 +1,5 @@
 import { latest } from './latest.svelte';
+import { docksByComposer } from './one-status';
 import type { Store } from './store.svelte';
 
 /*
@@ -19,14 +20,12 @@ export const decisionTail = $state<{ away: boolean; card: HTMLElement | null; fo
 /**
  * What the top of this thread's composer asks (`ThreadDecision`): its own
  * questions and its subagents', their secrets, and the subagents' questions
- * this machine only knows by name. A setting, an agent's setting or a team
- * request the agent stopped for keeps its own card in the timeline.
+ * this machine only knows by name.
  */
 export function questionsWaiting(store: Store, threadId: string): number {
   const children = new Set(store.threads.filter((row) => row.parentThreadId === threadId && !row.archived).map((row) => row.id));
   const near = (ask: { threadId: string }) => ask.threadId === threadId || children.has(ask.threadId);
-  const questions = store.pendingQuestions.filter((question) => near(question)
-    && (question.async === true || !(question.setting || question.agentSetting || question.team)));
+  const questions = store.pendingQuestions.filter((question) => near(question) && docksByComposer(question));
   const held = new Set([...questions, ...store.pendingSecrets.filter(near)].map((ask) => ask.threadId));
   return questions.length + store.pendingSecrets.filter(near).length
     + store.subagentQuestions(threadId).filter((child) => !held.has(child.threadId)).length;

@@ -12,8 +12,8 @@ import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts'
 
 const MOCHI_SKILLS = [MORNING_BRIEF_SKILL, FINDING_SKILL, WATCHING_ROUTINE_SKILL, PR_GUARD_SKILL];
 const listed = [...MOCHI_SKILLS, REPORT_ISSUE_SKILL].map(skill => ({ name: skill.name, description: skill.description, path: `/data/skills/${skill.name}/SKILL.md` }));
-/** The whole prompt as the richest machine writes it: every skill, the logs hint and Teams. */
-const WHOLE = mochiGuide(true, listed, [], true);
+/** The whole prompt as the richest machine writes it: every skill and the logs hint. */
+const WHOLE = mochiGuide(true, listed, []);
 
 /** A literal word of a command line: `open`, `watch|unwatch`; `<id>`, `[key]` and flags end the command. */
 const WORD = /^[a-z][a-z-]*(?:\|[a-z][a-z-]*)*$/;
@@ -23,7 +23,7 @@ const said = (help: string, word: string) => new RegExp(`(?<![\\w-])${word}(?![\
  * Whether the CLI answers `boite <command>`: its first word is a built-in, and
  * each action after it is one its help names. A plain command's help is its
  * usage lines, where the action must be the second word of one; a family
- * (browser, secret, team...) has its own page, which must name it.
+ * (browser, secret, window...) has its own page, which must name it.
  */
 async function answers(command: string): Promise<boolean> {
   const words: string[] = [];
@@ -62,8 +62,8 @@ test('a mochi\'s prompt says first that it prevails, keeps its sections in order
   expect(WHOLE).toContain(OWN_ROUTE);
   expect(OWN_ROUTE).toMatch(/never comment on them or propose changing them unless the user asks/);
   // The same text for every mochi: nothing in it depends on the agent, the turn or the user's other settings.
-  for (const [asyncQuestions, goalTrack, ownDone] of [[true, false, false], [false, true, true]] as const) {
-    expect(agentGuide(asyncQuestions, true, listed, true, goalTrack, [], ownDone, true)).toBe(WHOLE);
+  for (const [asyncQuestions, ownDone] of [[true, false], [false, true]] as const) {
+    expect(agentGuide(asyncQuestions, true, listed, true, [], ownDone)).toBe(WHOLE);
   }
   // Each longer how-to is a skill that says when to read it and what it is not for, and the prompt names it.
   for (const skill of MOCHI_SKILLS) {

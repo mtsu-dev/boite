@@ -71,6 +71,7 @@ export const COUNCIL_SCENARIOS: Record<string, Scenario> = {
       const salon = (await env.call('threads.list', { includeArchived: true })).find(entry => entry.id === council.salonThreadId);
       same(salon?.councilId, council.id, 'the salon names its council');
       same(String((await refused(env.call('turns.start', { threadId: council.salonThreadId, prompt: 'hello', clientRequestId: `salon-${tag}` }), RpcErrorCode.Refused)).threadId), council.salonThreadId, 'a turn in the salon');
+      same(String((await refused(env.call('threads.retitle', { threadId: council.salonThreadId }), RpcErrorCode.Refused)).threadId), council.salonThreadId, 'regenerating a salon title');
 
       same((await refused(env.call('council.post', { councilId: council.id, text: '   ' }), RpcErrorCode.InvalidParams)).field, 'text', 'an empty post');
       let changes = 0;

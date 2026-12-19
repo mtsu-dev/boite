@@ -521,7 +521,6 @@
                 <span class="mark-slot">
                   {#if mention}<MessageSquare size={15} strokeWidth={1.75} />
                   {:else if place?.bot}<AgentAvatar kind="profile" id={place.bot.id} name={place.bot.name} avatar={place.bot.avatar} size={16} />
-                  {:else if place?.thread?.teamId}<AgentAvatar kind="team" id={place.thread.teamId} name={place.thread.title} size={16} />
                   {:else if !place?.thread && item.kind === 'project' && place?.project}<ProjectTile project={place.project} store={place.machine.store} size={16} />
                   {:else if item.kind === 'machine'}<Monitor size={15} strokeWidth={1.75} aria-hidden="true" />
                   {:else if item.kind === 'file'}<File size={15} strokeWidth={1.75} aria-hidden="true" />

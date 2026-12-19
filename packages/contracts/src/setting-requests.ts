@@ -105,7 +105,6 @@ export const REQUESTABLE_SETTINGS = {
   shortAnswers: { page: 'general', section: 'conversations', sensitive: false },
   toolSummaries: { page: 'general', section: 'conversations', sensitive: false },
   titleModel: { page: 'general', section: 'conversations', sensitive: false },
-  autoGoals: { page: 'experiments', section: 'auto-goal', sensitive: false },
   threadDoneRetentionDays: { page: 'general', section: 'archived', sensitive: true },
   threadDeletionRetentionDays: { page: 'general', section: 'archived', sensitive: true },
   transcriptStorage: { page: 'general', section: 'transcripts', sensitive: true },
@@ -130,7 +129,7 @@ export const REQUESTABLE_SETTINGS = {
   compactionSummary: { page: 'advanced', section: 'auto-compact', sensitive: false },
   autoResumeLimitedThreads: { page: 'limits', section: 'limit-resume', sensitive: false },
   cacheKeepalive: { page: 'advanced', section: 'cache-keepalive', sensitive: false },
-  backgroundCompaction: { page: 'experiments', section: 'background-compaction', sensitive: false },
+  backgroundCompaction: { page: 'advanced', section: 'background-compaction', sensitive: false },
   deviceStream: { page: 'experiments', section: 'device-stream', sensitive: false },
   codexComputerUse: { page: 'experiments', section: 'codex-computer-use', sensitive: false },
   dexterPointer: { page: 'experiments', section: 'dexter-pointer', sensitive: false },
@@ -197,7 +196,10 @@ export function settingExperimentKey(key: string): ExperimentalSetting | null {
  * setting. A card saved with the old key stays a card about a finished
  * experiment, which the app answers as such.
  */
-export const FORMER_EXPERIMENT_SETTINGS: Readonly<Record<string, RequestableSetting>> = { 'discord-presence': 'discordPresence' };
+export const FORMER_EXPERIMENT_SETTINGS: Readonly<Record<string, RequestableSetting>> = {
+  'discord-presence': 'discordPresence',
+  'background-compaction': 'backgroundCompaction',
+};
 
 /** The owner setting an old `experiment.<id>` key now names, or null. */
 export function formerExperimentSetting(key: string): RequestableSetting | null {
@@ -306,7 +308,6 @@ const MISSING: Partial<Record<RequestableSetting, unknown>> = {
   asyncQuestions: true,
   autoInstallUpdates: false,
   autoResumeLimitedThreads: true,
-  autoGoals: false,
   cacheKeepalive: null,
   backgroundCompaction: false,
   deviceStream: false,

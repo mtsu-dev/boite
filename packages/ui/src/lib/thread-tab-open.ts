@@ -19,7 +19,7 @@ export function storeOfTab(tab: ThreadTab): Store | undefined {
 }
 
 /** A tab holds a conversation of the chat: a mochi's opens on its own page, an incognito one lives on its own screen only. */
-export function tabbable(store: Store, thread: Pick<ThreadSummary, 'incognito' | 'agentSessionId' | 'teamId' | 'archived'>): boolean {
+export function tabbable(store: Store, thread: Pick<ThreadSummary, 'incognito' | 'agentSessionId' | 'archived'>): boolean {
   return !thread.incognito && !thread.archived && store.pageOf(thread) === 'chat';
 }
 

@@ -59,7 +59,6 @@ export class SharedReview {
     core.sharedProjects.journal.transaction(() => {
       for (const row of this.journal.interrupted()) this.finish([row], {verdict: 'unavailable', reason: 'Review interrupted by core restart; inference was not replayed.'});
     });
-    for (const shared of core.sharedProjects.journal.all()) core.sharedBoard.reconcileAccess(shared.id);
     this.#off = core.sharedAccess.onEvent(event => this.enqueue(event));
     core.sharedProjects.registerPolicyListener(id => {
       if (this.#active?.work.association_id === id && !this.current(this.#active.work)) this.#active.controller.abort();

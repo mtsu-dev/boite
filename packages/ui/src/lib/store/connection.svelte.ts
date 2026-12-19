@@ -192,7 +192,6 @@ export class Connection {
             checkpointDemo: params.get('checkpoint') === '1',
             agentsDemo: params.get('agents') === '1',
             subagentsDemo: params.get('subagents') === '1',
-            boardDemo: params.get('board') === '1',
             watchDemo: params.get('watch') === '1',
             secretDemo: params.get('secret') === '1',
             suggestDemo: params.get('suggest') === '1',

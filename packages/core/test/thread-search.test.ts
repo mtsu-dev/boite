@@ -139,6 +139,19 @@ test('attachment names survive a text-only index upgrade and disappear on replac
   }
 });
 
+test('retired team chats stay on disk and out of conversations and message search', async () => {
+  core = await startTestCore();
+  const client = await core.connect();
+  const { threadId } = await echoThread(core, client);
+  const journal = core.core.journal;
+  journal.putMessage(message('old-post', threadId, 'Old meeting notes'));
+  journal.db.query('UPDATE threads SET team_id = ? WHERE id = ?').run('former', threadId);
+  expect(journal.getThread(threadId)).toBeNull();
+  expect(journal.listThreads().some(t => t.id === threadId)).toBe(false);
+  expect((await client.call('threads.search', { query: 'meeting' })).matches).toEqual([]);
+  expect(journal.listMessages(threadId).map(m => m.id)).toContain('old-post');
+});
+
 test('threads.search ranks the best message per thread and respects archive and removal through the RPC', async () => {
   core = await startTestCore();
   const client = await core.connect();

@@ -204,11 +204,11 @@ const LISTED: ReadonlySet<ThreadState> = new Set(['waiting', 'error', 'done']);
 const LIVE: ReadonlySet<ThreadState | null> = new Set(['working', 'delegating', 'monitoring', 'background', 'watching', 'queued']);
 
 /**
- * What Activity reads: every live thread but team chats and council salons, which have no turn of their own to answer,
+ * What Activity reads: every live thread but council salons, which have no turn of their own to answer,
  * and the threads put off until later: those come back on their own once they ask something.
  */
 export function feedThread(thread: ThreadSummary): boolean {
-  return !thread.archived && !thread.incognito && !thread.teamId && !thread.councilId && !threadSnoozed(thread);
+  return !thread.archived && !thread.incognito && !thread.councilId && !threadSnoozed(thread);
 }
 
 /** A thread Activity may list, with the machine that holds it. */

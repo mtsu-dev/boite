@@ -356,10 +356,9 @@ test('a notification of another member reaches a phone through the machine it in
   b.core.push.forward = (peer, payload) => { forwarded.push(payload.push.kind ?? 'none'); return forward(peer, payload); };
   b.core.bus.emit('question.asked', { id: 'muted', threadId, text: 'Which branch?' } as RpcEvents['question.asked']);
   b.core.bus.emit('permission.requested', { id: 'kept', threadId, turnId: 't', toolName: 'Edit', input: {}, description: null, createdAt: Date.now() });
-  b.core.push.teamPost(threadId, 'Ready', 'private');
   await waitFor(() => onA.length === 4);
   await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(forwarded.sort()).toEqual(['approvals', 'finished', 'questions']);
+  expect(forwarded.sort()).toEqual(['approvals', 'questions']);
   expect(onA).toHaveLength(4);
   expect(onA[3]).toMatchObject({ tag: `${id(b).slice(0, 16)}:request-kept`, kind: 'approvals', core: id(b) });
   b.core.push.forward = forward;

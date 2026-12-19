@@ -96,7 +96,7 @@ plan mode.
 - A member past the time loses the reply it was still writing and keeps only
   the replies it finished in that round. One with none is absent from that
   round and asked again in the next.
-- Only a top-level conversation starts a council: not a subagent, a team chat,
+- Only a top-level conversation starts a council: not a subagent,
   an archived conversation or one whose subagents are paused.
 - Stopping the conversation's subagents or archiving it stops a round under
   way.

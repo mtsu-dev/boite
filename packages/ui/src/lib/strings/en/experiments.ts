@@ -14,21 +14,9 @@ export const strings = {
       title: 'Contacts',
       hint: 'A Home page beside Conversations where you link your Boite with another owner\'s through Tailscale. A built-in mochi, the Operator, carries every request between your agents and theirs. Applies to this machine. Not ready for everyday use'
     },
-    teams: {
-      title: 'Teams',
-      hint: 'Mochis that work together in a shared chat, listed above them on the Mochis page: a post wakes the mochis it names, and each answers in the group or privately. Your mochis post with boite team. Not ready for everyday use'
-    },
-    'auto-goal': {
-      title: 'Automatic goals',
-      hint: 'A long prompt starts a reviewed goal on itself, with its checklist and a card on the project board. Remove the goal from the goal bar to drop it. Applies to this machine. Not ready for everyday use'
-    },
     'session-import': {
       title: 'Session import',
       hint: 'Open a Claude Code or Codex session started outside Boite as a conversation, from the command palette. Not ready for everyday use'
-    },
-    'background-compaction': {
-      title: 'Background compaction',
-      hint: 'Automatic compactions run on a copy of the conversation while the agent keeps working, and the conversation moves to it when it is ready. Applies to this machine. Not ready for everyday use'
     },
     'device-stream': {
       title: 'Live device stream',

@@ -245,42 +245,6 @@ test('a mochi wearing an imported picture takes it along: the target stores the 
   expect((await pcOwner.call('agents.snapshot', {})).profiles.find(p => p.id === other.id)?.avatar).toBe('');
 }, 60_000);
 
-test('a mochi on its way to another machine joins no team meanwhile, and its archived team follows it', async () => {
-  const { desk, owner, pcId } = await group();
-  const { agent } = await makeAgent(desk, owner);
-  await owner.call('client.preferences', { app: 'app-desktop-0001', language: 'en', experiments: [], labels: {} });
-  const old = desk.core.teams.create({ name: 'Old crew', members: [agent.id] });
-  desk.core.teams.archive({ teamId: old.id, archived: true });
-  const request = desk.core.coordination.request.bind(desk.core.coordination);
-  let joined: unknown = null;
-  desk.core.coordination.request = async (peer: CoordinationPeer, operation, payload) => {
-    if (operation === 'bot.move') joined = await thrown(Promise.resolve().then(() => desk.core.teams.create({ name: 'Crew', members: [agent.id] })));
-    return request(peer, operation, payload);
-  };
-  await owner.call('agents.move', { agentId: agent.id, machine: pcId });
-  expect(joined).toThrow(`${agent.name} is moving to another machine; name it there once it arrived`);
-  expect(desk.core.teams.archive({ teamId: old.id, archived: false })).toMatchObject({ archived: false, members: [{ botId: agent.id, coreId: pcId }] });
-  expect(desk.core.teams.list().map(team => team.name)).toEqual(['Old crew']);
-}, 60_000);
-
-test('an archived team whose member left before teams followed moves comes back: with the mochi where its move went, without one nobody can find', async () => {
-  const { desk, owner, deskId, pcId } = await group();
-  const { agent } = await makeAgent(desk, owner);
-  await owner.call('client.preferences', { app: 'app-desktop-0001', language: 'en', experiments: [], labels: {} });
-  const gone = await makeAgent(desk, owner, { name: 'Gone' });
-  const old = desk.core.teams.create({ name: 'Old crew', members: [agent.id, gone.agent.id] });
-  desk.core.teams.archive({ teamId: old.id, archived: true });
-  await owner.call('agents.move', { agentId: agent.id, machine: pcId });
-  // As an older core left it: the member still reads as here, though only the move's receipt knows the bot.
-  const row = desk.core.journal.db.query('SELECT data FROM teams WHERE id = ?').get(old.id) as { data: string };
-  const stored = JSON.parse(row.data) as { members: { botId: string; coreId: string }[] };
-  for (const member of stored.members) member.coreId = deskId;
-  desk.core.journal.db.query('UPDATE teams SET data = ? WHERE id = ?').run(JSON.stringify(stored), old.id);
-  desk.core.journal.db.query('DELETE FROM agent_entities WHERE id = ?').run(gone.agent.id);
-  const restored = desk.core.teams.archive({ teamId: old.id, archived: false });
-  expect(restored.members.map(member => [member.botId, member.coreId])).toEqual([[agent.id, pcId]]);
-}, 60_000);
-
 test('the same request reaching the target twice makes one mochi, and the same requestId answers the first move again', async () => {
   const { desk, pc, owner, pcId } = await group();
   const { agent } = await makeAgent(desk, owner);

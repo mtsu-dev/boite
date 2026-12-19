@@ -292,14 +292,12 @@ export const strings = {
         busy: 'At work right now',
         waiting: 'Waits for your answer',
         moving: 'Moving to another machine',
-        'team-elsewhere': 'In a team on another machine',
       },
       /** The way out at a greyed mochi's right: its conversation, or a fresh check once time has passed. */
       fix: {
         busy: 'Open',
         waiting: 'Answer',
         moving: 'Check again',
-        'team-elsewhere': 'Check again',
       },
       /** Replies the checked mochis hold unread, which their archived conversations would keep. */
       unreadTitle: 'To read before merging',
@@ -312,7 +310,6 @@ export const strings = {
         busy: 'It is at work. Wait until its turn and the conversations it started end.',
         waiting: 'A question, a decision or a permission waits for you on it. Answer it first.',
         moving: 'It is moving to another machine.',
-        'team-elsewhere': 'It is in a team another machine holds. Take it out of that team on that machine, or merge before moving: a merged mochi moves with its team places.',
       },
       problems: {
         rights: 'Their "{list}" rules would come to {count} lines, past the {max} a mochi keeps. Shorten them on one of them first.',
@@ -327,13 +324,12 @@ export const strings = {
       /** The merged mochi's menu while the mochis it was made of stay archived. */
       undoMenu: 'Undo the merge',
       undoTitle: 'Undo the merge of {name}?',
-      undoBody: '{names} come back as they were, with their projects, routines, triggers, desk and teams. {name} is archived with what it learned.',
+      undoBody: '{names} come back as they were, with their projects, routines, triggers and desk. {name} is archived with what it learned.',
       undoBlocked: {
         gone: 'One of the mochis it was made of is gone.',
         restored: 'One of the mochis it was made of was restored meanwhile.',
         'merged-again': 'It was merged again since.',
         busy: 'It is at work or waits for you. Undo it once it is done.',
-        'team-full': 'One of its teams has no room left for the mochis it was made of.',
       },
     },
     /** A merged mochi's settings (`AgentDomains`): a card per mochi it was made of, edited in place, and what holds for all of them. */

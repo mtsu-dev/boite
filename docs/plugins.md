@@ -54,10 +54,10 @@ the plugin should not get, then press Allow.
 | Manage your conversations | Create, archive, rename, start a turn. It spends your agents' quota |
 | See your projects | Icons, file lists and the skill menu |
 | Manage your projects | Add, rename or archive a project |
-| Read your boards | The cards of every project board |
-| Change your boards | Add, edit, move and remove cards |
-| See your agents | Mochis, delegated work, workflows and teams |
-| Direct your agents | Wake a mochi, write to a child or a team, stop their work |
+| Read your todos | The todos of every project |
+| Change your todos | Add, edit and remove project todos |
+| See your agents | Mochis, delegated work and workflows |
+| Direct your agents | Wake a mochi, write to a child, stop their work |
 | Read your files | Any file of your projects, their changes and this machine's folders |
 | Answer for you | Approves the tools and answers the questions agents ask you. Shown in red |
 | See your screens | What an agent's browser, an emulator or a window shows |

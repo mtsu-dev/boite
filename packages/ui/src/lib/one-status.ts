@@ -1,4 +1,4 @@
-import { subagentWorking, type DelegatedAgent, type Message, type MessagePart, type ThreadRetry, type Turn } from '@boite/contracts';
+import { subagentWorking, type DelegatedAgent, type Message, type MessagePart, type QuestionRequest, type ThreadRetry, type Turn } from '@boite/contracts';
 import { upkeepOf } from './agent-upkeep';
 import type { Store } from './store.svelte';
 
@@ -13,24 +13,23 @@ export function inStrip(store: Store, agent: DelegatedAgent): boolean {
   return subagentWorking(agent.thread) && !upkeepOf(store).has(agent.thread.id);
 }
 
-/** A settings, agent setting or team card the agent stopped for keeps its own card; any other question docks. */
-function docks(ask: { async?: boolean; setting?: unknown; agentSetting?: unknown; team?: unknown }): boolean {
-  return ask.async === true || !(ask.setting || ask.agentSetting || ask.team);
+/** A blocking request to change app or mochi settings keeps its card in the timeline. */
+export function docksByComposer(ask: Pick<QuestionRequest, 'async' | 'setting' | 'agentSetting'>): boolean {
+  return ask.async === true || !(ask.setting || ask.agentSetting);
 }
 
 /** The thread on screen has a question waiting at the top of its composer (`ThreadDecision`). */
 export function asksDocked(store: Store, threadId: string): boolean {
-  return store.openThread?.id === threadId && !!store.pendingQuestions?.some((ask) => ask.threadId === threadId && docks(ask));
+  return store.openThread?.id === threadId && !!store.pendingQuestions?.some((ask) => ask.threadId === threadId && docksByComposer(ask));
 }
 
 /**
  * A question of the thread on screen that waits at the top of the composer:
- * the stream draws no line for it while it waits (`asksDocked`). A settings,
- * agent setting or team card the agent stopped for keeps its own card.
+ * the stream draws no line for it while it waits (`asksDocked`).
  */
 export function questionDocked(store: Store, part: Extract<MessagePart, { type: 'question' }>): boolean {
   return (part.answer ?? null) === null && store.pendingQuestions.some((asked) => asked.id === part.questionId)
-    && docks(part);
+    && docksByComposer(part);
 }
 
 /** A failed turn whose answer draws its error as a card: that card holds the turn's one Retry. */

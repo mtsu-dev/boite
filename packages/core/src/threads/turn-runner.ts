@@ -238,7 +238,7 @@ export class TurnRunner {
     const remoteParent = this.#core.delegation.remote.parentOf(threadId);
     let gallery: Awaited<ReturnType<typeof prepareAnswerImages>>;
     if (result.status === 'done' && !summary && !remoteParent && !thread.incognito && !thread.parentThreadId
-      && !thread.councilId && !thread.teamId && !this.#core.journal.isClosed()) {
+      && !thread.councilId && !this.#core.journal.isClosed()) {
       try { gallery = await prepareAnswerImages(this.#core, running); }
       catch (error) { reportSettlementError(this.#core, threadId, turnId, 'answer images', error); }
     }

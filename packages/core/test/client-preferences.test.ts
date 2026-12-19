@@ -46,17 +46,16 @@ test('a Release core keeps every finished feature and no experiment, whatever an
   const moves: { experiments: Told[]; chosen: Told[] }[] = [];
   const book = new ClientPreferencesBook(() => {}, moved => moves.push(moved), '2.0.0');
   const here = { id: 'c0', subscriptions: new Set(), identity: { principal: 'owner', sessionId: null, threadId: null }, sentFrom: { client: 'shell', device: 'pc' }, remote: false, sendEvent() {} } as unknown as Connection;
-  // An older app still reports two finished ids that left the list, and three that are experiments again.
-  book.report(here, { ...report([]), experiments: ['whip', 'teams', 'debates', 'auto-goal', 'contacts'] });
+  // An older app still reports two finished ids that left the list, and two that are experiments again.
+  book.report(here, { ...report([]), experiments: ['whip', 'debates', 'design', 'contacts'] });
   // The core's own reading keeps the finished features only: a Release runs no experiment.
   expect(book.current()!.experiments).toEqual(['resident-agents']);
   // In force, a phone hears no experiment; as chosen, it hears what the app picked and the removed ids an older phone gates on.
   const kept = book.desktopExperiments()!;
   expect(kept).toEqual(withFinished(['resident-agents']));
   expect(kept).not.toContain('contacts');
-  expect(kept).not.toContain('teams');
-  expect(book.desktopChosen()).toEqual(withFinished(['contacts', 'teams', 'auto-goal']));
-  expect(moves).toEqual([{ experiments: kept, chosen: withFinished(['contacts', 'teams', 'auto-goal']) }]);
+  expect(book.desktopChosen()).toEqual(withFinished(['contacts', 'design']));
+  expect(moves).toEqual([{ experiments: kept, chosen: withFinished(['contacts', 'design']) }]);
 });
 
 let h: TestCore;

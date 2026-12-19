@@ -12,9 +12,9 @@ import type { Parsed } from './cli-args.ts';
 export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
   'help', 'mcp',
   // cli.ts
-  'ask', 'attach', 'bot', 'browse', 'browser', 'contacts', 'delegate', 'design', 'desktop', 'device', 'diff', 'goal', 'issue',
+  'ask', 'attach', 'bot', 'browse', 'browser', 'contacts', 'delegate', 'design', 'desktop', 'device', 'diff', 'issue',
   'journal-check', 'logs', 'open', 'pr', 'preview', 'preview-close', 'projects', 'proof', 'secret', 'send', 'server', 'settings', 'show',
-  'state', 'status', 'task', 'team', 'thread', 'threads', 'todo', 'report', 'incidents', 'transcripts', 'view', 'where', 'window', 'workflow', 'plugin',
+  'state', 'status', 'task', 'thread', 'threads', 'todo', 'report', 'incidents', 'transcripts', 'view', 'where', 'window', 'workflow', 'plugin',
   // control-cli.ts
   'questions', 'answer', 'permissions', 'allow', 'deny',
   // The spellings `canonicalCommand` rewrites: `mochi` is the one help shows, `agent` and `agents` are old.

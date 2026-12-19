@@ -12,7 +12,6 @@ import type { QuestionAnswer, QuestionOption } from './questions';
 import type { SecretLifetime, SecretRequestStatus } from './secrets';
 import type { AppLanguage, SettingCardAsk } from './setting-requests.ts';
 import type { ActivityTurn } from './threads';
-import type { TeamAsk, TeamPostRef } from './teams';
 import type { Turn } from './turns';
 import type { InlineView, ViewCheckCapture } from './view.ts';
 import type { WindowCaptureKind, WindowConsentAnswer } from './windows';
@@ -199,7 +198,7 @@ export type MessagePart =
    * prompt carries it until a turn that received it answers, so a history a
    * new session reads leaves it out.
    */
-  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; proofSource?: { messageId: MessageId; toolId: string; status: 'done' | 'error'; exitCode?: number }; backgroundLost?: true; council?: CouncilDelivery }
+  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; proof?: true; proofSource?: { messageId: MessageId; toolId: string; status: 'done' | 'error'; exitCode?: number }; backgroundLost?: true; council?: CouncilDelivery }
   /**
    * An image the user sent with the prompt, journalled with the message. A page
    * asked with `compactImages` leaves a large one's `data` empty, with
@@ -299,8 +298,6 @@ export type MessagePart =
       setting?: SettingCardAsk;
       /** An agent setting card: see `QuestionRequest.agentSetting`. */
       agentSetting?: AgentSettingAsk;
-      /** A bot's team proposal: see `QuestionRequest.team`. */
-      team?: TeamAsk;
       /** A page to open: see `QuestionRequest.open`. */
       open?: { url: string };
       /** A mochi's decision card: see `QuestionRequest.decision`. */

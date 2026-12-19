@@ -186,7 +186,6 @@ export class SharedProjects {
     return this.#view(this.require(p.sharedProjectId));
   }
   async configure(p: RpcParams<'sharedProjects.configure'>): Promise<SharedProjectView> {
-    if (p.board !== undefined && typeof p.board !== 'boolean') throw invalidParams('board: expected a boolean');
     // Host validation is installed by the compute/reviewer services, never inferred here.
     if (p.computeThreadId !== undefined && p.compute === undefined) throw invalidParams('computeThreadId: expected compute policy in the same host configuration');
     const result = this.core.bus.afterCommit(() => this.journal.transaction(() => {
@@ -197,9 +196,9 @@ export class SharedProjects {
       if (p.compute !== undefined && compute === undefined) throw refused('configure: compute requires its host policy service');
       // Validate every host policy in the same transaction, including its private compute binding.
       if (p.reviewer !== undefined) this.core.sharedReview.configure(shared.id, p.reviewer);
-      const changed = p.board !== undefined && p.board !== shared.access[index].board || !!compute?.changed;
+      const changed = !!compute?.changed;
       if (changed) {
-        shared.access[index] = { ...shared.access[index], project: local, ...(p.board === undefined ? {} : { board: p.board }), ...(compute === undefined ? {} : { compute: compute.policy }), revision: shared.access[index].revision + 1 };
+        shared.access[index] = { ...shared.access[index], project: local, ...(compute === undefined ? {} : { compute: compute.policy }), revision: shared.access[index].revision + 1 };
         shared.updatedAt = Date.now();
         this.#save(shared);
         this.#queueAccess(shared);
@@ -215,7 +214,7 @@ export class SharedProjects {
     const shared = this.require(id), {local, remote} = this.endpoints(shared);
     this.#closeAssociation(shared);
     // Removes this exact project grant and reply windows, rejects queued provider wakes,
-    // and lets existing policy listeners fence board/compute. Unrelated grants stay intact.
+    // and lets existing policy listeners fence compute. Unrelated grants stay intact.
     this.core.contacts.revokeForPolicy({coreId: remote.ownerCoreId, projectId: local.projectId});
     this.notify(id);
     this.core.bus.afterCommit(() => {void this.flush(remote.ownerCoreId).catch(() => undefined);});
@@ -355,7 +354,7 @@ export class SharedProjects {
     }));
     if (p.grantRevision !== shared.access[index].revision) throw refused('grantRevision: expected the current destination grant revision');
     const ctx: SharedPeerContext = { shared, local, remote, source, peerId };
-    const action = p.method.startsWith('compute.') ? 'compute' : p.method.startsWith('board.') ? 'board' : p.method === 'threads' ? 'directory' : 'read';
+    const action = p.method.startsWith('compute.') ? 'compute' : p.method === 'threads' ? 'directory' : 'read';
     try {
     let result: unknown;
     if (p.method === 'view') result = shared;
@@ -370,7 +369,7 @@ export class SharedProjects {
       result = await handler(p.params as never, ctx, requestId);
     }
     this.assertPeer(ctx);
-    if (!['changed', 'subscribe', 'board.changed', 'view'].includes(p.method)) this.core.sharedAccess.record(ctx, action, 'allowed', 'scoped-request');
+    if (!['changed', 'subscribe', 'view'].includes(p.method)) this.core.sharedAccess.record(ctx, action, 'allowed', 'scoped-request');
     return result;
     } catch (error) {
       this.core.sharedAccess.record(ctx, action, 'denied', 'request-denied');
@@ -392,8 +391,8 @@ export class SharedProjects {
   #localThread(ctx: SharedPeerContext, threadId: string): SharedProjectThread | undefined {
     this.assertActive(this.require(ctx.shared.id));
     const t = this.core.journal.getThread(threadId);
-    // A team chat or a council's salon is no contact: refused as a thread this project does not share, so the next association is asked.
-    const config = t?.projectId === ctx.local.projectId && !t.teamId && !t.councilId ? this.core.coordination.config(threadId) : undefined;
+    // A council's salon is no contact: refused as a thread this project does not share, so the next association is asked.
+    const config = t?.projectId === ctx.local.projectId && !t.councilId ? this.core.coordination.config(threadId) : undefined;
     return config && config.mode !== 'off' && config.remote ? this.#entry(ctx, threadId, true) : undefined;
   }
   #remoteThreads(ctx: SharedPeerContext, value: unknown): SharedProjectThread[] {
@@ -482,7 +481,7 @@ export class SharedProjects {
     if (contact.threadId !== target.address.threadId) throw refused('transcript.contact: expected the requested thread');
     return remoteTranscript({ ...contact, sharedThread: target }, raw, query);
   }
-  notify(id: string, kinds: ('threads' | 'board' | 'compute' | 'access')[] = ['threads', 'board', 'compute', 'access']): void {
+  notify(id: string, kinds: ('threads' | 'compute' | 'access')[] = ['threads', 'compute', 'access']): void {
     if (kinds.includes('access')) for (const listener of this.#policyListeners) listener(id);
     this.subscriptions.changed(id, kinds);
   }

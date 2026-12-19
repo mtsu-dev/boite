@@ -4,7 +4,6 @@
   import { ArrowLeft, CircleAlert, WifiOff } from '@lucide/svelte';
   import Notice from '../Notice.svelte';
   import EmptyState from '../EmptyState.svelte';
-  import type { Team } from '@boite/contracts';
   import { AgentsView, agentOfThread, agentRows, firstDeskVisit, lastOpenedAgent, openAgent, rememberAgent, statusOf, type AgentFocus } from '../../lib/agents.svelte';
   import { agentDirectory } from '../../lib/agent-directory.svelte';
   import { agentsIntent, takeAgentsIntent } from '../../lib/agents-view.svelte';
@@ -15,7 +14,6 @@
   import type { AgentPane } from '../../lib/store/layout.svelte';
   import type { Store } from '../../lib/store.svelte';
   import { fill, strings } from '../../lib/strings';
-  import { teamsOf } from '../../lib/teams.svelte';
   import { workspace, type Machine } from '../../lib/workspace.svelte';
   import ChatView from '../ChatView.svelte';
   import ThreadLoading from '../ThreadLoading.svelte';
@@ -31,8 +29,6 @@
   import AgentEngineSettings from './AgentEngineSettings.svelte';
   import CoordinationDialog from '../CoordinationDialog.svelte';
   import { closeCoordination, coordinationRequest } from '../../lib/coordination-request.svelte';
-  import { teamsParts } from '../../lib/teams-entry';
-  import { experimentOn } from '../../lib/experiments.svelte';
   import './agents.css';
 
   /**
@@ -86,31 +82,15 @@
 
   /** The agent thread on screen: an ordinary thread left open from the chat is not drawn here. */
   const thread = $derived(store.openThread?.agentSessionId ? store.openThread : null);
-  /** A team's chat on screen, while Teams is on (`docs/internals/teams.md`): the rail lists the teams above the bots. */
-  const teamsOn = $derived(experimentOn('teams'));
-  const teamThread = $derived(teamsOn && !thread && store.openThread?.teamId ? store.openThread : null);
-  const team = $derived(teamThread ? teamsOf(store).ofThread(teamThread.id) : null);
-  // The team's dialog and header load through their entry (lib/teams-entry.ts).
-  let TeamDialog = $state.raw<typeof import('../teams/TeamDialog.svelte').default>();
-  let TeamHeader = $state.raw<typeof import('../teams/TeamHeader.svelte').default>();
-  $effect(() => {
-    if (!teamsOn || TeamDialog || !teamsParts) return;
-    void Promise.all([teamsParts.TeamDialog(), teamsParts.TeamHeader()]).then(([dialog, header]) => { TeamDialog = dialog.default; TeamHeader = header.default; }).catch(() => {});
-  });
-  /** The dialog that creates a team by hand is open (`docs/internals/teams.md`, In the app). */
-  let creatingTeam = $state(false);
-  /** The team the window's rail asked to edit, on this page's machine. */
-  let editingTeam = $state<string | null>(null);
-  const teamToEdit = $derived(editingTeam ? teamsOf(store).teams.find(row => row.id === editingTeam) ?? null : null);
   const directory = $derived(agentDirectory(store));
-  const threadId = $derived(thread?.id ?? teamThread?.id ?? null);
+  const threadId = $derived(thread?.id ?? null);
   const agent = $derived(thread ? agentOfThread(snapshot, thread.id) ?? directory.ownerOf(thread) : null);
   /** The open agent's id: every snapshot brings a new profile object, the id moves only when another agent opens. */
   const agentId = $derived(agent?.id ?? null);
   const status = $derived(agent ? statusOf(snapshot, agent.id) : null);
   /** The profile of an agent currently opening before its thread lands, from the snapshot or rail directory. */
   const pendingAgent = $derived.by(() => {
-    if (focus || (thread && agent) || teamThread || !openingAgentId) return null;
+    if (focus || (thread && agent) || !openingAgentId) return null;
     return snapshot?.profiles.find(p => p.id === openingAgentId)
       ?? directory.snapshot?.profiles.find(p => p.id === openingAgentId)
       ?? null;
@@ -122,7 +102,7 @@
   );
   /** The conversation of an archived agent reads, and takes nothing more. */
   const locked = $derived(agent?.status === 'archived' ? labels.archivedNotice : null);
-  const detail = $derived(!!focus || (!!(thread || teamThread || pendingAgent) && !listShown));
+  const detail = $derived(!!focus || (!!(thread || pendingAgent) && !listShown));
   /** A bot with nothing yet: its first task is the page's one prompt, centred over the empty conversation. */
   const firstTask = $derived(!!agent && !locked && awaitsFirstTask(store, view, agent.id));
 
@@ -169,19 +149,13 @@
     if (!id || !threadId || narrow.current || short.current) return;
     untrack(() => { if (!store.panel.isOpen && store.panel.surfaces.length === 0 && firstDeskVisit(id)) store.panel.open('desk'); });
   });
-  // The window's rail asks for a new bot, a new team, a team's chat or edit, or the engine settings: the page owns those forms.
+  // The rail opens this page's creation and engine settings forms.
   $effect(() => {
     void agentsIntent.request;
     untrack(() => {
       const intent = takeAgentsIntent(store);
       if (intent?.kind === 'new-bot') focus = { kind: 'new' };
       else if (intent?.kind === 'engine') focus = { kind: 'engine' };
-      else if (intent?.kind === 'new-team' && teamsOn && store.owner) creatingTeam = true;
-      else if (intent?.kind === 'team' && teamsOn) {
-        // Asked from the rail, which stopped any load in flight: select again even when this thread was already asked for.
-        showTeamChat(intent.threadId, true);
-        if (intent.edit && store.owner) editingTeam = intent.teamId;
-      }
     });
   });
   /** The desktop's default agent was opened, or gave way to one named on the way in. */
@@ -231,7 +205,7 @@
    * agent that cannot be opened leaves the card alone.
    */
   $effect(() => {
-    if (narrow.current || focus || thread || teamThread || !snapshot || !rows.length || store.agentsTarget || tried) return;
+    if (narrow.current || focus || thread || !snapshot || !rows.length || store.agentsTarget || tried) return;
     tried = true;
     untrack(openDefault);
   });
@@ -259,13 +233,13 @@
 
   // The screen's hold follows the conversation this page has on screen (lib/keep-screen-on.svelte.ts).
   $effect(() => {
-    agentsChat.shown = !focus && !pane && !creatingTeam && !teamToEdit && !!(thread || teamThread) && !(narrow.current && listShown);
+    agentsChat.shown = !focus && !pane && !!thread && !(narrow.current && listShown);
     return () => { agentsChat.shown = false; };
   });
 
-  // On a desktop the bot's name and buttons, or the open team's, stand in the window's top bar, not in the card.
+  // On desktop the bot's name and buttons appear in the window's top bar.
   $effect(() => {
-    if (narrow.current || focus || !((thread && agent) || pendingAgent || (teamThread && TeamHeader))) return;
+    if (narrow.current || focus || !((thread && agent) || pendingAgent)) return;
     titleSlot.current = barHead;
     return () => { if (titleSlot.current === barHead) titleSlot.current = null; };
   });
@@ -291,18 +265,6 @@
     wanted = next ? { agentId, pane: next } : null;
     void beginOpen(agentId);
   }
-  /** A team's row: its chat, on the machine that holds it. The desktop's default agent gives way to it. */
-  function openTeam(machine: Machine, chosen: Team) {
-    if (machine.store === store) showTeamChat(chosen.threadId);
-    else void workspace.select(machine.store, chosen.threadId);
-  }
-  /** A team's chat on this page's machine, in place of a form or a pane; `again` selects it even when it is open. */
-  function showTeamChat(threadId: string, again = false) {
-    tried = true;
-    clearOpening();
-    focus = null; pane = null; listShown = false;
-    if (again || teamThread?.id !== threadId || !shown(threadId)) void workspace.select(store, threadId);
-  }
   /** One step out: a form, then the conversation, then the list. */
   function back() {
     clearOpening();
@@ -320,30 +282,22 @@
     <AgentHeader {store} {view} {agent} {status} {thread} onpane={next => { pane = pane === next ? null : next; }} />
   {:else if pendingAgent}
     <AgentHeader {store} {view} agent={pendingAgent} status={pendingStatus} thread={null} onpane={next => { pane = pane === next ? null : next; }} />
-  {:else if teamThread && TeamHeader && !focus}
-    <TeamHeader {store} {view} {others} thread={teamThread} {team} />
   {/if}
 {/snippet}
 
 <!-- A phone lists the mochis on a screen of their own; a desktop keeps its sidebar beside the card, the mochis at its head (SidebarMochis.svelte). -->
 {#if narrow.current}
-  <AgentsRail {view} {lists} active={focus ? null : (agent?.id ?? openingAgentId)} activeTeam={focus ? null : teamThread?.id ?? null}
-    onopen={open} onteam={openTeam} oncreate={() => { focus = { kind: 'new' }; }} onnewteam={teamsOn ? () => { creatingTeam = true; } : undefined} />
+  <AgentsRail {view} {lists} active={focus ? null : (agent?.id ?? openingAgentId)}
+    onopen={open} oncreate={() => { focus = { kind: 'new' }; }} />
 {/if}
 
-<!-- The panel's Linked threads asks for it (RightPanel.svelte); the chat page's header draws it there, this page in a mochi's or a team's thread. -->
+<!-- The panel's Linked threads asks for it (RightPanel.svelte); the chat page's header draws it there, this page in a mochi's thread. -->
 {#if coordinationRequest.threadId && coordinationRequest.store === store && store.openThread?.id === coordinationRequest.threadId}
   <CoordinationDialog {store} threadId={coordinationRequest.threadId} onclose={closeCoordination} />
 {/if}
-{#if teamsOn && teamToEdit && TeamDialog}
-  <TeamDialog {view} {others} team={teamToEdit} onclose={() => { editingTeam = null; }} ondone={() => {}} />
-{/if}
-{#if teamsOn && creatingTeam && TeamDialog}
-  <TeamDialog {view} {others} onclose={() => { creatingTeam = false; }} ondone={created => { if (here) openTeam(here, created); }} />
-{/if}
 
 <main class="agents-main" class:open={detail} data-testid="agents-page">
-  <div class="agents-card framed" class:chat={!focus && !!(thread || teamThread || pendingAgent)}>
+  <div class="agents-card framed" class:chat={!focus && !!(thread || pendingAgent)}>
     {#if view.error || view.loadError}
       <div class="agent-error"><Notice icon={CircleAlert} tone="danger" role="alert" detail={view.error || view.loadError}>
         {#snippet actions()}<button type="button" class="small" onclick={() => { view.error = ''; void view.refresh(); }}>{labels.retry}</button>{/snippet}
@@ -381,9 +335,6 @@
       <AgentSheet {view} {agent} {pane} onclose={() => { pane = null; }} onpane={next => { pane = next; }} />
     {:else if thread}
       <!-- A thread the snapshot does not name yet, a moment after the agent was created. -->
-      <div class="agents-chat"><ChatView {store} /></div>
-    {:else if teamThread}
-      {#if TeamHeader && narrow.current}<TeamHeader {store} {view} {others} thread={teamThread} {team} onback={back} />{/if}
       <div class="agents-chat"><ChatView {store} /></div>
     {:else if !snapshot && view.loadError}
       <p class="agent-empty">{labels.offline}</p>

@@ -48,11 +48,10 @@ export function sharedProjectMethods(ctx: FakeContext) {
     },
     'sharedProjects.configure': async p => {
       const s = requireShared(ctx,p.sharedProjectId), {index} = endpoints(ctx,s); assertSharedActive(ctx,s);
-      if (p.board !== undefined && typeof p.board !== 'boolean') throw invalidShared('board: expected a boolean');
       if (p.computeThreadId !== undefined && p.compute === undefined) throw invalidShared('computeThreadId: expected compute policy');
       const compute = p.compute === undefined ? undefined : validateSharedCompute(ctx,s,p);
       const reviewer: SharedReviewConfig | undefined = p.reviewer === undefined ? undefined : validateReview(ctx,p.reviewer);
-      const next = {...s.access[index],...(p.board === undefined ? {} : {board:p.board}),...(compute === undefined ? {} : {compute:compute.policy})};
+      const next = {...s.access[index],...(compute === undefined ? {} : {compute:compute.policy})};
       if (JSON.stringify(next)!==JSON.stringify(s.access[index]) || compute?.rebound) {next.revision++; s.access[index]=next;}
       if (compute) compute.commit();
       if (reviewer) sharedAccessState(ctx,s.id).review=reviewer;

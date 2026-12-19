@@ -230,24 +230,6 @@ export interface Settings {
    */
   titleModel?: TitleModel | null;
   /**
-   * The model that writes and checks every `/goal2` checklist. Null or
-   * missing: `GOAL_TRACKER_DEFAULTS`, else the conversation's own model.
-   */
-  goalTracker?: GoalTrackerModel | null;
-  /**
-   * Automatic goals (`docs/internals/goals.md`): a long prompt starts a
-   * reviewed goal, and `boite goal track` lets an agent start one. True
-   * turns both on on this machine; missing or false, they are off.
-   */
-  autoGoals?: boolean;
-  /**
-   * With automatic goals on, a prompt of at least this many characters that
-   * starts a turn also starts a reviewed goal with that prompt as its
-   * objective (`docs/internals/goals.md`). Missing:
-   * `AUTO_GOAL_MIN_CHARS.default`.
-   */
-  autoGoalMinChars?: number;
-  /**
    * Independent token limit and idle moments for automatic compaction. The
    * limit reaches native tool boundaries where supported. Null leaves each
    * agent's own behaviour. A core that never had it saved reads and sends
@@ -255,7 +237,7 @@ export interface Settings {
    */
   autoCompact?: AutoCompact | null;
   /**
-   * Experimental: as a thread nears its `autoCompact` token limit, a forked
+   * As a thread nears its `autoCompact` token limit, a forked
    * copy of its session compacts in the background while the conversation
    * goes on; at its first pause after the copy is done, the thread swaps to it
    * and its next prompt carries the turns since the fork (docs/internals/context.md, "Background
@@ -523,14 +505,6 @@ export interface TitleModel {
   providerId: ProviderId;
   /** A model id that provider lists. */
   model: string;
-}
-
-/** One provider's model and reasoning level, picked in Settings, General to keep `/goal2` checklists. */
-export interface GoalTrackerModel {
-  providerId: ProviderId;
-  model: string;
-  /** One of the model's levels; null for a model without them. */
-  effort: string | null;
 }
 
 export interface SettingsRpcMethods {

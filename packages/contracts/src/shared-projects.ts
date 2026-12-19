@@ -2,7 +2,6 @@ import type { AgentAddress, AgentContact, AgentLetter, AgentMatch, AgentTranscri
 import type { AccountId, ProjectId, ProviderId, ThreadId, Timestamp } from './ids';
 import type { Protocol } from './providers';
 import type { PermissionMode } from './threads';
-import type { Todo, TodoGoal } from './todos';
 
 /** Reserved protocol. Advertise version 1 only after the core implements its boundaries. */
 export const SHARED_PROJECT_VERSION = 1 as const;
@@ -56,6 +55,7 @@ export interface SharedComputePolicy {
 export interface SharedProjectAccess {
   project: SharedProjectRef;
   revision: number;
+  /** The grant of the retired shared board: kept on the wire for older peers, read by nothing, false on a new association. */
   board: boolean;
   compute: SharedComputePolicy;
   revokedAt: Timestamp | null;
@@ -89,53 +89,6 @@ export interface SharedProjectThread {
   readThreads: boolean;
 }
 
-export interface SharedBoardAssignment {
-  /** Authority-minted identity scoped to association, actor, card and request; also the goal start key. */
-  claimId: string;
-  actor: SharedProjectActor;
-  worker: SharedThreadRef;
-  state: 'reserved' | 'running' | 'uncertain' | 'complete';
-  /** Attested by the worker host, retained when its thread is unavailable. Contact names stay local. */
-  workerInfo?: { agent: string; machine: string };
-}
-/** Projection into the existing Todo/goal board, not a second four-state task system. */
-export interface SharedBoardCard {
-  id: string;
-  text: string;
-  status: Todo['status'];
-  revision: number;
-  createdBy: SharedProjectActor;
-  assignment: SharedBoardAssignment | null;
-  goal: TodoGoal | null;
-  createdAt: Timestamp;
-  updatedAt: Timestamp;
-  /** A host-local edit awaiting the immutable authority. Never sent as an authoritative change. */
-  pending?: boolean;
-}
-export interface SharedBoardTombstone { id: string; revision: number; deletedAt: Timestamp }
-export type SharedBoardChange = { revision: number } & (
-  | { kind: 'card'; card: SharedBoardCard }
-  | { kind: 'deleted'; tombstone: SharedBoardTombstone }
-);
-export type SharedBoardPage =
-  | { kind: 'snapshot'; revision: number; cards: SharedBoardCard[]; tombstones: SharedBoardTombstone[]; authorityAvailable?: boolean }
-  | { kind: 'delta'; from: number; to: number; changes: SharedBoardChange[]; more: boolean; authorityAvailable?: boolean };
-/** No caller-supplied actor or goal/checklist: the core attests both from its own journal. */
-export type SharedBoardCommand = { requestId: string; cardId: string } & (
-  | { kind: 'add'; text: string }
-  | { kind: 'update'; text?: string; status?: Todo['status'] }
-  | { kind: 'remove' }
-  | { kind: 'claim'; expectedRevision: number; worker: SharedThreadRef }
-  | { kind: 'release'; claimId: string }
-);
-export interface SharedBoardReceipt {
-  requestId: string;
-  /** queued is durable locally and optimistic; it never authorizes starting work. */
-  outcome: 'applied' | 'conflict' | 'deleted' | 'revoked' | 'queued';
-  revision: number;
-  card: SharedBoardCard | null;
-}
-
 /** Whether this host can enforce file denial on this route, independently of model instructions. */
 export type SharedExecutionProtection =
   | { supported: true; boundary: 'isolated-process' | 'no-tools' }
@@ -157,8 +110,6 @@ export interface SharedComputeStart {
   title?: string;
   /** A commit of the associated repository, validated on the host, never a caller-supplied path. */
   baseCommit: string;
-  /** A board claim, when this job implements a card. Admission checks the authority's reservation. */
-  claimId?: string;
 }
 export interface SharedComputeResult {
   /** Credential-free normalized repository identity, checked against both registered projects. */
@@ -186,6 +137,7 @@ export interface SharedComputeJob {
   effort: string | null;
   permissionMode: PermissionMode;
   status: 'queued' | 'running' | 'waiting' | 'uncertain' | 'done' | 'failed' | 'cancelled' | 'revoked';
+  /** The board claim of a job an older version started for a shared card; null on every new job, kept on the wire for older peers. */
   claimId: string | null;
   result: SharedComputeResult | null;
   /** Bounded sanitized reason, never native process output or credentials. */
@@ -194,6 +146,7 @@ export interface SharedComputeJob {
   updatedAt: Timestamp;
 }
 
+/** `board`: recorded by an older version's shared board, kept in the audit history. */
 export type SharedAccessAction = 'directory' | 'read' | 'letter' | 'board' | 'compute' | 'file' | 'tool' | 'attachment' | 'result';
 export type SharedSecretClass = 'environment' | 'private-key' | 'credential' | 'secret' | 'outside-project';
 /** Host-local exact canonical relative file, bound to its inode, checkout and grant revision.
@@ -245,7 +198,7 @@ export interface SharedAccessPage { events: SharedAccessEvent[]; verdicts: Share
 
 /** Every agent-capable local call names its authenticated local source thread. */
 export interface SharedProjectScope { threadId: ThreadId; sharedProjectId: string }
-export type SharedProjectChangeKind = 'threads' | 'board' | 'compute' | 'access';
+export type SharedProjectChangeKind = 'threads' | 'compute' | 'access';
 /** Missing kinds from an older core means all surfaces. Access audit updates do not invalidate threads. */
 export interface SharedProjectChange extends SharedProjectScope { kinds?: SharedProjectChangeKind[] }
 export interface SharedProjectsRpcMethods {
@@ -256,16 +209,12 @@ export interface SharedProjectsRpcMethods {
   'sharedProjects.decide': { params: { sharedProjectId: string; accept: boolean; requestId: string }; result: SharedProjectView };
   'sharedProjects.revoke': { params: { sharedProjectId: string; requestId: string }; result: SharedProjectView };
   /** Host owner only, applied on the endpoint's owning Store/core. */
-  'sharedProjects.configure': { params: { sharedProjectId: string; board?: boolean; compute?: SharedComputePolicy; /** Host-local parent whose delegation profiles/accounts back this opt-in. Never forwarded. */ computeThreadId?: ThreadId; reviewer?: SharedReviewConfig }; result: SharedProjectView };
+  'sharedProjects.configure': { params: { sharedProjectId: string; compute?: SharedComputePolicy; /** Host-local parent whose delegation profiles/accounts back this opt-in. Never forwarded. */ computeThreadId?: ThreadId; reviewer?: SharedReviewConfig }; result: SharedProjectView };
   'sharedProjects.threads': { params: SharedProjectScope; result: { threads: SharedProjectThread[]; unavailable: SharedProjectRef[] } };
   'sharedProjects.search': { params: SharedProjectScope & { query: string }; result: { matches: AgentMatch[]; unavailable: SharedProjectRef[] } };
   'sharedProjects.read': { params: SharedProjectScope & { target: SharedThreadRef; limit?: number; before?: Timestamp; entry?: string; offset?: number }; result: AgentTranscript };
   /** Connection-owned scope, released on unsubscribe, disconnect, project move or revoke. */
   'sharedProjects.subscribe': { params: SharedProjectScope & { enabled: boolean }; result: { ok: true } };
-  'sharedBoard.get': { params: SharedProjectScope & { after?: number }; result: SharedBoardPage };
-  'sharedBoard.apply': { params: SharedProjectScope & { command: SharedBoardCommand }; result: SharedBoardReceipt };
-  /** Start this host's reserved worker once, after checking the authority again. Never queues a start offline. */
-  'sharedBoard.start': { params: SharedProjectScope & { cardId: string; claimId: string }; result: SharedBoardReceipt };
   /** Host owner only. Restore the private delegation parent without disclosing it to contacts, devices or agents. */
   'sharedCompute.host': { params: { sharedProjectId: string }; result: { threadId: ThreadId | null } };
   'sharedCompute.models': { params: SharedProjectScope & { host: SharedProjectRef }; result: SharedComputeRoute[] };
@@ -302,23 +251,15 @@ export interface SharedProjectPeerMethods {
   /** Link-bound/expiring scope. No subscription survives revocation or a changed group admission. */
   subscribe: { params: { subscriptionId: string; enabled: boolean; leaseMs: number }; result: { expiresAt: Timestamp } };
   /** Invalidation only, to an admitted subscriber or the source of a nonterminal job; reads enforce scope again. */
-  changed: { params: { subscriptionId: string | null; kinds: ('threads' | 'board' | 'compute' | 'access')[]; boardRevision?: number; jobIds?: string[] }; result: { ok: true } };
+  changed: { params: { subscriptionId: string | null; kinds: ('threads' | 'compute' | 'access')[]; jobIds?: string[] }; result: { ok: true } };
   threads: { params: Record<string, never>; result: SharedProjectThread[] };
   search: { params: { query: string }; result: AgentMatch[] };
   read: { params: { target: SharedThreadRef; limit?: number; before?: Timestamp; entry?: string; offset?: number }; result: AgentTranscript };
-  'board.get': { params: { after?: number }; result: SharedBoardPage };
-  'board.apply': { params: { command: SharedBoardCommand; workerInfo?: { agent: string; machine: string } }; result: SharedBoardReceipt };
-  /** Durable authority revision hint. Receiver pulls deltas; receiving one never echoes it. */
-  'board.changed': { params: { revision: number }; result: { ok: true } };
-  /** Only the authority may ask the assigned host to stop this exact claim before releasing it. */
-  'board.stop': { params: { cardId: string; claimId: string; worker: SharedThreadRef }; result: { stopped: true } };
-  /** Only the attested worker host, from its journalled goal and current claim. */
-  'board.progress': { params: { cardId: string; claimId: string; worker: SharedThreadRef; goal: TodoGoal | null; sequence: number; reviewPassedAt: Timestamp | null }; result: SharedBoardReceipt };
   'compute.models': { params: { host: SharedProjectRef }; result: SharedComputeRoute[] };
   'compute.start': { params: SharedComputeStart & { source: SharedThreadRef; repository: string }; result: SharedComputeJob };
   'compute.get': { params: { jobId: string }; result: SharedComputeJob };
   'compute.send': { params: { jobId: string; text: string }; result: { ok: true } };
-  'compute.cancel': { params: { jobId: string; /** Permanently closes a released board claim, including a completed job's follow-ups. */ closeClaim?: true; /** Allows a cancellation fence to arrive before a delayed start. */ input?: SharedComputeStart; repository?: string; source?: SharedThreadRef }; result: SharedComputeJob };
+  'compute.cancel': { params: { jobId: string; /** Allows a cancellation fence to arrive before a delayed start. */ input?: SharedComputeStart; repository?: string; source?: SharedThreadRef }; result: SharedComputeJob };
   /** May only close the sender's access. It cannot widen or restore the receiver's grant. */
   revoke: { params: Record<string, never>; result: { ok: true } };
 }

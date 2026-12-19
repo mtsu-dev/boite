@@ -724,7 +724,7 @@ listens on its tailnet address beside the one it started on. [Groups](groups.md)
 describes the trust this assumes and where it stops.
 
 Contacts link different owners rather than adding group members. Explicit
-shared projects keep their association, board authority and execution on the
+shared projects keep their association and execution on the
 selected original cores. A group gateway forwards only the bounded
 `contact.project` protocol under a current exact project grant, with canonical
 source/target endpoints and admission checks before and after the wait. It

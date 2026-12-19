@@ -590,8 +590,6 @@ export class BotMoves {
 
   /** The target holds the bot: this machine keeps its thread, archived with a line, and nothing else of it. */
   #leave(agent: AgentProfile, thread: ThreadSummary | null, peer: CoordinationPeer): void {
-    // Its teams follow it, while its thread here still reads its letters.
-    this.#core.teams.memberMoved(agent.id, peer.coreId);
     if (thread !== null) {
       this.#core.agentRuntime.line(agent.id, `Moved to ${peer.name}`);
       if (!thread.archived) this.#core.threads.archive(thread.id, true);

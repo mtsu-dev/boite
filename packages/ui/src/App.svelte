@@ -184,9 +184,7 @@
   // taken further: a device draws it once, then only when asked.
   type AppView = keyof typeof appViews;
   const requested = new Set<AppView>();
-  let boardShown = $derived(store.openThread !== null && store.boardShown && store.boardAvailable());
-  // One drawer at a time: the board, when it holds the drawer, wins over a terminal left open.
-  let terminalShown = $derived(store.openThread !== null && store.owner && store.terminalShown(store.openThread.id) && !boardShown);
+  let terminalShown = $derived(store.openThread !== null && store.owner && store.terminalShown(store.openThread.id));
   function need(name: AppView): void {
     if (appViews[name].current || requested.has(name)) return;
     requested.add(name);
@@ -265,7 +263,6 @@
   $effect(() => {
     if (panelShown) need('RightPanel');
     if (terminalShown) { need('TerminalDrawer'); need('TerminalView'); }
-    if (boardShown) need('BoardDrawer');
     if (store.paletteOpen) need('CommandPalette');
     if (store.projectPickerOpen) {
       need('ProjectPicker');
@@ -331,7 +328,6 @@
   const scrim = new Closing();
   const panelSlot = new Closing();
   const terminalSlot = new Closing();
-  const boardSlot = new Closing();
   // Ctrl+Q quits the shell after a hold or a double press, never on one slip:
   // the hint shows for as long as the key is down. Only the shell has a
   // process to quit; a browser tab keeps its own Ctrl+Q.
@@ -379,13 +375,6 @@
       // the keyboard goes back to the composer first.
       if (document.activeElement?.closest('[data-testid=terminal-drawer]')) focusComposer();
       terminalSlot.hide();
-    }
-  });
-  $effect(() => {
-    if (boardShown) boardSlot.show();
-    else {
-      if (document.activeElement?.closest('[data-testid=board-drawer]')) focusComposer();
-      boardSlot.hide();
     }
   });
 
@@ -650,15 +639,6 @@
             {/key}
           {/key}
         {:else if terminalShown}<div class="cold-drawer framed">{@render loadingFrame("TerminalDrawer")}</div>
-        {/if}
-        {#if (boardShown || boardSlot.shown) && store.openThread && appViews.BoardDrawer.current}
-          {@const BoardDrawer = appViews.BoardDrawer.current}
-          <!-- Not keyed on the thread: the board is the project's, the same in each of its threads. -->
-          {#key store}
-            <BoardDrawer {store} threadId={store.openThread.id}
-              closing={boardSlot.closing} attach={boardSlot.attach} onexit={boardSlot.end} />
-          {/key}
-        {:else if boardShown}<div class="cold-drawer framed">{@render loadingFrame("BoardDrawer")}</div>
         {/if}
       </main>
       {#if (panelShown || panelSlot.shown) && store.openThread && appViews.RightPanel.current}

@@ -5,7 +5,7 @@ specific projects. It keeps its identity and memory across conversations. A
 routine runs on a schedule. A [trigger](#triggers) wakes it when an event
 occurs.
 
-On desktop, Mochis lists the mochis and teams of every machine above your
+On desktop, Mochis lists the mochis of every machine above your
 projects. Boite remembers whether you left it open or closed. Even when closed, its header
 shows To do for requests and failures and To read for unread replies. A mochi
 can appear in both. Hover over either counter to preview the matching
@@ -33,14 +33,14 @@ four of them, the others wait under "3 more at rest", which opens them in
 place. When a mochi finishes or starts work and its card folds away or comes
 out, the projects below the category stay where they are on screen. A circle
 runs around the picture while the mochi works; a mochi with
-unread answers shows how many, and a team shows a dot. Click a card to open
-its conversation. Drag a card up or down to put mochis and teams in your own
+unread answers shows how many. Click a card to open
+its conversation. Drag a card up or down to put mochis in your own
 order within their group, which this device keeps; with the keyboard, the
 arrow keys, Home and End move the one in focus. A phone shows a Mochis tab in
 its bottom bar.
 
-Before your first mochi or team, Mochis takes one row at the head of the sidebar.
-Click it to open the Mochis page. Only the owner sees the `+` to create a mochi or team.
+Before your first mochi, Mochis takes one row at the head of the sidebar.
+Click it to open the Mochis page. Only the owner sees the `+` to create a mochi.
 
 What a mochi asks you (a question, a permission, a change to approve) is
 listed in Activity with your other conversations, on every machine. Answer opens
@@ -525,7 +525,7 @@ mochi on the machine the entry stays greyed: a merge takes two or more.
   common rules for you to approve. Only when the rules they share are too long
   on their own does the merge stop, the reason in red under the plan.
 - It keeps every project, routine, event trigger (same address and secret),
-  connected mailbox, conversation on their desks and team place. A Mail trigger keeps
+  connected mailbox and conversation on their desks. A Mail trigger keeps
   its mailbox and reads on from where it was, so no mail is lost or comes
   twice. A mochi keeps at most 3 mailboxes. Its rights and permission mode are the
   strictest of theirs; its daily budget is the sum of theirs, or none if one of
@@ -538,8 +538,7 @@ mochi on the machine the entry stays greyed: a merge takes two or more.
   Archived conversations, in Settings, General.
 
 A greyed-out mochi shows the reason under its name. Answer opens a request
-and Open takes you to a mochi at work. Use Check again after a move finishes
-or after removing the mochi from a team on another machine. Built-in mochis
+and Open takes you to a mochi at work. Use Check again after a move finishes. Built-in mochis
 cannot merge.
 
 To read before merging lists unread replies for the mochis you selected.
@@ -576,34 +575,6 @@ restored one of the old mochis yourself.
   What Boite wrote at the merge, read only: the mochi reads both, as before.
 - Moved to another machine, a merged mochi keeps its cards.
 
-## Teams
-
-In Nightly and Dev, turn on Teams in Settings, Experiments. In a Release,
-existing team chats can still be read, and the teams stay saved for when you
-return to Nightly or Dev.
-
-1. Press the `+` beside Mochis at the head of the sidebar and pick New team.
-2. Give it a name, an optional brief that every member reads, and its members:
-   up to 12 mochis, at least one of this machine.
-3. Press Create the team. Its chat opens.
-
-In the team chat, `@name` wakes the mochis you name, `@everyone` wakes them all,
-and a post that names nobody wakes every member. Reply wakes the author of the
-post you answer. Who reads it makes a post private to one member. Each mochi
-answers from its own conversation, in the group or privately to you.
-
-- A mochi's post wakes no other mochi; teammates read it the next time they wake.
-- A mochi can propose a team, a new member or its own leaving on a card: Create
-  the team, Add to the team or Remove from the team, or Refuse.
-- The menu holds Edit the team, Pause, Archive and Restore. A right click on
-  the team at the head of the sidebar opens it too. A paused team keeps your
-  posts until it resumes.
-- A team can take mochis of the other machines of your group. The machine that
-  created it holds its chat.
-- A post holds up to 4,000 characters and no attachment. Private posts are
-  never hidden from you.
-- A paired phone reads and posts. Creating or changing a team stays on the
-  computer running Boite.
 
 ## Going further
 
@@ -611,4 +582,4 @@ answers from its own conversation, in the group or privately to you.
 - [Subagents](subagents.md) and [Goals](goals.md).
 - [Coordination](coordination.md): how conversations message each other.
 - [Machines](machines.md): your group of machines.
-- See the technical reference on [mochis](internals/mochis.md), [teams](internals/teams.md).
+- See the technical reference on [mochis](internals/mochis.md).

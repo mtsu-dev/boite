@@ -1,5 +1,5 @@
 /** Permission requests and questions: asked by a turn, answered by the user. */
-import { RpcErrorCode, ROOT_COMMAND_TOOL, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn, callPath, pathInside, rememberedCall } from '@boite/contracts';
+import { RpcErrorCode, ROOT_COMMAND_TOOL, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type Thread, type ThreadId, type Turn, callPath, pathInside, rememberedCall } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
@@ -147,7 +147,6 @@ export function settleQuestion(
       ...(request.async === true ? { async: true } : {}),
       ...(request.setting === undefined ? {} : { setting: request.setting }),
       ...(request.agentSetting === undefined ? {} : { agentSetting: request.agentSetting }),
-      ...(request.team === undefined ? {} : { team: request.team }),
       ...(request.open === undefined ? {} : { open: request.open }),
       ...(request.decision === undefined ? {} : { decision: request.decision }),
       ...(request.mailAccess === undefined ? {} : { mailAccess: request.mailAccess }),
@@ -176,10 +175,6 @@ export function askAgentSetting(ctx: FakeContext, thread: Thread, turn: Turn, re
   return drawAsync(ctx, thread, turn, null, { text: reason, options, allowText: false, multiple: false, agentSetting });
 }
 
-/** The core's `TeamStore` cards: a bot's proposal, drawn like any card asked without stopping; Apply is the owner's team method. */
-export function askTeam(ctx: FakeContext, thread: Thread, turn: Turn, text: string, team: TeamAsk): string {
-  return drawAsync(ctx, thread, turn, null, { text, options: [{ id: 'refuse', label: 'Refuse' }], allowText: false, multiple: false, team });
-}
 
 /** As the core's `AgentSettingCards.answerText`: what the asking thread reads, projects by name. */
 function agentSettingText(ctx: FakeContext, setting: AgentSettingAsk, answer: QuestionAnswer): string {
@@ -257,7 +252,7 @@ export function drawAsync(
   thread: Thread,
   turn: Turn,
   running: Message | null,
-  asked: { modelSwitch?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; team?: TeamAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk }
+  asked: { modelSwitch?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk }
 ): string {
   const questionId = `qst-${++ctx.seq}`;
   const text = asked.text;

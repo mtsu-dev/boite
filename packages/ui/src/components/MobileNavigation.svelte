@@ -191,7 +191,6 @@
   let draftOwner = $derived(listScreen === 'threads' && workspace.view === 'recent' && selected ? selected.machine.store : store);
   let entries = $derived(machines.flatMap(machine => {
     const byId = new Map(machine.store.projects.map(p => [p.id, p]));
-    // A team's chat is listed with the bots (`agents/AgentsRail.svelte`), not among the threads.
     return machine.store.threads.filter(feedThread).map(thread => ({ machine, thread, project: thread.projectId === null ? undefined : byId.get(thread.projectId) }));
   }));
   let waiting = $derived(entries.filter(e => needsUser(e.thread)));
@@ -298,7 +297,7 @@
     if (contactsFromAgents) store.showAgents();
     else show(from ?? 'threads');
   }
-  // A contact's page covers the list, and what it opens (its project's board) lands on the chat: Back returns to the list it came from.
+  // A contact's page covers the list, and what it opens lands on the chat: Back returns to the list it came from.
   $effect(() => {
     if (store.page !== 'home' || screen === 'chat') return;
     from = screen;

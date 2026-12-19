@@ -112,7 +112,6 @@ export const fr: Translation = {
       decisionsNote: 'Choix que vous n’avez pas demandés',
       discordPresence: 'Statut Discord',
       cacheKeepalive: 'Garder le cache du prompt au chaud',
-      autoGoals: 'Objectifs automatiques',
       backgroundCompaction: 'Compaction en arrière-plan',
       groupThreads: 'Laisser les autres machines lancer des conversations et ajouter des projets ici',
       groupBots: "Laisser les mochis des autres machines s'occuper des projets ici",

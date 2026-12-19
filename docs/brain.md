@@ -133,7 +133,7 @@ block shows the text agents get now.
   it. When coordination is paused, the pause notice stays even if you empty the
   Coordination guide.
 
-A block that is only sent in some cases, such as Automatic goals or Teams,
+A block that is only sent in some cases, such as asynchronous questions,
 says when under its name. Your text replaces Boite's in those same cases.
 
 Edits apply to conversations you start after saving. Short answers and the

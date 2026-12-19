@@ -33,8 +33,6 @@ interface State {
   workerScopes: Map<string,string>;
   workerRevisions: Map<string,number>;
   workerJobs: Map<string,string>;
-  checkClaim?: (shared:SharedProject,source:import('@boite/contracts').SharedThreadRef,claimId:string)=>void;
-  stopClaim?: (sharedId:string,claimId:string,worker:import('@boite/contracts').SharedThreadRef)=>void;
   hostJob?: (sharedId:string,jobId:string)=>import('@boite/contracts').SharedComputeJob|undefined;
 }
 const states = new WeakMap<FakeContext, State>();
@@ -98,7 +96,7 @@ export function remoteShared(ctx: FakeContext, shared: SharedProject): FakeConte
   const {local, remote} = endpoints(ctx, shared), contact = sharedContact(ctx, remote.ownerCoreId, local), target = fakeCore(remote.coreId);
   return contact?.link === 'connected' && target && sharedContact(target, local.ownerCoreId, remote)?.link === 'connected' ? target : undefined;
 }
-export function notifyShared(ctx: FakeContext, id: string, kinds: import('@boite/contracts').SharedProjectChangeKind[] = ['threads','board','compute','access']): void {
+export function notifyShared(ctx: FakeContext, id: string, kinds: import('@boite/contracts').SharedProjectChangeKind[] = ['threads','compute','access']): void {
   for (const side of connected) {
     const state = sharedState(side);
     if (!state.projects.has(id)) continue;

@@ -24,7 +24,7 @@
 </script>
 
 <script lang="ts">
-  import { Activity, Bot, FishingHook, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
+  import { Activity, Bot, FishingHook, Mail, MessageCircleQuestionMark, Scale, Settings2 } from '@lucide/svelte';
   import ProofOutput from './ProofOutput.svelte';
   import { showDecision } from '../lib/decision-tail.svelte';
   import { replyOf, repliesOf, sendAnswer, writeAnswer } from '../lib/question-reply.svelte';
@@ -37,8 +37,7 @@
   import { modelLabel } from '../lib/model-label';
   import { planOf, writtenPlan as isWrittenPlan } from '../lib/plan';
   import Deferred from './Deferred.svelte';
-  import { lazyTeamCard, parts } from '../lib/deferred-parts';
-  import { experimentOn } from '../lib/experiments.svelte';
+  import { parts } from '../lib/deferred-parts';
   import { planPart } from '../lib/plan-part';
   import { openQuestionPage } from '../lib/question-page';
   import SettingRequestCard from './SettingRequestCardLoader.svelte';
@@ -293,7 +292,7 @@
       {:else if part.type === 'question' && part.async === true && (part.answer ?? null) === null && store.pendingQuestions.some((q) => q.id === part.questionId)}
         <!-- Waiting at the top of the composer: here only a line that brings it up. -->
         <button type="button" class="ghost docked-question" data-testid="question-docked" title={strings.chat.questionOpen} onclick={() => showDecision(part.questionId)}>
-          {#if part.setting?.kind === 'bot'}<Bot size={15} strokeWidth={1.75} />{:else if part.setting}<Settings2 size={15} strokeWidth={1.75} />{:else if part.agentSetting}<Bot size={15} strokeWidth={1.75} />{:else if part.decision}<Scale size={15} strokeWidth={1.75} />{:else if part.mailAccess}<Mail size={15} strokeWidth={1.75} />{:else if part.team}<Users size={15} strokeWidth={1.75} />{:else}<MessageCircleQuestionMark size={15} strokeWidth={1.75} />{/if}
+          {#if part.setting?.kind === 'bot'}<Bot size={15} strokeWidth={1.75} />{:else if part.setting}<Settings2 size={15} strokeWidth={1.75} />{:else if part.agentSetting}<Bot size={15} strokeWidth={1.75} />{:else if part.decision}<Scale size={15} strokeWidth={1.75} />{:else if part.mailAccess}<Mail size={15} strokeWidth={1.75} />{:else}<MessageCircleQuestionMark size={15} strokeWidth={1.75} />{/if}
           <span class="docked-text ui-label">{strings.chat.questionHeading}</span>
           <span class="waiting-mark" role="img" aria-label={strings.chat.questionDocked}></span>
         </button>
@@ -327,17 +326,6 @@
           pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
           respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
         />
-      {:else if part.type === 'question' && part.team && lazyTeamCard && experimentOn('teams')}
-        {@const team = part.team}
-        <Deferred part={lazyTeamCard}>{#snippet children(TeamCard)}<TeamCard
-          {store}
-          questionId={part.questionId}
-          text={part.text}
-          {team}
-          answer={part.answer ?? null}
-          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
-          respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
-        />{/snippet}</Deferred>
       {:else if part.type === 'question' && part.setting?.kind === 'bot'}
         <BotRequestCard
           {store}

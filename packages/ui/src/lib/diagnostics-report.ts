@@ -258,7 +258,7 @@ function watchPage(timers: Timers): () => void {
     // A native resize-loop event has no callback stack. Only record a known surface,
     // never DOM text, routes, project identifiers or user-defined component names.
     const screen = message.startsWith('ResizeObserver loop')
-      ? ['confirm-dialog', 'palette-input', 'project-board', 'activity-list', 'mobile-list', 'first-run', 'timeline']
+      ? ['confirm-dialog', 'palette-input', 'activity-list', 'mobile-list', 'first-run', 'timeline']
         .find(id => document.querySelector(`[data-testid="${id}"]`)) ?? 'other'
       : undefined;
     reporter.push('error', 'window', 'ui.error', `The interface hit an error: ${message}`, { data: { ...(screen ? { screen } : {}), ...(stack ? { stack } : {}), ...(where ? { at: where.slice(0, 300) } : {}) } });

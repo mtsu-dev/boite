@@ -30,7 +30,7 @@ interface WaitingStore {
 /**
  * What needs the user on every machine: the rows of Activity's Needs you
  * section (a thread that asks or failed, a helper's question once, on its
- * parent; a mochi's own conversation while it asks, a team's or a
+ * parent; a mochi's own conversation while it asks, a council
  * salon's never). The rail's Activity badge and the phone's Activity tab
  * add what contacts ask, as the section lists it above.
  */

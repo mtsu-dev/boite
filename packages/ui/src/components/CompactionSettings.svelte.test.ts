@@ -15,7 +15,7 @@ const flip = async (id: string, checked: boolean) => {
   await settle();
 };
 function render() {
-  const store = $state({ owner: true, core: { version: '2.0.0-nightly.20261126.1' }, settings: {
+  const store = $state({ owner: true, core: { version: '2.1.0' }, settings: {
     autoCompact: { tokens: 200_000, moments: ['cache-expiry'] }, backgroundCompaction: true,
   } as Partial<Settings>, saveSettings: vi.fn(async (patch: Partial<Settings>) => {
     store.settings = { ...store.settings, ...patch }; return true;
@@ -62,7 +62,7 @@ test('types inherit live defaults, customize independently, and can restore inhe
   expect(node('auto-compact-tokens').value).toBe('800000');
 });
 
-test('experimental background compaction is independently configurable for each type', async () => {
+test('on Release, background compaction is independently configurable for each type', async () => {
   const store = render();
   await click('compaction-target-bot');
   await flip('compaction-customize', true);

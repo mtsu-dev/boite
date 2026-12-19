@@ -198,7 +198,7 @@ async function realSize(h: TestCore, owner: CoreClient, spec: Spec, projectId: s
 
 /** Replaces `h`'s requests to other machines; the real one is returned. */
 type Request = TestCore['core']['coordination']['request'];
-/** A coordination operation, as equest names it. */
+/** A coordination operation, as Request names it. */
 type Operation = Parameters<Request>[1];
 
 function intercept(h: TestCore, through: (request: Request, peer: CoordinationPeer, operation: Operation, payload: unknown) => Promise<unknown>) {
@@ -286,17 +286,14 @@ test('four mochis of real size move with their whole brain, byte for byte, then 
   }
 }, 60_000);
 
-test('merged on the machine it leaves, with its team there, a mochi moves with its team place; the window and its arrival say the merge stays behind', async () => {
-  const { desk, pc, owner, pcOwner, deskId, pcId } = await group();
+test('merged on the machine it leaves, a mochi moves; the window and its arrival say the merge stays behind', async () => {
+  const { desk, pc, owner, pcOwner, pcId } = await group();
   await owner.call('client.preferences', { app: 'app-desktop-0001', language: 'en', experiments: [], labels: {} });
   const { agent: ada } = await makeAgent(desk, owner, { name: 'Ada' });
   const { agent: bob } = await makeAgent(desk, owner, { name: 'Bob' });
-  const { agent: cy } = await makeAgent(desk, owner, { name: 'Cy' });
   put(join(brainOf(desk, ada.id), 'notebooks', 'servers.md'), '# servers\n\nThe backup runs at night.\n');
-  const crew = desk.core.teams.create({ name: 'Crew', members: [ada.id, bob.id, cy.id] });
   desk.core.workforce.setLimits({ paused: true });
   const merged = await owner.call('agents.merge', { agentIds: [ada.id, bob.id], into: ada.id, name: 'Duo' });
-  expect(desk.core.teams.get(crew.id)!.members.map(member => member.botId)).toEqual([merged.agentId, cy.id]);
   const brain = brainOf(desk, merged.agentId);
   const before = prints(brain);
   expect(Object.keys(before)).toContain('notebooks/servers.md');
@@ -304,17 +301,10 @@ test('merged on the machine it leaves, with its team there, a mochi moves with i
   const preview = await owner.call('agents.move.preview', { agentId: merged.agentId, machine: pcId });
   expect(preview.left.merged).toEqual(['Ada', 'Bob']);
   const moved = await owner.call('agents.move', { agentId: merged.agentId, machine: pcId, requestId: 'duo' });
-  // Its place in the team, now on that machine; the one that stayed keeps its own.
-  expect(desk.core.teams.get(crew.id)!.members.map(member => [member.botId, member.coreId])).toEqual([[merged.agentId, pcId], [cy.id, deskId]]);
   expect(prints(brainOf(pc, merged.agentId))).toEqual(before);
   // The undo stays behind with the old mochis, archived here.
   expect(desk.core.workforce.merges.info(merged.agentId)).toBeNull();
   for (const id of [ada.id, bob.id]) expect(desk.core.workforce.records.get('profile', id).status).toBe('archived');
-
-  // A merge there cannot take it while that team is held here: the refusal says what to do.
-  const { agent: eve } = await makeAgent(pc, pcOwner, { name: 'Eve' });
-  await waitFor(() => pc.core.teams.heldElsewhere(merged.agentId).length > 0, 10_000);
-  expect(await thrown(pcOwner.call('agents.merge', { agentIds: [merged.agentId, eve.id], into: eve.id, name: 'Trio' }))).toThrow('take it out of that team on that machine, or merge before moving');
 
   // Its first prompt there: what came, and that what MEMORY.md says of its merge holds there only.
   await pcOwner.call('turns.start', { threadId: moved.threadId, prompt: 'Hello there' });

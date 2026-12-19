@@ -1,6 +1,5 @@
 import { sharedProjectMethods } from './fake-client/shared-projects';
 import { sharedLookupMethods } from './fake-client/shared-lookup';
-import { sharedBoardMethods } from './fake-client/shared-board';
 import { sharedComputeMethods, setSharedRepository, setSharedNativeExecution, finishSharedCompute } from './fake-client/shared-compute';
 import { sharedAccessMethods } from './fake-client/shared-access';
 import { sharedLetterMethods } from './fake-client/shared-letters';
@@ -39,7 +38,6 @@ import {
   type ThreadRetry,
   type ThreadRecovery,
   type ThreadWorktreeRemoval,
-  type TeamPostRef,
 } from '@boite/contracts';
 import { RpcFailure, type CallOptions, type ClientState, type EventHandler, type FrameSocket, type ObservableClient } from './client';
 import { closedFailure } from './rpc-error';
@@ -52,7 +50,6 @@ import { hookMethods, recordHookRun } from './fake-client/hooks';
 import { logMethods, seedDiagnostics } from './fake-client/logs';
 import { assertFakeContactTool, coordinationMethods, registerCore, trusts, unregisterCore } from './fake-client/coordination';
 import { delegationMethods, seedDelegationDemo } from './fake-client/delegation';
-import { seedBoardDemo } from './fake-client/board-demo';
 import { seedSubagentsDemo } from './fake-client/subagents-demo';
 import { seedAgentsDemo } from './fake-client/agents-demo';
 import { agentSettingMethods } from './fake-client/agent-settings';
@@ -70,8 +67,7 @@ import { RELEASES } from './fake-client/providers';
 import { clearRequestsOf, requestMethods } from './fake-client/requests';
 import { stateMethods } from './fake-client/state';
 import { closeSecrets, secretMethods, seedSecretDemo } from './fake-client/secrets';
-import { refuseTeamChats, teamMethods } from './fake-client/teams';
-import { councilMethods, seedCouncilDemo } from './fake-client/council';
+import { councilMethods, refuseCouncilSalons, seedCouncilDemo } from './fake-client/council';
 import { resourceMethods } from './fake-client/resources';
 import { seed } from './fake-client/seed';
 import { settingsMethods } from './fake-client/settings';
@@ -157,7 +153,6 @@ export class FakeClient implements ObservableClient {
     if (options.delegationDemo) seedDelegationDemo(ctx);
     if (options.agentsDemo) seedAgentsDemo(ctx);
     if (options.subagentsDemo) seedSubagentsDemo(ctx);
-    if (options.boardDemo) seedBoardDemo(ctx);
     seedRetry(ctx);
     this.#stopWorking = seedWorking(ctx, options.working ?? 0);
     seedIdle(ctx, options.idle ?? 0);
@@ -325,15 +320,6 @@ export class FakeClient implements ObservableClient {
     const thread = this.#ctx.threads.get(threadId);
     if (!thread) throw new Error(`no fake thread ${threadId}`);
     holdContactMail(this.#ctx, threadId, contacts);
-  }
-
-  /** Test fixture: a team post in its chat as an earlier routing rule recorded it, such as an owner post that woke nobody. */
-  recordTeamRouting(threadId: ThreadId, postId: string, routing: Pick<TeamPostRef, 'to' | 'routedBy' | 'notice'>): void {
-    const thread = this.#ctx.threads.get(threadId);
-    if (!thread) throw new Error(`no fake thread ${threadId}`);
-    const part = thread.messages.flatMap(message => message.parts).find(part => part.type === 'text' && part.teamPost?.id === postId);
-    if (part?.type !== 'text' || !part.teamPost) throw new Error(`no team post ${postId} in ${threadId}`);
-    Object.assign(part.teamPost, routing);
   }
 
   setMergedPrFixture(threadId: ThreadId, fixture: MergedPrFixture): void {
@@ -749,7 +735,6 @@ export class FakeClient implements ObservableClient {
       ...requestMethods(ctx, checkSurface),
       ...stateMethods(ctx),
       ...secretMethods(ctx),
-      ...teamMethods(ctx),
       ...councilMethods(ctx),
       ...providerCatalogMethods(ctx),
       ...providerInstallMethods(ctx),
@@ -763,7 +748,6 @@ export class FakeClient implements ObservableClient {
       ...coordination,
       ...sharedProjectMethods(ctx),
       ...sharedLookupMethods(ctx),
-      ...sharedBoardMethods(ctx),
       ...sharedComputeMethods(ctx),
       ...sharedAccessMethods(ctx),
       ...sharedLetterMethods(ctx, coordination),
@@ -804,6 +788,6 @@ export class FakeClient implements ObservableClient {
         return { delivered: 1 };
       },
     };
-    return refuseTeamChats(ctx, methods);
+    return refuseCouncilSalons(ctx, methods);
   }
 }

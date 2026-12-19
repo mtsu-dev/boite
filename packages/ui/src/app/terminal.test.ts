@@ -5,9 +5,7 @@ import { store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import type { FakeClient } from '../lib/fake-client';
 import { AgentsView } from '../lib/agents.svelte';
-import { showTeam } from '../lib/agents-view.svelte';
 import { appCommands } from '../lib/commands.svelte';
-import { setExperiment } from '../lib/experiments';
 import { baseName } from '../lib/terminal-marks';
 import { mountOnFake, openProviderDetails, press, query, test, waitFor } from '../test/app';
 
@@ -23,29 +21,25 @@ async function focusQuestion(threadId: string): Promise<HTMLButtonElement> {
   return option;
 }
 
-test.each(['mochi', 'team'])('Ctrl+J leaves the %s conversation open', async (kind) => {
+test('Ctrl+J leaves the mochi conversation open', async () => {
   await mountOnFake('/?fake=1&agents=1');
   await waitFor(() => store.openThread !== null);
   const previous = store.openThread!.id;
   const view = AgentsView.of(store);
   await view.refresh();
   const agent = view.snapshot!.profiles[0]!;
-  if (kind === 'mochi') store.showAgents(agent.id);
-  else {
-    setExperiment('teams', true);
-    showTeam(store, await store.client!.call('teams.create', { name: 'Release crew', members: [agent.id] }));
-  }
-  await waitFor(() => Boolean(kind === 'mochi' ? store.openThread?.agentSessionId : store.openThread?.teamId));
+  store.showAgents(agent.id);
+  await waitFor(() => Boolean(store.openThread?.agentSessionId));
   const current = store.openThread!.id;
   expect(current).not.toBe(previous);
   expect(store.page).toBe('agents');
-  const option = kind === 'mochi' ? await focusQuestion(current) : null;
+  const option = await focusQuestion(current);
 
   press('j', { code: 'KeyJ', ctrlKey: true });
   flushSync();
   expect(store.page).toBe('agents');
   expect(store.openThread?.id).toBe(current);
-  if (option) expect(document.activeElement).toBe(option);
+  expect(document.activeElement).toBe(option);
   expect(appCommands(store, false)).not.toContainEqual(expect.objectContaining({ id: 'terminal' }));
 });
 

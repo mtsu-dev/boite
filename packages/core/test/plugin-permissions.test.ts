@@ -3,10 +3,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   DEFAULT_DELEGATION_CONFIG, DEVICE_EVENTS, DEVICE_METHODS, PLUGIN_CLOSED, PLUGIN_MANIFEST_FILE, PLUGIN_PERMISSIONS, PLUGIN_PERMISSION_NAMES,
-  accessRefusal, mayHearEvent, pluginClosedReason, type MessagePart, type Todo, type WorkflowRun,
+  accessRefusal, mayHearEvent, pluginClosedReason, type MessagePart, type WorkflowRun,
 } from '@boite/contracts';
 import { connect } from '../src/client.ts';
-import type { Connection } from '../src/router.ts';
 import { mayResume } from '../src/workflows/resume.ts';
 import { carriedGrant } from '../src/plugins/grants.ts';
 import { parseManifest } from '../src/plugins/manifest.ts';
@@ -71,7 +70,6 @@ describe('the plugin permission table', () => {
     expect(accessRefusal('settings.set', caller)?.message).toBe('settings.set is for the owner only; a plugin reaches the methods of its permissions (granted: threads.read)');
     const writer = { ...caller, permissions: ['threads.read', 'threads.write', 'todos.read', 'todos.write'] as const };
     expect(accessRefusal('threads.archive', writer, { threadId: 't', archived: false })?.message).toContain('a plugin only archives');
-    expect(accessRefusal('todos.update', writer, { threadId: 't', todoId: 'x', sharedProjectId: 's' })?.message).toContain('sharedProjectId is not for plugins');
     // A granted permission's events reach the plugin; another's do not.
     expect(mayHearEvent('todos.updated', 'plugin', ['todos.read'])).toBe(true);
     expect(mayHearEvent('todos.updated', 'plugin', ['todos.write'])).toBe(false);
@@ -248,18 +246,5 @@ describe('a plugin passes a paired device\'s checks', () => {
     expect(await thrown(plugin.call('workflows.control', { threadId, runId: run.id, action: 'retry', stepId: 'only' }))).toThrow('retrying a workflow step is an owner action');
     const paused = { ...harness.core.workflows.get(threadId, run.id), status: 'paused', pausedBy: 'owner', pausedAt: Date.now() } as WorkflowRun;
     expect(() => mayResume(harness!.core, paused, 'plugin')).toThrow('resuming a workflow is an owner action');
-  }, 30_000);
-
-  test('a shared board\'s cards never reach a plugin, by todos.list or todos.updated', async () => {
-    harness = await startTestCore();
-    const local = { id: 'local', projectId: 'p', text: 'mine', status: 'open', threadId: null, goalThreadId: null, createdAt: 1, updatedAt: 1 } as Todo;
-    const shared = { ...local, id: 'shared', shared: { sharedProjectId: 'sp', card: {} } } as unknown as Todo;
-    const as = (principal: 'plugin' | 'session'): Connection => ({
-      id: 'con_test', subscriptions: new Set(), identity: { principal, sessionId: null, threadId: null, ...(principal === 'plugin' ? { pluginId: 'reader' } : {}) },
-      sendEvent: () => undefined, close: () => undefined,
-    } as unknown as Connection);
-    // Both answers go through visibleTodos: the method's and the event's fan-out in server.ts.
-    expect(harness.core.sharedBoard.visibleTodos('', [local, shared], as('plugin')).map((todo) => todo.id)).toEqual(['local']);
-    expect(harness.core.sharedBoard.visibleTodos('', [local, shared], as('session')).map((todo) => todo.id)).toEqual(['local', 'shared']);
   }, 30_000);
 });

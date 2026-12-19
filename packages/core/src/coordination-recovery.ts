@@ -42,7 +42,8 @@ export function pauseInterruptedCoordination(journal: Journal, pause: (threadId:
     ORDER BY rowid`).all(invalidConfig?.rowid ?? null, invalidConfig?.rowid ?? null, invalidConfig?.rowid ?? null) as { id: string; status: ThreadStatus; rowid: number }[];
   for (const thread of interrupted) {
     if (thread.rowid === invalidConfig?.rowid) journal.getSetting(invalidConfig.key);
-    const pending = db.query("SELECT 1 FROM coordination_letters WHERE thread_id = ? AND (status IN ('queued', 'received') OR (status = 'uncertain' AND json_extract(data, '$.error') = 'Queued for provider delivery')) LIMIT 1").get(thread.id);
+    // A retired team post can no longer wake the recipient, so it cannot hold their other mail either.
+    const pending = db.query("SELECT 1 FROM coordination_letters WHERE thread_id = ? AND json_extract(data, '$.team') IS NULL AND (status IN ('queued', 'received') OR (status = 'uncertain' AND json_extract(data, '$.error') = 'Queued for provider delivery')) LIMIT 1").get(thread.id);
     if (pending || threadActive(thread.status)) pause(thread.id);
   }
 }

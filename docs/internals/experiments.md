@@ -4,20 +4,8 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Fourteen experiments exist today. Thirteen are tagged `nightly`: a Nightly and a Dev
-build list their switches, a Release has no Experiments page. They are the
-[new thread background](#new-thread-background) (`draft-backdrop`),
-[Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
-[Design canvas](../design.md) (`design`),
-[Raw audio](../voice.md) (`raw-audio`),
-[Project categories](#project-categories) (`project-categories`),
-[Codex Computer Use](#codex-computer-use) (`codex-computer-use`),
-[Choices you didn't ask for](#choices-you-didnt-ask-for) (`decisions-note`) and six
-features released on 2026-11-20 (#1176) before they had run in real use and
-tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
-`session-import`, `background-compaction` and `device-stream`. One is tagged
-`dev`, listed in a Dev build only: the [Dexter pointer](#dexter-pointer)
-(`dexter-pointer`).
+Nightly lists features tagged `nightly`. Dev also lists those tagged `dev`.
+A Release has no Experiments page.
 
 ## Tags
 
@@ -27,7 +15,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`) |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `session-import`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`) |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -79,18 +67,16 @@ and on a phone. A Nightly lists one tag and shows none.
 
 ## Setting experiments
 
-Seven experiments are switched by a machine setting the core stores, not by
+Some experiments are switched by a machine setting the core stores, not by
 the list an app reports (`EXPERIMENT_SETTINGS`): `contacts` by `contacts`,
-`auto-goal` by `autoGoals`, `background-compaction` by
-`backgroundCompaction`, `device-stream` by `deviceStream`,
+`device-stream` by `deviceStream`,
 `codex-computer-use` by `codexComputerUse`, `decisions-note` by
-`decisionsNote` and `dexter-pointer` by
+`decisionsNote`, `incidents` by `incidents` and `dexter-pointer` by
 `dexterPointer`. The core reads
 them itself, so a restart or an app that has not connected yet changes
 nothing. In a build below their tag:
 
-- `SettingsStore.get()` reads each as `false`, and the per-type
-  `backgroundCompaction` of `compactionByType` too
+- `SettingsStore.get()` reads each as `false`
   (`holdExperimentalSettings`); the stored value is kept, so a machine that
   goes back to a Nightly finds it again. `settings.get` with `stored: true`
   and the settings home's copy read it as saved (`unheld()`).
@@ -101,9 +87,9 @@ nothing. In a build below their tag:
   (`settingsInForce`).
 
 The Experiments page shows them beside the app's switches and writes the
-setting on the machine picked above the page, as System does. `teams`,
+setting on the machine picked above the page, as System does.
 `session-import`, `work-details`, `draft-backdrop`, `design`, `raw-audio` and `project-categories` stay an app's choice; the core gates
-its side of `teams`, `session-import`, `design` and `project-categories` on its own version (`featureRuns`),
+its side of `session-import`, `design` and `project-categories` on its own version (`featureRuns`),
 whatever an app reports.
 
 [Keep the prompt cache warm](prompt-cache.md#keeping-the-cache-warm)
@@ -118,8 +104,8 @@ run": the version in the hello (`info.version`) is enough.
 - `client-preferences.ts` normalizes the experiments an app reports with
   `effectiveExperiments` for the core's version. `threads/cards.ts` uses
   `checkSettingRequest` to refuse change cards for experiments unavailable
-  in that build. The core runs the Council in every build. Teams, session
-  import and Design follow the core's version, and the five setting experiments read
+  in that build. The core runs the Council in every build. Session
+  import and Design follow the core's version, and the setting experiments read
   the machine settings in force. These gates work before any app reports.
 - The app (`packages/ui/src/lib/experiments.ts`) follows the version of its
   primary machine's core: the Store `followDesktopOf` names says it on every
@@ -144,7 +130,7 @@ run": the version in the hello (`info.version`) is enough.
 - The in-memory client (`lib/fake-client`) has a core version like the real
   one (`FakeClientOptions.version`, `?fake=1&version=2.0.0`). It gives the
   version to `checkSettingRequest`, uses `settingsInForce` for effective
-  settings and applies the build gate to new team work, Design and imports.
+  settings and applies the build gate to Design and imports.
 
 ## Tagging and promoting a feature
 
@@ -179,7 +165,11 @@ page it belongs to, as [chat files and previews](chat-files.md),
 
 A feature that starts off once finished is not named in
 `FINISHED_EXPERIMENT_IDS`: the core sends that list to older apps, which read
-each id there as on. The [Discord rich presence](presence.md) went this way on
+each id there as on. [Background compaction](context.md#background-compaction)
+keeps its existing machine setting. Requests that still name
+`experiment.background-compaction` reach `backgroundCompaction` in System.
+
+The [Discord rich presence](presence.md) went this way on
 2026-12-03, from `nightly` straight to a finished feature in every build:
 
 - its id left `EXPERIMENT_IDS`, `EXPERIMENT_STAGES` and `FEATURE_CUTS`, its
@@ -202,10 +192,8 @@ each id there as on. The [Discord rich presence](presence.md) went this way on
 ## Out of the build
 
 `FEATURE_CUTS` names the cuts in Release bundles. The UI loses
-the new thread background, Work details, Contacts screens, Teams screens, the automatic
-goal threshold control and the Design canvas. The core loses the Teams runtime, the automatic
-goal implementation and the Design store, importers and CLI. The
-Contacts core, session import, background compaction, device stream and the
+the new thread background, Work details, Contacts screens and the Design canvas. The core loses the Design store, importers and CLI. The
+Contacts core, session import, device stream and the
 `decisions-note` instruction are gated at run time. The Whip, the Council, Mochis and the Discord rich presence ship in every
 build.
 
@@ -213,7 +201,7 @@ A packaged build knows its kind when it is compiled. `featureDefines(version)`
 turns the stamped version into `__BOITE_BUILD_KIND__` and one boolean per
 feature tagged `nightly` or `dev`, derived from `EXPERIMENT_STAGES`. The cuts
 use `__BOITE_HAS_WORK_DETAILS__`, `__BOITE_HAS_DRAFT_BACKDROP__`, `__BOITE_HAS_CONTACTS__`,
-`__BOITE_HAS_TEAMS__`, `__BOITE_HAS_AUTO_GOAL__` and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
+and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
 
 - the UI, through Vite's `define` (`packages/ui/vite.config.ts`), from the
   root `package.json`;
@@ -243,16 +231,13 @@ the feature's modules. Nothing else may import those modules: one static
 import elsewhere puts them back in every build.
 
 The UI entries are `lib/work-entry.ts`, `lib/backdrop-entry.svelte.ts`, `lib/contacts-entry.ts`,
-`lib/teams-entry.ts`, `lib/auto-goal-entry.ts` and `lib/design-entry.ts`. Shared project rows and the
-Team card also use their flags in `lib/deferred-parts.ts`. The Whip, the
+and `lib/design-entry.ts`. Shared project rows also use their flag in `lib/deferred-parts.ts`. The Whip, the
 Council and the Discord rich presence keep their lazy entries without build
 flags.
 
-The core builds the Teams and Design stores in its constructor and admits a prompt
-synchronously. `teams-entry.ts`, `auto-goal-entry.ts` and `design-entry.ts` put the flag before
-`require`, which Bun can drop the same way. `teams-entry.ts` and `design-entry.ts` also gate the
-dynamic imports of `team-cli.ts` and `design/cli.ts`. The team tables and the code for reading and
-removing stored records ship in every build.
+The core builds the Design store in its constructor. `design-entry.ts`
+puts the flag before `require`, which Bun can drop the same way, and gates
+the dynamic import of `design/cli.ts`.
 
 ### The proof
 
@@ -302,10 +287,6 @@ up in the scan, while an import behind its flag drops out.
 5. Run `bun scripts/ci/feature-cut.ts --build`. A leak names the chunk that
    holds the marker: find who imports the feature outside its entry.
 
-A service the core builds at startup can follow `teams-entry.ts`. It puts
-`require` behind the flag and uses `HeldTeams` for a build below the tag.
-That class extends `StoredTeams` and keeps the existing records accessible.
-
 ## Devices and the desktop app
 
 The client switches are off by default and belong to this device. They do not
@@ -340,7 +321,7 @@ the phone's page follows the desktop app again. The desktop app follows no one.
 
 `EXPERIMENT_IDS` in `packages/contracts/src/experiments.ts` lists the ids.
 `lib/experiment-copy.ts` supplies the labels of the switches. The app's
-switches are [New thread background](#new-thread-background), [Teams](#teams)
+switches are [New thread background](#new-thread-background)
 and [Session import](#session-import).
 
 The Grain theme (a choice in Appearance), the [prompt cache](prompt-cache.md)
@@ -411,7 +392,6 @@ Reduced motion stops any visible rope and greys the control (`aria-disabled`):
 a click does nothing, and its tooltip says animations are off in the system
 settings, with the Windows path. It comes back as soon as the setting changes.
 
-
 ## Mochis
 
 The Mochis page ([mochis](mochis.md)) and every button that leads there: the
@@ -419,15 +399,6 @@ mochis and `+` at the head of the sidebar, the phone's Mochis tab and the link
 from a mochi's own thread. The command palette has no Mochis row. Mochis are finished
 (`resident-agents` is `release`): the page is there in every build, with no
 switch.
-
-## Teams
-
-The `teams` switch shows the Teams section above the mochis and opens team
-chats there on desktop and phone. The Nightly and Dev core runs team work
-according to its own version, including after a restart. The Release core
-refuses new work with `experiment-off` and keeps the methods for listing,
-reading and archiving existing teams, removing members and leaving teams.
-See [Teams](teams.md#in-the-app).
 
 ## Council
 
@@ -478,29 +449,12 @@ In a thread, a letter the core labelled with a contact shows that contact's
 name in a dashed "remote" chip beside the sender: the label comes from the
 core.
 
-## Automatic goals
-
-The `autoGoals` machine switch enables automatic goals in Nightly and Dev.
-While it is on, the Experiments page shows `autoGoalMinChars` under the
-switch. `startsAutoGoal` checks the threshold for a new prompt. In a build
-that runs the experiment, `boite goal track` refuses with `auto-goals-off`
-while the setting is off. In a Release it refuses with `experiment-off`.
-Existing goals can still be viewed and removed.
-See [Automatic goals](goals.md#automatic-goals).
-
 ## Session import
 
 In Nightly and Dev, the `session-import` app switch enables the project menu
 row and the palette command. `imports.list` and `imports.run` use the core's
 version and refuse with `experiment-off` in a Release. Imported sessions
 remain threads. See [Session import](imports.md).
-
-## Background compaction
-
-The `backgroundCompaction` machine switch runs in Nightly and Dev. It uses
-the thread's automatic compaction rule and can be overridden per type under
-Settings > System > Automatic compaction. The thread uses its own machine's
-settings. See [Background compaction](context.md#background-compaction).
 
 ## Device stream
 
@@ -600,10 +554,10 @@ what that build has; the browser files it starts run in test processes of
 their own, as the suite's build.
 
 `packages/core/test/feature-stages.test.ts` covers build kinds, tags and flags,
-Release reads for teams and councils before any app has reported, and the
-automatic goal switch. It checks settings cards in Nightly and Release,
+Release reads for councils before any app has reported, and
+experimental settings. It checks settings cards in Nightly and Release,
 preserves stored choices on a Release save and checks the `contacts-off`
-refusal. `teams.test.ts`, `imports.test.ts`, `auto-goal.test.ts` and
+refusal. `imports.test.ts` and
 `contacts.test.ts` cover Release behavior for their features.
 
 `ExperimentsPage.test.ts` checks that Nightly offers the machine switches on

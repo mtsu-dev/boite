@@ -177,18 +177,7 @@ test('a brain folder that disappears leaves the menu empty and the prompt untouc
 
 test('live user steering expands manual skills before delivery and persistence', async () => {
   let received = '';
-  const trackerPrompts: string[] = [];
-  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
-    if (h.core.activity.ownsTracker(ctx.thread.id)) {
-      trackerPrompts.push(ctx.prompt);
-      const id = ctx.emit.startMessage('assistant');
-      const result = trackerPrompts.length === 1
-        ? { items: [{ text: 'Initial task', source: 'Initial task' }] }
-        : { add: [{ text: 'Follow-up task', source: 'next' }] };
-      ctx.emit.part(id, 0, { type: 'text', text: JSON.stringify(result) });
-      ctx.emit.complete(id, 'complete');
-      return { done: Promise.resolve({ status: 'done', sessionId: null, usage: null }), stop() {} };
-    }
+  restore = setDriver('echo', { protocol: 'echo', startTurn() {
     let finish!: (result: import('../src/drivers/types.ts').TurnResult) => void;
     return { done: new Promise(resolve => { finish = resolve; }),
       stop() { finish({ status: 'stopped', sessionId: null, usage: null }); },
@@ -198,12 +187,7 @@ test('live user steering expands manual skills before delivery and persistence',
   const { threadId } = await echoThread(h, owner);
   const turn = await owner.call('turns.start', { threadId, prompt: 'Start work' });
   await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'running');
-  h.core.activity.set({ threadId, goal: { objective: 'Initial task', review: true } });
-  await waitFor(() => h.core.activity.get(threadId).goal?.checklist?.items.length === 1);
   expect(await owner.call('turns.steer', { threadId, turnId: turn.id, prompt: '/focus next', clientRequestId: 'manual-live-steer' })).toEqual({ accepted: true });
   expect(received).toBe(`${body} next`);
   expect(h.core.journal.lastUserMessage(threadId, turn.id)?.parts).toEqual([{ type: 'text', text: `${body} next` }]);
-  await waitFor(() => h.core.activity.get(threadId).goal?.checklist?.items.length === 2);
-  expect(trackerPrompts[1]).toContain(JSON.stringify(`${body} next`));
-  expect(trackerPrompts[1]).not.toContain('/focus next');
 });

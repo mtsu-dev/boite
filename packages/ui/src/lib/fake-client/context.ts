@@ -102,7 +102,6 @@ import { startTurn, stopTurn } from './turns';
 import { FakeWorkflows } from './workflows';
 import { initialDesktopUpdate, initialServerUpdate } from './server-update';
 import { observeLog } from './logs';
-import { addGoalCard, agentTodos, followGoal, unlinkGoalCards } from './todos';
 import type { FakeDesignRecord } from './design';
 import { applyPolicy, lockedSettingsOf, policyFixture } from './policy';
 import type { FakeWorktree } from './worktrees';
@@ -184,8 +183,6 @@ export interface FakeClientOptions {
   subagentsDemo?: boolean;
   /** An agent with an entrusted project, a picture, a memory pass and a notice, on `?fake=1&agents=1`. */
   agentsDemo?: boolean;
-  /** The project board with cards at work and under review, on `?fake=1&board=1`. */
-  boardDemo?: boolean;
   /** The echo agent suggests the next message as Claude and Codex do, the trace thread holding one already, on `?fake=1&suggest=1`. */
   suggestDemo?: boolean;
   /** Two pull request watches on the trace thread, one paused by GitHub's rate limit, on `?fake=1&watch=1`. */
@@ -368,8 +365,6 @@ export class FakeContext {
   usageSeeded = true;
   /** The project todo lists, every thread of a project reading the same cards. */
   todos: Todo[] = [];
-  /** Per thread, the user's message that started its automatic goal, as the core's `auto-goal:<thread>` row. */
-  readonly autoGoalMessages = new Map<string, string>();
   /** The working tree `files.list`, `files.read` and `files.write` share. */
   readonly files = new Map<string, string>(Object.entries(FAKE_TREE));
   readonly artifacts = new Map<string, ArtifactContent>();
@@ -513,7 +508,7 @@ export class FakeContext {
     this.quotaExtras = options.quotaExtras ?? (typeof location !== 'undefined' && new URLSearchParams(location.search).get('quotaExtras') === '1');
     this.brainLinkPermission = options.brainLinkPermission ?? (typeof location !== 'undefined' && new URLSearchParams(location.search).get('brainLinkPermission') === '1');
     this.plainLink = options.plainLink ?? (typeof location !== 'undefined' && new URLSearchParams(location.search).get('plainLink') === '1');
-    this.bus = new FakeBus(options.principal ?? 'owner', { threadId: () => this.agentThreadId, projectOf: id => this.threads.get(id)?.projectId ?? null, visibleTodos: (id, todos) => agentTodos(this, id, todos), partType: (id, messageId, partIndex) => this.threads.get(id)?.messages.find(message => message.id === messageId)?.parts[partIndex]?.type });
+    this.bus = new FakeBus(options.principal ?? 'owner', { threadId: () => this.agentThreadId, projectOf: id => this.threads.get(id)?.projectId ?? null, partType: (id, messageId, partIndex) => this.threads.get(id)?.messages.find(message => message.id === messageId)?.parts[partIndex]?.type });
     watchSubagentParents(this);
     this.agents = new FakeAgents(revision => {
       this.emit('agents.changed', { revision });
@@ -690,7 +685,7 @@ export class FakeContext {
       version: options.version ?? '2.0.0-beta.1',
       coreId,
       protocolVersion: PROTOCOL_VERSION,
-      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, chunkedUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
+      features: { draftPreparation: true, catalogDrops: true, attachmentUploads: true, chunkedUploads: true, threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, sharedProjects: 1, listChanges: true, threadListPages: true, messageSearch: true, diffOnlyToolParts: true },
       os,
       channel: 'stable',
       pid: 4242,
@@ -863,13 +858,8 @@ export class FakeContext {
     this.emit('thread.updated', structuredClone(toSummary(thread)));
   }
 
-  /** An automatic goal's card and its unlinking, here so `activity.ts` reaches the board without importing it. */
-  addGoalCard(thread: Thread, prompt: string): void { addGoalCard(this, thread, prompt); }
-  unlinkGoalCards(thread: Thread): void { unlinkGoalCards(this, thread); }
-
   publishActivity(thread: Thread): void {
     this.emit('thread.activity', { threadId: thread.id, activity: structuredClone(thread.activity!) });
     this.emit('thread.updated', structuredClone(toSummary(thread)));
-    followGoal(this, thread);
   }
 }

@@ -53,7 +53,7 @@ function contactSql(project: boolean, remote: boolean): string {
       (SELECT value FROM settings WHERE key = ?2 || t.id) AS auto_pause, p.name AS project_name, p.archived AS project_archived,
       (SELECT finished_at FROM turns WHERE thread_id = t.id AND +status = 'done' AND finished_at IS NOT NULL ORDER BY rowid DESC LIMIT 1) AS last_completed_at
     FROM (SELECT rowid AS row_order, id, project_id, title, status, provider_id, model, branch, updated_at ${VISIBLE_THREAD_ROWS}
-        AND archived = 0 AND coalesce(team_id, '') = '' AND coalesce(debate_id, '') = ''${project ? ' AND project_id = ?5' : ''}) AS t
+        AND archived = 0 AND coalesce(debate_id, '') = ''${project ? ' AND project_id = ?5' : ''}) AS t
       LEFT JOIN settings saved ON saved.key = ?1 || t.id
       LEFT JOIN projects p ON p.id = t.project_id AND p.removed_at IS NULL
     WHERE CASE WHEN saved.value IS NULL THEN ?3 WHEN typeof(saved.value) <> 'text' OR NOT json_valid(saved.value) THEN 1
@@ -62,7 +62,7 @@ function contactSql(project: boolean, remote: boolean): string {
 }
 
 /**
- * The `limit` most recently updated live threads that may be contacts, no team or council chat,
+ * The `limit` most recently updated live threads that may be contacts, no council salon,
  * in the order a stable sort of `listThreads` by update time gives.
  */
 export function contactRows(db: Database, query: ContactQuery): ContactRow[] {

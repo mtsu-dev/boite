@@ -159,7 +159,6 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.secrets', group: 'agent', editable: true, text: 'Open a requested Secret Drop first with `boite secret ask <NAME> --why <reason>`. Keep secrets out of chat. `boite secret write|run|pipe <ref>`: RAM, user-picked lifetime.' },
   { id: 'agent.state', group: 'agent', editable: true, text: '`boite state` reads the UI state. `boite settings [mochi]` reads settings or asks for changes with a card. `boite settings mochi create` creates a requested mochi.' },
   { id: 'agent.tasks', group: 'agent', editable: true, text: 'Task tracking is optional. Use it only when steps help you and the user. `boite task` tracks steps. `boite todo` tracks project work; claim asks the user to confirm completion.' },
-  { id: 'agent.goals', group: 'agent', editable: true, text: "When the user's prompt lists several distinct requests, run `boite goal track` first: it turns that prompt into a reviewed goal with a checklist." },
   { id: 'agent.projects', group: 'agent', editable: true, text: 'List with `boite projects`, add with `boite projects add <folder>`. `boite thread new <project> <brief>` returns an independent thread\'s first reply. `boite thread model [provider/model] [--effort <level>] [--thread <id>]` requests a same-account switch next turn. Honor user picks. Don\'t wait.' },
   { id: 'agent.logs', group: 'agent', editable: false, text: 'Boite itself failing (turn, window, phone)? `boite logs problems`; skill {report skill}: {SKILL.md path}' },
   { id: 'agent.skills', group: 'agent', editable: true, text: 'Boite skills. Read the named SKILL.md before using one.' },
@@ -217,12 +216,6 @@ export const BOITE_INSTRUCTION_BLOCKS = [
     '- Put a thread on or off your desk with `boite mochi watch|unwatch <thread-id>`: a watched thread wakes you, one you only wrote to waits for your routines; `boite threads` lists your projects\' threads and your desk.',
     '- A pull request to see through CI, reviews and merge: the boite-pr-guard skill.',
   ) },
-  /** A bot's part in teams of bots (`docs/internals/teams.md`). */
-  { id: 'mochi.teams', group: 'mochi', editable: true, text: lines(
-    '- Teams (`boite team help`): a team letter brings the posts meant for you; your final answer is posted where the letter says, so write it as your reply, and answer `[quiet]` when nothing needs saying.',
-    '- Post in the group whatever the team should know: `boite team say <team> <text>`, where `@name` or `@tous` picks who wakes. Go private only for what concerns one member or the owner: `boite team dm <team> <member|owner> <text>`.',
-    '- When the same mochis keep working on one goal, propose a team: `boite team propose --name <name> --members <mochi,mochi>`, a mochi of another machine of your group written `<machine>/<mochi>`; `boite team invite|leave` asks the owner for a change.',
-  ) },
   { id: 'mochi.tools', group: 'mochi', editable: true, text: lines(
     '## Boite tools',
     '- `boite help` lists every command; `boite <command> help` explains one.',
@@ -267,7 +260,6 @@ export const BOITE_INSTRUCTION_BLOCKS = [
     { id: 'structuredElsewhere', text: STEP.structured(true) },
   ] },
   // Boite reads these answers itself: the reviewer's VERDICT line, the council's collected answers, a routine's pass run apart.
-  { id: 'delegation.reviewer', group: 'delegation', editable: false, text: 'You are a Boite goal reviewer. Your final answer and its VERDICT line go to the goal automatically; do not message the parent, start subagents or edit project files.' },
   { id: 'delegation.councilMember', group: 'delegation', editable: false, text: 'You sit on a Boite council, read-only. Each prompt is one full review, alone: you never read the other members. Your final answer is collected automatically. Do not message the parent, start subagents, run commands that change anything or edit files.' },
   { id: 'delegation.routineApart', group: 'delegation', editable: false, text: 'You run a mochi\'s routine apart, for Boite: you look and do not act. Your final answer is collected automatically. Do not message the parent or start subagents.' },
 

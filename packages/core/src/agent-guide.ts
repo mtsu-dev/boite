@@ -25,16 +25,12 @@ export function botGuide(edits?: BoiteInstructions): string {
 }
 
 /** Who the mochi is, how it talks, what it does alone, its memory, its wakes and its threads (`mochi.*` blocks). */
-function mochiHead(edits: BoiteInstructions | undefined, teams = false): string[] {
-  const threads = [text(edits, 'mochi.threads'), teams ? text(edits, 'mochi.teams') : ''].filter(Boolean).join('\n');
-  return [text(edits, 'mochi.intro'), text(edits, 'mochi.who'), text(edits, 'mochi.talk'), text(edits, 'mochi.alone'), text(edits, 'mochi.memory'), text(edits, 'mochi.wakes'), threads];
+function mochiHead(edits: BoiteInstructions | undefined): string[] {
+  return [text(edits, 'mochi.intro'), text(edits, 'mochi.who'), text(edits, 'mochi.talk'), text(edits, 'mochi.alone'), text(edits, 'mochi.memory'), text(edits, 'mochi.wakes'), text(edits, 'mochi.threads')];
 }
 
 /** The default mochi prompt less its tools section. */
 export const BOT_GUIDE = botGuide();
-
-/** A bot's part in teams of bots (`docs/internals/teams.md`). */
-export const TEAM_GUIDE = text(undefined, 'mochi.teams');
 
 /** Listed skills as the guide shows them: the body stays on disk until the agent reads it. Only the heading is the owner's to edit. */
 function skillLines(skills: readonly ListedSkill[], edits: BoiteInstructions | undefined): string[] {
@@ -47,11 +43,10 @@ function logLine(report: ListedSkill | undefined): string {
 }
 
 /**
- * A mochi's whole prompt: `BOT_GUIDE`'s sections with Teams at the end of the
- * threads section, and the machine's skills, logs hint and plugins at the end
- * of the tools section. The same for every mochi of a core.
+ * A mochi's whole prompt: `BOT_GUIDE`'s sections, with the machine's skills,
+ * logs hint and plugins at the end of the tools section. The same for every mochi of a core.
  */
-export function mochiGuide(logAccess = false, skills: readonly ListedSkill[] = [], pluginLines: readonly string[] = [], teams = false, edits?: BoiteInstructions): string {
+export function mochiGuide(logAccess = false, skills: readonly ListedSkill[] = [], pluginLines: readonly string[] = [], edits?: BoiteInstructions): string {
   const report = skills.find(skill => skill.name === REPORT_ISSUE_SKILL.name);
   const tools = [
     text(edits, 'mochi.tools'),
@@ -59,7 +54,7 @@ export function mochiGuide(logAccess = false, skills: readonly ListedSkill[] = [
     ...(logAccess ? [logLine(report)] : []),
     ...pluginLines,
   ].filter(Boolean).join('\n');
-  const body = sections(...mochiHead(edits, teams), tools, text(edits, 'mochi.settings'));
+  const body = sections(...mochiHead(edits), tools, text(edits, 'mochi.settings'));
   return body ? `${body}\n\n` : '';
 }
 
@@ -76,13 +71,12 @@ export function unguidedMochiGuide(skills: readonly ListedSkill[], edits?: Boite
 /**
  * Session context supplied by Boite, independent of the user's brain files.
  * `bot`: a bot's thread, which gets its own prompt (`mochiGuide`) instead.
- * `teams`: the core can run Teams in this build.
  * `ownDone`: a top-level conversation, told to put itself in Done once its PRs merged.
  * `edits`: the owner's `Settings.boiteInstructions`.
  * `decisions`: the `decisions-note` experiment is on, so the agent may end with a `decisions` fence.
  */
-export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: readonly ListedSkill[] = [], bot = false, goalTrack = false, pluginLines: readonly string[] = [], ownDone = false, teams = false, edits?: BoiteInstructions, decisions = false): string {
-  if (bot) return mochiGuide(logAccess, skills, pluginLines, teams, edits);
+export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: readonly ListedSkill[] = [], bot = false, pluginLines: readonly string[] = [], ownDone = false, edits?: BoiteInstructions, decisions = false): string {
+  if (bot) return mochiGuide(logAccess, skills, pluginLines, edits);
   const report = skills.find(skill => skill.name === REPORT_ISSUE_SKILL.name);
   const others = skills.filter(skill => skill !== report);
   const lines = [
@@ -102,8 +96,6 @@ export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: r
     text(edits, 'agent.secrets'),
     text(edits, 'agent.state'),
     text(edits, 'agent.tasks'),
-    // Only while the user has Automatic goals on (`docs/internals/goals.md`).
-    goalTrack ? text(edits, 'agent.goals') : '',
     text(edits, 'agent.projects'),
     // Only while the owner lets agents read diagnostics; a skill that could not be written leaves the hint.
     logAccess ? logLine(report) : '',

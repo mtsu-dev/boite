@@ -41,7 +41,7 @@ place another copy by filename alone. The core checks the file
 signature for PNG, JPEG, GIF, WebP, BMP and AVIF and keeps even small copies
 in the artifact store. Automatic copies have a budget of 32 path attempts,
 16 images and 64 MB per answer. Incognito conversations, shared workers,
-council members and team threads do not publish automatically. Missing or
+council members do not publish automatically. Missing or
 rejected images stay links.
 Use `boite attach` for other formats or larger files.
 

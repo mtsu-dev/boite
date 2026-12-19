@@ -1,20 +1,16 @@
 /** Shared data belongs to one Store/client, never to a foreign thread with the same ID. */
-import type { AgentTranscript, RpcMethodName, RpcParams, RpcResult, SharedAccessPage, SharedBoardCard, SharedBoardPage, SharedComputeJob, SharedProjectChangeKind, SharedProjectScope, SharedProjectThread, SharedProjectView } from '@boite/contracts';
+import type { AgentTranscript, RpcMethodName, RpcParams, RpcResult, SharedAccessPage, SharedComputeJob, SharedProjectChangeKind, SharedProjectScope, SharedProjectThread, SharedProjectView } from '@boite/contracts';
 import type { Client } from '../client';
 import { secureId } from '../secure-id';
-import { strings } from '../strings';
 import type { StoreContext } from './context';
 
-export type SharedMethod = Extract<RpcMethodName, `sharedProjects.${string}` | `sharedBoard.${string}` | `sharedCompute.${string}` | `sharedAccess.${string}` | 'contacts.sendHuman'>;
-export type SharedSurface = 'threads' | 'board' | 'compute' | 'access';
+export type SharedMethod = Extract<RpcMethodName, `sharedProjects.${string}` | `sharedCompute.${string}` | `sharedAccess.${string}` | 'contacts.sendHuman'>;
+export type SharedSurface = 'threads' | 'compute' | 'access';
 export interface SharedScopeView {
   scope: SharedProjectScope;
   project: SharedProjectView | null;
   threads: SharedProjectThread[];
   unavailable: SharedProjectThread['ref']['project'][];
-  board: SharedBoardCard[];
-  boardRevision: number | null;
-  authorityAvailable: boolean;
   jobs: SharedComputeJob[];
   access: SharedAccessPage | null;
   loading: boolean;
@@ -32,11 +28,9 @@ interface Watch {
 }
 const scopeKey = (p: SharedProjectScope) => JSON.stringify([p.threadId, p.sharedProjectId]);
 const MUTATIONS: ReadonlySet<SharedMethod> = new Set(['sharedProjects.decide', 'sharedProjects.revoke', 'sharedProjects.configure',
-  'sharedBoard.apply', 'sharedBoard.start', 'sharedCompute.start', 'sharedCompute.send', 'sharedCompute.cancel', 'sharedAccess.override', 'sharedAccess.revokeOverride']);
+  'sharedCompute.start', 'sharedCompute.send', 'sharedCompute.cancel', 'sharedAccess.override', 'sharedAccess.revokeOverride']);
 
 export class SharedProjects {
-  /** Drawer selection belongs to this machine, scoped by its local conversation. */
-  boards = $state<Record<string, string | undefined>>({});
   projects = $state<Record<string, SharedProjectView[]>>({});
   scopes = $state<Record<string, SharedScopeView>>({});
   readonly #watches = new Map<string, Watch>();
@@ -60,11 +54,11 @@ export class SharedProjects {
   }
 
   /** Each drawn surface owns a lease. No subscription, timer or read exists before watch(). */
-  watch(scope: SharedProjectScope, surfaces: readonly SharedSurface[] = ['threads', 'board', 'compute', 'access']): () => void {
+  watch(scope: SharedProjectScope, surfaces: readonly SharedSurface[] = ['threads', 'compute', 'access']): () => void {
     const key = scopeKey(scope), token = Symbol();
     let watch = this.#watches.get(key);
     if (!watch) {
-      this.scopes[key] = {scope: {...scope}, project: null, threads: [], unavailable: [], board: [], boardRevision: null, authorityAvailable: false, jobs: [], access: null, loading: false, error: null};
+      this.scopes[key] = {scope: {...scope}, project: null, threads: [], unavailable: [], jobs: [], access: null, loading: false, error: null};
       watch = {value: this.scopes[key]!, consumers: new Map(), client: null, subscribed: false, epoch: 0, reading: null, pending: null};
       this.#watches.set(key, watch);
     }
@@ -102,7 +96,7 @@ export class SharedProjects {
     this.scopes = {};
   }
   #clear(watch: Watch): void {
-    Object.assign(watch.value, {project: null, threads: [], unavailable: [], board: [], boardRevision: null, authorityAvailable: false, jobs: [], access: null, loading: false, error: null});
+    Object.assign(watch.value, {project: null, threads: [], unavailable: [], jobs: [], access: null, loading: false, error: null});
   }
   #release(watch: Watch, send = true): void {
     const client = watch.client;
@@ -166,33 +160,10 @@ export class SharedProjects {
     const apply = async <T>(promise: Promise<T>, put: (value: T) => void) => { const result = await promise; if (current()) put(result); };
     await Promise.all([
       ...(surfaces.has('threads') ? [apply(client.call('sharedProjects.threads', p), r => {watch.value.threads = r.threads; watch.value.unavailable = r.unavailable;})] : []),
-      ...(surfaces.has('board') && project.shared.access.every(a => a.board) ? [this.#board(watch, client, current)] : []),
       ...(surfaces.has('compute') ? [apply(client.call('sharedCompute.list', p), jobs => {watch.value.jobs = jobs;})] : []),
       // Re-read the displayed page: a delayed verdict can change it without adding a new event.
       ...(surfaces.has('access') ? [apply(client.call('sharedAccess.get', {...p, ...(watch.accessAfter ? {after: watch.accessAfter} : {})}), page => {watch.value.access = page;})] : [])
     ]);
-    if (!project.shared.access.every(a => a.board) && current()) { watch.value.board = []; watch.value.boardRevision = null; watch.value.authorityAvailable = false; }
-  }
-  async #board(watch: Watch, client: Client, current: () => boolean): Promise<void> {
-    let more: boolean;
-    do {
-      const page = await client.call('sharedBoard.get', {...watch.value.scope, ...(watch.value.boardRevision === null ? {} : {after: watch.value.boardRevision})});
-      if (!current()) return;
-      more = this.#applyBoard(watch.value, page);
-    } while (more);
-  }
-  #applyBoard(view: SharedScopeView, page: SharedBoardPage): boolean {
-    view.authorityAvailable = page.authorityAvailable !== false;
-    if (page.kind === 'snapshot') { view.board = page.cards; view.boardRevision = page.revision; return false; }
-    if (view.boardRevision !== page.from) { view.boardRevision = null; return true; }
-    const cards = new Map(view.board.map(card => [card.id, card]));
-    for (const change of page.changes) {
-      if (change.kind === 'deleted') cards.delete(change.tombstone.id);
-      else cards.set(change.card.id, change.card);
-    }
-    view.board = [...cards.values()];
-    view.boardRevision = page.to;
-    return page.more;
   }
   async accessPage(scope: SharedProjectScope, after?: string): Promise<void> {
     const watch = this.#watches.get(scopeKey(scope));
@@ -209,32 +180,6 @@ export class SharedProjects {
     return result;
   }
   read(params: RpcParams<'sharedProjects.read'>): Promise<AgentTranscript> { return this.call('sharedProjects.read', params); }
-  /** Claim before starting a new goal. A losing claimant removes only the empty worker it just created. */
-  async startCard(scope: SharedProjectScope, card: SharedBoardCard): Promise<void> {
-    const client = this.#client(), epoch = this.#epoch, store = this.ctx.store;
-    const from = store.openThread?.id === scope.threadId ? store.openThread : store.threads.find(t => t.id === scope.threadId);
-    const project = this.view(scope)?.project;
-    if (!from?.projectId || !project || card.assignment) throw new Error(strings.shared.conflict);
-    const worker = await client.call('threads.create', {projectId: from.projectId, providerId: from.providerId, accountId: from.accountId,
-      permissionMode: from.permissionMode, effort: from.effort, speed: from.speed ?? null, ...(from.model ? {model: from.model} : {}), ...(from.branch ? {worktree: {}} : {}), title: card.text.slice(0, 60)});
-    // Always finish against the captured owning client. A later machine selection cannot redirect this claim.
-    let discard = false;
-    try {
-      if (client !== this.ctx.client || epoch !== this.#epoch) { discard = true; throw new Error(strings.shared.offline); }
-      const directory = await client.call('sharedProjects.threads', scope);
-      const ref = directory.threads.find(t => this.threadKey(t.ref) === JSON.stringify([project.local.ownerCoreId, project.local.coreId, project.local.projectId, worker.id]))?.ref;
-      if (!ref || client !== this.ctx.client || epoch !== this.#epoch) { discard = true; throw new Error(strings.shared.offline); }
-      const receipt = await client.call('sharedBoard.apply', {...scope, command: {kind: 'claim', cardId: card.id, expectedRevision: card.revision,
-        requestId: secureId(), worker: ref}});
-      const reserved = receipt.outcome === 'applied' && receipt.card?.assignment !== null;
-      if (!reserved || !receipt.card?.assignment) { discard = true; throw new Error(strings.shared.conflict); }
-      await client.call('sharedBoard.start', {...scope, threadId: worker.id, cardId: card.id, claimId: receipt.card.assignment.claimId});
-    } finally {
-      // A refused/lost start can be inspected and retried. Never delete a reserved worker after an uncertain submission.
-      if (discard) await client.call('threads.remove', {threadId: worker.id}).catch(() => undefined);
-      this.changed(scope);
-    }
-  }
   sendHuman(params: Omit<RpcParams<'contacts.sendHuman'>, 'requestId'> & {requestId?: string}) {
     return this.call('contacts.sendHuman', {...params, requestId: params.requestId ?? secureId()});
   }

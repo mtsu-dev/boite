@@ -6,6 +6,7 @@ import { RpcErrorCode, type AgentAddress, type ContactRequest, type Coordination
 import { connect } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { Coordination, coordinationUrl, LETTER_RETENTION_MS, SWEEP_PROBES } from '../src/coordination.ts';
+import { pauseInterruptedCoordination } from '../src/coordination-recovery.ts';
 import { letterPrompt } from '../src/coordination-letter.ts';
 import { senderContext } from '../src/coordination-relation.ts';
 import { contactAnswer } from '../src/contacts/answers.ts';
@@ -31,6 +32,17 @@ function dest(h: TestCore, threadId: string): AgentAddress { return h.core.coord
 function send(h: TestCore, from: string, to: AgentAddress, text = 'May I restart the VM?', requestId: string = crypto.randomUUID()) {
   return h.core.coordination.send({ threadId: from, to, text, requestId });
 }
+
+test('old team wake-ups stay off the inbox and do not pause ordinary mail on restart', async () => {
+  const { h, a, b } = await setup();
+  enable(h, a, b);
+  const old = { id: 'old-post', from: dest(h, a), to: dest(h, b), text: 'Posts', status: 'received', team: { teamId: 'old', triggers: [1] } };
+  h.core.journal.db.query("INSERT INTO coordination_letters (id, thread_id, direction, status, created_at, data) VALUES (?, ?, 'in', 'received', ?, ?)").run(old.id, b, Date.now(), JSON.stringify(old));
+  const held: string[] = [];
+  pauseInterruptedCoordination(h.core.journal, id => held.push(id));
+  expect(held).not.toContain(b);
+  expect(h.core.coordination.get(b).messages).toEqual([]);
+});
 
 test('the server handles health requests during a conversation search', async () => {
   const { h, a, b } = await setup();

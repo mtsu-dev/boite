@@ -1,5 +1,5 @@
 import { createHash, ECDH, randomUUID } from 'node:crypto';
-import { desktopKind, lastAgentText, NOTIFICATION_KINDS, notificationExcerpt, notifiesOnFinish, quotaAlertLeft, quotaAlertTitle, requestExcerpt, requestKind } from '@boite/contracts';
+import { desktopKind, lastAgentText, NOTIFICATION_KINDS, notifiesOnFinish, quotaAlertLeft, quotaAlertTitle, requestExcerpt, requestKind } from '@boite/contracts';
 import type { CoordinationPeer, NotificationKind, NotificationLabel, PushPayload, QuotaAlert, RpcEvents, RpcParams } from '@boite/contracts';
 import type { PushSubscription } from 'web-push';
 import type { Core } from './core.ts';
@@ -146,7 +146,6 @@ export class PushStore {
         if (this.#closed || this.#core.journal.isClosed() || (turn.status !== 'done' && turn.status !== 'error') || !this.reachable()) return;
         const thread = this.#core.journal.getThread(turn.threadId);
         if (thread === null || !notifiesOnFinish(thread, turn, activeChildren(this.#core, thread.id))) return;
-        if (turn.status === 'done' && thread.teamId) return;
         // Suppress a second alert only on devices that also receive the outstanding question.
         const coveredBy = turn.status === 'done'
           ? this.#core.threads.cards.listQuestions(thread.id).filter(q => q.turnId === turn.id).map(requestKind) : [];
@@ -161,12 +160,6 @@ export class PushStore {
         this.#deliverAll(null, limitNews(payload as QuotaAlert), `limit-${(payload as QuotaAlert).accountId}-${(payload as QuotaAlert).window.id}`);
       }
     });
-  }
-
-  /** A bot's private post to the owner in a team chat, which runs no turn of its own to report. */
-  teamPost(threadId: string, body: string, tag: string): void {
-    if (this.#closed || this.#core.journal.isClosed()) return;
-    this.notify(threadId, { body: notificationExcerpt(body), kind: 'direct' }, tag);
   }
 
   /** The start of what the agent last wrote in the turn, one line. */

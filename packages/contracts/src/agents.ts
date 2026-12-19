@@ -422,10 +422,9 @@ export interface AgentMovePreview {
  * Why a mochi cannot join a merge now (`agents.merge.preview`): a built-in
  * one; one at work, its thread or one below it running or queued; one a
  * question, a decision card or a permission waits on, which archiving would
- * drop; one moving to another machine or waiting to; one in a team another
- * machine holds, which cannot change with the rest.
+ * drop; or one moving to another machine or waiting to.
  */
-export const AGENT_MERGE_BLOCKS = ['builtin', 'busy', 'waiting', 'moving', 'team-elsewhere'] as const;
+export const AGENT_MERGE_BLOCKS = ['builtin', 'busy', 'waiting', 'moving'] as const;
 export type AgentMergeBlock = typeof AGENT_MERGE_BLOCKS[number];
 /** Permission modes from the strictest: a merged mochi runs in the strictest of theirs. */
 export const PERMISSION_MODE_STRICTNESS: Readonly<Record<PermissionMode, number>> = { plan: 0, dontAsk: 1, default: 2, acceptEdits: 3, bypassPermissions: 4, yolo: 5 };
@@ -520,7 +519,7 @@ export interface AgentMergeResult {
   from: string[];
 }
 /** Why `agents.merge.undo` refuses now: an old mochi was deleted or restored by hand, the merged one was merged again, or it is at work or waits on the user. */
-export const AGENT_MERGE_UNDO_BLOCKS = ['gone', 'restored', 'merged-again', 'busy', 'team-full'] as const;
+export const AGENT_MERGE_UNDO_BLOCKS = ['gone', 'restored', 'merged-again', 'busy'] as const;
 export type AgentMergeUndoBlock = typeof AGENT_MERGE_UNDO_BLOCKS[number];
 /** On a merged mochi's status until its merge is undone. */
 export interface AgentMergeInfo {
@@ -698,7 +697,7 @@ export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
   /**
    * `agents.move` once the bot is idle, for a bot at work (`features.botMoveQueue`).
    *
-   * - **Now:** the same checks as `agents.move` (member, archived, team); then
+   * - **Now:** the same checks as `agents.move` (member, archived); then
    *   the move waits in `AgentStatus.leaving`.
    * - **While it waits:** the bot's routines, events and facts are held. The
    *   owner's messages and the letters it receives (its sub-threads' answers)
@@ -726,7 +725,7 @@ export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
    * Merges two or more mochis of this machine into a new one, all or nothing
    * (`docs/internals/mochis.md`, Merging mochis): a short map for memory, one
    * notebook per old mochi, their notebooks, open items, skills, projects,
-   * routines, triggers, desk, connectors and teams; the strictest of their
+   * routines, triggers, desk and connectors; the strictest of their
    * rights. The old ones are archived with everything they held, for
    * `agents.merge.undo`. Refused for a blocked mochi (`AgentMergeBlock`) or a
    * plan with problems. Owner only.
@@ -734,7 +733,7 @@ export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
   'agents.merge': { params: AgentMergeParams; result: AgentMergeResult };
   /**
    * Puts the merged mochis back as they were (status, triggers, entrusted
-   * threads, teams) and archives the merged one with its brain and
+   * threads) and archives the merged one with its brain and
    * conversation. Refused with `AgentMergeUndoBlock` as `reason`. Owner only.
    */
   'agents.merge.undo': { params: { agentId: string; requestId?: string }; result: { agentIds: string[] } };

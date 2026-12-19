@@ -29,9 +29,9 @@ type CommandDefinition = {
 
 export function drawerCommandAvailable(store: Store): boolean {
   const open = store.openThread;
-  // Mochis and teams have no drawer. Returning to Chat from one would restore another thread.
-  if (!open || store.page === 'agents' || open.agentSessionId || open.teamId) return false;
-  return store.owner || store.boardAvailable();
+  // Mochis have no drawer. Returning to Chat from one would restore another thread.
+  if (!open || store.page === 'agents' || open.agentSessionId) return false;
+  return store.owner;
 }
 
 function requestComposer(store: Store, command: 'stash' | 'send-and-draft'): void {
@@ -156,13 +156,13 @@ const commandTable: readonly CommandDefinition[] = [
   } },
   // Runs on the wheel, not here: `lib/zoom.ts` listens for its chord.
   { id: 'zoom-wheel', label: () => strings.keyboard.commands.zoomWheel },
-  // The drawer's: the terminal, or the project board a paired device opens too.
+  // The drawer's terminal: Ctrl+J opens and closes it directly.
   { id: 'terminal', label: () => strings.palette.terminal, run: (store) => {
     // With no conversation the key would do nothing at all: it says what it needs.
     if (!store.openThread) store.deviceNotice(() => strings.terminal.needsThread, 'minor');
     if (!drawerCommandAvailable(store)) return;
     if (store.page !== 'chat') store.showChat();
-    store.toggleDrawer();
+    store.toggleTerminal();
   } },
   { id: 'terminal-new', label: () => strings.keyboard.commands.terminalNew, ownerOnly: true },
   { id: 'terminal-split', label: () => strings.keyboard.commands.terminalSplit, ownerOnly: true },

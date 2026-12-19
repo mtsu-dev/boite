@@ -12,7 +12,6 @@ import { DESIGN_SCENARIOS } from './design.ts';
 import { CONTACT_MAIL_SCENARIOS } from './contact-mail.ts';
 import { CONTACTS_BOT_SCENARIOS } from './contacts-bot.ts';
 import { SHARED_SCENARIOS } from './shared-projects.ts';
-import { TEAM_SCENARIOS } from './teams.ts';
 import { COUNCIL_SCENARIOS } from './council.ts';
 import { MCP_SCENARIOS } from './mcp.ts';
 import { STATE_SCENARIOS } from './state.ts';
@@ -209,12 +208,21 @@ export const SCENARIOS: Record<string, Scenario> = {
       same((await env.call('threads.moveMachineCancel', { threadId })).machineMove, null, 'the owner dismissed the proposal');
     } finally { agent.disconnect(); }
   },
+  'project todos are listed, moved and removed for the threads of their project, without fields of the retired board': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    const card = await env.call('todos.add', { threadId, text: 'Plain card' });
+    same((await env.call('todos.update', { threadId, todoId: card.id, status: 'claimed' })).status, 'claimed', 'the moved card');
+    const listed = await env.call('todos.list', { threadId });
+    same(listed.map((todo) => [todo.id, todo.status]), [[card.id, 'claimed']], 'the listed cards');
+    for (const field of ['goalThreadId', 'goal', 'shared']) check(!(field in listed[0]!), `a card still carries ${field}`);
+    await env.call('todos.remove', { threadId, todoId: card.id });
+    same(await env.call('todos.list', { threadId }), [], 'the cards after removal');
+  },
   ...SHARED_SCENARIOS,
   ...COMPOSER_SCENARIOS,
   ...DESIGN_SCENARIOS,
   ...CONTACT_MAIL_SCENARIOS,
   ...CONTACTS_BOT_SCENARIOS,
-  ...TEAM_SCENARIOS,
   'terminals.run records a command as a system message of the last turn, without a turn of its own, and refuses what it cannot run': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     await refusedWith(env.call('terminals.run', { threadId, command: 'echo contract' }), RpcErrorCode.Refused);

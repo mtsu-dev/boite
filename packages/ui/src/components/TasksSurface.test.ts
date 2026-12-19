@@ -88,73 +88,28 @@ test('the thread header shows the watches with their status and stops one from i
 });
 
 
-test('the checklist shows under its goal while the tracker writes the first list, where the goal bar\'s button leads', async () => {
+test('a goal shows alone in its section, with no checklist or reviews under it', async () => {
   const client = new FakeClient({ delayMs: 0 });
   const store = new Store();
   store.attach(client);
   await store.connect();
   await store.open('t-trace');
-  store.openThread!.activity = { tasks: [], loop: null, goal: { objective: 'Ship it', status: 'active', iterations: 0, error: null,
-    checklist: { threadId: 'tracker-1', phase: 'writing', model: null, effort: null, error: null, items: [] } } };
+  store.openThread!.activity = { tasks: [], loop: null, goal: { objective: 'Ship it', status: 'active', iterations: 2, error: null } };
   const component = mount(TasksSurface, { target: document.body, props: { store } });
   try {
     await settle();
-    await vi.waitFor(() => expect(document.querySelector('[data-testid=tasks-checklist]')!.textContent).toContain('Writing the checklist'));
-    // One block: the goal, then its checklist, in the same section; no header of its own.
-    expect(document.querySelector('[data-testid=tasks-goal]')!.closest('section')!.contains(document.querySelector('[data-testid=tasks-checklist]'))).toBe(true);
-    expect(document.querySelector('[data-testid=tasks-checklist] [data-testid=goal-checklist-open]')).not.toBeNull();
-  } finally {
-    unmount(component);
-    document.body.innerHTML = '';
-  }
-});
-
-test('a reviewed goal\'s checklist lists what is left under the goal, folds dropped items, and reviews have their own section', async () => {
-  const client = new FakeClient({ delayMs: 0 });
-  const store = new Store();
-  store.attach(client);
-  await store.connect();
-  await store.open('t-trace');
-  store.openThread!.activity = { tasks: [], loop: null, goal: { objective: 'Ship it', status: 'active', iterations: 2, error: null,
-    review: { phase: 'working', maxRounds: 5, reviewerThreadId: null, claimTurnId: null, delivered: 1, verdicts: [
-      { round: 1, verdict: 'fail', summary: '- The CSV export drops the totals', threadId: 'reviewer-1', finishedAt: 1 },
-      { round: 2, verdict: 'pass', summary: 'Both exports work.', threadId: 'reviewer-2', finishedAt: 2 },
-    ] },
-    checklist: { threadId: null, phase: 'idle', model: null, effort: null, error: null, items: [
-      { id: 1, text: 'Add a dark theme', source: 'dark theme', status: 'done' },
-      { id: 2, text: 'Export invoices as CSV', source: 'CSV', status: 'open' },
-      { id: 3, text: 'Mail the invoices', source: 'mail', status: 'cancelled' },
-    ] } } };
-  const component = mount(TasksSurface, { target: document.body, props: { store } });
-  try {
-    await settle();
-    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid=tasks-checklist] [data-testid=goal-checklist-item]')).toHaveLength(2));
-    const items = () => [...document.querySelectorAll<HTMLElement>('[data-testid=tasks-checklist] [data-testid=goal-checklist-item]')].map(item => [item.dataset.state, item.querySelector('.text')!.textContent]);
-    expect(items()).toEqual([['done', 'Add a dark theme'], ['next', 'Export invoices as CSV']]);
-    expect(document.querySelector('[data-testid=tasks-checklist-progress]')!.textContent).toContain('1/2 done');
-    expect(document.querySelector('[data-testid=tasks-checklist] [data-testid=goal-checklist]')!.classList.contains('dense')).toBe(true);
-    // A dropped item waits folded under the list, opened on demand.
-    const dropped = document.querySelector<HTMLButtonElement>('[data-testid=goal-checklist-dropped-toggle]')!;
-    expect(dropped.textContent).toContain('1 dropped');
-    dropped.click();
-    flushSync();
-    expect(items()).toEqual([['done', 'Add a dark theme'], ['next', 'Export invoices as CSV'], ['cancelled', 'Mail the invoices']]);
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=tasks-goal]')!.textContent).toContain('Ship it'));
+    expect(document.querySelector('[data-testid=tasks-checklist]')).toBeNull();
+    expect(document.querySelector('[data-testid=tasks-review]')).toBeNull();
     // The agent reported no task list: no empty section says so.
     expect(document.querySelector('[data-testid=tasks-section-agent]')).toBeNull();
-    // The bar keeps only the verdict dots: the panel lists each review, newest first, with what it found.
-    const reviews = [...document.querySelectorAll<HTMLElement>('[data-testid=tasks-review]')];
-    expect(reviews.map(review => review.dataset.verdict)).toEqual(['pass', 'fail']);
-    expect(reviews[1]!.textContent).toContain('- The CSV export drops the totals');
-    const open = vi.spyOn(store, 'open').mockResolvedValue(undefined as never);
-    reviews[1]!.querySelector<HTMLButtonElement>('button')!.click();
-    expect(open).toHaveBeenCalledWith('reviewer-1');
   } finally {
     unmount(component);
     document.body.innerHTML = '';
   }
 });
 
-test('the board\'s head counts the project todos by state and follows a todo that moves', async () => {
+test('the Tasks head counts the project todos by state and follows a todo that moves', async () => {
   const client = new FakeClient({ delayMs: 0 });
   const store = new Store();
   store.attach(client);
@@ -299,54 +254,5 @@ test('a todo awaiting you has a Confirm button apart from removal, which waits i
     undo.dismiss();
     await unmount(component);
     store.detach(); client.close(); document.body.innerHTML = ''; window.localStorage.clear();
-  }
-});
-
-test('confirming, reopening, removing and undoing a shared todo stay on its board', async () => {
-  const { sharedFlow } = await import('../test/shared-flow');
-  const { contextMenu } = await import('../lib/context-menu.svelte');
-  const { undo } = await import('../lib/undo.svelte');
-  const pair = await sharedFlow();
-  const { a, local, localScope } = pair;
-  const store = new Store();
-  store.attach(a);
-  await store.connect();
-  await store.open(local.id);
-  await a.call('sharedProjects.configure', { sharedProjectId: localScope.sharedProjectId, board: true });
-  await pair.b.call('sharedProjects.configure', { sharedProjectId: pair.bs.sharedProjectId, board: true });
-  const localCard = await store.addTodo(local.id, 'Local only');
-  const cardId = localCard!.id;
-  await a.call('sharedBoard.apply', { ...localScope, command: { kind: 'add', cardId, text: 'Shared only', requestId: 'add-card' } });
-  await a.call('todos.update', { ...localScope, todoId: cardId, status: 'claimed' });
-  const component = mount(TasksSurface, { target: document.body, props: { store } });
-  const row = () => [...document.querySelectorAll<HTMLElement>('[data-testid=todo-row]')].find(item => item.textContent?.includes('Shared only'));
-  const cards = () => a.call('todos.list', { threadId: local.id });
-  const sharedCard = async () => (await cards()).find(card => card.shared?.sharedProjectId === localScope.sharedProjectId && card.text === 'Shared only');
-  try {
-    await settle();
-    row()!.querySelector<HTMLButtonElement>('[data-testid=todo-done]')!.click();
-    await settle();
-    expect((await sharedCard())?.status).toBe('done');
-    row()!.querySelector<HTMLButtonElement>('[data-testid=todo-open]')!.click();
-    await settle();
-    expect((await sharedCard())?.status).toBe('open');
-    await a.call('todos.update', { ...localScope, todoId: cardId, status: 'claimed' });
-    await settle();
-    row()!.querySelector<HTMLButtonElement>('[data-testid=todo-menu]')!.click();
-    contextMenu.current!.onpick('remove');
-    contextMenu.close();
-    await settle();
-    expect(await sharedCard()).toBeUndefined();
-    expect(undo.current?.message).toContain('Shared only');
-    await undo.take(error => { throw error; });
-    await settle();
-    expect((await sharedCard())?.status).toBe('claimed');
-    const localCards = (await cards()).filter(card => !card.shared);
-    expect(localCards.find(card => card.id === cardId)).toMatchObject({ text: 'Local only', status: 'open' });
-    expect(localCards.some(card => card.text === 'Shared only')).toBe(false);
-  } finally {
-    undo.dismiss(); contextMenu.close();
-    await unmount(component);
-    store.detach(); pair.close(); document.body.innerHTML = ''; window.localStorage.clear();
   }
 });

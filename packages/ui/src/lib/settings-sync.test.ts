@@ -260,7 +260,7 @@ test('installing updates by itself follows the default machine, a server include
   expect((await desk.call('settings.get', {})).autoInstallUpdates).toBe(false);
 });
 
-test('a Release home copies what it stores, never background compaction its build reads as off, and a Release follower is not copied twice', async () => {
+test('Release and Nightly sync the per-type compaction policy in both directions only once', async () => {
   const release = async () => {
     const client = new FakeClient({ delayMs: 0, version: '2.0.0' });
     await client.connect();
@@ -268,10 +268,9 @@ test('a Release home copies what it stores, never background compaction its buil
   };
   const chosen = { cacheKeepalive: { hours: 2 }, compactionByType: { agent: { autoCompact: null, backgroundCompaction: true } } };
 
-  // The home ran a Nightly when these were chosen, and a Release now: the keepalive is an ordinary setting, background compaction an experiment it reads as off.
   const home = await release();
   await home.call('settings.follow', { patch: chosen });
-  expect(await home.call('settings.get', {})).toMatchObject({ cacheKeepalive: { hours: 2 }, compactionByType: { agent: { backgroundCompaction: false } } });
+  expect(await home.call('settings.get', {})).toMatchObject(chosen);
   const follower = await machine();
   await follower.call('settings.set', { ...chosen, shortAnswers: true });
   await home.call('settings.follow', { patch: { shortAnswers: false } });
@@ -280,9 +279,8 @@ test('a Release home copies what it stores, never background compaction its buil
   expect(report.changed).toBe(1);
   expect(await follower.call('settings.get', {})).toMatchObject({ ...chosen, shortAnswers: false });
 
-  // The other way: a Release follower stores the Nightly home's choice, reads background compaction as off and has nothing left to take.
   const behind = await release();
-  expect((await syncSettings(await end(follower), await end(behind))).settings).toMatchObject({ cacheKeepalive: { hours: 2 }, compactionByType: { agent: { backgroundCompaction: false } }, shortAnswers: false });
+  expect((await syncSettings(await end(follower), await end(behind))).settings).toMatchObject({ ...chosen, shortAnswers: false });
   expect(await behind.call('settings.get', { stored: true })).toMatchObject(chosen);
   expect((await syncSettings(await end(follower), await end(behind))).changed).toBe(0);
 });

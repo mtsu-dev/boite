@@ -113,7 +113,6 @@ export const strings = {
       decisionsNote: "Choices you didn't ask for",
       discordPresence: 'Discord rich presence',
       cacheKeepalive: 'Keep the prompt cache warm',
-      autoGoals: 'Automatic goals',
       backgroundCompaction: 'Background compaction',
       groupThreads: 'Let the other machines start conversations and add projects here',
       groupBots: 'Let the mochis of the other machines look after projects here',

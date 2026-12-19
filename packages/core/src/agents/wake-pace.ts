@@ -59,8 +59,7 @@ export function restartsAlone(core: Core, turn: Turn): boolean {
   const newer = core.journal.db.query("SELECT id FROM turns WHERE thread_id = ? AND id != ? AND status IN ('queued', 'running') LIMIT 1").get(turn.threadId, turn.id);
   if (newer) return true;
   const { goal, loop } = core.activity.get(turn.threadId);
-  // A reviewed goal's claim waits on its reviewer: that is where the thread stopped.
-  return (goal?.status === 'active' && goal.review?.phase !== 'reviewing') || loop?.status === 'active';
+  return goal?.status === 'active' || loop?.status === 'active';
 }
 
 /** A coordination turn that read a letter from the mochi looking after its thread. */

@@ -4,13 +4,12 @@ import { mobileAction } from './mobile.ts';
 /**
  * The mochis on a desktop: a card each in the Mochis category at the head of
  * the window's sidebar (`SidebarMochis.svelte`), the ones that need the user
- * first, then the ones at work, then the rest, teams first among equals; past
+ * first, then the ones at work, then the rest; past
  * four at rest the others fold under "N more at rest". The `+` beside the
- * category's header creates a mochi or a team. A phone (720 px and below) lists
+ * category's header creates a mochi. A phone (720 px and below) lists
  * `agent-entry-<id>` rows on its Mochis screen instead.
  */
 export const sidebarBot = (agentId: string) => `[data-testid="sidebar-mochi"][data-agent-id="${agentId}"]`;
-export const sidebarTeam = (teamId: string) => `[data-testid="sidebar-mochi"][data-team-id="${teamId}"]`;
 
 /** An expression true once `selector` is drawn, opening "N more at rest" while it is not: a card at rest may wait there. */
 export const sidebarDrawn = (selector: string) =>
@@ -26,13 +25,6 @@ export async function openSidebarBot(page: BrowserPage, agentId: string, timeout
   await page.waitFor(sidebarDrawn(sidebarBot(agentId)), timeoutMs);
   await page.click(sidebarBot(agentId));
   await page.waitFor(`document.querySelector('[data-testid="agents-page"]') && document.querySelector('${sidebarBot(agentId)}')?.getAttribute('aria-current') === 'page'`, timeoutMs);
-}
-
-/** Opens a team's chat on the Mochis page from its entry in the sidebar. */
-export async function openSidebarTeam(page: BrowserPage, teamId: string, timeoutMs?: number): Promise<void> {
-  await page.waitFor(sidebarDrawn(sidebarTeam(teamId)), timeoutMs);
-  await page.click(sidebarTeam(teamId));
-  await page.waitFor(`document.querySelector('[data-testid="agents-page"]')`, timeoutMs);
 }
 
 /** A real right click on `selector`, at its centre: the menu a desktop opens there. */

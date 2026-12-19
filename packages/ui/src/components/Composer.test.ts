@@ -1499,16 +1499,16 @@ test('Send now stops the old turn and starts the follow-up through the core', as
   await waitFor(() => !store.busy);
 });
 
-test('/goal-reviewed is in the slash menu with no experiment on and starts a reviewed goal', async ({ app: _app }) => {
+test('/goal is the one goal row in the slash menu and starts a plain goal', async ({ app: _app }) => {
   await store.open('t-trace');
   await type('/goa');
   await waitFor(() => slashMenu() !== null);
-  expect(slashRows()).toEqual(expect.arrayContaining(['goal', 'goal-reviewed']));
+  expect(slashRows().filter(row => row.startsWith('goal'))).toEqual(['goal']);
   const call = vi.spyOn(store.client!, 'call');
-  await type('/goal-reviewed Rename the empty state');
+  await type('/goal Rename the empty state');
   press('Enter');
-  await waitFor(() => document.querySelector('[data-testid=activity-goal]')?.textContent?.includes('Reviewed goal') === true);
-  expect(call.mock.calls.find(([method]) => method === 'threads.activity.set')?.[1]).toMatchObject({ goal: { objective: 'Rename the empty state', review: true } });
+  await waitFor(() => document.querySelector('[data-testid=activity-goal]')?.textContent?.includes('Goal') === true);
+  expect(call.mock.calls.find(([method]) => method === 'threads.activity.set')?.[1]).toMatchObject({ goal: { objective: 'Rename the empty state' } });
   await store.stop();
   await waitFor(() => !store.busy);
 });

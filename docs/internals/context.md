@@ -230,9 +230,7 @@ disables Boite's automatic triggers and restores the driver's native policy
 for that target. Removing a target restores live inheritance, without copying
 thresholds. The override map replaces the previous map on `settings.set` and
 follows the group's settings home alongside `autoCompact`. The common
-`backgroundCompaction` setting stays local to its machine. Release builds
-read the common switch and per-type overrides as off and preserve their stored
-values for a later Nightly or Dev build.
+`backgroundCompaction` setting stays local to its machine.
 
 All drivers resolve the policy at preparation and before each turn. Idle
 compaction and background copies use the same resolver. A policy change
@@ -613,10 +611,9 @@ summary drops detail, so the dialog asks rather than compacting by itself.
 
 ### Background compaction
 
-`Settings.backgroundCompaction` is available in Nightly and Dev builds and is
-off by default. The owner turns it on in Settings, Experiments, for the machine
-that runs the thread. Settings, System, Automatic compaction holds the
-per-type overrides. An agent can ask for the machine switch with
+`Settings.backgroundCompaction` is off by default. The owner chooses the
+machine in Settings, System. The Automatic compaction card holds both the
+common switch and the per-type overrides. An agent can ask for the machine switch with
 `boite settings request backgroundCompaction true --why "..."`. The setting
 works with the `autoCompact` rule above and does nothing without one. Like
 `deviceStream`, the common switch stays on its machine.
@@ -882,9 +879,6 @@ cancel it. A goal continues through scheduled turns until the agent emits
 after verification. `[BOITE_GOAL_BLOCKED]`, an error or Escape pauses it, and
 so do `GOAL_TURNS_WITHOUT_CLAIM` (20) goal turns in a row without either marker
 (`packages/core/src/activity.ts`); a resume or a new goal counts again from zero.
-`/goal2` turns that marker into a claim that a fresh reviewer conversation
-must pass, and keeps a checklist of the user's requests that each turn hears
-([reviewed goals](goals.md#the-checklist)).
 A blocked goal is marked `blocked`: the bar asks for an answer, and the user's
 next message, other than a native `/command`, resumes the goal once that reply's
 turn ends. Escape also pauses a loop between runs. The activity bar has pause, resume,

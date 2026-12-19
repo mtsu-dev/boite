@@ -19,7 +19,7 @@ export function mayMoveMachine(store: Store, method: 'threads.moveMachines' | 't
 /** A Drafts conversation has no project folder to take along: the core refuses it until it moves to a project. */
 export function canMoveToMachine(store: Store, thread: ThreadSummary): boolean {
   return mayMoveMachine(store, 'threads.moveToMachine') && store.core?.features?.threadMachineMove === true && !!store.group
-    && canMove(thread) && !thread.teamId && !thread.councilId && !machineMoveLocks(thread.machineMove)
+    && canMove(thread) && !thread.councilId && !machineMoveLocks(thread.machineMove)
     && store.projects.find((project) => project.id === thread.projectId)?.kind !== 'drafts';
 }
 

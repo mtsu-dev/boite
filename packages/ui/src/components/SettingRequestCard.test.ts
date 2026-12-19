@@ -154,10 +154,9 @@ test('Show in Settings opens the card it names without answering, and Refuse tel
 
 test.each([
   ['cacheKeepalive', 'experiments', 'cache-keepalive', 'advanced', 'System › Keep the prompt cache warm'],
-  ['backgroundCompaction', 'advanced', 'background-compaction', 'experiments', 'Experiments › Background compaction'],
+  ['backgroundCompaction', 'experiments', 'background-compaction', 'advanced', 'System › Background compaction'],
   ['deviceStream', 'advanced', 'device-stream', 'experiments', 'Experiments › Live device stream'],
   ['codexComputerUse', 'advanced', 'codex-computer-use', 'experiments', 'Experiments › Codex Computer Use'],
-  ['autoGoals', 'general', 'agent-replies', 'experiments', 'Experiments › Automatic goals'],
   ['contacts', 'general', 'agents-alone', 'experiments', 'Experiments › Contacts'],
   ['experiment.contacts', 'experiments', 'contacts', 'experiments', 'Experiments › Contacts'],
 ] as const)('a card about %s follows its switch from %s to the current page', async (key, page, section, tab, place) => {
@@ -179,7 +178,7 @@ test.each([
     query<HTMLButtonElement>('[data-testid=setting-show]').click();
     flushSync();
     expect(store.settingsTab).toBe(tab);
-    const anchor = key === 'autoGoals' ? 'auto-goal' : key === 'contacts' ? 'contacts' : section;
+    const anchor = key === 'contacts' ? 'contacts' : section;
     expect(store.settingsSection).toMatchObject({ id: anchor, flash: true });
   } finally {
     store.detach();
@@ -194,7 +193,7 @@ test('the app tells its core its language, and only an experiment with a switch 
     await vi.waitFor(async () => expect((await client.call('agent.settings', { threadId: 't-trace' })).app).toEqual({ language: 'en', device: null, client: null }));
     const read = await client.call('agent.settings', { threadId: 't-trace' });
     // A finished feature is not a setting any more: it has no reading and no card, an old switch left in storage too.
-    expect(read.settings.filter((reading) => reading.key.startsWith('experiment.')).map((reading) => [reading.key, reading.value])).toEqual([['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false], ['experiment.work-details', false], ['experiment.design', false], ['experiment.raw-audio', false], ['experiment.project-categories', false]]);
+    expect(read.settings.filter((reading) => reading.key.startsWith('experiment.')).map((reading) => [reading.key, reading.value])).toEqual([['experiment.draft-backdrop', false], ['experiment.session-import', false], ['experiment.work-details', false], ['experiment.design', false], ['experiment.raw-audio', false], ['experiment.project-categories', false]]);
     await expect(client.call('settings.request', { threadId: 't-trace', reason: 'x', key: 'experiment.resident-agents', value: true })).rejects.toThrow('no longer an experiment');
     // An id that left the registry is no setting at all.
     await expect(client.call('settings.request', { threadId: 't-trace', reason: 'x', key: 'experiment.whip', value: true })).rejects.toThrow('is not a setting an agent may ask about');

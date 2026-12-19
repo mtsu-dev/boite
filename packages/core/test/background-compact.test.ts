@@ -14,9 +14,9 @@ let h: TestCore;
 const saved = { compact: { ...AUTO_COMPACT }, background: { ...BACKGROUND_COMPACT } };
 beforeEach(async () => {
   AUTO_COMPACT.settleMs = 20;
-  // Echo reads 100 tokens plus one per character: a limit of 1000 starts a copy from 850.
+  // Echo reads 100 tokens plus one per character. A limit of 1000 starts a copy from 800.
   BACKGROUND_COMPACT.minTokens = 0;
-  h = await startTestCore();
+  h = await startTestCore({ version: '2.1.0', agentDefaults: 'boot' });
 });
 afterEach(async () => {
   await h.stop();

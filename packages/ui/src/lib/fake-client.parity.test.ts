@@ -287,7 +287,7 @@ test('an agent reaches only its own methods on its own thread and hears only its
   expect((await client.call('settings.get', {})).muteAgents).toBe(before.muteAgents);
 });
 
-test('an agent hears its own thread and its project\'s board only, as server.ts broadcast', async () => {
+test('an agent hears its own thread and its project\'s todos only, as server.ts broadcast', async () => {
   const { FakeContext } = await import('./fake-client/context');
   const { seed } = await import('./fake-client/seed');
   const ctx = new FakeContext({ delayMs: 0, principal: 'agent', agentThreadId: 't-trace' });

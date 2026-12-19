@@ -291,7 +291,7 @@ test('the hold names only the contacts mailing outside a shared project, and tru
   expect((await b.c.call('threads.get',{threadId:b.t.id})).contactHold).toBeNull();
   // The association's mail keeps its captured authority, and its live limits still apply.
   expect(b.h.core.sharedAccess.bound(b.t.id)?.job.sharedProjectId).toBe(shared);
-  await b.c.call('sharedProjects.configure',{sharedProjectId:shared,board:true});
+  await b.c.call('sharedProjects.configure',{sharedProjectId:shared,compute:{enabled:false,profiles:[],permissionMode:'default',maxConcurrent:1}});
   expect(()=>b.h.core.sharedAccess.assertTurn(b.t.id)).toThrow('shared file policy');
 },30000);
 
@@ -400,7 +400,7 @@ test('SEC-01 consumed associations intersect their live authority instead of rep
   expect([bound,...bound.additional!].map(binding=>binding.job.sharedProjectId)).toEqual([first,second]);
   writeFileSync(join(b.path,'ordinary.txt'),'Project data');
   expect(await b.c.call('files.read',{threadId:b.t.id,path:'ordinary.txt'})).toMatchObject({kind:'text',text:'Project data'});
-  await b.c.call('sharedProjects.configure',{sharedProjectId:first,board:true});
+  await b.c.call('sharedProjects.configure',{sharedProjectId:first,compute:{enabled:false,profiles:[],permissionMode:'default',maxConcurrent:1}});
   expect(()=>b.h.core.sharedAccess.assertTurn(b.t.id)).toThrow('shared file policy');
   expect(await thrown(b.c.call('files.read',{threadId:b.t.id,path:'ordinary.txt'}))).toThrow('shared file policy');
 },30000);

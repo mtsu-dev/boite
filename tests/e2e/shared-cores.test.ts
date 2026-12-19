@@ -16,7 +16,7 @@ test.each(['unsubscribe','disconnect'] as const)('a member lease closes after it
     await m.client.call('sharedProjects.decide',{sharedProjectId:scope.sharedProjectId,accept:true,requestId:'accept-lease'});
     await a.client.call('sharedProjects.subscribe',{...scope,enabled:true});
     expect(subscriptions.leases.size).toBe(1);
-    await m.client.call('sharedProjects.configure',{sharedProjectId:scope.sharedProjectId,board:true});
+    await m.client.call('sharedProjects.configure',{sharedProjectId:scope.sharedProjectId,computeThreadId:m.threadId,compute:{enabled:true,profiles:['conversation'],permissionMode:'default',maxConcurrent:5}});
     await waitFor(()=>a.h.core.sharedProjects.require(scope.sharedProjectId).access[1].revision===m.h.core.sharedProjects.require(scope.sharedProjectId).access[1].revision);
     if(action==='disconnect') a.client.close();
     else await a.client.call('sharedProjects.subscribe',{...scope,enabled:false});
@@ -27,7 +27,7 @@ test.each(['unsubscribe','disconnect'] as const)('a member lease closes after it
   } finally {await f.close();}
 },30000);
 
-test('two owners associate a group member, exchange human letters, share a board and consume an attested Git result', async () => {
+test('two owners associate a group member, exchange human letters and consume an attested Git result', async () => {
   const f = await sharedCores(), {a, b, member: m} = f;
   try {
     const offer = a.h.core.contacts.find(b.coreId)!.offers.find(p => p.sharedProject?.coreId === m.coreId);
@@ -49,16 +49,6 @@ test('two owners associate a group member, exchange human letters, share a board
     const human = await a.client.call('contacts.sendHuman', {threadId: a.threadId, to: remote.ref.address, text: 'Check the shared patch', requestId: 'human-member'});
     await waitFor(() => m.h.core.coordination.get(m.threadId).messages.some(l => l.id === human.id));
     expect(m.h.core.coordination.get(m.threadId).messages.find(l => l.id === human.id)?.origin).toBe('contact-human');
-    for (const s of [a, m]) await s.client.call('sharedProjects.configure', {sharedProjectId: scope.sharedProjectId, board: true});
-    const add = await a.client.call('sharedBoard.apply', {...scope, command: {kind: 'add', requestId: 'add', cardId: 'card', text: 'Shared patch'}});
-    expect((await m.client.call('sharedBoard.get', scope)).kind).toBe('snapshot');
-    const worker = await m.client.call('threads.create', {projectId: m.ref.projectId, providerId: 'echo', accountId: m.accountId, title: 'Board worker'});
-    const workerRef = (await m.client.call('sharedProjects.threads', scope)).threads.find(t => t.ref.project.coreId === m.coreId && t.ref.threadId === worker.id)!.ref;
-    const claim = await m.client.call('sharedBoard.apply', {...scope, command: {kind: 'claim', requestId: 'claim', cardId: 'card', expectedRevision: add.revision, worker: workerRef}});
-    expect(claim.outcome).toBe('applied');
-    const release = await m.client.call('sharedBoard.apply', {...scope, command: {kind: 'release', requestId: 'release', cardId: 'card', claimId: claim.card!.assignment!.claimId}});
-    expect(['queued', 'applied']).toContain(release.outcome);
-    await waitFor(() => a.h.core.sharedBoard.journal.snapshot(scope.sharedProjectId).cards[0]?.assignment === null);
     await m.client.call('sharedProjects.configure', {sharedProjectId: scope.sharedProjectId, computeThreadId: m.threadId, compute: {enabled: true, profiles: ['conversation'], permissionMode: 'default', maxConcurrent: 5}});
     const guard = m.h.core.sharedCompute.guardStart;
     m.h.core.sharedCompute.guardStart = async (ctx, ref, job) => {
@@ -84,9 +74,6 @@ test('two owners associate a group member, exchange human letters, share a board
     await f.git(a.h, a.path, 'checkout', '-b', 'integration-result');
     await f.git(a.h, a.path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'cherry-pick', result.commit);
     expect(readFileSync(join(a.path, 'shared-result.txt'), 'utf8')).toBe('verified on the worker\n');
-    await a.client.call('sharedBoard.apply', {...scope, command: {kind: 'remove', requestId: 'remove', cardId: 'card'}});
-    const page = await m.client.call('sharedBoard.get', scope);
-    expect(page.kind === 'snapshot' && page.tombstones.some(t => t.id === 'card')).toBe(true);
     await b.client.call('contacts.revoke', {coreId: a.coreId, projectId: m.ref.projectId, machine: m.coreId});
     await waitFor(() => m.h.core.sharedProjects.require(scope.sharedProjectId).state === 'revoked');
     expect(await thrown(a.client.call('sharedProjects.read', {...scope, target: remote.ref}))).toThrow();
@@ -122,12 +109,12 @@ test('a member initiates the association, survives restart and cancels only its 
     const scope = {threadId: m.threadId, sharedProjectId: offered.shared.id};
     const agent = await connect(m.h.url, m.h.core.agents.tokenFor(m.threadId)); clients.push(agent);
     expect((await agent.call('sharedProjects.threads', scope)).threads.some(t => t.ref.project.coreId === a.coreId)).toBe(true);
-    expect(await thrown(agent.call('sharedProjects.configure', {sharedProjectId: offered.shared.id, board: true}))).toThrow('agent');
+    expect(await thrown(agent.call('sharedProjects.configure', {sharedProjectId: offered.shared.id, compute: {enabled: false, profiles: [], permissionMode: 'default', maxConcurrent: null}}))).toThrow('agent');
     expect(await thrown(agent.call('sharedProjects.threads', {...scope,threadId:'another-source'}))).toThrow(m.threadId);
     const {grant} = await m.client.call('pairing.grant', {});
     const phone = await connect(m.h.url, '', {grant,client:{name:'Fixture phone',version:'test'}}); clients.push(phone);
     expect((await phone.call('sharedProjects.get', scope)).shared.state).toBe('active');
-    expect(await thrown(phone.call('sharedProjects.configure', {sharedProjectId:offered.shared.id,board:true}))).toThrow();
+    expect(await thrown(phone.call('sharedProjects.configure', {sharedProjectId:offered.shared.id,compute:{enabled:false,profiles:[],permissionMode:'default',maxConcurrent:null}}))).toThrow();
     const letter = await phone.call('contacts.sendHuman', {threadId:m.threadId,to:{coreId:a.coreId,threadId:a.threadId},text:'Member owner requests a check',requestId:'reverse-human'});
     await waitFor(() => a.h.core.coordination.get(a.threadId).messages.some(l => l.id === letter.id));
     expect(a.h.core.coordination.get(a.threadId).messages.find(l => l.id === letter.id)?.from.sharedThread?.project).toEqual(m.ref);

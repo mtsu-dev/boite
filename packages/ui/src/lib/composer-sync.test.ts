@@ -948,21 +948,20 @@ test('words and file names that read like a local file id still reach the core, 
     text: 'Box "local:cache" note', attachments: [{ name: file.name }], queued: [{ text: 'Queued "local:cache" note' }] }));
 });
 
-test('a /goal2 queued offline runs as a reviewed goal after a restart', async () => {
+test('a /goal queued offline runs as a goal after a restart', async () => {
   const desk = await device('desk', new FakeClient({ delayMs: 0 }));
   let phone = await device('phone', desk.client.composerPeer({ delayMs: 0, principal: 'session' }));
   phone.client.drop();
   await phone.client.settled();
-  queue(phone.store, 't-trace', '/goal2 Ship the release');
+  queue(phone.store, 't-trace', '/goal Ship the release');
   stores.splice(stores.indexOf(phone.store), 1);
   phone.store.detach();
   phone.client.close();
   phone = await device('phone', desk.client.composerPeer({ delayMs: 0, principal: 'session' }));
-  await vi.waitFor(() => expect(phone.store.composerStates['t-trace']?.queued).toMatchObject([{ text: '/goal2 Ship the release' }]));
+  await vi.waitFor(() => expect(phone.store.composerStates['t-trace']?.queued).toMatchObject([{ text: '/goal Ship the release' }]));
   await phone.store.sendQueuedNow('t-trace');
   await vi.waitFor(async () => expect((await phone.client.call('threads.get', { threadId: 't-trace' })).activity?.goal)
-    .toMatchObject({ objective: 'Ship the release', review: expect.anything() }));
-  expect(await delivered([desk, phone], 't-trace')).not.toContain('/goal2 Ship the release');
+    .toMatchObject({ objective: 'Ship the release' }));
 });
 
 

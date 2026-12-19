@@ -157,8 +157,8 @@ shared project.
 Link a project joins one of your projects with one of theirs, and the other
 owner must Accept. Manage then has three tabs:
 
-- Sharing: the shared board, once both owners turn on Share this board, and
-  Lend this machine, off by default, to run the other owner's jobs here.
+- Sharing: turn on Lend this machine to run the other owner's jobs here.
+  This switch is off by default.
 - Tasks: start a job on a host that lends its machine, and read its result.
   The host uses its own accounts and permissions.
 - Protection: secret files are blocked by default. The host reads Access

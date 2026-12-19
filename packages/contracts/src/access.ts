@@ -75,7 +75,6 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'contacts.sendHuman', // A paired human sends a contact letter, never an agent impersonation or host approval.
   // Exact associated-project views and connection-owned invalidations; administration remains owner-only.
   'sharedProjects.list', 'sharedProjects.get', 'sharedProjects.threads', 'sharedProjects.search', 'sharedProjects.read', 'sharedProjects.subscribe',
-  'sharedBoard.get', 'sharedBoard.apply', 'sharedBoard.start', // Board actions on a paired phone recheck bilateral consent and its canonical local worker.
   'sharedCompute.models', 'sharedCompute.list', 'sharedCompute.get', 'sharedCompute.send', 'sharedCompute.cancel', // Paired humans follow and cancel scoped jobs; admission and host policy stay owner/agent-only.
   'sharedAccess.get', // Sanitized activity of an explicit association; host paths, overrides and reviewer configuration stay owner-only.
   // Dictation uses the owner's configured engine. Devices cannot change paths or credentials.
@@ -174,8 +173,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // A phone can manage continued prompts in the same thread it can already send to.
   'threads.activity.set',
   'threads.activity.control',
-  // The project board on a phone: the cards are the user's own list, and a card started there is a `/goal2`
-  // the phone could already start by hand. `done` and removal stay the user's, which a paired device is.
+  // The project's todo list on a phone: the cards are the user's own list. `done` and removal stay the user's, which a paired device is.
   'todos.list', 'todos.add', 'todos.update', 'todos.remove',
   // The project's incidents are the owner's own register; a paired device is the owner's.
   'incidents.list', 'incidents.create', 'incidents.update',
@@ -230,11 +228,6 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'turns.start',
   // Paired phones can send the same user follow-ups as the owner's composer.
   'turns.steer',
-  // The owner's team chats on a phone (docs/internals/teams.md). The list names the teams and their members,
-  // whose chats the device already reads as threads; a post is the owner's, as `turns.start` is,
-  // and wakes only the bots the core's routing picks. Creating, pausing, archiving and membership stay the owner's.
-  'teams.list',
-  'teams.post',
   // The owner's councils on a phone (docs/internals/council.md): the salon is a thread the device already reads; a post, Close the round
   // and Stop act as the owner's salon buttons do. Starting a council or a new round stays the owner's or an agent's.
   'council.list',
@@ -355,7 +348,6 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'client.desktopExperiments',
   'group.updated', // Invalidation only; group.get applies the device read policy.
   'group.presence', // Invalidation only, as group.updated: a device reads its own dates.
-  'teams.changed', // A team's id and version only; the device reads it again with teams.list.
   'council.changed', // A council's ids and version only; the device reads it again with council.get.
   'providers.updated', 'providers.installProgress', 'providers.probed', 'providers.catalogsDropped',
   'plugins.uiUpdated', // A digest only; the device reads the interfaces again with plugins.ui.
@@ -431,14 +423,6 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['council.list', 'the councils its own thread started'],
   ['council.table', 'the scores of a council its own thread started'],
   ['council.stop', 'stop a council its own thread started, never another'],
-  // Teams (docs/internals/teams.md): a bot reaches the teams it is a member of, filtered to the posts it may see.
-  ['teams.list', 'the teams its own mochi is a member of, with their members'],
-  ['teams.read', 'the posts of a team of its own mochi that it may see: group posts and its own private ones'],
-  ['teams.say', 'a group post in a team of its own mochi, as that mochi; wakes only the members it names'],
-  ['teams.dm', 'a private post in a team of its own mochi to one member or the owner'],
-  ['teams.propose', 'a card asking the owner to create a team; nothing is created until the owner applies it'],
-  ['teams.invite', 'a card asking the owner to add a mochi to one of its teams; nobody joins until the owner applies it'],
-  ['teams.leave', 'a card asking the owner to take its own mochi out of a team; it stays until the owner applies it'],
   ['workflows.get', 'one run of its own thread, or of its parent for a step'],
   ['workflows.check', 'validating a plan against its own profiles, without starting anything'],
   ['workflows.start', 'a graph of child threads on its own model or its owner-approved profiles, with concurrency set in its plan'],
@@ -455,9 +439,6 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['sharedProjects.search', 'scoped descriptors and chat only where the host grants readThreads'],
   ['sharedProjects.read', 'a canonical thread of one associated endpoint under destination readThreads'],
   ['sharedProjects.subscribe', 'connection-owned invalidations for its own source thread and exact association'],
-  ['sharedBoard.get', 'board projection of its own associated project under both current consents'],
-  ['sharedBoard.apply', 'durable edits and authority claims; agents cannot confirm or delete cards'],
-  ['sharedBoard.start', 'only its own accepted worker claim, with host execution protection and idempotent start'],
   ['sharedCompute.models', 'only routes explicitly offered for its associated project; no account credentials'],
   ['sharedCompute.start', 'host-opted delegation from its authenticated project thread, under host permissions and resources'],
   ['sharedCompute.list', 'only its source jobs in this association'],
@@ -581,7 +562,6 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['incidents.list', "its own project's incidents, to read a `!123` it was given or one it may already have reported"],
   ['incidents.create', 'reporting what broke or what it had to work around, in its own project; the core sets reporter, machine and thread'],
   ['incidents.update', 'taking, noting and resolving with an explanation an incident of its own project; the core records the agent as the actor'],
-  ['threads.goal.track', "a reviewed goal on its own thread whose objective is the user's last prompt verbatim, when that prompt holds several requests; refused unless the user turned Automatic goals on"],
   ['git.status', 'what it changed in the working directory, without spawning a git of its own'],
   ['git.diff', 'both sides of one file, for the same reason'],
   ['files.changes', 'outside Git, what it changed in the working directory, read from its own calls'],
@@ -756,12 +736,9 @@ function pluginRefusal(method: RpcMethodName, granted: readonly PluginPermission
   }
   const narrowed = deviceParamsRefusal(method, params, 'plugins');
   if (narrowed !== null) return refuse(narrowed);
-  const read = params as { archived?: unknown; sharedProjectId?: unknown } | null | undefined;
+  const read = params as { archived?: unknown } | null | undefined;
   if (method === 'threads.archive' && read?.archived === false) {
     return refuse('threads.archive: a plugin only archives; archived must be true or absent, restoring is for the owner only');
-  }
-  if ((method === 'todos.update' || method === 'todos.remove') && read?.sharedProjectId !== undefined) {
-    return refuse(`${method}: sharedProjectId is not for plugins; a shared board is open to the people it is shared with`);
   }
   return null;
 }
@@ -787,7 +764,7 @@ export function eventThreadId(payload: unknown): string | null {
 
 /**
  * Of the events `mayHearEvent` lets an agent hear, those about the thread its
- * token names (`threadId`, null when unbound), and the board of that thread's
+ * token names (`threadId`, null when unbound), and the todo list of that thread's
  * project, which `projectOf` reads.
  */
 export function agentHearsEvent(name: RpcEventName, payload: unknown, threadId: string | null, projectOf: (threadId: string) => string | null): boolean {

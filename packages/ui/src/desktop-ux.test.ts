@@ -15,8 +15,6 @@ import { clampPanel, panelSibling, rightPanel } from './lib/right-panel.svelte';
 import { contactsRail } from './lib/contacts-rail.svelte';
 import { AgentsView, openAgent } from './lib/agents.svelte';
 import { saveAgent } from './lib/agent-menu';
-import { teamsOf } from './lib/teams.svelte';
-import { botEngine } from './lib/agents-view.svelte';
 import { inbox } from './lib/inbox.svelte';
 import { announcements } from './lib/announcements.svelte';
 import { projectThreadView } from './lib/project-threads.svelte';
@@ -277,20 +275,16 @@ test("a docked side panel leaves the list column alone: the thread list beside a
   }
 });
 
-test('the Mochis category lists what needs you first, then what works, then the rest, teams first among equals; its chip stays folded; a card moved with the keyboard keeps its place on this device', async () => {
-  writeExperiments(['teams']);
+test('the Mochis category lists what needs you first, then what works, then the rest; its chip stays folded; a card moved with the keyboard keeps its place on this device', async () => {
+  writeExperiments(['resident-agents']);
   localStorage.removeItem('boite.rail.order');
   await mountOnFake('/?fake=1&agents=1');
   try {
-    const view = AgentsView.of(store);
-    await view.refresh();
-    const [first] = view.snapshot!.profiles;
-    await store.client!.call('teams.create', { name: 'Release crew', members: [first!.id] });
     const keyOf = (entry: HTMLElement) => entry.dataset['railId']!.split(':').slice(1).join(':');
     const cards = () => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochis-category] [data-testid=sidebar-mochi-card]')];
     const keys = () => cards().map(keyOf);
     const stateOf = (card: HTMLElement) => card.querySelector<HTMLElement>('[data-testid=sidebar-mochi]')!.dataset['state']!;
-    await waitFor(() => keys().some(key => key.startsWith('team:')) && cards().some(card => stateOf(card) === 'waiting') && cards().some(card => stateOf(card) === 'working'));
+    await waitFor(() => cards().some(card => stateOf(card) === 'waiting') && cards().some(card => stateOf(card) === 'working'));
     // The category sits over the project cards, under For you.
     const category = query('[data-testid=sidebar-mochis-category]');
     expect(category.compareDocumentPosition(query('[data-testid=project]')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -300,8 +294,6 @@ test('the Mochis category lists what needs you first, then what works, then the 
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     expect(ranks).toContain(0);
     expect(query('[data-testid=sidebar-mochis-toggle] .fold-count').textContent).toBe(String(cards().length));
-    // Untouched, the team leads the cards at rest.
-    expect(keys().find((_key, index) => ranks[index] === 2)).toMatch(/^team:/);
     // A busy mochi says what it does under its name: the step of its turn, or that it waits on you, in the waiting colour.
     const card = (name: string) => cards().find(item => item.querySelector('.name')?.textContent === name)!;
     expect(card('Nova').querySelector('[data-testid=sidebar-mochi-live]')?.textContent).toContain('Run the UI tests');
@@ -483,7 +475,6 @@ test("the Mochis head's + says its menu is open only while the menu is its own",
   try {
     await waitFor(() => document.querySelector('[data-testid=sidebar-mochi]') !== null);
     const add = query<HTMLButtonElement>('[data-testid=sidebar-mochis-add]');
-    // Teams are off: it promises the mochi its menu offers, not a team.
     expect(add.getAttribute('aria-label')).toBe(strings.agents.newAgent);
     expect(add.getAttribute('title')).toBe(strings.agents.newAgent);
     expect(add.getAttribute('aria-expanded')).toBe('false');
@@ -506,70 +497,12 @@ test("the Mochis head's + says its menu is open only while the menu is its own",
   }
 });
 
-test("with no mochi or team yet, the Mochis head still shows its +: the way to make the first one", async () => {
+test("with no mochi yet, the Mochis head still shows its +: the way to make the first one", async () => {
   writeExperiments(['resident-agents']);
   await mountOnFake('/?fake=1');
   await waitFor(() => document.querySelector('[data-testid=sidebar-mochis-add]') !== null);
   expect(document.querySelector('[data-testid=sidebar-mochi]')).toBeNull();
   expect(document.querySelector('[data-testid=sidebar-mochis-resting]')).toBeNull();
-});
-
-test("a right click on a team's sidebar entry opens the team's menu, and its picks reach the team", async () => {
-  writeExperiments(['teams']);
-  await mountOnFake('/?fake=1&agents=1');
-  try {
-    const view = AgentsView.of(store);
-    await view.refresh();
-    const [first] = view.snapshot!.profiles;
-    const created = await store.client!.call('teams.create', { name: 'Menu crew', members: [first!.id] });
-    const teamId = created.id;
-    await waitFor(() => document.querySelector(`[data-testid=sidebar-mochi][data-team-id="${teamId}"]`) !== null);
-    const picture = query<HTMLButtonElement>(`[data-testid=sidebar-mochi][data-team-id="${teamId}"]`);
-    const menu = () => {
-      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 80 });
-      picture.dispatchEvent(event);
-      return event;
-    };
-    expect(menu().defaultPrevented).toBe(true);
-    await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
-    const values = [...document.querySelectorAll<HTMLElement>('[data-testid=context-menu] [data-value]')].map(row => row.dataset['value']);
-    expect(values).toEqual(expect.arrayContaining(['open', 'edit', 'pause', 'archive']));
-    // Pause reaches the team on its machine.
-    query<HTMLButtonElement>('[data-testid=context-menu] [data-value=pause]').click();
-    await waitFor(() => teamsOf(store).teams.find(team => team.id === teamId)?.paused === true);
-    const pick = async (value: string) => {
-      menu();
-      await waitFor(() => document.querySelector(`[data-testid=context-menu] [data-value=${value}]`) !== null);
-      query<HTMLButtonElement>(`[data-testid=context-menu] [data-value=${value}]`).click();
-    };
-    // Open, then Edit, each from the engine settings: the team's chat takes their place, Edit with its dialog filled with the team.
-    botEngine(store);
-    await waitFor(() => document.querySelector('[data-testid=agents-engine-settings]') !== null);
-    await pick('open');
-    await waitFor(() => document.querySelector(`[data-testid=team-chat][data-team-id="${teamId}"]`) !== null && document.querySelector('[data-testid=agents-engine-settings]') === null);
-    botEngine(store);
-    await waitFor(() => document.querySelector('[data-testid=agents-engine-settings]') !== null);
-    await pick('edit');
-    await waitFor(() => document.querySelector<HTMLInputElement>('[data-testid=team-dialog-name]')?.value === 'Menu crew');
-    expect(document.querySelector('[data-testid=agents-engine-settings]')).toBeNull();
-    expect(store.page).toBe('agents');
-    await waitFor(() => picture.getAttribute('aria-current') === 'page');
-    query<HTMLButtonElement>('[data-testid=team-dialog-close]').click();
-    await waitFor(() => document.querySelector('[data-testid=team-dialog]') === null);
-    // A refusal shows in this window.
-    const report = vi.spyOn(store, 'reportError');
-    const call = store.client!.call.bind(store.client!);
-    const refuse = vi.spyOn(store.client!, 'call').mockImplementation(((method: string, params: unknown) => method === 'teams.pause' ? Promise.reject(new Error('refused')) : call(method as never, params as never)) as typeof call);
-    try {
-      await pick('resume');
-      await waitFor(() => report.mock.calls.some(([error]) => (error as Error).message === 'refused'));
-    } finally {
-      refuse.mockRestore();
-      report.mockRestore();
-    }
-  } finally {
-    store.showChat();
-  }
 });
 
 test('typed confirmation supports Enter and cancellation restores focus', async () => {

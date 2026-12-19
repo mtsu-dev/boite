@@ -20,7 +20,7 @@ Nightly or a development build.
 - [Models, effort and speed](models.md) explains what changes when you switch mid-task.
 - [Permissions](permissions.md) shows which actions need your approval.
 - [Context](context.md) covers compaction, queued messages, side questions and edits.
-- [Goals and the project board](goals.md) explains how to track work through review.
+- [Goals](goals.md) explains how to keep an agent working across turns.
 - [Voice notes and dictation](voice.md) covers sending audio and turning speech into text.
 - [Secrets](secrets.md) explains how to give a command a key without putting it in chat.
 - [Usage and limits](usage.md) separates token counts, price estimates and subscription quotas.

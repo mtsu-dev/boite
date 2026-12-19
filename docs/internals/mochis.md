@@ -45,20 +45,20 @@ thread is archived too and read-only; unarchiving the mochi restores it.
 
 ## The page
 
-On a desktop, every mochi and team of every machine sits in the Mochis
+On a desktop, every mochi of every machine sits in the Mochis
 category at the head of the thread list (`SidebarMochis.svelte`, mounted by
 `Sidebar.svelte`), above the project cards; the list stays
 drawn for them before any project (`mochisListed`, `lib/sidebar-mochis.ts`).
 The category is a fold like the project sections (`FoldHeader`, fold
 `mochis` of `projectThreadView`, open by default and kept in the startup
-list's layout; a layout saved before it existed restores it open). With no mochi and no team on any connected machine it is one row instead, of
+list's layout; a layout saved before it existed restores it open). With no mochi on any connected machine it is one row instead, of
 the fold headers' height: the Mochis glyph and label as a button to the Mochis
 page (its tooltip is `sidebar.mochis.none`) and the owner's `+`, with no count,
 chevron or paragraph; the fold's open state is kept for when a card arrives. Its header
 counts the cards and carries, folded or open, a "Your turn N" chip for the
 cards that wait on the user or failed (`asksCount`). How each stands comes from
-`railBotState` (`lib/app-rail.ts`, which the phone's mochi list reads too); a
-team stands as its chat. Each card (`MochiCard.svelte`) has a project card's
+`railBotState` (`lib/app-rail.ts`, which the phone's mochi list reads too).
+Each card (`MochiCard.svelte`) has a project card's
 surface: its robot in its state ring, its name, a line (`mochiLine`) with the
 step (`liveActivity`) and a timer from the turn's start, the question in
 `--color-live`, the failure in `--color-danger`, or at rest Paused, its next
@@ -86,16 +86,14 @@ reader per machine: a machine that joins the group while it is open takes its
 own, the others do not read again, and one that leaves gives its reader back.
 A card at rest without
 desk threads and not on screen past the fourth (`RESTING_SHOWN`) folds under
-"N more at rest" (`FoldMore`, `restingLabel`), open for the session. Teams lead
-among equals, then pinned mochis, then mochis by creation; a card dragged up or
-down 6 px reorders mochis and teams together (`QuotaReorder`), and the arrow
+"N more at rest" (`FoldMore`, `restingLabel`), open for the session. A card dragged up or
+down 6 px reorders mochis (`QuotaReorder`), and the arrow
 keys, Home and End move the focused one within the group it is drawn in
 (`moveInGroup`). The order stays on the device under `boite.rail.order`
-(`lib/rail-order.svelte.ts`), keyed `machineId:bot:id` or `machineId:team:id`;
+(`lib/rail-order.svelte.ts`), keyed `machineId:bot:id`;
 a drag across groups only changes that saved order. The header's `+` makes a
-mochi, a team or opens the mochi engine; a right click or a long press on a
-card opens the row menu below, a team's its chat's (`teamMenuItems`, loaded
-with the Teams chunk).
+mochi or opens the mochi engine. A right click or a long press on a
+card opens the row menu below.
 
 The category heads the list's scroller, and its height changes on its own: a
 turn that ends folds a card at rest away, one that starts brings a folded card
@@ -114,7 +112,7 @@ elsewhere is not held: the row clicked below stays put.
 
 A mochi's own conversation is listed in Activity only while it asks the user
 (`activityEvents`, `contracts/src/activity.ts`): a question, a permission or a
-setting, mochi setting or team card. Its picture says the rest of how it
+setting or mochi setting card. Its picture says the rest of how it
 stands. The row's verb opens it through `workspace.select`, which takes a
 mochi's thread to the Mochis page (`Threads.pageOf`).
 
@@ -640,7 +638,7 @@ eight sections, in this order:
    ([findings](#findings)), its routines and reminders.
 6. Threads and delegation: project work in project threads (`boite delegate
    spawn --project`, `boite thread new`), steering and answering them, its
-   desk; then the Teams lines (`TEAM_GUIDE`) when the build runs Teams.
+   desk.
 7. Boite tools: `boite help`, the browser, secrets, `boite state`; then the
    machine's skills, the logs hint and plugin lines.
 8. Settings: proposing a change with `boite settings mochi request` as soon as
@@ -786,8 +784,8 @@ characters), up to five projects entrusted to it, and `Paused.` when it is:
 The section's first line says to write to one only for work that is its own:
 `boite send <address> <text>` wakes it, and `boite threads read <address>`
 shows what it is doing, which is the detail a skill's file would hold. Handing work over stays an explicit letter: nothing routes work to a
-mochi by its role, and a team post still wakes no mochi
-([teams](teams.md#routing)). The mochi itself, archived mochis and mochis
+mochi by its role.
+The mochi itself, archived mochis and mochis
 without a conversation are left out. The section stops at
 `ROSTER_TEXT_MAX` (3,000 characters), then counts the
 mochis it left out. A mochi alone has no section, and the hash leaves it out
@@ -815,13 +813,13 @@ reach still governs letters, as for any thread.
 
 A mochi has one thread and, in it, one provider session that only compaction
 shortens. `agents.session.new` (`agents/new-session.ts`) ends that session and
-keeps everything else: MEMORY.md, the brain, routines, desk, settings, teams
+keeps everything else: MEMORY.md, the brain, routines, desk, settings
 and the thread with its whole history. The mochi asks for it with `boite mochi
 new-session [--note <text>]` (its own thread only, `AGENT_METHODS`), the owner
 with the same command and `--thread <id>`, or the RPC with `agentId`.
 
 It stays the same thread on purpose: the thread is the mochi's address
-(`agentSessionId`, desk rows, team letters, entrustments, notifications and the
+(`agentSessionId`, desk rows, entrustments, notifications and the
 page all point at it), and a compaction, an account switch or a move already
 start a fresh session in place. A second thread would have to move all of that.
 
@@ -1689,7 +1687,7 @@ step. An answer without the sections is read whole as its report
   past its limit is forgotten before its stop, so that stop stays a failure.
 
 A pass does not start while the mochi or every mochi is paused, its provider
-is off, its budget is spent, or its team is enabled and paused
+is off, its budget is spent, or its subagents are enabled and paused
 (`AgentRuntime.passHeld`): the occurrence reads `skipped`. Unlike a wake, it
 starts beside a busy thread and after Stop on the mochi's thread, since
 routines are the owner's schedule.
@@ -2210,10 +2208,7 @@ signed-in account to run <mochi>; sign in there first". It also refuses a mochi 
 it already holds from another request, and a built-in mochi whose kind it
 already has live. The source refuses a move to itself, to a machine outside
 the group, of an archived mochi, and of a mochi whose thread or a sub-thread has a
-turn running or queued (`reason: 'turn-in-flight'`). A mochi in a team moves with
-its membership: it stays the same member, the machine holding each team hears
-where it went, and posts still waiting for it wake it there
-([teams](teams.md#a-member-that-moves)).
+turn running or queued (`reason: 'turn-in-flight'`).
 
 The target creates the mochi and a new thread whose earlier turns are the
 carried excerpts; its first turn sends them to a fresh session, as a fork
@@ -2433,12 +2428,7 @@ opened the screen, first in `agentIds`. A mochi is `blocked` when it is
 built-in (`builtin`); when its thread or a thread below it runs or is queued,
 or a memory pass or the nightly tidy runs on it (`busy`); when a question, a
 decision card or a permission waits on one of those threads, which archiving
-would drop (`waiting`); while it moves or waits to (`moving`); and when it is in
-a team another machine holds (`team-elsewhere`), whose places only that machine
-changes: the reason says to take it out of that team there, or to merge before
-moving, since a merged mochi moves with its team places
-([teams](teams.md#a-member-that-moves)). Taking a place over at a remote holder
-would need a `team.*` request the holder answers, with an undo; there is none. A
+would drop (`waiting`) or while it moves or waits to (`moving`). A
 plan has `problems` when the
 merged mochi would pass what one mochi holds: 8 lines in a rights list, 30
 notebooks, 50 skills, routines, triggers or projects, 3 mailboxes, 32,000 characters of
@@ -2464,8 +2454,7 @@ its own id, thread and conversation:
   had none;
 - account grants given to all of them, or to `into` for its account; connector
   choices (`mcp.gatherChoices`), decision books, waiting facts, the desk and
-  followed group threads go to it; entrusted threads are reassigned; team
-  places are taken by it, one per team (`teams.mergeMembers`);
+  followed group threads go to it. Entrusted threads are reassigned.
 - routines copied as `<old name>: <routine>`; the first morning brief stays,
   any other becomes a plain routine and is off; a paused mochi's routines and
   triggers are off. Triggers change hands with their id, address and secret;
@@ -2532,10 +2521,9 @@ their archived conversations too (`formerThreads`).
 undo. `agents.merge.undo` (`{agentId, requestId?}`) is refused with the reason
 in `undo`: an old or the merged mochi was deleted (`gone`), an old one was
 restored by hand (`restored`), the merged one went into another merge
-(`merged-again`), it is busy, waits on the user or moves (`busy`), or a team
-would pass its member cap (`team-full`). Otherwise one transaction gives each
-old mochi back its status, its triggers with their switch, its mailboxes, its
-entrusted threads and its team places; what the merged mochi took on since (a
+(`merged-again`), or it is busy, waits on the user or moves (`busy`). Otherwise one transaction gives each
+old mochi back its status, its triggers with their switch, its mailboxes and its
+entrusted threads. What the merged mochi took on since (a
 trigger, a mailbox, an entrusted thread, a desk row) and every fact still
 waiting for it go to `into`, except a Mail trigger, which stays with the
 mailbox it reads. The merged

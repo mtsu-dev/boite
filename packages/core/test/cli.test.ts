@@ -381,6 +381,7 @@ describe('usage', () => {
     expect(help.err).toContain('projects recoveries');
     expect(help.err).toContain('proof <output-line> <unchecked> [capture]');
     expect(help.err).toContain('mochi new-session');
+    expect(help.err).not.toMatch(/^\s*team\s/m);
     // The mochi card keys notify, watch and morningBrief take one more line; mochi recall, the notebook flags, mochi open and mochi tidy a few; thread recover two;
     // a mochi's decision card (ask --decide) takes five (371 bytes); a mochi's own triggers and its Mail commands, whose detail is in boite mochi mail help, six (399 bytes);
     // changing a workflow on its way (workflow edit|skip|continue, detailed in boite workflow help) one (42 bytes);
@@ -401,11 +402,11 @@ describe('usage', () => {
   });
 
   test('command help works in every spelling and JSON without a core', async () => {
-    for (const command of ['ask', 'thread', 'delegate', 'task', 'settings', 'where', 'workflow', 'window', 'logs', 'team', 'secret', 'mochi', 'report', 'incidents']) {
+    for (const command of ['ask', 'thread', 'delegate', 'task', 'todo', 'settings', 'where', 'workflow', 'window', 'logs', 'secret', 'mochi', 'report', 'incidents']) {
       const env = { [AGENT_ENV.threadId]: '', [AGENT_ENV.coreUrl]: '', [AGENT_ENV.token]: '' };
       const forms = [[command, 'help'], [command, '--help'], ['help', command]];
       const results = await Promise.all(forms.map(args => boite([...args, '--json', '--core', 'http://127.0.0.1:1'], env)));
-      for (const result of results) expect([result.code, result.err]).toEqual([0, '']);
+      for (const [i, result] of results.entries()) expect([result.code, result.err], forms[i]!.join(' ')).toEqual([0, '']);
       expect(new Set(results.map(result => JSON.parse(result.out).help)).size).toBe(1);
       expect(JSON.parse(results[0]!.out).help).toBeString();
       if (command === 'report' || command === 'incidents') {

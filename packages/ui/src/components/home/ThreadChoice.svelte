@@ -29,7 +29,7 @@
   /** Most recent first: the conversation the owner has in mind is likely one they just used. */
   const groups = $derived.by<ProjectGroup[]>(() => {
     const rows = store.threads
-      .filter(thread => !thread.archived && !thread.incognito && !thread.parentThreadId && !thread.teamId && !thread.councilId && thread.id !== skip)
+      .filter(thread => !thread.archived && !thread.incognito && !thread.parentThreadId && !thread.councilId && thread.id !== skip)
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(thread => {
         const project = store.projects.find(entry => entry.id === thread.projectId) ?? null;

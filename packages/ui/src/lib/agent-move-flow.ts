@@ -4,13 +4,12 @@ import { moveEnded, moveRefusedForGood, moveRequestId, moveResumable } from './a
 import { openAgent, statusOf, type AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { errorText } from './errors';
-import { bytes, count, projectName } from './format';
+import { bytes, count, listNames, projectName } from './format';
 import { GroupLinks } from './group-links.svelte';
 import type { MenuItem } from './menu';
 import { RpcFailure } from './rpc-error';
 import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
-import { listNames } from './teams.svelte';
 import { listedName, workspace, type Machine } from './workspace.svelte';
 import { workFolderWords } from './work-folder';
 

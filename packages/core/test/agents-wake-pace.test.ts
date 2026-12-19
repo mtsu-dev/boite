@@ -150,15 +150,13 @@ test('a turn after which the thread goes on by itself is not told: next turn sen
   const goal = spyOn(h.core.activity, 'get').mockReturnValue({ goal: { status: 'active' } } as ThreadActivity);
   try {
     await emit(as('trn_goal'));
-    goal.mockReturnValue({ goal: { status: 'active', review: { phase: 'reviewing' } } } as ThreadActivity);
-    await emit(as('trn_reviewed'));
   } finally { goal.mockRestore(); }
   await emit({ ...as('trn_pull_request_failed', 'pull-request'), status: 'error' });
   expect(keys()).not.toContain('turn:trn_pull_request');
   expect(keys()).not.toContain('turn:trn_coordination');
   expect(keys()).not.toContain('turn:trn_goal');
-  // A background job's end, a goal waiting on its reviewer and any failure are where the thread stopped.
-  expect(keys()).toEqual(expect.arrayContaining(['turn:trn_background', 'turn:trn_reviewed', 'turn:trn_pull_request_failed']));
+  // A background job's end and any failure are where the thread stopped.
+  expect(keys()).toEqual(expect.arrayContaining(['turn:trn_background', 'turn:trn_pull_request_failed']));
   expect(turnFacts().map(fact => fact.key)).toContain('turn:trn_pull_request_failed');
   told.mockRestore();
 }, 30_000);

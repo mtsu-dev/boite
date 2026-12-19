@@ -297,15 +297,14 @@
 
   function pickPanel(id: string): void {
     const thread = store.openThread;
-    if (id === 'terminal-toggle' || id === 'board-toggle' || id === 'coordination') note(id);
+    if (id === 'terminal-toggle' || id === 'coordination') note(id);
     if (id === CLOSE_TAB) { if (active) void closeTabs(panel, 'close', active.id); }
     else if (id === CUSTOMIZE) customizePanels();
     else if (id.startsWith(PLUGIN_TAB)) { const tab = pluginUi.tab(id.slice(PLUGIN_TAB.length)); if (tab) panel.openPluginTab(tab.key, tab.title); }
-    else if (id === 'terminal-toggle' || id === 'board-toggle' || id === 'coordination') {
+    else if (id === 'terminal-toggle' || id === 'coordination') {
       // A phone's sheet covers the chat the drawers and the dialog belong to.
       if (phone) panel.hide();
       if (id === 'terminal-toggle') store.toggleTerminal();
-      else if (id === 'board-toggle') store.toggleBoard();
       else if (thread) openCoordination(store, thread.id);
     } else {
       // A kind already open is gone back to, not opened twice.
