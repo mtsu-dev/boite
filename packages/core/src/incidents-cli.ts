@@ -11,6 +11,18 @@ import type { Incident, IncidentPriority, IncidentStatus } from '@boite/contract
 import { Usage } from './cli-args.ts';
 import type { CoreClient } from './client.ts';
 
+export const INCIDENTS_HELP = `boite report <title> [--body <text>] [--priority P0..P3] [--tag <t>]... [--fingerprint <key>]
+  Report an incident in this project when Incidents is enabled. Repeating an
+  open report's title or fingerprint adds to it.
+boite incidents [list] [--status open,in_progress,resolved] [--query <words>] [--tag <t>]
+boite incidents show <n>             read !n and its history
+boite incidents take|release <n>     take it or let it go
+boite incidents resolve <n> --why <text>   explain the fix (at least 10 characters)
+boite incidents reopen <n> --why <text>    explain why the issue is back
+boite incidents note <n> --why <text>      add a note
+
+A mochi can pass --project <id> to either command for a project granted to it.`;
+
 type Printer = (lines: string[], value: unknown) => void;
 
 interface Options { words: string[]; body?: string; priority?: IncidentPriority; tags: string[]; fingerprint?: string; status?: IncidentStatus[]; query?: string; note?: string }

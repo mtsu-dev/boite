@@ -47,6 +47,8 @@ test('the composer finds the ! word under the caret, never inside a word', () =>
   expect(mentionQueryAt('see !12', 7)).toEqual({ start: 4, query: '12' });
   expect(mentionQueryAt('!', 1)).toEqual({ start: 0, query: '' });
   expect(mentionQueryAt('wow!12', 6)).toBeNull();
+  expect(mentionQueryAt('!0', 2)).toBeNull();
+  expect(mentionQueryAt('!123456789', 10)).toEqual({ start: 0, query: '123456789' });
   expect(insertMention('see !1 now', 4, 6, 123)).toEqual({ text: 'see !123 now', caret: 9 });
 });
 

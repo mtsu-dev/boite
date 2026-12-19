@@ -4,9 +4,9 @@
  * contract's (`packages/contracts/src/incidents.ts`).
  */
 
-import type { Incident, IncidentPriority } from '@boite/contracts';
+import { INCIDENT_MENTION_PATTERN as MENTION, type Incident, type IncidentPriority } from '@boite/contracts';
 
-export { incidentParticipation as participation } from '@boite/contracts';
+export { incidentMentions as mentionIds, incidentParticipation as participation } from '@boite/contracts';
 export type { Incident, IncidentActor, IncidentHistoryEntry, IncidentPriority, IncidentStatus } from '@boite/contracts';
 
 /** Mirrors of the contract's lists, kept local so this file loads before the contract's index exports them. */
@@ -121,16 +121,13 @@ export function incidentActions(incident: Incident): ('claim' | 'release' | 'res
   return ['release', 'resolve'];
 }
 
-/** `!123` at the start of the text or after a space or an opening bracket, never inside a word or a URL. */
-const MENTION = /(^|[\s([{])!(\d{1,7})(?![\w-])/g;
-
 /**
  * The `!` word the caret ends, as the composer's menu asks: the digits typed so
  * far (maybe none), and where the word starts. Null when the caret is elsewhere.
  */
 export function mentionQueryAt(text: string, caret: number): { start: number; query: string } | null {
   const before = text.slice(0, caret);
-  const match = /(^|[\s([{])!(\d{0,7})$/.exec(before);
+  const match = /(^|[\s([{])!((?:[1-9]\d{0,8})?)$/.exec(before);
   if (!match) return null;
   return { start: caret - match[2]!.length - 1, query: match[2]! };
 }
@@ -151,14 +148,6 @@ export function insertMention(text: string, start: number, caret: number, id: nu
   const word = `!${id} `;
   const after = text.slice(caret).replace(/^\d+/, '');
   return { text: text.slice(0, start) + word + after.replace(/^ /, ''), caret: start + word.length };
-}
-
-/** The numbers a text's `!123` mentions name, in order, once each: what a message asks its project for. */
-export function mentionIds(text: string): number[] {
-  if (!text.includes('!')) return [];
-  const seen = new Set<number>();
-  for (const match of text.matchAll(MENTION)) seen.add(Number(match[2]));
-  return [...seen];
 }
 
 export type MentionPart = { text: string } | { text: string; incident: Incident };

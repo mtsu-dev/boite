@@ -400,13 +400,16 @@ describe('usage', () => {
   });
 
   test('command help works in every spelling and JSON without a core', async () => {
-    for (const command of ['ask', 'thread', 'delegate', 'task', 'settings', 'where', 'workflow', 'window', 'logs', 'team', 'secret', 'mochi']) {
+    for (const command of ['ask', 'thread', 'delegate', 'task', 'settings', 'where', 'workflow', 'window', 'logs', 'team', 'secret', 'mochi', 'report', 'incidents']) {
       const env = { [AGENT_ENV.threadId]: '', [AGENT_ENV.coreUrl]: '', [AGENT_ENV.token]: '' };
       const forms = [[command, 'help'], [command, '--help'], ['help', command]];
       const results = await Promise.all(forms.map(args => boite([...args, '--json', '--core', 'http://127.0.0.1:1'], env)));
       for (const result of results) expect([result.code, result.err]).toEqual([0, '']);
       expect(new Set(results.map(result => JSON.parse(result.out).help)).size).toBe(1);
       expect(JSON.parse(results[0]!.out).help).toBeString();
+      if (command === 'report' || command === 'incidents') {
+        expect(JSON.parse(results[0]!.out).help).toContain('boite incidents resolve <n> --why <text>');
+      }
     }
     const client = await harness.connect();
     const finished = client.next('turn.finished', turn => turn.threadId === threadId);

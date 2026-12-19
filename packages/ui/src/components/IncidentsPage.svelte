@@ -444,8 +444,11 @@
   .history li[data-action='resolved'] .what { color: var(--color-success); }
   .history li[data-action='reopened'] .what { color: var(--color-caution); }
 
-  @media (max-width: 720px) {
-    .leave, .heading h1, .fiche .back { display: none; }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .columns.detail { grid-template-columns: minmax(0, 1fr); }
+    .detail .incidents, .head-line, .leave, .heading h1, .fiche .back { display: none; }
+    .fiche { border: 0; padding: var(--space-3); }
+    .page-head { padding: var(--space-3); gap: var(--space-2); }
     .new { min-height: var(--control-touch); }
     .row, .tabs button, .back, .thread-link { min-height: var(--control-touch); }
     .chip { height: 28px; padding: 0 10px; }

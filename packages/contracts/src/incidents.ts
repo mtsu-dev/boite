@@ -200,13 +200,14 @@ export interface IncidentsRpcEvents {
   'incidents.changed': { projectId: ProjectId; incident: Incident; change: IncidentAction; critical: boolean };
 }
 
-/** `!123` in a message: an incident of the conversation's project. Not inside a word or after `!!`. */
-export const INCIDENT_MENTION_PATTERN = /(?<![\w!])!([1-9]\d{0,8})\b/g;
+/** Capture the leading space or opening bracket separately to keep it outside the link. */
+export const INCIDENT_MENTION_PATTERN = /(^|[\s([{])!([1-9]\d{0,8})(?![\w-])/g;
 
 /** The incident numbers a text mentions, in order, without repeats. */
 export function incidentMentions(text: string): number[] {
+  if (!text.includes('!')) return [];
   const seen = new Set<number>();
-  for (const match of text.matchAll(INCIDENT_MENTION_PATTERN)) seen.add(Number(match[1]));
+  for (const match of text.matchAll(INCIDENT_MENTION_PATTERN)) seen.add(Number(match[2]));
   return [...seen];
 }
 

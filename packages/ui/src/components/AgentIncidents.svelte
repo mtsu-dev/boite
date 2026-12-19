@@ -52,5 +52,5 @@
   .number { font-family: var(--font-mono); }
   .meta, .number { font-size: var(--text-xs); }
   p { text-align: center; margin: var(--space-5) auto; font-size: var(--text-sm); }
-  @media (max-width: 720px) { .project, .entry { min-height: var(--control-touch); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .project, .entry { min-height: var(--control-touch); } }
 </style>

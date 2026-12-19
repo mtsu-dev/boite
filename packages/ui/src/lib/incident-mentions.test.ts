@@ -36,6 +36,7 @@ afterEach(() => { forgetIncidents(); document.body.innerHTML = ''; });
 test('mentionIds reads each number once and never inside a word or a URL', () => {
   expect(mentionIds('see !12 and (!3), again !12; not a!4 nor !5x nor https://x.test/!6')).toEqual([12, 3]);
   expect(mentionIds('no mention here')).toEqual([]);
+  expect(mentionIds('!0 !01 !!2 !1234567890 [!123456789] !12-abc')).toEqual([123456789]);
 });
 
 test('every message of a thread asks in one call, by thread, and the answer is kept', async () => {

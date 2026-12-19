@@ -140,18 +140,8 @@ ${PLUGIN_HELP}
   todo list                      the project's todo list
   todo add <text>                add a card for the user
   todo claim <id>                mark a card finished, awaiting the user
-  report <title> [--body <text>] [--priority P0..P3] [--tag <t>]...
-                                 report an incident of this project (on
-                                 when the owner turned Incidents on); same
-                                 title while open adds to it
-  incidents [list] [--status open,in_progress,resolved] [--query <words>]
-  incidents show <n>             one incident (!n) with its history
-  incidents take|release <n>     take it (in progress) or let it go
-  incidents resolve <n> --why <text>   resolve it; the explanation is required
-  incidents reopen <n> --why <text>    open it again
-  incidents note <n> --why <text>      add a note
-  report|incidents ... --project <id>  a mochi: a project granted to it
-                                 (the one its Incidents trigger names)
+  report <title>                 report an incident
+  incidents [action]             list or update
   goal track                     a reviewed goal and checklist on the user's
                                  last prompt, unless automatic goals are off
   threads find <words>           locate threads by words of their chat, title,
@@ -219,10 +209,8 @@ ${BOT_HELP}
   workflow start <template>      run a kept plan by name or id
 
   Outside a thread, threads, thread, questions, answer, permissions, allow,
-  deny and projects need no --thread: the owner drives every thread, and a
-  message it sends is its own prompt. Inside a mochi's conversation they reach
-  the threads of the projects entrusted to it, and its messages reach them as
-  that mochi's.
+  deny and projects need no --thread. Owners prompt any thread. Mochis
+  send messages as themselves only in projects entrusted to them.
 
   --core <url>                   another core, with its token in BOITE_TOKEN
                                  (an owner token, or a paired device's session)
@@ -261,6 +249,7 @@ export async function cliHelp([command, action]: string[], version = CORE_VERSIO
   if (!BUILTIN_COMMANDS.has(command)) throw new Usage(`unknown command ${command}`);
   if (command === 'device') return (await families()).deviceHelp(version);
   if (Object.hasOwn(FAMILY_HELP, command)) return (await families())[FAMILY_HELP[command as keyof typeof FAMILY_HELP]];
+  if (command === 'report' || command === 'incidents') return (await import('./incidents-cli.ts')).INCIDENTS_HELP;
   if (command === 'desktop') return (await import('./desktop-cli.ts')).DESKTOP_HELP;
   if (command === 'team') return (await (await families()).teamCli()).TEAM_HELP;
   if (command === 'design') return (await (await families()).designCli()).DESIGN_HELP;
