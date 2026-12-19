@@ -105,7 +105,10 @@ function rootPart(core: TestCore['core'], threadId: string, requestId: string) {
   return null;
 }
 
-test('a held root command is a once-only card no mode answers, and the owner answer goes back to osd', async () => {
+// The core watches osd only on Linux, where BoiteOS runs (RootRequests.start).
+const linux = test.skipIf(process.platform !== 'linux');
+
+linux('a held root command is a once-only card no mode answers, and the owner answer goes back to osd', async () => {
   const { client, threadId, core, osd } = await setup();
   osd.send(ask('r1', threadId));
   const request = await card(client, threadId);
@@ -138,7 +141,7 @@ test('a held root command is a once-only card no mode answers, and the owner ans
   expect(shared.description).toContain('Another account than root can change that folder');
 });
 
-test('osd ending a request, a lost connection and an unknown thread close or refuse without running anything', async () => {
+linux('osd ending a request, a lost connection and an unknown thread close the card or draw none, without running anything', async () => {
   const { client, threadId, core, osd } = await setup();
   // A thread this core does not know (another core on the machine may): no card, no answer.
   osd.send(ask('r2', 'thr_unknown'));
@@ -164,7 +167,7 @@ test('osd ending a request, a lost connection and an unknown thread close or ref
   expect(osd.lines.some(line => JSON.stringify(line).includes('"allow":true'))).toBe(false);
 });
 
-test('an osd without root requests is asked again only much later', async () => {
+linux('an osd without root requests is asked again only much later', async () => {
   ROOT_WATCH_TIMING.unsupportedMs = 60_000;
   const { osd } = await setup({ code: 'refused', why: 'unknown op "root"' });
   await Bun.sleep(300);
