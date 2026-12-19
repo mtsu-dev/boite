@@ -29,6 +29,18 @@ test('off by default and held off in Release', async () => {
   }
 });
 
+test('known secret values cannot be published with the app', async () => {
+  harness = await startTestCore({ settings: { panelApps: true } });
+  const owner = await harness.connect();
+  const { threadId } = await echoThread(harness, owner);
+  const value = 'fake-private-value-for-panel-test';
+  harness.core.secrets.masks.add('fixture', 'id', 'TEST', new TextEncoder().encode(value));
+  for (const change of [{ html: '<div>' + value + '</div>' }, { state: { text: value } }, { mission: value }]) {
+    expect(await thrown(owner.call('panelApps.create', { threadId, ...clock, ...change }))).toThrow('secret');
+  }
+  expect(await owner.call('panelApps.list', { threadId })).toEqual([]);
+});
+
 test('two independent apps, concurrent writers, restoration, pin scope and removal', async () => {
   harness = await startTestCore({ settings: { panelApps: true } });
   const owner = await harness.connect();
@@ -40,10 +52,12 @@ test('two independent apps, concurrent writers, restoration, pin scope and remov
     expect((await opened).id).toBe(a.id);
     const b = await agent.call('panelApps.create', { threadId, ...score });
     const key = { threadId, id: a.id };
+    expect((await owner.call('panelApps.read', { ...key, knownVersion: 1 })).html).toBe('');
     const next = { ...key, version: 1, html: '<svg></svg>' };
     await owner.call('panelApps.save', { ...key, version: 1, stateVersion: 1, state: { hours: 5 } });
     expect(await thrown(agent.call('panelApps.save', { ...key, version: 1, stateVersion: 1, state: null }))).toThrow('stateVersion');
     expect((await agent.call('panelApps.update', next)).state).toEqual({ hours: 5 });
+    expect((await owner.call('panelApps.read', { ...key, knownVersion: 1 })).html).toBe(next.html);
     expect(await thrown(agent.call('panelApps.update', next))).toThrow('version');
     expect(await thrown(owner.call('panelApps.save', { ...key, version: 1, stateVersion: 2, state: null }))).toThrow('version');
     expect(await agent.call('panelApps.update', { threadId, id: b.id, version: 1, html: '<output>Score</output>' })).toMatchObject({ state: 3, version: 2 });
@@ -66,6 +80,13 @@ test('two independent apps, concurrent writers, restoration, pin scope and remov
     await agent.call('panelApps.remove', { ...key, version: 3 });
     expect((await owner.call('panelApps.list', { threadId })).map(row => row.id)).toEqual([b.id]);
     expect(harness.core.journal.getSetting('panel-code:' + a.id + ':1')).toBeUndefined();
+    await agent.call('panelApps.pin', { threadId, id: b.id, pinned: true });
+    const hidden = owner.next('panelApps.changed', e => e.id === b.id && e.change === 'remove', 5000);
+    await owner.call('threads.archive', { threadId, archived: true });
+    await hidden;
+    expect(await owner.call('panelApps.list', { threadId: sibling.threadId })).toEqual([]);
+    await owner.call('threads.archive', { threadId, archived: false });
+    expect((await owner.call('panelApps.read', { threadId: sibling.threadId, id: b.id })).state).toBe(3);
   } finally { agent.close(); }
 });
 
@@ -102,7 +123,7 @@ test('approved file refreshes without a viewer, survives restart and can be revo
     const back = await harness.connect();
     expect(harness.core.journal.getSetting('panel-sources:' + app.id)).toMatchObject([{ value: [2] }]);
     writeFileSync(join(dataDir, path), '[3]');
-    const resumed = back.next('panelApps.changed', e => e.id === app.id, 9000);
+    const resumed = back.next('panelApps.changed', e => e.id === app.id && e.change === 'data', 9000);
     await back.call('threads.archive', { threadId, archived: false });
     await resumed;
     const saved = await back.call('panelApps.read', key);

@@ -30,7 +30,7 @@ test('a live core serves the isolated host and receives a versioned save from it
     await live.waitFor("window.__boiteTest?.workspace.active.connection === 'ready'", 30_000);
     await live.click(`[data-thread-id="${threadId}"]`);
     await live.waitFor(`window.__boiteTest.workspace.active.openThread?.id === '${threadId}'`);
-    const saved = owner.next('panelApps.changed', e => e.threadId === threadId && e.change === 'update', 15_000);
+    const saved = owner.next('panelApps.changed', e => e.threadId === threadId && e.change === 'data', 15_000);
     const app = await owner.call('panelApps.create', {
       threadId, name: 'Steps', mission: 'Count steps', state: 4,
       html: '<script>boiteApp.save(boiteApp.state + 1)</script>',
@@ -81,14 +81,15 @@ test('isolated apps save only their own state, refresh code and disappear with t
       try { void localStorage.length } catch { storageBlocked = true }
       try { await fetch('/panel-test') } catch { fetchBlocked = true }
       await boiteApp.save(9);
-      top.postMessage({rendered:'isolation',parentBlocked,storageBlocked,fetchBlocked}, '*');
+      const peerBlocked = !window.RTCPeerConnection && !window.webkitRTCPeerConnection;
+      top.postMessage({rendered:'isolation',parentBlocked,storageBlocked,fetchBlocked,peerBlocked}, '*');
     })();
   </script>`;
   await page.evaluate(`(async () => {
     window.book = await callApp('create', {name:'Chapters', mission:'Track reading', html:${JSON.stringify(probe)}, state:8});
   })()`);
   await page.waitFor('drawn.isolation');
-  expect(await page.evaluate('drawn.isolation')).toMatchObject({ parentBlocked: true, storageBlocked: true, fetchBlocked: true });
+  expect(await page.evaluate('drawn.isolation')).toMatchObject({ parentBlocked: true, storageBlocked: true, fetchBlocked: true, peerBlocked: true });
   await page.evaluate(`callApp('update', {id:book.id, version:1, html:${JSON.stringify(tracker)}})`);
   await page.waitFor('drawn.book?.value === 9');
   await page.evaluate(`(async () => {

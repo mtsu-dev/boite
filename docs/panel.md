@@ -95,6 +95,9 @@ the checks and removes the current reading. Copies already saved by the
 app or agent may remain. A paired phone can use an app but cannot grant access.
 
 **Delete app** removes the page, its versions, saved state and sources.
+Archiving the maintaining conversation hides its apps and pauses their
+sources. Reopen that conversation to use or manage them again. Apps and
+approvals stay with the original project and machine.
 Turning off the experiment closes the tabs and stops the checks, keeping
 the apps and their approvals for the next time you turn it on.
 

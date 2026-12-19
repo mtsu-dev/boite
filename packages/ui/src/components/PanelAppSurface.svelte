@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { ChevronDown, Pin, PinOff, Trash2 } from '@lucide/svelte';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { PanelApp, PanelSource } from '@boite/contracts';
   import { confirm } from '../lib/confirm.svelte';
   import { errorText } from '../lib/errors';
@@ -45,13 +45,14 @@
     const read = async () => {
       const current = ++revision;
       try {
-        const next = await client.call('panelApps.read', target);
+        const previous = untrack(() => app);
+        const next = await client.call('panelApps.read', previous ? { ...target, knownVersion: previous.version } : target);
         if (revision !== current || client !== store.client) return;
         if (next.id !== id || next.projectId !== store.openThread?.projectId || (!next.pinned && next.threadId !== threadId)) {
           app = undefined;
           return;
         }
-        app = next;
+        app = previous && previous.version === next.version ? { ...next, html: previous.html } : next;
         failure = '';
       } catch (error) {
         if (revision !== current || client !== store.client) return;
@@ -133,7 +134,7 @@
           <div class="source" data-source-id={source.id} role="group" aria-label={source.id}>
             <p>{copy[source.spec.kind]} <code class="muted">{source.id}</code></p>
             <code dir="ltr">{address(source, app.threadId)}</code>
-            {#if source.error}<p role="alert">{source.error}</p>{/if}
+            {#if source.error}<p role="alert">{copy.unavailable}</p>{/if}
             {#if owner}
               <div class="actions">
                 {#if !source.approved}

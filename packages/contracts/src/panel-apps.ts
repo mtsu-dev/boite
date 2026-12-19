@@ -35,7 +35,8 @@ type Scope = { threadId: ThreadId };
 type Target = Scope & { id: string };
 export interface PanelAppsRpcMethods {
   'panelApps.list': { params: Scope; result: PanelAppSummary[] };
-  'panelApps.read': { params: Target; result: PanelApp };
+  /** A client holding this exact revision gets an empty html field to reuse its copy. */
+  'panelApps.read': { params: Target & { knownVersion?: number }; result: PanelApp };
   'panelApps.create': { params: Scope & { name: string; mission: string; html: string; state?: unknown }; result: PanelApp };
   'panelApps.open': { params: Target; result: PanelAppSummary };
   'panelApps.update': { params: Target & { version: number; html?: string; name?: string; mission?: string }; result: PanelApp };
@@ -49,5 +50,5 @@ export interface PanelAppsRpcMethods {
 }
 
 export interface PanelAppsRpcEvents {
-  'panelApps.changed': { projectId: ProjectId; threadId: ThreadId; id: string; change: 'open' | 'update' | 'remove' };
+  'panelApps.changed': { projectId: ProjectId; threadId: ThreadId; id: string; change: 'open' | 'update' | 'data' | 'remove' };
 }

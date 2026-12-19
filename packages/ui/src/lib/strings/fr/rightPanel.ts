@@ -26,6 +26,7 @@ export const fr: Translation = {
       heading: 'Applications du panneau', tab: 'Application', details: 'Détails de l’application',
       maintained: 'Fil responsable', pin: 'Épingler au projet', pinned: 'Épinglée au projet', unpin: 'Désépingler du projet',
       sources: 'Sources de données', pending: 'En attente d’autorisation ({count})', errors: 'Erreurs de source ({count})',
+      unavailable: 'Données indisponibles',
       file: 'Fichier du projet', https: 'Adresse HTTPS', thread: 'État et horodatages du fil',
       allow: 'Autoriser', revoke: 'Révoquer', decline: 'Refuser',
       allowTitle: 'Autoriser {name} à lire cette source ?',

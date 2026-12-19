@@ -9,6 +9,11 @@ export function snapshot(app: PanelApp, theme: ViewTheme) {
 
 /** Serialized into the opaque document. The port carries snapshots and one versioned save at a time. */
 function bootstrap(initial: ReturnType<typeof snapshot>) {
+  // connect-src does not cover peer connections. Hide both constructor names
+  // in this realm before any app script runs.
+  for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection']) {
+    Object.defineProperty(window, key, { value: undefined, configurable: false, writable: false });
+  }
   const channel = new MessageChannel();
   const port = channel.port1;
   let current = initial;
@@ -62,8 +67,9 @@ function bootstrap(initial: ReturnType<typeof snapshot>) {
  */
 export function panelDocument(app: PanelApp, theme: ViewTheme): string {
   const policy = `<meta http-equiv="Content-Security-Policy" content="${VIEW_CONTENT_POLICY}; frame-src 'none'; worker-src 'none'; connect-src 'none'"><meta name="referrer" content="no-referrer">`;
-  const json = JSON.stringify(snapshot(app, theme)).replaceAll('<', '\\u003c');
-  return `<!doctype html>${policy}<style>body{color:var(--color-foreground);font:var(--text-base) var(--font-sans)}</style><script>(${bootstrap.toString()})(${json})</script>${app.html}`;
+  // Parse JSON as data so keys such as "__proto__" keep their JSON meaning.
+  const json = JSON.stringify(JSON.stringify(snapshot(app, theme))).replaceAll('<', '\\u003c');
+  return `<!doctype html>${policy}<style>body{color:var(--color-foreground);font:var(--text-base) var(--font-sans)}</style><script>(${bootstrap.toString()})(JSON.parse(${json}))</script>${app.html}`;
 }
 
 // Only this fixed envelope travels through the view ticket. The shell blocks

@@ -14,12 +14,18 @@ export function panelAppMethods(ctx: FakeContext): Pick<FakeMethods, keyof Panel
   function project(threadId: string) {
     if (!ctx.settingsInForce().panelApps) throw refusal('Panel apps are off');
     const thread = ctx.thread(threadId);
-    if (!thread.projectId || thread.archived) throw refusal('threadId: expected an active project conversation');
+    if (!thread.projectId || thread.archived || !ctx.projects.some(p => p.id === thread.projectId && !p.archived)) {
+      throw refusal('threadId: expected an active project conversation');
+    }
     return thread.projectId;
   }
   function visible(threadId: string) {
     const projectId = project(threadId);
-    return [...apps.values()].filter(a => a.projectId === projectId && (a.threadId === threadId || (a.pinned && ctx.bus.principal !== 'agent')));
+    return [...apps.values()].filter(a => {
+      const owner = ctx.threads.get(a.threadId);
+      return owner?.projectId === projectId && !owner.archived && a.projectId === projectId
+        && (a.threadId === threadId || (a.pinned && ctx.bus.principal !== 'agent'));
+    });
   }
   function target(p: { threadId: string; id: string }) {
     const app = visible(p.threadId).find(a => a.id === p.id);
@@ -43,7 +49,10 @@ export function panelAppMethods(ctx: FakeContext): Pick<FakeMethods, keyof Panel
   }
   return {
     'panelApps.list': async p => visible(p.threadId).map(summary),
-    'panelApps.read': async p => structuredClone(target(p)),
+    'panelApps.read': async p => {
+      const app = target(p);
+      return structuredClone(p.knownVersion === app.version ? { ...app, html: '' } : app);
+    },
     'panelApps.create': async p => {
       const app: PanelApp = {
         projectId: project(p.threadId), threadId: p.threadId, id: 'app_' + secureId(), name: p.name, mission: p.mission,
@@ -76,12 +85,21 @@ export function panelAppMethods(ctx: FakeContext): Pick<FakeMethods, keyof Panel
       if (app.stateVersion !== p.stateVersion) throw refusal('stateVersion: stale state');
       app.state = structuredClone(p.state);
       app.stateVersion++;
-      return changed(app);
+      return changed(app, 'data');
     },
     'panelApps.request': async p => {
       const app = target(p);
-      app.sources.push({ id: 'src_' + secureId(), approved: false, spec: structuredClone(p.spec) });
-      return changed(app);
+      if (app.sources.length >= 12) throw refusal('sources: remove a source before adding a thirteenth');
+      const spec = p.spec;
+      if (spec.kind === 'file' && (spec.path.includes('\\') || spec.path.split('/').some(part => !part || part.startsWith('.')))) {
+        throw refusal('spec.path: expected a relative project file');
+      }
+      if (spec.kind === 'https') {
+        const url = new URL(spec.url);
+        if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw refusal('spec.url: expected public HTTPS');
+      }
+      app.sources.push({ id: 'src_' + secureId(), approved: false, spec: structuredClone(spec) });
+      return changed(app, 'data');
     },
     'panelApps.allow': async p => {
       const app = target(p);
@@ -90,13 +108,13 @@ export function panelAppMethods(ctx: FakeContext): Pick<FakeMethods, keyof Panel
       source.approved = true;
       // The fake never reads the host filesystem or network.
       source.value = source.spec.kind === 'thread' ? { status: ctx.thread(app.threadId).status } : {};
-      return changed(app);
+      return changed(app, 'data');
     },
     'panelApps.revoke': async p => {
       const app = target(p);
       if (!app.sources.some(s => s.id === p.sourceId)) throw refusal('sourceId: unknown source');
       app.sources = app.sources.filter(s => s.id !== p.sourceId);
-      return changed(app);
+      return changed(app, 'data');
     },
     'panelApps.remove': async p => {
       const app = checked(p);

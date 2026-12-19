@@ -72,7 +72,7 @@ export function panelAppList(current: () => Store) {
       }
     };
     const off = client.on('panelApps.changed', event => {
-      if (event.projectId === project) void refresh();
+      if (event.projectId === project && event.change !== 'data') void refresh();
     });
     void refresh();
     return () => { ++revision; off(); };

@@ -72,8 +72,10 @@ and code revision can cross back to the Store. Inline chat views have no port.
 
 Await each save and handle a rejection before retrying. `app.sources` maps
 approved source ids to their current values. Subscribe to redraw on changes.
-The core refreshes up to twelve approved or pending sources per app without
-a model or open client. File reads use the project root every five seconds,
+An app can have twelve sources, including pending requests. Only approved
+sources refresh without a model or open client. Data events skip the launcher.
+A read with a matching `knownVersion` reuses the client's HTML and returns
+an empty HTML field. File reads use the project root every five seconds,
 returning JSON for a .json file and text otherwise. The thread source follows
 status and timestamps. Public HTTPS JSON uses a fresh connection to a checked
 public address every minute, subject to [admin policy](enterprise.md).

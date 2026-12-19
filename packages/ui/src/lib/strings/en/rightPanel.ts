@@ -25,6 +25,7 @@ export const strings = {
       heading: 'Panel apps', tab: 'App', details: 'App details',
       maintained: 'Maintained by', pin: 'Pin to project', pinned: 'Pinned to project', unpin: 'Unpin from project',
       sources: 'Data sources', pending: 'Awaiting approval ({count})', errors: 'Source errors ({count})',
+      unavailable: 'Data unavailable',
       file: 'Project file', https: 'HTTPS address', thread: 'Conversation status and timestamps',
       allow: 'Allow', revoke: 'Revoke', decline: 'Decline',
       allowTitle: 'Allow {name} to read this source?',

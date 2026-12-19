@@ -9,7 +9,6 @@ import { Store } from '../lib/store.svelte';
 import RightPanel from './RightPanel.svelte';
 
 const threadId = 't-trace';
-const hasSandbox = 'sandbox' in HTMLIFrameElement.prototype;
 let store: Store, client: FakeClient, view: ReturnType<typeof mount> | undefined;
 const settle = async () => { for (let n = 0; n < 20; n++) { await Promise.resolve(); flushSync(); } };
 const query = (selector: string) => document.querySelector<HTMLElement>(selector);
@@ -21,10 +20,6 @@ const create = (name: string, thread = threadId) => client.call('panelApps.creat
 beforeEach(async () => {
   localStorage.clear();
   rightPanel.load();
-  // jsdom has no iframe sandbox token list. It does not execute srcdoc.
-  if (!hasSandbox) {
-    Object.defineProperty(HTMLIFrameElement.prototype, 'sandbox', { configurable: true, get() { return { value: '' }; } });
-  }
   client = new FakeClient({ delayMs: 0 });
   store = new Store();
   store.machineId = 'remote';
@@ -43,7 +38,6 @@ afterEach(async () => {
   client.close();
   vi.restoreAllMocks();
   document.body.innerHTML = '';
-  if (!hasSandbox) Reflect.deleteProperty(HTMLIFrameElement.prototype, 'sandbox');
   localStorage.clear();
   rightPanel.load();
   window.innerWidth = 1024;
@@ -90,6 +84,22 @@ test('apps stay off by default, then the launcher and + open distinct tabs on th
   expect(rightPanel.for(threadId).active?.appId).toBe(a.id);
 });
 
+test('switching apps clears the old controls before the next read resolves', async () => {
+  await client.call('settings.set', { panelApps: true });
+  const first = await create('First');
+  await create('Second');
+  await show();
+  await click('panel-app-details');
+  expect(query('[data-testid=panel-app-remove]')).not.toBeNull();
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) =>
+    method === 'panelApps.read' ? new Promise(() => {}) : call(method as never, params as never)) as typeof client.call);
+  await client.call('panelApps.open', { threadId, id: first.id });
+  await settle();
+  expect(query('[data-testid=panel-app-remove]')).toBeNull();
+  expect(query('iframe')).toBeNull();
+});
+
 test('data and permissions refresh in place, publication replaces the frame, deletion requires confirmation', async () => {
   await client.call('settings.set', { panelApps: true });
   const { id } = await create('Forecast');
@@ -97,9 +107,12 @@ test('data and permissions refresh in place, publication replaces the frame, del
   await show();
   const frame = query('iframe');
   expect(frame).not.toBeNull();
+  const calls = vi.spyOn(client, 'call');
   await client.call('panelApps.save', { ...target, version: 1, stateVersion: 1, state: { day: 2 } });
   const requested = await client.call('panelApps.request', { ...target, spec: { kind: 'file', path: 'data/days.json' } });
   await settle();
+  expect(calls).toHaveBeenCalledWith('panelApps.read', { ...target, knownVersion: 1 });
+  expect(calls.mock.calls.some(([name]) => name === 'panelApps.list')).toBe(false);
   await click('panel-app-details');
   await click('panel-app-pin');
   expect((await client.call('panelApps.list', { threadId: 't-scheduler' })).map(row => row.id)).toEqual([id]);
@@ -166,7 +179,7 @@ test('a late read cannot undo a newer source error or replace its frame', async 
     if (method !== 'panelApps.read') return call(method as never, params as never);
     if (++reads === 1) return delayed;
     return call('panelApps.read', target).then(app => {
-      app.sources[0]!.error = 'Data unavailable';
+      app.sources[0]!.error = 'unavailable';
       return app;
     });
   }) as typeof client.call);
