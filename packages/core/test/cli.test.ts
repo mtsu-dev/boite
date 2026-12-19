@@ -384,8 +384,9 @@ describe('usage', () => {
     // The mochi card keys notify, watch and morningBrief take one more line; mochi recall, the notebook flags, mochi open and mochi tidy a few; thread recover two;
     // a mochi's decision card (ask --decide) takes five (371 bytes); a mochi's own triggers and its Mail commands, whose detail is in boite mochi mail help, six (399 bytes);
     // changing a workflow on its way (workflow edit|skip|continue, detailed in boite workflow help) one (42 bytes);
-    // the project categories two (132 bytes), whose arguments the category command's usage error names.
-    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(21_088);
+    // the project categories two (132 bytes), whose arguments the category command's usage error names;
+    // host request one (90 bytes), detailed in boite host help.
+    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(21_158);
     expect(help.err).not.toContain('mochi mail client');
     expect(help.out).toBe('');
     // Help names bots and threads; the old spellings still run but are not shown.

@@ -88,8 +88,7 @@ ${CONTROL_HELP}
   secret ask <NAME> --why <text> ask the user for a key on a card; prints
                                  saved secret:<ref>, declined, cancelled or timed_out
   secret write|run|pipe <ref>    use it without seeing it; boite secret help
-  host request <reason>          mochi only: ask the owner for administrator
-                                 access to this machine; boite host help
+  host request <reason>          mochi only: ask for administrator access; boite host help
   state [settings [page|key]|limits|machines|updates|inbox|tasks|version|route]
                                  what the user sees in Boite, read-only: settings
                                  with what each does, limits, machines, updates,
