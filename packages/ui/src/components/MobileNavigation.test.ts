@@ -295,7 +295,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
     'snooze', 'done', 'archive', 'move', 'delete',
   ]);
   // No panel in a row's menu: the panels have their own door, beside the title.
-  expect(menuValues().filter(value => value?.startsWith('kind:') || value === 'board-toggle')).toEqual([]);
+  expect(menuValues().filter(value => value?.startsWith('kind:'))).toEqual([]);
 
   // The new thread is the header's neutral "+", out of the bottom bar.
   expect(document.querySelector('[data-testid=mobile-tabs] [data-testid=mobile-new]')).toBeNull();
@@ -393,7 +393,7 @@ test('a parent on another machine shows its working sub-agents, counted, and Rec
   }
 });
 
-test("a contact's page opened from the list leaves for the board on the chat screen, and Back returns to the list", async () => {
+test("a contact's page opened from the list leaves for a conversation on the chat screen, and Back returns to the list", async () => {
   everyQueryMatches();
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
@@ -404,8 +404,8 @@ test("a contact's page opened from the list leaves for the board on the chat scr
   store.showHome('core-chris'); await settle();
   expect(document.querySelector('.mobile-list:not(.covered)')).toBeNull();
 
-  await store.openProjectBoard('p-boite'); await settle();
-  expect([store.page, store.openThread?.projectId, store.boardShown]).toEqual(['chat', 'p-boite', true]);
+  await store.open(store.threadsOf('p-boite').find(thread => !thread.archived && !thread.incognito)!.id); await settle();
+  expect([store.page, store.openThread?.projectId]).toEqual(['chat', 'p-boite']);
   expect(document.querySelector('.mobile-list:not(.covered)')).toBeNull();
   document.querySelector<HTMLButtonElement>('[data-testid=mobile-back]')!.click(); await settle();
   expect(document.querySelector('.mobile-list:not(.covered)')).not.toBeNull();

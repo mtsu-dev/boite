@@ -1,8 +1,6 @@
 import { checkPaste } from './secrets';
 import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, ROOT_COMMAND_TOOL, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
-import { noteUserMessage } from './checklist';
 import { fakeContextModeOn } from './context-mode';
-import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
 import { trustContactMail } from './contact-hold';
 import { fakeJobWake, fakeJobWakesStopped } from './job-wakes';
@@ -657,9 +655,6 @@ export function threadMethods(ctx: FakeContext) {
       const turn = ctx.startTurn(params.threadId, params.prompt, params.attachments ?? [], rootId ? 'delegation' : undefined, undefined, undefined, params.previewReferences ?? []);
       if (rootId) ctx.delegationTurns.set(rootId, (ctx.delegationTurns.get(rootId) ?? 0) + 1);
       if (key) ctx.turnRequests.set(key, { content, turn, messageId: thread.messages[messageIndex]!.id });
-      // A long prompt may start an automatic goal; otherwise a `/goal2`'s checklist reads what the user adds.
-      const automatic = !rootId && startsAutoGoal(ctx, params.prompt) && startAutoGoal(ctx, thread, turn.id, thread.messages[messageIndex]!.id, params.prompt);
-      if (!rootId && !automatic) noteUserMessage(ctx, thread, params.prompt);
       return turn;
     },
     'threads.compact': async (params) => {

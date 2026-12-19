@@ -29,9 +29,6 @@ test('a group member owns its association, public worker address, read consent a
   expect((await member.call('collaboration.get',{threadId:target.ref.threadId})).messages.find(l=>l.id===human.id)?.origin).toBe('contact-human');
   const reverse=await member.call('contacts.sendHuman',{threadId:mt.id,to:{coreId:aid,threadId:at.id},text:'Member reply',requestId:'member-reply'});
   expect((await a.call('collaboration.get',{threadId:at.id})).messages.find(l=>l.id===reverse.id)?.from.sharedThread?.project).toEqual(ref);
-  for (const side of [a,member]) await side.call('sharedProjects.configure',{sharedProjectId:scope.sharedProjectId,board:true});
-  const add=await a.call('sharedBoard.apply',{...scope,command:{kind:'add',requestId:'member-add',cardId:'member-card',text:'Member work'}});
-  expect((await member.call('sharedBoard.apply',{...mscope,command:{kind:'claim',requestId:'member-claim',cardId:'member-card',expectedRevision:add.revision,worker:target.ref}})).outcome).toBe('applied');
   await b.call('contacts.revoke',{coreId:aid,projectId:mp.id,machine:ref.coreId});
   expect((await member.call('sharedProjects.get',mscope)).shared.state).toBe('revoked');
   expect((await a.call('sharedProjects.get',scope)).shared.state).toBe('revoked');
@@ -53,30 +50,13 @@ test('colliding ids stay canonical; transcript grants, owner administration and 
   a.becomes('agent');expect(await a.call('contacts.sendHuman',{threadId:as.threadId,to:remote.ref.address,text:'impersonation',requestId:'agent'}).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
 });
 
-test('bilateral boards arbitrate races, keep terminal deletes, queue offline edits and release subscriptions',async()=>{
-  const {a,b,as,bs,bid}=await sharedPair();
-  expect(await a.call('sharedBoard.get',as).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
-  await a.call('sharedProjects.configure',{sharedProjectId:as.sharedProjectId,board:true});await b.call('sharedProjects.configure',{sharedProjectId:bs.sharedProjectId,board:true});
+test('shared subscriptions close on a dropped connection and on revocation',async()=>{
+  const {a,b,as,bs}=await sharedPair();
   await a.call('sharedProjects.subscribe',{...as,enabled:true});await b.call('sharedProjects.subscribe',{...bs,enabled:true});
-  const add={requestId:'add',cardId:'collision-card',kind:'add' as const,text:'Shared task'};
-  const added=await a.call('sharedBoard.apply',{...as,command:add});
-  expect(await a.call('sharedBoard.apply',{...as,command:add})).toEqual(added);
-  expect((await b.call('sharedBoard.get',bs)).kind).toBe('snapshot');
-  const ad=(await a.call('sharedProjects.threads',as)).threads.find(t=>t.ref.project.coreId===a.core!.coreId)!;
-  const bd=(await b.call('sharedProjects.threads',bs)).threads.find(t=>t.ref.project.coreId===bid)!;
-  const claims=await Promise.all([a.call('sharedBoard.apply',{...as,command:{kind:'claim',cardId:add.cardId,requestId:'claim-a',expectedRevision:added.card!.revision,worker:ad.ref}}),b.call('sharedBoard.apply',{...bs,command:{kind:'claim',cardId:add.cardId,requestId:'claim-b',expectedRevision:added.card!.revision,worker:bd.ref}})]);
-  expect(claims.map(c=>c.outcome).sort()).toEqual(['applied','conflict']);
-  await a.call('sharedBoard.apply',{...as,command:{kind:'remove',cardId:add.cardId,requestId:'remove'}});
-  expect((await b.call('sharedBoard.apply',{...bs,command:{...add,requestId:'resurrect'}})).outcome).toBe('deleted');
-  b.setContactConnected(a.core!.coreId!,false);
-  expect((await b.call('sharedBoard.apply',{...bs,command:{...add,cardId:'offline',requestId:'offline'}})).outcome).toBe('queued');
-  expect((await b.call('sharedBoard.get',bs))).toMatchObject({kind:'snapshot',authorityAvailable:false,cards:[{id:'offline',pending:true}]});
-  b.setContactConnected(a.core!.coreId!,true);
-  expect((await a.call('sharedBoard.get',as))).toMatchObject({kind:'snapshot',cards:[{id:'offline'}]});
+  expect(b.sharedSubscriptions.length).toBeGreaterThan(0);
   b.drop();expect(b.sharedSubscriptions).toEqual([]);await b.restore();expect(b.sharedSubscriptions).toEqual([]);
   await a.call('sharedProjects.revoke',{sharedProjectId:as.sharedProjectId,requestId:'revoke'});
   expect(a.sharedSubscriptions).toEqual([]);
-  expect(await b.call('sharedBoard.get',bs).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
 });
 
 test('human mail uses the destination contact name; provenance is not RPC input and retries bind content',async()=>{
@@ -171,16 +151,6 @@ test('compute uses the selected host profile, refuses unsafe execution, scopes j
   b.finishSharedCompute(raced.id,'Completed before cancellation arrived');
   a.setContactConnected(bid,true);
   expect(await a.call('sharedCompute.get',{...as,jobId:raced.id})).toMatchObject({status:'done',result:{text:'Completed before cancellation arrived'}});
-  for(const side of [a,b])await side.call('sharedProjects.configure',{sharedProjectId:as.sharedProjectId,board:true});
-  const card=await a.call('sharedBoard.apply',{...as,command:{kind:'add',requestId:'history-card',cardId:'history-card',text:'Keep completion'}});
-  const claimed=await a.call('sharedBoard.apply',{...as,command:{kind:'claim',requestId:'history-claim',cardId:'history-card',expectedRevision:card.revision,worker:{project:{ownerCoreId:aid,coreId:aid,projectId:ap.id},threadId:as.threadId,address:{coreId:aid,threadId:as.threadId}}}});
-  const claimId=claimed.card!.assignment!.claimId;
-  const historical=await a.call('sharedCompute.start',{...input,requestId:'history-job',claimId});
-  b.finishSharedCompute(historical.id,'Historical result');
-  const history=await a.call('sharedCompute.get',{...as,jobId:historical.id});
-  await a.call('sharedBoard.apply',{...as,command:{kind:'release',requestId:'close-history',cardId:'history-card',claimId}});
-  expect(await a.call('sharedCompute.get',{...as,jobId:historical.id})).toEqual(history);
-  expect(await a.call('sharedCompute.send',{...as,jobId:historical.id,text:'Must stay closed',requestId:'closed-history'}).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
   await b.call('sharedProjects.revoke',{sharedProjectId:bs.sharedProjectId,requestId:'revoke'});
   expect(await a.call('sharedCompute.get',{...as,jobId:job.id}).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
 });
@@ -198,32 +168,6 @@ test('shared transcript, directory and search redact credentials without exposin
   expect((await a.call('sharedProjects.search',{...as,query:'fixture-password'})).matches).toEqual([]);
 });
 
-test('shared goals publish progress to the existing board and releases preserve owner replacements',async()=>{
-  const {a,b,as,bs,bp}=await sharedPair();
-  await a.call('sharedProjects.configure',{sharedProjectId:as.sharedProjectId,board:true});
-  await b.call('sharedProjects.configure',{sharedProjectId:bs.sharedProjectId,board:true});
-  const account=(await b.call('accounts.list',{})).find(a=>a.providerId==='echo')!;
-  const worker=await b.call('threads.create',{projectId:bp.id,providerId:'echo',accountId:account.id,title:'Board worker'});
-  const source={...bs,threadId:worker.id};
-  const ref=(await b.call('sharedProjects.threads',source)).threads.find(t=>t.ref.project.coreId===b.core!.coreId&&t.ref.threadId===worker.id)!.ref;
-  const added=await a.call('sharedBoard.apply',{...as,command:{kind:'add',cardId:'goal-card',requestId:'goal-add',text:'Shared work'}});
-  const claim=await b.call('sharedBoard.apply',{...source,command:{kind:'claim',cardId:'goal-card',requestId:'goal-claim',expectedRevision:added.card!.revision,worker:ref}});
-  await b.call('sharedBoard.start',{...source,cardId:'goal-card',claimId:claim.card!.assignment!.claimId});
-  await b.call('threads.activity.control',{threadId:worker.id,kind:'goal',action:'pause'});
-  expect((await a.call('todos.list',{threadId:as.threadId})).find(t=>t.id==='goal-card')?.goal?.status).toBe('paused');
-  await b.call('threads.tasks.set',{threadId:worker.id,tasks:[{id:'unrelated-task',text:'Owner task list',status:'pending'}]});
-  const before=await a.call('sharedBoard.get',as);
-  const released=await b.call('sharedBoard.apply',{...source,command:{kind:'release',cardId:'goal-card',requestId:'first-release',claimId:claim.card!.assignment!.claimId}});
-  const delta=await a.call('sharedBoard.get',{...as,after:before.kind==='snapshot'?before.revision:before.to});
-  expect(delta.kind==='delta'&&delta.changes.map(c=>c.revision)).toEqual([released.revision]);
-  expect((await b.call('threads.get',{threadId:worker.id})).activity?.goal).toBeNull();
-  const replacement=await b.call('sharedBoard.apply',{...source,command:{kind:'claim',cardId:'goal-card',requestId:'reclaim',expectedRevision:released.card!.revision,worker:ref}});
-  await b.call('sharedBoard.start',{...source,cardId:'goal-card',claimId:replacement.card!.assignment!.claimId});
-  await b.call('threads.activity.set',{threadId:worker.id,goal:{objective:'Owner replacement'}});
-  await b.call('sharedBoard.apply',{...source,command:{kind:'release',cardId:'goal-card',requestId:'goal-release',claimId:replacement.card!.assignment!.claimId}});
-  expect((await b.call('threads.get',{threadId:worker.id})).activity?.goal?.objective).toBe('Owner replacement');
-});
-
 test('paused contact mail is rechecked before delivery after revocation',async()=>{
   const {a,b,as,bs,bid}=await sharedPair();
   await b.call('collaboration.configure',{threadId:bs.threadId,config:{mode:'team',remote:true,paused:true,resources:''}});
@@ -234,36 +178,16 @@ test('paused contact mail is rechecked before delivery after revocation',async()
   expect((await b.call('collaboration.get',{threadId:bs.threadId})).messages.find(l=>l.id===sent.id)).toMatchObject({status:'rejected'});
 });
 
-test('an authenticated agent uses only its own source and cannot confirm a shared card or change host policy',async()=>{
-  const {a,b,as,bs,ap}=await sharedPair({agentThreadId:'t-trace'});
+test('an authenticated agent uses only its own source and cannot change host policy',async()=>{
+  const {a,as,ap}=await sharedPair({agentThreadId:'t-trace'});
   expect(as.threadId).toBe('t-trace');
   await a.call('contacts.settings',{settings:{minTier:3}});
-  await a.call('sharedProjects.configure',{sharedProjectId:as.sharedProjectId,board:true});
-  await b.call('sharedProjects.configure',{sharedProjectId:bs.sharedProjectId,board:true});
   const account=(await a.call('accounts.list',{})).find(a=>a.providerId==='echo')!;
   const other=await a.call('threads.create',{projectId:ap.id,providerId:'echo',accountId:account.id,title:'Other source'});
   a.becomes('agent');
   expect((await a.call('sharedProjects.threads',as)).threads.length).toBeGreaterThan(0);
   expect(await a.call('sharedProjects.threads',{...as,threadId:other.id}).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
   for(const method of ['sharedCompute.host','sharedProjects.configure','sharedProjects.revoke','sharedAccess.override','sharedAccess.reviewConfig','contacts.sendHuman'] as const)expect(await a.call(method,{...as} as never).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
-  const added=await a.call('sharedBoard.apply',{...as,command:{kind:'add',cardId:'agent-card',requestId:'agent-add',text:'Proposed work'}});
-  expect(added.card?.createdBy.kind).toBe('agent');
-  expect(await a.call('sharedBoard.apply',{...as,command:{kind:'update',cardId:'agent-card',requestId:'agent-confirm',status:'done'}}).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
-  expect(await a.call('sharedBoard.apply',{...as,command:{kind:'remove',cardId:'agent-card',requestId:'agent-remove'}}).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});
-});
-
-test('an agent hears its board as todos.list reads it, without a shared card its source may not reach, as server.ts visibleTodos',async()=>{
-  const {a,b,as,bs}=await sharedPair({agentThreadId:'t-trace'});
-  await a.call('sharedProjects.configure',{sharedProjectId:as.sharedProjectId,board:true});
-  await b.call('sharedProjects.configure',{sharedProjectId:bs.sharedProjectId,board:true});
-  await a.call('sharedBoard.apply',{...as,command:{kind:'add',cardId:'restricted-shared',requestId:'restricted-add',text:'Shared work'}});
-  await a.call('collaboration.configure',{threadId:as.threadId,config:{mode:'team',remote:false,paused:false,resources:''}});
-  a.becomes('agent');
-  const events:string[][]=[];a.on('todos.updated',e=>events.push(e.todos.map(t=>t.id)));
-  await a.call('todos.add',{threadId:as.threadId,text:'Local work'});
-  const listed=(await a.call('todos.list',{threadId:as.threadId})).map(t=>t.id);
-  expect(listed).not.toContain('restricted-shared');
-  expect(events).toEqual([listed]);
 });
 
 test('host review routes and exact file overrides stay private, scoped and revocable',async()=>{

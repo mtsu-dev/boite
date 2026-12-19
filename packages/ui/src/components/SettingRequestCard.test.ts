@@ -157,7 +157,6 @@ test.each([
   ['backgroundCompaction', 'experiments', 'background-compaction', 'advanced', 'System › Background compaction'],
   ['deviceStream', 'advanced', 'device-stream', 'experiments', 'Experiments › Live device stream'],
   ['codexComputerUse', 'advanced', 'codex-computer-use', 'experiments', 'Experiments › Codex Computer Use'],
-  ['autoGoals', 'general', 'agent-replies', 'experiments', 'Experiments › Automatic goals'],
   ['contacts', 'general', 'agents-alone', 'experiments', 'Experiments › Contacts'],
   ['experiment.contacts', 'experiments', 'contacts', 'experiments', 'Experiments › Contacts'],
 ] as const)('a card about %s follows its switch from %s to the current page', async (key, page, section, tab, place) => {
@@ -179,7 +178,7 @@ test.each([
     query<HTMLButtonElement>('[data-testid=setting-show]').click();
     flushSync();
     expect(store.settingsTab).toBe(tab);
-    const anchor = key === 'autoGoals' ? 'auto-goal' : key === 'contacts' ? 'contacts' : section;
+    const anchor = key === 'contacts' ? 'contacts' : section;
     expect(store.settingsSection).toMatchObject({ id: anchor, flash: true });
   } finally {
     store.detach();

@@ -10,14 +10,14 @@ test('manual skill rows keep their descriptions and defer name collisions to dri
 });
 
 test('manual skill rows omit Boite prompt commands and names that cannot form a token', () => {
-  const skills = ['goal', 'goal2', 'goal-reviewed', 'loop', 'btw', '', 'my skill', 'focus'].map(name => ({ name, description: null, hint: null }));
+  const skills = ['goal', 'loop', 'btw', '', 'my skill', 'focus'].map(name => ({ name, description: null, hint: null }));
   expect(skillSlashItems(skills, []).map(row => row.label)).toEqual(['/focus']);
 });
 
-test('the reviewed goal row is named after what it does and writes /goal-reviewed', () => {
-  const row = boiteSlashItems({}).find(item => item.label === '/goal-reviewed');
-  expect(row && slashCompletion(row)).toBe('/goal-reviewed ');
-  expect(boiteSlashItems({}).some(item => item.label === '/goal2')).toBe(false);
+test('the one goal row writes /goal, with no reviewed goal beside it', () => {
+  const row = boiteSlashItems({}).find(item => item.label === '/goal');
+  expect(row && slashCompletion(row)).toBe('/goal ');
+  expect(boiteSlashItems({}).filter(item => item.label.startsWith('/goal')).map(item => item.label)).toEqual(['/goal']);
 });
 
 test('manual skill rows omit the chip commands the composer runs itself', () => {

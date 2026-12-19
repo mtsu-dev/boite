@@ -72,7 +72,6 @@ import { strings as rightPanel } from './strings/en/rightPanel';
 import { strings as changes } from './strings/en/changes';
 import { strings as tasks } from './strings/en/tasks';
 import { strings as incidents } from './strings/en/incidents';
-import { strings as board } from './strings/en/board';
 import { strings as files } from './strings/en/files';
 import { strings as browserTools } from './strings/en/browserTools';
 import { strings as browser } from './strings/en/browser';
@@ -186,7 +185,6 @@ export const strings = {
   ...changes,
   ...tasks,
   ...incidents,
-  ...board,
   ...files,
   ...browserTools,
   ...browser,

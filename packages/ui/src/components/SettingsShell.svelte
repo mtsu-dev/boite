@@ -288,7 +288,6 @@
     ['general', 'agent-replies', strings.settings.toolSummaries],
     ['general', 'agent-replies', strings.settings.promptSuggestions],
     ['general', 'agent-replies', strings.settings.titleModel],
-    ['general', 'agent-replies', strings.settings.goalTrackerModel],
     ['general', 'conversations', strings.features.chatArtifacts.title],
     ...(inShell ? [['general', 'conversations', strings.features.openChatLinks.title] as [SettingsTab, string, string]] : []),
     ['general', 'conversations', strings.features.previewComments.title],

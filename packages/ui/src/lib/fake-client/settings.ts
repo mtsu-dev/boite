@@ -118,10 +118,6 @@ export function settingsMethods(ctx: FakeContext) {
     if (titleModel && ctx.providers.find(p => p.id === titleModel.providerId)?.titles !== true) {
       throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `titleModel names ${titleModel.providerId}, which is not a loaded provider that writes titles`, data: { field: 'titleModel' } });
     }
-    const tracker = checked.patch.goalTracker;
-    if (tracker && !ctx.providers.some(p => p.id === tracker.providerId)) {
-      throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `goalTracker names ${tracker.providerId}, which is not a loaded provider`, data: { field: 'goalTracker' } });
-    }
     checkPolicySettings(ctx, checked.patch);
     const before = Object.fromEntries(MACHINE_SETTINGS.map(key => [key, ctx.settings[key] === true]));
     // A Release only shows the experiments as off: a save that hands that back leaves them as stored.

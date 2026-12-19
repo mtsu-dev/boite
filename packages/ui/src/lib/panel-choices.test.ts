@@ -16,8 +16,6 @@ const stub = (patch: Record<string, unknown> = {}) => ({
   panel: { active: { kind: 'files' } },
   keyLabel: () => 'Ctrl+J',
   terminalShown: () => false,
-  boardAvailable: () => true,
-  boardShown: false,
   delegation: null,
   coordination: null,
   threads: [],
@@ -37,7 +35,7 @@ test('one list holds every panel once in named groups, the showing panel checked
   expect(list[0]).toBe('changes');
   expect(list.slice(-1)).toEqual(['customize']);
   // The rows that open no tab come last, under a divider of their own, before Customize.
-  expect(list.slice(-4)).toEqual(['terminal-toggle', 'board-toggle', 'coordination', 'customize']);
+  expect(list.slice(-3)).toEqual(['terminal-toggle', 'coordination', 'customize']);
   const divider = items.findIndex((item) => item.id === 'sep-outside');
   expect(items[divider]).toMatchObject({ separator: true });
   expect(items[divider]?.label).toBeFalsy();
@@ -52,8 +50,7 @@ test('one list holds every panel once in named groups, the showing panel checked
   expect(named['trace']).toMatchObject({ label: 'Processes', title: 'Processes, formerly Trace' });
   expect(named['messages']).toMatchObject({ label: 'Messages', title: 'Messages, formerly Discussions' });
   expect(named['coordination']).toMatchObject({ label: 'Linked conversations', title: 'Linked conversations, formerly Linked threads' });
-  // The two lists of work to do say whose work each holds, by name and by line: the project's or the thread's.
-  expect(named['board-toggle']).toMatchObject({ label: 'Project board', hint: "The whole project's todos, in columns" });
+  // The list of work to do says whose work it holds, by name and by line.
   expect(named['tasks']).toMatchObject({ label: 'Goal and todos', hint: "This conversation's goal, loop, todos and watches", title: 'Goal and todos, formerly Task manager' });
   // Every row says in one plain line what it holds.
   for (const item of items.filter((one) => !one.separator)) expect(item.hint, item.id).toBeTruthy();
@@ -89,18 +86,18 @@ test('the panels this thread used lead, newest first, and leave their usual grou
   const store = stub({ panel: { active: null } });
   const other = stub({ panel: { active: null } });
   notePanelUse(store, 't1', 'trace');
-  notePanelUse(store, 't1', 'board-toggle');
+  notePanelUse(store, 't1', 'terminal-toggle');
   notePanelUse(store, 't1', 'file');
   const list = (used: string[]) => panelChoices(store, thread(), { available: () => true, showing: undefined, used });
   // A file tab counts as Files; each row stays once, so the families lose what the used group took.
-  // The board opens no tab: it stays apart, under its divider.
+  // The terminal opens no tab: it stays apart, under its divider.
   const items = list(usedPanels(store, 't1'));
   expect(sections(items)).toEqual(['Used in this conversation', 'Work', 'Agents', 'Tools']);
   expect(ids(items).slice(0, 3)).toEqual(['files', 'trace', 'changes']);
   expect(new Set(ids(items)).size).toBe(ids(items).length);
   notePanelUse(store, 't1', 'trace');
   // Only what was noted: the showing panel adds nothing once the thread has used some.
-  expect(usedPanels(store, 't1', 'changes')).toEqual(['trace', 'files', 'board-toggle']);
+  expect(usedPanels(store, 't1', 'changes')).toEqual(['trace', 'files', 'terminal-toggle']);
   // A kind this thread cannot show is no row (a bot's desk on a plain thread).
   notePanelUse(store, 't1', 'desk');
   expect(ids(list(usedPanels(store, 't1'))).slice(0, 3)).toEqual(['trace', 'files', 'changes']);

@@ -1,9 +1,8 @@
 <script lang="ts">
   import { markFeature } from '@boite/contracts';
-  import { tick, untrack } from 'svelte';
-  import { Eye, Pencil, Plus, SquareKanban, Trash2, X } from '@lucide/svelte';
-  import type { Contact, Project, ProjectId } from '@boite/contracts';
-  import { BOARD_COLUMNS, columnCounts } from '../../lib/board';
+  import { tick } from 'svelte';
+  import { Eye, Pencil, Plus, Trash2, X } from '@lucide/svelte';
+  import type { Contact, Project } from '@boite/contracts';
   import { ContactDraft, grantKey, initialsOf, splitRequests, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
   import { confirm } from '../../lib/confirm.svelte';
   import { ago, projectName } from '../../lib/format';
@@ -24,7 +23,7 @@
   /**
    * One contact, picked in the thread list: its name (a click renames it) and
    * how its link stands, its messages waiting for you, what it asks, the projects each side shares with the
-   * other (yours with their board's cards per column), then trust, the address
+   * other, then trust, the address
    * this machine dials a contact it joined (a click changes it), the eight
    * check words and Remove.
    */
@@ -75,8 +74,7 @@
     const home = homeOf(entry, grant.machine);
     return {
       ...entry, grant, home,
-      project: home?.store.projects.find(project => project.id === grant.projectId),
-      board: home?.store.projectBoardThread(grant.projectId) ?? null
+      project: home?.store.projects.find(project => project.id === grant.projectId)
     };
   })));
   function unshared(owner: Store): Project[] {
@@ -93,31 +91,6 @@
     // Errors from another machine belong on the page where the action started.
     view.error = target.error;
   }
-  /**
-   * Projects whose cards were read since the connection last became ready;
-   * `todos.updated` keeps them current after. A reconnect may have missed an
-   * update, so it reads them again, and a read that failed is tried again.
-   */
-  const read = new WeakMap<Store, Set<ProjectId>>();
-  $effect(() => {
-    for (const machine of machines) if (machine.store.connection !== 'ready') read.delete(machine.store);
-    for (const { home, grant, board } of shared) {
-      if (!home) continue;
-      const owner = home.store;
-      if (owner.connection !== 'ready' || !board) continue;
-      let loaded = read.get(owner);
-      if (!loaded) { loaded = new Set(); read.set(owner, loaded); }
-      const projectId = grant.projectId;
-      if (loaded.has(projectId)) continue;
-      loaded.add(projectId);
-      const seen = loaded;
-      untrack(() => {
-        const before = owner.todos[projectId];
-        void owner.loadTodos(board.id).then(() => { if (owner.todos[projectId] === before) seen.delete(projectId); });
-      });
-    }
-  });
-
   let editing = $state(false);
   let draft = $state('');
   let field = $state<HTMLInputElement>();
@@ -181,10 +154,6 @@
   async function readAccess(owner: ContactsView, projectId: string, machine: string | undefined, checked: boolean) {
     await owner.grant(contact.coreId, projectId, checked, machine);
     view.error = owner.error;
-  }
-  async function openBoard(owner: Store, projectId: ProjectId) {
-    if (workspace.active !== owner) await workspace.select(owner);
-    await owner.openProjectBoard(projectId);
   }
   async function remove() {
     const ok = await confirm.ask({
@@ -274,20 +243,11 @@
 
 <section class="card" bind:this={projectsSection} data-testid="contact-shared">
   <h2>{fill(labels.youShare, { name: contact.name })}</h2>
-  {#each shared as { grant, project, machine, home, view: owner, board } (JSON.stringify([machine.id, grant.machine ?? null, grant.projectId]))}
+  {#each shared as { grant, project, machine, home, view: owner } (JSON.stringify([machine.id, grant.machine ?? null, grant.projectId]))}
     {@const name = nameOf(project, grant.name ?? grant.projectId)}
     {@const busy = machine.store.connection !== 'ready' || owner.isBusy(grantKey(contact.coreId, grant.projectId, grant.machine))}
     <div class="switch-row grant" data-testid="contact-grant-{grant.projectId}" data-machine-id={home?.id ?? grant.machine}>
       <span class="text project">{#if project && home}<ProjectTile {project} store={home.store} />{/if}<span class="ui-label">{name}</span>{#if home && machines.length > 1}<span class="machine"><MachineIcon icon={home.icon} os={home.store.core?.os} size={12} /><span class="ui-label">{home.label}</span></span>{/if}</span>
-      {#if board && home}
-        {@const counts = columnCounts(home.store.todos[grant.projectId] ?? [])}
-        {@const summary = BOARD_COLUMNS.map(column => `${strings.board.columns[column]} ${counts[column]}`).join(', ')}
-        <button type="button" class="ghost board" title={`${fill(labels.board, { project: name })}: ${summary}`} aria-label={`${fill(labels.board, { project: name })}: ${summary}`}
-          data-testid="contact-board-{grant.projectId}" onclick={() => void openBoard(home.store, grant.projectId)}>
-          <SquareKanban size={14} strokeWidth={2} aria-hidden="true" />
-          {#each BOARD_COLUMNS as column (column)}<span class="tally" data-column={column} class:zero={counts[column] === 0}>{counts[column]}</span>{/each}
-        </button>
-      {/if}
       <label class="read" title={labels.readTip}>
         <Eye size={14} strokeWidth={2} aria-hidden="true" /><span class="ui-label">{labels.read}</span>
         <input type="checkbox" role="switch" checked={grant.readThreads} aria-label={fill(labels.readLabel, { name: contact.name, project: name })}
@@ -400,13 +360,6 @@
   .machine { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .machine :global(svg) { flex: none; }
   .initial { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: var(--radius-sm); background: var(--color-active); color: var(--color-foreground); font-size: var(--text-xs); font-weight: 700; }
-  /* The board's columns as four counts, each in its column's tone: to do, in progress, in review, done. */
-  .board { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--radius-sm); color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  .tally { min-width: 1ch; font-weight: 600; text-align: center; }
-  .tally[data-column='doing'] { color: var(--color-foreground); }
-  .tally[data-column='review'] { color: var(--color-foreground); }
-  .tally[data-column='done'] { color: var(--color-success); }
-  .tally.zero { color: var(--color-subtle); font-weight: 400; }
   .read { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--color-muted-foreground); font-size: var(--text-sm); cursor: pointer; }
   .none { margin: 0 0 12px; }
   .share { padding-top: 12px; }
@@ -421,10 +374,9 @@
     nav button, .topics button { min-height: var(--touch-target); }
     .name :global(svg) { opacity: 1; }
     .switch-row button.icon { width: var(--touch-target); height: var(--touch-target); }
-    .board { height: var(--touch-target); }
-    /* The name takes the first line whole; the board, Read and Stop sharing go under it. */
+    /* The name takes the first line whole; Read and Stop sharing go under it, on the right. */
     .grant { flex-wrap: wrap; row-gap: 4px; }
     .switch-row.grant .project { flex: 1 0 100%; }
-    .grant .board { margin: 0 auto 0 -8px; }
+    .grant .read { margin-left: auto; }
   }
 </style>

@@ -98,7 +98,7 @@ export function remoteShared(ctx: FakeContext, shared: SharedProject): FakeConte
   const {local, remote} = endpoints(ctx, shared), contact = sharedContact(ctx, remote.ownerCoreId, local), target = fakeCore(remote.coreId);
   return contact?.link === 'connected' && target && sharedContact(target, local.ownerCoreId, remote)?.link === 'connected' ? target : undefined;
 }
-export function notifyShared(ctx: FakeContext, id: string, kinds: import('@boite/contracts').SharedProjectChangeKind[] = ['threads','board','compute','access']): void {
+export function notifyShared(ctx: FakeContext, id: string, kinds: import('@boite/contracts').SharedProjectChangeKind[] = ['threads','compute','access']): void {
   for (const side of connected) {
     const state = sharedState(side);
     if (!state.projects.has(id)) continue;

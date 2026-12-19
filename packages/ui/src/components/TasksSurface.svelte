@@ -1,10 +1,8 @@
 <script lang="ts">
   import { ChevronRight, Circle, CircleCheck, CircleDot, Ellipsis, GitPullRequest, Plus, Repeat, Target, Trash2, X } from '@lucide/svelte';
-  import { TODO_TEXT_MAX, type SharedBoardCommand, type SharedProjectScope, type Todo } from '@boite/contracts';
-  import { secureId } from '../lib/secure-id';
+  import { TODO_TEXT_MAX, type Todo } from '@boite/contracts';
   import { watchStatus } from '../lib/pull-request-watch';
   import InfoTip from './InfoTip.svelte';
-  import GoalChecklist from './GoalChecklistLoader.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
   import { count as countText, time } from '../lib/format';
   import { fill, strings } from '../lib/strings';
@@ -17,27 +15,20 @@
   const sectionId = $props.id();
 
   let draft = $state('');
-  let open = $state({ activity: true, reviews: true, watches: true, tasks: true, todos: true });
-  /** A long objective shows three lines until pressed, so the checklist under it stays in view. */
+  let open = $state({ activity: true, watches: true, tasks: true, todos: true });
+  /** A long objective shows three lines until pressed. */
   let wholeObjective = $state(false);
 
   let thread = $derived(store.openThread);
   let activity = $derived(thread?.activity ?? null);
   let tasks = $derived(activity?.tasks ?? []);
   let watches = $derived(thread?.pullRequestWatches ?? []);
-  /** A `/goal2`'s checklist, from the first list its tracker writes, as the goal bar's button that leads here. Dropped items count for nothing. */
-  let checklist = $derived(activity?.goal?.checklist && (activity.goal.checklist.items.length > 0 || activity.goal.checklist.phase !== 'idle' || activity.goal.checklist.error) ? activity.goal.checklist : null);
-  let listed = $derived(checklist?.items.filter((item) => item.status !== 'cancelled') ?? []);
-  let ticked = $derived(listed.filter((item) => item.status === 'done').length);
   /** The section says what it holds: a goal, a loop, or both. */
   let activityLabel = $derived(activity?.goal && !activity.loop ? strings.activity.goal : activity?.loop && !activity.goal ? strings.activity.loop : strings.tasks.goalSection);
-  /** A `/goal2`'s reviews, newest first, with what each reviewer found: the bar keeps only their dots. */
-  let verdicts = $derived([...(activity?.goal?.review?.verdicts ?? [])].reverse());
-  /** A card removed on the board leaves here too while its Undo is offered. */
-  let todos = $derived(thread?.projectId ? (store.todos[thread.projectId] ?? []).filter((todo) => !store.removingTodos.includes(todo.id)) : []);
+  let todos = $derived(thread?.projectId ? store.todos[thread.projectId] ?? [] : []);
   /**
-   * The head says what the board holds, by state, so its name on the door is not repeated. An empty board leaves it
-   * blank: the Project todos section already says there is none.
+   * The head says what the project's todos hold, by state, so its name on the door is not repeated. An empty list
+   * leaves it blank: the Project todos section already says there is none.
    */
   let headParts = $derived.by(() => {
     const count = (status: Todo['status']) => todos.filter((todo) => todo.status === status).length;
@@ -66,41 +57,21 @@
     await store.addTodo(id, text);
   }
 
-  async function editShared(owner: Store, scope: SharedProjectScope, command: SharedBoardCommand): Promise<void> {
-    const receipt = await owner.shared.call('sharedBoard.apply', { ...scope, command });
-    if (receipt.outcome !== 'applied' && receipt.outcome !== 'queued') throw new Error(strings.shared.conflict);
-  }
-
   function move(todo: Todo, status: Todo['status']): void {
     const id = thread?.id;
     if (!id) return;
-    const owner = store;
-    if (todo.shared) {
-      const scope = { threadId: id, sharedProjectId: todo.shared.sharedProjectId };
-      void editShared(owner, scope, { kind: 'update', cardId: todo.id, requestId: secureId(), status }).catch(error => owner.reportError(error));
-    } else void owner.updateTodo(id, todo.id, { status });
+    void store.updateTodo(id, todo.id, { status });
   }
 
   /**
    * Removing a todo, out of reach of its Confirm: the row's menu (its button,
-   * a right click or a long press). Undo adds a new card on its original board.
-   * Only a local goal link can be restored. A shared assignment needs a new claim.
+   * a right click or a long press). Undo adds it back with its status.
    */
   async function remove(owner: Store, id: string, todo: Todo): Promise<void> {
-    const scope = todo.shared && { threadId: id, sharedProjectId: todo.shared.sharedProjectId };
-    if (scope) await editShared(owner, scope, { kind: 'remove', cardId: todo.id, requestId: secureId() });
-    else if (!await owner.removeTodo(id, todo.id)) return;
+    if (!await owner.removeTodo(id, todo.id)) return;
     undo.offer(fill(strings.tasks.removed, { text: todo.text }), async () => {
-      if (scope) {
-        const cardId = secureId();
-        await editShared(owner, scope, { kind: 'add', cardId, requestId: secureId(), text: todo.text });
-        if (todo.status !== 'open') await editShared(owner, scope, { kind: 'update', cardId, requestId: secureId(), status: todo.status });
-        return;
-      }
       const back = await owner.addTodo(id, todo.text);
-      if (back && (todo.status !== 'open' || todo.goalThreadId)) {
-        await owner.updateTodo(id, back.id, { ...(todo.status !== 'open' ? { status: todo.status } : {}), ...(todo.goalThreadId ? { goalThreadId: todo.goalThreadId } : {}) });
-      }
+      if (back && todo.status !== 'open') await owner.updateTodo(id, back.id, { status: todo.status });
     });
   }
 
@@ -150,18 +121,6 @@
               </span>
             </div>
           </div>
-          {#if checklist}
-            <!-- A `/goal2`'s checklist: the goal above, cut into what the user asked for, where the goal bar's line leads. -->
-            <div class="goal-checklist" data-testid="tasks-checklist">
-              {#if listed.length > 0}
-                <div class="progress-row" data-testid="tasks-checklist-progress">
-                  <progress max={listed.length} value={ticked} aria-hidden="true"></progress>
-                  <span class="meta ui-label">{fill(ticked < 2 ? strings.activity.checklistCountOne : strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
-                </div>
-              {/if}
-              <GoalChecklist {store} {checklist} dense />
-            </div>
-          {/if}
         {/if}
         {#if activity?.loop}
           <div class="entry" data-testid="tasks-loop">
@@ -185,37 +144,6 @@
       </div></div>
     </div>
   </section>
-
-  {#if verdicts.length > 0}
-    <section data-testid="tasks-reviews">
-      <button
-        type="button"
-        class="ghost head"
-        aria-expanded={open.reviews}
-        aria-controls="{sectionId}-reviews"
-        data-testid="tasks-section-reviews"
-        title={open.reviews ? strings.tasks.collapse : strings.tasks.expand}
-        onclick={() => (open.reviews = !open.reviews)}
-      >
-        <ChevronRight size={13} strokeWidth={1.75} class={open.reviews ? 'fold-caret open' : 'fold-caret'} />
-        <span class="section-label ui-label">{strings.activity.reviews}</span>
-      </button>
-      <div class="disclosure-fold" id="{sectionId}-reviews" class:open={open.reviews} inert={!open.reviews}>
-        <div><div class="body">
-          {#each verdicts as verdict (verdict.threadId)}
-            <div class="review" data-testid="tasks-review" data-verdict={verdict.verdict}>
-              <div class="review-head">
-                <span class="ui-label">{fill(strings.activity.reviewRound, { round: String(verdict.round) })}</span>
-                <span class="verdict-name ui-label">{strings.activity[verdict.verdict]}</span>
-                <button type="button" class="ghost small open-review" onclick={() => void store.open(verdict.threadId)}>{strings.activity.openReview}</button>
-              </div>
-              {#if verdict.summary}<p class="review-summary">{verdict.summary}</p>{/if}
-            </div>
-          {/each}
-        </div></div>
-      </div>
-    </section>
-  {/if}
 
   {#if watches.length > 0}
     <section>
@@ -345,7 +273,7 @@
             {fill(strings.tasks.tooLong, { max: countText(TODO_TEXT_MAX), count: countText(draft.trim().length) })}
           </p>
         {/if}
-        {#each todos as todo (JSON.stringify([todo.shared?.sharedProjectId, todo.id]))}
+        {#each todos as todo (todo.id)}
           <div class="line todo" class:muted={todo.status === 'done'} data-testid="todo-row" data-status={todo.status}
             role="group" aria-label={todo.text} oncontextmenu={(event) => todoMenu(event, todo)} use:longPress>
             <span class="mark" data-status={todo.status}>
@@ -452,47 +380,6 @@
     flex: none;
     min-width: 0;
   }
-
-  /* A review: its round and verdict on one line, what the reviewer found under it. */
-  .review {
-    padding: 6px 0;
-    font-size: var(--text-sm);
-  }
-
-  .review + .review {
-    border-top: 1px solid var(--color-border);
-  }
-
-  .review-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: var(--control-sm);
-  }
-
-  .verdict-name {
-    flex: 1;
-    font-weight: 600;
-    color: var(--verdict, var(--color-muted-foreground));
-  }
-
-  [data-verdict='pass'] { --verdict: var(--color-success); }
-  [data-verdict='partial'] { --verdict: var(--color-caution); }
-  [data-verdict='fail'], [data-verdict='missing'] { --verdict: var(--color-danger); }
-
-  .open-review {
-    flex: none;
-    padding-inline: 6px;
-    color: var(--color-accent);
-  }
-
-  .review-summary {
-    margin: 4px 0 0;
-    color: var(--color-muted-foreground);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
 
   .head {
     display: flex;
@@ -634,35 +521,6 @@
     gap: 6px;
     flex-wrap: wrap;
   }
-
-  /* The checklist under its goal: how far it got, in the goal bar's colours, then each request. */
-  .goal-checklist {
-    padding: 2px 0 2px;
-  }
-
-  .progress-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 20px;
-  }
-
-  progress {
-    flex: 1;
-    min-width: 0;
-    appearance: none;
-    height: 4px;
-    border: none;
-    border-radius: var(--radius-sm);
-    overflow: hidden;
-    background: var(--color-surface-3);
-  }
-
-  progress::-webkit-progress-bar { background: var(--color-surface-3); }
-  progress::-webkit-progress-value { background: var(--color-accent); transition: width var(--dur-3); }
-  progress::-moz-progress-bar { background: var(--color-accent); }
-
-  @media (prefers-reduced-motion: reduce) { progress::-webkit-progress-value { transition: none; } }
 
   .meta {
     font-size: var(--text-xs);

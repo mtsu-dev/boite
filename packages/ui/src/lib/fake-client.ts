@@ -1,6 +1,5 @@
 import { sharedProjectMethods } from './fake-client/shared-projects';
 import { sharedLookupMethods } from './fake-client/shared-lookup';
-import { sharedBoardMethods } from './fake-client/shared-board';
 import { sharedComputeMethods, setSharedRepository, setSharedNativeExecution, finishSharedCompute } from './fake-client/shared-compute';
 import { sharedAccessMethods } from './fake-client/shared-access';
 import { sharedLetterMethods } from './fake-client/shared-letters';
@@ -52,7 +51,6 @@ import { hookMethods, recordHookRun } from './fake-client/hooks';
 import { logMethods, seedDiagnostics } from './fake-client/logs';
 import { assertFakeContactTool, coordinationMethods, registerCore, trusts, unregisterCore } from './fake-client/coordination';
 import { delegationMethods, seedDelegationDemo } from './fake-client/delegation';
-import { seedBoardDemo } from './fake-client/board-demo';
 import { seedSubagentsDemo } from './fake-client/subagents-demo';
 import { seedAgentsDemo } from './fake-client/agents-demo';
 import { agentSettingMethods } from './fake-client/agent-settings';
@@ -157,7 +155,6 @@ export class FakeClient implements ObservableClient {
     if (options.delegationDemo) seedDelegationDemo(ctx);
     if (options.agentsDemo) seedAgentsDemo(ctx);
     if (options.subagentsDemo) seedSubagentsDemo(ctx);
-    if (options.boardDemo) seedBoardDemo(ctx);
     seedRetry(ctx);
     this.#stopWorking = seedWorking(ctx, options.working ?? 0);
     seedIdle(ctx, options.idle ?? 0);
@@ -763,7 +760,6 @@ export class FakeClient implements ObservableClient {
       ...coordination,
       ...sharedProjectMethods(ctx),
       ...sharedLookupMethods(ctx),
-      ...sharedBoardMethods(ctx),
       ...sharedComputeMethods(ctx),
       ...sharedAccessMethods(ctx),
       ...sharedLetterMethods(ctx, coordination),

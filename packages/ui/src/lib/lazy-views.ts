@@ -13,7 +13,6 @@ const intentViews: Record<string, readonly { load(): Promise<unknown> }[]> = {
   panel: [appViews.RightPanel],
   'panel-agents': [appViews.RightPanel],
   terminal: [appViews.TerminalDrawer, appViews.TerminalView],
-  board: [appViews.BoardDrawer],
   palette: [appViews.CommandPalette],
   find: [lazyFindBar],
   project: [appViews.ProjectPicker],

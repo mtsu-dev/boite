@@ -26,7 +26,7 @@ test('local threads survive a pending or failed shared chunk and appear once aft
       sharedProjectThreads.current = SharedProjectThreads;
       return SharedProjectThreads;
     });
-  const store = { projectBoardThread: () => undefined, threadsOf: () => [], connection: 'offline' } as unknown as Store;
+  const store = { threadsOf: () => [], connection: 'offline' } as unknown as Store;
   running = mount(Loader, { target: document.body, props: {
     store, projectId: 'local', active: true,
     children: createRawSnippet(() => ({ render: () => '<button data-testid="local-thread">Local thread</button>' })),

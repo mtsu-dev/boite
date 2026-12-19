@@ -8,7 +8,6 @@ import SharedProjectThreads from './SharedProjectThreads.svelte';
 import SharedProjectDialog from './SharedProjectDialog.svelte';
 import SharedAssociations from './SharedAssociations.svelte';
 import SharedThreadDialog from './SharedThreadDialog.svelte';
-import ProjectBoard from '../ProjectBoard.svelte';
 
 const cleanup: (() => unknown)[] = [];
 beforeAll(() => {
@@ -37,8 +36,6 @@ test('shared project rows separate both owners, preserve local navigation, deny 
   expect(el('shared-local-person').textContent).toContain('You');
   expect(el('shared-project-people').textContent).toContain('Pat');
   expect(el('local-row')).not.toBeNull();
-  // The board needs no experiment, only a core that sends `features.projectBoard`.
-  expect(document.querySelector('[data-testid=shared-open-board]')).not.toBeNull();
   const privateProject = (await b.call('projects.list', {})).find(p => p.id !== bp.id)!;
   const privateThread = (await b.call('threads.list', {})).find(t => t.projectId === privateProject.id)!;
   expect(el('shared-project-people').textContent).not.toContain(privateThread.title);
@@ -58,41 +55,13 @@ test('shared project rows separate both owners, preserve local navigation, deny 
   expect(aid).not.toBe(bid);
 });
 
-test('the existing board starts one claimed goal, shows owner/machine/checklist and supports phone menus and revoke', async () => {
-  const {store, a, b, as, bs, localScope} = await setup();
-  await a.call('sharedProjects.configure', {sharedProjectId: as.sharedProjectId, board: true});
-  await b.call('sharedProjects.configure', {sharedProjectId: bs.sharedProjectId, board: true});
-  store.shared.boards[localScope.threadId] = localScope.sharedProjectId;
-  show(ProjectBoard, {store, threadId: localScope.threadId, narrow: true}); await settle();
-  await click('board-add'); await fill('board-add-input', 'Verify the shared release');
-  el('board-add-input').closest('form')!.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})); await settle();
-  await vi.waitFor(() => expect(el('board-card-text')?.textContent).toBe('Verify the shared release'));
-  expect(el('board-card').getAttribute('draggable')).toBe('false');
-  await click('board-card-menu'); document.querySelector<HTMLButtonElement>('[data-value="move:doing"]')!.click(); await settle();
-  await vi.waitFor(() => expect(el('board-card-agent')?.textContent).toContain('You'));
-  const page = await a.call('sharedBoard.get', localScope); expect(page.kind).toBe('snapshot');
-  if (page.kind !== 'snapshot') throw new Error('expected snapshot');
-  expect(page.cards[0]?.assignment?.worker).toBeTruthy();
-  await vi.waitFor(() => expect(el('board-card-progress')?.textContent).toMatch(/\d\/\d/));
-  await click('board-card-text');
-  expect(document.querySelector('[data-testid=goal-checklist-item]')).not.toBeNull();
-  expect(el('board-card-agent').textContent).toContain('echo');
-  await click('board-card-menu'); document.querySelector<HTMLButtonElement>('[data-value="move:done"]')!.click(); await settle();
-  expect(document.querySelector('[data-column=done] [data-testid=board-card]')).not.toBeNull();
-  await b.call('sharedProjects.revoke', {sharedProjectId: bs.sharedProjectId, requestId: 'close'});
-  await vi.waitFor(() => expect(document.querySelectorAll('[data-testid=board-card]')).toHaveLength(0));
-  expect(el('board-sharing').textContent).toContain('Access revoked');
-});
-
-test('sharing opens with consent, keeps task drafts across tabs and supports keyboard navigation', async () => {
-  const {store, a, localScope, base} = await setup();
+test('sharing opens first, keeps task drafts across tabs and supports keyboard navigation', async () => {
+  const {store, localScope, base} = await setup();
   show(SharedProjectDialog, {store, scope: localScope, onclose() {}}); await settle();
   expect(el('shared-tab-sharing').getAttribute('aria-selected')).toBe('true');
   expect(el('shared-panel-sharing').hidden).toBe(false);
   expect(el('shared-panel-tasks').hidden).toBe(true);
   expect(el('shared-panel-protection').hidden).toBe(true);
-  await click('shared-board-consent');
-  expect((await a.call('sharedProjects.get', localScope)).shared.access[0].board).toBe(true);
   await click('shared-tab-tasks');
   await fill('shared-compute-task', 'Keep this draft'); await fill('shared-compute-base', base);
   await click('shared-tab-protection');
@@ -154,7 +123,6 @@ test('a paired phone can send and follow existing work while host administration
   show(SharedProjectDialog, {store, scope: localScope, onclose() {}}); await settle();
   expect(document.querySelector('[data-testid=shared-host-settings]')).toBeNull();
   expect(document.querySelector('[data-testid=shared-compute-start]')).toBeNull();
-  expect(el('shared-board-consent').hasAttribute('disabled')).toBe(true);
   expect(document.querySelector('[data-testid=shared-project-revoke]')).toBeNull();
   await click('shared-tab-tasks');
   await vi.waitFor(() => expect(el('shared-job-follow')).not.toBeNull());
@@ -283,26 +251,6 @@ test('association choices distinguish a gateway and its member with the same pro
   expect(keys).toEqual(expect.arrayContaining([[bid,bid,bp.id],[bid,memberId,bp.id]]));
   options.find(o=>JSON.parse(o.dataset.value!)[1]===memberId)!.click(); await settle();
   expect(calls).toHaveBeenCalledWith('sharedProjects.offer', expect.objectContaining({coreId:bid,projectId:ap.id,remote:{ownerCoreId:bid,coreId:memberId,projectId:bp.id}}));
-});
-
-test('a remote board worker opens through its canonical directory, never as a colliding local thread', async () => {
-  const {store, a, b, as, bs, localScope, remote, bid} = await setup();
-  await a.call('sharedProjects.configure', {sharedProjectId: as.sharedProjectId, board: true});
-  await b.call('sharedProjects.configure', {sharedProjectId: bs.sharedProjectId, board: true});
-  const added = await b.call('sharedBoard.apply', {...bs, command: {kind: 'add', cardId: 'foreign-card', text: 'Remote card', requestId: 'foreign-add'}});
-  const project = (await b.call('sharedProjects.get', bs)).local;
-  const claim = await b.call('sharedBoard.apply', {...bs, command: {kind: 'claim', cardId: 'foreign-card', expectedRevision: added.card!.revision, worker: {project, threadId: remote.id, address: {coreId: bid, threadId: remote.id}}, requestId: 'foreign-claim'}});
-  await b.call('sharedBoard.start', {...bs, threadId: remote.id, cardId: 'foreign-card', claimId: claim.card!.assignment!.claimId});
-  store.shared.boards[localScope.threadId] = localScope.sharedProjectId;
-  show(ProjectBoard, {store, threadId: localScope.threadId, narrow: false});
-  await vi.waitFor(() => expect(el('board-card-agent')?.textContent).toContain('Pat'));
-  const open = vi.spyOn(store, 'open');
-  await click('board-card-menu');
-  expect(document.querySelector('[data-value=resume]')).toBeNull();
-  document.querySelector<HTMLButtonElement>('[data-value=open]')!.click(); await settle();
-  await vi.waitFor(() => expect(el('shared-thread-dialog')).not.toBeNull());
-  expect(open).not.toHaveBeenCalled();
-  expect(el('shared-thread-dialog').textContent).toContain('Pat');
 });
 
 test('revoke hides a foreign transcript immediately and fences an already pending read', async () => {

@@ -19,14 +19,12 @@ import type {
   ThreadResources,
   Todo
 } from '@boite/contracts';
-import { RpcErrorCode, threadBusy, TRACE_LIMIT } from '@boite/contracts';
+import { RpcErrorCode, TRACE_LIMIT } from '@boite/contracts';
 import { untrack } from 'svelte';
-import { fill, strings } from '../strings';
-import { undo, UNDO_MS } from '../undo.svelte';
+import { strings } from '../strings';
 import { RpcFailure } from '../rpc-error';
 import { sameEpisode } from '../memory-timeline';
 import { coreHref } from '../endpoint';
-import { titleFrom } from '../format';
 import type { FileAnswer } from '../store.svelte';
 import type { StoreContext } from './context';
 
@@ -123,8 +121,6 @@ export class Workbench {
    * project's, so every thread of it shows the same one.
    */
   todos = $state<Record<ProjectId, Todo[]>>({});
-  /** Cards removed while their Undo is offered: off the board and the panel alike, still on the machine until it expires. */
-  removingTodos = $state<string[]>([]);
   tracedThreadId: ThreadId | null = null;
   // Trace and Work details can both be visible. Closing either leaves the other subscribed.
   private traceReaders = new Map<symbol, ThreadId>();
@@ -281,9 +277,9 @@ export class Workbench {
     });
   }
 
-  /** The owner's, and a paired device's once its core serves the project board. */
+  /** The owner's: a paired device has no Tasks panel. */
   #mayTodos(): boolean {
-    return this.ctx.store.owner || this.ctx.store.core?.features?.projectBoard === true;
+    return this.ctx.store.owner;
   }
 
   async loadTodos(threadId: ThreadId): Promise<void> {
@@ -317,36 +313,11 @@ export class Workbench {
     return added;
   }
 
-  async updateTodo(
-    threadId: ThreadId,
-    todoId: string,
-    patch: { status?: Todo['status']; text?: string; goalThreadId?: ThreadId | null },
-    detach?: { threadId: ThreadId; stop: boolean }
-  ): Promise<boolean> {
+  async updateTodo(threadId: ThreadId, todoId: string, patch: { status?: Todo['status']; text?: string }): Promise<boolean> {
     const { client, clientGeneration } = this.ctx;
     if (!client || !this.#mayTodos()) return false;
     const current = () => this.ctx.currentClient(client, clientGeneration);
     try {
-      if (detach) {
-        const linked = async () => {
-          const cards = await client.call('todos.list', { threadId });
-          return current() && cards.some(card => !card.shared && card.id === todoId && card.goalThreadId === detach.threadId);
-        };
-        if (!await linked()) return false;
-        if (detach.stop) {
-          // Stop also pauses the goal and its reviewer. Between turns there may
-          // be no foreground turn to stop, so verify that the goal is at rest.
-          const result = await client.call('turns.stop', { threadId: detach.threadId });
-          if (!current()) return false;
-          if (result.pending) throw new Error(strings.board.stopFailed);
-          if (!result.stopped) {
-            const thread = await client.call('threads.get', { threadId: detach.threadId, limit: 1, compactToolParts: true });
-            if (threadBusy(thread) || thread.activity?.goal?.status === 'active') throw new Error(strings.board.stopFailed);
-          }
-          // Another device may have replaced the link while Stop was pending.
-          if (!current() || !await linked()) return false;
-        }
-      }
       await client.call('todos.update', { threadId, todoId, ...patch });
       return current();
     } catch (error) {
@@ -360,70 +331,6 @@ export class Workbench {
     let removed = false;
     await this.ctx.command('todos.remove', { threadId, todoId }, () => { removed = true; });
     return removed;
-  }
-
-  /**
-   * A card off the board and the panel at once, with Undo for as long as the
-   * toast offers it. The machine forgets it only then (`commit`), so Undo
-   * brings back its text, column and conversation; it stays hidden until the
-   * machine's answer, and a refusal shows it again.
-   */
-  removeTodoLater(todo: Todo, commit: () => Promise<unknown>): void {
-    const shown = () => { this.removingTodos = this.removingTodos.filter(id => id !== todo.id); };
-    this.removingTodos = [...this.removingTodos, todo.id];
-    const timer = setTimeout(() => { void commit().catch(() => undefined).finally(shown); }, UNDO_MS);
-    undo.offer(fill(strings.board.removed, { text: titleFrom(todo.text) }), async () => { clearTimeout(timer); shown(); });
-  }
-
-  /**
-   * A card put in progress on the board: a new conversation of its project, on
-   * the agent, account, model and mode of the thread the board is open in, and
-   * in a worktree of its own when that thread has one, works on the card as a
-   * `/goal2`. The card links it first, so the goal's first change reaches the board.
-   */
-  async startCardGoal(threadId: ThreadId, todo: Todo): Promise<ThreadId | null> {
-    const s = this.ctx.store;
-    const client = this.ctx.client;
-    const clientGeneration = this.ctx.clientGeneration;
-    const from = s.openThread?.id === threadId ? s.openThread : s.threads.find((thread) => thread.id === threadId);
-    if (!client || !from?.projectId || !this.#mayTodos()) return null;
-    const created = await s.createThread({
-      projectId: from.projectId,
-      providerId: from.providerId,
-      accountId: from.accountId,
-      permissionMode: from.permissionMode,
-      effort: from.effort,
-      speed: from.speed ?? null,
-      ...(from.model ? { model: from.model } : {}),
-      ...(from.branch ? { worktree: {} } : {}),
-      title: titleFrom(todo.text) || undefined
-    }, { navigate: false });
-    if (!created || !this.ctx.currentClient(client, clientGeneration)) return null;
-    try {
-      await client.call('todos.update', { threadId, todoId: todo.id, status: 'open', goalThreadId: created.id });
-    } catch (error) {
-      // Another device put the card in progress first, or the card went: its conversation works, this empty one goes.
-      if (this.ctx.currentClient(client, clientGeneration)) {
-        void s.removeThread(created.id);
-        this.ctx.fail(error);
-      }
-      return null;
-    }
-    return await this.resumeCardGoal(threadId, { ...todo, goalThreadId: created.id }) ? created.id : null;
-  }
-
-  /** The `/goal2` of a card's linked conversation, set again: after a start cut short, or a goal removed there. */
-  async resumeCardGoal(threadId: ThreadId, todo: Todo): Promise<boolean> {
-    const client = this.ctx.client;
-    const clientGeneration = this.ctx.clientGeneration;
-    if (!client || !todo.goalThreadId || !this.#mayTodos()) return false;
-    try {
-      await client.call('threads.activity.set', { threadId: todo.goalThreadId, goal: { objective: todo.text, review: true, onlyIfMissing: true } });
-      return true;
-    } catch (error) {
-      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
-      return false;
-    }
   }
 
   async refreshResources(): Promise<void> {

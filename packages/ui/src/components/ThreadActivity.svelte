@@ -1,13 +1,12 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { errorText } from '../lib/errors';
-  import { Check, ChevronDown, Circle, CircleCheck, CircleDot, Hand, ListChecks, ListTodo, PanelRight, Pause, Play, Repeat, Reply, Square, Target, X } from '@lucide/svelte';
+  import { Check, ChevronDown, Circle, CircleCheck, CircleDot, Hand, ListTodo, Pause, Play, Repeat, Reply, Square, Target, X } from '@lucide/svelte';
   import { focusComposer } from '../lib/focus';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { titleFrom } from '../lib/format';
   import { undo, UNDO_MS } from '../lib/undo.svelte';
-  import GoalChecklist from './GoalChecklistLoader.svelte';
   import Spinner from './Spinner.svelte';
 
   let { store }: { store: Store } = $props();
@@ -31,35 +30,6 @@
   let current = $derived(tasks.find((task) => task.status === 'in_progress')?.text ??
     (done === tasks.length ? strings.activity.allTasksDone : strings.activity.waitingTasks));
   let history = $derived([...(loop?.history ?? [])].reverse());
-  /** A `/goal2`: its verdicts, newest first in the details, and the review running now. */
-  let review = $derived(goal?.review);
-  let verdicts = $derived([...(review?.verdicts ?? [])].reverse());
-  let reviewing = $derived(review?.phase === 'reviewing' && goal?.status === 'active');
-  let reviewLine = $derived.by(() => {
-    if (!review) return '';
-    if (review.reviewerThreadId) return fill(strings.activity.reviewInProgress, { round: String(review.verdicts.length + 1) });
-    const last = review.verdicts.at(-1);
-    // Each reply after the five-review stop allows one more, so the round can pass the total.
-    return last ? `${fill(strings.activity.reviewRoundOf, { round: String(last.round), total: String(Math.max(review.maxRounds, last.round)) })} · ${strings.activity[last.verdict]}` : '';
-  });
-  /*
-   * A `/goal2`'s checklist takes the bar's task line: the user's requests, not
-   * the agent's own plan, which stays in the Tasks panel. Dropped items count
-   * for nothing.
-   */
-  let checklist = $derived(goal?.checklist ?? null);
-  let tracked = $derived(!!checklist && (checklist.items.length > 0 || checklist.phase !== 'idle' || checklist.error !== null));
-  let listed = $derived(checklist?.items.filter((item) => item.status !== 'cancelled') ?? []);
-  let ticked = $derived(listed.filter((item) => item.status === 'done').length);
-  /** The owner's app lists the checklist in the side panel's Tasks tab; a paired device, which has no Tasks tab, unfolds it here. */
-  let inPanel = $derived(tracked && store.owner);
-  let checklistLine = $derived.by(() => {
-    if (!checklist) return '';
-    if (checklist.phase === 'writing') return checklist.items.length ? strings.activity.checklistUpdating : strings.activity.checklistWriting;
-    if (checklist.phase === 'checking') return strings.activity.checklistChecking;
-    if (!checklist.items.length) return strings.activity.checklistUnavailable;
-    return listed.find((item) => item.status === 'open')?.text ?? strings.activity.checklistAllDone;
-  });
   const detailsId = $props.id();
 
   function interval(ms: number) {
@@ -160,12 +130,11 @@
         <div class="entry" class:blocked={waiting}>
         <div class="activity-row" class:finished={entry.status === 'complete'} data-testid="activity-{kind}" data-blocked={waiting || undefined}>
           {#if waiting}<Hand size={16} />{:else if kind === 'goal'}<Target size={16} />{:else}<Repeat size={16} />{/if}
-          <!-- A phone keeps the short word: the review line under it already says the goal is reviewed. -->
-          <span class="kind ui-label" data-auto={kind === 'goal' && goal?.auto ? '' : undefined}>{#if kind === 'goal' && review}<span class="wide">{goal?.auto ? strings.activity.autoGoal : strings.activity.goal2}</span><span class="narrow">{goal?.auto ? strings.activity.autoGoalShort : strings.activity.goal}</span>{:else}{kind === 'goal' ? strings.activity.goal : strings.activity.loop}{/if}</span>
+          <span class="kind ui-label">{kind === 'goal' ? strings.activity.goal : strings.activity.loop}</span>
           <span class="objective" title={'objective' in entry ? entry.objective : entry.prompt}>
             {#if 'objective' in entry}{entry.objective}{:else}{iteration(entry.iterations, entry.maxIterations)}{/if}
           </span>
-          {#if !waiting}<span class="meta status ui-label-box" class:live={entry.status === 'active'}><span class="ui-label">{kind === 'goal' && reviewing ? strings.activity.reviewing : kind === 'goal' ? strings.activity.goalState[entry.status] : strings.activity[entry.status]}</span></span>{/if}
+          {#if !waiting}<span class="meta status ui-label-box" class:live={entry.status === 'active'}><span class="ui-label">{kind === 'goal' ? strings.activity.goalState[entry.status] : strings.activity[entry.status]}</span></span>{/if}
           {#if entry.status !== 'complete'}
             {@const action = entry.status === 'active' ? 'pause' : 'resume'}
             {@const stops = kind === 'loop' && loopTurn}
@@ -186,21 +155,6 @@
           {/if}
           <button type="button" class="ghost small icon" disabled={Boolean(saving) || store.connection !== 'ready'} aria-label={strings.activity.remove} title={strings.activity.remove} onclick={() => void remove(kind as 'goal' | 'loop')}><X size={16} /></button>
         </div>
-        {#if kind === 'goal' && review && reviewLine}
-          <div class="review-line" data-testid="activity-goal-reviews">
-            <span class="verdicts">
-              {#each review.verdicts as verdict (verdict.threadId)}
-                {@const label = `${fill(strings.activity.reviewRound, { round: String(verdict.round) })}: ${strings.activity[verdict.verdict]}`}
-                <button type="button" class="verdict" data-verdict={verdict.verdict} aria-label={`${label}. ${strings.activity.openReview}`} title={label} onclick={() => void store.open(verdict.threadId)}></button>
-              {/each}
-              {#if review.reviewerThreadId}
-                {@const reviewer = review.reviewerThreadId}
-                <button type="button" class="verdict" data-verdict="running" aria-label={`${reviewLine}. ${strings.activity.openReview}`} title={reviewLine} onclick={() => void store.open(reviewer)}></button>
-              {/if}
-            </span>
-            <span class="meta ui-label">{reviewLine}</span>
-          </div>
-        {/if}
         {#if waiting}
           <div class="blocker" data-testid="activity-goal-blocked">
             <span class="waiting-dot" aria-hidden="true"></span>
@@ -211,30 +165,25 @@
         </div>
       {/if}
     {/each}
-    {#if tracked || tasks.length || loop || verdicts.length}
-      <button type="button" class="ghost tasks-toggle" aria-expanded={inPanel ? undefined : expanded} aria-controls={inPanel ? undefined : detailsId}
-        title={inPanel ? strings.activity.checklistInPanel : undefined}
-        data-testid="activity-tasks-toggle" data-checklist={tracked || undefined} data-panel={inPanel || undefined}
-        onclick={() => { if (inPanel) store.panel.openTasks(); else expanded = !expanded; }}
+    {#if tasks.length || loop}
+      <button type="button" class="ghost tasks-toggle" aria-expanded={expanded} aria-controls={detailsId}
+        data-testid="activity-tasks-toggle"
+        onclick={() => { expanded = !expanded; }}
         onkeydown={(event) => { if (event.key === 'Escape') { expanded = false; event.stopPropagation(); } }}>
         <span class="toggle-line">
-          {#if tracked}<ListChecks size={16} />{:else}<ListTodo size={16} />{/if}
-          <span class="current ui-label" class:busy={tracked && checklist?.phase !== 'idle'}>{tracked ? checklistLine : tasks.length ? current : loop ? strings.activity.history : strings.activity.reviews}</span>
-          {#if tracked && listed.length}<span class="count ui-label" data-testid="activity-checklist-count">{fill(ticked < 2 ? strings.activity.checklistCountOne : strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
-          {:else if !tracked && tasks.length}<span class="count ui-label">{fill(strings.activity.taskCount, { done: String(done), total: String(tasks.length) })}</span>{/if}
-          {#if inPanel}<PanelRight size={16} />{:else}<ChevronDown size={16} class={expanded ? 'turned' : ''} />{/if}
+          <ListTodo size={16} />
+          <span class="current ui-label">{tasks.length ? current : strings.activity.history}</span>
+          {#if tasks.length}<span class="count ui-label">{fill(strings.activity.taskCount, { done: String(done), total: String(tasks.length) })}</span>{/if}
+          <ChevronDown size={16} class={expanded ? 'turned' : ''} />
         </span>
         <!-- Inside the toggle so its hover fill covers the bar and the card's air
              is the same above the first line and under the bar. The count
              already says it in words, the bar only draws it. -->
-        {#if tracked && listed.length}<progress max={listed.length} value={ticked} aria-hidden="true"></progress>
-        {:else if !tracked && tasks.length}<progress max={tasks.length} value={done} aria-hidden="true"></progress>{/if}
+        {#if tasks.length}<progress max={tasks.length} value={done} aria-hidden="true"></progress>{/if}
       </button>
       <div class="disclosure-fold" class:open={expanded} inert={!expanded}>
         <div id={detailsId}>
-          {#if tracked && checklist && !inPanel}
-            <GoalChecklist {store} {checklist} />
-          {:else if tasks.length}
+          {#if tasks.length}
             <ul data-testid="activity-tasks">
               {#each tasks as task (task.id)}
                 <li class:done={task.status === 'completed'}>
@@ -245,20 +194,6 @@
                 </li>
               {/each}
             </ul>
-          {/if}
-          {#if verdicts.length}
-            <ol class="history" aria-label={strings.activity.reviews} data-testid="activity-reviews">
-              {#each verdicts as verdict (verdict.threadId)}
-                <li>
-                  <div class="run-heading">
-                    <span>{fill(strings.activity.reviewRound, { round: String(verdict.round) })}</span>
-                    <span class="verdict-name" data-verdict={verdict.verdict}>{strings.activity[verdict.verdict]}</span>
-                  </div>
-                  {#if verdict.summary}<p>{verdict.summary}</p>{/if}
-                  <button type="button" class="ghost small open-review" onclick={() => void store.open(verdict.threadId)}>{strings.activity.openReview}</button>
-                </li>
-              {/each}
-            </ol>
           {/if}
           {#if loop}
             {#if loop.intervalMs > 0}<p class="meta cadence">{fill(strings.activity.every, { interval: interval(loop.intervalMs) })}</p>{/if}
@@ -289,7 +224,6 @@
   .activity-row > :global(svg) { flex: none; color: var(--color-muted-foreground); }
   .activity-row button { flex: none; }
   .kind { flex: none; white-space: nowrap; font-weight: 600; color: var(--color-foreground); }
-  .kind .narrow { display: none; }
   .status { padding: 2px 8px; border-radius: var(--radius-sm); background: var(--color-surface-2); }
   .status.live { color: var(--color-accent); }
   .finished .status { color: var(--color-success); }
@@ -325,26 +259,10 @@
   .task-mark[data-status='completed'] { color: var(--color-success); }
   .task-mark[data-status='in_progress'] { color: var(--color-live); }
   .done { color: var(--color-muted-foreground); }
-  /* The tracker is reading: the line breathes until it answers. */
-  .current.busy { animation: pulse 1.8s var(--loop-ease-in-out-54) infinite var(--loops); }
   .history li { display: block; border-top: 1px solid var(--color-border); padding-block: 8px; }
   .run-heading { display: flex; justify-content: space-between; gap: 12px; }
   .history p { margin: 4px 0 0; white-space: pre-wrap; }
   .cadence { margin: 8px 8px 0; }
-  /* A reviewed goal's rounds: one dot per verdict, the running review pulsing in the accent. */
-  .review-line { display: flex; align-items: center; gap: 8px; min-height: var(--control-sm); padding: 0 8px 4px 32px; min-width: 0; }
-  .review-line .meta { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .verdicts { display: inline-flex; align-items: center; flex: none; }
-  .verdict { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: none; border-radius: var(--radius-full); background: transparent; cursor: pointer; }
-  .verdict::before { content: ''; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--verdict, var(--color-muted-foreground)); }
-  .verdict:hover::before, .verdict:focus-visible::before { box-shadow: 0 0 0 3px color-mix(in srgb, var(--verdict, var(--color-muted-foreground)) 28%, transparent); }
-  [data-verdict='pass'] { --verdict: var(--color-success); }
-  [data-verdict='partial'] { --verdict: var(--color-live); }
-  [data-verdict='fail'], [data-verdict='missing'] { --verdict: var(--color-danger); }
-  [data-verdict='running'] { --verdict: var(--color-accent); }
-  .verdict[data-verdict='running']::before { animation: pulse 1.8s var(--loop-ease-in-out-54) infinite var(--loops); }
-  .verdict-name { color: var(--verdict); font-weight: 600; }
-  .open-review { margin-top: 4px; padding-inline: 6px; color: var(--color-accent); }
   .error { margin: 2px 8px 6px; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .activity-row { gap: 6px; }
@@ -352,11 +270,9 @@
     .activity-row button { min-width: var(--touch-target); min-height: var(--touch-target); }
     /* A phone has no tooltip and little width beside the state and the buttons: the objective takes two lines. */
     .objective { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; padding-block: 4px; }
-    .kind .wide { display: none; }
-    .kind .narrow { display: inline; }
     .blocker { align-items: flex-start; }
     .waiting-dot { margin-top: 7px; }
   }
-  :global(html[data-motion='reduced']) .waiting-dot, :global(html[data-motion='reduced']) .verdict::before, :global(html[data-motion='reduced']) .current.busy { animation: none; }
-  @media (prefers-reduced-motion: reduce) { .waiting-dot, .verdict::before, .current.busy { animation: none; } .activity, progress::-webkit-progress-value, .toggle-line > :global(svg:last-child) { transition: none; } }
+  :global(html[data-motion='reduced']) .waiting-dot { animation: none; }
+  @media (prefers-reduced-motion: reduce) { .waiting-dot { animation: none; } .activity, progress::-webkit-progress-value, .toggle-line > :global(svg:last-child) { transition: none; } }
 </style>

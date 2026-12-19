@@ -125,13 +125,13 @@ test('a resize loop groups only on the same screen and reports no page text or d
   node.textContent = 'Private draft';
   document.body.append(node);
   try {
-    for (const screen of ['timeline', 'timeline', 'project-board', 'private-folder']) {
+    for (const screen of ['timeline', 'timeline', 'activity-list', 'private-folder']) {
       node.dataset.testid = screen;
       window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }));
     }
     await vi.advanceTimersByTimeAsync(REPORT_INTERVAL_MS);
     const rows = client.sent.flat();
-    expect(rows.map(row => row.data?.screen)).toEqual(['timeline', 'project-board', 'other']);
+    expect(rows.map(row => row.data?.screen)).toEqual(['timeline', 'activity-list', 'other']);
     expect(rows[0]?.data?.repeats).toBe(2);
     expect(JSON.stringify(rows)).not.toMatch(/Private draft|private-folder/);
   } finally { node.remove(); stop(); }

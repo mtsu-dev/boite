@@ -92,7 +92,6 @@ export const strings = {
       deviceStream: 'The Device panel plays a plugged-in Android phone as live video you can touch',
       codexComputerUse: 'Agents drive apps through the ChatGPT app\'s Codex Computer Use',
       dexterPointer: 'Agents move the mouse of their Linux desktop through a Dexter-1 server',
-      autoGoals: 'A long prompt starts a reviewed goal on itself',
       appAutoInstall: 'Updates install while Boite waits in the tray with nothing running',
       harnessAutoUpdate: 'Agents update themselves, even with nobody connected',
       voiceInput: 'Record a note or dictate text beside Send'
@@ -246,11 +245,6 @@ export const strings = {
       tags: { nightly: 'Nightly', dev: 'Dev only' },
       tagHints: { nightly: 'In Nightly and Dev builds, not in a Release', dev: 'In Dev builds only, not in a Nightly or a Release' }
     },
-    autoGoals: 'Automatic goals',
-    autoGoalsHint: 'The goal comes with its checklist and a card on the project board, and the agent may start one when a prompt lists several requests. Remove the goal from the goal bar to drop it.',
-    autoGoalMinChars: 'Prompt length',
-    autoGoalMinCharsHint: 'A prompt that starts a turn with at least this many characters starts an automatic goal',
-    autoGoalUnit: 'characters',
     cacheKeepalive: 'Keep the prompt cache warm',
     cacheKeepaliveHint: 'While a conversation waits on its agents or workflows, Boite sends a one-word turn shortly before the provider drops its cached prompt, so their result is read at the cached price. Each ping counts as usage. A ping that misses the cache ends the pings.',
     cacheKeepaliveHours: 'For at most',
@@ -379,13 +373,6 @@ export const strings = {
     titleModelHint: 'Names a conversation after its first answer. Automatic uses the conversation\'s own agent on its small model.',
     titleModelAuto: 'Automatic',
     titleModelSmall: 'small',
-    goalTrackerModel: 'Checklist model',
-    goalTrackerModelHint: 'Writes the checklist from your messages and checks it after every turn of the agent, on this machine. Automatic picks Opus at medium or Sol at high, the conversation\'s own agent first, else the conversation\'s model. A small model drops and inverts requests on long prompts.',
-    goalTrackerAuto: 'Automatic',
-    goalTrackerAutoHint: 'Opus medium or Sol high',
-    goalTrackerAutoOwn: 'The conversation\'s model',
-    goalTrackerEffort: 'Reasoning of the checklist model',
-    goalTrackerEffortDefault: 'Default',
     numberRange: 'A whole number from {min} to {max}.',
     /** A number field left on a value it refuses goes back to the saved one and says so. */
     numberRefused: '{value} was refused: the field is back on {saved}.',

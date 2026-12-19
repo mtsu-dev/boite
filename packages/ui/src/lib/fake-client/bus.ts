@@ -1,5 +1,5 @@
 /** The socket's side of the fake: its state, the event handlers, thread subscriptions and the calls it holds. */
-import { RpcErrorCode, SUBSCRIBED_EVENTS, StreamGate, agentHearsEvent, eventThreadId, mayHearEvent, projectLiveMessage, projectLivePart, type MessagePart, type Principal, type RpcEventName, type RpcEvents, type StreamChannel, type ThreadId, type Todo, type TransportOptions } from '@boite/contracts';
+import { RpcErrorCode, SUBSCRIBED_EVENTS, StreamGate, agentHearsEvent, eventThreadId, mayHearEvent, projectLiveMessage, projectLivePart, type MessagePart, type Principal, type RpcEventName, type RpcEvents, type StreamChannel, type ThreadId, type TransportOptions } from '@boite/contracts';
 import { RpcFailure, droppedFailure, type ClientState, type EventHandler } from '../client';
 
 export class FakeBus {
@@ -27,11 +27,11 @@ export class FakeBus {
 
   /**
    * `agent` is the thread an agent's token names, how to read a thread's
-   * project and which cards of a board that agent reads: what the core's
+   * project and which project todos that agent reads: what the core's
    * broadcast narrows an agent socket's events to. `partType` names the part a
    * delta lands on, which a socket's stream channels sort it by.
    */
-  constructor(public principal: Principal, private readonly agent: { threadId(): ThreadId | null; projectOf(threadId: ThreadId): string | null; visibleTodos(threadId: ThreadId, todos: Todo[]): Todo[]; partType?(threadId: ThreadId, messageId: string, partIndex: number): MessagePart['type'] | undefined } = { threadId: () => null, projectOf: () => null, visibleTodos: (_, todos) => todos }) {}
+  constructor(public principal: Principal, private readonly agent: { threadId(): ThreadId | null; projectOf(threadId: ThreadId): string | null; partType?(threadId: ThreadId, messageId: string, partIndex: number): MessagePart['type'] | undefined } = { threadId: () => null, projectOf: () => null }) {}
 
   onState(handler: (state: ClientState) => void): () => void {
     this.stateHandlers.add(handler);
@@ -94,11 +94,6 @@ export class FakeBus {
     if (this.principal === 'agent' && !agentHearsEvent(event, payload, agentThreadId, this.agent.projectOf)) return;
     const templateChange = event === 'workflows.changed' && (payload as RpcEvents['workflows.changed']).templatesProjectId !== undefined;
     if (SUBSCRIBED_EVENTS.has(event) && !templateChange && !this.subscribed.has(eventThreadId(payload) ?? '')) return;
-    // An agent's board leaves out the shared cards its source may not reach, as `todos.list` does.
-    if (event === 'todos.updated' && this.principal === 'agent' && agentThreadId !== null) {
-      const board = payload as RpcEvents['todos.updated'];
-      payload = { ...board, todos: this.agent.visibleTodos(agentThreadId, board.todos) } as RpcEvents[E];
-    }
     if (event === 'message.part' || event === 'message.delta') {
       const threadId = eventThreadId(payload) ?? '';
       const gated = this.streams.filter(event, payload, (messageId, partIndex) => this.agent.partType?.(threadId, messageId, partIndex));

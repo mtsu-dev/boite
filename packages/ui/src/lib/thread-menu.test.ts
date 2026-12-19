@@ -21,7 +21,6 @@ const stub = () => ({
   panel: { active: null },
   keyLabel: () => '',
   terminalShown: () => false,
-  boardAvailable: () => false,
   client: { call: vi.fn(async () => ({})) }
 }) as unknown as Store & { client: { call: ReturnType<typeof vi.fn> } };
 
@@ -120,9 +119,9 @@ test('a group of one is a row on the first level, not a submenu', () => {
 test('no thread menu opens a panel or a drawer: the panel selector is their one door', async () => {
   const store = stub();
   const open = vi.fn();
-  Object.assign(store, { openThread: thread(), panel: { open }, boardAvailable: () => true });
+  Object.assign(store, { openThread: thread(), panel: { open } });
   const all = [...threadMenuItems(store, thread(), { phone: true }), ...threadToolItems(store, thread(), { phone: true }), ...threadToolItems(store, thread(), {})];
-  expect(all.filter(item => item.id.startsWith('kind:') || item.id === 'terminal-toggle' || item.id === 'board-toggle')).toEqual([]);
+  expect(all.filter(item => item.id.startsWith('kind:') || item.id === 'terminal-toggle')).toEqual([]);
   expect(pickThreadAction(store, thread(), 'kind:changes', { rename: vi.fn() })).toBe(false);
   await Promise.resolve();
   expect(open).not.toHaveBeenCalled();

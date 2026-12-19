@@ -392,7 +392,7 @@ test("a phone's header is back, the title, one menu of the thread's actions and 
   expect(values(menu)).toEqual(expect.arrayContaining(['thread-pr', 'move']));
   expect(values(menu)).not.toContain('copy');
   for (const tool of ['phone-browser-toggle', 'changes', 'panel']) expect(rows).not.toContain(tool);
-  for (const panel of ['changes', 'phone-browser-toggle', 'agents', 'panel', 'board', 'coordination']) expect(rows).not.toContain(panel);
+  for (const panel of ['changes', 'phone-browser-toggle', 'agents', 'panel', 'coordination']) expect(rows).not.toContain(panel);
   const list = menu;
   expect(list.textContent).not.toMatch(/contact/i);
   menu.querySelector<HTMLElement>('[data-value=back]')!.click(); await settle();
@@ -456,7 +456,6 @@ test("a desktop header's panel button is a glyph that opens the panel and closes
   expect(door()!.getAttribute('aria-pressed')).toBe('false');
   panelSwitch.store = null; panelSwitch.door = null;
   expect(document.querySelector('[data-testid=terminal-toggle]')).toBeNull();
-  expect(document.querySelector('[data-testid=board-toggle]')).toBeNull();
 });
 
 test("a desktop header names its place, project then title, and the project brings the thread list back", async () => {
