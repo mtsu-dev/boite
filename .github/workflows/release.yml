@@ -33,8 +33,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Publishing a draft creates its tag, and that push starts this workflow
+  # again: a release already published has nothing left to draft.
+  published:
+    if: "github.event_name == 'push' && !contains(github.ref, '-nightly.')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      published: ${{ steps.release.outputs.published }}
+    steps:
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # This token cannot see drafts: a tag without a published release reads as not published.
+          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ "$draft" == false ]]; then
+            echo published=true >> "$GITHUB_OUTPUT"
+            echo "$GITHUB_REF_NAME is already published: nothing to draft." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   draft:
-    if: "!contains(github.ref, '-nightly.')"
+    needs: published
+    # `!cancelled()` lets a dispatch, which skips `published`, still draft.
+    if: "!cancelled() && !contains(github.ref, '-nightly.') && needs.published.result != 'failure' && needs.published.outputs.published != 'true'"
     runs-on: ubuntu-24.04
     # The candidate of a commit pushed with its tag may still be running: the
     # gate waits for it, two hours at most (scripts/ci/commit-ci.ts).

@@ -345,6 +345,63 @@ once. Measured the same day with a request every 2 ms, 15 detaches in 200 let on
 request through before the next setting. A tab the desktop app hosts keeps
 its webview's own WebAuthn.
 
+#### Requests that wait for an answer
+
+A refusal at once still left no way to sign in with a passkey.
+`browser/passkey-requests.ts` gives each tab of the core's own browser a
+script, sent with `Page.addScriptToEvaluateOnNewDocument` before the tab's
+first address, that wraps `navigator.credentials.get` and `create` as a
+password manager's extension does. A request of the top frame waits there and
+reaches the core; frames, autofill requests (`mediation: 'conditional'`), an
+already aborted signal and a second request while one waits go to Chrome as
+before and meet the refusing authenticators. The core never turns on
+DevTools' runtime domain for this ([what sites see](#what-sites-see)):
+it claims the script's channel with a call of the wrapped `get` that passes a
+key only the core knows, then long-polls the channel with
+`Runtime.callFunctionOn`, and claims it again after each navigation of the top
+frame, trying a failed claim twice more. The page sees no new property. A
+request the core has not heard within 5 seconds, from a page that replaced
+`get` before the claim or one the core could not reach, goes to Chrome and is
+refused at once, as before.
+
+The core checks the request: the origin it gives must be the one Chrome's
+`Page.frameNavigated` (or `Page.getFrameTree`, for a window's page already
+there) reported for the top frame, since a page that replaced
+`CredentialsContainer.prototype.get` before the claim learns the key and could
+describe any site; its `rpId` must be that origin's host or a suffix of it,
+with at most 64 allowed credential ids. The core shows it in `browser status`, in
+the tab's `passkey` field of `browser.remoteChanged` and to the agent after
+any action that led to it. A tab with a waiting request does not sleep.
+`passkey` actions skip the conversation's command queue, so the agent can
+answer while another command waits on that page:
+
+- `cancel`, or a viewer's `browser.remotePasskeyCancel`, refuses it with the
+  `NotAllowedError` of a person who closed the dialog;
+- `use` takes the first given passkey of the request's site that the request
+  accepts (one it names, or any with a `userHandle` when it names none), and
+  refuses the action without taking the request when none fits. The passkey
+  goes to Chrome under the request's `rpId`, since Chrome keys it by the name
+  as written and a vault may write it in capitals; a key Chrome's
+  `addCredential` refuses refuses the request too, so the page never waits
+  with nobody left to answer it;
+- `create` lets the site make one. Among the algorithms the site accepts, the
+  script keeps only ES256 when it is one of them, since Bitwarden and
+  Vaultwarden store only P-256 keys.
+
+For `use` and `create` the core replaces the refusing authenticators with five
+that verify their user, `addCredential`s the chosen passkey on each for a
+sign-in, and lets the page's own call go to Chrome, which signs or makes the
+key itself; after `create` it reads the new key with `WebAuthn.getCredentials`.
+The refusing authenticators come back when the call settles, or after 15
+seconds. These changes take turns with the refusal set again after a detach,
+so neither undoes the other. A request nobody answered by its `until` is refused: 2 minutes
+(`BROWSER_PASSKEY_WAIT_MS`), or the page's own `timeout` (10 seconds at least)
+when that is shorter. The script refuses it by itself at that `timeout`, or
+10 seconds after the 2 minutes, if the core never could. The
+page's abort answers it with the signal's reason and drops it, as does a
+navigation. Private keys go from the CLI to Chrome and back without being
+logged; the CLI writes a made one to a new file only its owner reads.
+
 ## Processes and profiles
 
 Each [browser profile](panel.md#browser-profiles) of the machine's settings is
@@ -613,12 +670,17 @@ An action that stays on its page returns once the page has settled
 (`settle` in `browser/automation.ts`), `scroll` included, since a list
 that loads more as it is scrolled answers after the scroll: at least 100 ms, then as soon as the
 document has had no mutation for 100 ms and no document, fetch or XHR call
-younger than 1.5 seconds is still loading, at most one second (`history`
-waits 800 ms at least). The page kit counts mutations with a
-`MutationObserver`; the tab counts calls from its `Network` events
-(`freshCalls` in `browser/page-events.ts`), and a call that never ends stops
-counting after 1.5 seconds, so a long poll or a stream holds no action back.
-A navigation ends the wait at once.
+younger than 1.5 seconds is still loading or ended less than 100 ms ago, at
+most one second (`history` waits 800 ms at least). The page kit counts
+mutations with a `MutationObserver`; the tab counts calls from its `Network`
+events (`busyCalls` in `browser/page-events.ts`), and a call that never ends
+stops counting after 1.5 seconds, so a long poll or a stream holds no action
+back. The 100 ms after a call ends cover the script that reads its answer and
+may raise a passkey request. A navigation ends the wait at once, and so does a
+passkey request the action led to (`asking`, compared with the one that waited
+when it began). A `wait` fails at once, naming it, when the page makes one
+meanwhile: what it waits for comes only after an answer. A request that
+already waited holds back neither.
 
 Clicks, keys and text are native input. The pointer travels to its target in
 three to five eased `mouseMoved` steps from where it last was, lands at a
@@ -1036,8 +1098,8 @@ plain browser on the same machine is not told it is local and keeps the cover. A
 the machine, "This agent controls a browser on m2", with the page's title, and
 a **Show** button; nothing is captured or sent before that. Show starts the
 live view and, while a page shows, the eye in the tab strip covers it again.
-When the agent opens a tab in the conversation on screen, the navigation shows
-**Boite browser in the background**. Selecting that row or an explicit `show`
+When the agent opens a tab in the conversation on screen, **Open page** appears
+above its composer with the agent and host. Selecting that row or an explicit `show`
 command reveals the live tab. On a phone, **Chat** or Back returns to the
 conversation without closing any agent tabs. The
 launcher's **B** opens it by hand, and `boite browse <url>` opens a page in a
@@ -1297,7 +1359,7 @@ profile across a restart, a profile copied in by the owner, an MP4 recording
 read back, a recording discarded at the end of a turn, a page that sleeps
 once nobody uses it and meets the next command and viewer awake and focused
 (its page busy 400 ms each time it is hidden, so each freeze lands late),
-a background tab whose screenshot answers once it wakes, one kept awake by `browser.remoteWatch`, and a machine without a browser. `browser-passkeys.test.ts` checks, in a real browser, that passkey sign-ins on each transport and registrations fail at once with `NotAllowedError` on a new tab, after a viewer's stream ended, after a move to another site and in a window the page opened. `browser-stuck.test.ts`, with no browser and a desktop app that never answers, checks that `status` answers and names the command stuck at its `start` step, that a step past its bound fails with the step named, logs `browser.command-stalled` and lets the next command run, and that a command whose caller left before its turn never runs. `browser-abandoned.test.ts` checks, with a real browser, that an `open` given up while a held desktop app started its browser leaves no tab, no request for its page and no change of active tab once the browser answers and the next `open` ran, and that an `evaluate` given up in its `act` step marks its tab: a `snapshot` on it is refused at once, `status` shows the mark until the evaluate ends, and `close` works while it runs. `browser-sleep.test.ts` checks, with the page
+a background tab whose screenshot answers once it wakes, one kept awake by `browser.remoteWatch`, and a machine without a browser. `browser-passkeys.test.ts` checks, in a real browser, that a top-frame passkey request waits and shows in `status` and the tab's `passkey` field, that a second one, one from a frame and an autofill one are refused at once, that `use` signs with the given key (checked against its public key) and is refused for another site without taking the request, that a key Chrome refuses refuses the request, that an action leading to a request ends with it waiting while one that already waited holds back neither an action's settle nor a `wait`, which fails at a new one, that a request counts only for the origin Chrome reports and ends at the page's own shorter timeout, that a passkey whose `rpId` is in capitals still signs, that a page which wrapped `get` before the claim sees its request refused within seconds, that `create` hands over a key whose public key the site received and that a discoverable sign-in with it works, that the agent's `cancel` and a subscribed viewer's `browser.remotePasskeyCancel` refuse it, and that the page's abort, the 2 minute wait (shortened), a navigation, a viewer's stream ending and a window the page opened each behave as described in [Passkeys](#passkeys). `browser-passkey-cli.test.ts` checks the CLI's reading and writing of vault items, that `create` refuses a file it cannot make before the site makes a key and leaves none behind after a failed answer, that `browser run` steps print a waiting request, and that no private key reaches its output. `browser-stuck.test.ts`, with no browser and a desktop app that never answers, checks that `status` answers and names the command stuck at its `start` step, that a step past its bound fails with the step named, logs `browser.command-stalled` and lets the next command run, and that a command whose caller left before its turn never runs. `browser-abandoned.test.ts` checks, with a real browser, that an `open` given up while a held desktop app started its browser leaves no tab, no request for its page and no change of active tab once the browser answers and the next `open` ran, and that an `evaluate` given up in its `act` step marks its tab: a `snapshot` on it is refused at once, `status` shows the mark until the evaluate ends, and `close` works while it runs. `browser-sleep.test.ts` checks, with the page
 stubbed, that a command arriving during a freeze runs after the wake, and that
 a held or closed tab never sleeps, that a running turn holds an unused
 tab only 5 minutes, and that a wake call that misses its time fails at once and then names who stalled. `AgentBrowserSurface.test.ts` checks that the desktop app

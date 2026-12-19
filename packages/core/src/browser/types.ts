@@ -7,6 +7,7 @@ import type { PageInfo, ScreenTurns } from './frames.ts';
 import type { AgentPage } from './automation.ts';
 import type { SleepState } from './sleep.ts';
 import type { NetworkCapture } from './network.ts';
+import type { PagePasskeys } from './passkey-requests.ts';
 
 /** One Chromium process: a profile folder, or a throwaway one for private tabs. */
 export interface Engine {
@@ -62,6 +63,8 @@ export interface Tab {
   requests: Map<string, string>;
   /** The page's own calls still loading, by request id: when each began (`page-events.ts`). */
   loading: Map<string, number>;
+  /** When the last of them ended (`busyCalls`). */
+  callEnded: number;
   /** The page's calls while an agent captures them (`network.ts`), null otherwise. */
   network: NetworkCapture | null;
   recorder: TabRecorder | null;
@@ -84,4 +87,6 @@ export interface Tab {
   page: AgentPage;
   /** Frozen while nobody drives or watches it (`sleep.ts`). */
   sleep: SleepState;
+  /** Its page's passkey requests (`passkey-requests.ts`); none in the desktop app's webviews. */
+  passkeys?: PagePasskeys;
 }

@@ -1,11 +1,13 @@
 /**
- * Passkeys in the core's own browser. Headless Chrome cannot draw the dialog
- * of a WebAuthn request, so `navigator.credentials.get` and `create` waited
- * there until the page's own timeout (minutes on Microsoft's sign-in) with
- * nothing the agent or the person in the panel could answer or cancel, and
- * the page never offered its password instead.
+ * The authenticators of the core's own browser. Headless Chrome cannot draw
+ * the dialog of a WebAuthn request, so `navigator.credentials.get` and
+ * `create` waited there until the page's own timeout (minutes on Microsoft's
+ * sign-in) with nothing the agent or the person in the panel could answer or
+ * cancel, and the page never offered its password instead. The requests of a
+ * tab's top frame now wait for an answer (`passkey-requests.ts`); every other
+ * request, and those answers between their turns, meet these authenticators.
  *
- * Each tab gets Chrome's virtual authenticator environment instead, with one
+ * Each tab gets Chrome's virtual authenticator environment, with one
  * authenticator per transport a site can name. None holds a credential and
  * each fails its user verification: a sign-in finds no credential, and Chrome
  * asks an authenticator that verifies its user to do so before it makes one,
@@ -31,22 +33,22 @@
  * and 10 in 80 with it (raw CDP, 2026-12-17). Waiting for the setting's
  * answers before the window runs did not prevent it.
  */
-import type { DiagnosticLogs } from '../logs.ts';
-import { type Cdp, CdpSessionDetachedError } from './cdp.ts';
-import type { Tab } from './types.ts';
+import type { BrowserPasskey } from '@boite/contracts';
+import { refused } from '../errors.ts';
+import type { Cdp } from './cdp.ts';
 
 /** The transports of Chrome's virtual authenticators; `cable` answers a site that names `hybrid`. */
 const TRANSPORTS = ['internal', 'usb', 'nfc', 'ble', 'cable'] as const;
 
 /** Each call of a setting, which Chrome answers in milliseconds: a tab waits for it before its page goes on. */
-const SET_MS = 5000;
+export const PASSKEY_SET_MS = 5000;
 
 /** Chrome's answer to a second authenticator of this computer in one environment. */
 const ONE_INTERNAL = /only supports one internal authenticator/;
 
-const refusing = (transport: string) => ({
+const authenticator = (transport: string, verifies: boolean) => ({
   protocol: 'ctap2', transport,
-  hasResidentKey: true, hasUserVerification: true, isUserVerified: false, automaticPresenceSimulation: true,
+  hasResidentKey: true, hasUserVerification: true, isUserVerified: verifies, automaticPresenceSimulation: true,
 });
 
 /**
@@ -55,42 +57,67 @@ const refusing = (transport: string) => ({
  * a request the page makes after them is refused.
  */
 export function refusePasskeysOn(cdp: Pick<Cdp, 'send'>, sessionId: string): Promise<unknown> {
-  return Promise.all([cdp.send('WebAuthn.enable', { enableUI: false }, sessionId, SET_MS),
-    ...TRANSPORTS.map(transport => cdp.send('WebAuthn.addVirtualAuthenticator', { options: refusing(transport) }, sessionId, SET_MS)
+  return Promise.all([cdp.send('WebAuthn.enable', { enableUI: false }, sessionId, PASSKEY_SET_MS),
+    ...TRANSPORTS.map(transport => cdp.send('WebAuthn.addVirtualAuthenticator', { options: authenticator(transport, false) }, sessionId, PASSKEY_SET_MS)
       // The session that held a window set the page's environment first, and Chrome keeps one authenticator of this computer per environment.
       .catch((error: unknown) => { if (transport !== 'internal' || !ONE_INTERNAL.test(String(error))) throw error; }))]);
 }
 
+/** The page's own authenticators are taken away first: Chrome would let a refusing one answer. */
+async function emptied(cdp: Pick<Cdp, 'send'>, sessionId: string): Promise<void> {
+  await cdp.send('WebAuthn.disable', {}, sessionId, PASSKEY_SET_MS);
+  await cdp.send('WebAuthn.enable', { enableUI: false }, sessionId, PASSKEY_SET_MS);
+}
+
+/** CDP gives binary fields in base64, the CLI in base64url. */
+const standard = (url: string) => Buffer.from(url, 'base64url').toString('base64');
+const urlSafe = (base64: string) => Buffer.from(base64, 'base64').toString('base64url');
+
 /**
- * From before the tab's first address to the end of its session, each WebAuthn
- * request of the page and of its frames is refused at once. It settles once
- * the setting holds; a setting Chrome refused is logged unless another follows,
- * never the end of the tab's own session. The desktop app's webviews keep their own WebAuthn.
+ * Gives the page one authenticator per transport, each verifying its user and
+ * holding `passkeys`, and answers their ids: the page's next request signs in
+ * with one of them, or makes a passkey on one when none is given. Each holds
+ * them all, since Chrome asks only the authenticators of the transports a
+ * sign-in names (one authenticator of this computer kept a sign-in naming a
+ * security key waiting, 2026-12-18).
  */
-export function refusePasskeys(tab: Pick<Tab, 'engine' | 'targetId' | 'sessionId' | 'threadId' | 'off'>, logs: Pick<DiagnosticLogs, 'record'>): Promise<void> {
-  const { engine: { cdp }, targetId, sessionId } = tab;
-  let ended = false;
-  let waiting = 0;
-  let queue = Promise.resolve();
-  const set = () => {
-    waiting++;
-    queue = queue.then(() => {
-      waiting--;
-      return ended ? undefined : refusePasskeysOn(cdp, sessionId);
-    }).then(() => {}, (error: unknown) => {
-      // A session that detached between two commands ended what the first set: the next setting does it again.
-      if (ended || waiting || error instanceof CdpSessionDetachedError) return;
-      logs.record('warn', `A browser tab could not refuse passkey requests, which then wait until the page gives up: ${error instanceof Error ? error.message : String(error)}`,
-        { source: 'browser', event: 'browser.passkeys-unrefused', threadId: tab.threadId });
-    });
-  };
-  const stop = cdp.on('Target.detachedFromTarget', params => {
-    if (params.sessionId === sessionId) { ended = true; stop(); }
-    else if (params.targetId === targetId) set();
-  });
-  tab.off.push(() => { ended = true; stop(); });
-  // A session that detached during the first setting queued another: the tab goes on once the last one holds.
-  const settled = async (): Promise<void> => { const last = queue; await last; if (last !== queue) return settled(); };
-  set();
-  return settled();
+export async function lendPasskeys(cdp: Pick<Cdp, 'send'>, sessionId: string, passkeys: BrowserPasskey[]): Promise<string[]> {
+  await emptied(cdp, sessionId);
+  const ids = await Promise.all(TRANSPORTS.map(transport => cdp.send<{ authenticatorId: string }>('WebAuthn.addVirtualAuthenticator', { options: authenticator(transport, true) }, sessionId, PASSKEY_SET_MS)
+    // A window's page keeps the one of this computer the session that held it set (`popups.ts`).
+    .then(reply => reply.authenticatorId, (error: unknown) => { if (transport === 'internal' && ONE_INTERNAL.test(String(error))) return null; throw error; })))
+    .then(all => all.filter(id => id !== null));
+  await Promise.all(ids.flatMap(authenticatorId => passkeys.map(passkey => cdp.send('WebAuthn.addCredential', {
+    authenticatorId,
+    credential: {
+      credentialId: standard(passkey.credentialId), rpId: passkey.rpId, privateKey: standard(passkey.privateKey), signCount: passkey.signCount ?? 0,
+      isResidentCredential: passkey.userHandle !== undefined, ...(passkey.userHandle !== undefined ? { userHandle: standard(passkey.userHandle) } : {}),
+    },
+  }, sessionId, PASSKEY_SET_MS).catch((error: unknown) => {
+    // Chrome names the field it refused, never the key.
+    throw refused(`the browser refused passkey ${passkey.credentialId}: ${error instanceof Error ? error.message : String(error)}`);
+  }))));
+  return ids;
+}
+
+/** The passkey the page's registration made on one of `authenticators`, with its private key. */
+export async function madePasskey(cdp: Pick<Cdp, 'send'>, sessionId: string, authenticators: string[], credentialId: string, rpId: string): Promise<BrowserPasskey & { discoverable: boolean }> {
+  for (const authenticatorId of authenticators) {
+    const { credentials } = await cdp.send<{ credentials: Array<{ credentialId: string; privateKey: string; rpId?: string; userHandle?: string; signCount: number; isResidentCredential: boolean }> }>(
+      'WebAuthn.getCredentials', { authenticatorId }, sessionId, PASSKEY_SET_MS);
+    const made = credentials.find(credential => urlSafe(credential.credentialId) === credentialId);
+    if (made) {
+      return {
+        credentialId, rpId: made.rpId ?? rpId, privateKey: urlSafe(made.privateKey), signCount: made.signCount, discoverable: made.isResidentCredential,
+        ...(made.userHandle ? { userHandle: urlSafe(made.userHandle) } : {}),
+      };
+    }
+  }
+  throw refused(`the site registered passkey ${credentialId}, but the browser did not hand its key over: remove it from the account, or sign in another way`);
+}
+
+/** After an answer: the authenticators it lent go, and those that refuse come back. */
+export async function restorePasskeyRefusal(cdp: Pick<Cdp, 'send'>, sessionId: string): Promise<void> {
+  await cdp.send('WebAuthn.disable', {}, sessionId, PASSKEY_SET_MS);
+  await refusePasskeysOn(cdp, sessionId);
 }

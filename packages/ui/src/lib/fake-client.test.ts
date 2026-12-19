@@ -1828,6 +1828,19 @@ test('fake agent.done puts its own thread in Done when the turn ends, refuses a 
   await client.call('threads.get', { threadId: openedId, open: { markRead: true } });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: openedId })).archived).toBe(true));
 
+  // With now, the user asked to close it: Done does not wait for the read, at the turn's end or at once.
+  const { id: nowId } = await newThread(client);
+  await client.call('turns.start', { threadId: nowId, prompt: 'Nothing left to do.' });
+  expect(await client.call('agent.done', { threadId: nowId, now: true })).toEqual({ threadId: nowId, when: 'turn-end' });
+  expect(await client.call('agent.done', { threadId: nowId })).toEqual({ threadId: nowId, when: 'turn-end' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: nowId })).archived).toBe(true));
+  expect(await client.call('threads.get', { threadId: nowId })).toMatchObject({ unread: true, doneAt: expect.any(Number) });
+  const { id: idleNowId } = await newThread(client);
+  const idleAnswer = await client.call('turns.start', { threadId: idleNowId, prompt: 'Report.' });
+  await vi.waitFor(async () => expect((await client.call('threads.get', { threadId: idleNowId })).turns.find(row => row.id === idleAnswer.id)?.status).toBe('done'));
+  expect(await client.call('agent.done', { threadId: idleNowId, now: true })).toEqual({ threadId: idleNowId, when: 'done' });
+  expect((await client.call('threads.get', { threadId: idleNowId })).archived).toBe(true);
+
   // A sub-thread goes with its parent.
   const { id: rootId } = await newThread(client);
   const run = await client.call('workflows.start', { threadId: rootId, requestId: 'agent_done_child', plan: { name: 'Child', steps: [{ id: 'one', task: 'Look.' }] } });

@@ -94,13 +94,17 @@ test('desktop and paired phone replace an edited message and silently skip a que
 
       const question = 'Dans le projet de démonstration, souhaitez-vous conserver le menu actuel ou essayer la nouvelle navigation ? Si vous choisissez la nouvelle version, quels écrans faut-il vérifier en premier ?';
       await client.call('questions.ask', { threadId: thread.id, text: question });
-      await page.waitFor('document.querySelector("[data-testid=composer-reply]")');
+      const replyInput = mobile ? '[data-testid=question-input]' : input;
+      const replySend = mobile ? '[data-testid=question-submit]' : send;
+      const expand = '[data-testid=activity-question-toggle][aria-expanded=false]';
+      if (mobile) await page.click(expand);
+      else await page.waitFor('document.querySelector("[data-testid=composer-reply]")');
       expect(await page.text('[data-testid=activity-question] [data-testid=question-text]')).toBe(question);
       expect(await page.evaluate('document.querySelectorAll("[data-testid=question-text]").length')).toBe(1);
-      expect(await page.evaluate('document.querySelector("[data-testid=activity-question] [data-testid=question-reply-hint], [data-testid=activity-question] [data-testid=question-submit]")')).toBeNull();
+      if (!mobile) expect(await page.evaluate('document.querySelector("[data-testid=activity-question] [data-testid=question-reply-hint], [data-testid=activity-question] [data-testid=question-submit]")')).toBeNull();
       // The model chip stays named while the box answers: the next turn runs on it. Send names the reply.
       expect(await page.evaluate('!!document.querySelector("[data-testid=composer-picker]")')).toBe(true);
-      expect((await page.text(send)).trim()).toBe('Répondre');
+      expect((await page.text(replySend)).trim()).toBe('Répondre');
       // The question is attached to the top of the composer card, over the field it is answered in.
       expect(await page.evaluate('(() => { const decision = document.querySelector("[data-testid=thread-decision]"); const card = decision.getBoundingClientRect(); const shell = decision.closest("[data-testid=composer]")?.getBoundingClientRect(); const field = document.querySelector("[data-testid=composer-input]").getBoundingClientRect(); return !!shell && card.top >= shell.top - 0.5 && card.left >= shell.left - 0.5 && card.right <= shell.right + 0.5 && card.bottom <= field.top && document.documentElement.scrollWidth <= innerWidth; })()')).toBe(true);
       await capture(page, `question-answer-${mobile ? 'phone' : 'desktop'}.png`);
@@ -112,12 +116,15 @@ test('desktop and paired phone replace an edited message and silently skip a que
       await page.waitFor('!document.querySelector("[data-testid=composer-reply]") && document.querySelector("[data-testid=composer-picker]")');
       expect(await client.call('questions.list', { threadId: thread.id })).toHaveLength(1);
       // Folded, the question is its head alone; opened again, it offers to answer in writing.
-      await page.click('[data-testid=activity-question-toggle]');
-      await page.click('[data-testid=question-write]');
-      await page.waitFor('document.querySelector("[data-testid=composer-reply]")');
-      await page.type(input, 'Oui, vérifiez les réglages.');
+      await page.click(expand);
+      if (!mobile) {
+        await page.click('[data-testid=question-write]');
+        await page.waitFor('document.querySelector("[data-testid=composer-reply]")');
+      }
+      await page.type(replyInput, 'Oui, vérifiez les réglages.');
+      if (mobile) expect(await page.evaluate('document.querySelector("[data-testid=composer-input]").value')).toBe('');
       const answered = client.next('turn.finished', turn => turn.threadId === thread.id);
-      await page.click(send);
+      await page.click(replySend);
       await answered;
       await page.waitFor('!document.querySelector("[data-testid=composer-reply]") && document.querySelector("[data-testid=composer-picker]")');
       expect(await client.call('questions.list', { threadId: thread.id })).toEqual([]);
@@ -125,6 +132,7 @@ test('desktop and paired phone replace an edited message and silently skip a que
       expect(afterAnswer.messages.filter(message => message.role === 'user').at(-1)?.parts).toEqual([{ type: 'text', text: `> ${question}\n\nOui, vérifiez les réglages.` }]);
 
       await client.call('questions.ask', { threadId: thread.id, text: 'Which file should be checked first?', options: ['Parser', 'Renderer'] });
+      if (mobile) await page.click(expand);
       await page.waitFor('document.querySelector("[data-testid=question-skip]")');
       expect(await page.evaluate('document.querySelector("[data-testid=question-skip]").disabled')).toBe(false);
       await capture(page, `question-skip-${mobile ? 'phone' : 'desktop'}.png`);

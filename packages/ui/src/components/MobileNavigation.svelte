@@ -34,7 +34,6 @@
   import { focusOnMount } from '../lib/actions';
   import { watchRowCut } from '../lib/row-cut';
   import MobileThreadRow from './MobileThreadRow.svelte';
-  import BackgroundBrowser from './BackgroundBrowser.svelte';
   import FoldMore from './FoldMore.svelte';
   import DisplayOptions from './DisplayOptions.svelte';
   import ViewSwitch from './ViewSwitch.svelte';
@@ -79,11 +78,9 @@
   import { doneFilter, feedPlace, feedThread, inbox } from '../lib/inbox.svelte';
   import { followActivityReturn, leaveForAct, restoreActivity } from '../lib/activity-return.svelte';
 
-  let { store, recover = false, browserBackground, onbrowser, onleavesettings = () => store.showChat(), screen = $bindable('chat'), tabbed = $bindable(false) }: {
+  let { store, recover = false, onleavesettings = () => store.showChat(), screen = $bindable('chat'), tabbed = $bindable(false) }: {
     store: Store;
     recover?: boolean;
-    browserBackground?: boolean;
-    onbrowser?: () => void;
     onleavesettings?: () => void;
     screen: 'chat' | 'threads' | 'activity' | 'limits';
     tabbed?: boolean;
@@ -175,13 +172,14 @@
   let threadViews = $derived(headerList === 'threads' && store.page === 'chat' && !recover && groups.length > 0);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold, as on the desktop. */
   let sections = $derived(projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
-  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search excepted. */
-  const layout = $derived(JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
+  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search or hidden/leaving list excepted. */
+  const flipActive = $derived(listShown && !leaving && !query);
+  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
     projectKey(group), group.machine.store.threadsOf(group.project.id).map(thread => [thread.id, thread.status, thread.pinned, thread.unread, lastActivity(thread)])
   ]))]));
   const flip = new ListFlip();
-  $effect.pre(() => { void layout; untrack(() => flip.measure(query ? undefined : scrollRoot)); });
-  $effect(() => { void layout; untrack(() => flip.play(query ? undefined : scrollRoot)); });
+  $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
+  $effect(() => { void layout; const active = flipActive; untrack(() => flip.play(active ? scrollRoot : undefined)); });
   let shelved = $derived(allProjects.filter(({ project }) => project.archived === true));
   let selected = $derived(projectView.selected(groups));
   let draftOwner = $derived(listScreen === 'threads' && workspace.view === 'recent' && selected ? selected.machine.store : store);
@@ -494,12 +492,11 @@
       <!-- Only on screen: kept under a page, its pairing would answer the page's own (Machines) and leave it. -->
       {#if listShown}<MobileConnect {store} onpaired={() => show('threads')} />{/if}
     {:else}
-    {#if browserBackground && listScreen === 'threads'}<BackgroundBrowser onclick={() => { show('chat'); onbrowser?.(); }} />{/if}
     <!-- Recent's filters are the display menu's, counted on its button: the list starts with its rows. -->
     {#snippet threadRow(row: typeof rows[number], grouped = false, helpers: typeof rows = [])}
       <!-- Activity: the row's verb is its own, else the first asking sub-agent's, which opens that sub-agent (ActivityRow.svelte). -->
       {@const target = feedTarget(row, helpers)}
-      <MobileThreadRow machine={row.machine} thread={row.thread} project={row.project} {now} compact={!grouped} reason={row.reason} at={row.at} {helpers} verb={target.verb ?? null} kind={target.kind ?? null} where={rowWhere(row, grouped)} placed={grouped && !!hostName(row.machine, machines, home?.id)?.away} items={rowItems(row.machine.store, row.thread)}
+      <MobileThreadRow machine={row.machine} thread={row.thread} project={row.project} {now} hidden={!listShown} compact={!grouped} reason={row.reason} at={row.at} {helpers} verb={target.verb ?? null} kind={target.kind ?? null} where={rowWhere(row, grouped)} placed={grouped && !!hostName(row.machine, machines, home?.id)?.away} items={rowItems(row.machine.store, row.thread)}
         onopen={() => { show('chat'); return workspace.select(row.machine.store, row.thread.id); }}
         onverb={(event) => { leaveForAct(target.machine.store, target.thread.id, event?.currentTarget as Element ?? null, true); show('chat'); void workspace.select(target.machine.store, target.thread.id); }}
         onaction={action => rowAction(row.machine.store, row.thread, action, row.machine.id)} />

@@ -238,6 +238,8 @@ test('browser run sends a script\'s steps in order in one call, prints what they
     // The CLI's own work: the core's answers are tested in browser.test.ts.
     spyOn(harness.core.browser, 'command').mockImplementation(async request => {
       const action = request.action as BrowserAction;
+      // The look for a waiting passkey request after each step is the CLI's, tested in browser-passkey-cli.test.ts.
+      if (action.kind === 'passkey') return { value: { requests: [] } };
       sent.push(action); tabs.push(request.tabId);
       if (action.kind === 'open') return { ...page, value: { ok: true, navigated: true, url: page.url, title: page.title } };
       if (action.kind === 'snapshot') return { tabId: page.tabId, value: { text: '- button "Go" [ref=e1]\n- textbox "Name" [ref=e2]', refs: 2, url: page.url, title: page.title } };

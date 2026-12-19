@@ -83,7 +83,9 @@ export class ThreadMoveReceiver {
   readonly #uploads = new Map<string, Incoming>();
   readonly #ledger: DraftReservationLedger;
 
-  constructor(private readonly core: Core) { this.#ledger = new DraftReservationLedger(core); }
+  constructor(private readonly core: Core, private readonly onPending?: () => void) { this.#ledger = new DraftReservationLedger(core); }
+
+  hasPending(): boolean { return this.#uploads.size > 0; }
 
   async receive(peer: CoordinationPeer, raw: unknown): Promise<unknown> {
     object(raw, 'thread.move');
@@ -144,6 +146,7 @@ export class ThreadMoveReceiver {
     if (this.#uploads.size >= MAX_PENDING) throw refused('This machine is receiving too many thread moves. Try again shortly.');
     const next = { parts: [], bytes: 0, changedAt: Date.now() };
     this.#uploads.set(key, next);
+    this.onPending?.();
     return next;
   }
 

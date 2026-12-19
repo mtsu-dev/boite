@@ -289,7 +289,9 @@ real('three mochis in the sidebar; a phone shows the list, then the conversation
   // Mira's sign-in card still waits; Open on the phone shows the browser full screen.
   await page.click(id('agent-back'));
   await page.click(id(`agent-entry-${mira.agent.id}`));
-  await page.waitFor(`document.querySelector('${id('agent-header')}')?.textContent.includes('Mira') && document.querySelector('.agents-main ${id('question-open')}')?.getBoundingClientRect().width > 0`);
+  await page.waitFor(`document.querySelector('${id('agent-header')}')?.textContent.includes('Mira')`);
+  await page.click('.agents-main [data-testid=activity-question-toggle][aria-expanded=false]');
+  await page.waitFor(`document.querySelector('.agents-main ${id('question-open')}')?.getBoundingClientRect().width > 0`);
   await page.click(`.agents-main ${id('question-open')}`);
   await page.waitFor(`document.querySelector('${id('right-panel')}')?.getBoundingClientRect().width === ${PHONE.width}`, 15_000);
   await page.waitFor(shownFrame, 30_000);

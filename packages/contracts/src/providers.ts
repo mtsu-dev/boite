@@ -157,6 +157,8 @@ export interface HarnessUpdate {
    * unpaused, and they resume once it is done. Absent or zero once the updater runs.
    */
   waitingFor?: number;
+  /** Conversations still holding the update on this machine. Absent on older cores. */
+  waitingThreadIds?: string[];
 }
 
 export interface OsProfile {

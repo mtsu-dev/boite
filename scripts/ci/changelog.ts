@@ -14,18 +14,26 @@ export interface Commit { sha: string; subject: string; authors?: string[] }
 
 const isNightly = (tag: string) => tag.includes('-nightly.') || tag.startsWith('nightly-');
 
+/**
+ * A nightly follows the newest published nightly its commit descends from. A
+ * version follows the highest published version below it: its release commit
+ * sits on its own release branch, never an ancestor of the next one.
+ */
 export function previousRelease(
   releases: Release[], current: string, ancestor: (tag: string) => boolean,
 ): string | undefined {
-  const nightly = isNightly(current);
+  const published = releases.filter((release) => !release.draft && release.tag_name !== current);
+  if (isNightly(current)) {
+    return published
+      .filter((release) => isNightly(release.tag_name))
+      .sort((a, b) => (b.published_at ?? '').localeCompare(a.published_at ?? ''))
+      .find((release) => ancestor(release.tag_name))?.tag_name;
+  }
   const prerelease = current.includes('-');
-  return releases
-    .filter((release) => !release.draft && release.tag_name !== current)
-    .filter((release) => nightly
-      ? isNightly(release.tag_name)
-      : !isNightly(release.tag_name) && /^v\d+\.\d+\.\d+/.test(release.tag_name) && (prerelease || !release.prerelease))
-    .sort((a, b) => (b.published_at ?? '').localeCompare(a.published_at ?? ''))
-    .find((release) => ancestor(release.tag_name))?.tag_name;
+  return published
+    .filter((release) => !isNightly(release.tag_name) && /^v\d+\.\d+\.\d+/.test(release.tag_name)
+      && (prerelease || !release.prerelease) && Bun.semver.order(release.tag_name, current) < 0)
+    .sort((a, b) => Bun.semver.order(b.tag_name, a.tag_name))[0]?.tag_name;
 }
 
 function escapeMarkdown(text: string): string {

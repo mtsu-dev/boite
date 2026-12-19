@@ -72,10 +72,12 @@ test('the thread header shows the watches with their status and stops one from i
     expect(trigger.textContent).toContain('#7');
     trigger.click();
     await settle();
-    const item = document.querySelector<HTMLElement>('[data-testid=thread-watches-trigger-menu] [role=menuitem]')!;
-    expect(item.textContent).toContain('Stop watching #7');
-    expect(item.textContent).toContain('4 checks · 2 running');
-    item.click();
+    const items = document.querySelectorAll<HTMLElement>('[data-testid=thread-watches-trigger-menu] [role=menuitem]');
+    expect(items).toHaveLength(2);
+    expect(items[0]!.textContent).toContain('Open checks #7');
+    expect(items[0]!.textContent).toContain('4 checks · 2 running');
+    expect(items[1]!.textContent).toContain('Stop watching #7');
+    items[1]!.click();
     await settle();
     expect(store.openThread!.pullRequestWatches).toEqual([]);
     expect(document.querySelector('[data-testid=thread-watches]')).toBeNull();

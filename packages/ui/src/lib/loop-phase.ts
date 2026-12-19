@@ -21,6 +21,9 @@ export function alignLoops(doc: Document = document): void {
   for (const animation of doc.getAnimations()) if (endless(animation)) alignOnceReady(animation);
 }
 
+/** Non-repeating UI transitions that never need 60 Hz phase alignment. */
+const ONE_SHOT = new Set(['screen-in', 'screen-out', 'screen-under-in', 'screen-under-out', 'fade', 'fade-out', 'rise']);
+
 /**
  * A loop eased down a staircase or in `steps()` (app.css) changes on a 60 Hz
  * grid of its own start, and each row starts its loop when it mounts: sixteen
@@ -32,8 +35,11 @@ export function alignLoops(doc: Document = document): void {
  */
 export function watchLoopPhase(doc: Document = document): () => void {
   const started = (event: AnimationEvent) => {
-    if (!(event.target instanceof Element)) return;
-    for (const animation of event.target.getAnimations({ subtree: true })) {
+    if (!(event.target instanceof Element) || ONE_SHOT.has(event.animationName)) return;
+    const animations = event.pseudoElement
+      ? event.target.getAnimations({ subtree: true })
+      : event.target.getAnimations();
+    for (const animation of animations) {
       if (endless(animation) && (animation as CSSAnimation).animationName === event.animationName) alignOnceReady(animation);
     }
   };

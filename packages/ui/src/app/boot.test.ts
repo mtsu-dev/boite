@@ -33,6 +33,28 @@ test('the app mounts against the fake core, lists the seeded threads and opens t
   expect(store.openThread?.id).toBe('t-descriptors');
 });
 
+for (const page of ['Contacts', 'Settings']) {
+  test(`Alt+digit opens a conversation from ${page}`, async ({ app: _app }) => {
+    await waitFor(() => sidebarRows.list.length >= 2 && !!store.openThread);
+    const index = sidebarRows.list[1]!.threadId === store.openThread!.id ? 0 : 1;
+    const target = sidebarRows.list[index]!.threadId;
+    if (page === 'Contacts') {
+      store.core = { ...store.core!, version: '2.0.0-test.0' };
+      store.settings = { ...store.settings!, contacts: true };
+      store.showHome();
+      await waitFor(() => !!document.querySelector('[data-testid=contacts-toggle]'));
+    } else {
+      store.showSettings();
+      await waitFor(() => !!document.querySelector('[data-testid=settings-tab-accounts]'));
+      expect(document.querySelector('[data-testid=sidebar]')).toBeNull();
+    }
+    expect(sidebarRows.target(index + 1)?.threadId).toBe(target);
+    press(String(index + 1), { code: 'Digit' + (index + 1), altKey: true });
+    expect(store.page).toBe('chat');
+    await waitFor(() => store.page === 'chat' && store.openThread?.id === target);
+  });
+}
+
 test('Alt+digit reaches the history unfolded under an idle project, after the listed projects', async ({ app: _app }) => {
   try {
     // The digits follow the rows as drawn, sorted once for both.

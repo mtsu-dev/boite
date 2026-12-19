@@ -8,7 +8,7 @@ const release = (tag: string, date: string, prerelease = false, draft = false): 
   tag_name: tag, published_at: date, prerelease, draft,
 });
 
-test('stable notes exclude drafts, nightlies, prereleases and unrelated branches', () => {
+test('stable notes exclude drafts, nightlies, prereleases and later versions', () => {
   const releases = [
     release('v1.0.0', '2026-01-01'),
     release('v1.1.0-beta.1', '2026-01-02', true),
@@ -18,6 +18,18 @@ test('stable notes exclude drafts, nightlies, prereleases and unrelated branches
   ];
   expect(previousRelease(releases, 'v2.0.0', (tag) => tag !== 'v9.0.0')).toBe('v1.0.0');
   expect(previousRelease(releases, 'v1.1.0-beta.2', (tag) => tag !== 'v9.0.0')).toBe('v1.1.0-beta.1');
+});
+
+test('a release cut on its own branch is the baseline of the next version', () => {
+  // A release commit sits on its release branch, so it is never an ancestor of the next one.
+  const releases = [
+    release('v2.0.0', '2026-12-04'),
+    release('v2.1.0', '2026-12-18'),
+    release('v2.0.1', '2026-12-20'),
+  ];
+  expect(previousRelease(releases, 'v2.2.0', () => false)).toBe('v2.1.0');
+  expect(previousRelease(releases, 'v2.0.2', () => false)).toBe('v2.0.1');
+  expect(previousRelease(releases.slice(0, 1), 'v2.1.0', () => false)).toBe('v2.0.0');
 });
 
 test('nightlies compare with the previous published nightly', () => {

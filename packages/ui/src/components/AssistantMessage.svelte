@@ -1,3 +1,28 @@
+<script lang="ts" module>
+  import type { MessagePart, Turn } from '@boite/contracts';
+  import type { ActivityPart, CompactionPart } from '../lib/tool-groups';
+
+  function turnById(turns: readonly Turn[] | undefined, id: string | null): Turn | undefined {
+    if (!turns || !id) return undefined;
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const t = turns[i]!;
+      if (t.id === id) return t;
+    }
+    return undefined;
+  }
+  function runSlices(run: { indices: number[] }, parts: readonly MessagePart[]): { activity: ActivityPart[]; compactions: CompactionPart[] } {
+    const activity: ActivityPart[] = [];
+    const compactions: CompactionPart[] = [];
+    for (let i = 0; i < run.indices.length; i++) {
+      const part = parts[run.indices[i]!];
+      if (!part) continue;
+      if (part.type === 'tool' || part.type === 'thinking' || part.type === 'permission') activity.push(part);
+      else if (part.type === 'compaction') compactions.push(part);
+    }
+    return { activity, compactions };
+  }
+</script>
+
 <script lang="ts">
   import { Activity, Bot, FishingHook, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
   import ProofOutput from './ProofOutput.svelte';
@@ -27,7 +52,7 @@
   import ChatFile from './ChatFile.svelte';
   import InlineView from './InlineView.svelte';
   import ToolGroup from './ToolGroup.svelte';
-  import { activityShown, compactionText, runKey, type ActivityPart, type CompactionPart } from '../lib/tool-groups';
+  import { activityShown, compactionText, runKey } from '../lib/tool-groups';
   import { MessageRuns } from '../lib/memory-timeline';
   import { chatPrefs } from '../lib/chat-prefs.svelte';
   import { shownText as shownTextOf, type TextSlice } from '../lib/timeline-rows';
@@ -91,7 +116,7 @@
     return message.parts.findLastIndex(part => part.type === 'text');
   }
 
-  const turn = $derived(store.openThread?.turns.find((turn) => turn.id === message.turnId));
+  const turn = $derived(turnById(store.openThread?.turns, message.turnId));
   const execution = $derived(turn?.execution);
   /**
    * The model that answered in the thread's place when its own refused the
@@ -100,9 +125,16 @@
    */
   const answeredBy = $derived.by(() => {
     if (message.role !== 'assistant') return null;
-    const said = (store.openThread?.messages ?? [message]).filter(entry => entry.turnId === message.turnId).flatMap(entry => entry.parts)
-      .findLast(part => part.type === 'notice' && part.notice.kind === 'model_fallback');
-    return said?.type === 'notice' && said.notice.kind === 'model_fallback' ? said.notice.to : null;
+    const list = store.openThread?.messages ?? [message];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const entry = list[i]!;
+      if (entry.turnId !== message.turnId) continue;
+      for (let j = entry.parts.length - 1; j >= 0; j--) {
+        const part = entry.parts[j]!;
+        if (part.type === 'notice' && part.notice.kind === 'model_fallback') return part.notice.to;
+      }
+    }
+    return null;
   });
   const nameModel = (id: string) => execution ? modelLabel(store, execution.providerId, execution.accountId, id) : id;
   /** The failed call the error card already says: its line drops its exit code (`cardedCall`). */
@@ -188,8 +220,7 @@
     {#if run.kind === 'memory'}
       <!-- Never built here (no events go in): a memory stop is machine news for the corner. -->
     {:else if run.kind === 'activity'}
-      {@const activity = run.indices.map((at) => message.parts[at]).filter((part): part is ActivityPart => part?.type === 'tool' || part?.type === 'thinking' || part?.type === 'permission')}
-      {@const compactions = run.indices.map((at) => message.parts[at]).filter((part): part is CompactionPart => part?.type === 'compaction')}
+      {@const { activity, compactions } = runSlices(run, message.parts)}
       {@const lastAt = run.indices.at(-1) ?? -1}
       {@const tail = message.parts[lastAt]}
       {@const thinkingLive = message.state === 'streaming' && lastAt === message.parts.length - 1 && tail?.type === 'thinking' && tail.finishedAt == null}

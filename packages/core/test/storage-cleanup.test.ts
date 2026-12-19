@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { StorageCleanupItem } from '@boite/contracts';
@@ -160,12 +160,32 @@ describe('scratch folders', () => {
     expect(statSync(detached).isDirectory()).toBe(true);
   });
 
+  test('a project or a conversation named through a link to the folder still keeps it', async () => {
+    folder('project');
+    folder('talk');
+    for (const name of ['project', 'talk']) age(join(root, name), 10);
+    // The scratch root reached through a link, as macOS names its temporary folders `/var` for `/private/var`.
+    const alias = join(harness.dataDir, 'alias');
+    symlinkSync(root, alias);
+    await client.call('projects.add', { path: join(alias, 'project'), name: 'linked' });
+    // A conversation of a project above the scratch folders, working in one of them.
+    const above = await client.call('projects.add', { path: alias, name: 'above' });
+    const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
+    const talk = await harness.core.threads.create({ projectId: above.id, providerId: 'echo', accountId: account.id, title: 'linked talk', cwd: join(alias, 'talk') });
+    await client.call('settings.set', { storageCleanup: { scratchFolders: [root], scratchAfterDays: 7 } });
+    expect(byName(await scratch.sweep(false))).toEqual({
+      project: ['keep', 'the Boite project linked is inside it'],
+      talk: ['keep', `the conversation "linked talk" (${talk.id}) works in it`],
+    });
+  });
+
   test('storage.cleanup carries the scratch folders beside the worktrees', async () => {
     folder('old');
     age(join(root, 'old'), 10);
     await client.call('settings.set', { storageCleanup: { scratchFolders: [root] } });
     const listed = await client.call('storage.cleanup', {});
-    expect(listed.items).toEqual([expect.objectContaining({ kind: 'scratch', path: join(root, 'old'), action: 'remove' })]);
+    // The list names the folder as the filesystem does (`/private/var` on macOS).
+    expect(listed.items).toEqual([expect.objectContaining({ kind: 'scratch', path: join(realpathSync(root), 'old'), action: 'remove' })]);
     expect(existsSync(join(root, 'old'))).toBe(true);
     const applied = await client.call('storage.cleanup', { apply: true });
     expect(applied.items).toEqual([expect.objectContaining({ kind: 'scratch', action: 'remove', done: true })]);

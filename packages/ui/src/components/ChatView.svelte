@@ -2,7 +2,9 @@
   import { appMark } from '../lib/app-update.svelte';
   import { teamChat as lazyTeamChat, councilSalon as lazyCouncilSalon } from '../lib/chat-views';
   import { experimentOn } from '../lib/experiments.svelte';
-  import { untrack } from 'svelte';
+  import { getContext, untrack } from 'svelte';
+  import { agentBrowserActivity } from '../lib/agent-browser-watch.svelte';
+  import BackgroundBrowser from './BackgroundBrowser.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { pinnedQuotas, PINNED_QUOTA_WIDTH } from '../lib/pinned-quotas.svelte';
   import Deferred from './Deferred.svelte';
@@ -108,9 +110,10 @@
     const councilId = salonId;
     if (councilId) untrack(() => void import('../lib/council.svelte').then(council => council.openSalonBeside(store, councilId)));
   });
+  const openingThread = $derived(store.loadingThreadId === threadId);
   $effect(() => {
     const id = threadId;
-    if (id && !agentSession && !teamChat) untrack(() => void store.loadCoordination(id, false));
+    if (id && !openingThread && !agentSession && !teamChat) untrack(() => void store.loadCoordination(id, false));
   });
   let project = $derived(store.openProject);
   /** The machine the draft's project is on: the heading ends with it, one machine or several. */
@@ -134,21 +137,22 @@
     if (composer && leftFrom !== null) slideFrom(composer, leftFrom);
     leftFrom = null;
   });
+  const browser = getContext<ReturnType<typeof agentBrowserActivity> | undefined>(agentBrowserActivity);
 </script>
 
 <svelte:window onkeydown={selectConversation} />
 
-{#if !thread && !store.draft && store.connection !== 'ready' && store.projects.length === 0}
+{#if !thread && !store.draft && !store.loadingThreadId && store.connection !== 'ready' && store.projects.length === 0}
   <!-- Nothing read yet: the pane waits with the sidebar's list (Sidebar.svelte `loading`) rather than ask to pick from it. -->
   <div class="none loading" data-testid="no-thread-loading" role="status"><Spinner size={14} /><span class="ui-label">{strings.sidebar.loadingProjects}</span></div>
-{:else if !thread && !store.draft}
+{:else if !thread && !store.draft && !store.loadingThreadId}
   <div class="none" data-testid="no-thread">
     <h1>{strings.thread.none}</h1>
     <p class="muted">{strings.thread.noneBody}</p>
   </div>
 {:else if thread?.teamId && experimentOn('teams') && lazyTeamChat}
   <Deferred part={lazyTeamChat}>{#snippet children(TeamChat)}{#key thread.id}<TeamChat {store} {thread} />{/key}{/snippet}</Deferred>
-{:else if !thread && !sending && needsAnAI(store)}
+{:else if !thread && !sending && !store.loadingThreadId && needsAnAI(store)}
   <!-- Nothing to start a thread on yet: one action first, the folder and the composer after it. -->
   <Deferred part={firstRunScreen}>{#snippet children(FirstRun)}<FirstRun {store} />{/snippet}</Deferred>
 {:else if thread?.councilId}
@@ -157,23 +161,23 @@
   <!-- The draft's roomier composer belongs to the middle of the column: once
      the prompt is on its way the composer is at the bottom, at its thread size,
      or it shrinks a second time when the thread opens. -->
-  <section class="chat" class:drafting={!thread && !sending} bind:this={chat} data-testid="chat">
+  <section class="chat" class:drafting={!thread && !sending && !store.loadingThreadId} bind:this={chat} data-testid="chat">
     <!-- First in the column and on no layer of its own: the positioned pieces after it (the heading, the
          composer, the tail) paint over the scene, and their menus keep their own layers. -->
-    {#if !thread && !sending && backdropEntry.feature}{@const DraftBackdrop = backdropEntry.feature.DraftBackdrop}<DraftBackdrop area={chat} {covered} />{/if}
+    {#if !thread && !sending && !store.loadingThreadId && backdropEntry.feature}{@const DraftBackdrop = backdropEntry.feature.DraftBackdrop}<DraftBackdrop area={chat} {covered} />{/if}
     {#if thread?.forkOrigin}{#key thread.id}<ForkReturn {store} {thread} />{/key}{/if}
-    <div class="discussion" class:draft-body={!thread && !sending} bind:this={discussion} data-testid={!thread && !sending ? 'draft-empty' : undefined}>
+    <div class="discussion" class:draft-body={!thread && !sending && !store.loadingThreadId} bind:this={discussion} data-testid={!thread && !sending && !store.loadingThreadId ? 'draft-empty' : undefined}>
     {#if pinnedQuotas.current.pinned}<div class="quota-room" bind:this={quotaRoom} aria-hidden="true"></div>{/if}
-    {#if thread}
+    {#if store.loadingThreadId !== null && (!thread || store.loadingThreadId !== thread.id || messages.length === 0)}
+      {#if store.showThreadLoading}
+        <ThreadLoading progress={store.loadingBytes?.threadId === store.loadingThreadId ? store.loadingBytes : null} />
+      {/if}
+    {:else if thread}
       <!-- One timeline per thread: the heights it measured and the ids that
            already played the rise belong to that thread alone, and kept across
            a switch they grew for every message the page had ever shown. -->
       {#key thread.id}
-        {#if store.loadingThreadId === thread.id && messages.length === 0}
-          <ThreadLoading progress={store.loadingBytes?.threadId === thread.id ? store.loadingBytes : null} />
-        {:else}
-          <MessageList {store} threadId={thread.id} {messages} {resting} />
-        {/if}
+        <MessageList {store} threadId={thread.id} {messages} {resting} />
       {/key}
     {:else if sending}
       <MessageList {store} threadId={DRAFT_STASH_KEY} {messages} />
@@ -219,6 +223,9 @@
 
     {#if pinnedHere && pinnedQuotas.crowded.get(store) && (thread || sending)}<Deferred part={parts.PinnedQuota} quiet>{#snippet children(PinnedQuota)}<PinnedQuota {store} inline area={discussion} />{/snippet}</Deferred>{/if}
 
+    {#if thread && browser?.belongsTo(store, thread.id) && browser.background}
+      <BackgroundBrowser onclick={browser.open} host={browser.host} agent={store.providerOf(thread.providerId)?.name ?? thread.providerId} />
+    {/if}
     {#if thread && !machineMoveLocks(thread.machineMove)}<ThreadRecovery {store} /><ThreadRetry {store} />{/if}
     {#if thread?.contactToolsHeld && !thread.contactHold && !thread.archived && !locked}
       <ContactHoldNotice {store} threadId={thread.id} contacts={null} />

@@ -41,6 +41,8 @@ export interface AgentPage extends FrameChannel {
   snapshots?: SnapshotState;
   /** The page's own calls (documents, fetch, XHR) still loading that began in the last 1.5 s (`page-events.ts`). */
   busy?: () => number;
+  /** The id of the passkey request of the page that waits for an answer (`passkey-requests.ts`): what it waits on comes only after one. */
+  asking?: () => string | undefined;
   /** Where the last native pointer move left the mouse, in the top viewport. */
   pointer?: { x: number; y: number };
 }
@@ -280,7 +282,7 @@ async function withFrames(page: AgentPage, channel: FrameChannel, route: string[
   return { lines, hinted };
 }
 
-interface PageState { url: string; title: string; ready: 'loading' | 'interactive' | 'complete'; token: string; leaving: boolean; quiet?: number }
+interface PageState { url: string; title: string; ready: 'loading' | 'interactive' | 'complete'; token: string; leaving: boolean; quiet?: number; asked?: string }
 
 /** Null while the page is between documents: a navigation destroys the context mid-call. */
 async function state(page: AgentPage): Promise<PageState | null> {
@@ -288,7 +290,8 @@ async function state(page: AgentPage): Promise<PageState | null> {
 }
 async function begin(page: AgentPage): Promise<PageState> {
   for (let i = 0; i < 20; i++) {
-    try { return await run<PageState>(page, 'K.leaving = false; return K.state()', 2000); }
+    // The passkey request already waiting: only one the action leads to ends its settle early.
+    try { return { ...await run<PageState>(page, 'K.leaving = false; return K.state()', 2000), asked: page.asking?.() }; }
     catch { await sleep(100); }
   }
   throw new Error('the page does not answer; it may still be loading, use wait --load domcontentloaded');
@@ -327,7 +330,8 @@ const SETTLE_MAX_MS = 1000;
  * After an action: waits for what it set off to end, then, if it started a
  * navigation, for the next document's DOM. The page has settled once its
  * document has not changed for `QUIET_MS` and no call it began in the last
- * 1.5 s is still loading (`busy`), or after `SETTLE_MAX_MS` at most. A
+ * 1.5 s is still loading or ended in the last `QUIET_MS` (`busy`), or after
+ * `SETTLE_MAX_MS` at most, or once the action led to a passkey request (`asking`). A
  * navigation shows itself meanwhile by the old page's `beforeunload` or by a
  * new document. `patienceMs` waits at least that long for one, for a history
  * step whose navigation starts late.
@@ -335,13 +339,14 @@ const SETTLE_MAX_MS = 1000;
 async function settle(page: AgentPage, before: PageState, dialogs: number, patienceMs = 0, downloads = page.downloads, land = true): Promise<BrowserActionResult> {
   let navigating = false;
   const start = Date.now();
+  const asks = () => { const id = page.asking?.(); return !!id && id !== before.asked; };
   await sleep(30);
   for (;;) {
     const now = await state(page);
     if (!now || now.leaving || now.token !== before.token) { navigating = true; break; }
     const elapsed = Date.now() - start;
     if (elapsed >= Math.max(SETTLE_MAX_MS, patienceMs)) break;
-    if (elapsed >= Math.max(QUIET_MS, patienceMs) && (now.quiet ?? QUIET_MS) >= QUIET_MS && !page.busy?.()) break;
+    if (elapsed >= Math.max(QUIET_MS, patienceMs) && (asks() || ((now.quiet ?? QUIET_MS) >= QUIET_MS && !page.busy?.()))) break;
     await sleep(30);
   }
   const asked = () => { const raised = page.dialogs.slice(dialogs); return raised.length ? { dialogs: raised } : {}; };
@@ -366,7 +371,7 @@ async function settle(page: AgentPage, before: PageState, dialogs: number, patie
  */
 export async function settleLoaded(page: AgentPage): Promise<void> {
   const before = await state(page);
-  if (before) await settle(page, before, page.dialogs.length).catch(() => {});
+  if (before) await settle(page, { ...before, asked: page.asking?.() }, page.dialogs.length).catch(() => {});
 }
 
 const MODIFIERS: Record<string, number> = { alt: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, command: 4, shift: 8 };
@@ -609,6 +614,7 @@ async function wait(page: AgentPage, action: Extract<BrowserAction, { kind: 'wai
   const scope = await scopeOf(page, action.selector);
   const timeout = action.timeoutMs ?? 10_000;
   const deadline = Date.now() + timeout;
+  const asked = page.asking?.();
   const spec = js({ selector: action.selector, text: action.text, url: action.url, load: action.load === 'networkidle' ? undefined : action.load });
   let resources = -1, quietSince = 0;
   for (;;) {
@@ -623,6 +629,9 @@ async function wait(page: AgentPage, action: Extract<BrowserAction, { kind: 'wai
     } catch (error) {
       if (/stale|unknown ref/.test(String(error))) throw error;
     }
+    // Nothing the page waits on comes before an answer to a request it made meanwhile.
+    const raised = page.asking?.();
+    if (raised && raised !== asked) throw new Error(`stopped waiting: passkey request ${raised} of the page waits for an answer; browser passkey status shows it`);
     if (Date.now() + 100 >= deadline) throw new Error(`wait timed out after ${timeout} ms`);
     await sleep(100);
   }

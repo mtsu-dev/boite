@@ -36,7 +36,7 @@ type CheckpointReply = { busy: number; log: number; checkpointed: number } | { e
 export const WAL_LIMIT_BYTES = 4 * 1024 * 1024;
 const TICK_MS = 1_000;
 /** Poll interval while the journal is clean and no checkpoint is in flight. */
-const IDLE_TICK_MS = 10_000;
+const IDLE_TICK_MS = 30_000;
 const IDLE_MS = 30_000;
 const WORKER_IDLE_MS = 15_000;
 /** Passive passes the Worker runs per request, at most. */
@@ -152,7 +152,17 @@ export class WalCheckpoints {
 
   #schedule(overrideMs?: number): void {
     if (this.#stopped) return;
-    const delay = overrideMs ?? (!this.#adaptive || this.running || this.#writtenSincePassive || this.#writtenSinceTruncate ? this.#tickMs : IDLE_TICK_MS);
+    let delay = overrideMs;
+    if (delay === undefined) {
+      if (!this.#adaptive || this.running || this.#writtenSincePassive) {
+        delay = this.#tickMs;
+      } else if (this.#writtenSinceTruncate) {
+        const remaining = Math.ceil(this.#idleMs - (performance.now() - this.#lastWrite));
+        delay = Math.max(this.#tickMs, remaining);
+      } else {
+        delay = IDLE_TICK_MS;
+      }
+    }
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timerDelay = delay;
     this.#timer = setTimeout(() => {
@@ -193,9 +203,9 @@ export class WalCheckpoints {
         this.#writtenSincePassive = false;
         this.#writtenSinceTruncate = false;
         this.#run('TRUNCATE');
-      } else if (this.#writtenSincePassive && this.#walBytes() > this.#limitBytes) {
+      } else if (this.#writtenSincePassive) {
         this.#writtenSincePassive = false;
-        this.#run('PASSIVE');
+        if (this.#walBytes() > this.#limitBytes) this.#run('PASSIVE');
       }
     } catch (error) {
       this.#onError(`journal checkpoint: ${messageOfError(error)}`);

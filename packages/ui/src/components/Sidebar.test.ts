@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { threadsNeedingYou } from '../lib/app-rail';
 import { FakeClient } from '../lib/fake-client';
+import { runCommand } from '../lib/command-table';
 import { Store } from '../lib/store.svelte';
 import { snoozeThread } from '../lib/snooze';
 import { workspace } from '../lib/workspace.svelte';
@@ -83,6 +84,33 @@ test('Recent heads its rows by day, Today then Yesterday, under the pins', async
   expect(heads).toEqual(['Today', 'Yesterday']);
   const day = document.querySelector('[data-testid=list-day] time');
   expect(day?.getAttribute('datetime')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+});
+
+test('opening outside the Recent window reveals the row and keeps its keyboard neighbours', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  const thread = store.openThread!;
+  const now = Date.now();
+  store.threads = Array.from({ length: 50 }, (_, i) => ({
+    ...thread, id: 'row-' + i, status: 'waiting' as const, pinned: false, lastUserMessageAt: now - i * 1000,
+  })).reverse();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('recent');
+  mounted = mount(Sidebar, { target: document.body, props: { store } });
+  await settle();
+  const target = '[data-testid=thread-row][data-thread-id="row-40"]';
+  expect(document.querySelector(target)).toBeNull();
+  store.openThread = { ...thread, id: 'row-40' };
+  await settle();
+  expect.soft(document.querySelector(target)).not.toBeNull();
+  const select = vi.spyOn(workspace, 'select').mockResolvedValue();
+  runCommand(store, 'thread-next', false);
+  expect(select).toHaveBeenCalledWith(store, 'row-41');
+  runCommand(store, 'thread-previous', false);
+  expect(select).toHaveBeenLastCalledWith(store, 'row-39');
+  runCommand(store, 'waiting-next', false);
+  expect(select).toHaveBeenLastCalledWith(store, 'row-41');
 });
 
 test('a thread hidden until later leaves Recent for its fold, says when it comes back, and Show now lists it again', async () => {

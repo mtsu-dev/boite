@@ -61,7 +61,6 @@ export const FEATURE_MODULES: Partial<Record<ExperimentId, { ui: string[]; core:
       'packages/ui/src/lib/backdrop/scenes/dial.js',
       'packages/ui/src/lib/backdrop/scenes/swell.js',
       'packages/ui/src/lib/backdrop/scenes/chrome.js',
-      'packages/ui/src/lib/backdrop/scenes/minidisc.js',
       'packages/ui/src/lib/backdrop/scenes/aqua.js',
       'packages/ui/src/lib/backdrop/scenes/memory.js',
       'packages/ui/src/lib/backdrop/scenes/riviera.js',

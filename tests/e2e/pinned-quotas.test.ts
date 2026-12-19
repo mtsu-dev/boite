@@ -241,7 +241,10 @@ test('dock reserves rail space above the foot and leaves the final thread reacha
   // A big project card folds its quiet threads under "N more" (lib/card-fold.ts): unfold them so the list overflows.
   await page.waitFor(`document.querySelector('[data-testid="sidebar"] [data-testid="project-more"][aria-expanded="false"]')`);
   await page.evaluate(`document.querySelectorAll('[data-testid="sidebar"] [data-testid="project-more"][aria-expanded="false"]').forEach(button => button.click())`);
-  await page.waitFor(`document.querySelectorAll('[data-project-list] [data-testid="thread-row"]').length > 24`);
+  // Windowed lists mount the two ends at different scroll positions.
+  const threadIds = () => page.evaluate<string[]>(`Array.from(document.querySelectorAll('[data-project-list] [data-testid="thread-row"]'), row => row.dataset.threadId)`);
+  await page.waitFor(`document.querySelector('[data-project-list] [data-thread-id="pinned-list-0"]')`);
+  const first = await threadIds();
   await move('dock');
   expect(await page.evaluate(`(() => {
     const q = document.querySelector('${card}'), list = document.querySelector('[data-project-list]');
@@ -251,6 +254,10 @@ test('dock reserves rail space above the foot and leaves the final thread reacha
       below: list.getBoundingClientRect().bottom <= q.getBoundingClientRect().top, inside: q.getBoundingClientRect().bottom <= column.bottom };
   })()`)).toEqual({ outside: true, after: true, last: true, below: true, inside: true });
   await page.evaluate(`document.querySelector('[data-project-list]').scrollTop = document.querySelector('[data-project-list]').scrollHeight`);
+  await page.waitFor(`document.querySelector('[data-project-list] [data-thread-id="pinned-list-23"]')`);
+  const seen = new Set([...first, ...await threadIds()]);
+  expect(seen.size).toBeGreaterThan(24);
+  for (let i = 0; i < 24; i++) expect(seen.has('pinned-list-' + i)).toBe(true);
   await page.settleAnimations();
   expect(await page.evaluate(`(() => {
     const list = document.querySelector('[data-project-list]'), rows = [...list.querySelectorAll('[data-testid="thread-row"]')];
