@@ -428,8 +428,9 @@ replaced.
 
 - Rename a conversation with Rename in its conversation menu, in the header, or with F2:
   on its row in the sidebar it renames that row, anywhere else the open conversation. In the header, Enter keeps the new title; Escape keeps the old
-  one and puts the cursor back in the message box. A double click on a row opens the conversation and puts
-  the cursor in its message box.
+  one and puts the cursor back in the message box.
+- On a computer, click a conversation in the sidebar to type in its message box.
+  Click the open conversation again to return to the box without losing your place in the chat.
 - Choose Copy conversation ID in the conversation menu to put the conversation's ID on the clipboard.
 - Pin and Unpin, in the conversation menu, pin a conversation in the sidebar or release
   it. Move to a project, in the same menu, moves a conversation to another

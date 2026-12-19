@@ -106,18 +106,17 @@
   function rename() {
     renaming = new ThreadRename(owner, thread.id, thread.title);
   }
-  /** A double click opens the thread and hands the keyboard to its message box: what is typed next goes there, never into the title.
-      Rename stays in the row menu, the header and F2 on the row. */
+  /** Selection paints the conversation synchronously. Give it the keys after that render,
+      never after the refresh, when the user may have moved on. */
   async function openToWrite() {
-    const opening = workspace.select(owner, thread.id);
-    // The thread on screen, or a visit the open painted at once, takes the keys now: the open's round trip
-    // can take seconds, and what was typed meanwhile went to the row and was lost.
+    const target = owner;
+    const id = thread.id;
+    void workspace.select(target, id);
     await tick();
-    if (open) focusComposer();
-    await opening;
-    await tick();
+    if (workspace.active !== target || target.openThread?.id !== id || target.page !== 'chat') return;
     const at = document.activeElement;
-    if (!at || at === document.body || at === row) focusComposer();
+    if (at && at !== document.body && at !== row) return;
+    if (!contextMenu.current && !document.querySelector('[aria-modal=true], dialog[open]')) focusComposer();
   }
   /** When a character was last typed on the row: a space right after it is more typing (a rename just left), not a press. */
   let typedAt = Number.NEGATIVE_INFINITY;
@@ -170,6 +169,8 @@
   /** Ctrl or Cmd with the click, or the middle button, opens the thread in a tab beside the one on screen, as a browser does. */
   function pick(event: MouseEvent) {
     if ((event.ctrlKey || event.metaKey) && tabbable(owner, thread)) { openInTab(owner, thread.id); return; }
+    if (event.detail > 0 && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+      && row?.closest('[data-testid=sidebar]')) return void openToWrite();
     void workspace.select(owner, thread.id);
   }
   /** The common actions first; All tools opens the rest in the same place, and Back returns. */

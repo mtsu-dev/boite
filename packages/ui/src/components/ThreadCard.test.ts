@@ -424,7 +424,7 @@ test('a card unmounted with its rename open still writes the title typed so far'
   expect(rename.mock.calls).toEqual([[thread.id, 'Typed before it left']]);
 });
 
-test('a double click opens the row without starting a rename, so the next keys never retitle it', async () => {
+test('a double click that did not open its thread leaves the other conversation alone and never renames', async () => {
   await connect();
   const thread = store.threads.find(row => !row.archived && row.projectId)!;
   const project = store.projects.find(row => row.id === thread.projectId)!;
@@ -440,7 +440,7 @@ test('a double click opens the row without starting a rename, so the next keys n
   await settle();
   expect(document.querySelector('[data-testid=thread-rename]')).toBeNull();
   expect(select).toHaveBeenCalledWith(store, thread.id);
-  expect(document.activeElement).toBe(box);
+  expect(document.activeElement).not.toBe(box);
 });
 
 test('a double click on the thread on screen gives its box the keyboard before the open answers', async () => {
