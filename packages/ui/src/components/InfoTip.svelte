@@ -26,7 +26,7 @@
    * `heading`: what the bubble holds, on its first line and as the button's name, for a tip of raw details.
    * `placement: 'top'` opens it above the "i" while there is room, clear of what stands under it.
    */
-  let { text, topic, testid, icon: Icon = Info, gather = false, lines = false, children, heading, placement }: { text: string; topic: string; testid?: string; icon?: typeof Info; gather?: boolean; lines?: boolean; children?: Snippet; heading?: string; placement?: 'top' | 'bottom' } = $props();
+  let { text, topic, testid, icon: Icon = Info, gather = false, lines = false, children, heading, placement, extra, textOnly = false }: { text: string; topic: string; testid?: string; icon?: typeof Info; gather?: boolean; lines?: boolean; children?: Snippet; extra?: Snippet; textOnly?: boolean; heading?: string; placement?: 'top' | 'bottom' } = $props();
   let titled = $state(false);
   let gathering = $derived(gather || titled);
   /** A plain "i" its section's tip may gather: a lock or another mark stays on its row. */
@@ -133,21 +133,22 @@
   {onpointerleave}
   onblur={() => { if (!pinned) tip.hide(); }}
 >
-  <Icon size={14} strokeWidth={1.75} />{@render children?.()}
+  {#if !textOnly}<Icon size={14} strokeWidth={1.75} />{/if}{@render children?.()}
 </button>
 {#if tip.shown}
   <span
     {id}
     class="info-bubble tooltip-surface"
     class:closing={tip.closing}
+    class:rich={!!extra}
     class:lines
     role="tooltip"
     data-testid="{testid ?? 'info-tip'}-text"
     bind:this={bubble}
     use:tip.attach
-    use:floating={{ anchor: () => trigger ?? null, dismiss: close, ...(placement ? { placement } : {}) }}
+    use:floating={{ anchor: () => trigger ?? null, dismiss: close, ...(extra ? { cap: 520 } : {}), ...(placement ? { placement } : {}) }}
     onanimationend={tip.end}
-  >{#if gathering}{#if text}<span class="lead">{text}</span>{/if}{#each rows as row, index (index)}<span class="gathered"><strong>{row.topic}</strong> {row.text}</span>{/each}{:else}{#if heading}<strong class="heading" data-testid="{testid ?? 'info-tip'}-heading">{heading}</strong>{/if}{text}{/if}</span>
+  >{#if gathering}{#if text}<span class="lead">{text}</span>{/if}{#each rows as row, index (index)}<span class="gathered"><strong>{row.topic}</strong> {row.text}</span>{/each}{:else}{#if heading}<strong class="heading" data-testid="{testid ?? 'info-tip'}-heading">{heading}</strong>{/if}{text}{/if}{@render extra?.()}</span>
 {/if}
 
 <style>
@@ -176,6 +177,7 @@
     background: var(--color-surface-3);
   }
 
+  .info-bubble.rich { overflow-y: auto; }
   .info-bubble {
     position: fixed;
     z-index: 60;

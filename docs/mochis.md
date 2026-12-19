@@ -8,7 +8,9 @@ occurs.
 On desktop, Mochis lists the mochis and teams of every machine above your
 projects. Boite remembers whether you left it open or closed. Even when closed, its header
 shows To do for requests and failures and To read for unread replies. A mochi
-can appear in both. Opening either list leaves the replies unread. Pick a name
+can appear in both. Hover over either counter to preview the matching
+conversations without changing the order or scroll position. Press the
+counter to open the list. Neither action marks the replies as read. Pick a name
 to open the conversation.
 
 Pin a mochi from its card menu to keep it at the top. Other cards follow in

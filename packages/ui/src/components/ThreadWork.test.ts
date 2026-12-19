@@ -29,7 +29,7 @@ async function start(enabled = true) {
   const turnId = thread.turns.at(-1)!.id;
   store.openThread = {
     ...thread, load: { processes: 2, memoryBytes: 4194304, cpuPercent: 17 }, status: 'running', runningSince: now - 65_000,
-    progress: { turnId, at: now, phase: 'tool', detail: 'bun test <img src=x>' },
+    progress: { turnId, at: now, since: now - 4000, phase: 'tool', detail: 'bun test <img src=x>' },
     activity: { goal: null, loop: null, tasks: [{ id: 'step', status: 'in_progress', text: 'Verify the report' }] },
     messages: [
       { id: 'old', threadId: thread.id, turnId: 'old', role: 'assistant', createdAt: now - 80_000, state: 'complete',
@@ -83,6 +83,10 @@ test('preview is local and escaped, details stay live and open the current log a
   button().dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
   flushSync();
   const preview = document.getElementById(button().getAttribute('aria-describedby')!)!;
+  expect(preview.textContent).toContain('Turn total');
+  expect(preview.textContent).toContain('This step');
+  expect(preview.textContent).toContain('Last change');
+  expect(preview.textContent).toContain('Next: tool result');
   expect(preview.textContent).toContain('bun test <img src=x>');
   expect(preview.querySelector('img')).toBeNull();
   expect(preview.textContent).toMatch(/1m 0[45]s/);
@@ -129,6 +133,10 @@ test.each(['desktop', 'phone'])('%s list resolves the owning machine even with m
   button().focus();
   flushSync();
   const preview = document.getElementById(button().getAttribute('aria-describedby')!)!;
+  expect(preview.textContent).toContain('Turn total');
+  expect(preview.textContent).toContain('This step');
+  expect(preview.textContent).toContain('Last change');
+  expect(preview.textContent).toContain('Next: tool result');
   expect(preview.textContent).toContain('bun test');
   expect(preview.textContent).not.toContain('unrelated work');
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));

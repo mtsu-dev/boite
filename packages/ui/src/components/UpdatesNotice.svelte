@@ -151,6 +151,17 @@
   // A closed card after the run has nothing left to follow.
   $effect(() => { if (!card.shown && finished) untrack(() => { following = false; }); });
 
+  function blockers(row: UpdateRow) {
+    const owner = machineOf(row.machineId)?.store;
+    if (!owner?.owner || row.doneAt !== null || !row.part.waitingFor) return [];
+    return (row.part.waitingThreadIds ?? []).flatMap(id => {
+      const thread = owner.threads.find(item => item.id === id);
+      return thread ? [{ owner, thread }] : [];
+    });
+  }
+  const waitingNote = $derived(groups.flatMap(group => group.rows.flatMap(row =>
+    blockers(row).map(({ thread }) => `${group.label} · ${thread.title}`))).join(' · '));
+
   function close() {
     card.hide();
     trigger?.focus({ preventScroll: true });
@@ -216,7 +227,7 @@
     <CircleArrowDown size={16} strokeWidth={1.75} />
     {#if fresh.length > 0 || underWay || appReady || moved}<span class="dot" data-testid="nav-updates-dot"></span>{/if}
   </button>
-  {@render name?.(label, underWay || !listed ? null : subtitle)}
+  {@render name?.(label, underWay ? waitingNote || null : listed ? subtitle : null)}
 {/if}
 
 {#if card.shown && shown}
@@ -271,6 +282,14 @@
                       {:else if fromShown(part)}<span class="from">{part.from}</span><ArrowRight size={11} strokeWidth={2} />{/if}<span class="to">{part.version}</span>
                     </span>
                     {#if status}<span class="state" role="status">{status}</span>{/if}
+                    {#if row.doneAt === null && part.waitingFor}
+                      <div class="blockers">
+                        <span>{strings.updateAll.whenFree}</span>
+                        {#each blockers(row) as { owner, thread } (thread.id)}
+                          <button type="button" class="ghost small" data-testid="update-blocker" onclick={() => { close(); void workspace.select(owner, thread.id); }}>{thread.title}</button>
+                        {/each}
+                      </div>
+                    {/if}
                     {#if part.state === 'downloading' && row.doneAt === null}
                       <span class="track" class:indeterminate={part.percent === null}><span style:width={part.percent === null ? '40%' : `${part.percent}%`}></span></span>
                     {/if}
@@ -310,6 +329,8 @@
 {/if}
 
 <style>
+  .blockers { grid-column: 1 / -1; display: grid; gap: var(--space-1); color: var(--color-muted-foreground); }
+  .blockers button { justify-content: flex-start; text-align: left; height: auto; overflow-wrap: anywhere; }
   .update-trigger { position: relative; flex: none; }
   .update-trigger.lit { color: var(--color-foreground); }
   .dot { position: absolute; width: 6px; height: 6px; right: 3px; top: 3px; border-radius: 50%; background: var(--color-caution); box-shadow: 0 0 0 2px var(--color-frame); }

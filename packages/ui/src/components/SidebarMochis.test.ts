@@ -187,6 +187,17 @@ test('the header keeps To do and To read, folded or open; a mochi can be in both
   expect(toRead()!.textContent).toContain('To read');
   expect(card('Mira')!.querySelector('[data-testid=sidebar-mochi-unread]')).not.toBeNull();
 
+  const order = cards();
+  toRead()!.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+  const preview = () => document.querySelector('[data-testid=mochi-preview]');
+  await vi.waitFor(() => expect(preview()?.textContent).toContain('Mira'));
+  expect(preview()?.querySelectorAll('button')).toHaveLength(unread().length);
+  expect(contextMenu.current).toBeNull();
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await settle();
+  expect(preview()).toBeNull();
+  expect(cards()).toEqual(order);
+
   // Folded, both stay: two ways in, outside the fold button.
   document.querySelector<HTMLButtonElement>('[data-testid=sidebar-mochis-toggle]')!.click();
   await settle();

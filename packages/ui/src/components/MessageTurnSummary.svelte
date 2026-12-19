@@ -47,6 +47,7 @@
 </script>
 
 <TurnSummary
+  {store}
   {turn}
   {carded}
   {workedBefore}

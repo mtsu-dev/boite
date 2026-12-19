@@ -6,7 +6,7 @@
   let { wait, testid = 'thread-wait' }: { wait: ThreadWait; testid?: string } = $props();
 </script>
 
-<span class="wait-line" data-testid={testid} title={wait.since === null ? wait.label : `${wait.label}\n${exactTime(wait.since)}`}>
+<span class="wait-line" data-testid={testid} title={[wait.label, wait.detail, wait.hint, wait.since === null ? null : exactTime(wait.since)].filter(Boolean).join('\n')}>
   <span class="label ui-label">{wait.label}</span>
   {#if wait.since !== null}<Elapsed startedAt={wait.since} finishedAt={null} active />{/if}
 </span>

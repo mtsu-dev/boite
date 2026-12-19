@@ -291,7 +291,6 @@ export const fr: Translation = {
       dial: 'Cadran',
       swell: 'Houle',
       chrome: 'Chrome',
-      minidisc: 'MiniDisc',
       aqua: 'Aqua',
       memory: 'Mémoire',
       riviera: 'Riviera',

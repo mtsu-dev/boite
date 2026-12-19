@@ -50,8 +50,8 @@ brush the leaves aside in Park.
 
 1. In Settings > Experiments, turn on New conversation background.
 2. In Settings > Appearance, find New conversation background. Pick a
-   thumbnail from Neon, Lake, Park, Silk, Dial, Swell, Chrome, MiniDisc,
-   Aqua, Memory, Riviera and Echoes.
+   thumbnail from Neon, Lake, Park, Silk, Dial, Swell, Chrome, Aqua,
+   Memory, Riviera and Echoes.
 3. Choose Random to draw a scene each time the screen opens, or Off to
    leave the background empty. Random can pick the same scene twice.
 
