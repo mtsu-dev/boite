@@ -39,6 +39,8 @@ export interface RootAsk {
   cwd: string;
   timeout_secs: number;
   at: number;
+  /** An account other than root can change a folder on the cwd's path. */
+  cwd_shared: boolean;
 }
 
 interface OpenCard {
@@ -50,22 +52,47 @@ interface OpenCard {
 
 const OSD_ID = /^r\d{1,20}$/;
 const SAFE_WORD = /^[\w@%+=:,./-]+$/;
+/**
+ * What a card would draw unseen or out of place: line breaks and other controls, bidi overrides
+ * and isolates, zero-width and other invisible format characters, line and paragraph separators,
+ * spaces other than the plain one and the blank fillers.
+ */
+const HIDDEN_CHARS = '\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\u115f\\u1160\\u3164\\uffa0';
+const HIDDEN = new RegExp(`[${HIDDEN_CHARS}]`, 'u');
+const HIDDEN_ALL = new RegExp(`[${HIDDEN_CHARS}]`, 'gu');
+const ESCAPES: Record<string, string> = { '\n': '\\n', '\t': '\\t', '\r': '\\r' };
 
-/** The argv as a shell line a person reads: words quoted only where they need it. */
+/** A word with hidden characters, written as bash's `$'...'` with each of them escaped. */
+function escaped(word: string): string {
+  const body = word.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(HIDDEN_ALL, char => {
+    const code = char.codePointAt(0)!;
+    return ESCAPES[char] ?? (code < 0x80 ? `\\x${code.toString(16).padStart(2, '0')}` : `\\u${code.toString(16).padStart(4, '0')}`);
+  });
+  return `$'${body}'`;
+}
+
+/** One word as a person reads it in a shell line: bare, quoted, or escaped when it hides characters. */
+export function shellWord(word: string): string {
+  if (HIDDEN.test(word)) return escaped(word);
+  return word !== '' && SAFE_WORD.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The argv as one shell line a person reads: nothing in it draws unseen, nothing breaks its line. */
 export function shellLine(argv: string[]): string {
-  return argv.map(word => word !== '' && SAFE_WORD.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`).join(' ');
+  return argv.map(shellWord).join(' ');
 }
 
 /** A well-formed ask line's request, or null. */
 export function rootAskOf(value: unknown): RootAsk | null {
   const ask = record(record(value)?.ask);
   if (ask === null) return null;
-  const { id, boite_thread, thread, argv, cwd, timeout_secs, at } = ask;
+  const { id, boite_thread, thread, argv, cwd, timeout_secs, at, cwd_shared } = ask;
   if (typeof id !== 'string' || !OSD_ID.test(id)) return null;
   if (typeof boite_thread !== 'string' || boite_thread === '' || typeof thread !== 'string' || typeof cwd !== 'string') return null;
   if (!Array.isArray(argv) || argv.length === 0 || !argv.every(word => typeof word === 'string')) return null;
   if (typeof timeout_secs !== 'number' || typeof at !== 'number') return null;
-  return { id, boite_thread, thread, argv: argv as string[], cwd, timeout_secs, at };
+  if (cwd_shared !== undefined && typeof cwd_shared !== 'boolean') return null;
+  return { id, boite_thread, thread, argv: argv as string[], cwd, timeout_secs, at, cwd_shared: cwd_shared === true };
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -188,13 +215,20 @@ export class RootRequests {
       this.#answer(ask.id, false);
     };
     const thread = this.#core.journal.getThread(ask.boite_thread);
-    if (thread === null || thread.archived) return refuse('its Boite thread is gone or archived');
+    // Another core on this machine (a dev instance) may own it: answering would take its card away.
+    if (thread === null) {
+      this.#core.logs.info(`Root request ${ask.id} is for a thread this core does not have`, { source: 'boiteos', event: 'root.not-ours', data: { thread: ask.boite_thread } });
+      return;
+    }
+    if (thread.archived) return refuse('its Boite thread is archived');
     try { this.#core.threads.machineMoves.assertWritable(thread.id); } catch (error) { return refuse(messageOf(error)); }
     const turn = this.#core.journal.runningTurn(thread.id) ?? this.#core.journal.lastTurn(thread.id);
     if (turn === null) return refuse('its Boite thread has no turn to ask in');
     const command = shellLine(ask.argv);
-    const input = { command, argv: ask.argv, cwd: ask.cwd, timeout_secs: ask.timeout_secs, sandbox: ask.thread };
-    const description = `As root on this machine, from ${ask.cwd}, for at most ${ask.timeout_secs} s. It runs once, only if you allow it.`;
+    const cwd = shellWord(ask.cwd);
+    const input = { command, argv: ask.argv, cwd: ask.cwd, cwd_shared: ask.cwd_shared, timeout_secs: ask.timeout_secs, sandbox: ask.thread };
+    const shared = ask.cwd_shared ? ' Another account than root can change that folder, so what it holds may differ when it runs.' : '';
+    const description = `As root on this machine, from ${cwd}, for at most ${ask.timeout_secs} s. It runs once, only if you allow it.${shared}`;
     const ticket = this.#core.threads.cards.requestPermission(thread, turn, ROOT_COMMAND_TOOL, input, description);
     if (!this.#core.threads.cards.listPermissions(thread.id).some(request => request.id === ticket.requestId)) {
       // Denied without a card (a council member, a pass run apart, a conversation that runs no tool).

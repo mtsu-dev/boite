@@ -18,9 +18,11 @@ thread cannot answer its own request.
 
 - osd answers `{"watching":{"held":n}}`, then one `ask` line per request it
   holds, those already waiting first:
-  `{"ask":{"id":"r12","boite_thread":"thr_...","thread":"...","argv":[...],"cwd":"/","timeout_secs":600,"at":...}}`.
+  `{"ask":{"id":"r12","boite_thread":"thr_...","thread":"...","argv":[...],"cwd":"/","cwd_shared":false,"timeout_secs":600,"at":...}}`.
   `boite_thread` is the `BOITE_THREAD_ID` of the agent session the core
   started, read by osd from its own record, never from the sandbox.
+  `cwd` is the folder resolved through its links; `cwd_shared` says another
+  account than root can change it or a folder above it.
 - The core answers `{"answer":{"id":"r12","allow":true}}` once the owner
   decides.
 - `{"settled":{"id":"r12","outcome":"..."}}` says how each request ended:
@@ -36,14 +38,22 @@ Each `ask` becomes a permission request with the tool name `RootCommand`
 running turn, or under its last turn. Its input carries the command as a
 shell line, the argv, the folder, the time limit and the BoiteOS thread.
 
+- A word holding a line break, a control, a bidi or zero-width character, or
+  a space other than the plain one is written as bash's `$'...'` with each of
+  them escaped, so the card shows the whole command.
+- A folder another account can change is said on the card: what it holds
+  may differ when the command runs.
+
 - It is answered once. `permissions.answer` refuses `always` for it, and the
   card offers only Deny and Allow once.
 - No permission mode answers it, No limits included: a mode change leaves it
   waiting.
 - A council member, a pass run apart and a conversation that runs no tool
   deny it without a card, as for any other tool.
-- A thread that is gone, archived, moved to another machine or has no turn
-  is refused at once.
+- A thread this core does not know draws nothing and gets no answer: another
+  core on the machine may hold it, and osd expires it otherwise.
+- A thread that is archived, moved to another machine or has no turn is
+  refused at once.
 - `settled` with `expired` or `left`, a lost connection or Boite closing
   closes the card as unanswered. osd sends what it still holds again on the
   next connection, which draws a new card.

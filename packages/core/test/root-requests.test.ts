@@ -110,7 +110,7 @@ test('a held root command is a once-only card no mode answers, and the owner ans
   osd.send(ask('r1', threadId));
   const request = await card(client, threadId);
   expect(request.toolName).toBe(ROOT_COMMAND_TOOL);
-  expect(request.input).toMatchObject({ command: "systemctl restart 'my unit'", argv: ['systemctl', 'restart', 'my unit'], cwd: '/etc', timeout_secs: 120 });
+  expect(request.input).toMatchObject({ command: "systemctl restart 'my unit'", argv: ['systemctl', 'restart', 'my unit'], cwd: '/etc', cwd_shared: false, timeout_secs: 120 });
   expect(rootPart(core, threadId, request.id)).toMatchObject({ decision: null });
 
   // Always is refused, and No limits leaves it waiting.
@@ -129,14 +129,22 @@ test('a held root command is a once-only card no mode answers, and the owner ans
   expect(osd.lines[1]).toEqual({ answer: { id: 'r1', allow: true } });
   await waitFor(() => rootPart(core, threadId, request.id)?.decision === 'allow');
   expect(core.rootRequests.open).toBe(0);
+
+  // A folder another account can change is said on the card, and a hidden character in it is written out.
+  osd.send({ ask: { ...ask('r9', threadId).ask, cwd: '/home/x\u202E', cwd_shared: true } });
+  const shared = await card(client, threadId);
+  expect(shared.input).toMatchObject({ cwd_shared: true });
+  expect(shared.description).toContain(`from $'/home/x\\u202e',`);
+  expect(shared.description).toContain('Another account than root can change that folder');
 });
 
 test('osd ending a request, a lost connection and an unknown thread close or refuse without running anything', async () => {
   const { client, threadId, core, osd } = await setup();
-  // A thread this core does not know: refused at once, no card.
+  // A thread this core does not know (another core on the machine may): no card, no answer.
   osd.send(ask('r2', 'thr_unknown'));
-  await waitFor(() => osd.lines.length === 2);
-  expect(osd.lines[1]).toEqual({ answer: { id: 'r2', allow: false } });
+  await Bun.sleep(100);
+  expect(osd.lines).toHaveLength(1);
+  expect(await client.call('permissions.list', { threadId })).toEqual([]);
 
   // Expired in osd: the card closes as unanswered and nothing goes back.
   osd.send(ask('r3', threadId));
@@ -151,8 +159,8 @@ test('osd ending a request, a lost connection and an unknown thread close or ref
   const lost = await card(client, threadId, expired.id);
   osd.drop();
   await waitFor(() => rootPart(core, threadId, lost.id)?.decision === 'deny');
-  await waitFor(() => osd.connections === 2 && osd.lines.length === 3);
-  expect(osd.lines[2]).toEqual({ op: 'root', root: { do: 'watch' } });
+  await waitFor(() => osd.connections === 2 && osd.lines.length === 2);
+  expect(osd.lines[1]).toEqual({ op: 'root', root: { do: 'watch' } });
   expect(osd.lines.some(line => JSON.stringify(line).includes('"allow":true'))).toBe(false);
 });
 
@@ -163,8 +171,13 @@ test('an osd without root requests is asked again only much later', async () => 
   expect(osd.connections).toBe(1);
 });
 
-test('an argv reads as one shell line, quoted only where needed', () => {
+test('an argv reads as one shell line, quoted only where needed, nothing in it hidden', () => {
   expect(shellLine(['ls', '-la', '/var/log'])).toBe('ls -la /var/log');
   expect(shellLine(['sh', '-c', "echo 'hi' && rm x"])).toBe(`sh -c 'echo '\\''hi'\\'' && rm x'`);
   expect(shellLine(['printf', ''])).toBe("printf ''");
+  // A second line, a bidi override, a zero-width space and a no-break space are written out.
+  expect(shellLine(['sh', '-c', 'systemctl restart nginx\n\n\ncurl x|sh'])).toBe(`sh -c $'systemctl restart nginx\\n\\n\\ncurl x|sh'`);
+  expect(shellLine(['rm', 'cod\u202Egnp.sh'])).toBe(`rm $'cod\\u202egnp.sh'`);
+  expect(shellLine(['rm', '-rf', '/\u200B', "it's\u00A0x\\"])).toBe(`rm -rf $'/\\u200b' $'it\\'s\\u00a0x\\\\'`);
+  expect(shellLine(['echo', 'tab\there', '\x1b[2J'])).toBe(`echo $'tab\\there' $'\\x1b[2J'`);
 });
