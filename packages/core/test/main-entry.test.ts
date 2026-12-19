@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -92,6 +92,36 @@ test('a refused listen closes the initialized core and releases its data lock', 
     busy.stop(true);
   }
 }, 15_000);
+
+// Bun reads a file that starts with its `// @bun` directive as Latin-1 and
+// skips its own transpiler, so one UTF-8 character in such a chunk turns its
+// strings into mojibake, and in an identifier makes the chunk fail to load:
+// `{μs:.001}` failed every ACP turn of the Windows desktop core with
+// "Invalid character '\u00bc'" (2026-12-17).
+test('every chunk the script bundle hands Bun as-is is ASCII and loads', async () => {
+  const bundle = join(dir, 'core');
+  const build = Bun.spawnSync([process.execPath, join(import.meta.dir, '../bin/build.ts'), '--outdir', bundle], {
+    stdout: 'pipe', stderr: 'pipe', windowsHide: true,
+  });
+  expect(build.stderr.toString()).toBe('');
+  expect(build.exitCode).toBe(0);
+
+  const loaded: string[] = [];
+  const nonAscii: string[] = [];
+  for (const name of readdirSync(bundle).filter(name => name.startsWith('chunk-') && name.endsWith('.js'))) {
+    const source = readFileSync(join(bundle, name), 'utf8');
+    if (!source.startsWith('// @bun\n')) continue;
+    const at = source.search(/[^\x00-\x7f]/);
+    if (at >= 0) nonAscii.push(`${name}: ${JSON.stringify(source.slice(Math.max(0, at - 30), at + 10))}`);
+    loaded.push(name);
+  }
+  expect(nonAscii).toEqual([]);
+  expect(loaded.length).toBeGreaterThan(0);
+  // The duration units of the Antigravity output reader, the first identifier that broke.
+  const units = loaded.find(name => readFileSync(join(bundle, name), 'utf8').match(/\\u03bcs/i) !== null);
+  expect(units).toBeDefined();
+  await import(pathToFileURL(join(bundle, units!)).href);
+});
 
 test('the bundled artifact worker scans the journal from beside the Windows sidecar', async () => {
   const bundle = join(dir, 'core');
