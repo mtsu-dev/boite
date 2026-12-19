@@ -282,7 +282,7 @@
         {/if}
       </header>
 
-      <p class="body" class:faint={!incident.body}>{incident.body || strings.incidents.noBody}</p>
+      <p class="body" class:empty-body={!incident.body}>{incident.body || strings.incidents.noBody}</p>
 
       {#if incident.resolution}
         <section class="resolution" data-testid="incident-resolution">
@@ -372,8 +372,7 @@
   .tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--color-surface-2); }
   .tabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); height: var(--control-sm); border-radius: var(--radius-sm); color: var(--color-muted-foreground); font-size: var(--text-sm); transition: background var(--dur-1), color var(--dur-1); }
   .tabs button.on { background: var(--color-surface-3); color: var(--color-foreground); font-weight: 500; }
-  .count { font-variant-numeric: tabular-nums; color: var(--color-faint); font-size: var(--text-xs); }
-  .tabs button.on .count { color: var(--color-muted-foreground); }
+  .count { font-variant-numeric: tabular-nums; color: var(--color-muted-foreground); font-size: var(--text-xs); }
 
   .search { display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-2); border-radius: var(--radius-md); background: var(--color-control-surface); color: var(--color-muted-foreground); }
   .search input { flex: 1; min-width: 0; border: 0; background: transparent; box-shadow: none; padding-inline: 0; }
@@ -410,15 +409,12 @@
   .signal[data-priority='P2'] i:nth-child(-n + 2) { background: var(--color-muted-foreground); opacity: 1; }
   .signal[data-priority='P1'] i:nth-child(-n + 3),
   .signal[data-priority='P0'] i { background: var(--color-danger); opacity: 1; }
-  .keys { margin: var(--space-2) 0 0; text-align: center; color: var(--color-faint); }
+  .keys { margin: var(--space-2) 0 0; text-align: center; }
 
   .compose, .ask { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-surface-2); }
   .compose-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
   .tags-field { flex: 1; min-width: 120px; }
-  .segmented { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--color-surface-3); }
-  .segmented button { height: 24px; padding: 0 8px; border-radius: var(--radius-sm); font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--color-muted-foreground); }
-  .segmented button.on { background: var(--color-accent-soft); color: var(--color-foreground); }
-  .segmented button.on[data-priority='P0'], .segmented button.on[data-priority='P1'] { background: color-mix(in srgb, var(--color-danger) 26%, transparent); }
+  .segmented button { padding: 0 8px; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .ask-row { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
   .ask-row .meta { margin-inline-end: auto; }
   .ask-row .meta.short { color: var(--color-caution); }
@@ -436,14 +432,14 @@
   .people { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); margin: 0; }
   .thread-link { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-1); height: var(--control-sm); padding-inline: 6px; color: var(--color-accent); font-size: var(--text-sm); }
   .body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.5; }
-  .body.faint { color: var(--color-faint); }
+  .empty-body { color: var(--color-muted-foreground); }
   .resolution { padding: var(--space-3); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--color-success) 12%, transparent); }
   .resolution p { margin: 0 0 var(--space-1); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
   .resolution p.meta { margin: 0; font-size: var(--text-xs); }
   .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .history ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
   .history li { display: grid; grid-template-columns: 3.5em 1fr; gap: var(--space-2); font-size: var(--text-xs); color: var(--color-muted-foreground); }
-  .history .when { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+  .history .when { font-variant-numeric: tabular-nums; }
   .history .note { display: block; margin-top: 2px; color: var(--color-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
   .history li[data-action='resolved'] .what { color: var(--color-success); }
   .history li[data-action='reopened'] .what { color: var(--color-caution); }

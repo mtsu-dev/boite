@@ -54,7 +54,6 @@
   import { presenceWanted } from './lib/presence-switch';
   import { sendTrayLabels } from './lib/tray-labels';
   import { rightPanel } from './lib/right-panel.svelte';
-  import IncidentsRoute from './components/IncidentsRoute.svelte';
   import { workspace } from './lib/workspace.svelte';
   import { listGone as listGoneOf } from './lib/list-absent';
   import { visibleSidebarWidth } from './lib/prefs';
@@ -67,7 +66,7 @@
   import { LazyComponent } from './lib/lazy-component.svelte';
   import { appViews } from './lib/app-views';
   import { holdPaletteKeys } from './lib/palette-typeahead';
-  import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './lib/navigation-views';
+  import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout, incidentsPage } from './lib/navigation-views';
   import { mobileNavigation } from './lib/mobile-navigation';
   import { keepPhonePlace, startupFrame } from './lib/mobile-chrome.svelte';
   import { voice } from './lib/voice-prefs.svelte';
@@ -241,8 +240,10 @@
   // Switched off with the page open: every machine goes back to its chat, so
   // switching it on again does not reopen a page nobody navigated to.
   $effect(() => {
-    if (experimentOn('resident-agents')) return;
-    for (const machine of workspace.machines) if (machine.store.page === 'agents') machine.store.showChat();
+    for (const { store } of workspace.machines) {
+      if (store.page === 'agents' && !experimentOn('resident-agents')) store.showChat();
+      if (store.page === 'incidents' && (!store.incidentPage || !experimentOn('incidents'))) store.showChat();
+    }
   });
   const contacts = contactsViews(() => store, () => workspace.machines, () => narrow.current);
   let settingsLoadError = $state('');
@@ -621,8 +622,13 @@
           onclick={() => (store.sidebarOpen = false)}
         ></button>
       {/if}
-      {#if store.page === 'incidents'}
-        <main><div class="thread-chat framed">{#key store}<IncidentsRoute {store} onopenthread={() => { mobileScreen = 'chat'; }} />{/key}</div></main>
+      {#if store.page === 'incidents' && store.incidentPage && experimentOn('incidents')}
+        {@const projectId = store.incidentPage.projectId}
+        <main><div class="thread-chat framed">
+          <Deferred part={incidentsPage}>{#snippet children(IncidentsPage)}
+            {#key store}{#key projectId}<IncidentsPage {store} {projectId} onopenthread={() => { mobileScreen = 'chat'; }} />{/key}{/key}
+          {/snippet}</Deferred>
+        </div></main>
       {:else if store.page === 'home' && contactsShown(store)}
         <!-- Contacts take the chat's card; the list column turns to its Contacts side (Sidebar.svelte). -->
         <main><div class="thread-chat framed">
