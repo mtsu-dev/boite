@@ -86,6 +86,27 @@ export interface Project {
    * from a core older than this field.
    */
   icon?: ProjectIcon;
+  /**
+   * The id of the category the owner or an agent put the project in
+   * (`projects.setCategory`), one of `projects.categories`. Absent when it has
+   * none and from a core older than this field. Only the custom order of the
+   * sidebar draws it, while the `project-categories` experiment is on.
+   */
+  category?: string;
+}
+
+/** Maximum UTF-16 code units in a category's name after trimming. */
+export const PROJECT_CATEGORY_NAME_MAX = 64;
+
+/**
+ * A group of projects the owner names and orders in the sidebar's custom
+ * order. A project sits in one category or none; categories hold no other
+ * category. Names are unique on a machine, compared without case, so two
+ * machines in one list merge the categories that share a name.
+ */
+export interface ProjectCategory {
+  id: string;
+  name: string;
 }
 
 /**
@@ -192,6 +213,23 @@ export interface ProjectsRpcMethods {
     params: { projectId: ProjectId; query: string; limit?: number };
     result: { files: string[]; total: number; capped: boolean };
   };
+  /** The project categories of this machine, in the owner's order. Empty on a machine that never made one. */
+  'projects.categories': { params: Record<string, never>; result: ProjectCategory[] };
+  /**
+   * Makes a category at the end of the order. `name` holds 1 to
+   * PROJECT_CATEGORY_NAME_MAX code units after trimming. A name already used,
+   * whatever its case, answers that category and changes nothing. Refused in a
+   * build without the `project-categories` experiment, as the other writes.
+   */
+  'projects.addCategory': { params: { name: string }; result: ProjectCategory };
+  /** Renames a category. Refused with `field: 'name'` when another category has that name. */
+  'projects.renameCategory': { params: { categoryId: string; name: string }; result: ProjectCategory };
+  /** Deletes a category. Its projects stay, with no category; a `project.updated` follows for each. */
+  'projects.removeCategory': { params: { categoryId: string }; result: { ok: true } };
+  /** Puts the categories in this order. `categoryIds` names every category once. */
+  'projects.orderCategories': { params: { categoryIds: string[] }; result: ProjectCategory[] };
+  /** Puts a project in a category, or out of any with `categoryId: null`. Archived projects keep theirs. */
+  'projects.setCategory': { params: { projectId: ProjectId; categoryId: string | null }; result: Project };
 }
 
 export interface ProjectsRpcEvents {
@@ -205,4 +243,6 @@ export interface ProjectsRpcEvents {
   'project.removed': { projectId: ProjectId };
   /** A project renamed, archived or restored, one whose count of archived threads moved, or one whose icon changed. */
   'project.updated': Project;
+  /** The categories after one was made, renamed, deleted or moved: the whole list, in order. */
+  'project.categories': { categories: ProjectCategory[] };
 }

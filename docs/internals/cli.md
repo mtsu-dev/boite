@@ -568,6 +568,14 @@ boite projects add <folder> [--name <name>] [--machine <name>]
                                  machine or another of the group
 boite projects archive|unarchive|remove <project>
                                  the owner's; removing leaves the folder on disk
+boite projects categories        the Projects view's categories and the projects in each
+                                 (the project-categories experiment)
+boite projects category add <name> | rename <category> <name> | remove <category>
+boite projects category order <category>... | set <project> <category> | clear <project>
+                                 make, rename, delete or reorder categories, place
+                                 a project in one or take it out; a mochi moves
+                                 only its entrusted projects. Writes need a
+                                 Nightly or Dev core
 boite projects recoveries        files kept after a worktree removal, owner only
 boite projects cleanup [apply]   what the worktree and scratch cleanup would
                                  delete and why the rest stays; apply does it.

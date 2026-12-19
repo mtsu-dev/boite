@@ -9,6 +9,17 @@ export function selfSizing(): boolean {
   return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
 }
 
+/**
+ * Whether the composer's field and its paint layer both keep a scrollbar's
+ * room (`scrollbar-gutter: stable`, in the composer's style): their text then
+ * wraps at the same width by construction. Elsewhere the paint layer leaves
+ * out the gutter the field measured, a whole pixel count read at its last
+ * resize, and a stale or rounded one broke lines a word apart from the field's.
+ */
+export function stableGutter(): boolean {
+  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('scrollbar-gutter', 'stable');
+}
+
 /** The box as tall as its text, up to `maxLines`. Reading the style before the auto write forces one layout, not two. */
 export function fitHeight(box: HTMLTextAreaElement, maxLines: number): void {
   const line = parseFloat(getComputedStyle(box).lineHeight) || 20;

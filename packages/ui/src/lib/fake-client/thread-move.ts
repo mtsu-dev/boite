@@ -231,8 +231,13 @@ export function threadMoveMethods(ctx: FakeContext) {
       return announce(ctx, thread);
     },
     'agent.projects': async (params) => {
+      const categoryOf = (projectId: string) => {
+        const id = ctx.projectCategories.placed[projectId];
+        const name = ctx.projectCategories.categories.find(each => each.id === id)?.name;
+        return name === undefined ? {} : { category: name };
+      };
       const own = ctx.thread(params.threadId).projectId;
-      return ctx.projects.filter((p) => p.archived !== true).map((p) => ({ id: p.id, name: p.name, path: p.path, repository: p.repository === true, drafts: p.kind === 'drafts', current: p.id === own }));
+      return ctx.projects.filter((p) => p.archived !== true).map((p) => ({ id: p.id, name: p.name, path: p.path, repository: p.repository === true, drafts: p.kind === 'drafts', current: p.id === own, ...categoryOf(p.id) }));
     },
     'agent.move': async (params): Promise<AgentMove> => {
       const { threadId } = params;

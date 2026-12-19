@@ -14,6 +14,7 @@ import type { ProjectIconRow } from './journal/rows.ts';
 import { detectProjectIcon, type DetectedIcon } from './project-icons.ts';
 import { autoRemoveWorktreesKey } from './worktree-cleanup-state.ts';
 import { withLoad } from './threads/records.ts';
+import { ProjectCategories } from './project-categories.ts';
 
 /** The threads a project's removal archived, reopened when its folder is added again. */
 const reopenKey = (projectId: string): string => `removed-project-open:${projectId}`;
@@ -108,9 +109,12 @@ export class ProjectStore {
   #iconSweepDone = false;
 
   readonly #core: Core;
+  /** The sidebar's categories, kept here so every answer names a project's own. */
+  readonly categories: ProjectCategories;
 
   constructor(core: Core) {
     this.#core = core;
+    this.categories = new ProjectCategories(core);
     // The first `projects.list` after a start already has answers.
     for (const project of core.journal.listProjects()) this.#refreshGit(project.path);
   }
@@ -585,6 +589,7 @@ export class ProjectStore {
     if (refresh) this.#refreshGit(project.path);
     const { archived: archivedThreads, done: doneThreads, activity: archivedActivityAt } = counts.get(project.id) ?? { archived: 0, done: 0, activity: null };
     const icon = iconOf(icons.get(project.id));
+    const category = this.categories.of(project.id);
     return {
       ...project,
       autoArchiveMergedPr: this.#core.journal.getSetting(`project-auto-archive-merged-pr:${project.id}`) !== false,
@@ -593,6 +598,7 @@ export class ProjectStore {
       ...(doneThreads > 0 ? { doneThreads } : {}),
       ...(archivedActivityAt === null ? {} : { archivedActivityAt }),
       ...(icon === undefined ? {} : { icon }),
+      ...(category === undefined ? {} : { category }),
       ...(flag?.value === undefined ? {} : { repository: flag.value }),
       ...(flag?.missing === true ? { missing: true } : {}),
       ...(this.isDrafts(project) ? { kind: 'drafts' as const } : {}),

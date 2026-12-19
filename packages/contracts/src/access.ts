@@ -122,6 +122,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'projects.archive',
   // Renaming changes only a listed project's display name; it never moves or writes to its folder.
   'projects.rename',
+  // Categories only group the sidebar's cards, like a rename: no folder, thread or process is touched.
+  'projects.categories', 'projects.addCategory', 'projects.renameCategory', 'projects.removeCategory', 'projects.orderCategories', 'projects.setCategory',
   // The Add a project form, from a phone or another computer of the owner's: browsing lists folder names, never a
   // file, and adding registers a folder this core checks is absolute and an existing directory, nothing written in
   // it. A device already starts agents that run commands in projects, so it reaches nothing it could not before.
@@ -330,6 +332,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'todos.updated', // The whole list todos.list already answers the device.
   'incidents.changed', // One incident incidents.list already answers the device.
   'project.added', 'project.removed', 'project.updated',
+  'project.categories', // The list projects.categories already answers the device.
   'thread.created', 'thread.updated', 'thread.removed', 'thread.commands', 'thread.background', 'thread.btw',
   // The agent's predicted next message, text the device already reads in the thread's answers; threads.get carries it too.
   'thread.suggestion',
@@ -499,6 +502,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['plugins.command', 'run a `boite <name>` command an installed plugin provides, in its own working directory'],
   ['agent.where', 'the thread, its project, its working directory and its branch: what the CLI prints first'],
   ['agent.projects', 'the names and folders of the projects the owner added, so it can name one to delegation.spawn or agent.move; reading them opens nothing'],
+  ['agent.projectCategories', 'grouping the owner\'s projects into named categories of the sidebar, as the owner does; it moves no folder and touches no thread, and a mochi puts only the projects entrusted to it'],
   ['agent.addProject', 'registering an existing folder as a project, which the owner sees appear and can remove; it opens no file access the agent\'s process lacks, and it stays within the communication settings and one agent generation, like agent.spawn; on another machine of the group, only while its owner keeps groupThreads on there, like a thread started there; a mochi only while the owner keeps its addProjects setting on, which no agent method writes, for a folder of its own machine, and what it adds is entrusted to it, never a project that already existed'],
   ['agent.spawn', 'a new top-level thread in a project the owner added, on its own model, account and permission mode, within its communication settings and an hourly budget; a thread an agent started cannot start another until the user writes in it'],
   ['agent.move', 'its own thread into a project the owner already registered, applied when its turn ends; never another thread, never a folder the owner did not add'],

@@ -60,6 +60,7 @@ for (const [name, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
       ['experiment-work-details', false],
       ['experiment-design', false],
       ['experiment-raw-audio', false],
+      ['experiment-project-categories', false],
       // A machine switch shows its setting: the fake core's seed has Contacts on.
       ['experiment-contacts', true],
       ['experiment-auto-goal', false],

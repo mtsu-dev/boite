@@ -1,10 +1,10 @@
-import { AppWindow, Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, FolderPlus, GitPullRequest, Laptop, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
+import { AppWindow, Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, FolderPlus, GitPullRequest, Laptop, Link, MessageSquare, Pause, PencilLine, Pin, PinOff, Play, Sparkles, Trash2, X } from '@lucide/svelte';
 import { machineMoveLocks, type ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { separator, type MenuItem } from './menu';
 import { markDone, markDoneBlocker } from './recent.svelte';
 import { archiveThread } from './archive';
-import { canDeleteThread, deleteThread } from './thread-removal';
+import { canDeleteThread, deleteThread, deletionRetention, doneDestination } from './thread-removal';
 import { canMakeProject, canMove, makeFolderProject, moveItems, pickMoveItem } from './thread-move.svelte';
 import { entrustItems, pickEntrustItem } from './thread-entrust';
 import { workspace } from './workspace.svelte';
@@ -31,8 +31,10 @@ interface ThreadMenuOptions {
   place?: MenuItem[];
   /** A phone's menu: the path and the pull request stay on the desktop. */
   phone?: boolean;
-  /** The header's menu: Mark done, Archive and Delete say under their label where the thread goes. */
+  /** Mark done, Archive and Delete say under their label where the thread goes. */
   destinations?: boolean;
+  /** List rows offer the same shortcuts on touch and desktop. */
+  shortcuts?: boolean;
   /** A row offers to name its conversation in the message box on screen, unless that box is its own. */
   mention?: boolean;
   /** A row offers to open its thread in a tab beside the one on screen (`thread-tab-open.ts`). */
@@ -99,9 +101,50 @@ export function threadToolItems(store: Store, thread: ThreadSummary, options: Th
   return [{ id: 'back', label: name, title: strings.sidebar.backToThreadMenu, back: true }, ...rows];
 }
 
+function activityItems(thread: ThreadSummary): MenuItem[] {
+  const s = strings.sidebar;
+  const items: MenuItem[] = [];
+  for (const kind of ['goal', 'loop'] as const) {
+    const status = thread.activityControls?.[kind];
+    if (!status) continue;
+    const pause = status === 'active';
+    const label = kind === 'goal' ? (pause ? s.pauseGoal : s.resumeGoal) : (pause ? s.pauseLoop : s.resumeLoop);
+    items.push({ id: `${pause ? 'pause' : 'resume'}-${kind}`, label, glyph: pause ? Pause : Play });
+  }
+  return items;
+}
+
+function linkItem(): MenuItem {
+  return { id: 'copy-thread-link', label: strings.sidebar.copyThreadLink, glyph: Link };
+}
+
+/** The row never offers a destructive shortcut. A moved source remains readable and archivable. */
+export function quickThreadItems(store: Store, thread: ThreadSummary): MenuItem[] {
+  if (store.connection !== 'ready' || thread.incognito || thread.archived) return [];
+  const locked = machineMoveLocks(thread.machineMove);
+  return [
+    ...(locked ? [] : [...activityItems(thread), snoozeItem(thread)]),
+    ...(store.core?.coreId ? [linkItem()] : []),
+    ...(!locked || thread.machineMove?.status === 'moved' ? [archiveItem(true)] : []),
+  ];
+}
+
+async function changeActivity(store: Store, thread: ThreadSummary, action: string) {
+  const { client, clientGeneration } = store;
+  if (!client || !quickThreadItems(store, thread).some(item => item.id === action)) return;
+  try {
+    await client.call('threads.activity.control', {
+      threadId: thread.id, kind: action.endsWith('-goal') ? 'goal' : 'loop',
+      action: action.startsWith('pause-') ? 'pause' : 'resume',
+    });
+  } catch (error) {
+    if (client === store.client && clientGeneration === store.clientGeneration) store.reportError(error);
+  }
+}
+
 function doneItem(store: Store, thread: ThreadSummary, destinations = false): MenuItem {
   const why = markDoneBlocker(store, thread);
-  return { id: 'done', label: strings.sidebar.markDone, glyph: CircleCheck, disabled: why !== null, ...(why ? { hint: why, title: why } : destinations ? { hint: strings.sidebar.goesTo.done } : {}) };
+  return { id: 'done', label: strings.sidebar.markDone, glyph: CircleCheck, disabled: why !== null, ...(why ? { hint: why, title: why } : destinations ? { hint: doneDestination(store.settings) } : {}) };
 }
 
 /** Archive, and where it puts the thread when the menu says so. */
@@ -110,8 +153,12 @@ function archiveItem(destinations = false): MenuItem {
 }
 
 /** Delete, apart and in red: its dialog still asks first; an incognito thread has no Trash to go to. */
-function deleteItem(thread: ThreadSummary, destinations = false): MenuItem {
-  return { id: 'delete', label: strings.common.delete, glyph: Trash2, danger: true, ...(destinations ? { hint: thread.incognito ? strings.sidebar.goesTo.erase : strings.sidebar.goesTo.delete } : {}) };
+function deleteItem(store: Store, thread: ThreadSummary, destinations = false): MenuItem {
+  const s = strings.sidebar.goesTo;
+  const retention = store.settings && deletionRetention(store.settings);
+  const hint = thread.incognito ? s.erase : !retention ? s.delete
+    : retention.nextCleanup ? retention.line : `${s.delete} · ${retention.line}`;
+  return { id: 'delete', label: strings.common.delete, glyph: Trash2, danger: true, ...(destinations ? { hint } : {}) };
 }
 
 /**
@@ -125,6 +172,7 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   // An incognito conversation lives on its own screen only: nothing pins, files
   // or moves it, and deleting it is what leaving does anyway.
   const kept = !thread.incognito;
+  const link = options.shortcuts && kept && store.core?.coreId ? [linkItem()] : [];
   const own = options.tools ?? [];
   const locked = machineMoveLocks(thread.machineMove);
   const mention = options.mention && !locked ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id, title: thread.title }) : [];
@@ -144,8 +192,9 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
       ...opening, ...own, ...(canExport ? [threadExportItem()] : []),
       ...(managed ? [{ id: 'pin', label: thread.pinned ? strings.sidebar.unpin : strings.sidebar.pin, glyph: thread.pinned ? PinOff : Pin }] : []),
       { id: 'copy-thread-id', label: strings.sidebar.copyThreadId, glyph: Copy },
+      ...link,
       ...(managed ? [separator('sep-archive'), archiveItem(options.destinations)] : []),
-      ...(managed && canDeleteThread(thread) ? [separator('sep-delete'), deleteItem(thread, options.destinations)] : []),
+      ...(managed && canDeleteThread(thread) ? [separator('sep-delete'), deleteItem(store, thread, options.destinations)] : []),
     ];
   }
   const group = threadToolItems(store, thread, options);
@@ -162,10 +211,11 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
     { id: 'retitle', label: retitling ? strings.sidebar.retitling : strings.sidebar.retitle, glyph: Sparkles, disabled: retitling },
     ...(kept ? [{ id: 'pin', label: thread.pinned ? strings.sidebar.unpin : strings.sidebar.pin, glyph: thread.pinned ? PinOff : Pin }] : []),
     { id: 'copy-thread-id', label: strings.sidebar.copyThreadId, glyph: Copy },
+    ...link,
     ...(kept ? [
       separator('sep-archive'),
       // Put off sits with Done and Archive: each takes the row off the list, this one until a time.
-      ...(thread.archived ? [] : [snoozeItem(thread)]),
+      ...(thread.archived ? [] : [...(options.shortcuts && store.connection === 'ready' ? activityItems(thread) : []), snoozeItem(thread)]),
       // A ringed check: the bare one is every menu's selection mark, and Done is an action, not a chosen row.
       // Off, the row says why in its hint: a disabled action that only greys out leaves the user guessing.
       ...(options.showDone ? [doneItem(store, thread, options.destinations)] : []),
@@ -176,7 +226,7 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
     // A transfer sign: the group moves the thread or hands it over, it sets nothing.
     ...(group.length ? [{ id: 'more', label: group[0]!.label, glyph: ArrowRightLeft, submenu: true, hint: '›', items: group }] : loose)
   ];
-  if (canDeleteThread(thread)) items.push(separator('sep-delete'), deleteItem(thread, options.destinations));
+  if (canDeleteThread(thread)) items.push(separator('sep-delete'), deleteItem(store, thread, options.destinations));
   return items;
 }
 
@@ -203,6 +253,12 @@ export function pickThreadAction(store: Store, thread: ThreadSummary, action: st
     case 'make-project': void makeFolderProject(store, thread); return true;
     case 'rename': view.rename(); return true;
     case 'retitle': void store.retitle(thread.id); return true;
+    case 'copy-thread-link':
+      if (store.core?.coreId && !thread.incognito) void store.copy(`${store.core.coreId}/${thread.id}`);
+      return true;
+    case 'pause-goal': case 'resume-goal': case 'pause-loop': case 'resume-loop':
+      void changeActivity(store, thread, action);
+      return true;
     case 'copy-thread-id': void store.copy(thread.id); return true;
     case 'unsnooze': void snoozeThread(store, thread.id, null); return true;
     case 'snooze:custom': openSnoozePicker(store, thread); return true;

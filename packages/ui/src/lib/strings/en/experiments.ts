@@ -46,6 +46,10 @@ export const strings = {
       title: "Choices you didn't ask for",
       hint: 'Agents end a reply that rests on a choice you did not ask for with a short note: a pill under the answer that opens on each choice and the other reading, which goes into the message box in one press. Applies to this machine. Not ready for everyday use'
     },
+    'project-categories': {
+      title: 'Project categories',
+      hint: 'In the custom order, put your projects in categories you name and fold, instead of the Working, Inactive and No conversations sections. Categories live on each machine, so your other devices and your agents see the same ones. Not ready for everyday use'
+    },
     'dexter-pointer': {
       title: 'Dexter pointer',
       hint: 'Lets agents ask a Dexter-1 server you run to move the mouse on the private Linux desktop of boite desktop, for a target the accessibility tree does not reach. Frames of that desktop go to the server. Applies to this machine. Not ready for everyday use'

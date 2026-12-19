@@ -1,5 +1,6 @@
 import { secureId } from '../secure-id';
 import {
+  activityControls,
   BRANCH_NAME_MAX,
   RpcErrorCode,
   TODO_TEXT_MAX,
@@ -105,6 +106,7 @@ export function toSummary(thread: Thread): ThreadSummary {
     ? backgroundWait({ status: 'idle', lastTurn, live: tasks, history: thread.backgroundHistory ?? [], now: Date.now() }) : null;
   return {
     ...rest,
+    activityControls: thread.archived ? null : activityControls(thread.activity),
     incognitoParent: rest.incognitoParent === true,
     // As the core: an archived row is never put off.
     ...(rest.snoozedUntil === undefined ? {} : { snoozedUntil: thread.archived ? null : rest.snoozedUntil }),

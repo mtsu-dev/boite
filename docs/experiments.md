@@ -14,7 +14,7 @@ Look at the machine name before changing a setting for its agents.
 | [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
 | [Design canvas](design.md) opens artboards in the panel. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
 | [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Choices you didn't ask for](#choices-you-didnt-ask-for) puts a note under an answer when the agent picked something for you. |
-| | [Incidents](panel.md#incidents) lets you and your agents track problems by project. |
+| [Project categories](#project-categories) sorts your projects into folds you name, in the custom order. | [Incidents](panel.md#incidents) lets you and your agents track problems by project. |
 | | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 
 ## Where they exist
@@ -58,6 +58,46 @@ brush the leaves aside in Park.
 
 The scene disappears when you send a message. If your device asks for
 reduced motion, Boite shows a still picture.
+
+## Project categories
+
+Sort your projects into categories you name, then fold the ones you are not
+working on. Categories replace Working, Inactive and No conversations in the
+custom order. The recent order does not change.
+
+1. In Settings > Experiments, turn on Project categories.
+2. In the Projects view, choose Custom order in the display options.
+3. Open a project's menu, then Category > New category, and type a name.
+
+- **Place a project:** open its menu and pick a category under Category, or
+  No category to take it out. On a computer you can also drag the project
+  onto a category's name.
+- **Fold a category:** click its name. A folded category shows how many
+  projects it holds and the mark of the most urgent conversation inside, for
+  example one waiting for you. Each device remembers its own folds.
+- **Rename, move or delete a category:** use the button beside its name, or
+  right-click the name. Move up and Move down change the order. On a computer
+  you can also drag the name. Deleting a category keeps its projects and puts
+  them back above the categories.
+
+Projects in no category sit above the categories. Archived projects keep
+their shelf at the bottom. Group working conversations still folds the
+working conversations inside each project. Group inactive projects is hidden
+while categories are shown.
+
+Categories are saved on the machine that holds the projects, so your phone
+and your other computers see the same ones. On the phone, use the menus:
+dragging is not available there. With several machines in the list, two
+categories with the same name, ignoring case, show as one.
+
+Agents can manage categories too, for example:
+
+```sh
+boite projects categories
+boite projects category add Focus
+boite projects category set <project> Focus
+boite projects category clear <project>
+```
 
 ## Codex Computer Use
 

@@ -17,6 +17,7 @@ import { registerImportMethods } from './imports.ts';
 import { registerTranscriptMethods } from './transcripts/rpc.ts';
 import { registerKeybindingMethods } from './keybindings.ts';
 import { registerProjectMethods } from './projects.ts';
+import { registerCategoryMethods } from './project-categories.ts';
 import { registerProviderMethods, registerUpdateMethods } from './providers/loader.ts';
 import { registerProbeMethods } from './providers/probe.ts';
 import { registerSchedulerMethods } from './scheduler.ts';
@@ -133,6 +134,7 @@ export function registerModules(core: Core): void {
   core.router.register('plugins.settings.set', (params) => core.plugins.setSettings(params));
   core.router.register('ui.reveal', (params) => reveal(core, params));
   registerProjectMethods(core);
+  registerCategoryMethods(core);
   registerProviderMethods(core);
   const probe = registerProbeMethods(core);
   core.activity.useProbe(probe);

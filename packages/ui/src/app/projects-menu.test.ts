@@ -48,20 +48,24 @@ test('project menus keep Mark done separate from Archive, which can stop pending
   row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 60 }));
   await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
   const labelOf = (el: Element) => el.textContent?.trim().replace(/\s+/g, ' ');
-  const labels = Array.from(document.querySelectorAll('[data-testid=context-menu] [data-row]'), labelOf);
-  // Open, Open in a new tab and Add to message come first, then title, pin and ID actions, then Hide until later beside Done and Archive. t-bench is still working, so Mark done is disabled and says why.
-  expect(labels).toEqual(['Open', 'Open in a new tab', 'Add to message', 'Rename', 'Regenerate title', 'Pin', 'Copy conversation ID', 'Hide until later', 'Mark done Still working', 'Archive', 'Move to a project', 'Delete']);
+  // The pending permission blocks Done. Archive and Delete still explain what each action keeps.
+  const expected = [
+    'Open', 'Open in a new tab', 'Add to message', '|',
+    'Rename', 'Regenerate title', 'Pin', 'Copy conversation ID', 'Copy conversation link', '|',
+    'Hide until later', 'Mark done Still working', 'Archive Archived until restored', '|',
+    'Move to a project', '|', 'Delete Deleted conversations · Purged after 30 days',
+  ];
   expect(query('[data-testid=context-menu] [data-value=more]').getAttribute('aria-haspopup')).toBe('menu');
   const groups = () => Array.from(query('[data-testid=context-menu]').querySelectorAll('[data-row], [role=separator]'))
-    .map(el => el.getAttribute('role') === 'separator' ? '|' : labelOf(el)).join(',');
-  expect(groups()).toBe('Open,Open in a new tab,Add to message,|,Rename,Regenerate title,Pin,Copy conversation ID,|,Hide until later,Mark done Still working,Archive,|,Move to a project,|,Delete');
+    .map(el => el.getAttribute('role') === 'separator' ? '|' : labelOf(el));
+  expect(groups()).toEqual(expected);
   // The group opens its list beside its row, no panel in it (the panel selector has them), and ArrowLeft closes it.
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=more]').click();
   await waitFor(() => document.querySelector('[data-testid=menu-cascade] [data-value=copy]') !== null);
   const submenu = () => Array.from(query('[data-testid=menu-cascade]').querySelectorAll('[data-row], [role=separator]'))
     .map(el => el.getAttribute('role') === 'separator' ? '|' : labelOf(el)).join(',');
   expect(submenu()).toBe('Move to project,Copy path');
-  expect(groups()).toBe('Open,Open in a new tab,Add to message,|,Rename,Regenerate title,Pin,Copy conversation ID,|,Hide until later,Mark done Still working,Archive,|,Move to a project,|,Delete');
+  expect(groups()).toEqual(expected);
   expect(query('[data-testid=menu-cascade] [data-value=copy]').getAttribute('title')).toBe('C:\\src\\boite');
   // t-bench waits on a permission: its turn still runs, and a move would wait for it to end.
   expect(query<HTMLButtonElement>('[data-testid=menu-cascade] [data-value=move]').disabled).toBe(false);
