@@ -559,7 +559,8 @@ test('the existing workflow runner distributes four local and five remote jobs w
     id: `step${i}`, task: `workflow fixture ${i}`, compute: {sharedProjectId: scope.sharedProjectId, host: i < 4 ? a.ref : b.ref, profileId: 'conversation', baseCommit},
   }))};
   const run = await a.client.call('workflows.start', {threadId: a.threadId, plan, requestId: 'workflow-nine'});
-  await workflowEnds(a.h, a.threadId, run.id, 15000, [a.h, b.h], scope.sharedProjectId);
+  // Nine jobs on two cores take as long as the fan-out test above: up to 22 s on a slow macOS x64 runner.
+  await workflowEnds(a.h, a.threadId, run.id, 35000, [a.h, b.h], scope.sharedProjectId);
   const result = await a.client.call('workflows.get', {threadId: a.threadId, runId: run.id});
   if (result.error) for (const {h, coreId} of [a, b]) {
     console.error('Shared workflow host diagnostics', {coreId, logs: await h.core.logs.query({limit: 40, minLevel: 'debug'}),
@@ -572,7 +573,7 @@ test('the existing workflow runner distributes four local and five remote jobs w
     expect(inst.threadId).toBeNull(); expect(inst.compute?.worker?.threadId).toBeString(); expect(inst.compute?.result?.baseCommit).toBe(baseCommit);
   }
   expect(await thrown(a.client.call('workflows.check', {threadId: a.threadId, plan: {...plan, steps: [{...plan.steps[0]!, model: 'echo'}]}}))).toThrow('host owns model');
-}, 30000);
+}, 45000);
 
 test.each([undefined, {maxSteps: 24}, {maxConcurrent: 2}])('mixed workflows retain ordinary admission with plan limits %j while shared work can start', async limits => {
   const maxConcurrent = limits && 'maxConcurrent' in limits ? limits.maxConcurrent : undefined;
