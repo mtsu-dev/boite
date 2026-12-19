@@ -54,7 +54,6 @@
   import { presenceWanted } from './lib/presence-switch';
   import { sendTrayLabels } from './lib/tray-labels';
   import { rightPanel } from './lib/right-panel.svelte';
-  import type { Page } from './lib/store.svelte';
   import { workspace } from './lib/workspace.svelte';
   import { listGone as listGoneOf } from './lib/list-absent';
   import { visibleSidebarWidth } from './lib/prefs';
@@ -67,7 +66,7 @@
   import { LazyComponent } from './lib/lazy-component.svelte';
   import { appViews } from './lib/app-views';
   import { holdPaletteKeys } from './lib/palette-typeahead';
-  import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './lib/navigation-views';
+  import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout, incidentsPage } from './lib/navigation-views';
   import { mobileNavigation } from './lib/mobile-navigation';
   import { keepPhonePlace, startupFrame } from './lib/mobile-chrome.svelte';
   import { voice } from './lib/voice-prefs.svelte';
@@ -85,6 +84,7 @@
   import { WsClient } from './lib/client';
   import { watchAbsence, watchWake } from './lib/ws-client-utils';
   import { listenForInstall } from './lib/pwa';
+  import { settingsOrigin } from './lib/settings-origin.svelte';
   import { mobileOverlay } from './lib/mobile-history';
   import { startViewHistory } from './lib/view-history.svelte';
   import { agentAutoLink } from './lib/agent-links.svelte';
@@ -168,23 +168,11 @@
   $effect(() => {
     if (!inShell && narrow.current && store.booted && !earlyPairing) untrack(loadMobileNavigation);
   });
-  /** The page Settings was opened from, or the one on screen. */
-  let settingsFrom = $state<Page>('chat');
-  function leaveSettings() {
-    if (settingsFrom === 'agents') store.showAgents();
-    else if (settingsFrom === 'home') store.showHome();
-    else store.showChat();
-  }
-  $effect.pre(() => {
-    const page = store.page;
-    if (page !== 'settings') settingsFrom = page;
-    // Register the home before a settings detail mounts, including while the phone header loads.
-    else if (!inShell && narrow.current && booted && !mobileRecovery) return mobileOverlay(leaveSettings);
-  });
+  const settingsReturn = settingsOrigin(() => store, () => !inShell && narrow.current && booted && !mobileRecovery);
   // The phone keeps its conversation behind Settings. Do the same on desktop
   // when leaving a live view: its opaque frame loses all state if detached.
   // Sample the chat on entry, without keeping other threads or pages alive.
-  const settingsOverChat = $derived(store.page === 'settings' && settingsFrom === 'chat'
+  const settingsOverChat = $derived(store.page === 'settings' && settingsReturn.from === 'chat'
     && ((!inShell && narrow.current) || !!appRoot?.querySelector('.thread-chat iframe[sandbox]')));
   const chatCovered = $derived(settingsOverChat || (!inShell && narrow.current && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)));
   let documentVisible = $state(!document.hidden);
@@ -253,8 +241,10 @@
   // Switched off with the page open: every machine goes back to its chat, so
   // switching it on again does not reopen a page nobody navigated to.
   $effect(() => {
-    if (experimentOn('resident-agents')) return;
-    for (const machine of workspace.machines) if (machine.store.page === 'agents') machine.store.showChat();
+    for (const { store } of workspace.machines) {
+      if (store.page === 'agents' && !experimentOn('resident-agents')) store.showChat();
+      if (store.page === 'incidents' && (!store.incidentPage || !experimentOn('incidents'))) store.showChat();
+    }
   });
   const contacts = contactsViews(() => store, () => workspace.machines, () => narrow.current);
   let settingsLoadError = $state('');
@@ -584,7 +574,7 @@
       <MobilePairing {store} onpaired={() => { mobileScreen = 'threads'; }} />
     {:else if mobileNavigation.current}
       {@const MobileNavigation = mobileNavigation.current}
-      <MobileNavigation {store} recover={mobileRecovery} onleavesettings={leaveSettings} bind:screen={mobileScreen} bind:tabbed={mobileTabs} />
+      <MobileNavigation {store} recover={mobileRecovery} onleavesettings={settingsReturn.leave} bind:screen={mobileScreen} bind:tabbed={mobileTabs} />
     {:else if narrow.current && mobileNavigation.failed}
       <p class="mobile-navigation-failed" role="alert" data-testid="mobile-navigation-failed">
         <span>{strings.parts.navigationFailed}</span>
@@ -633,7 +623,14 @@
           onclick={() => (store.sidebarOpen = false)}
         ></button>
       {/if}
-      {#if store.page === 'home' && contactsShown(store)}
+      {#if store.page === 'incidents' && store.incidentPage && experimentOn('incidents')}
+        {@const projectId = store.incidentPage.projectId}
+        <main><div class="thread-chat framed">
+          <Deferred part={incidentsPage}>{#snippet children(IncidentsPage)}
+            {#key store}{#key projectId}<IncidentsPage {store} {projectId} onopenthread={() => { mobileScreen = 'chat'; }} />{/key}{/key}
+          {/snippet}</Deferred>
+        </div></main>
+      {:else if store.page === 'home' && contactsShown(store)}
         <!-- Contacts take the chat's card; the list column turns to its Contacts side (Sidebar.svelte). -->
         <main><div class="thread-chat framed">
           {#if contacts.HomePage}{#key store}<contacts.HomePage {store} />{/key}{:else}<p class="empty">{contacts.homeError || strings.app.loading}</p>{/if}
@@ -680,7 +677,7 @@
       {/if}
       <!-- Not keyed on the machine: the column lists every machine's contacts, and a new one would slide in again.
            Not on the Contacts page: the list column's Contacts side holds the same rows there. -->
-      {#if contacts.ContactsRail && contactsShown(store) && !narrow.current && store.page !== 'home'}<contacts.ContactsRail {store} />{/if}
+      {#if contacts.ContactsRail && contactsShown(store) && !narrow.current && store.page !== 'home' && store.page !== 'incidents'}<contacts.ContactsRail {store} />{/if}
       {/if}
     {/if}
     <!-- One place for Settings at every width: a resize that turns it into a layer over the chat, or back, keeps it

@@ -19,6 +19,7 @@ import { newToken } from './ids.ts';
 import { registerGitMethods } from './git.ts';
 import { registerAgentChangeMethods } from './agent-changes.ts';
 import { registerTodoMethods } from './todos.ts';
+import { registerIncidentMethods } from './incidents.ts';
 import { existingInside, registerWorkdirMethods, resolveInside } from './workdir.ts';
 import { publishArtifact, publishProof, readArtifact } from './artifacts.ts';
 import { checkView, publishView, viewBlock } from './views.ts';
@@ -379,6 +380,7 @@ export function registerAgentMethods(core: Core): void {
     return core.activity.get(params.threadId).tasks;
   });
   registerTodoMethods(core);
+  registerIncidentMethods(core);
   registerGitMethods(core);
   registerAgentChangeMethods(core);
   registerWorkdirMethods(core);

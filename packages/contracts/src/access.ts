@@ -177,6 +177,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // The project board on a phone: the cards are the user's own list, and a card started there is a `/goal2`
   // the phone could already start by hand. `done` and removal stay the user's, which a paired device is.
   'todos.list', 'todos.add', 'todos.update', 'todos.remove',
+  // The project's incidents are the owner's own register; a paired device is the owner's.
+  'incidents.list', 'incidents.create', 'incidents.update',
   'messages.list',
   'messages.toolOutput', // Read only the output of a tool in the conversation the phone can already read.
   'messages.toolPart', // The whole journalled tool call a phone's page deferred, in a conversation it can already read.
@@ -328,6 +330,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'workflows.changed',
   'collaboration.changed', 'thread.activity',
   'todos.updated', // The whole list todos.list already answers the device.
+  'incidents.changed', // One incident incidents.list already answers the device.
   'project.added', 'project.removed', 'project.updated',
   'project.categories', // The list projects.categories already answers the device.
   'thread.created', 'thread.updated', 'thread.removed', 'thread.commands', 'thread.background', 'thread.btw',
@@ -364,6 +367,7 @@ export const AGENT_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   // The server restricts this invalidation to the agent's own subscribed thread.
   'delegation.changed',
   'thread.activity', 'todos.updated', 'collaboration.changed',
+  'incidents.changed', // Only for the agents of the incident's project (agentHearsEvent).
 ]);
 
 /**
@@ -574,6 +578,9 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['todos.list', 'the project cards, shared with the other threads of the project'],
   ['todos.add', 'what surfaced during the work and belongs to the project, not to this turn'],
   ['todos.update', 'claiming a card it finished, which is a request for confirmation, never the confirmation'],
+  ['incidents.list', "its own project's incidents, to read a `!123` it was given or one it may already have reported"],
+  ['incidents.create', 'reporting what broke or what it had to work around, in its own project; the core sets reporter, machine and thread'],
+  ['incidents.update', 'taking, noting and resolving with an explanation an incident of its own project; the core records the agent as the actor'],
   ['threads.goal.track', "a reviewed goal on its own thread whose objective is the user's last prompt verbatim, when that prompt holds several requests; refused unless the user turned Automatic goals on"],
   ['git.status', 'what it changed in the working directory, without spawning a git of its own'],
   ['git.diff', 'both sides of one file, for the same reason'],
@@ -785,6 +792,6 @@ export function eventThreadId(payload: unknown): string | null {
  */
 export function agentHearsEvent(name: RpcEventName, payload: unknown, threadId: string | null, projectOf: (threadId: string) => string | null): boolean {
   if (!AGENT_EVENTS.has(name)) return false;
-  if (name !== 'todos.updated') return eventThreadId(payload) === threadId;
+  if (name !== 'todos.updated' && name !== 'incidents.changed') return eventThreadId(payload) === threadId;
   return threadId !== null && projectOf(threadId) === (payload as { projectId?: unknown }).projectId;
 }

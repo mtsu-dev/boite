@@ -49,6 +49,7 @@ settings. A paired device can have fewer choices than the owner.
 
 | Surface | What it shows |
 | --- | --- |
+| [Incidents](#incidents) | Incidents this conversation's agent created or resolved. Requires the Incidents experiment. |
 | Changes | The working tree's changed files, or the files the agent changed in a folder without Git. Click one to see its diff. |
 | Files | The working directory as a tree, with a Loaded rows filter field that searches the open folders (Escape clears it). If nothing matches, Search the whole project checks names in the working directory. It skips `.git`, `.boite` and `node_modules`. Choose Continue search after each 400 folders or Cancel to stop. It reads the folders again when a turn ends, so files the agent wrote appear; Refresh does it at any time. Press the folder name, Drafts for a draft, to read its whole path. |
 | File | One file: a text editor, an image viewer, or a video or sound player. |
@@ -66,6 +67,34 @@ Below a divider, the menu also offers rows that open no tab: Terminal and
 Project board, drawers under the conversation (the board holds the project's
 todos in columns), and Linked conversations, a dialog that lets other agents find
 and message this conversation ([coordination](coordination.md)).
+
+## Incidents
+
+Turn on Incidents in Settings, Experiments on the machine that holds the
+project. Choose Incidents from the project's menu to open its own page.
+You and your agents share this private list, even before you start a
+conversation. Agents can report problems they worked around.
+
+![Active incidents and the history of a resolved incident](images/incidents.png)
+
+Use + to report a problem. Filter the list by priority, tag or reporter.
+Choose an incident to see who reported it, the machine and its history.
+Choose Take it to work on it yourself. Choose Resolve and explain the fix.
+The Resolved tab keeps the explanation and who fixed it. If the problem
+returns, choose Reopen.
+
+In a conversation, the Incidents panel shows only what its agent created
+or resolved. Taking an incident or adding a note does not count. A resolution
+still counts after someone reopens the incident. Select a row to read it on
+the project page, or choose Project incidents to see the whole list.
+
+![The agent created one incident and resolved another](images/incidents-agent.png)
+
+Type ! and a number in a message to link to an incident, such as !12.
+Select the link in the conversation to open its details. A [mochi
+trigger](mochis.md#triggers) can watch the project for you.
+
+[See a resolved incident on a phone](images/phone/incidents.png).
 
 ## Changes and files
 

@@ -153,6 +153,8 @@ function browserText(words: string[]): boolean {
   return before !== undefined && plain.length >= before;
 }
 
+const INCIDENT_FLAGS: ReadonlySet<string> = new Set(['--body', '--priority', '--tag', '--fingerprint', '--status', '--query', '--note']);
+
 export function parse(argv: string[]): Parsed {
   const parsed: Parsed = { positional: [], json: false, multiple: false, worktree: false, wait: false, archived: false, skip: false, refresh: false, decide: false, thread: undefined, dataDir: undefined, channel: 'stable' };
   let helpFlag = false;
@@ -228,6 +230,8 @@ export function parse(argv: string[]): Parsed {
     else if (Object.hasOwn(CONTEXT_FLAGS, arg)) parsed.context = { ...parsed.context, [CONTEXT_FLAGS[arg as keyof typeof CONTEXT_FLAGS]]: next() };
     // `thread show` prints a summary; agents asking it for the whole conversation want `threads read`.
     else if (arg === '--full' && parsed.positional[0] === 'thread' && parsed.positional[1] === 'show') throw new ShortUsage('thread show has no --full; read the whole conversation with boite threads read <thread>', 'thread', 'show');
+    // `report` and `incidents` read their own options (cli.ts, incidentCommand).
+    else if ((parsed.positional[0] === 'report' || parsed.positional[0] === 'incidents') && INCIDENT_FLAGS.has(arg)) parsed.positional.push(arg, next());
     else if (arg.startsWith('--')) throw usage(`unknown flag ${arg}`);
     else parsed.positional.push(arg);
   }

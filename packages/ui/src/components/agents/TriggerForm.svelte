@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AGENT_MAIL_FILTERS, AGENT_TRIGGER_PR_EVENTS, type AgentMailFilter, type AgentMailTriage, type AgentMailTriageModel, type AgentTrigger, type AgentTriggerPrEvent, type AgentTriggerSource, type McpAuthStatus } from '@boite/contracts';
-  import { Check, Copy, Files, GitPullRequest, LogIn, Mail, Webhook } from '@lucide/svelte';
+  import { CircleAlert, Check, Copy, Files, GitPullRequest, LogIn, Mail, Webhook } from '@lucide/svelte';
   import { tick, untrack } from 'svelte';
   import { accountName } from '../../lib/account-name';
   import { mailboxLabel, triggerPatterns } from '../../lib/agent-trigger';
@@ -12,6 +12,7 @@
   import { openExternal } from '../../lib/links';
   import { lockedBy } from '../../lib/policy';
   import { RpcFailure } from '../../lib/rpc-error';
+  import { experimentOn } from '../../lib/experiments.svelte';
   import { strings } from '../../lib/strings';
   import Menu from '../Menu.svelte';
   import PolicyLock from '../PolicyLock.svelte';
@@ -23,7 +24,7 @@
     ondone: (trigger: AgentTrigger, secret?: string) => void;
     oncancel: () => void;
   } = $props();
-  const kinds = [{ id: 'webhook', icon: Webhook }, { id: 'file', icon: Files }, { id: 'pr', icon: GitPullRequest }, { id: 'mail', icon: Mail }] as const;
+  const kinds = [{ id: 'webhook', icon: Webhook }, { id: 'file', icon: Files }, { id: 'pr', icon: GitPullRequest }, { id: 'mail', icon: Mail }, { id: 'incidents', icon: CircleAlert }] as const;
   const initial = untrack(() => trigger);
   const openedRevision = initial?.revision;
   const source = initial?.source;
@@ -39,20 +40,21 @@
   let name = $state(initial?.name ?? '');
   let prompt = $state(initial?.prompt ?? '');
   let cooldownSeconds = $state<number | undefined>(initial?.cooldownSeconds ?? 60);
-  let projectId = $state(source?.kind === 'file' || source?.kind === 'pr' ? source.projectId : '');
+  let projectId = $state(source?.kind === 'file' || source?.kind === 'pr' || source?.kind === 'incidents' ? source.projectId : '');
   let patterns = $state(source?.kind === 'file' ? source.patterns.join(', ') : '');
   let debounceMs = $state<number | undefined>(source?.kind === 'file' ? source.debounceMs : 500);
+  let criticalOnly = $state(source?.kind === 'incidents' ? source.criticalOnly : true);
   let events = $state<AgentTriggerPrEvent[]>(source?.kind === 'pr' ? [...source.events] : [...AGENT_TRIGGER_PR_EVENTS]);
   let mailboxId = $state(source?.kind === 'mail' ? source.mailboxId : '');
   let filter = $state<AgentMailFilter>(source?.kind === 'mail' ? source.filter : 'no-bulk');
   const project = $derived(projects.find(candidate => candidate.id === projectId) ?? (!projectId ? projects[0] : undefined));
   const keepsRevokedProject = $derived(
-    initial !== undefined && !initial.enabled && initial.source.kind === kind && (initial.source.kind === 'file' || initial.source.kind === 'pr')
+    initial !== undefined && !initial.enabled && initial.source.kind === kind && (initial.source.kind === 'file' || initial.source.kind === 'pr' || initial.source.kind === 'incidents')
       && projectId === initial.source.projectId && !project,
   );
   const selectedProjectId = $derived(project?.id ?? (keepsRevokedProject ? projectId : null));
   const mailbox = $derived(mailboxes.find(box => box.id === mailboxId) ?? (!mailboxId ? mailboxes.find(box => box.status === 'connected') ?? mailboxes[0] : undefined));
-  const watchesProject = $derived(kind === 'file' || kind === 'pr');
+  const watchesProject = $derived(kind === 'file' || kind === 'pr' || kind === 'incidents');
   /** Boite holds no client for the mailbox: the owner pastes the one they made in Google's console. */
   let askClient = $state(false);
   /** The address Google's client must list among its redirect URIs, as the core answered it. */
@@ -213,6 +215,8 @@
     let source: AgentTriggerSource = { kind: 'webhook' };
     if (kind === 'file' && selectedProjectId && debounceMs !== undefined) {
       source = { kind, projectId: selectedProjectId, patterns: triggerPatterns(patterns), debounceMs };
+    } else if (kind === 'incidents' && selectedProjectId && experimentOn('incidents')) {
+      source = { kind, projectId: selectedProjectId, criticalOnly };
     } else if (kind === 'pr' && selectedProjectId && events.length) {
       source = { kind, projectId: selectedProjectId, events };
     } else if (kind === 'mail' && mailbox) {
@@ -237,7 +241,7 @@
   <fieldset class="agent-field">
     <legend>{t.source}</legend>
     <div class="segmented" role="group" aria-label={t.source}>
-      {#each kinds as { id, icon: Icon } (id)}
+      {#each kinds.filter(option => option.id !== 'incidents' || experimentOn('incidents')) as { id, icon: Icon } (id)}
         <button type="button" class:on={kind === id} aria-pressed={kind === id} title={t.kinds[id]} onclick={() => { kind = id; }} data-testid="trigger-kind-{id}">
           <Icon size={14} strokeWidth={1.75} /><span class="seg-label">{t.kinds[id]}</span>
         </button>
@@ -266,6 +270,8 @@
     <label class="agent-field">{t.debounce}
       <input type="number" bind:value={debounceMs} min={50} max={60000} required />
     </label>
+  {:else if kind === 'incidents'}
+    <label class="agent-field"><input type="checkbox" bind:checked={criticalOnly} data-testid="trigger-critical-only" />{t.criticalOnly}</label>
   {:else if kind === 'pr'}
     <div class="event-filters">
       {#each AGENT_TRIGGER_PR_EVENTS as event (event)}
@@ -362,7 +368,7 @@
     <span class="hint" id="{uid}-cooldown">{t.cooldownHint}</span>
   </label>
   <div class="agent-actions">
-    <button type="submit" class="primary small" disabled={view.pending || !filled || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
+    <button type="submit" class="primary small" disabled={view.pending || !filled || (kind === 'incidents' && !experimentOn('incidents')) || (watchesProject && (!selectedProjectId || kind === 'pr' && !events.length)) || (kind === 'mail' && (!mailbox || sorting && !triage))} data-testid="trigger-save">{strings.common.save}</button>
     <button type="button" class="ghost small" onclick={() => void cancel()}>{strings.common.cancel}</button>
   </div>
   {#if kind === 'mail' && !mailbox}<p class="hint" data-testid="trigger-save-hint">{t.saveNeedsMailbox}</p>{/if}

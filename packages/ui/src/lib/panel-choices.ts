@@ -16,7 +16,7 @@ export const CUSTOMIZE = 'customize';
 const GROUPS: { name: () => string; ids: string[] }[] = [
   { name: () => strings.rightPanel.groups.work, ids: ['changes', 'files', 'design', 'agent-browser', 'device'] },
   { name: () => strings.rightPanel.groups.agents, ids: ['desk', 'agents', 'messages'] },
-  { name: () => strings.rightPanel.groups.tools, ids: ['tasks', 'trace'] }
+  { name: () => strings.rightPanel.groups.tools, ids: ['tasks', 'incidents', 'trace'] }
 ];
 /** The rows that open no tab: the drawers under the chat and the linked threads' dialog, set apart after the panels. */
 const OUTSIDE = ['terminal-toggle', 'board-toggle', 'coordination'];
@@ -88,6 +88,7 @@ const ROLES: Record<string, () => string> = {
   'terminal-toggle': () => strings.rightPanel.roles.terminal,
   'board-toggle': () => strings.rightPanel.roles.board,
   tasks: () => strings.rightPanel.roles.tasks,
+  incidents: () => strings.rightPanel.roles.incidents,
   trace: () => strings.rightPanel.roles.trace,
   [CUSTOMIZE]: () => strings.rightPanel.roles.customize
 };

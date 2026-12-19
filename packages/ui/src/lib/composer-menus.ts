@@ -5,6 +5,7 @@
  * dismissals, the row the keyboard is on, the page in flight); these are the
  * pure pieces it derives from.
  */
+import { insertMention } from './incidents';
 import type { AgentCommand, PreviewReference } from '@boite/contracts';
 import { AGENT_PREFIX, isAgentCommand } from './commands.svelte';
 import type { PaletteItem } from './palette';
@@ -149,4 +150,26 @@ export function listKey(
   else if (event.key === 'ArrowUp') move((at - 1 + items.length) % items.length);
   else return false;
   return true;
+}
+
+/** Replace just the word under the caret. Preserve the selection and text after it. */
+export function insertComposerReference(text: string, caret: number, sigil: '@' | '!', id: string) {
+  const start = text.lastIndexOf(sigil, caret - 1);
+  if (start < 0) return null;
+  if (sigil === '!') return insertMention(text, start, caret, Number(id));
+  const prefix = text.slice(0, start) + '@' + id + ' ';
+  return { text: prefix + text.slice(caret), caret: prefix.length };
+}
+
+/** The first open menu owns the keystroke. */
+export function routeListKey(event: KeyboardEvent, ...menus: Array<{
+  open: boolean;
+  items: PaletteItem[];
+  at: number;
+  move: (at: number) => void;
+  dismiss: () => void;
+  pick: (item: PaletteItem) => void;
+}>): boolean {
+  const menu = menus.find(m => m.open);
+  return !!menu && listKey(event, menu.items, menu.at, menu.move, menu.dismiss, menu.pick);
 }

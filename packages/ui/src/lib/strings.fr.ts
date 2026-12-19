@@ -75,6 +75,7 @@ import { fr as design } from './strings/fr/design';
 import { fr as rightPanel } from './strings/fr/rightPanel';
 import { fr as changes } from './strings/fr/changes';
 import { fr as tasks } from './strings/fr/tasks';
+import { fr as incidents } from './strings/fr/incidents';
 import { fr as board } from './strings/fr/board';
 import { fr as files } from './strings/fr/files';
 import { fr as browserTools } from './strings/fr/browserTools';
@@ -188,6 +189,7 @@ export const fr: Translation = {
   ...rightPanel,
   ...changes,
   ...tasks,
+  ...incidents,
   ...board,
   ...files,
   ...browserTools,

@@ -1,4 +1,4 @@
-import { AppWindow, Archive, ArrowDown, ArrowUp, Copy, FolderMinus, FolderPlus, Folders, GitBranch, History, Import, KeyRound, PencilLine, Plus, RefreshCw, Settings, Trash2 } from '@lucide/svelte';
+import { AppWindow, Archive, ArrowDown, ArrowUp, Copy, FolderMinus, FolderPlus, Folders, GitBranch, History, Import, KeyRound, PencilLine, Plus, RefreshCw, Settings, Siren, Trash2 } from '@lucide/svelte';
 import type { Project } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { workspace } from './workspace.svelte';
@@ -122,6 +122,7 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
   const main: MenuItem[] = [
     // A thread cannot start in a folder that is gone; the core refuses it too.
     { id: 'new', label: strings.sidebar.newThread, glyph: Plus, disabled: project.missing === true, ...(project.missing === true ? { title: strings.sidebar.projectMissing } : {}) },
+    ...(experimentOn('incidents') ? [{ id: 'incidents', label: strings.rightPanel.incidents, glyph: Siren, testid: 'project-incidents-menu' }] : []),
     { id: 'copy', label: strings.sidebar.copyPath, title: project.path, glyph: Copy },
     ...(project.kind !== 'drafts' ? [{ id: 'rename', label: strings.common.rename, glyph: PencilLine }] : []),
     ...(categories ? [{ id: 'category', label: strings.sidebar.projectCategory, glyph: Folders, hint: '›', submenu: true, items: categoryItems, testid: 'project-category-menu' }] : []),
@@ -136,6 +137,11 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
     event,
     main,
     async function pick(action) {
+      if (action === 'incidents') {
+        if (owner !== workspace.active) await workspace.select(owner);
+        if (workspace.active === owner) owner.showIncidents(project.id);
+        return;
+      }
       if (action === 'manage') return contextMenu.follow(management, pick);
       if (action === 'back' || action === 'category-back') return contextMenu.follow(main, pick);
       if (action === 'category') return contextMenu.follow(categoryItems, pick);

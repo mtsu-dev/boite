@@ -88,6 +88,7 @@ export const strings = {
       focusGuard: 'Keep agent windows out of the foreground',
       muteAgents: 'Mute agent audio',
       coordinationReach: 'How far a conversation reaches other conversations',
+      incidents: 'Incidents',
       agentBotCreation: 'Agents create mochis without asking',
       contacts: 'Contacts',
       agentCpuCapPercent: 'CPU cap for all agents',

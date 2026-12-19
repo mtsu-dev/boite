@@ -1,4 +1,4 @@
-import { PenTool, AppWindow, Cpu, FileText, FolderTree, GitCompare, Globe, LampDesk, ListChecks, MessageSquare, MessagesSquare, Puzzle, Smartphone, UsersRound } from '@lucide/svelte';
+import { PenTool, AppWindow, Cpu, FileText, FolderTree, GitCompare, Globe, LampDesk, ListChecks, MessageSquare, MessagesSquare, Puzzle, Siren, Smartphone, UsersRound } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import type { SurfaceKind } from './right-panel.svelte';
 
@@ -18,6 +18,7 @@ const GLYPHS: Partial<Record<SurfaceKind, Glyph>> = {
   device: Smartphone,
   window: AppWindow,
   tasks: ListChecks,
+  incidents: Siren,
   council: MessagesSquare,
   plugin: Puzzle
 };

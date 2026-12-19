@@ -11,7 +11,7 @@ const NIGHTLY = '2.0.1-nightly.20261113.1';
 const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
 const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
-const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories'];
+const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents'];
 /** The switches tagged `dev`: listed in a Dev build only. */
 const DEV_ONLY: ExperimentId[] = ['dexter-pointer'];
 /** The finished features: on in every build, with no switch. */

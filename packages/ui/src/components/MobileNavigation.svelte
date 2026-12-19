@@ -140,7 +140,7 @@
   /** The bottom bar: on every list and page, the recovery screen too, not in a conversation nor in one a page opened. Only a phone's width draws it. */
   $effect.pre(() => { tabbed = !chatting && store.page !== 'settings' && !(store.page === 'agents' && mobileChrome.detail); });
   /** What the header names: the page, or the list on screen; the thread list by its view, so Projects and Recent tell apart. */
-  const title = $derived(store.page === 'settings' ? strings.settings.heading : store.page === 'agents' ? strings.agents.heading : store.page === 'home' ? strings.contacts.heading
+  const title = $derived(store.page === 'settings' ? strings.settings.heading : store.page === 'agents' ? strings.agents.heading : store.page === 'incidents' ? strings.rightPanel.incidents : store.page === 'home' ? strings.contacts.heading
       : recover ? 'Boite' : screen === 'activity' ? strings.mobile.activity : screen === 'limits' ? strings.mobile.limits : workspace.view === 'recent' ? strings.sidebar.recentView : strings.sidebar.projectsView);
   let scrollRoot = $state<HTMLElement>();
   /** How far above the foot the list's fade ends at rest, so no row shows half above the tabs (lib/row-cut.ts). */
@@ -273,6 +273,15 @@
     if (!narrow.current || store.page !== 'chat' || screen !== 'chat' || !from) return;
     const list = from;
     return mobileOverlay(() => { from = null; screen = list; });
+  });
+  function leaveIncidents() {
+    const page = store.incidentPage;
+    if (page?.incidentId) store.showIncidents(page.projectId);
+    else store.showChat();
+  }
+  $effect(() => {
+    if (!narrow.current || store.page !== 'incidents' || recover) return;
+    return mobileOverlay(leaveIncidents);
   });
   /** Contacts is the header's button, not a place of the bottom bar: Back returns to the list it was opened over. */
   $effect(() => {
@@ -422,6 +431,8 @@
     {/if}
   {:else if store.page === 'settings' && !recover}
     <button class="ghost icon back" data-testid="mobile-settings-leave" aria-label={strings.mobile.settingsLeave} title={strings.mobile.settingsLeave} onclick={onleavesettings}><ArrowLeft size={20} /></button>
+  {:else if store.page === 'incidents' && !recover}
+    <button class="ghost icon back" data-testid="mobile-incidents-leave" aria-label={store.incidentPage?.incidentId ? strings.incidents.back : strings.common.close} onclick={leaveIncidents}><ArrowLeft size={20} /></button>
   {:else if store.page === 'home' && !recover}
     <button class="ghost icon back" data-testid="mobile-contacts-leave" aria-label={strings.mobile.contactsLeave} title={strings.mobile.contactsLeave} onclick={leaveContacts}><ArrowLeft size={20} /></button>
   {:else if recover}

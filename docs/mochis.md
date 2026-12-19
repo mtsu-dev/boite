@@ -207,6 +207,9 @@ General, and Restore there brings the mochi back to the sidebar.
 Open Triggers below a mochi's routines. Use Add trigger to choose
 the event that should wake it and say what to do when it wakes.
 
+- Incidents watches a project the mochi can access when the Incidents
+  experiment is on. Choose Only active P0 and P1 incidents to limit wakeups
+  to urgent problems. A mochi's own updates do not wake it again.
 - Webhook gives another service a URL to POST to. Copy the secret when
   you create the trigger. Rotate secret gives you a new one and disables
   the old one immediately. Use the local app or an encrypted connection to

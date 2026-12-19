@@ -31,7 +31,7 @@
     /** The row the keyboard is on, an index into `items`. */
     selected: number;
     /** The test ids: `<kind>-menu`, `<kind>-row`, `<kind>-empty`. */
-    kind: 'slash' | 'mention';
+    kind: 'slash' | 'mention' | 'incident';
     /** The list's accessible name. */
     label: string;
     /** What the box says when nothing matches. */
@@ -111,7 +111,7 @@
       </button>
     {/each}
     {#if items.length === 0}
-      <p class="empty subtle" data-testid="{kind}-empty">{empty}</p>
+      {#if empty}<p class="empty subtle" data-testid="{kind}-empty">{empty}</p>{/if}
     {:else if footer}
       <p class="footer subtle" data-testid="{kind}-footer">{footer}</p>
     {/if}

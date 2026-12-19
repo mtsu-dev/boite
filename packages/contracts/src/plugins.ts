@@ -159,6 +159,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
  * reason is worth saying.
  */
 export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
+  { name: 'incidents.', reason: 'private project reports and their history are outside conversation permissions' },
   { name: 'design.', reason: 'project artboards and their review comments are outside the conversation permissions' },
   { name: 'attachments.begin', reason: 'only the owner and paired devices can reserve disk space for large attachments' },
   { name: 'attachments.append', reason: 'only the owner and paired devices can write large attachments to disk' },

@@ -21,6 +21,7 @@ export const fr: Translation = {
     files: 'Fichiers',
     file: 'Fichier',
     tasks: 'Objectif et tâches',
+    incidents: 'Incidents',
     device: 'Appareil',
     window: 'Fenêtre',
     ownerOnly: "Seulement dans l'application du propriétaire",
@@ -32,6 +33,7 @@ export const fr: Translation = {
     hiddenPanel: 'Cette liste masque {name}.',
     roles: {
       design: 'Examiner les maquettes et envoyer les annotations dans la conversation',
+      incidents: 'Les incidents créés ou résolus par cet agent',
       board: 'Les tâches de tout le projet, en colonnes', tasks: 'Objectif, boucle, tâches et suivis de cette conversation',
       trace: 'Les programmes que lance cette conversation', messages: 'Ce que cet agent et les autres agents se sont écrit',
       coordination: "Laisser d'autres agents trouver cette conversation et lui écrire",

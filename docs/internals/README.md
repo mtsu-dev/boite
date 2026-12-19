@@ -16,6 +16,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Headless server](server.md): run a core with Docker or without the desktop app.
 - [Android server](android-server.md): host a core and agents on a phone with Termux and the separate Boite Server app.
 - [Experiments](experiments.md): stages, and switches for unfinished features in Nightly and source builds; one today, the new thread background.
+- [Incidents](incidents.md): the private incident register per project, `boite report`, `!123` mentions and who may read what (experiment `incidents`).
 
 ## Conversations and tools
 

@@ -34,6 +34,7 @@ const CONTROL_IDS = [
   'panel.files',
   'panel.design',
   'panel.tasks',
+  'panel.incidents',
   'panel.trace',
   'panel.device'
 ] as const;

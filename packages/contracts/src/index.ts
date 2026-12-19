@@ -69,6 +69,7 @@ import type { ThreadSnoozeRpcMethods } from './thread-snooze';
 import type { JobWakeRpcMethods } from './job-wakes';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
+import type { IncidentsRpcEvents, IncidentsRpcMethods } from './incidents';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
 import type { TurnsRpcEvents, TurnsRpcMethods } from './turns';
 import type { UsageRpcMethods } from './usage';
@@ -127,6 +128,7 @@ export * from './harness-updates';
 export * from './setting-help';
 export * from './panel';
 export * from './todos';
+export * from './incidents';
 export * from './git';
 export * from './files';
 export * from './pairing';
@@ -214,6 +216,7 @@ export interface RpcMethods extends
   StateRpcMethods,
   PanelRpcMethods,
   TodosRpcMethods,
+  IncidentsRpcMethods,
   GitRpcMethods,
   FilesRpcMethods,
   PairingRpcMethods,
@@ -267,6 +270,7 @@ export interface RpcEvents extends
   CoreRpcEvents,
   PanelRpcEvents,
   TodosRpcEvents,
+  IncidentsRpcEvents,
   CoordinationRpcEvents,
   GroupRpcEvents,
   DelegationRpcEvents,

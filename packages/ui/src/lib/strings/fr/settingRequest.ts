@@ -87,6 +87,7 @@ export const fr: Translation = {
       focusGuard: 'Garder les fenêtres des agents en arrière-plan',
       muteAgents: 'Couper le son des agents',
       coordinationReach: "Jusqu'où une conversation atteint les autres",
+      incidents: 'Incidents',
       agentBotCreation: 'Les agents créent des mochis sans demander',
       contacts: 'Contacts',
       agentCpuCapPercent: 'Plafond CPU de tous les agents',

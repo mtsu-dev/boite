@@ -88,6 +88,7 @@ import { threadSnoozeMethods } from './fake-client/thread-snooze';
 import { projectCategoryMethods } from './fake-client/project-categories';
 import { spawnMethods } from './fake-client/spawn';
 import { todoMethods } from './fake-client/todos';
+import { incidentMethods, seedIncidents } from './fake-client/incidents';
 import { designMethods } from './fake-client/design';
 import { checkSurface, workdirMethods } from './fake-client/workdir';
 import { browserMethods } from './fake-client/browser';
@@ -172,6 +173,10 @@ export class FakeClient implements ObservableClient {
     if (options.suggestDemo) seedSuggestion(ctx);
     if (options.secretDemo) seedSecretDemo(ctx);
     if (options.councilDemo) seedCouncilDemo(ctx);
+    if (options.incidentsDemo) {
+      ctx.settings = { ...ctx.settings, incidents: true };
+      seedIncidents(ctx, 'p-boite', 't-trace', ctx.now());
+    }
     if (options.folderGoneDemo) seedFolderGoneDemo(ctx);
     if (options.pluginArchiveDemo) {
       const at = Date.now() - 3_600_000;
@@ -765,6 +770,7 @@ export class FakeClient implements ObservableClient {
       ...groupMethods(ctx),
       ...contactMethods(ctx, coordination['collaboration.send']),
       ...todoMethods(ctx),
+      ...incidentMethods(ctx),
       ...designMethods(ctx),
       ...workdirMethods(ctx, () => methods),
       ...browserMethods(ctx),

@@ -18,7 +18,7 @@ export interface LayoutPrefs {
   agentsSidebarWidth?: number;
 }
 
-export type SidebarPage = 'chat' | 'agents' | 'home' | 'settings';
+export type SidebarPage = 'chat' | 'agents' | 'home' | 'settings' | 'incidents';
 
 export const PREFS_STORAGE_KEY = 'boite.composer';
 export const LAYOUT_STORAGE_KEY = 'boite.layout';

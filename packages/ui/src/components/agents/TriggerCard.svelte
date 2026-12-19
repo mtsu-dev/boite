@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Copy, Files, FlaskConical, GitPullRequest, Mail, Pencil, PlugZap, RotateCw, Trash2, Webhook, X } from '@lucide/svelte';
+  import { CircleAlert, Check, Copy, Files, FlaskConical, GitPullRequest, Mail, Pencil, PlugZap, RotateCw, Trash2, Webhook, X } from '@lucide/svelte';
   import type { AgentTrigger } from '@boite/contracts';
   import { mailboxLabel, triggerWebhookUrl } from '../../lib/agent-trigger';
   import type { AgentsView } from '../../lib/agents.svelte';
@@ -26,7 +26,7 @@
     ondismiss: () => void;
   } = $props();
   const t = $derived(strings.agents.triggers);
-  const icons = { webhook: Webhook, file: Files, pr: GitPullRequest, mail: Mail };
+  const icons = { incidents: CircleAlert, webhook: Webhook, file: Files, pr: GitPullRequest, mail: Mail };
   const Icon = $derived(icons[trigger.source.kind]);
   const outcomeAt = $derived(trigger.lastOutcomeAt ?? trigger.lastFiredAt);
   const last = $derived(trigger.lastOutcome !== null
@@ -34,7 +34,7 @@
       ? fill(t.last, { state: t.outcomes[trigger.lastOutcome], when: dateTime(outcomeAt) })
       : t.outcomes[trigger.lastOutcome]
     : null);
-  const projectId = $derived(trigger.source.kind === 'file' || trigger.source.kind === 'pr' ? trigger.source.projectId : null);
+  const projectId = $derived(trigger.source.kind === 'file' || trigger.source.kind === 'pr' || trigger.source.kind === 'incidents' ? trigger.source.projectId : null);
   const project = $derived(view.store.projects.find(candidate => candidate.id === projectId));
   const agent = $derived(view.snapshot?.profiles.find(candidate => candidate.id === trigger.agentId));
   const projectUnavailable = $derived(projectId !== null && trigger.enabled && (!project || project.archived || !agent?.projectIds?.includes(projectId)));

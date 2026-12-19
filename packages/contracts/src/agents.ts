@@ -1,3 +1,5 @@
+import type { AgentWatch } from './agent-watch';
+export type { AgentWatch, AgentWatchPullRequest } from './agent-watch';
 import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } from './index';
 import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
 import type { AgentRights } from './agent-rights.ts';
@@ -6,6 +8,7 @@ import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-m
 import type { AgentDomainsRpcMethods } from './agent-domains';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
 import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
+import type { IncidentAction, IncidentPriority, IncidentStatus } from './incidents';
 
 /**
  * A persistent agent is a thread with an identity. Its conversation is its own
@@ -196,13 +199,34 @@ export type AgentTriggerSource =
   | { kind: 'file'; projectId: string; patterns: string[]; debounceMs: number }
   | { kind: 'pr'; projectId: string; events: AgentTriggerPrEvent[] }
   /** New mail in one of the mochi's mailboxes (agent-mail.ts); `triage`: a model of its own reads each mail first. */
-  | { kind: 'mail'; mailboxId: string; filter: AgentMailFilter; triage?: AgentMailTriage };
+  | { kind: 'mail'; mailboxId: string; filter: AgentMailFilter; triage?: AgentMailTriage }
+  /**
+   * A change in the incident register of a granted project (incidents.ts, `incidents.changed`), while the
+   * `incidents` experiment is on. `criticalOnly`: only changes that raise a P0 or P1 (`critical: true`).
+   */
+  | { kind: 'incidents'; projectId: string; criticalOnly: boolean };
+/** At most this many incidents ride one wake; the rest are counted in `more`. */
+export const AGENT_TRIGGER_INCIDENTS_PER_WAKE = 20;
+/**
+ * One incident change as a wake quotes it: numbers and enums only. Title and body are
+ * free text an agent or a device wrote, so they never enter the prompt; the mochi reads
+ * them with `boite incidents show <id> --project <projectId>`, as tool output.
+ */
+export interface AgentTriggerIncident {
+  id: number;
+  change: IncidentAction;
+  status: IncidentStatus;
+  priority: IncidentPriority;
+  critical: boolean;
+}
 export type AgentTriggerEvent =
   | { kind: 'webhook'; summary: string; eventName?: string }
   | { kind: 'file'; paths: string[]; more?: number }
   | { kind: 'pr'; events: AgentTriggerPrEvent[]; url: string; additional?: { events: AgentTriggerPrEvent[]; url: string }[] }
   /** more: mails past the first ones, which the next wake brings. */
-  | { kind: 'mail'; mails: AgentMailItem[]; more?: number };
+  | { kind: 'mail'; mails: AgentMailItem[]; more?: number }
+  /** more: changes past `AGENT_TRIGGER_INCIDENTS_PER_WAKE` while the wake waited; `incidents.list` has them all. */
+  | { kind: 'incidents'; projectId: string; incidents: AgentTriggerIncident[]; more?: number };
 export interface AgentTriggerConfig {
   agentId: string;
   name: string;
@@ -525,50 +549,6 @@ export interface AgentEntrustment {
   /** The goal the thread works toward. */
   objective: string;
   at: number;
-}
-/** A pull request a desk thread opened, as its last watch saw it. */
-export interface AgentWatchPullRequest {
-  number: number;
-  url: string;
-  state: 'draft' | 'open' | 'merged' | 'closed';
-  checks: 'pending' | 'passing' | 'failing' | null;
-}
-/**
- * A thread on an agent's desk: one it started, one entrusted to it, one it or
- * the owner watches (`followed`), or one it only wrote to or answered for
- * (`touched`, upgraded to `followed` by a watch). It stays while the thread is
- * open and leaves a day after the thread is done or archived, or when the
- * agent or the owner drops it.
- */
-export interface AgentWatch {
-  agentId: string;
-  threadId: string;
-  title: string;
-  projectId: string | null;
-  origin: 'started' | 'entrusted' | 'followed' | 'touched';
-  /** When the follow was last recorded: a local thread's moves each time the bot touches it again. */
-  since: number;
-  /**
-   * When the thread was created, the order the desk lists its threads in. Absent
-   * for a thread of another machine and on older cores, which fall back to `since`.
-   */
-  createdAt?: number;
-  /** Read from the thread itself, never from what the agent said. */
-  state: 'working' | 'queued' | 'needs-you' | 'failed' | 'idle' | 'done' | 'archived';
-  /** Since when a running turn has produced nothing; set past the stall delay, when the agent was woken about it. */
-  stalledSince: number | null;
-  lastActivityAt: number;
-  pullRequest: AgentWatchPullRequest | null;
-  /** The pending question when `state` is `needs-you` on a question, answerable from the desk. */
-  question: { id: string; text: string; options: string[] } | null;
-  /**
-   * A thread of another machine of the group: its core id and its name as
-   * `--machine` takes it. The row is the one that machine last sent.
-   */
-  coreId?: string;
-  machine?: string;
-  /** Why that machine did not answer the last time it was asked; its events arrive once it is back. */
-  unreachable?: string;
 }
 /** How an agent stands, for its row, header and desk. */
 export interface AgentStatus {

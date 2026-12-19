@@ -33,13 +33,20 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
   try {
     await owner.call('settings.set', { shortAnswers: true });
     // The note under the answer is an experiment: off, its line stays out of the prompt.
-    expect(await fresh()).not.toContain(UNASKED_CHOICES);
+    const off = await fresh();
+    expect(off).not.toContain(UNASKED_CHOICES);
+    expect(off).not.toContain('boite report "<title>"');
     await owner.call('settings.set', { decisionsNote: true });
+    const decisions = await fresh();
+    expect(decisions).toContain(UNASKED_CHOICES);
+    expect(decisions).not.toContain('boite report "<title>"');
+    await owner.call('settings.set', { incidents: true });
     const before = await fresh();
     expect(before).toStartWith(INTRO);
     expect(before).toContain('Use a wait command or completion event. Avoid sleep loops.');
     expect(before).toContain('check that the returned file exists before use');
     expect(before).toContain(CHAT_VISUALS);
+    expect(before).toContain('boite report "<title>"');
     // Said once, right after the visuals it extends: the note under the answer is a fence like them.
     expect(before).toContain(`\n${UNASKED_CHOICES}\n`);
     expect(before).toContain(SHORT_ANSWERS);

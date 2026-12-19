@@ -55,6 +55,10 @@ export const fr: Translation = {
       title: 'Pointeur Dexter',
       hint: 'Permet aux agents de demander à un serveur Dexter-1 que vous faites tourner de bouger la souris sur le bureau Linux privé de boite desktop, pour une cible que l’arbre d’accessibilité n’atteint pas. Les images de ce bureau partent vers le serveur. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
     },
+    incidents: {
+      title: 'Incidents',
+      hint: 'Une liste privée d’incidents par projet, que vous et vos agents signalez, prenez en charge, résolvez avec une explication et rouvrez. Écrivez !12 dans un message pour en désigner un. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
     design: {
       title: 'Canvas design',
       hint: 'Un canvas multi-écrans dans le panneau latéral pour relire des écrans HTML, ajuster les tokens CSS partagés, importer depuis Figma ou Claude Design et épingler des retours dans le chat. Pas encore prêt pour un usage quotidien'

@@ -1,10 +1,10 @@
 import { contextTokens, effectiveCompaction } from '@boite/contracts';
-import type { Account, AgentTotals, ContextUse, Message, MessagePart, ProviderDescriptor, ThreadId, ThreadSummary, Turn, TurnId } from '@boite/contracts';
+import type { CompactionPolicy, Account, AgentTotals, ContextUse, Message, MessagePart, ProviderDescriptor, ThreadId, ThreadSummary, Turn, TurnId } from '@boite/contracts';
 import { prepareHistoryImages } from '../attachments.ts';
 import { SPLICED_STEP_PROMPT, stepTail, type HistoryInput, type PartPlace, type TailAnchor } from '../continuation.ts';
 import type { Core } from '../core.ts';
 import { getDriver, releaseThread } from '../drivers/index.ts';
-import type { DriverCapabilities, EmitSink, PermissionTicket, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
+import type { BackgroundCompactionSetting, DriverCapabilities, EmitSink, PermissionTicket, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
 import { messageOf } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
@@ -849,4 +849,16 @@ export function fits(limit: number | null, tail: number, ready: { postTokens: nu
   if (ready === null) return true;
   if (limit !== null && ready.postTokens !== null) return ready.postTokens + tail < BACKGROUND_COMPACT.startRatio * limit;
   return tail <= (limit === null ? BACKGROUND_COMPACT.tailTokens : Math.min(BACKGROUND_COMPACT.tailTokens, BACKGROUND_COMPACT.tailShare * limit));
+}
+
+/** The context a compaction starts from: the meter's count, or the count before a cut it has not measured since. */
+export function contextBefore(thread: ThreadSummary): number | null {
+  const context = thread.context;
+  if (context === null) return null;
+  return context.pending === true ? context.before ?? null : context.tokens;
+}
+
+/** A policy as a driver's agent reads it, with a copy of the thresholds a test may have changed. */
+export function backgroundSetting(policy: CompactionPolicy): BackgroundCompactionSetting {
+  return { tokens: policy.autoCompact?.tokens ?? null, background: policy.backgroundCompaction, ratios: { ...BACKGROUND_COMPACT } };
 }

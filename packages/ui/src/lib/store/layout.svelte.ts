@@ -219,6 +219,17 @@ export class Layout {
     return true;
   }
 
+  incidentPage = $state<{ projectId: string; incidentId?: number } | null>(null);
+
+  showIncidents(projectId: string, incidentId?: number): void {
+    if (!experimentOn('incidents') || !projectId) return;
+    if (incidentId !== undefined && (!Number.isSafeInteger(incidentId) || incidentId < 1)) return;
+    this.ctx.threads.invalidateNavigation();
+    this.incidentPage = { projectId, incidentId };
+    this.page = 'incidents';
+    this.sidebarOpen = false;
+  }
+
   /** The Contacts page: one contact, or with none the way to add one. An experiment too: with it off, nothing leads there. */
   showHome(contact: string | null = null): void {
     if (!contactsShown(this.ctx.store)) return;

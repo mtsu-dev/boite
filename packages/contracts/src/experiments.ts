@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'dexter-pointer'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'dexter-pointer'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -71,6 +71,8 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   'codex-computer-use': 'nightly',
   'raw-audio': 'nightly',
   'decisions-note': 'nightly',
+  // A private register of incidents per project, off until the owner turns it on (docs/internals/incidents.md).
+  incidents: 'nightly',
   'dexter-pointer': 'dev',
   'project-categories': 'nightly',
 };
@@ -91,6 +93,7 @@ export const EXPERIMENT_SETTINGS = {
   'background-compaction': 'backgroundCompaction',
   'device-stream': 'deviceStream',
   'codex-computer-use': 'codexComputerUse',
+  incidents: 'incidents',
   'dexter-pointer': 'dexterPointer',
   'decisions-note': 'decisionsNote',
 } as const satisfies Partial<Record<ExperimentId, keyof Settings>>;

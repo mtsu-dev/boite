@@ -7,9 +7,11 @@ export const strings = {
       name: 'Name',
       task: 'What should the mochi do?',
       source: 'Event source',
-      kinds: { webhook: 'Webhook', file: 'Project files', pr: 'Pull requests', mail: 'Mail' },
+      criticalOnly: 'Only active P0 and P1 incidents',
+      kinds: { incidents: 'Incidents', webhook: 'Webhook', file: 'Project files', pr: 'Pull requests', mail: 'Mail' },
       /** One plain line under the source picked: what wakes the mochi. */
       kindHints: {
+        incidents: 'Wake this mochi when someone reports or updates an incident in a project it can access.',
         webhook: 'Another app or service calls its web address to wake the mochi.',
         file: 'The mochi wakes when files change in one of its projects.',
         pr: 'The mochi wakes when something happens to a pull request of its projects: failed checks, a review, a merge.',
@@ -23,6 +25,7 @@ export const strings = {
       cooldown: 'Wakes at most every (seconds)',
       cooldownHint: 'However many events come, this trigger wakes the mochi no more often than this.',
       taskExamples: {
+        incidents: 'Check the incident and explain how you fixed it.',
         webhook: 'For example: read the deploy report and tell me if anything failed.',
         file: 'For example: check the changed files and list what could break the build.',
         pr: 'For example: look at the pull request and sum up what needs my attention.',

@@ -20,6 +20,7 @@ export const strings = {
     files: 'Files',
     file: 'File',
     tasks: 'Goal and todos',
+    incidents: 'Incidents',
     device: 'Device',
     window: 'Window',
     ownerOnly: "Only in the owner's app",
@@ -35,6 +36,7 @@ export const strings = {
     /** The plain line under every panel's name in the launcher: what it holds. The board and the goal read apart by whose work it is. */
     roles: {
       design: 'Review artboards and send pinned feedback to the chat',
+      incidents: "Incidents this agent created or resolved",
       board: "The whole project's todos, in columns", tasks: "This conversation's goal, loop, todos and watches",
       trace: 'The programs this conversation runs', messages: 'What this agent and other agents wrote each other',
       coordination: 'Let other agents find and message this conversation',
