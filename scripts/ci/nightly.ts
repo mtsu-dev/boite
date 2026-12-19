@@ -2,12 +2,13 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { PORTABLE_ALL } from './changes.ts';
 
 export interface NightlyTag { name: string; commit: { sha: string } }
+interface Release { draft: boolean; prerelease: boolean; tag_name: string }
 /** A dry run builds its ref even when that commit already has a published nightly. */
 export function needsNightly(sha: string, released: string[], dryRun = false): boolean {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('expected a full commit SHA');
   return dryRun || !released.includes(sha);
 }
-export function nightlyVersion(base: string, date: string, sha: string, tags: NightlyTag[], stable: string[] = []): string {
+export function nightlyVersion(base: string, date: string, sha: string, tags: NightlyTag[], releases: Release[] = []): string {
   needsNightly(sha, []);
   let version = base.match(/^\d+\.\d+\.\d+/)?.[0];
   if (!version || !/^\d{8}$/.test(date)) throw new Error('expected a semantic version and YYYYMMDD date');
@@ -15,8 +16,9 @@ export function nightlyVersion(base: string, date: string, sha: string, tags: Ni
   const previous = tags.find((tag) => pattern.test(tag.name) && tag.commit.sha === sha);
   if (previous) return previous.name.slice(1);
   // A release branch owns its whole patch line. Main may already target a later version.
-  for (const tag of stable) {
-    const match = /^v(\d+)\.(\d+)\.\d+$/.exec(tag);
+  for (const release of releases) {
+    if (release.draft || release.prerelease) continue;
+    const match = /^v(\d+)\.(\d+)\.\d+$/.exec(release.tag_name);
     if (!match) continue;
     const next = `${match[1]}.${Number(match[2]) + 1}.0`;
     if (Bun.semver.order(next, version) > 0) version = next;
@@ -30,15 +32,14 @@ export function nightlyVersion(base: string, date: string, sha: string, tags: Ni
 
 if (import.meta.main) {
   const sha = process.env.GITHUB_SHA ?? '';
-  const releases: { draft: boolean; prerelease: boolean; tag_name: string }[] = JSON.parse(readFileSync(process.argv[2]!, 'utf8')).flat();
+  const releases: Release[] = JSON.parse(readFileSync(process.argv[2]!, 'utf8')).flat();
   const tags: NightlyTag[] = JSON.parse(readFileSync(process.argv[3]!, 'utf8')).flat();
-  const published = new Set(releases.filter(r => !r.draft).map(r => r.tag_name));
-  const stable = releases.filter(r => !r.draft && !r.prerelease).map(r => r.tag_name);
+  const published = new Set(releases.filter((r) => !r.draft).map((r) => r.tag_name));
   const released = tags.filter((tag) => tag.name.includes('-nightly.') && published.has(tag.name)).map((tag) => tag.commit.sha);
   const changed = needsNightly(sha, released, process.env.NIGHTLY_DRY_RUN === '1');
   const date = new Date().toISOString().slice(0, 10).replaceAll('-', '');
   const base = JSON.parse(readFileSync('package.json', 'utf8')).version;
-  const version = nightlyVersion(base, date, sha, tags, stable);
+  const version = nightlyVersion(base, date, sha, tags, releases);
   const tag = `v${version}`;
   const reserved = tags.some((candidate) => candidate.name === tag);
   // Every portable desktop platform, as the main CI runs them, for desktop.yml's portable jobs.
