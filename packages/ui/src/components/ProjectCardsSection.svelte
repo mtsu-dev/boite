@@ -16,7 +16,8 @@
    * (lib/project-categories.svelte.ts): its name, its fold kept by the device,
    * while folded the mark a folded project card shows (`rollup`), its menu
    * (`onmenu`), and a head that drags (`ongrab`) and takes a dragged project
-   * (`target`).
+   * (`target`). `loose` is the fold of the projects in no category, under the
+   * categories: it folds and takes a dragged project, but never moves.
    */
   type Category = {
     key: string;
@@ -29,6 +30,7 @@
     insert?: 'before' | 'after' | null;
     rollup?: ReturnType<typeof projectRollup>;
     onmenu?: (event: MouseEvent) => void;
+    loose?: boolean;
   };
   let { kind, count, children, category }: { kind: 'working' | 'paused' | 'category'; count: number; children: Snippet; category?: Category } = $props();
   const uid = $props.id();
@@ -40,8 +42,9 @@
 {#snippet rollupBadge()}{#if category?.rollup}<ProjectRollup rollup={category.rollup} />{/if}{/snippet}
 
 {#if kind === 'category' && category}
-  <section class="section category" class:lifted={category.lifted} class:insert-before={category.insert === 'before'} class:insert-after={category.insert === 'after'}
-    data-testid="category-projects" data-category-section data-category-key={category.key} data-category-name={category.name}>
+  <section class="section category" class:lifted={category.lifted} class:target={category.target} class:insert-before={category.insert === 'before'} class:insert-after={category.insert === 'after'}
+    data-testid={category.loose ? 'loose-projects' : 'category-projects'} data-category-section={category.loose ? undefined : ''}
+    data-category-key={category.key} data-category-name={category.loose ? undefined : category.name}>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="head" class:target={category.target} class:grab={category.ongrab !== undefined} data-category-head data-category-key={category.key}
       onpointerdown={(event) => { if (!(event.target instanceof Element && event.target.closest('.category-actions'))) category.ongrab?.(event); }}
@@ -74,6 +77,8 @@
   .category .head :global(.fold-header) { flex: 1 1 auto; min-width: 0; }
   /* A project dragged over the head joins the category: the head takes the selection fill. */
   .category .head.target { background: var(--color-active); outline: 1px solid var(--color-muted-foreground); outline-offset: -1px; }
+  /* Its open body takes the drop too: the whole section says so, as far down as the pointer may be. */
+  .category.target { border-radius: var(--radius-lg); outline: 1px dashed var(--color-muted-foreground); outline-offset: -1px; }
   .category.lifted { opacity: 0.4; }
   .category.insert-before::before,
   .category.insert-after::after {

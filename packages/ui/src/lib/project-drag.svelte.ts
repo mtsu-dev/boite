@@ -14,7 +14,7 @@ export interface ProjectGhost extends DragGrip {
  * The project being dragged and where it would land, each keyed as
  * `projectKey` gives it: `over` is the section the insertion line sits by,
  * before it or `after` it, and stays null where a drop would change nothing.
- * `category` is the category head a project would join instead ('' for none),
+ * `category` is the category a project would join instead ('' for none),
  * with project categories (`project-categories.svelte.ts`); a dragged category
  * is keyed `category:` and its name's key, as `over` then is.
  */
@@ -54,10 +54,22 @@ function sectionAt(x: number, y: number, target: 'project' | 'category'): { key:
   return { key, after: y > box.top + box.height / 2 };
 }
 
-/** The category head under a point, '' for the place of the projects in none. */
-function categoryHeadAt(x: number, y: number): string | null {
-  const head = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-category-head]');
-  return head?.dataset['categoryKey'] ?? null;
+/**
+ * The category a dragged project would join at a point, '' for none: its head,
+ * folded or open, or an open category's body away from its cards (an empty
+ * category, the space under its last card). In the gap between two cards the
+ * insertion line `over` names keeps its place when that card sits in the same
+ * category; a card itself places the project by the line.
+ */
+function categoryAt(x: number, y: number, over: string | null): string | null {
+  const under = document.elementFromPoint(x, y);
+  const head = under?.closest<HTMLElement>('[data-category-head]');
+  if (head) return head.dataset['categoryKey'] ?? null;
+  if (!under || under.closest('[data-testid="project"]')) return null;
+  const section = under.closest<HTMLElement>('[data-category-key]');
+  if (!section) return null;
+  const lined = over !== null && [...section.querySelectorAll<HTMLElement>('[data-testid="project"][data-project-key]')].some(card => card.dataset['projectKey'] === over);
+  return lined ? null : section.dataset['categoryKey'] ?? null;
 }
 
 export interface ProjectDragOptions {
@@ -69,7 +81,7 @@ export interface ProjectDragOptions {
   drop: (target: string, after: boolean) => void;
   /** Whether a drop before or after `target` changes anything; a change of `order` by default. */
   changes?: (target: string, after: boolean) => boolean;
-  /** Category heads take a dragged project: it joins the one it is dropped on, '' for none. */
+  /** Categories take a dragged project on their head or their open body: it joins the one it is dropped on, '' for none. */
   place?: { current: string; drop: (category: string) => void };
   /** What the drag aims at: project cards, or category sections for a category's head. */
   target?: 'project' | 'category';
@@ -96,7 +108,7 @@ export function startProjectDrag(event: PointerEvent, options: ProjectDragOption
     aim: (x, y) => {
       projectDrag.x = x;
       projectDrag.y = y;
-      const head = options.place ? categoryHeadAt(x, y) : null;
+      const head = options.place ? categoryAt(x, y, projectDrag.over) : null;
       if (head !== null) {
         projectDrag.over = null;
         projectDrag.category = head === options.place!.current ? null : head;
