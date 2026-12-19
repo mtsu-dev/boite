@@ -312,9 +312,14 @@ export function registerAgentMethods(core: Core): void {
   core.router.register('agent.addProject', (params) => core.threads.spawns.addProject(params));
   core.router.register('agent.projects', (params) => {
     const own = core.threads.require(params.threadId).projectId;
-    return core.projects.list().filter((project) => project.archived !== true).map((project) => ({
-      id: project.id, name: project.name, path: project.path, repository: project.repository === true, drafts: project.kind === 'drafts', current: project.id === own,
-    }));
+    const categories = new Map(core.projects.categories.list().map((category) => [category.id, category.name]));
+    return core.projects.list().filter((project) => project.archived !== true).map((project) => {
+      const category = project.category === undefined ? undefined : categories.get(project.category);
+      return {
+        id: project.id, name: project.name, path: project.path, repository: project.repository === true, drafts: project.kind === 'drafts', current: project.id === own,
+        ...(category === undefined ? {} : { category }),
+      };
+    });
   });
   core.router.register('panel.open', async (params) => {
     const thread = core.threads.require(params.threadId);

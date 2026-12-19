@@ -1,6 +1,6 @@
-import { RpcErrorCode, type Project, type ProjectId, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, type Project, type ProjectCategory, type ProjectId, type ThreadSummary } from '@boite/contracts';
 import { lastActivity } from '../thread-order';
-import { RpcFailure, wasDropped } from '../client';
+import { RpcFailure, wasDropped, type Client } from '../client';
 import { strings } from '../strings';
 import { work } from '../work-prefs.svelte';
 import type { Draft } from '../store.svelte';
@@ -15,6 +15,10 @@ export class Projects {
   projects = $state<Project[]>([]);
   draft = $state<Draft | null>(null);
   collapsedProjects = $state<string[]>([]);
+  /** This machine's project categories in the owner's order (the `project-categories` experiment). */
+  projectCategories = $state.raw<ProjectCategory[]>([]);
+  /** Counts `project.categories` events, so a read answered before the last one does not undo it. */
+  #categoriesHeard = 0;
   /**
    * What the core reads from disk on each answer, whether a folder is a git
    * repository, can change while the app is open: a draft asks again, so its
@@ -450,6 +454,57 @@ export class Projects {
   }
 
   #applyProject = (project: Project): void => this.upsertProject(project);
+
+  /** The categories as an event tells them: every later read is older. */
+  takeProjectCategories(categories: ProjectCategory[]): void {
+    this.#categoriesHeard++;
+    this.projectCategories = categories;
+  }
+
+  /** Reads the categories; a core from before them has none. */
+  async readProjectCategories(client: Client): Promise<void> {
+    const { clientGeneration } = this.ctx;
+    const heard = this.#categoriesHeard;
+    try {
+      const categories = await client.call('projects.categories', {});
+      if (this.ctx.currentClient(client, clientGeneration) && heard === this.#categoriesHeard) this.projectCategories = categories;
+    } catch (error) {
+      if (!(error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound)) throw error;
+    }
+  }
+
+  #applyCategories = (categories: ProjectCategory[]): void => this.takeProjectCategories(categories);
+
+  /** Makes a category, or answers the one with that name; null when the call failed. */
+  async addProjectCategory(name: string): Promise<ProjectCategory | null> {
+    let made: ProjectCategory | null = null;
+    await this.ctx.command('projects.addCategory', { name }, category => {
+      made = category;
+      if (!this.projectCategories.some(each => each.id === category.id)) this.takeProjectCategories([...this.projectCategories, category]);
+    });
+    return made;
+  }
+
+  renameProjectCategory(categoryId: string, name: string): Promise<void> {
+    return this.ctx.command('projects.renameCategory', { categoryId, name }, category => {
+      this.takeProjectCategories(this.projectCategories.map(each => each.id === category.id ? category : each));
+    });
+  }
+
+  removeProjectCategory(categoryId: string): Promise<void> {
+    return this.ctx.command('projects.removeCategory', { categoryId }, () => {
+      this.takeProjectCategories(this.projectCategories.filter(each => each.id !== categoryId));
+      for (const project of this.projects) if (project.category === categoryId) this.upsertProject({ ...project, category: undefined });
+    });
+  }
+
+  orderProjectCategories(categoryIds: string[]): Promise<void> {
+    return this.ctx.command('projects.orderCategories', { categoryIds }, this.#applyCategories);
+  }
+
+  setProjectCategory(projectId: ProjectId, categoryId: string | null): Promise<void> {
+    return this.ctx.command('projects.setCategory', { projectId, categoryId }, this.#applyProject);
+  }
 
   /** Project policy writes under way, by policy, client generation and project. */
   #policyWrites = $state<string[]>([]);

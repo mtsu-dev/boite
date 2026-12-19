@@ -8,13 +8,14 @@ import { lastActivity } from '../thread-order';
 
 /** A project as the core answers it: the stored row plus its counts of archived and done threads, sub-threads left out, and their latest activity. */
 export function describedProject(ctx: FakeContext, project: Project): Project {
-  const { archivedThreads: _stale, doneThreads: _staleDone, archivedActivityAt: _staleActivity, missing: _was, ...row } = project;
+  const { category: _staleCategory, archivedThreads: _stale, doneThreads: _staleDone, archivedActivityAt: _staleActivity, missing: _was, ...row } = project;
   const archived = [...ctx.threads.values()].filter(t => t.projectId === project.id && t.archived && projectThread(t, ctx.threads.get(t.parentThreadId ?? '')));
   const archivedThreads = archived.length;
   const doneThreads = archived.filter((t) => t.doneAt != null).length;
   const archivedActivityAt = archived.filter(t => !t.incognito).reduce<number | null>((latest, t) => Math.max(latest ?? 0, lastActivity(t)), null);
   const missing = ctx.goneFolders.has(pathKey(project.path));
-  return structuredClone({ ...row, autoArchiveMergedPr: row.autoArchiveMergedPr !== false, autoRemoveWorktrees: row.autoRemoveWorktrees !== false, ...(missing ? { repository: false, missing: true } : {}), ...(archivedThreads > 0 ? { archivedThreads } : {}), ...(doneThreads > 0 ? { doneThreads } : {}), ...(archivedActivityAt === null ? {} : { archivedActivityAt }) });
+  const category = ctx.projectCategories.placed[project.id];
+  return structuredClone({ ...row, ...(category === undefined ? {} : { category }), autoArchiveMergedPr: row.autoArchiveMergedPr !== false, autoRemoveWorktrees: row.autoRemoveWorktrees !== false, ...(missing ? { repository: false, missing: true } : {}), ...(archivedThreads > 0 ? { archivedThreads } : {}), ...(doneThreads > 0 ? { doneThreads } : {}), ...(archivedActivityAt === null ? {} : { archivedActivityAt }) });
 }
 
 /** The core's `folderGone`: one sentence for every method that meets a folder no longer on the disk. */

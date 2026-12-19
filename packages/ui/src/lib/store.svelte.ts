@@ -536,6 +536,12 @@ export class Store {
   addProjects(...args: Parameters<Projects['addProjects']>) { return this.#ctx.projects.addProjects(...args); }
   removeProject(...args: Parameters<Projects['removeProject']>) { return this.#ctx.projects.removeProject(...args); }
   renameProject(...args: Parameters<Projects['renameProject']>) { return this.#ctx.projects.renameProject(...args); }
+  get projectCategories() { return this.#ctx.projects.projectCategories; }
+  addProjectCategory(...args: Parameters<Projects['addProjectCategory']>) { return this.#ctx.projects.addProjectCategory(...args); }
+  renameProjectCategory(...args: Parameters<Projects['renameProjectCategory']>) { return this.#ctx.projects.renameProjectCategory(...args); }
+  removeProjectCategory(...args: Parameters<Projects['removeProjectCategory']>) { return this.#ctx.projects.removeProjectCategory(...args); }
+  orderProjectCategories(...args: Parameters<Projects['orderProjectCategories']>) { return this.#ctx.projects.orderProjectCategories(...args); }
+  setProjectCategory(...args: Parameters<Projects['setProjectCategory']>) { return this.#ctx.projects.setProjectCategory(...args); }
   refreshProjects() { return this.#ctx.projects.refreshProjects(); }
   archiveProject(...args: Parameters<Projects['archiveProject']>) { return this.#ctx.projects.archiveProject(...args); }
   projectIconUrl(...args: Parameters<Projects['projectIconUrl']>) { return this.#ctx.projects.projectIconUrl(...args); }

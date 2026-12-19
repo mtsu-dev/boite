@@ -13,6 +13,7 @@
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { recentPreferences } from '../lib/recent.svelte';
+  import { categoriesShown } from '../lib/project-categories.svelte';
   import { doneFilter } from '../lib/inbox.svelte';
   import { projectName, shortPath } from '../lib/format';
   import { fill, strings } from '../lib/strings';
@@ -239,7 +240,8 @@
     {@render toggle('working', strings.sidebar.groupWorkingRow, recentPreferences.groupWorking, strings.settings.groupWorkingThreadsHint,
       () => recentPreferences.setGroupWorking(!recentPreferences.groupWorking), false, strings.sidebar.groupWorkingLine)}
     {@render toggle('done', strings.sidebar.showDoneRow, doneFilter.shown, strings.sidebar.showDoneHint, () => doneFilter.set(!doneFilter.shown), false, strings.sidebar.showDoneLine)}
-    {#if projects}
+    <!-- With project categories in the custom order the user's categories replace the Inactive and No conversations folds: no switch that would do nothing. -->
+    {#if projects && !categoriesShown()}
       {@render toggle('other', strings.sidebar.groupIdleRow, recentPreferences.groupOtherProjects, strings.settings.groupOtherProjectsHint,
         () => recentPreferences.setGroupOtherProjects(!recentPreferences.groupOtherProjects), false, strings.sidebar.groupIdleLine)}
     {/if}

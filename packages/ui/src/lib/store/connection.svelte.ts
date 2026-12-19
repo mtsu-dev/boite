@@ -857,6 +857,7 @@ export class Connection {
       ...(reopened ? [reopened] : [])
     ];
     const secondary = [
+      slice(this.ctx.projects.readProjectCategories(client), () => {}),
       slice(client.call('scheduler.get', {}), value => { if (revisions.scheduler === this.ctx.metadataRevision.scheduler) s.scheduler = value; }),
       slice(s.owner ? client.call('accounts.logins', {}) : Promise.resolve([]), rows => accounts.restoreLogins(rows, loginRevision)),
       slice(client.call('keybindings.get', {}), value => { if (revisions.keybindings === this.ctx.metadataRevision.keybindings) s.keybindings = value; }),
