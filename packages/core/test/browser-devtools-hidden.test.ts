@@ -39,11 +39,15 @@ const chromium = findChromium().path;
 const real = chromium && process.platform !== 'win32' ? browserFixture.real : test.skip;
 
 let site: ReturnType<typeof Bun.serve>, wrapperDir = '', savedBrowser: string | undefined;
+// When the site last served a bouncing page, then the public page's document: how long the tab held that request.
+let bounced = 0, arrived = 0;
 beforeAll(() => {
   site = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => {
     const url = new URL(request.url);
     // A link to this machine that turns into a download: the public page stays.
     // A page of this machine that sends the tab on to the public site straight away.
+    if (url.pathname === '/bounce') bounced = performance.now();
+    else if (url.hostname === 'shop.example' && url.pathname === '/') arrived = performance.now();
     if (url.pathname === '/bounce') return new Response(`<script>setTimeout(() => location.href = 'http://shop.example:${url.port}/', ${Number(url.searchParams.get('delay'))});</script>`, { headers: { 'content-type': 'text/html' } });
     if (url.pathname === '/report.txt') return new Response('report', { headers: { 'content-disposition': 'attachment; filename=report.txt' } });
     const html = url.pathname === '/frame' ? FRAME(url.searchParams.get('who') ?? 'frame') : TOP(Number(url.port));
@@ -124,13 +128,15 @@ real('a public page cannot tell DevTools drives it, and a page of this machine k
 
   // A page of this machine that leaves for the public site at once, before or while its runtime turns on.
   for (const delay of [0, 0, 1, 2, 5, 10, 20]) {
-    const started = Date.now();
+    bounced = arrived = 0;
     await command({ kind: 'open', url: `http://127.0.0.1:${site.port}/bounce?delay=${delay}`, reuse: true });
     for (let tries = 0; tries < 100 && await evaluate('location.hostname') !== 'shop.example'; tries++) await Bun.sleep(20);
     await command({ kind: 'wait', load: 'load' });
     expect(await evaluate('probe()'), `left after ${delay} ms`).toBe(false);
-    // The public document is held only while the runtime turns off, never for a command's timeout.
-    expect(Date.now() - started, `left after ${delay} ms`).toBeLessThan(3000);
+    // The public document is held only while the runtime turns off, never for a command's
+    // timeout (30 s): timed at the site, so a slow runner's commands and polling do not count.
+    expect(arrived, `left after ${delay} ms`).toBeGreaterThan(bounced);
+    expect(arrived - bounced, `left after ${delay} ms`).toBeLessThan(3000);
   }
 }, 60_000);
 
