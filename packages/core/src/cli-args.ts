@@ -100,6 +100,8 @@ const DESKTOP_FIXED = new Set(['help', 'status', 'start', 'stop', 'env']);
  * says the command reads `--` itself.
  */
 const OWNED: { owns: (positional: string[]) => boolean; help: boolean; text?: (positional: string[]) => boolean; terminator?: boolean }[] = [
+  // panel-apps-cli.ts owns --name and the app and state versions.
+  { owns: ([command]) => command === 'app', help: true },
   // agent-browser's own flags (-i, --text, --timeout...); see `browserText` for its text.
   { owns: ([command, action]) => command === 'browser' && action !== undefined, help: true, text: positional => browserText(positional.slice(1)) },
   // Their own filters (logs-cli.ts); a value comes next and is passed the same way.

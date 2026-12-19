@@ -177,6 +177,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   'todos.list', 'todos.add', 'todos.update', 'todos.remove',
   // The project's incidents are the owner's own register; a paired device is the owner's.
   'incidents.list', 'incidents.create', 'incidents.update',
+  // A paired screen may interact with an existing app, never publish code or grant access.
+  'panelApps.list', 'panelApps.read', 'panelApps.save', 'panelApps.open',
   'messages.list',
   'messages.toolOutput', // Read only the output of a tool in the conversation the phone can already read.
   'messages.toolPart', // The whole journalled tool call a phone's page deferred, in a conversation it can already read.
@@ -324,6 +326,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'collaboration.changed', 'thread.activity',
   'todos.updated', // The whole list todos.list already answers the device.
   'incidents.changed', // One incident incidents.list already answers the device.
+  'panelApps.changed', // Only an id and its scope, to refresh the paired screen.
   'project.added', 'project.removed', 'project.updated',
   'project.categories', // The list projects.categories already answers the device.
   'thread.created', 'thread.updated', 'thread.removed', 'thread.commands', 'thread.background', 'thread.btw',
@@ -562,6 +565,17 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['incidents.list', "its own project's incidents, to read a `!123` it was given or one it may already have reported"],
   ['incidents.create', 'reporting what broke or what it had to work around, in its own project; the core sets reporter, machine and thread'],
   ['incidents.update', 'taking, noting and resolving with an explanation an incident of its own project; the core records the agent as the actor'],
+  ['panelApps.list', 'discovering the apps this thread maintains'],
+  ['panelApps.read', 'reading the code, state and source snapshots of its own app'],
+  ['panelApps.create', 'publishing an isolated page in this conversation'],
+  ['panelApps.open', 'opening its own app in the panel'],
+  ['panelApps.save', 'saving state against the versions it read'],
+  ['panelApps.update', 'publishing a revision of its own app'],
+  ['panelApps.restore', 'restoring an earlier revision of its own app'],
+  ['panelApps.pin', 'making its app available to the owner throughout this project'],
+  ['panelApps.request', 'requesting a source, only the owner can grant it'],
+  ['panelApps.revoke', 'disconnecting a source of its app'],
+  ['panelApps.remove', 'removing an app it maintains'],
   ['git.status', 'what it changed in the working directory, without spawning a git of its own'],
   ['git.diff', 'both sides of one file, for the same reason'],
   ['files.changes', 'outside Git, what it changed in the working directory, read from its own calls'],

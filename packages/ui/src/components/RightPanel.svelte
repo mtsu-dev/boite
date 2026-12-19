@@ -4,7 +4,7 @@
   import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelRightClose, PanelsTopLeft } from '@lucide/svelte';
   import { floatingPanel, RESIZE_DIRECTIONS } from '../lib/floating-panel';
   import { browserBridge } from '../lib/browser-bridge';
-  import { observeStripOverflow } from '../lib/strip-overflow';
+  import { panelStrip } from '../lib/panel-strip.svelte';
   import { longPress } from '../lib/long-press';
   import { dragTab, openTabMenu, tabMentions, walkTabs } from '../lib/tab-menu';
   import { controlMenu, CONTROLS_SECTION } from '../lib/controls';
@@ -19,6 +19,8 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { designEntry } from '../lib/design-entry';
+  import { panelAppEntry } from '../lib/panel-app-entry';
+  import { panelAppList } from '../lib/panel-apps.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { offeredCards, available as availableTo, label, tooltip } from '../lib/surface-labels';
   import { CUSTOMIZE, notePanelUse, panelChoices, panelPlace, usedPanels } from '../lib/panel-choices';
@@ -88,7 +90,7 @@
   let root = $state<HTMLElement | undefined>(undefined);
   /** Over the chat, the panel stops above the composer (`lib/panel-lift.svelte.ts`). */
   const lift = composerLift(() => ({ frame: root?.parentElement, over: over && !phone && !rightPanel.floating && !rightPanel.maximized }));
-  let overflowing = $state(false);
+  const { edges, readEdges, scrollBy, onwheel } = panelStrip(() => tabs, () => panel);
   let dragging = $state(false);
   let near = $state(false);
   /**
@@ -150,34 +152,6 @@
     return availableTo(kind, inShell, store.owner);
   }
 
-  /** Which ends of the strip hide a tab: that end fades instead of cutting a label in half, and its chevron rests. */
-  let hiddenStart = $state(false);
-  let hiddenEnd = $state(false);
-  function readEdges(): void {
-    const node = tabs;
-    if (!node) return;
-    hiddenStart = node.scrollLeft > 1;
-    hiddenEnd = node.scrollLeft < node.scrollWidth - node.clientWidth - 1;
-  }
-
-  $effect(() => {
-    const node = tabs;
-    if (!node) return;
-    // The strip is remeasured when its width or its content changes: the showing tab carries its name.
-    void surfaces.length;
-    const id = panel.activeSurfaceId;
-    return observeStripOverflow(node, (overflows) => {
-      overflowing = overflows;
-      // A quick drag out and back can leave the width unchanged but clamp
-      // scrollLeft. Reveal on each measurement, never on a manual scroll.
-      if (id) {
-        const tab = node.querySelector<HTMLElement>(`[data-surface-id="${CSS.escape(id)}"]`);
-        tab?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'instant' });
-      }
-      readEdges();
-    });
-  });
-
   /** The X shuts the panel and hands the keys to the header's door that opens it again; clicked, it left them on the page. */
   function shut(): void {
     // A phone's one back arrow steps back inside the surface first (a file to its list), then leaves the panel.
@@ -185,20 +159,6 @@
     panel.hide();
     // The door turns back from the switcher into the "Panels" button once the panel is gone.
     if (!phone) void tick().then(() => document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')?.focus({ preventScroll: true }));
-  }
-
-  function scrollBy(direction: -1 | 1): void {
-    const node = tabs;
-    if (!node) return;
-    const step = Math.max(120, Math.round(node.clientWidth * 0.75));
-    node.scrollBy({ left: step * direction, behavior: 'smooth' });
-  }
-
-  function onwheel(event: WheelEvent): void {
-    const node = tabs;
-    if (!node || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    event.preventDefault();
-    node.scrollLeft += event.deltaY;
   }
 
   function onTabPointerDown(event: MouseEvent, surface: Surface): void {
@@ -243,6 +203,8 @@
   }
 
   const PLUGIN_TAB = 'plugin-tab:';
+  const APP_TAB = 'app:';
+  const apps = typeof __BOITE_HAS_PANEL_APPS__ === 'undefined' || __BOITE_HAS_PANEL_APPS__ ? panelAppList(() => store) : null;
   /** Plugin interfaces load from the window's own core, so their tabs are offered on its threads. */
   const pluginTabsHere = $derived(store === workspace.primary);
 
@@ -254,7 +216,11 @@
     const thread = store.openThread?.id ?? null;
     // The tabs plugin interfaces add, on the machine that loaded them.
     const plugins = pluginTabsHere ? pluginUi.tabs.map((tab) => ({ id: `${PLUGIN_TAB}${tab.key}`, label: tab.title, glyph: surfaceGlyph('plugin') })) : [];
-    return panelChoices(store, store.openThread, { phone, available, showing: active?.kind, used: usedPanels(store, thread, active?.kind), plugins });
+    const appRows = apps?.items.map(app => ({
+      id: APP_TAB + app.id, label: app.name, hint: app.mission, glyph: surfaceGlyph('app'),
+      active: active?.appId === app.id
+    }));
+    return panelChoices(store, store.openThread, { phone, available, showing: active?.kind, used: usedPanels(store, thread, active?.kind), plugins, apps: appRows });
   });
   function note(kind: string): void {
     const thread = store.openThread?.id;
@@ -300,6 +266,7 @@
     if (id === 'terminal-toggle' || id === 'coordination') note(id);
     if (id === CLOSE_TAB) { if (active) void closeTabs(panel, 'close', active.id); }
     else if (id === CUSTOMIZE) customizePanels();
+    else if (id.startsWith(APP_TAB)) apps?.open(id.slice(APP_TAB.length));
     else if (id.startsWith(PLUGIN_TAB)) { const tab = pluginUi.tab(id.slice(PLUGIN_TAB.length)); if (tab) panel.openPluginTab(tab.key, tab.title); }
     else if (id === 'terminal-toggle' || id === 'coordination') {
       // A phone's sheet covers the chat the drawers and the dialog belong to.
@@ -361,13 +328,13 @@
         <GripHorizontal size={16} />
       </button>
     {/if}
-    {#if overflowing}
+    {#if edges.overflowing}
       <button
         type="button"
         class="ghost small icon chev"
         title={strings.rightPanel.scrollLeft}
         aria-label={strings.rightPanel.scrollLeft}
-        disabled={!hiddenStart}
+        disabled={!edges.start}
         onclick={() => scrollBy(-1)}
       >
         <ChevronLeft size={14} strokeWidth={1.75} />
@@ -376,8 +343,8 @@
 
     <div
       class="tabs"
-      class:hidden-start={overflowing && hiddenStart}
-      class:hidden-end={overflowing && hiddenEnd}
+      class:hidden-start={edges.overflowing && edges.start}
+      class:hidden-end={edges.overflowing && edges.end}
       role="tablist"
       tabindex="-1"
       bind:this={tabs}
@@ -427,13 +394,13 @@
       {/each}
     </div>
 
-    {#if overflowing}
+    {#if edges.overflowing}
       <button
         type="button"
         class="ghost small icon chev"
         title={strings.rightPanel.scrollRight}
         aria-label={strings.rightPanel.scrollRight}
-        disabled={!hiddenEnd}
+        disabled={!edges.end}
         onclick={() => scrollBy(1)}
       >
         <ChevronRight size={14} strokeWidth={1.75} />
@@ -528,9 +495,19 @@
       <LazyCouncilSalon {store} councilId={active.councilId} threadId={panel.threadId ?? undefined} />
     {:else if active?.kind === 'plugin' && active.tab}
       {#key active.tab}<PluginTabSurface tab={active.tab} threadId={pluginTabsHere ? (store.openThread?.id ?? null) : null} />{/key}
+    {:else if active?.kind === 'app' && active.appId && panelAppEntry && apps?.enabled && store.openThread && active.projectId === store.openThread.projectId}
+      {@const id = active.appId}
+      {@const threadId = store.openThread.id}
+      {#key store}
+        {#key threadId}
+          <Deferred part={panelAppEntry}>{#snippet children(PanelAppSurface)}<PanelAppSurface {store} {id} {threadId} />{/snippet}</Deferred>
+        {/key}
+      {/key}
     {:else}
       <SurfaceLauncher
         {available}
+        apps={apps?.items ?? []}
+        onapp={apps?.open}
         onlaunch={launch}
         onmenu={(event, kind) => controlMenu(event, store, `panel.${kind}` as ControlId)}
         oncustomize={customizePanels}

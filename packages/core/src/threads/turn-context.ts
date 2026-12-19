@@ -32,7 +32,7 @@ import { nativeCommandPrompt } from './operations.ts';
 import { lastUserInput } from './inputs.ts';
 import { stoppedInput } from './stopped-input.ts';
 import { brainContextFor, forgetBrainContext } from './brain-context.ts';
-import { coordinationGuideFor, forgetCoordinationGuide } from './coordination-context.ts';
+import { coordinationGuideFor, forgetCoordinationGuide, panelAppsGuide } from './coordination-context.ts';
 import { delegationReminder } from '../delegation/guide.ts';
 import { sessionUsage } from '../usage.ts';
 import { clearStaleLateUsage, openLateUsage, reviseTurnUsage } from './late-usage.ts';
@@ -580,13 +580,18 @@ export class TurnContexts {
         // Echo treats "question" as a test directive, including in injected help.
         const guideEnabled = !noGuides && this.#core.brain.config().boiteGuide !== false;
         // The owner's edits to Boite's text, read as each prompt is composed (`boite-instructions.ts`).
-        const edits = this.#core.settings.get().boiteInstructions;
+        const settings = this.#core.settings.get();
+        const edits = settings.boiteInstructions;
         // Said when a session starts and when the user changes app or computer, not on every turn.
         // Boite's own text, so the guide switch turns it off with the rest.
         const said = origin && inject && guideEnabled && (sessionId === null || !sameOrigin(origin, this.#sentFromBefore(threadId, origin.messageId)))
           ? sentFromNote(origin.from) : '';
         // The coordination guide and an entrusted thread's instructions: whole on a fresh session or once they changed, else nothing (`coordination-context.ts`).
         const coordinationGuide = inject && !bare && guideEnabled ? coordinationGuideFor(this.#core, thread, sessionId, turn.id, this.#core.coordination.instructions(threadId) + this.#core.workforce.entrusted.instructions(threadId)) : '';
+        // A resumed task needs its app missions even if the native session survived the interruption.
+        const resuming = operation === 'resume' || resumePrompt !== undefined;
+        const apps = settings.panelApps && thread.projectId && guideEnabled && !bare && !nativeCommandPrompt(body) && (inject || resuming)
+          ? coordinationGuideFor(this.#core, thread, resuming ? null : sessionId, turn.id, panelAppsGuide(this.#core, threadId), 'panelApps') : '';
         const request = operation ? '' : requestBody;
         const delegationText = inject && !bare && !noGuides ? this.#core.delegation.instructions(threadId, request, guideEnabled, sessionId) : '';
         const delegationGuide = coordinationGuideFor(this.#core, thread, sessionId, turn.id, delegationText, 'delegation');
@@ -597,7 +602,7 @@ export class TurnContexts {
         const rules = inject && sessionId === null && mode?.rules ? `${contextRulesBlock(mode.rules)}\n\n` : '';
         // Every turn, not once a session: a style said once fades after a few answers.
         // Boite's own text, so the guide switch turns it off with the rest.
-        const shortAnswers = this.#core.settings.get().shortAnswers !== false ? boiteInstruction(edits, 'every.shortAnswers') : '';
+        const shortAnswers = settings.shortAnswers !== false ? boiteInstruction(edits, 'every.shortAnswers') : '';
         const style = inject && guideEnabled && !bare && shortAnswers ? `${shortAnswers}\n\n` : '';
         // A persistent agent's identity: whole on a fresh session or once it changed, else nothing (`agents/context.ts`).
         const agent = bare || nativeCommandPrompt(body) ? '' : this.#core.workforce.contextFor(thread, sessionId, turn.id);
@@ -612,7 +617,7 @@ export class TurnContexts {
         const role = delegationGuide.trim();
         const roleInBody = role && input.prompt.startsWith(role) && body.includes(role);
         // Boite's notice, not the user's words: it stays above the delimiter.
-        return prefix + (backgroundLoss?.text ?? '') + (prefix ? 'User request:\n' : '') + said + deferred + body + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
+        return prefix + (backgroundLoss?.text ?? '') + (prefix ? 'User request:\n' : '') + said + deferred + body + apps + coordinationGuide + (roleInBody ? '' : delegationGuide) + reminder + carried.letters + this.#threads.cards.askInstructions({ ...thread, sessionId }, provider, turn, body);
       };
       let prompt = livePrompt ? undefined : compose(preparedPrompt, thread.sessionId);
       let received: TurnId | undefined;

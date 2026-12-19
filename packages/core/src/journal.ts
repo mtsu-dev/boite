@@ -14,6 +14,7 @@ import type {
   Turn,
 } from '@boite/contracts';
 import { isNativeAgentPart } from './journal/native-agent-parts.ts';
+import { eraseThreadApps } from './journal/panel-apps.ts';
 import { TRAIL_ONLY, UNWRITTEN, pruneOldEvents, pruneTrail, rewindTrailCursor, trailOf } from './journal/trail.ts';
 import { analyze, staleStatistics } from './journal/statistics.ts';
 import { hydrate, hydratePart, type HydrateOptions } from './journal/part-blobs.ts';
@@ -349,6 +350,7 @@ export class Journal {
       if (options.keepUsage === true) keepRemovedTurnUsage(this.db, threadIds);
       // Their turns leave the usage page's slots; the copies just kept count again under no project.
       eraseThreadUsage(this.db, threadIds);
+      eraseThreadApps(this, threadIds);
       for (const table of ['background_observations', 'turn_requests', 'turns', 'messages', 'native_agent_messages', 'part_blobs', 'streaming_parts', 'media_previews', 'media_displays', 'processes', 'command_lines', 'coordination_letters', 'coordination_wakes', 'events', 'pending_questions']) {
         const query = this.db.query(`DELETE FROM ${table} WHERE thread_id = ?`);
         for (const id of threadIds) query.run(id);

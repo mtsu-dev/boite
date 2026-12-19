@@ -89,6 +89,7 @@ export const strings = {
       muteAgents: 'Mute agent audio',
       coordinationReach: 'How far a conversation reaches other conversations',
       incidents: 'Incidents',
+      panelApps: 'Panel apps',
       agentBotCreation: 'Agents create mochis without asking',
       contacts: 'Contacts',
       agentCpuCapPercent: 'CPU cap for all agents',

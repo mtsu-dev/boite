@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'dexter-pointer'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'panel-apps', 'dexter-pointer'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -70,6 +70,7 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   'decisions-note': 'nightly',
   // A private register of incidents per project, off until the owner turns it on (docs/internals/incidents.md).
   incidents: 'nightly',
+  'panel-apps': 'nightly',
   'dexter-pointer': 'dev',
   'project-categories': 'nightly',
 };
@@ -89,6 +90,7 @@ export const EXPERIMENT_SETTINGS = {
   'device-stream': 'deviceStream',
   'codex-computer-use': 'codexComputerUse',
   incidents: 'incidents',
+  'panel-apps': 'panelApps',
   'dexter-pointer': 'dexterPointer',
   'decisions-note': 'decisionsNote',
 } as const satisfies Partial<Record<ExperimentId, keyof Settings>>;
@@ -179,6 +181,7 @@ declare global {
   const __BOITE_HAS_AUTO_GOAL__: boolean | undefined;
   const __BOITE_HAS_CONTACTS__: boolean | undefined;
   const __BOITE_HAS_DESIGN__: boolean | undefined;
+  const __BOITE_HAS_PANEL_APPS__: boolean | undefined;
 }
 
 /** The kind this bundle was compiled as, or null when it runs from source. */
@@ -216,6 +219,7 @@ export const FEATURE_CUTS: Partial<Record<ExperimentId, { ui: boolean; core: boo
   'work-details': { ui: true, core: false },
   contacts: { ui: true, core: false },
   design: { ui: true, core: true },
+  'panel-apps': { ui: true, core: true },
 };
 
 const MARKED: string[] = [];
