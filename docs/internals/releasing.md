@@ -570,8 +570,15 @@ notes. The optional variable `BOITE_NOTES_MODEL` selects the Messages API
 model. The default is `claude-opus-5-5` with high effort. Other models use
 their own effort defaults. A changed Nightly on main and a candidate on a
 release branch each prepare the note once before packaging. Dry runs send
-nothing. Only that step receives the key. It skips internal changes and
-duplicates, then sends up to 1,000 commit subjects (240 characters each),
+nothing. Only that step receives the key. The tag selects the audience.
+Release notes exclude experiments. Nightly notes can describe experiments
+available in that build, but exclude Dev-only work. The script checks
+subjects, headings and individual changes against the feature stages and
+English names in that checkout. The model also gets the channel and the
+features to omit, since subjects can describe a change without naming the
+feature. The commit list and contributor credits remain complete.
+
+The step skips internal changes and duplicates, then sends up to 1,000 commit subjects (240 characters each),
 newest first. The JSON list is limited to 16 KiB, the response to 8,192
 tokens including reasoning. The step uses no tools and makes no retries.
 The step waits up to five minutes. The commit history remains available on GitHub.

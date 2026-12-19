@@ -12,7 +12,7 @@ export interface Release {
 /** `authors` are the commit's author then its `Co-authored-by` trailers, as `Name <email>`. */
 export interface Commit { sha: string; subject: string; authors?: string[] }
 
-const isNightly = (tag: string) => tag.includes('-nightly.') || tag.startsWith('nightly-');
+export const isNightly = (tag: string) => tag.includes('-nightly.') || tag.startsWith('nightly-');
 
 /**
  * A nightly follows the newest published nightly its commit descends from. A

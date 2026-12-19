@@ -55,6 +55,33 @@ test('missing credentials, internal changes or no useful news produce no card', 
   expect(await draftNote(tag, subjects, 'test', 'test', (async () => response({ en: [] })) as typeof fetch)).toBeNull();
 });
 
+test('the target channel gates both the subjects sent and the English note kept', async () => {
+  const stable = 'feat: allow background compaction on all builds';
+  const preview = 'fix(design): keep pins attached to the canvas';
+  const experimental = 'feat: add an experimental voice recorder';
+  const dev = 'fix: improve Dexter pointer accuracy';
+  const sent: { system: string; messages: { content: string }[] }[] = [];
+  const request = (async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)));
+    return response({ en: [
+      { heading: 'Conversations', changes: ['Background compaction is available.', 'Try the experimental recorder.', 'Use raw audio.'] },
+      { heading: 'Design canvas', changes: ['Pins stay in place.'] },
+      { heading: 'Pointer', changes: ['Dexter pointer is more precise.'] },
+    ] });
+  }) as typeof fetch;
+  const changes = [stable, preview, experimental, dev];
+  const release = await draftNote('v2.1.0', changes, 'test', 'test', request);
+  expect(JSON.parse(sent[0]!.messages[0]!.content)).toEqual([stable]);
+  expect(sent[0]!.system).toContain('Release');
+  expect(release?.text.en).toEqual([{ heading: 'Conversations', changes: ['Background compaction is available.'] }]);
+  const nightly = await draftNote(tag, changes, 'test', 'test', request);
+  expect(JSON.parse(sent[1]!.messages[0]!.content)).toEqual([stable, preview, experimental]);
+  expect(sent[1]!.system).toContain('Nightly');
+  expect(nightly?.text.en.map(section => section.heading)).toEqual(['Conversations', 'Design canvas']);
+  expect(await draftNote('v2.1.0', [preview, dev], 'test', 'test', request)).toBeNull();
+  expect(sent).toHaveLength(2);
+});
+
 test('partial, malformed and unsafe summaries are rejected before reaching the package', async () => {
   for (const data of [{}, { fr: text.en }, { en: [{ heading: 'Threads', changes: [] }] },
     ...['@mention', 'line\nbreak', '<img>', 'x'.repeat(181)].map(heading => ({ ...text, en: [{ heading, changes: ['change'] }] }))]) {
