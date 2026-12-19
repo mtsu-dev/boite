@@ -79,9 +79,9 @@ keeps its own behavior.
 - On a phone connected as the owner, Automatic compaction is a card under
   Settings, System.
 
-Background compaction is available in Nightly and Dev builds and is off by
-default. Turn it on for a machine in Settings, Experiments. Customize it for
-each conversation type under Settings, System, Automatic compaction. An
+Background compaction is off by default. In Settings, System, select the
+machine and turn on Background compaction under Automatic compaction.
+Use the common setting or customize it for each conversation type. An
 automatic compaction then runs on a copy of the session when one can start,
 and otherwise compacts the conversation as usual. With a copy,
 no compaction shows in the conversation, which stays free and takes the

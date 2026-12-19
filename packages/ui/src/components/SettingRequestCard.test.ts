@@ -154,7 +154,7 @@ test('Show in Settings opens the card it names without answering, and Refuse tel
 
 test.each([
   ['cacheKeepalive', 'experiments', 'cache-keepalive', 'advanced', 'System › Keep the prompt cache warm'],
-  ['backgroundCompaction', 'advanced', 'background-compaction', 'experiments', 'Experiments › Background compaction'],
+  ['backgroundCompaction', 'experiments', 'background-compaction', 'advanced', 'System › Background compaction'],
   ['deviceStream', 'advanced', 'device-stream', 'experiments', 'Experiments › Live device stream'],
   ['codexComputerUse', 'advanced', 'codex-computer-use', 'experiments', 'Experiments › Codex Computer Use'],
   ['autoGoals', 'general', 'agent-replies', 'experiments', 'Experiments › Automatic goals'],

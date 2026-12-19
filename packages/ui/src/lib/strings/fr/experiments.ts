@@ -27,10 +27,6 @@ export const fr: Translation = {
       title: 'Import de sessions',
       hint: 'Ouvrez comme une conversation une session Claude Code ou Codex lancée hors de Boite, depuis la palette de commandes. Pas encore prêt pour un usage quotidien'
     },
-    'background-compaction': {
-      title: 'Compaction en arrière-plan',
-      hint: 'Les compactions automatiques tournent sur une copie de la conversation pendant que l’agent continue, et la conversation passe dessus quand elle est prête. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
-    },
     'device-stream': {
       title: 'Flux en direct de l’appareil',
       hint: 'Le panneau Appareil affiche en vidéo un téléphone Android branché à cette machine via scrcpy, et lui envoie les touchers, les touches, le texte et le presse-papiers. S’applique à cette machine. Pas encore prêt pour un usage quotidien'

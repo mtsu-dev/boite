@@ -45,7 +45,7 @@ const PAGES: Record<SettingsTab, SettingsPage> = {
   'task-manager': { phone: 'page' },
   resources: { owner: true, machine: true, phone: 'page', phoneCards: ['limits', 'tasks'] },
   machines: { phone: 'page', phoneCards: ['machines', 'group'] },
-  advanced: { machine: true, phone: 'sections', phoneCards: ['auto-compact', 'cache-keepalive'] },
+  advanced: { machine: true, phone: 'sections', phoneCards: ['auto-compact', 'background-compaction', 'cache-keepalive'] },
   diagnostics: { owner: true, machine: true, phone: 'page' },
   experiments: { machine: true, phone: 'page' }
 };
@@ -69,7 +69,7 @@ const SECTION_PAGES: Partial<Record<SettingsTab, Record<string, { page: PhoneSec
 export type PhoneSectionPage = 'conversations' | 'archived' | 'worktrees';
 
 /** Cards on shared pages that write to the owner's machine. */
-const OWNER_CARDS = new Set(['privacy', 'discord-presence', 'execution', 'origins', 'auto-compact', 'cache-keepalive']);
+const OWNER_CARDS = new Set(['privacy', 'discord-presence', 'execution', 'origins', 'auto-compact', 'background-compaction', 'cache-keepalive']);
 
 /**
  * The families Settings lists, desktop nav and phone list alike, each page a
@@ -107,9 +107,9 @@ const MOVED: Partial<Record<SettingsTab, Record<string, SettingsTab>>> = {
   resources: { quiet: 'general' },
   // Memory and processes and the task manager were Diagnostics' last sections for a while.
   diagnostics: { resources: 'resources', limits: 'resources', tasks: 'resources', 'task-manager': 'task-manager' },
-  advanced: { 'background-compaction': 'experiments', 'device-stream': 'experiments' },
+  advanced: { 'device-stream': 'experiments' },
   // The Discord rich presence left the experiments for a card of its own.
-  experiments: { 'cache-keepalive': 'advanced', 'discord-presence': 'general' },
+  experiments: { 'background-compaction': 'advanced', 'cache-keepalive': 'advanced', 'discord-presence': 'general' },
   // The browser has its own entry, out of Providers: its profiles are not a provider's.
   accounts: { 'browser-profiles': 'browser' },
   general: { secrets: 'accounts', 'browser-profiles': 'browser', windows: 'machines', 'window-exclusions': 'machines' }

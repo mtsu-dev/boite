@@ -130,7 +130,7 @@ export const REQUESTABLE_SETTINGS = {
   compactionSummary: { page: 'advanced', section: 'auto-compact', sensitive: false },
   autoResumeLimitedThreads: { page: 'limits', section: 'limit-resume', sensitive: false },
   cacheKeepalive: { page: 'advanced', section: 'cache-keepalive', sensitive: false },
-  backgroundCompaction: { page: 'experiments', section: 'background-compaction', sensitive: false },
+  backgroundCompaction: { page: 'advanced', section: 'background-compaction', sensitive: false },
   deviceStream: { page: 'experiments', section: 'device-stream', sensitive: false },
   codexComputerUse: { page: 'experiments', section: 'codex-computer-use', sensitive: false },
   dexterPointer: { page: 'experiments', section: 'dexter-pointer', sensitive: false },

@@ -230,9 +230,7 @@ disables Boite's automatic triggers and restores the driver's native policy
 for that target. Removing a target restores live inheritance, without copying
 thresholds. The override map replaces the previous map on `settings.set` and
 follows the group's settings home alongside `autoCompact`. The common
-`backgroundCompaction` setting stays local to its machine. Release builds
-read the common switch and per-type overrides as off and preserve their stored
-values for a later Nightly or Dev build.
+`backgroundCompaction` setting stays local to its machine.
 
 All drivers resolve the policy at preparation and before each turn. Idle
 compaction and background copies use the same resolver. A policy change
@@ -613,10 +611,9 @@ summary drops detail, so the dialog asks rather than compacting by itself.
 
 ### Background compaction
 
-`Settings.backgroundCompaction` is available in Nightly and Dev builds and is
-off by default. The owner turns it on in Settings, Experiments, for the machine
-that runs the thread. Settings, System, Automatic compaction holds the
-per-type overrides. An agent can ask for the machine switch with
+`Settings.backgroundCompaction` is off by default. The owner chooses the
+machine in Settings, System. The Automatic compaction card holds both the
+common switch and the per-type overrides. An agent can ask for the machine switch with
 `boite settings request backgroundCompaction true --why "..."`. The setting
 works with the `autoCompact` rule above and does nothing without one. Like
 `deviceStream`, the common switch stays on its machine.

@@ -100,7 +100,7 @@ interface Live { sessionId: string | null; resumeAt: string | null; tokens: numb
 interface Boundary { turnId: TurnId; generation: number; tokens: number; at: number }
 
 /**
- * The experimental `backgroundCompaction` setting, ported from OpenCode v2's
+ * The `backgroundCompaction` setting, ported from OpenCode v2's
  * precompute (`session/compaction.ts`): as a thread nears its `autoCompact`
  * token limit, a native fork of its session compacts in the background while
  * the conversation goes on. The copy starts at a step boundary of a running

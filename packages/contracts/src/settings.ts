@@ -255,7 +255,7 @@ export interface Settings {
    */
   autoCompact?: AutoCompact | null;
   /**
-   * Experimental: as a thread nears its `autoCompact` token limit, a forked
+   * As a thread nears its `autoCompact` token limit, a forked
    * copy of its session compacts in the background while the conversation
    * goes on; at its first pause after the copy is done, the thread swaps to it
    * and its next prompt carries the turns since the fork (docs/internals/context.md, "Background

@@ -122,7 +122,7 @@ export class ThreadStore {
   readonly agentDone: AgentDoneRequests;
   /** The `autoCompact` setting: compactions the core opens between turns. */
   readonly autoCompact: AutoCompaction;
-  /** The experimental `backgroundCompaction` setting: copies compacted ahead of the limit. */
+  /** The `backgroundCompaction` setting: copies compacted ahead of the limit. */
   readonly backgroundCompact: BackgroundCompaction;
   /** Compaction for an agent without its own: a summary, then a fresh session (`threads/summary-compact.ts`). */
   readonly summaryCompaction: SummaryCompaction;

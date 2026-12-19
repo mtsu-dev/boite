@@ -271,7 +271,7 @@ export const strings = {
     deviceStream: 'Live device stream',
     deviceStreamHint: 'The Device panel plays an Android phone plugged into this machine as live video through scrcpy, and sends touches, drags, keys, any text and the clipboard through it. Agents\' taps and typing go through it too while the panel shows the phone. Off, the panel refreshes screenshots and drives the phone with adb input.',
     backgroundCompaction: 'Background compaction',
-    backgroundCompactionHint: 'Every automatic compaction runs on a copy of the session, out of sight: the conversation stays free and takes the summary once it is ready. With a token limit, the copy starts at 85% of it, while you keep working, and at the next pause the conversation takes the summary, with what was said since, without waiting. Claude and Codex; OpenCode 2 turns on its own instead. A copy that falls behind is dropped and the usual compaction runs. Copies spend the same account and are not counted in usage.',
+    backgroundCompactionHint: 'When an automatic compaction starts, a copy can summarize the conversation while you keep working. Boite uses the summary at the next pause and keeps the messages written since. If the copy falls behind, the usual compaction takes over. Copies use the same account and do not appear in usage.',
     material: 'Window material',
     workspace: 'Workspace',
     startIn: 'The app opens on',

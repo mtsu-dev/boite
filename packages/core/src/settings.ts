@@ -148,7 +148,7 @@ export class SettingsStore {
     const previous = this.#overlay(saved);
     const normalized = this.normalize(patch, followed);
     // A Release only shows the experiments as off: a save that hands that back is not a choice, the copy from the settings home is.
-    const checked = keepLaterFavorites(previous, followed ? normalized : keepStoredExperimentalSettings(saved, normalized, this.#core.version));
+    const checked = keepLaterFavorites(previous, followed ? normalized : keepStoredExperimentalSettings(normalized, this.#core.version));
     const kept: Settings = { ...saved, ...this.#withoutHeld(saved, checked) };
     const next = this.#overlay(kept);
     const raw = this.#core.journal.getSetting('settings');

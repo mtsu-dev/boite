@@ -83,7 +83,7 @@ async function boite(threadId: string, args: string[]): Promise<{ code: number; 
   return { code: await runCli(args, io), out, err };
 }
 
-test('a Release holds stored automatic goals, background compaction and device streaming off', async () => {
+test('a Release holds stored automatic goals and device streaming off but allows background compaction', async () => {
   const version = '2.0.0';
   restartDir = mkdtempSync(join(tmpdir(), 'boite-release-experiments-'));
   h = await startTestCore({ dataDir: restartDir, settings: {
@@ -101,15 +101,15 @@ test('a Release holds stored automatic goals, background compaction and device s
     compactionByType: { agent: { backgroundCompaction: true } },
   });
   const settings = await owner.call('settings.get', {});
-  expect(settings.backgroundCompaction).toBe(false);
+  expect(settings.backgroundCompaction).toBe(true);
   expect(effectiveCompaction(settings, h.core.threads.require(threadId))).toMatchObject({
-    autoCompact: { tokens: 8000 }, backgroundCompaction: false,
+    autoCompact: { tokens: 8000 }, backgroundCompaction: true,
   });
   expect(await owner.call('devices.list', { threadId })).toMatchObject({ liveStream: false });
   const done = owner.next('turn.finished', turn => turn.threadId === threadId);
   await owner.call('turns.start', { threadId, prompt: prompt(5000) });
   await done;
-  expect(background).toEqual([false]);
+  expect(background).toEqual([true]);
   expect(goalOf(threadId)).toBeNull();
   expect(await boite(threadId, ['goal', 'track'])).toMatchObject({ code: 1, err: expect.stringContaining(experimentStartRefusal('auto-goal', version)!) });
   const { reason: goalRefusal } = await rejection(owner.call('threads.goal.track', { threadId }));

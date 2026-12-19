@@ -125,7 +125,7 @@ export function settingsMethods(ctx: FakeContext) {
     checkPolicySettings(ctx, checked.patch);
     const before = Object.fromEntries(MACHINE_SETTINGS.map(key => [key, ctx.settings[key] === true]));
     // A Release only shows the experiments as off: a save that hands that back leaves them as stored.
-    ctx.settings = { ...ctx.settings, ...keepLaterFavorites(ctx.settings, followed ? checked.patch : keepStoredExperimentalSettings(ctx.settings, checked.patch, ctx.core.version)) };
+    ctx.settings = { ...ctx.settings, ...keepLaterFavorites(ctx.settings, followed ? checked.patch : keepStoredExperimentalSettings(checked.patch, ctx.core.version)) };
     // As the core's `setting.changed`: the other members' cards about this machine settle.
     for (const key of MACHINE_SETTINGS) {
       if ((ctx.settings[key] === true) === before[key]) continue;

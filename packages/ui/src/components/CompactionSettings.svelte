@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { featureRuns, type CompactionTarget } from '@boite/contracts';
+  import type { CompactionTarget } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { CompactionWrites, compactionPolicy } from '../lib/compaction-settings';
@@ -9,8 +9,8 @@
 
   /**
    * The compaction card: the type it edits, then for that type the automatic
-   * compaction's limit and moments. A Nightly or Dev can override background
-   * compaction per type. The common switch lives under Experiments.
+   * compaction's limit and moments. The background switch
+   * uses the same scope as the automatic compaction rule.
    */
   let { store }: { store: Store } = $props();
   let target = $state<CompactionTarget | undefined>();
@@ -72,9 +72,7 @@
     {#key `${target ?? 'common'}:${customized}`}
       <fieldset disabled={saving || (target !== undefined && !customized)}>
         <AutoCompactSettings bind:this={editor} {store} {target} {writes} embedded />
-        {#if target !== undefined && featureRuns('background-compaction', store.core?.version)}
-          <div class="background"><BackgroundCompactionSettings bind:this={background} {store} {target} {writes} /></div>
-        {/if}
+        <div class="background"><BackgroundCompactionSettings bind:this={background} {store} {target} {writes} /></div>
       </fieldset>
     {/key}
   </section>

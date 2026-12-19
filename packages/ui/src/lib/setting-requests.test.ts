@@ -16,7 +16,7 @@ test('Show and Open are offered only where this client draws the target card', (
   expect(settingsReachable(open('advanced', 'device-stream'), { owner: true, phone: true })).toBe(true);
   // This build lists an experiment, so a card that points at Experiments lands on its page.
   expect(settingsReachable(open('experiments', null), { owner: true, phone: false })).toBe(true);
-  // Except the keepalive moved to System. Background compaction and the stream stay under Experiments.
+  // Old cards for keepalive and background compaction now open System.
   for (const section of ['cache-keepalive', 'background-compaction', 'device-stream']) {
     expect(settingsReachable(open('experiments', section), { owner: true, phone: true }), section).toBe(true);
     expect(settingsReachable(open('experiments', section), { owner: true, phone: false }), section).toBe(true);

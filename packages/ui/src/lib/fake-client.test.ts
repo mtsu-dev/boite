@@ -1952,7 +1952,8 @@ test('with Codex Computer Use enabled the fake has no broker and keeps agent-des
 
 test('a fake Release core refuses the machine experiment settings and retains cache keepalive', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0, version: '2.0.0' });
-  for (const patch of [{ deviceStream: true }, { backgroundCompaction: true }, { codexComputerUse: true }]) {
+  expect(await client.call('settings.set', { backgroundCompaction: true })).toMatchObject({ backgroundCompaction: true });
+  for (const patch of [{ deviceStream: true }, { codexComputerUse: true }]) {
     await expect(client.call('settings.set', patch)).rejects.toMatchObject({ message: expect.stringContaining('runs in Nightly and Dev builds only') });
   }
   expect(await client.call('settings.set', { cacheKeepalive: { hours: 2 } })).toMatchObject({ cacheKeepalive: { hours: 2 } });

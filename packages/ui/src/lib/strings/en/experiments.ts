@@ -26,10 +26,6 @@ export const strings = {
       title: 'Session import',
       hint: 'Open a Claude Code or Codex session started outside Boite as a conversation, from the command palette. Not ready for everyday use'
     },
-    'background-compaction': {
-      title: 'Background compaction',
-      hint: 'Automatic compactions run on a copy of the conversation while the agent keeps working, and the conversation moves to it when it is ready. Applies to this machine. Not ready for everyday use'
-    },
     'device-stream': {
       title: 'Live device stream',
       hint: 'The Device panel plays an Android phone plugged into this machine as live video through scrcpy, and sends touches, keys, text and the clipboard through it. Applies to this machine. Not ready for everyday use'

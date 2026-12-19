@@ -245,6 +245,7 @@ export function settingsSectionLabel(section: string, providers: readonly Provid
     execution: settings.execution,
     origins: strings.machines.browserOrigins,
     'auto-compact': settings.autoCompact,
+    'background-compaction': settings.backgroundCompaction,
     'cache-keepalive': settings.cacheKeepalive,
   };
   return labels[section] ?? null;

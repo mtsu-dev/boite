@@ -11,7 +11,7 @@ const NIGHTLY = '2.0.1-nightly.20261113.1';
 const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
 const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
-const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents'];
+const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents'];
 /** The switches tagged `dev`: listed in a Dev build only. */
 const DEV_ONLY: ExperimentId[] = ['dexter-pointer'];
 /** The finished features: on in every build, with no switch. */
@@ -156,6 +156,7 @@ test('a Release refuses cards for finished and Nightly experiments, and still of
   expect(read.settings.filter(setting => setting.key.startsWith('experiment.'))).toEqual([]);
   const asked = await owner.call('settings.request', { threadId, reason: 'Try the background', key: 'experiment.draft-backdrop', value: true }).catch((error: Error) => error.message);
   expect(asked).toContain(`experiment.draft-backdrop runs in Nightly and Dev builds only, and this machine runs a Release (${RELEASE})`);
+  expect(read.settings.find(setting => setting.key === 'backgroundCompaction')).toMatchObject({ value: false, page: 'advanced', section: 'background-compaction' });
   expect(read.settings.find(setting => setting.key === 'cacheKeepalive')).toMatchObject({ value: null, page: 'advanced', section: 'cache-keepalive' });
 
   expect(await owner.call('settings.request', { threadId, reason: 'Try the mochis', key: 'experiment.resident-agents', value: true }).catch((error: Error) => error.message)).toContain('no longer an experiment');
@@ -202,8 +203,10 @@ test('a Release save preserves the Nightly choice for an experimental setting', 
 
   const release = await core(RELEASE, dataDir);
   owner = await release.connect();
-  await owner.call('settings.set', { deviceStream: false, compactionByType: { bot: { autoCompact: null, backgroundCompaction: false } } });
-  expect(release.core.settings.stored()).toMatchObject({ deviceStream: true, backgroundCompaction: true, cacheKeepalive: { hours: 2 }, compactionByType: { bot: { backgroundCompaction: true } } });
+  expect(await owner.call('settings.get', {})).toMatchObject({ deviceStream: false, backgroundCompaction: true, compactionByType: { bot: { backgroundCompaction: true } } });
+  await owner.call('settings.set', { deviceStream: false, backgroundCompaction: false, compactionByType: { bot: { autoCompact: null, backgroundCompaction: false } } });
+  expect(release.core.settings.stored()).toMatchObject({ deviceStream: true, backgroundCompaction: false, cacheKeepalive: { hours: 2 }, compactionByType: { bot: { backgroundCompaction: false } } });
+  expect(await owner.call('settings.set', { backgroundCompaction: true })).toMatchObject({ backgroundCompaction: true });
   owner.close();
 });
 

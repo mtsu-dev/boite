@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'dexter-pointer'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'dexter-pointer'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -64,7 +64,6 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   teams: 'nightly',
   'auto-goal': 'nightly',
   'session-import': 'nightly',
-  'background-compaction': 'nightly',
   'device-stream': 'nightly',
   'work-details': 'nightly',
   design: 'nightly',
@@ -90,7 +89,6 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
 export const EXPERIMENT_SETTINGS = {
   contacts: 'contacts',
   'auto-goal': 'autoGoals',
-  'background-compaction': 'backgroundCompaction',
   'device-stream': 'deviceStream',
   'codex-computer-use': 'codexComputerUse',
   incidents: 'incidents',
@@ -290,9 +288,8 @@ export function experimentStartRefusal(id: ExperimentId, version: string | null 
 
 /**
  * The settings in force in the build with this version: a setting that
- * switches an experiment the build lacks reads as off (`false`), the
- * per-type `backgroundCompaction` too. The stored choice is left alone, so a
- * machine that goes back to a Nightly finds it again.
+ * switches an experiment the build lacks reads as off (`false`).
+ * A machine returning to Nightly finds its stored choice again.
  */
 export function holdExperimentalSettings<T extends Partial<Settings>>(settings: T, version: string | null | undefined): T {
   let held: T | null = null;
@@ -301,10 +298,6 @@ export function holdExperimentalSettings<T extends Partial<Settings>>(settings: 
     held ??= { ...settings };
     held[key] = false as T[typeof key];
   }
-  if (settings.compactionByType !== undefined && !featureRuns('background-compaction', version)) {
-    held ??= { ...settings };
-    held.compactionByType = Object.fromEntries(Object.entries(settings.compactionByType).map(([target, policy]) => [target, policy === undefined ? policy : { ...policy, backgroundCompaction: false }])) as NonNullable<Settings['compactionByType']>;
-  }
   return held ?? settings;
 }
 
@@ -312,8 +305,7 @@ export function holdExperimentalSettings<T extends Partial<Settings>>(settings: 
 export function experimentalSettingRefusal(patch: Partial<Settings>, version: string | null | undefined): { key: ExperimentalSetting; message: string } | null {
   for (const [id, key] of Object.entries(EXPERIMENT_SETTINGS) as [SettingExperimentId, ExperimentalSetting][]) {
     if (featureRuns(id, version)) continue;
-    const on = patch[key] === true || (key === 'backgroundCompaction' && Object.values(patch.compactionByType ?? {}).some(policy => policy?.backgroundCompaction === true));
-    if (on) return { key, message: `${key} is an experiment: it ${refusalTail(EXPERIMENT_STAGES[id], version).split(': ')[0]}` };
+    if (patch[key] === true) return { key, message: `${key} is an experiment: it ${refusalTail(EXPERIMENT_STAGES[id], version).split(': ')[0]}` };
   }
   return null;
 }
@@ -322,18 +314,12 @@ export function experimentalSettingRefusal(patch: Partial<Settings>, version: st
  * The patch a save stores in the build with this version. Where an
  * experiment does not run, the app only knows the value
  * `holdExperimentalSettings` reads as off, and a save hands it back: its
- * setting stays as `stored` has it, so no Release writes "off" over a
- * Nightly's choice. A compaction type customized for the first time takes the
- * common stored choice, the one it followed until then.
+ * setting stays as saved, so no Release writes "off" over a Nightly's choice.
  */
-export function keepStoredExperimentalSettings(stored: Partial<Settings>, patch: Partial<Settings>, version: string | null | undefined): Partial<Settings> {
+export function keepStoredExperimentalSettings(patch: Partial<Settings>, version: string | null | undefined): Partial<Settings> {
   const kept = { ...patch };
   for (const [id, key] of Object.entries(EXPERIMENT_SETTINGS) as [SettingExperimentId, ExperimentalSetting][]) {
     if (!featureRuns(id, version)) Reflect.deleteProperty(kept, key);
-  }
-  if (patch.compactionByType !== undefined && !featureRuns('background-compaction', version)) {
-    kept.compactionByType = Object.fromEntries(Object.entries(patch.compactionByType).map(([target, policy]) => [target, policy === undefined ? policy
-      : { ...policy, backgroundCompaction: stored.compactionByType?.[target as keyof NonNullable<Settings['compactionByType']>]?.backgroundCompaction ?? stored.backgroundCompaction === true }])) as NonNullable<Settings['compactionByType']>;
   }
   return kept;
 }
