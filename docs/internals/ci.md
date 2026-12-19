@@ -90,13 +90,9 @@ validations with a verdict passed, over 12 hours at most, and the failed ones.
 A group passed when its run did and failed when one of its jobs did, or went
 over its time limit: GitHub reports that job as cancelled, first of its run,
 with an annotation the script reads. Any other cancelled run, rebuilt behind
-another group's failure, has no verdict. The queue stays open at 70 % or above.
-Below 70 %, the queue freezes. Only pull requests that fix a test or CI
-(`test:`, `ci:` or `fix(ci):` titles) enter it. All others wait for the rate
-to recover, even if their checks passed. Fewer than 5 verdicts are no rate and leave it
-open. From 2026-12-15 to 2026-12-17, 53 of the 210 groups that reached a
-verdict passed, 83 % of the 47,495 runner minutes went to groups that did not
-merge, and feature pull requests kept entering. With `--flaky`, the script
+another group's failure, has no verdict. The script reports a pass rate
+once it has at least 5 verdicts. The rate is informational and never limits
+which pull requests enter the queue. With `--flaky`, the script
 also lists the tests that passed on their [retry](#run-modes-and-platforms) in
 those validations, most frequent first: each is a test to fix. GitHub keeps
 ten warnings a step, so a shard with more of them counts short.
@@ -1143,8 +1139,7 @@ its summary.
 - Diagnose a failed job before retrying it; with the head unchanged, rerun only
   the failed jobs. A merge-queue failure removes the PR
   ([merge queue](#merge-queue)): its owner fixes it like any failure, or shows
-  the test is flaky, then merges again; never unread, and only test and CI
-  fixes while the queue is frozen.
+  the test is flaky, then queues it again.
 - Merge the base only when a conflict or a dependency requires it.
 - Done means required checks pass, the automatic review of the current head
   has finished (or the head only answers a review with no critical or major
