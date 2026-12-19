@@ -1,12 +1,14 @@
 import type { RpcParams } from './index';
-export type ComposerActivityIssue = 'goalUsage' | 'loopUsage' | 'intervalError';
+export type ComposerActivityIssue = 'goalUsage' | 'goalRemoved' | 'loopUsage' | 'intervalError';
 
 export function isComposerActivity(text: string): boolean {
-  return /^\/(goal|loop)(?:\s|$)/.test(text.trim());
+  // Keep old queued commands separate from ordinary messages, including during a running turn.
+  return /^\/(goal|goal2|goal-reviewed|loop)(?:\s|$)/.test(text.trim());
 }
 
 /** Same user command grammar as the composer, executed without a live app. */
 export function composerActivity(text: string, fail: (issue: ComposerActivityIssue, message: string) => Error = (_issue, message) => new Error(message)): Omit<RpcParams<'threads.activity.set'>, 'threadId' | 'attachments'> | null {
+  if (/^\/(goal2|goal-reviewed)(?:\s|$)/.test(text.trim())) throw fail('goalRemoved', 'Reviewed goals were removed. Use /goal followed by an objective.');
   const match = /^\/(goal|loop)(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!match) return null;
   const body = match[2]?.trim();

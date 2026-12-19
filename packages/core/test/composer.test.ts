@@ -861,19 +861,23 @@ test('an archived project holds a queue even when its thread remains unarchived'
   await waitFor(() => h.core.journal.listTurns(threadId).some(turn => turn.status === 'done'));
 });
 
-test('a queued /goal2 stays a reviewed goal across a cold restart, its stale goal2 experiment id dropped', async () => {
+test.each(['/goal2', '/goal-reviewed'])('a retired %s queued before an update stays held after a cold restart', async command => {
   restartDir = mkdtempSync(join(tmpdir(), 'composer-goal2-'));
   h = await startTestCore({ dataDir: restartDir });
   const a = await h.connect();
   const { threadId } = await echoThread(h, a);
   h.core.composer.stop();
   // An older app still stamps the id of the experiment `/goal2` graduated from.
-  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0, value: { input: { ...value('').input, queued: [{ id: 'reviewed', text: '/goal2 keep the review', attachments: [], experiments: ['goal2'] as never }] } } });
+  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0, value: { input: { ...value('').input, queued: [{ id: 'reviewed', text: command + ' keep the review', attachments: [], experiments: ['goal2'] as never }] } } });
   a.close();
   await h.stop();
   h = await startTestCore({ dataDir: restartDir });
-  await waitFor(() => h.core.activity.get(threadId).goal !== null || h.core.journal.listTurns(threadId).length > 0, 1000);
-  expect(h.core.activity.get(threadId).goal).toMatchObject({ objective: 'keep the review', review: expect.any(Object) });
+  const input = () => h.core.composer.storage.get('inputs', threadId).value?.input;
+  await waitFor(() => input()?.paused === true || h.core.journal.listTurns(threadId).length > 0);
+  expect(h.core.journal.listTurns(threadId)).toHaveLength(0);
+  expect(h.core.activity.get(threadId).goal).toBeNull();
+  expect(input()?.queued[0]?.request?.failed).toContain('/goal');
+  expect(input()?.queued[0]?.text).toBe(command + ' keep the review');
 });
 
 test('a missing project in a delivered receipt does not abort startup of another eligible queue', async () => {

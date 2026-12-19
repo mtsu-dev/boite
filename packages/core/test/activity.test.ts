@@ -37,6 +37,25 @@ test.each([
   h.core.activity.pauseAll(threadId);
 });
 
+test('old reviewed goals keep their history without resuming as ordinary goals', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  const review = { reviewerThreadId: 'old-reviewer', verdicts: [{ threadId: 'old-verdict' }] };
+  const old = { objective: 'Check the review', status: 'active', iterations: 3, error: null, review, checklist: { threadId: 'old-list' } };
+  h.core.journal.setSetting(`activity:${threadId}`, { goal: old, loop: null, tasks: [] });
+  const loaded = new ActivityStore(h.core);
+  try {
+    expect(loaded.get(threadId).goal).toMatchObject({ ...old, status: 'paused', retired: true, error: expect.stringContaining('removed') });
+    expect(loaded.controls(threadId)).toBeNull();
+    expect(() => loaded.control({ threadId, kind: 'goal', action: 'resume' })).toThrow('removed');
+    for (const child of ['old-reviewer', 'old-verdict', 'old-list']) expect(loaded.ownsLegacyChild(child)).toBe(true);
+    expect(loaded.control({ threadId, kind: 'goal', action: 'remove' }).goal).toBeNull();
+  } finally { loaded.close(); }
+  const input = { objective: 'Do not start this', review: true };
+  expect(await thrown(client.call('threads.activity.set', { threadId, goal: input }))).toThrow('removed');
+  expect(h.core.journal.listTurns(threadId)).toHaveLength(0);
+});
+
 test('paused activity writes nothing when loaded or closed again', async () => {
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);

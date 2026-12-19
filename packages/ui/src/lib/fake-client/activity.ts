@@ -108,6 +108,7 @@ function activityAttachments(ctx: FakeContext, thread: Thread, params: ActivityS
 }
 
 function validateGoal(goal: GoalInput): RpcFailure | null {
+  if (goal && (goal as { review?: unknown }).review === true) return refusal('reviewed goals were removed; start a plain /goal instead', { field: 'goal.review', expected: 'absent or false' });
   if (goal !== null && !goal.objective?.trim()) return new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'goal.objective must be non-empty text' });
   return null;
 }
@@ -144,6 +145,7 @@ function validateControl(thread: Thread, params: ActivityControl): ThreadActivit
   const item = activity?.[params.kind];
   if (!activity || !item) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `this thread has no ${params.kind}` });
   if (params.action === 'complete' && params.kind !== 'goal') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'only a goal can be completed' });
+  if (params.action === 'resume' && params.kind === 'goal' && activity.goal?.retired) throw refusal('Reviewed goals were removed. Remove this goal or start a new /goal.', { reason: 'retired' });
   if (params.action === 'resume' && params.kind === 'loop' && activity.loop?.maxIterations && activity.loop.iterations >= activity.loop.maxIterations) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'this loop has finished all its iterations' });
   return activity;
 }

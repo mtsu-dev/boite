@@ -21,6 +21,7 @@ export const strings = {
     taskCount: '{done}/{total} tasks',
     goalDescription: 'Keep working toward an objective',
     loopDescription: 'Repeat a task a set number of times or on a schedule',
+    goalRemoved: 'Reviewed goals were removed. Use /goal followed by an objective.',
     goalUsage: 'Use /goal followed by an objective.',
     loopUsage: 'Use /loop 2 prompt for two iterations, or /loop 5m prompt for a schedule. Choose 1 to 1000 iterations.',
     intervalError: 'Loop intervals must be between 1 second and 24 hours.',

@@ -11,6 +11,10 @@ test('goal and loop commands preserve text and parse duration units', () => {
   expect(activityCommand('/loop 2x Check the build')).toEqual({ loop: { prompt: 'Check the build', intervalMs: 0, maxIterations: 2 } });
   expect(activityCommand('/loop 1.5s Check the build')).toEqual({ loop: { prompt: 'Check the build', intervalMs: 1500 } });
   expect(activityCommand('/loop teste une loop de 2 itération ou tu dis le mot pong')).toEqual({ loop: { prompt: 'teste une loop de 2 itération ou tu dis le mot pong', intervalMs: 0, maxIterations: 2 } });
+  for (const old of ['/goal2 fix', '/goal-reviewed fix']) {
+    expect(isActivityCommand(old)).toBe(true);
+    expect(() => activityCommand(old)).toThrow('removed');
+  }
   expect(activityCommand('/goalkeeper test')).toBeNull();
   expect(activityCommand('ordinary message')).toBeNull();
 });

@@ -126,6 +126,14 @@ test('the X on a loop whose turn runs stops that turn as it takes the loop off t
   await vi.waitFor(() => expect(document.querySelector('[data-testid=activity-loop]')).toBeNull());
 });
 
+test('a retired goal can be cleared but has no resume or reply action', () => {
+  render({ goal: { objective: 'Migrate', status: 'paused', iterations: 1, error: 'Removed', blocked: true, retired: true }, loop: null, tasks: [] });
+  expect(document.querySelector('[data-testid=activity-goal-resume]')).toBeNull();
+  expect(document.querySelector('[data-testid=activity-goal-blocked]')).toBeNull();
+  expect(document.querySelector('[data-testid=activity-goal]')?.textContent).toContain('Migrate');
+  expect(document.querySelector('[data-testid=activity-goal-finish]')).not.toBeNull();
+});
+
 test('a blocked goal asks for an answer and its reply button focuses the composer', () => {
   const box = document.createElement('textarea');
   box.dataset.testid = 'composer-input';

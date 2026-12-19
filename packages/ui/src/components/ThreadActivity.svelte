@@ -25,7 +25,7 @@
   let goal = $derived(shownGoal?.dismissed && visible ? null : shownGoal);
   let loop = $derived(shownLoop);
   /** The agent stopped on a blocker: the user's next message is its answer and resumes the goal. */
-  let blocked = $derived(goal?.status === 'paused' && goal.blocked === true);
+  let blocked = $derived(goal?.status === 'paused' && !goal.retired && goal.blocked === true);
   let done = $derived(tasks.filter((task) => task.status === 'completed').length);
   let current = $derived(tasks.find((task) => task.status === 'in_progress')?.text ??
     (done === tasks.length ? strings.activity.allTasksDone : strings.activity.waitingTasks));
@@ -135,7 +135,7 @@
             {#if 'objective' in entry}{entry.objective}{:else}{iteration(entry.iterations, entry.maxIterations)}{/if}
           </span>
           {#if !waiting}<span class="meta status ui-label-box" class:live={entry.status === 'active'}><span class="ui-label">{kind === 'goal' ? strings.activity.goalState[entry.status] : strings.activity[entry.status]}</span></span>{/if}
-          {#if entry.status !== 'complete'}
+          {#if entry.status !== 'complete' && !(kind === 'goal' && goal?.retired)}
             {@const action = entry.status === 'active' ? 'pause' : 'resume'}
             {@const stops = kind === 'loop' && loopTurn}
             <!-- A new button for each action: WebKitGTK keeps showing the tooltip of a title changed in place.

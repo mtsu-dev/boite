@@ -112,7 +112,7 @@
                 <span class="clamp" class:whole={wholeObjective}>{goal.objective}</span>
               </button>
               <span class="entry-meta">
-                {#if goal.status === 'paused' && goal.blocked}
+                {#if goal.status === 'paused' && !goal.retired && goal.blocked}
                   <span class="state blocked ui-label-box" title={strings.activity.blockedHint} data-testid="tasks-goal-blocked"><span class="ui-label">{strings.activity.blocked}</span></span>
                 {:else}
                   <span class="state ui-label-box" class:live={goal.status === 'active'}><span class="ui-label">{strings.activity[goal.status]}</span></span>
