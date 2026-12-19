@@ -1,6 +1,6 @@
 import { ACTIVE_THREAD_STATUSES } from '@boite/contracts';
-import { join, resolve } from 'node:path';
-import type { HarnessUpdate, OsProfile, ProviderDescriptor, ProviderId, ProviderInstall, ProviderSelfUpdate, ThreadId } from '@boite/contracts';
+import { join } from 'node:path';
+import type { HarnessUpdate, ProviderId, ProviderInstall, ProviderSelfUpdate, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { notFound, refused } from '../errors.ts';
@@ -8,7 +8,7 @@ import { providerAgentDir } from '../paths.ts';
 import type { InstallOutcome } from './install.ts';
 import { npmCli, type NpmCommand } from './npm.ts';
 import { UpdateUndone, installKeepingStart, npmLatest, npmUpdate, runNpmUpdate, type NpmUpdate } from './update-npm.ts';
-import { profileFor, programBehindWrappers, resolveCommand } from './resolve.ts';
+import { programBehindWrappers, resolveCommand } from './resolve.ts';
 import { BACKGROUND_LIMIT_MS, backgroundHolders, resumeCut, withCut } from './update-background.ts';
 import { readReadings, readSkips, writeReadings, writeSkips, type Entry } from './update-readings.ts';
 import { resumeAfterUpdate, resumePostponed, resumeUnwaited, type Resume } from './update-resume.ts';
@@ -19,7 +19,7 @@ import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, upToDate } from './install-
 import { logUpdate } from './install-log.ts';
 import { capture, failureSummary, stuckReason } from './update-output.ts';
 import { NPM_REGISTRY, replaceStandalone, STANDALONE_IDLE_MS, STANDALONE_WAIT_MS, standaloneRelease, type StandaloneRelease } from './update-standalone.ts';
-import { assertNpmWritable, inside, programIdentity, updaterEnv, whoRuns } from './update-program.ts';
+import { assertNpmWritable, inside, updateTarget, updaterEnv, whoRuns, type Target } from './update-program.ts';
 
 export { inside, readVersion };
 
@@ -64,6 +64,7 @@ function updateThreadId(providerId: ProviderId): string {
 interface Drain {
   target: Target;
   before: Entry;
+  automatic: boolean;
   phase: 'background' | 'pause' | 'idle' | 'run';
   limit: ReturnType<typeof setTimeout> | null;
   resume: ReturnType<typeof Promise.withResolvers<Resume | null>>;
@@ -73,14 +74,6 @@ interface Drain {
   bound: ReturnType<typeof setTimeout> | null;
   /** The agents released with background work still running, and that work, resumed after the update. */
   cut: Map<ThreadId, string>;
-}
-
-interface Target {
-  descriptor: ProviderDescriptor;
-  profile: OsProfile;
-  route: HarnessUpdate['route'];
-  /** The copy the route runs now, links followed: on the self route, the one behind a wrapper first on PATH. */
-  program: string;
 }
 
 /**
@@ -123,7 +116,7 @@ export class HarnessUpdates {
     core.providers.installs.onSettled((outcome) => this.#installSettled(outcome));
     // A turn that ends, or background work that ends, may be the last thing an update waits for.
     core.bus.onAny((name) => {
-      if ((name === 'turn.finished' || name === 'thread.background') && this.#drains.size > 0) setTimeout(() => this.#advanceAll(), 0);
+      if ((name === 'turn.finished' || name === 'thread.background' || name === 'settings.updated' || name === 'providers.updated') && this.#drains.size > 0) setTimeout(() => this.#advanceAll(), 0);
     });
   }
 
@@ -163,8 +156,13 @@ export class HarnessUpdates {
         moved ||= entry.route === 'self';
       }
     }
+    const automatic = this.#core.settings.get().autoUpdateHarnesses;
     for (const summary of this.#core.providers.list().loaded) {
       const id = summary.id;
+      // A recent check may predate this install, or have missed a program whose major is still being read.
+      if (automatic && !this.#entries.has(id) && (this.#targetOf(id) !== null || this.#core.providers.pendingVersion(id))) {
+        this.#lastCheckAt = null;
+      }
       if (this.#core.providers.installs.installedVersion(id) === null) continue;
       const target = this.#targetOf(id);
       const previous = this.#entries.get(id);
@@ -174,7 +172,8 @@ export class HarnessUpdates {
       this.#entries.set(id, { route: 'managed', ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
       changed = true;
     }
-    if (moved) this.#lastCheckAt = null;
+    // Revalidate an outstanding offer on this machine before acting on it after restart.
+    if (moved || (automatic && this.#snapshot().some(row => row.pending && row.state === 'idle'))) this.#lastCheckAt = null;
     if (!changed) return;
     this.#writeReadings();
     this.#emit();
@@ -226,11 +225,12 @@ export class HarnessUpdates {
   async update(providerId: ProviderId, automatic = false): Promise<HarnessUpdate> {
     this.#assertOpen();
     this.#core.policy.assert(this.#core.policy.update('agents') === 'off', 'updates.agents', providerId);
-    const target = this.#targetOf(providerId);
-    if (target === null) throw refused(`${providerId} has no update Boite can run on this machine`, { providerId });
     // A check in flight writes its reading when it lands: an update started under it
     // would be written over as idle, and a second updater could then start.
     if (this.#checking !== null) await this.#checking.catch(() => {});
+    this.#assertOpen();
+    const target = this.#targetOf(providerId);
+    if (target === null) throw refused(`${providerId} has no update Boite can run on this machine`, { providerId });
     let entry = this.#entries.get(providerId);
     // A reading kept from before a restart may name a route this machine no longer
     // takes, or a program PATH no longer finds.
@@ -273,7 +273,7 @@ export class HarnessUpdates {
     }
     // Turns of this agent in flight pause between two tool calls rather than refuse the update.
     const held = automatic && backgroundHolders(this.#core, providerId).size > 0;
-    const drain: Drain = { target, before: entry, phase: held ? 'background' : 'pause', limit: null, resume: Promise.withResolvers(), waitingFor: 0, forced: !automatic, bound: null, cut: new Map() };
+    const drain: Drain = { target, before: entry, automatic, phase: held ? 'background' : 'pause', limit: null, resume: Promise.withResolvers(), waitingFor: 0, forced: !automatic, bound: null, cut: new Map() };
     this.#drains.set(providerId, drain);
     this.#entries.set(providerId, { ...entry, state: 'updating', message: null });
     // Work an agent starts in the background later holds it too, never past the limit.
@@ -337,11 +337,10 @@ export class HarnessUpdates {
     if (version === null) delete this.#skips[providerId];
     else this.#skips[providerId] = version;
     writeSkips(this.#core.dataDir, this.#skips);
+    if (version !== null && this.#drains.get(providerId)?.before.latest === version) this.#advance(providerId);
     this.#emit();
     return this.#describe(providerId)!;
   }
-
-  // ---------------------------------------------------------------------
 
   #schedule(delay: number): void {
     if (this.#closed) return;
@@ -360,8 +359,8 @@ export class HarnessUpdates {
       // A check started by hand since the timer was armed already counts.
       const recent = this.#lastCheckAt !== null && Date.now() - this.#lastCheckAt < CHECK_EVERY_MS - BUSY_RETRY_MS;
       if (!recent) {
-        // Reading every agent while a turn runs competes with it: wait for a quiet moment.
-        if (this.#anyBusy()) {
+        // A notification-only check can wait. Automatic installs already wait for their own turns.
+        if (!this.#core.settings.get().autoUpdateHarnesses && this.#anyBusy()) {
           this.#schedule(BUSY_RETRY_MS);
           return;
         }
@@ -370,7 +369,7 @@ export class HarnessUpdates {
       if (this.#closed || this.#core.stopping) return;
       if (this.#core.settings.get().autoUpdateHarnesses) {
         for (const update of this.#snapshot()) {
-          if (!update.pending) continue;
+          if (!update.pending || update.state !== 'idle') continue;
           // A turn in flight pauses at its next tool boundary for it, and goes on after.
           await this.update(update.providerId, true).catch((error: unknown) => {
             this.#core.log('warn', `automatic update of ${update.providerId}: ${error instanceof Error ? error.message : String(error)}`);
@@ -391,23 +390,14 @@ export class HarnessUpdates {
     // A provider turned off is never asked its version and never updated.
     if (descriptor === undefined || summary === undefined || !summary.available || summary.enabled === false) return null;
     if (this.only !== null && !this.only.has(providerId)) return null;
-    const profile = profileFor(descriptor);
-    if (profile === undefined) return null;
-    const command = resolveCommand(profile);
-    const managedDir = resolve(this.#core.providers.installs.currentDir(providerId));
-    // A release on disk under `current` is what makes the route managed, whatever
-    // the install card is doing: an update under way or a failed one still leave it there.
-    const runsManaged =
-      this.#core.providers.installs.installedVersion(providerId) !== null &&
-      command !== null &&
-      inside(managedDir, resolve(command.executable));
-    if (runsManaged && profile.install !== undefined) return { descriptor, profile, route: 'managed', program: programIdentity(command.shown) };
-    // A download in flight belongs to the install card, not to this list.
-    if (profile.update !== undefined && command !== null) return { descriptor, profile, route: 'self', program: programIdentity(programBehindWrappers(command.shown)) };
-    return null;
+    const installs = this.#core.providers.installs;
+    return updateTarget(descriptor, installs.currentDir(providerId), installs.installedVersion(providerId) !== null);
   }
 
   async #runCheck(): Promise<HarnessUpdate[]> {
+    // OpenCode 1 and 2 can share a command name. Until its major is known neither may be available.
+    await this.#core.providers.settle(this.versionTimeoutMs);
+    this.#assertOpen();
     const targets = this.#core.providers
       .list()
       .loaded.map((summary) => this.#targetOf(summary.id))
@@ -739,6 +729,27 @@ export class HarnessUpdates {
   #advance(providerId: ProviderId): void {
     const drain = this.#drains.get(providerId);
     if (drain === undefined || drain.phase === 'run' || this.#closed) return;
+    if (drain.automatic) {
+      // Background work may have held this update for hours. Never apply the offer to another install.
+      const current = this.#targetOf(providerId);
+      const changed = current?.route !== drain.target.route || current.program !== drain.target.program;
+      if (changed || !this.#core.settings.get().autoUpdateHarnesses || this.#skips[providerId] === drain.before.latest) {
+        if (drain.limit !== null) clearTimeout(drain.limit);
+        if (drain.bound !== null) clearTimeout(drain.bound);
+        this.#drains.delete(providerId);
+        for (const threadId of this.#runningThreads(providerId)) this.#core.threads.runner.cancelPause(threadId);
+        drain.resume.resolve(resumeUnwaited(drain.target.descriptor.name));
+        if (changed) {
+          this.#entries.delete(providerId);
+          this.#lastCheckAt = null;
+          if (this.#timer !== null && current) this.#schedule(FIRST_CHECK_MS);
+        } else this.#entries.set(providerId, drain.before);
+        logUpdate(this.#core, providerId, 'finished', { state: 'cancelled', to: changed ? null : drain.before.current });
+        this.#writeReadings();
+        this.#emit();
+        return;
+      }
+    }
     // The background work ended or stopped holding the update: the turns in flight pause for it now.
     if (drain.phase === 'background' && (drain.forced || backgroundHolders(this.#core, providerId).size === 0)) {
       drain.phase = 'pause';
@@ -801,6 +812,7 @@ export class HarnessUpdates {
     if (drain.bound !== null) clearTimeout(drain.bound);
     drain.bound = null;
     drain.forced = true;
+    if (byHand) drain.automatic = false;
     const why = byHand ? 'asked by hand' : `background work still running after ${Math.round(this.backgroundLimitMs / 60000)} min`;
     this.#core.log('info', `${drain.target.descriptor.name}: ${why}; the update goes on and resumes those agents after it`);
     this.#advance(providerId);
