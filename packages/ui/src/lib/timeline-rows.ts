@@ -4,6 +4,7 @@ import { failedRun, failureKind } from './failed-attempts';
 import { writtenPlan } from './plan';
 import { textSlotEstimate } from './message-window';
 import { textRevision } from './text-revisions';
+import { partCut, settledText } from './decisions-fence';
 
 /**
  * What the timeline's window counts and measures. A message is one row, except
@@ -166,7 +167,7 @@ function textPieces(message: Message, scans: WeakMap<MessagePart, TextCutScan>, 
     if (part.type !== 'text' || part.proof || anchored?.has(index)) return;
     const text = part.text;
     if (text.length < SPLIT_FROM) return;
-    const shown = visibleAnswer(text);
+    const shown = shownText(message, part);
     // A written plan is drawn whole in its card, which copies and saves all of it.
     if (writtenPlan(shown)) return;
     let scan = scans.get(part);
@@ -229,7 +230,11 @@ export function rowEstimate(row: TimelineRow, whole: number): number {
 
 /** The text an assistant or system message shows for a part: what `AssistantMessage` draws. */
 export function shownText(message: Message, part: Extract<MessagePart, { type: 'text' }>): string {
-  return message.role === 'system' ? promptText(part) : visibleAnswer(part.text);
+  if (message.role === 'system') return promptText(part);
+  const shown = visibleAnswer(part.text);
+  // A settled answer's choices are its note, under the whole message (`lib/unasked-choices.ts`);
+  // the cut alone keeps their grammar out of the boot (`lib/decisions-fence.ts`).
+  return settledText(message, part) ? partCut(part, shown).text : shown;
 }
 
 /**

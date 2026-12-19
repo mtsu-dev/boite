@@ -69,6 +69,10 @@
   import { asksDocked, cardResume, cardedCall, failedCall, questionDocked } from '../lib/one-status';
   import { machineAway } from '../lib/machine-away';
   import { textRevision } from '../lib/text-revisions';
+  import { messageChoices } from '../lib/unasked-choices';
+  import { focusComposer } from '../lib/focus';
+  import UnaskedChoices from './UnaskedChoices.svelte';
+  import { composerShown } from '../lib/composer-reach';
 
   /**
    * An assistant or system message in the timeline: the model that wrote it,
@@ -181,6 +185,16 @@
   const toolRunning = $derived(message.parts.some(part => part.type === 'tool' && part.status === 'running') ||
     latestInTurn && store.openThread?.messages.some(current => current.turnId === message.turnId && current.role === 'assistant' && current.parts.some(part => part.type === 'tool' && part.status === 'running')));
   const isBackground = (toolId: string) => store.openThread?.background?.some((task) => task.toolId === toolId) ?? false;
+  /**
+   * The choices the agent made unasked, from every settled part of the message:
+   * one note under its body, drawn by the row that draws the message's end.
+   */
+  const choices = $derived(end === message.parts.length && !(slice && from === end - 1 && slice.end !== undefined) ? messageChoices(message) : []);
+  const composes = composerShown();
+  const takeOther = (other: string) => {
+    store.appendComposerText(threadId, fill(strings.chat.choices.prompt, { other }));
+    focusComposer({ typing: true });
+  };
   // A proposed plan is read from its call's input: a page that cut it is completed at once.
   $effect(() => {
     for (let at = from; at < end; at += 1) {
@@ -394,6 +408,7 @@
     {/if}
     {/if}
   {/each}
+  {#if choices.length}<div class="part" data-kind="choices"><UnaskedChoices {choices} onpick={composes() ? takeOther : undefined} /></div>{/if}
 </div>
 
 <style>

@@ -47,6 +47,15 @@ export const SHORT_ANSWERS = 'Answer style: brief updates. Lead with the result.
 export const CHAT_VISUALS = 'Visuals need no command: chat draws a ```mermaid fence (flowchart, sequenceDiagram, xychart-beta with "quoted" labels, pie, gantt, timeline, quadrantChart, sankey-beta, mindmap), TeX in `$$` or backslash-parens, never single `$`, and a ```view fence of HTML, SVG, CSS and script for an interactive or animated piece, drawn offline in the app\'s theme: write no fixed color. Plain lines draw too: ```steps and ```options (`title | detail`), ```bars and ```stats (`label | value | note`), a leading `* ` highlights one; prefer them to a view. Use them when asked for a visual or when a picture explains better than text.';
 
 /**
+ * The choices an agent made that the user did not ask for, said at the end of
+ * its reply in a ```decisions fence: chat draws them as one note under the
+ * answer, each other reading a button that writes it in the composer
+ * (`packages/ui/src/lib/unasked-choices.ts`). No extra model call, no hook.
+ * The bar is high on purpose: a note under every answer would be noise.
+ */
+export const UNASKED_CHOICES = 'Only when your reply rests on a choice the user did not ask for that changes what they get (scope, behaviour, data, UX; not wording, naming, file layout or obvious defaults), end it with a ```decisions fence, at most 3 lines: `what you chose | what they may have meant`.';
+
+/**
  * A conversation's agent closes its own thread in the turn its last PR merges:
  * waiting for Boite's question after the merge costs one more turn over the
  * whole history (`merged-pr-ask.ts`). Top-level conversations only: `agent.done`
@@ -145,6 +154,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.desktop', group: 'agent', editable: true, text: 'Run GUI apps with `boite desktop help`.' },
   { id: 'agent.visuals', group: 'agent', editable: true, text: CHAT_VISUALS },
   { id: 'agent.view', group: 'agent', editable: true, text: VIEW_GUIDE_LINE },
+  { id: 'agent.decisions', group: 'agent', editable: true, text: UNASKED_CHOICES },
   { id: 'agent.ask', group: 'agent', editable: true, text: '`boite ask` delivers replies asynchronously. Keep working on independent tasks; silence grants no approval. For sign-in, use `--open <url>`, name the site and why, offer "Signed in" and "Skip".' },
   { id: 'agent.secrets', group: 'agent', editable: true, text: 'Open a requested Secret Drop first with `boite secret ask <NAME> --why <reason>`. Keep secrets out of chat. `boite secret write|run|pipe <ref>`: RAM, user-picked lifetime.' },
   { id: 'agent.state', group: 'agent', editable: true, text: '`boite state` reads the UI state. `boite settings [mochi]` reads settings or asks for changes with a card. `boite settings mochi create` creates a requested mochi.' },

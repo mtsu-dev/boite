@@ -1,8 +1,9 @@
+import { inlineGroups } from '@boite/contracts';
 import type { Message, MessagePart, MoveNotice, NewConversationNotice, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
 import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, blockText, continuesOrderedList, listLine, trailingOrderedList, type ListMarker } from './markdown';
 import { FenceScan, fenceLanguage, openFence } from './fences';
-import { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer } from './answer-text';
-export { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer };
+import { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, markerless, type AnswerReader } from './answer-text';
+export { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, type AnswerReader };
 
 export function messagePreview(message: Message): string {
   return message.parts.filter((part): part is Extract<MessagePart, { type: 'text' }> => part.type === 'text').map(part => promptText(part)).join(' ').trim();
@@ -93,6 +94,7 @@ export class ParagraphScan {
   #read = 0;
   #searched = 0;
   #previous = '';
+  #finished = false;
   #epoch: object | undefined;
   #start = 0;
   // ParagraphScan never splits inside a fenced block: keeping FenceScan here
@@ -162,8 +164,13 @@ export class ParagraphScan {
 
   /** An epoch is supplied only by a writer that records appends and rotates it on replacement. */
   blocks(text: string, live: boolean, epoch?: object): string[] {
+    if (!live && this.#finished && text === this.#previous && this.#result) return this.#result;
+    // Once the answer is complete we can tell which formula and table lines
+    // consumed apparent fences. Rebuild those paragraphs before placing files.
+    const complete = !live && (text.includes('$$') || text.includes('\\[') || text.includes('|'))
+      ? inlineGroups(text.split(/\r?\n/)).code : undefined;
     const append = epoch !== undefined && epoch === this.#epoch && text.length >= this.#previous.length;
-    if ((epoch !== undefined && epoch !== this.#epoch) || (!append && !text.startsWith(this.#previous))) {
+    if (complete || this.#finished || (epoch !== undefined && epoch !== this.#epoch) || (!append && !text.startsWith(this.#previous))) {
       this.#read = 0;
       this.#searched = 0;
       this.#start = 0;
@@ -175,17 +182,19 @@ export class ParagraphScan {
       this.#drawing = new DrawingScan(this.#rich);
       this.#drawAt = -1;
     }
+    this.#finished = !live;
     this.#previous = text;
     this.#epoch = epoch;
-    let offset = this.#read;
+    let offset = this.#read, row = 0;
     let grew = false;
     for (let end = text.indexOf('\n', this.#searched); end !== -1; end = text.indexOf('\n', offset)) {
       const start = offset;
       const line = text.slice(offset, end);
       if (this.#drawAt < 0 && this.#drawing.line(line)) this.#drawAt = offset;
       offset = end + 1;
-      this.#fences.line(line);
-      if (!this.#fences.inside && !line.trim()) {
+      if (!complete) this.#fences.line(line);
+      const inside = complete ? complete[row++] : this.#fences.inside;
+      if (!inside && !line.trim()) {
         if (start > this.#start) {
           this.#completeBlock(text, offset);
           grew = true;
@@ -211,7 +220,7 @@ export class ParagraphScan {
 /** The fences `lib/rich-markdown.ts` draws, or a formula on lines of its own (`lib/markdown.ts`), in any rendering. */
 const DRAWN = new Set(['mermaid', 'math', 'view']);
 /** The fences it draws only in rich rendering: `lib/native-blocks.ts`. */
-const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats']);
+const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats', 'decisions']);
 const DISPLAY_MATH = /^(?:\$\$|\\\[)/;
 
 /**
@@ -263,7 +272,7 @@ class DrawingScan {
     // Mirrors `renderMarkdown`: a fence indented under an open list item is
     // code inside the item, never a drawing, but its lines are still code.
     const fence = openFence(line);
-    if (fence && this.#inList && LIST_CONT.test(line)) {
+    if (fence && (ITEM.test(line) || (this.#inList && LIST_CONT.test(line)))) {
       if (complete) this.#fences.line(line);
       return false;
     }
@@ -340,7 +349,7 @@ export function lastAnswerTurn(timeline: readonly Message[], folds: ReadonlyMap<
     if (message.role === 'user' || newConversationOf(message) || folds.has(message.id) || (message.turnId !== null && empty.has(message.turnId))) continue;
     const turn = turns.find(current => current.id === message.turnId);
     if (!turn || turn.execution?.operation === 'keepalive' || turn.status === 'queued' || turn.status === 'running') continue;
-    if (turn.status !== 'done' && !hasTurnAnswer(timeline, turn.id)) { empty.add(turn.id); continue; }
+    if (turn.status !== 'done' && !hasTurnAnswer(timeline, turn.id, markerless)) { empty.add(turn.id); continue; }
     return turn.id;
   }
   return null;

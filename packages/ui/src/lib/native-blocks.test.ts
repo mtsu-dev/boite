@@ -154,3 +154,12 @@ test('each kind draws its own structure with list semantics, highlight ARIA and 
   expect(stats.querySelector('.md-accent .md-stat-value')?.textContent).toBe('180 ms');
   expect(stats.classList.contains('md-has-accent')).toBe(true);
 });
+
+test('a decisions block read outside an answer is titled as the note an answer draws, its other reading as the detail', () => {
+  const items = parseNative('decisions', 'Kept A | Drop A\nRead B as C')!;
+  expect(items).toEqual([{ accent: false, title: 'Kept A', detail: 'Drop A' }, { accent: false, title: 'Read B as C' }]);
+  const note = drawNative('decisions', items);
+  expect(note.querySelector('.md-decisions-title')!.textContent).toBe("Choices you didn't ask for");
+  expect([...note.querySelectorAll('.md-decision .md-native-detail')].map(detail => detail.textContent)).toEqual(['Drop A']);
+  expect(parseNative('decisions', 'A | B | C')).toBeNull();
+});

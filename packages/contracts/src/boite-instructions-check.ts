@@ -22,6 +22,7 @@ export const EDITABLE_BOITE_INSTRUCTION_IDS = [
   'agent.desktop',
   'agent.visuals',
   'agent.view',
+  'agent.decisions',
   'agent.ask',
   'agent.secrets',
   'agent.state',

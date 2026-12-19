@@ -201,7 +201,7 @@ test('a memory pass past its target moves a domain into its notebook and leaves 
 
 test('recall finds a word in notebooks, older notes, earlier conversations and desk answers, never the current conversation or another mochi', async () => {
   let desk = '';
-  const d = driver((_, threadId) => ({ text: threadId === desk ? 'The zanzibar audit is done.' : 'Noted.' }));
+  const d = driver((_, threadId) => ({ text: threadId === desk ? 'The zanzibar audit is done.\n\n![](audit.png)' : 'Noted.' }));
   const { h, client, ask } = await core(d);
   const { agent, threadId } = await makeAgent(h, client);
   const other = await makeAgent(h, client, { name: 'Bea' });
@@ -216,13 +216,15 @@ test('recall finds a word in notebooks, older notes, earlier conversations and d
   await client.call('agents.notebook.note', { agentId: agent.id, name: 'travel', text: 'The zanzibar key is in the blue box' });
   writeFileSync(join(brain.path, 'memories-archive.md'), '# Archived memories\n\n## 2026-09-14 Trips\n- zanzibar visa renewed\n');
   ({ threadId: desk } = await echoThread(h, client, 'Audit'));
+  writeFileSync(join(h.dataDir, 'audit.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
   await ask(desk, 'Run the zanzibar audit');
+  expect(h.core.threads.get(desk).messages.at(-1)?.parts[0]?.type).toBe('artifact');
   await client.call('agents.watch', { agentId: agent.id, watchThreadId: desk, watched: true });
 
   const found = await botCommand(client, threadId, ['recall', 'zanzibar']) as { hits: string[] };
   const day = new Date().toISOString().slice(0, 10);
   expect(found.hits.toSorted()).toEqual([
-    `${day} desk thread ${desk} "Audit": The zanzibar audit is done.`,
+    `${day} desk thread ${desk} "Audit": The zanzibar audit is done. ![](audit.png)`,
     `${day} earlier conversation (asked): Where did we hide the zanzibar key?`,
     `${day} notebook travel: - ${day} The zanzibar key is in the blue box`,
     '2026-09-14 older notes: - zanzibar visa renewed',

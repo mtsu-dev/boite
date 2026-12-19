@@ -446,6 +446,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   deviceStream: bool('deviceStream') as FieldRule<'deviceStream'>,
   codexComputerUse: bool('codexComputerUse') as FieldRule<'codexComputerUse'>,
   dexterPointer: bool('dexterPointer') as FieldRule<'dexterPointer'>,
+  decisionsNote: bool('decisionsNote') as FieldRule<'decisionsNote'>,
   incidents: bool('incidents') as FieldRule<'incidents'>,
   dexterPointerUrl: value => {
     if (value === null) return null;

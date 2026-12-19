@@ -43,6 +43,10 @@ export const fr: Translation = {
       title: 'Audio brut',
       hint: 'Un modèle qui accepte le son reçoit l\'enregistrement lui-même en note vocale, et entend votre ton en plus de vos mots. Choisissez-le par appareil avec Audio brut dans Réglages, Voix. Pas encore prêt pour un usage quotidien'
     },
+    'decisions-note': {
+      title: 'Choix que vous n’avez pas demandés',
+      hint: 'Quand une réponse repose sur un choix que vous n’avez pas demandé, l’agent ajoute une courte note : une pastille sous la réponse qui s’ouvre sur chaque choix et l’autre lecture, que vous mettez dans la zone de saisie d’un appui. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
     'dexter-pointer': {
       title: 'Pointeur Dexter',
       hint: 'Permet aux agents de demander à un serveur Dexter-1 que vous faites tourner de bouger la souris sur le bureau Linux privé de boite desktop, pour une cible que l’arbre d’accessibilité n’atteint pas. Les images de ce bureau partent vers le serveur. S’applique à cette machine. Pas encore prêt pour un usage quotidien'

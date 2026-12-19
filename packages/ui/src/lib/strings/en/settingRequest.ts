@@ -110,6 +110,7 @@ export const strings = {
       deviceStream: 'Live device stream',
       codexComputerUse: 'Codex Computer Use',
       dexterPointer: 'Dexter pointer',
+      decisionsNote: "Choices you didn't ask for",
       discordPresence: 'Discord rich presence',
       cacheKeepalive: 'Keep the prompt cache warm',
       autoGoals: 'Automatic goals',

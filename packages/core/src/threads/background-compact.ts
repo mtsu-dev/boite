@@ -72,6 +72,7 @@ interface Source {
   entry: string;
   /** Where the summary ends: after a turn, or inside one at a step boundary. */
   anchor: TailAnchor;
+  fork: PartPlace | null;
   /** The context when the copy started. */
   tokens: number;
 }
@@ -498,7 +499,7 @@ export class BackgroundCompaction {
     const copy: Copy = {
       source: {
         sessionId: checkpoint.sessionId, generation: thread.sessionGeneration ?? 0, providerId: thread.providerId, accountId: thread.accountId,
-        model: thread.model, cwd: thread.cwd, entry: checkpoint.entry, anchor, tokens,
+        model: thread.model, cwd: thread.cwd, entry: checkpoint.entry, anchor, fork: anchor.afterPart ?? this.#lastPart(thread.id, anchor.turnId), tokens,
       },
       policy: this.policy(thread),
       protocol: provider.protocol,
@@ -696,7 +697,7 @@ export class BackgroundCompaction {
     const now = Date.now();
     const generation = (thread.sessionGeneration ?? 0) + 1;
     const next = this.#swapped(thread, ready, generation, now);
-    const divider = this.#divider(thread.id, this.#core.journal.lastTurn(thread.id)?.id ?? newId('trn_'), contextTokens(thread.context), ready.postTokens, now);
+    const divider = this.#divider(thread.id, this.#core.journal.lastTurn(thread.id)?.id ?? newId('trn_'), contextTokens(thread.context), ready.postTokens, now, copy.source.fork);
     const { anchor } = copy.source;
     // A transcript that took what came after the fork whole holds the history through the last turn: no text tail.
     const last = this.#core.journal.lastTurn(thread.id)?.id;
@@ -709,6 +710,7 @@ export class BackgroundCompaction {
     }, () => {
       this.#core.journal.putThread(next);
       this.#core.journal.putMessage(divider);
+      this.#core.journal.deleteSetting(`account-sessions:${thread.id}`);
       this.#core.journal.setSetting(`${COMPACTION_TAIL_PREFIX}${thread.id}`, tail);
       this.#noteTotals(thread.id, generation, ready);
     });
@@ -727,7 +729,7 @@ export class BackgroundCompaction {
     const now = Date.now();
     const generation = (thread.sessionGeneration ?? 0) + 1;
     const next = this.#swapped(thread, ready, generation, now);
-    const divider = this.#divider(thread.id, turn.id, live.tokens, ready.postTokens, now);
+    const divider = this.#divider(thread.id, turn.id, live.tokens, ready.postTokens, now, copy.source.fork);
     const { anchor } = copy.source;
     this.#core.journal.append({
       type: 'thread.compacted.background', threadId: thread.id, version: 1,
@@ -738,6 +740,7 @@ export class BackgroundCompaction {
     }, () => {
       this.#core.journal.putThread(next);
       this.#core.journal.putMessage(divider);
+      this.#core.journal.deleteSetting(`account-sessions:${thread.id}`);
       // The tail goes with the swap: an older marker has nothing left to carry.
       this.#core.journal.deleteSetting(`${COMPACTION_TAIL_PREFIX}${thread.id}`);
       // Read only when the turn ends with no totals of the compacted session.
@@ -798,10 +801,10 @@ export class BackgroundCompaction {
   }
 
   /** The divider where the summary took over. */
-  #divider(threadId: ThreadId, turnId: TurnId, preTokens: number | null, postTokens: number | null, now: number): Message {
+  #divider(threadId: ThreadId, turnId: TurnId, preTokens: number | null, postTokens: number | null, now: number, fork: PartPlace | null): Message {
     return {
       id: newId('msg_'), threadId, turnId, role: 'system',
-      parts: [{ type: 'compaction', trigger: 'auto', preTokens, postTokens, background: true }],
+      parts: [{ type: 'compaction', trigger: 'auto', preTokens, postTokens, background: true, ...(fork && { fork }) }],
       state: 'complete', createdAt: now,
     };
   }

@@ -13,8 +13,9 @@ Look at the machine name before changing a setting for its agents.
 | [Session import](conversations.md#import-a-claude-code-or-codex-session) opens an existing Claude Code or Codex session. | [Background compaction](context.md#automatic-compaction) can summarize a copy while you work. |
 | [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
 | [Design canvas](design.md) opens artboards in the panel. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
-| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
+| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Choices you didn't ask for](#choices-you-didnt-ask-for) puts a note under an answer when the agent picked something for you. |
 | | [Incidents](panel.md#incidents) lets you and your agents track problems by project. |
+| | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 
 ## Where they exist
 
@@ -65,6 +66,27 @@ apps through its Codex Computer Use instead of a virtual desktop. Turn on
 Computer Use in the ChatGPT app first, then Codex Computer Use here. Each app
 an agent uses asks you on a card first. On Windows the agent takes the mouse
 and keyboard while it acts. Details: [devices](devices.md#codex-computer-use).
+
+## Choices you didn't ask for
+
+An agent sometimes settles something you left open: it reads an ambiguous
+request one way, leaves part of the work out, adds a behaviour or skips a
+step. With this switch on, the machine's agents end such an answer with a short
+list of those choices, three at most, and only the ones that change what you
+get. Under the answer a small pill counts them, such as 2 choices you didn't
+ask for. Press it to see each choice beside the other reading the agent
+turned down. Pressing an other reading writes "Take the other reading: ..."
+in the message box without sending it, so you can send it or change it first.
+An answer where the agent chose nothing unasked shows no pill.
+
+1. In Settings, Experiments, under For agents, turn on Choices you didn't ask
+   for.
+2. New conversations get the instruction, open ones when their agent next
+   starts a fresh session. You can reword it in Settings, Boite instructions.
+
+Turning the switch off stops the instruction. Notes already written stay
+under their answers. Searching a conversation also finds the words of a closed
+note and opens it.
 
 ## Dexter pointer
 
