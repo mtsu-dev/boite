@@ -94,6 +94,8 @@ test('a stable channel change survives, while settings and retired previews stay
     update, 'fix: persist deviceStream across reloads', 'fix: connect scrcpy over USB',
     'feat: add a Nightly-only screen', 'feat(goals): automatic goals start off by default',
     'feat(teams): add a shared chat', 'fix: restore the DecisionsNote switch',
+    'fix: update a project category', 'fix: keep pins when duplicating an artboard',
+    'fix: open a contact request', 'fix: restore an incident report', 'fix: edit the autoGoal switch',
   ], 'test', 'test', request);
   expect(sent).toEqual([[update]]);
 });
