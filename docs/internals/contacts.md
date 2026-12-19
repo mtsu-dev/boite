@@ -360,8 +360,7 @@ machine or folder name. Projects are grouped by machine and omit drafts,
 archived projects and existing grants. The menu lists every connected owner
 machine linked to this contact, and every machine of the same
 [group](groups.md) as one of them. The shared list names the machine that
-holds each project; opening its board uses that machine's Store, even when
-two machines have the same project ID.
+holds each project, even when two machines have the same project ID.
 
 ### Projects of the other machines of the group
 
@@ -408,13 +407,6 @@ Every machine of the group has full control of the others, so a member
 believes what the linked machine says of a contact; a contact still reaches
 only what was opened to it. Both machines run a Boite that knows these
 operations: an older member refuses the grant with "update it".
-
-With the [project board](board.md) on, a contact's page shows each project
-shared with that contact as its board's four counts: to do, in progress, in
-review and done. A click opens the board in the project's last conversation.
-These counts include local cards and the explicitly associated shared cards.
-Local cards stay private. The [shared board protocol](board.md#shared-board-protocol)
-requires both endpoint owners' board consent.
 
 Every request between this owner's agents and a contact's goes through the
 [Contacts mochi](#the-contacts-mochi) of each side.
@@ -1029,13 +1021,12 @@ refused every invitation.
 ## Completion protocol
 
 The version 1 association, scoped thread/search/read service and scoped
-subscriptions are implemented in `contacts/projects.ts`. The durable board
-service is in `contacts/board.ts`, with its protocol in [board.md](board.md#shared-board-protocol).
+subscriptions are implemented in `contacts/projects.ts`.
 Host-owned compute admission and the workflow adapter are implemented in
 `contacts/compute.ts` and `workflows/shared-compute.ts`. Compute admits tool-free
 echo and protected Claude/Codex/Muse/OpenCode/pi on a host with a native boundary/helper
 and a supported permission mode. File enforcement, activity review, attested human letters and the Client/Store/fake
-transport and project/board/Contacts components are implemented. Direct and
+transport and project and Contacts components are implemented. Direct and
 group-member associations share the signed/sealed transport. Unsupported ACP
 implementations remain refused. Windows requires the native helper described
 below; macOS has no protected backend. This protocol does not claim the whole
@@ -1045,7 +1036,7 @@ roadmap is complete.
 `features.sharedProjects: 1` until its enforcing handlers exist. A contact
 negotiates `capabilities.sharedProjects: 1` and `humanLetters: 1` through sealed
 `contact.sync`; absence means legacy traffic only, never implicit consent.
-Existing unilateral grants, asks, board counts and agent letters keep their
+Existing unilateral grants, asks and agent letters keep their
 meaning. Unknown methods fail closed; a new client must not send an optional
 machine selector to an old core that would ignore it.
 
@@ -1054,7 +1045,7 @@ machine selector to an old core that would ignore it.
 Both owners first grant their selected project through Contacts. Offering
 requires the peer's negotiated `sharedProjects: 1`; an ordinary trusted contact
 cannot accept an offer. The owner of the receiving endpoint accepts explicitly.
-Offers never enable conversation reads, board consent or compute. Pending and
+Offers never enable conversation reads or compute. Pending and
 declined offers leave the existing unilateral lookup path available. Once an
 association is active, or has been revoked, lookups to that contact use the
 source project's exact active associations; unscoped peer directory/search/read
@@ -1099,7 +1090,7 @@ transcript while its member mirror is delayed. The member accepts only the
 selected gateway's mirror. Saved mirrors bind both membership epochs and do
 not survive removal and readmission as authority.
 
-The gateway creates no association, board, worker or project copy. Canonical
+The gateway creates no association, worker or project copy. Canonical
 identities remain owner/core/project/thread tuples; public thread addresses
 use the gateway and the existing member alias. Authority is never derived by
 parsing that alias. The explicit grant advertises the member's canonical core
@@ -1110,11 +1101,9 @@ separate from these project endpoints.
 
 The Contacts association control uses the project's owning Store, including
 when the grant is configured at another gateway. Remote offers and menu keys
-use all three endpoint fields, so colliding project IDs remain separate. A
-new board worker's public address comes from the scoped directory rather
-than being constructed by the UI.
+use all three endpoint fields, so colliding project IDs remain separate.
 
-Manage opens three tabs: Sharing holds board and local hosting consent,
+Manage opens three tabs: Sharing holds local hosting consent,
 Tasks holds job submission and results, and Protection holds access activity
 and file exceptions. Agent selection and host limits expand on demand. Task
 drafts survive tab changes; submitting a job folds its form, and New task
@@ -1126,7 +1115,7 @@ owner permissions on desktop and paired phones.
 `SharedProjectRef` is `(ownerCoreId, coreId, projectId)`. `ownerCoreId` is the
 contact-link identity vouching for that owner's side. `coreId` owns the selected
 project and runs its work, including on a different member of that owner's
-group. A bare project, thread, card or job ID is never a cross-machine key.
+group. A bare project, thread or job ID is never a cross-machine key.
 `SharedThreadRef` adds the canonical host-local `threadId` and a separate public
 `AgentAddress` advertised for routing that thread. The canonical key is
 `(ownerCoreId, coreId, projectId, threadId)`; aliases are not identity. Keep the
@@ -1147,13 +1136,11 @@ the selected endpoint metadata when associating, without changing legacy
 contact directories or treating a contact as an owner/group member.
 
 The owner offers one local registered project and one exact advertised remote
-endpoint with `sharedProjects.offer`. Persist a fresh association ID, both
-endpoints and the proposing project's existing execution core as immutable
-board authority. The other owner accepts or declines with
+endpoint with `sharedProjects.offer`. Persist a fresh association ID and both
+endpoints. The other owner accepts or declines with
 `sharedProjects.decide`; a trusted contact or the Contacts mochi cannot accept it. Each
-endpoint independently controls its grant revision, board consent and compute
-policy. Association does not turn on `readThreads` or compute. Both current
-project grants and explicit board consent are required for board traffic.
+endpoint independently controls its grant revision and compute policy.
+Association does not turn on `readThreads` or compute.
 Revocation is final for that association ID; associating again mints a new ID.
 
 `sharedProjects.list/get/threads/search/read` are scoped to a local source conversation
@@ -1182,7 +1169,7 @@ group-only relays to carry this bounded payload; contacts never gain access
 to `group.*`, group relays, tickets or owner tokens.
 
 Persist associations, per-endpoint access revisions, outgoing commands,
-receipts and board changes in the journal. Request IDs are unique within
+and receipts in the journal. Request IDs are unique within
 `(association, authenticated actor)`; reuse with changed content is refused.
 Transport retries get fresh envelope nonces but the same operation ID.
 Keep a canonical content fingerprint with every receipt. A transport failure
@@ -1192,7 +1179,7 @@ receipt precede acknowledgement. No timer or SDK starts for an unused feature.
 
 `sharedProjects.subscribe` is connection-owned and scoped to its local thread
 and association. `sharedProjects.changed` contains that scope and the changed
-surface kinds (`threads`, `board`, `compute`, `access`). An older core's event
+surface kinds (`threads`, `compute`, `access`). An older core's event
 without kinds invalidates all surfaces. Audit/verdict changes reread access and
 project policy without rereading threads: reviewing a directory read cannot
 recursively trigger more reads and inference. Policy changes invalidate all
@@ -1214,43 +1201,9 @@ means no renewal timer. Peer `changed` carries only kinds/revisions and scoped
 job IDs, triggering permission-checked pulls. A nonterminal job also follows its
 source through this path so terminal results reach its parent without a UI.
 
-### Board and claims
-
-Reuse `Todo.status`, `TodoGoal`, `/goal2` and the drawer board. To do is open
-without an assignment; In progress is an open assigned card; In review is
-claimed or currently reviewing; Done is the user's confirmation. Checklist
-and progress come only from the assigned host's actual goal journal, never a
-client's claimed checklist. Keep local-only todo storage and behavior intact.
-
-The authority serializes accepted commands in a durable increasing revision
-log. Edits are optimistic locally and queued durably while offline. Text and
-ordinary status edits merge field by field in authority acceptance order;
-the last accepted edit of a field wins, never a wall-clock comparison. An
-agent still cannot confirm, remove or reopen a user-confirmed Done card.
-Remove writes a permanent tombstone. Later edits/adds for that ID return
-`deleted`; recreating a task needs a new card ID. A snapshot carries surviving
-cards and tombstones; deltas carry contiguous authority revisions. Ignore
-repeated/older revisions, fetch gaps, and never turn a received projection
-back into a new local command. Compaction retains tombstones and deduplication
-evidence, including through restart or a long-offline replica.
-
-Claim is a compare-and-set against the card revision at the authority. A
-successful receipt reserves the card to one exact worker and returns a claim
-ID scoped to association, actor, card and request before any goal starts.
-Different agents can reuse a request ID without sharing a claim identity.
-Start/link the ordinary goal idempotently under
-that ID. A losing claim starts no work and removes only its own empty draft,
-as the existing board does. There is no timeout-based authority failover or
-automatic claim expiry. An unreachable authority leaves edits pending and
-claims unavailable. An uncertain worker cannot be reassigned until its host
-proves the previous execution stopped. Release first stops that captured
-execution. Goal progress accepts only the current claim's authenticated host
-and increasing host sequence, preventing stale progress from restoring a
-released/deleted card. Phone menus expose every move, confirmation and removal.
-
 ### Compute and results
 
-Compute defaults off independently of contact trust, board consent and read
+Compute defaults off independently of contact trust and read
 grants. `sharedProjects.configure` on the owning host selects its permitted
 delegation profiles, permission mode and optional host concurrency limit.
 `null` inherits host settings, not a new default ceiling. Peers receive route
@@ -1281,7 +1234,7 @@ native adapters on hosts with an available tool boundary and helper. Echo accept
 shell escape at the process boundary. A text instruction is not protection.
 
 `sharedCompute.start` names an associated host, approved profile, validated
-repository base commit, task and optional board claim, never a path, shell
+repository base commit and task, never a path, shell
 command, account or remote permission override. Bind it to the authenticated
 source conversation and host access revision. Persist a job and an admission
 reservation before calling existing delegation/scheduler/worktree machinery.
@@ -1298,9 +1251,7 @@ escape into an unrestricted child or another project.
 The requester follows only its own jobs; the host owner inspects/cancels all
 jobs on this association. Remote steering is an external agent letter, never
 an answer to a host permission card. Cancellation closes active jobs; cancelling
-an already completed or failed job preserves its history. Releasing a board
-claim durably closes its jobs to follow-ups on the source and host, while keeping
-completed results readable across restart. Revocation closes admission, retries,
+an already completed or failed job preserves its history. Revocation closes admission, retries,
 result delivery and authority for exactly these captured job IDs, including
 terminal jobs and after restart. Keep terminal ledger entries as deduplication fences.
 Unrelated jobs and ordinary local turns continue. An offline remote host
@@ -1349,7 +1300,7 @@ mailbox delivery and retry. Human replies have no model tier or agent label.
 The initiating core trusts this provenance only from its saved, sealed group
 route; an agent RPC cannot mint it or impersonate the internal `contact` origin.
 
-`contacts/access-policy.ts` binds shared compute workers, shared board goals,
+`contacts/access-policy.ts` binds shared compute workers,
 ordinary associated conversations consuming contact mail, and their children
 to the captured checkout, association and grant revision. Before a wake, steer
 or safe-tool-boundary hook passes external text to a provider, `letter-scopes.ts`
@@ -1480,7 +1431,7 @@ never OS evidence.
 | dsh | Unavailable for shared execution. The local driver requires its own filesystem boundary. |
 | echo | Deterministic in-process provider with tool launches refused. | Default no-tools only. |
 
-`contacts/native-execution.ts` captures jobs, board claims and associated contact
+`contacts/native-execution.ts` captures jobs and associated contact
 letters before warm preparation and every attempt. Its authority callback checks
 all consumed grants, host route/account/mode/profile, checkout and exact read
 exceptions. Every authority must grant the same exception; the earliest expiry
@@ -1504,8 +1455,7 @@ index, rechecks captured file identities, disables hooks/filters/signing and
 returns a real host Git object. Model tools never see host Git metadata.
 Stop, archive, host selection changes and durable policy revocation close tools
 and tracked trusted control. A later host-admitted attempt can install a new
-capability; dropping a board goal releases the parent's process boundary, while
-its captured descendants and consumed letter history stay scoped.
+capability.
 
 Claude and echo currently implement the tool-free `sideQuestion` used by
 the activity reviewer (`contacts/review.ts`); Codex, ACP, Muse and pi do not. A reviewer on a route
@@ -1524,7 +1474,7 @@ shell, hook, MCP, extension and descendant paths before reporting support. Accou
 separate; a tool receives neither the account home nor the ambient environment.
 There is no spawn option to bypass an installed capability.
 
-`install(threadId, input, assertCurrentAuthority)` captures the job, board claim
+`install(threadId, input, assertCurrentAuthority)` captures the job
 or letter, association revisions (including additional intersected scopes),
 canonical checkout inode, selected host route, credential paths, expiry and
 exact read exceptions. It binds before its first await. Reuse the returned
@@ -1534,7 +1484,7 @@ process. Each launch and `flush(threadId)` rechecks authority and captured
 identities. `revoke(threadId)` closes every inherited binding, kills tools and
 preparation helpers, then removes the private filesystem. Retries stay refused.
 Only the trusted scope owner may `release(threadId)` after retiring the work.
-Grant/claim/job/override revocation must call `revoke`, rather than wait for a
+Grant/job/override revocation must call `revoke`, rather than wait for a
 future tool call; expiry also terminates a running namespace automatically.
 
 The private view omits classified names/content, hard links, symlinks, special
@@ -1597,7 +1547,7 @@ It verifies missing required MCP and unresolved tool names stop before any
 provider request. `protected-muse-limitations.test.ts` uses the separately
 opted-in `BOITE_TEST_MUSE_LEGACY_CLI` to retain production refusal of 1.3.0.
 `shared-access.test.ts` also exercises native Muse jobs, consumable Git commits,
-associated letters and board claims with override, stop and revocation changes.
+associated letters with override, stop and revocation changes.
 Windows and macOS do not gain this Linux backend.
 
 ### Activity review
@@ -1655,10 +1605,8 @@ revoke a newer grant, replacement association or changed configuration.
 
 The verdict and project-grant revocation commit together. Existing Contacts
 revocation rejects pending letters and provider wakes and closes reply windows;
-the shared-policy listeners fence reads, board writes, compute retries/results
-and only the captured shared workers. Board revocation removes core-tagged
-shared goals and stops their protected descendants without touching replacement
-owner activities. A durable contact/project policy hold also prevents a later
+the shared-policy listeners fence reads, compute retries/results
+and only the captured shared workers. A durable contact/project policy hold also prevents a later
 letter or a trusted contact's automatic request from reopening access. A new
 explicit owner grant clears that hold. A member without a direct contact may
 instead initiate a new owner proposal under its gateway's current grant; only
@@ -1692,7 +1640,6 @@ to owner-only.
 | Existing `artifacts.publish/view/preview`; `artifacts.read` | Local scope | Published snapshot read only | Own thread only; no contact file/preview authority |
 | `artifacts.viewCheck` | Local thread scope | Denied | Own thread; shared publication policy covers the page, embedded files, draft ticket and returned captures |
 | `sharedProjects.list/get/threads/search/read/subscribe` | Source project scope | Same scope | Own associated project; reads still need readThreads |
-| `sharedBoard.get/apply/start` | Association + board consent, start uses its local reserved worker | Same; every board action | Own association, add/edit/claim/start; no remove/Done/reopen Done |
 | `sharedCompute.models/list/get/send/cancel` | Host jobs or source scope | Follow/steer/cancel existing jobs, no admission | Own source jobs; no host policy or permission answers |
 | `sharedCompute.start` | Explicit host opt-in and supported protection | Denied | Own source project, current grant and host-approved route |
 | `sharedCompute.host` | Private persisted local host thread, for restoring host settings | Denied | Denied |
@@ -1718,9 +1665,9 @@ platform a provider can launch on.
 
 | Native host | Claude / SDK | Codex / app-server | OpenCode / ACP | pi / RPC | Muse / MSP |
 | --- | --- | --- | --- | --- | --- |
-| Linux x64, Bun 1.4.3, bubblewrap 0.13.1 | Tools, jobs/Git, board, letters | Same | Same; explicit unavailable model refused before API | Same | Same, verified 1.4.13 only |
-| Windows x64 NT 10.0.26200, Bun 1.4.3 | Tools, jobs/Git, board, letters | Same | Same; explicit unavailable model refused before API | Same | Not attested |
-| Hosted Server 2025 NT 10.0.26100 | Tools, jobs/Git, board, letters | Same | Same; explicit unavailable model refused before API | Same | Not attested |
+| Linux x64, Bun 1.4.3, bubblewrap 0.13.1 | Tools, jobs/Git, letters | Same | Same; explicit unavailable model refused before API | Same | Same, verified 1.4.13 only |
+| Windows x64 NT 10.0.26200, Bun 1.4.3 | Tools, jobs/Git, letters | Same | Same; explicit unavailable model refused before API | Same | Not attested |
+| Hosted Server 2025 NT 10.0.26100 | Tools, jobs/Git, letters | Same | Same; explicit unavailable model refused before API | Same | Not attested |
 | Linux arm64 | Backend source exists; native execution not attested | Same | Same | Same | Same |
 | macOS | No protected backend; refused | Same | Same | Same | Same |
 
@@ -1738,13 +1685,12 @@ Tailscale/Funnel acceptance is implied by these fixtures.
 | Required outcome | Executable evidence | Coverage and current limit |
 | --- | --- | --- |
 | Explicit association and allowed foreign threads | `packages/core/test/shared-projects.test.ts`; `tests/e2e/shared-cores.test.ts`: two owners associate a group member; member initiates association; `packages/ui/src/lib/fake-client.shared-projects.test.ts` | Exact colliding owner/core/project/thread IDs, private project exclusion, read/search grants, wrong source/route refusal, owner/paired/agent roles, reverse member offer and persisted association. No foreign owner RPC is created. |
-| Shared four-column board and goal | `packages/core/test/shared-board.test.ts`; `tests/e2e/shared-cores.test.ts`; `packages/ui/src/components/shared/SharedCollaboration.test.ts`; `tests/e2e/shared-collaboration.test.ts` | Atomic competing claims, receipts, field patches, offline replay/restarts, permanent deletes, protected goal start/release/progress, retained busy assignment, person/machine/agent labels and phone menus. Native goal transitions are covered in `shared-access.test.ts` for Claude/Codex/Muse/OpenCode/pi on Linux and Claude/Codex/OpenCode/pi on Windows. |
-| Host compute and actual Git consumption | `packages/core/test/shared-compute.test.ts`; `SharedCollaboration.test.ts`: reopen a host from another thread; `tests/e2e/shared-cores.test.ts`: consume an attested Git result and cancel reverse compute after member restart | Host account/profile, persisted private parent, unchanged-policy authority, contribution settings, durable job and exact result, repository/base validation, restart and captured cancellation. The source performs a real fixture-controlled fetch, object/ancestry check and cherry-pick of the returned commit. No automatic peer URL/command execution. Claude/Codex/OpenCode/pi native fixtures edit/test/commit through the production driver and consume the returned real commit on Linux and Windows. Muse 1.4.13 has native Linux job/letter/board fixtures; other ACP implementations remain refused. |
+| Host compute and actual Git consumption | `packages/core/test/shared-compute.test.ts`; `SharedCollaboration.test.ts`: reopen a host from another thread; `tests/e2e/shared-cores.test.ts`: consume an attested Git result and cancel reverse compute after member restart | Host account/profile, persisted private parent, unchanged-policy authority, contribution settings, durable job and exact result, repository/base validation, restart and captured cancellation. The source performs a real fixture-controlled fetch, object/ancestry check and cherry-pick of the returned commit. No automatic peer URL/command execution. Claude/Codex/OpenCode/pi native fixtures edit/test/commit through the production driver and consume the returned real commit on Linux and Windows. Muse 1.4.13 has native Linux job/letter fixtures; other ACP implementations remain refused. |
 | Human and agent contact mail | `packages/core/test/contact-mailboxes.test.ts`, `coordination.test.ts`; `tests/e2e/shared-cores.test.ts`; `tests/e2e/contact-messaging-ui.test.ts`, `shared-collaboration.test.ts` | Owner/paired human sends, agent impersonation refusal, recipient's configured contact name, separate provenance, both member directions, source journal and mailbox replay/restart. No external letter answers owner approval. |
 | Audit regressions and selective invalidation | `packages/core/test/contacts-review-regressions.test.ts`, `shared-projects.test.ts`, `shared-review.test.ts`, `shared-compute-journal.test.ts`; `packages/ui/src/lib/store-shared-projects.test.ts`; `tests/e2e/shared-cores.test.ts` | Contact wake/steer/hooks/history and intersected guards, transcript post-await revocation/readmission/restoration, human mailbox provenance after gateway restart at the default tier, current-revision direct/member lease teardown, access-only refresh, retained compute fences and cancellations. Claude/Codex/OpenCode/pi native associated-letter execution and ordinary warm-session retirement are covered on Linux and Windows in `shared-access.test.ts`; Muse is covered on Linux. Unsupported routes remain held. |
-| Secret file and tool boundaries | `packages/core/test/shared-access.test.ts`, `shared-review.test.ts`, `ntfs-file-ids.test.ts`; `packages/ui/src/lib/fake-client.shared-projects.test.ts` | Classified files/content, handles/symlinks, Windows path forms/identities, transfer/tickets/HTML/attachments/checkpoints, overrides and immediate revocation. All six protocols have admission checks; echo/default reports no-tools, Claude/Codex use the native boundary and OpenCode/pi have separate native adapter fixtures; Muse 1.4.13 has native job/letter/board fixtures; other ACP implementations remain refused. Dedicated `protected-windows.test.ts` fixtures establish Windows execution independently of Linux. |
-| Native Linux tool boundary | `packages/core/test/protected-execution.test.ts`; `packages/core/test/fixtures/native-protected-tool.ts` | Production registry launches an ordinary program: useful read/edit/build/child test, denied synthetic secrets/outside files/credentials and inheritable descriptors/links/children, isolated network, exact read-only overrides, immutable scope/retry/cwd, expiry/revoke/cleanup (including detached descendants), unsupported-host refusal and ordinary local process retention. Claude/Codex integration is covered by `protected-drivers.test.ts` and native `shared-access.test.ts` scenarios; Muse uses `protected-muse.test.ts` and the same native scopes. OpenCode/pi adapter behavior is covered by `protected-adapters.test.ts`, with full job/board/letter and Git integration in `shared-access.test.ts`. |
-| Native Windows tool boundary | `packages/core/test/protected-windows.test.ts`, `protected-drivers.test.ts`, `protected-adapters.test.ts`, `shared-access.test.ts` | Real Windows processes exercise useful project edits/builds/child tests, synthetic file and descriptor denial, read-only exceptions, offline networking, scope/account/mode retention, restart and captured descendant termination/identity cleanup. Claude/Codex/OpenCode/pi use native clients and deterministic local APIs for remote jobs, letters and board scopes. Muse Windows and macOS remain unverified. |
+| Secret file and tool boundaries | `packages/core/test/shared-access.test.ts`, `shared-review.test.ts`, `ntfs-file-ids.test.ts`; `packages/ui/src/lib/fake-client.shared-projects.test.ts` | Classified files/content, handles/symlinks, Windows path forms/identities, transfer/tickets/HTML/attachments/checkpoints, overrides and immediate revocation. All six protocols have admission checks; echo/default reports no-tools, Claude/Codex use the native boundary and OpenCode/pi have separate native adapter fixtures; Muse 1.4.13 has native job/letter fixtures; other ACP implementations remain refused. Dedicated `protected-windows.test.ts` fixtures establish Windows execution independently of Linux. |
+| Native Linux tool boundary | `packages/core/test/protected-execution.test.ts`; `packages/core/test/fixtures/native-protected-tool.ts` | Production registry launches an ordinary program: useful read/edit/build/child test, denied synthetic secrets/outside files/credentials and inheritable descriptors/links/children, isolated network, exact read-only overrides, immutable scope/retry/cwd, expiry/revoke/cleanup (including detached descendants), unsupported-host refusal and ordinary local process retention. Claude/Codex integration is covered by `protected-drivers.test.ts` and native `shared-access.test.ts` scenarios; Muse uses `protected-muse.test.ts` and the same native scopes. OpenCode/pi adapter behavior is covered by `protected-adapters.test.ts`, with full job/letter and Git integration in `shared-access.test.ts`. |
+| Native Windows tool boundary | `packages/core/test/protected-windows.test.ts`, `protected-drivers.test.ts`, `protected-adapters.test.ts`, `shared-access.test.ts` | Real Windows processes exercise useful project edits/builds/child tests, synthetic file and descriptor denial, read-only exceptions, offline networking, scope/account/mode retention, restart and captured descendant termination/identity cleanup. Claude/Codex/OpenCode/pi use native clients and deterministic local APIs for remote jobs and letters. Muse Windows and macOS remain unverified. |
 | Lazy review and confirmed project revoke | `packages/core/test/shared-review.test.ts`; `tests/e2e/shared-cores.test.ts`: member policy revocation without a direct contact | Tool-free deterministic verdicts, confirmation independent of inference, timeout/invalid/stale response, no-work laziness and exact local project hold. A member hold does not mutate gateway grants or obtain owner authority; a stale mirror cannot reopen it. |
 | Security and network proof | `packages/core/test/contacts.test.ts`, `contacts-group.test.ts`, `contact-mailboxes.test.ts`, `contacts-review-regressions.test.ts`, `access.test.ts`; `tests/e2e/shared-cores.test.ts`: held transcript and readmission regressions | Independent security/network passes identified three access/provenance faults, a review feedback loop, stale lease teardown and compute scan waste. Regressions cover their corrections. Per-peer SQLite expression indexes/selective materialization retain all durable job fences. The independent combined native-isolation review remains a separate gate; fixture passes do not substitute for that review. |
 | Transport and UI parity | `tests/contract/shared-projects.ts` through core/fake contract suites; fake/Store tests; `tests/e2e/shared-collaboration.test.ts` at 1440 and 390 px | Same contract and refusals, captured owning Store, canonical remote offers/addresses, connection cache fencing, leases and phone actions. No paid inference, physical phone, real Tailscale/Funnel or remote CI proof is implied. |
@@ -1753,11 +1699,11 @@ Protected ACP requires confirmed model selection before fresh and warm prompts.
 Native regressions cover refusal before any API request, including a complete
 remotely hosted job. Claude/Codex/OpenCode/pi have native Linux and
 Windows driver/control/tool fixtures proving useful edits/build/tests, forged
-tool denial, account/mode retention, associated letters/board goals, warm
+tool denial, account/mode retention, associated letters, warm
 transitions, protected stop/overrides and real Git result consumption. These run
 installed clients against deterministic local APIs without inference.
 Muse 1.4.13 proves its mandatory native-tool gate, useful execution,
-job/letter/board transitions and actual Git consumption on Linux; 1.3.0 remains
+job/letter transitions and actual Git consumption on Linux; 1.3.0 remains
 refused. Muse Windows, native macOS and live inference remain unverified.
 Windows evidence comes from its own native lane, independently of Linux. It
 builds SDK clang and MinGW helpers separately and runs the protected-tool and
@@ -1873,7 +1819,7 @@ protected execution backend.
 ### Client transport
 
 `Client.call` is generic over the domain contracts. The fake dispatch table
-exhaustively implements the shared-project, board, compute, protection and
+exhaustively implements the shared-project, compute, protection and
 human-letter RPCs in `lib/fake-client/shared-*.ts`. Fake cores must join and
 grant projects explicitly; compute fixtures register repository/base identity
 with `setSharedRepository`, then finish captured jobs with `finishSharedCompute`.
@@ -1888,17 +1834,16 @@ surfaces)`, `view(scope)`, typed `call`, `read` and `sendHuman`. Pass canonical
 project/thread refs intact and use `threadKey(ref)` for identity. Public relay
 addresses stay separate; a foreign thread ID never selects a local Store.
 Only watched scopes subscribe, with one active read and one coalesced trailing
-read. Board pages apply contiguous revisions and tombstones; a gap reloads the
-snapshot. Access invalidation rereads the displayed page so delayed review
+read. Access invalidation rereads the displayed page so delayed review
 verdicts appear even without a new access event. Reconnect drops cached results
 and leases, retaining only live consumer intent. Revocation clears that scope's
-threads, board, jobs and access page and releases its subscription.
+threads, jobs and access page and releases its subscription.
 
 `tests/contract/shared-projects.ts` runs the same association, read refusal,
-board receipt/update/delete, human provenance, host policy and revoke scenario
+human provenance, host policy and revoke scenario
 through `packages/core/test/contract.test.ts` and
 `packages/ui/src/lib/fake-client.contract.test.ts`. Additional fake/Store tests
-exercise duplicate IDs on two machines, offline board edits/cancellation,
+exercise duplicate IDs on two machines, cancellation,
 agent/phone rights, secret-text projection, exact overrides and reconnect races.
 The integrated member relay and source mailbox implementations share Contacts
 admission and transport. Their internal routes grant neither owner RPC rights

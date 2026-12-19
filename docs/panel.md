@@ -63,10 +63,9 @@ settings. A paired device can have fewer choices than the owner.
 | Subagents | The conversation's subagents and workflow runs ([subagents](subagents.md)). |
 | Messages | What the agents said to each other ([coordination](coordination.md)). |
 
-Below a divider, the menu also offers rows that open no tab: Terminal and
-Project board, drawers under the conversation (the board holds the project's
-todos in columns), and Linked conversations, a dialog that lets other agents find
-and message this conversation ([coordination](coordination.md)).
+The menu also opens Terminal in a drawer under the conversation and
+Linked conversations in a dialog where you let other agents find and
+message this conversation ([coordination](coordination.md)).
 
 ## Incidents
 
@@ -164,9 +163,8 @@ The Goal and todos tab has four sections:
   2,000 characters; a longer one stays in the field with a line saying so. A
   card marked Awaiting you waits for your confirmation: press Confirm, or Move
   back to open. To remove a todo, open its More actions menu (or right-click
-  or long-press it) and choose Remove this todo. Undo creates a card on the
-  same board with the same text and status. On a shared board, assign the new
-  card again if needed. Only you can remove a todo or mark it done.
+  or long-press it) and choose Remove this todo. Undo restores the text and
+  status. Only you can remove a todo or mark it done.
 
 ## Point the agent at a page element
 

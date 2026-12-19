@@ -61,8 +61,8 @@ or [run a server](docs/server.md).
   For work that must happen in order, use a [workflow](docs/workflows.md).
 - Put recurring work on a [mochi's schedule](docs/mochis.md). Follow its
   results in Activity and check [account limits and usage](docs/usage.md).
-- Ask a [council](docs/council.md) for independent opinions. To keep an
-  agent working until a reviewer accepts the result, set a [reviewed goal](docs/goals.md).
+- Ask a [council](docs/council.md) for independent opinions. Set a [goal](docs/goals.md)
+  to keep the agent working toward an objective across turns.
 
 The [user guide](docs/README.md) covers the current source tree. Some
 features may reach [Nightly](docs/updates.md) before the next stable release.

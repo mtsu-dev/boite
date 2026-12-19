@@ -86,7 +86,6 @@ test('every feature declared cut has one lazy entry that writes its flag in full
   const entries: Partial<Record<ExperimentId, { ui?: string; core?: string }>> = {
     'work-details': { ui: 'packages/ui/src/lib/work-entry.ts' },
     'draft-backdrop': { ui: 'packages/ui/src/lib/backdrop-entry.svelte.ts' },
-    'auto-goal': { ui: 'packages/ui/src/lib/auto-goal-entry.ts', core: 'packages/core/src/auto-goal-entry.ts' },
     contacts: { ui: 'packages/ui/src/lib/contacts-entry.ts' },
     teams: { ui: 'packages/ui/src/lib/teams-entry.ts', core: 'packages/core/src/teams-entry.ts' },
     design: { ui: 'packages/ui/src/lib/design-entry.ts', core: 'packages/core/src/design-entry.ts' },

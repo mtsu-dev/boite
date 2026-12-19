@@ -219,6 +219,6 @@ nothing. A restart of Boite also ends the way back.
 
 - [Models](models.md): what carries over when you change model.
 - [Usage](usage.md): tokens, cost and the prompt cache timer.
-- [Goals](goals.md): reviewed goals and the project board.
+- [Goals](goals.md): start, pause and resume an objective.
 - See the technical reference on [context](internals/context.md),
   [prompt cache](internals/prompt-cache.md).

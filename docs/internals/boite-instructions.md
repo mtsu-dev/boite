@@ -23,7 +23,7 @@ condition that already decides whether it is sent, and giving it a label in
 
 A block keeps its condition: `agent.done` only in a top-level conversation,
 `agent.desktop` only on Linux, `agent.ask` while asynchronous questions are on,
-`agent.goals` while automatic goals are on, `agent.decisions` while the
+`agent.decisions` while the
 `decisions-note` experiment is on, `mochi.teams` when the build runs
 Teams, `delegation.off` when subagents are off, the reminders on a request
 that names workflows, subagents or a council, and each contacts block in the

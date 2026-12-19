@@ -200,8 +200,8 @@ plugins granted that domain reach it with no change of their own.
 | `threads.write` | Creates, starts, steers, stops, renames, moves, forks, archives and deletes conversations: it spends the owner's agent quota, and writes the prompt an agent then runs under the owner's permission mode, so it is shown in red at install. Archiving keeps its guards ([Archiving](#archiving-threads)). |
 | `projects.read` | The projects' icons, file lists and changes, and the composer's skill menu. |
 | `projects.write` | Adds a folder as a project, renames or archives one. |
-| `todos.read` | The project boards, read only. |
-| `todos.write` | Adds, updates and removes cards. |
+| `todos.read` | Project todos, read only. |
+| `todos.write` | Adds, updates and removes todos. |
 | `agents.read` | Agents, delegations, workflows, teams and councils, read only. |
 | `agents.write` | Opens agents, posts to teams and councils, sends and stops delegations, controls workflows. |
 | `files.read` | Git status and diffs, the files of a project and their content. |
@@ -269,8 +269,7 @@ A plugin passes the same checks as a paired device (`deviceBound` in
 to the projects and never credential files or Boite's data folder, a project
 folder it adds held to the same rules, the working tree's diff against HEAD
 only, the last quota reading only, a desktop, device or window only of a
-conversation it subscribed to, no workflow retry or resume. It neither reads
-nor changes a shared board's cards, and archives only when idle.
+conversation it subscribed to, no workflow retry or resume. It archives only when idle.
 
 #### Archiving threads
 

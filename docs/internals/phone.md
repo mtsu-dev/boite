@@ -288,8 +288,8 @@ app's language. A paired device can
 already start agents that run commands in those projects. `settings.set` and
 `accounts.add` stay the owner's.
 
-A paired device reads and moves the project's todos for the board
-([board.md](board.md)): `todos.list`, `todos.add`, `todos.update` and
+A paired device can manage project todos with
+`todos.list`, `todos.add`, `todos.update` and
 `todos.remove`, with `todos.updated` for every project. It confirms and removes
 cards as the owner does; an agent only claims one.
 

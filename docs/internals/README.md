@@ -36,8 +36,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Diagrams and formulas](diagrams-and-formulas.md): Mermaid and LaTeX in messages.
 - [Experimental view kit](view-kit.md): an opt-in composition prototype and remaining authoring, runtime and publication improvements.
 - [The thread terminal](terminal.md): shells under the chat and interactive sign-ins.
-- [Reviewed goals](goals.md): `/goal2`, its fresh reviewer and the checklist of the user's requests.
-- [The project board](board.md): todo columns and reviewed `/goal2` work.
+- [Goals and loops](context.md#pending-prompts-goals-and-loops) and their continuation across turns.
 - [Usage](usage.md): tokens, API estimates, subscription limits and quota alerts.
 - [Whip tally](whips.md): every crack of the Whip per day, conversation and model, and today's count in the rich presence.
 - [Prompt cache timer](prompt-cache.md): cache-lifetime estimates and their limits.

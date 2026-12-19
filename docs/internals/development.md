@@ -15,11 +15,6 @@ finishes. Tests use `waitForComputeJob` to observe durable changes, within the
 test's own deadline, without extra peer reads or a shorter helper cutoff.
 The fanout test retains four local and five remote workers.
 
-Board edits may return a queued receipt after 100 ms while the authority still
-answers. Storage-exhaustion tests drain that outstanding operation through a
-board read before asserting the local disk error and retained pending edit.
-The authority must still contain the accepted change.
-
 Two remote browser viewers share one page viewport. A viewer fits a page
 nobody sized to its available area, the last to act keeping it; an agent
 preset or a size chosen in Display pins its dimensions.
@@ -996,7 +991,7 @@ It does not establish native macOS or Linux WebView coverage.
 `bun test tests/e2e/shared-cores.test.ts` starts three real cores on loopback
 with independent temporary journals and Git repositories: two Contact owners
 and one group member. It exercises both association directions, signed/sealed
-relays, role and route refusals, board claims/tombstones, host compute,
+relays, role and route refusals, host compute,
 member restart, scoped cancellation, policy revocation and actual Git result
 fetch/object verification/cherry-pick. It runs echo only and performs no paid
 inference or real account action. `shared-collaboration.test.ts` separately

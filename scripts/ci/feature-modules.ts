@@ -68,10 +68,6 @@ export const FEATURE_MODULES: Partial<Record<ExperimentId, { ui: string[]; core:
     ],
     core: [],
   },
-  'auto-goal': {
-    ui: ['packages/ui/src/components/AutoGoalSetting.svelte'],
-    core: ['packages/core/src/auto-goal.ts'],
-  },
   teams: {
     ui: [
       'packages/ui/src/components/TeamCard.svelte',

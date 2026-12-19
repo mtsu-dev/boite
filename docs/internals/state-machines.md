@@ -93,7 +93,7 @@ closed; see finding F2.
 
 Owner: `packages/core/src/threads/lifecycle.ts` is the only writer of the
 stored status. State type: `ThreadStatus`
-(`packages/contracts/src/threads.ts:16`): `idle`, `queued`, `running`,
+(`packages/contracts/src/threads.ts`): `idle`, `queued`, `running`,
 `waiting`, `error`. Active means `queued`, `running` or `waiting`
 (`packages/contracts/src/turns.ts:159` `ACTIVE_THREAD_STATUSES`).
 
@@ -129,7 +129,7 @@ row (`archived` flag plus the deletion staging tables):
 | present | `threads.remove` | top-level conversation, not already being deleted | staged deletion (undoable) | family archived in one commit, workflows stopped, turns and processes waited for, rows staged not erased | `packages/core/src/threads.ts:498` `remove` |
 | staged deletion | retention expires | `threadDeletionRetentionDays` passed since deletion | purged | native transcripts removed | `packages/core/src/threads.ts:545` `purgeDeleted` |
 | present, incognito | `threads.remove` | work stopped | erased (not undoable) | folder and transcripts deleted with the rows | `packages/core/src/threads/incognito.ts:27` `eraseIncognito` |
-| archived with a worktree | checkout cleanup | exact tip merged, or checkout clean | worktree removed (`ThreadWorktreeRemoval`) | thread stays readable, cannot continue in the gone folder | `packages/contracts/src/threads.ts:112` (type), `docs/internals/architecture.md` worktree cleanup |
+| archived with a worktree | checkout cleanup | exact tip merged, or checkout clean | worktree removed (`ThreadWorktreeRemoval`) | thread stays readable, cannot continue in the gone folder | `packages/contracts/src/threads.ts` (type), `docs/internals/architecture.md` worktree cleanup |
 
 A pending move to another project (asked while a turn runs) is memory-only
 (`packages/core/src/threads/move.ts:77` `#waiting`): a restart drops it
@@ -231,42 +231,31 @@ Invariants:
 
 ## 5. Activity: goals, loops, reviews and the task list
 
-Owner: `packages/core/src/activity.ts`, checklist in
-`packages/core/src/goal-tracker.ts`. Per thread: a goal and a loop, each
-`active`, `paused` or `complete` (`packages/contracts/src/threads.ts:480`),
+Owner: `packages/core/src/activity.ts`. Per thread: a goal and a loop, each
+`active`, `paused` or `complete` (`packages/contracts/src/threads.ts`),
 plus the agent's task list. State is one settings row per thread; timers and
 the turns it owns are memory.
 
 Invariants:
 
 - One active goal turn or loop iteration at a time: a run starts only on an
-  idle thread (`packages/core/src/activity.ts:430` `#run`), and a loop wins
+  idle thread (`packages/core/src/activity.ts` `#run`), and a loop wins
   over a goal when both are due.
 - Replacing, removing or completing a goal or loop bumps its generation; a
   late finish from an older generation changes nothing
-  (`packages/core/src/activity.ts:378`).
-- A reviewed goal (`/goal2`) completes only on a reviewer pass. At most 5
-  review rounds, then it pauses as blocked
-  (`packages/core/src/activity.ts:567` `#reviewFinished`). A completion claim
-  with checklist items still open goes back to the agent at most twice per
-  item before the review judges alone
-  (`packages/core/src/activity.ts:602` `#checklistChecked`).
-- A restart pauses persisted active work instead of resuming paid work by
-  itself (`packages/core/src/activity.ts:71`), except an automatic goal's
-  first turn still in line, which stays the goal's
-  (`packages/core/src/activity.ts:661` `firstInLine`).
+  (`packages/core/src/activity.ts`).
+- A restart pauses persisted active work to avoid resuming paid work on its own.
 
 | From | Event | Guard | To | Side effects | Writer |
 | --- | --- | --- | --- | --- | --- |
-| none | `threads.activity.set`, or an automatic goal from a long user prompt | thread exists, not archived; a reviewed goal needs a top-level thread | `active`, iteration 0 | first turn scheduled at once; an automatic goal also puts a card on the project board | `packages/core/src/activity.ts:223` `set`, `packages/core/src/activity.ts:168` `autoGoal` |
-| `active` | own turn done, no completion signal | generation current | `active`, next iteration scheduled (loop: at `nextRunAt`) | loop history records the run | `packages/core/src/activity.ts:369` `#finished` |
-| `active` goal | own turn ends with the complete marker | marker is the last standalone line outside code | `complete`, or review phase `reviewing` for a reviewed goal | goal listeners told | `packages/core/src/activity.ts:392`, marker at `packages/core/src/activity.ts:684` `goalSignal` |
-| `active` goal | own turn ends with the blocked marker | as above | `paused` with `blocked` | resumes after the user's reply turn | `packages/core/src/activity.ts:396`, reply at `packages/core/src/activity.ts:336` |
-| `active` | own turn failed or stopped, or a user turn failed | generation current | `paused` with the error | both goal and loop pause together | `packages/core/src/activity.ts:134` `#stop`, `packages/core/src/activity.ts:515` `pauseAll` |
-| `active` | a housekeeping turn (compact, keepalive, coordination) failed or stopped | none | unchanged | the next goal or loop turn is scheduled as usual | `packages/core/src/activity.ts:390` (finding F1) |
-| any | `threads.activity.control` pause, resume, remove, complete | a complete item cannot pause; a finished loop cannot resume | per action | pause, remove and complete stop a running review | `packages/core/src/activity.ts:271` `control` |
-| review `reviewing` | reviewer turn done | reviewer still the recorded one, generation current | `complete` on pass; back to `working` with feedback; `paused` blocked after the last round | verdict recorded with its conversation | `packages/core/src/activity.ts:567` |
-| persisted `active` | core starts | not an automatic goal's first turn in line | `paused`, "Core restarted" | a loop run left `running` in history becomes `error` | `packages/core/src/activity.ts:65` |
+| none | `threads.activity.set` | thread exists, not archived | `active`, iteration 0 | first turn scheduled at once | `packages/core/src/activity.ts` `set` |
+| `active` | own turn done, no completion signal | generation current | `active`, next iteration scheduled (loop: at `nextRunAt`) | loop history records the run | `packages/core/src/activity.ts` `#finished` |
+| `active` goal | own turn ends with the complete marker | marker is the last standalone line outside code | `complete` | goal listeners told | `packages/core/src/activity.ts`, marker at `packages/core/src/activity.ts` `goalSignal` |
+| `active` goal | own turn ends with the blocked marker | as above | `paused` with `blocked` | resumes after the user's reply turn | `packages/core/src/activity.ts`, reply at `packages/core/src/activity.ts` |
+| `active` | own turn failed or stopped, or a user turn failed | generation current | `paused` with the error | both goal and loop pause together | `packages/core/src/activity.ts` `#stop`, `packages/core/src/activity.ts` `pauseAll` |
+| `active` | a housekeeping turn (compact, keepalive, coordination) failed or stopped | none | unchanged | the next goal or loop turn is scheduled as usual | `packages/core/src/activity.ts` (finding F1) |
+| any | `threads.activity.control` pause, resume, remove, complete | a complete item cannot pause; a finished loop cannot resume | per action | running turns from older generations no longer advance the activity | `packages/core/src/activity.ts` `control` |
+| persisted `active` | core starts | none | `paused`, "Core restarted" | a loop run left `running` in history becomes `error` | `packages/core/src/activity.ts` |
 
 ## 6. Restart: recovery and handoff
 
@@ -552,7 +541,7 @@ wake runs in that window and fails or is stopped;
 `packages/core/src/activity.ts` `#finished` treated every non-`done` turn the
 activity did not own as a reason to pause both modes. Fix: turns whose
 operation is `compact`, `keepalive` or `coordination` never pause activity
-(`packages/core/src/activity.ts:390`), the same exclusion automatic resumes
+(`packages/core/src/activity.ts`), the same exclusion automatic resumes
 already used. Regression test: "a failed compaction between loop iterations
 pauses nothing" in `packages/core/test/activity.test.ts`. RED before the fix:
 `Expected: "active", Received: "paused"`.
