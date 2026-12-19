@@ -2,26 +2,23 @@
   import { desktopShell } from '../lib/shell-platform';
   import { rowAsks } from '../lib/status-order';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowDown, ArrowUp, Check, CornerDownRight, File, MessageSquare, Monitor, Search, X } from '@lucide/svelte';
-  import { MESSAGE_SEARCH_QUERY_LIMIT, RpcErrorCode, messageMatchRanges, messageSearchTerms, orderMessageMatches, type AgentProfile, type Project, type ProjectId, type SearchRange, type ThreadMessageMatch, type ThreadSummary } from '@boite/contracts';
+  import { ArrowDown, ArrowLeft, ArrowUp, Check, CornerDownRight, File, MessageSquare, Monitor, Search, X } from '@lucide/svelte';
+  import { MESSAGE_SEARCH_QUERY_LIMIT, RpcErrorCode, messageMatchRanges, messageSearchTerms, orderMessageMatches, type SearchRange, type ThreadMessageMatch, type ThreadSummary } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { Closing } from '../lib/closing.svelte';
   import { minuteClock } from '../lib/clock.svelte';
   import { appCommands, runCommand } from '../lib/commands.svelte';
   import { archivedThreads } from '../lib/archive';
   import { pluginUi } from '../lib/plugin-ui.svelte';
-  import { focusComposer, focusedElement, isTab, restoreFocus } from '../lib/focus';
+  import { focusedElement, isTab, restoreFocus } from '../lib/focus';
   import { dropPaletteKeys, takePaletteKeys } from '../lib/palette-typeahead';
-  import { projectName, relativeTime, threadTitle } from '../lib/format';
+  import { projectName, relativeTime } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
-  import { BOTS_SECTION, THEME_SECTION, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
+  import { BOTS_SECTION, THEME_SECTION, paletteSections, type PaletteItem, type PaletteSection } from '../lib/palette';
   import { colorMode, COLORS_EVENT, PALETTES, presetPalette, type PaletteId } from '../lib/theme-colors';
   import { currentPreset, usePreset } from '../lib/theme-presets';
-  import type { FieldName } from '../lib/palette-search';
-  import { projectThread } from '../lib/thread-rows';
-  import { threadState } from '../lib/thread-state';
+  import { askOf, paletteThreads, type Place } from '../lib/palette-threads';
   import { fill, strings } from '../lib/strings';
-  import { feedOperation, feedQuestion } from '../lib/activity-feed';
   import type { Store } from '../lib/store.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { desktopSettings } from '../lib/settings-tabs';
@@ -30,7 +27,6 @@
   import ProjectTile from './ProjectTile.svelte';
   import ThreadState from './ThreadState.svelte';
   import AgentAvatar from './agents/AgentAvatar.svelte';
-  import { agentDirectory } from '../lib/agent-directory.svelte';
   import { inbox } from '../lib/inbox.svelte';
   import { hostMark, hostName } from '../lib/machine-host';
   import { moreBelow } from '../lib/scroll-cue';
@@ -40,6 +36,7 @@
 
   const overlay = new Closing();
   let query = $state('');
+  let scope = $state<{ id: string; query: string; label: string } | null>(null);
   let selection = $state<string | null>(null);
   /** The selection moved by the keys: the row then draws the focus ring, as a row reached by Tab does anywhere else. */
   let keyed = $state(false);
@@ -82,6 +79,7 @@
       });
       return;
     }
+    scope = null;
     query = '';
     selection = null;
     keyed = false;
@@ -99,17 +97,6 @@
     });
   });
 
-  /** What a row or a heading draws beside its words: the thread, its project, its machine. */
-  interface Place {
-    machine: Machine;
-    project: Project | null;
-    thread: ThreadSummary | null;
-    /** A bot's thread: its picture leads the row. */
-    bot?: Pick<AgentProfile, 'id' | 'name' | 'avatar'> | null;
-    /** A subagent's parent thread title: the row says whose helper it is. */
-    parent?: string | null;
-  }
-
   let machines = $derived(workspace.machinesOr(store));
   let mentions = $state.raw<{ machine: Machine; hit: ThreadMessageMatch }[]>([]);
   let mentionsQuery = $state('');
@@ -123,12 +110,12 @@
   const mentionTerms = $derived(messageSearchTerms(mentionsQuery));
   $effect(() => {
     if (!store.paletteOpen) return;
-    const asked = mentionQuery;
+    const asked = scope ? '' : mentionQuery;
     mentions = [];
     skipped = [];
     pending = 0;
     retries = [];
-    if (!searchTerms.some(term => term.words.some(word => word.length >= 2))) return;
+    if (!asked || !searchTerms.some(term => term.words.some(word => word.length >= 2))) return;
     mentionsQuery = asked;
     const results = new Map<string, { machine: Machine; hit: ThreadMessageMatch }[]>();
     const missing = new Map<string, Machine>();
@@ -182,47 +169,7 @@
   /** A heading names its machine as a project card does (lib/machine-host.ts): this app's own goes unsaid. */
   const home = $derived(machines.find(machine => machine.store === workspace.primary)?.id);
 
-  /** Every thread under the heading of its state (lib/palette.ts), a bot's under Bots; the list orders and cuts them. */
-  let threadData = $derived.by(() => {
-    const items: PaletteItem[] = [];
-    const places = new Map<string, Place>();
-    for (const machine of machines) {
-      const live = new Set(machine.store.threads.map(thread => thread.id));
-      const every = [...machine.store.threads, ...(shelved.get(machine.store) ?? []).filter(thread => !live.has(thread.id))];
-      const projects = new Map(machine.store.projects.map(project => [project.id, project]));
-      const byId = new Map(every.map(thread => [thread.id, thread]));
-      for (const thread of every) {
-        if (thread.incognito) continue;
-        const project = thread.projectId ? projects.get(thread.projectId) ?? null : null;
-        const id = `thread:${machine.store.threadKey(thread.id)}`;
-        const bot = project ? null : agentDirectory(machine.store).ownerOf(thread);
-        const botThread = !project && (bot !== null || !!thread.agentSessionId || !!thread.teamId);
-        const section = botThread ? BOTS_SECTION : threadGroup(thread, threadState(thread, rowAsks(machine.store, thread.id)));
-        const parentThread = thread.parentThreadId ? byId.get(thread.parentThreadId) : undefined;
-        const parent = parentThread?.title ?? null;
-        places.set(id, { machine, project, thread, bot, parent });
-        if (thread.archived && thread.parentThreadId && !projectThread(thread, parentThread)) continue;
-        if (botThread && thread.archived) continue;
-        const label = bot && thread.agentSessionId ? bot.name : threadTitle(thread);
-        const metadata: [FieldName, string | null | undefined][] = [
-          ['title', label], ['project', project ? projectName(project) : undefined],
-          ['model', machine.store.modelOf(thread)?.name], ['model', thread.model], ['model', thread.providerId],
-          ['branch', thread.branch], ['pr', thread.pullRequest ? `#${thread.pullRequest.number}` : undefined],
-          ['machine', several ? machine.label : undefined], ['parent', parent],
-          ['keywords', thread.status], ['keywords', bot?.name], ['keywords', bot ? thread.title : undefined],
-        ];
-        items.push({
-          id,
-          kind: 'thread',
-          label,
-          fields: metadata.flatMap(([field, value]) => value ? [{ field, text: value }] : []),
-          section,
-          at: thread.lastUserMessageAt ?? thread.createdAt
-        });
-      }
-    }
-    return { items, places };
-  });
+  let threadData = $derived(paletteThreads(machines, shelved, several));
 
   const mentionRows = $derived.by(() => {
     const rows = new Map<string, { item: PaletteItem; place: Place; hit: ThreadMessageMatch }>();
@@ -236,7 +183,7 @@
     return rows;
   });
 
-  /** Every project, a new thread in it once picked: the list offers them only to a query. */
+  /** A project opens its own machine's conversations inside the palette. */
   let projectData = $derived.by(() => {
     const items: PaletteItem[] = [];
     const places = new Map<string, Place>();
@@ -245,7 +192,7 @@
         if (project.archived) continue;
         const id = `project:${JSON.stringify([machine.id, project.id])}`;
         places.set(id, { machine, project, thread: null });
-        items.push({ id, kind: 'project', label: projectName(project), hint: [several ? machine.label : '', project.path].filter(Boolean).join(' '), keywords: strings.palette.newThreadWords });
+        items.push({ id, kind: 'project', label: projectName(project), hint: [several ? machine.label : '', project.path].filter(Boolean).join(' ') });
       }
     }
     return { items, places };
@@ -269,7 +216,7 @@
     const asked = query.trim();
     const projectId = fileProject;
     const client = store.client;
-    if (asked.length < 2 || projectId === null || !client) {
+    if (scope || asked.length < 2 || projectId === null || !client) {
       files = [];
       return;
     }
@@ -323,6 +270,14 @@
   let sections = $derived.by((): PaletteSection[] => {
     // Keep the exit animation's rows without subscribing a closed search to live updates.
     if (!store.paletteOpen) return snapshot.sections;
+    if (scope) {
+      const project = projectData.places.get(scope.id);
+      const threads = threadData.items.filter(item => {
+        const place = threadData.places.get(item.id);
+        return project && place?.machine.store === project.machine.store && place.thread?.projectId === project.project?.id;
+      });
+      return snapshot.sections = paletteSections(query, threads, true);
+    }
     const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...fileItems, ...machineItems, ...commandItems, ...themeItems]);
     const results = [...mentionRows.values()].map(row => row.item);
     // Last: they arrive from the cores after the rest is drawn, and must not move a row under the pointer or Enter.
@@ -358,7 +313,28 @@
     restoreFocus(previous);
   }
 
+  function destination(item: PaletteItem) {
+    return strings.palette.destination[item.swatch ? 'theme' : item.kind];
+  }
+
+  async function back() {
+    if (!scope) return;
+    const { id, query: previousQuery } = scope;
+    scope = null;
+    query = previousQuery;
+    await tick();
+    selection = id;
+    input?.focus({ preventScroll: true });
+  }
+
   function pick(item: PaletteItem) {
+    if (item.kind === 'project') {
+      scope = { id: item.id, query, label: item.label };
+      query = '';
+      if (list) list.scrollTop = 0;
+      input?.focus({ preventScroll: true });
+      return;
+    }
     close();
     // A thread or a new one takes the main card back from desktop Activity and switches a phone to chat.
     if (item.kind !== 'command' || item.id === 'new-thread') {
@@ -378,10 +354,6 @@
     if (item.kind === 'thread') {
       if (workspace.machines.length) void workspace.openNotification(item.id.slice('thread:'.length));
       else { store.showChat(); void store.open(item.id.slice('thread:'.length)); }
-      return;
-    }
-    if (item.kind === 'project') {
-      void newThreadIn(item.id);
       return;
     }
     if (item.kind === 'machine') {
@@ -412,19 +384,6 @@
     target.showSettings('machines', null, { here: true });
   }
 
-  /** A fresh draft in that project on that machine, the keyboard in its composer. */
-  async function newThreadIn(id: string) {
-    const [machineId, projectId] = JSON.parse(id.slice('project:'.length)) as [string, ProjectId];
-    const target = machines.find(m => m.id === machineId)?.store ?? store;
-    if (workspace.machines.length) await workspace.select(target, undefined, projectId, { fresh: true });
-    else {
-      store.showChat();
-      store.startDraft(projectId, { fresh: true });
-    }
-    await tick();
-    focusComposer();
-  }
-
   /** An input method composed in the field since its last own key. */
   let composed = false;
 
@@ -438,7 +397,7 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      close();
+      if (scope) void back(); else close();
       return;
     }
     if (event.target === retryButton) return;
@@ -479,22 +438,6 @@
     return strings.palette.groups[section.id as keyof typeof strings.palette.groups] ?? section.id;
   }
 
-  /** What a Needs you row waits for, in the list's words, with its question or command when the machine holds it. */
-  function askOf(place: Place | null): string | null {
-    if (!place?.thread) return null;
-    const owner = place.machine.store, id = place.thread.id;
-    const firstLine = (text: string | null) => text?.split('\n').find(line => line.trim())?.trim() ?? null;
-    if (owner.pendingQuestions.some(question => question.threadId === id)) {
-      const what = firstLine(feedQuestion(owner, id));
-      return what ? fill(strings.palette.asks.questionWhat, { what }) : strings.palette.asks.question;
-    }
-    if (owner.pendingPermissions.some(permission => permission.threadId === id)) {
-      const what = firstLine(feedOperation(owner, id));
-      return what ? fill(strings.palette.asks.permissionWhat, { what }) : strings.palette.asks.permission;
-    }
-    return null;
-  }
-
   function placeOf(id: string): Place | null {
     return threadData.places.get(id) ?? projectData.places.get(id) ?? null;
   }
@@ -525,13 +468,17 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div class="palette" class:closing={overlay.closing} role="dialog" aria-modal="true" tabindex="-1" aria-label={strings.palette.placeholder} data-testid="palette" bind:this={dialog} {onkeydown}>
       <div class="field">
-        <Search size={16} strokeWidth={1.75} />
+        {#if scope}
+          <button type="button" class="ghost scope" aria-label={strings.palette.back} onclick={back}><ArrowLeft size={16} /><span class="ui-label">{scope.label}</span></button>
+        {:else}
+          <Search size={16} strokeWidth={1.75} />
+        {/if}
         <!-- A focused field shows no ellipsis: a phone's holds the short words whole, the full sentence stays its label. -->
         <input
           bind:this={input}
           bind:value={query}
           maxlength={MESSAGE_SEARCH_QUERY_LIMIT}
-          placeholder={phoneWidth.current ? strings.palette.searchAll : strings.palette.placeholder}
+          placeholder={scope ? strings.palette.destination.thread : phoneWidth.current ? strings.palette.searchAll : strings.palette.placeholder}
           aria-label={strings.palette.placeholder}
           autocomplete="off"
           spellcheck="false"
@@ -546,7 +493,9 @@
         {#each sections as section, at (section.id)}
           {@const first = offset(at)}
           <div class="section" data-testid="palette-section" data-section={section.id}>
-            <div class="section-label" data-testid="palette-heading">{headingOf(section)}{#if section.more}<span class="more" data-testid="palette-more" title={strings.palette.moreHint}>{section.more === 1 ? strings.palette.moreOne : fill(strings.palette.more, { count: String(section.more) })}</span>{/if}</div>
+            <div class="section-label"><span data-testid="palette-heading">{headingOf(section)}</span>{#if section.more}<span class="more" data-testid="palette-more" title={strings.palette.moreHint}>{section.more === 1 ? strings.palette.moreOne : fill(strings.palette.more, { count: String(section.more) })}</span>{/if}
+              {#if query.trim() && section.kind !== 'project'}<span class="destination">{destination(section.items[0]!)}</span>{/if}
+            </div>
             {#each section.items as item, n (item.id)}
               {@const index = first + n}
               {@const mention = mentionRows.get(item.id)}
@@ -558,7 +507,7 @@
                 class:selected={index === selected}
                 class:keyed={keyed && index === selected}
                 class:sub={!!place?.parent}
-                class:two-lines={!!mention || !!item.matchHint || !!ask}
+                class:two-lines={!!mention || !!item.matchHint || !!item.matchedText || !!ask}
                 role="option"
                 tabindex="-1"
                 aria-selected={index === selected}
@@ -591,8 +540,12 @@
                   </span>
                   {#if mention}
                     <span class="detail mention-snippet"><span class="speaker">{strings.palette.speakers[mention.hit.role]}</span> {@render highlighted(mention.hit.snippet, messageMatchRanges(mention.hit.snippet, mentionTerms))}</span>
+                  {:else if item.matchHint?.field === 'status' && place?.thread}
+                    <span class="detail" data-testid="palette-match-hint">{strings.palette.matchFields.status} {strings.palette.status[place.thread.status]}</span>
                   {:else if item.matchHint}
                     <span class="detail" data-testid="palette-match-hint">{strings.palette.matchFields[item.matchHint.field]} {@render highlighted(item.matchHint.text, item.matchHint.ranges)}</span>
+                  {:else if item.matchedText}
+                    <span class="detail" data-testid="palette-match-hint">{item.kind === 'project' ? item.matchedText : strings.palette.matchFields.keywords + ' ' + item.matchedText}</span>
                   {:else if ask}
                     <span class="detail" data-testid="palette-ask">{ask}</span>
                   {/if}
@@ -604,7 +557,7 @@
                   {#if place.project && !place.parent}<span class="where" data-testid="palette-where"><span class="ui-label">{projectName(place.project)}</span>{#if hostName(place.machine, machines, home)}<MachinePlace host={hostName(place.machine, machines, home)!} />{/if}</span>{/if}
                   <span class="state"><ThreadState thread={place.thread} {now} subagents={rowAsks(place.machine.store, place.thread.id)} away={place.machine.store.connection !== 'ready'} mark /></span>
                 {:else if item.kind === 'project' && place}
-                  <span class="meta">{#if several}<MachinePlace host={hostMark(place.machine.label, place.machine.store.connection)} />{/if}<span class="ui-label">{strings.palette.newThread}</span></span>
+                  <span class="meta">{#if several}<MachinePlace host={hostMark(place.machine.label, place.machine.store.connection)} />{/if}<span class="ui-label">{strings.palette.destination.project}</span></span>
                 {:else if item.kind === 'machine'}
                   <span class="meta"><span class="ui-label">{strings.settings.tabs.machines}</span></span>
                 {:else if item.kind === 'file'}
@@ -635,8 +588,8 @@
       {#if !phoneWidth.current}
         <div class="legend" data-testid="palette-legend">
           <span class="legend-item"><span class="kbd ui-label-box"><ArrowUp size={12} aria-hidden="true" /></span><span class="kbd ui-label-box"><ArrowDown size={12} aria-hidden="true" /></span><span class="ui-label">{strings.palette.legend.move}</span></span>
-          <span class="legend-item"><span class="kbd ui-label-box"><span class="ui-label">{keyCap('enter')}</span></span><span class="ui-label">{strings.palette.legend.pick}</span></span>
-          <span class="legend-item"><span class="kbd ui-label-box"><span class="ui-label">{keyCap('Escape')}</span></span><span class="ui-label">{strings.palette.legend.close}</span></span>
+          <span class="legend-item"><span class="kbd ui-label-box"><span class="ui-label">{keyCap('enter')}</span></span><span class="ui-label">{rows[selected] ? destination(rows[selected]!) : strings.palette.legend.pick}</span></span>
+          <span class="legend-item"><span class="kbd ui-label-box"><span class="ui-label">{keyCap('Escape')}</span></span><span class="ui-label">{scope ? strings.palette.back : strings.palette.legend.close}</span></span>
         </div>
       {/if}
     </div>
@@ -703,6 +656,10 @@
     color: var(--color-subtle);
   }
 
+  .scope { max-width: 46%; min-width: 0; }
+  .scope .ui-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .destination { margin-left: auto; font-weight: 400; color: var(--color-muted-foreground); }
+
   .field input {
     flex: 1;
     min-width: 0;
@@ -748,6 +705,9 @@
 
   /* The overlay's head form, as Menu's headings. */
   .section-label {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1);
     position: sticky;
     /* Flush with the field: a sticky box stops inside the list's padding, which would show a strip of rows above. */
     top: calc(-1 * var(--overlay-pad));
@@ -757,7 +717,7 @@
     color: var(--color-subtle);
   }
   /* A heading cut at its cap counts the rest, so a missing row never reads as gone. */
-  .section-label .more { margin-inline-start: var(--space-2); font-weight: 400; }
+  .section-label .more { margin-inline-start: var(--space-1); font-weight: 400; }
 
   .row {
     scroll-snap-align: start;

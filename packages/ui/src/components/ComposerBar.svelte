@@ -675,6 +675,7 @@
        beside a notice, wraps onto a second row of 44 px targets. The row
        starts 8 px down: a chip now sits under the field's microphone and
        send, and their 44 px targets must not meet. */
+    :global(html[data-keyboard='open'] .composer:has(.written:focus)) .bar { display: none; }
     .chips { flex: 1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 6px; min-width: 0; min-height: var(--touch-target); padding-block: 8px 4px; }
     .bar > :global(.options) { align-self: flex-start; }
     .chips :global(*) { max-width: 100%; }

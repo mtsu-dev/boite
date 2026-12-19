@@ -2,7 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronUp, X } from '@lucide/svelte';
   import type { Message } from '@boite/contracts';
-  import { clearFind, findExcerpt, findHits, findRanges, paintFind, type FindHit } from '../lib/find';
+  import { clearFind, findExcerpt, findHits, findRanges, paintFind, unfold, type FindHit } from '../lib/find';
   import { dayLabel } from '../lib/day-breaks';
   import { dayClock, fullTime } from '../lib/format';
   import { menuRows, moveMenuFocus } from '../lib/menu';
@@ -157,6 +157,9 @@
     const target = mine[Math.min(nth, mine.length - 1)] ?? null;
     paintFind(findRanges(box, q), target);
     if (!target) return;
+    // A match in a closed note opens it; its rows then grow like any fold below.
+    if (unfold(target)) await tick();
+    if (call !== shown) return;
     const reveal = () => {
       const rect = target.getBoundingClientRect();
       const view = box.getBoundingClientRect();

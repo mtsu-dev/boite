@@ -19,7 +19,6 @@ export class AutoSettingsSync {
   reports = $state<Record<string, { source: string; report: SyncReport }>>({});
   busy = $state<Record<string, boolean>>({});
 
-  private failures = new Map<string, string>();
   private copies = new Map<string, Promise<void>>();
   /** The copy each target follows now, to run again on demand. */
   private runs = new Map<string, () => void>();
@@ -109,15 +108,13 @@ export class AutoSettingsSync {
           target.store.settings = report.settings;
           if (report.keybindings) target.store.keybindings = report.keybindings;
           this.reports[target.id] = { source: source.label, report };
-          if (target.store.error === this.failures.get(target.id)) target.store.error = null;
-          this.failures.delete(target.id);
+          target.store.recovered('settings-sync');
         } while (pending && !stopped);
       } catch (error) {
         if (!stopped) {
           const message = errorText(error);
-          target.store.error = sync && error instanceof sync.SyncFailure
-            ? fill(strings.machines.syncStopped, { stage: strings.machines.syncStages[error.stage], error: message }) : message;
-          this.failures.set(target.id, target.store.error);
+          target.store.reportError(sync && error instanceof sync.SyncFailure
+            ? fill(strings.machines.syncStopped, { stage: strings.machines.syncStages[error.stage], error: message }) : message, 'major', 'settings-sync');
         }
       } finally {
         running = false;

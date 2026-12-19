@@ -9,6 +9,7 @@
   import { strings } from '../lib/strings';
   import ActivityFilters from './ActivityFilters.svelte';
   import ActivityUpdates from './ActivityUpdates.svelte';
+  import ActivityFile from './ActivityFile.svelte';
   import { count } from '../lib/format';
   import ActivityRow from './ActivityRow.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -75,12 +76,13 @@
     {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
       {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.mobile.feed.needs}<span class="count">{count(needsCount)}</span></h2>
       {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
+      {#if kind === 'all'}<ActivityFile {rows} />{/if}
     </div>{/if}
     <ActivityFilters {needs} contacts={inbox.contacts} />
     {#if ContactInboxRows && contactsShownAnywhere(store) && (kind === 'all' || kind === 'contacts')}<ContactInboxRows {store} />{/if}
     {#each shownNeeds as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
     {#if kind === 'all'}
-      {#if updates.length > 0}<ActivityUpdates {rows} />{/if}
+      {#if updates.length > 0}<ActivityUpdates />{/if}
       {#each updates as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
     {/if}
     {#if kind === 'all' && rows.length === 0 && inbox.contacts === 0}

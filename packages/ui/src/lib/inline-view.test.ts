@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'vitest';
-import type { Message } from '@boite/contracts';
+import { placementCodeLines, type Message } from '@boite/contracts';
 import { answerPieces, placeViews, placedCaption, placedPath, turnViews, viewAt, viewPart, viewTheme, ViewPlacement } from './inline-view';
 import { filesLast } from './message-order';
-import { paragraphBlocks } from './message-display';
+import { renderMarkdown } from './markdown';
+import { ParagraphScan, paragraphBlocks } from './message-display';
 
 let at = 0;
 const text = (id: string, turnId: string, role: Message['role'] = 'assistant', body = id): Message =>
@@ -50,6 +51,56 @@ test('a view whose turn has nothing else loaded keeps its own place', () => {
   const timeline = [view('v0', 'older', 'old.html'), view('v1', 'older', 'old.html'), text('u1', 'one', 'user'), text('a1', 'one')];
   expect(ids(placeViews(timeline, idle))).toEqual(['v1', 'u1', 'a1']);
   expect(ids(placeViews(timeline, live('older')))).toEqual(['u1', 'a1']);
+});
+
+test('a CRLF paragraph places its image on the same line as the core', () => {
+  const blocks = paragraphBlocks('Above\r\n![](image.png)\r\nBelow', false);
+  expect(answerPieces(blocks)?.map(piece => piece.kind)).toEqual(['text', 'view', 'text']);
+});
+
+test.each(['Introduction\n\n  ## Tick `', '## Tick `', '> Tick `', '- Tick `', 'Tick | `\n---|---', '$$ ` $$'])(
+  'code span matching starts afresh after the Markdown block %s', prefix => {
+    const blocks = paragraphBlocks(`${prefix}\nType \`\n![](hidden.png)\n\` here\n![](result.png)`, false);
+    expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
+  },
+);
+
+test('unclosed math openers do not repeatedly scan the rest of the answer', () => {
+  const lines = [...Array.from({ length: 256 }, (_, i) => i % 2 ? '$$x' : '\\[x'), '![](result.png)'];
+  let reads = 0;
+  const input = new Proxy(lines, {
+    get(target, key, receiver) {
+      if (key === String(lines.length - 1)) reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  expect(placementCodeLines(input).at(-1)).toBe(false);
+  expect(reads).toBeLessThan(16);
+});
+
+test('a fence marker inside display math cannot invert the next example', () => {
+  const text = '$$\na\n~~~+b\n$$\n~~~\n\n![](hidden.png)\n~~~\n\n![](result.png)';
+  const scan = new ParagraphScan();
+  scan.blocks(text, true);
+  for (const blocks of [paragraphBlocks(text, false), scan.blocks(text, false)]) {
+    expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
+    expect(blocks.map(block => renderMarkdown(block)).join('')).toContain('<code>\n![](hidden.png)</code>');
+  }
+});
+
+test('an image in a list fence stays code and the next image is placed', () => {
+  const example = '- ```md\n  ![](hidden.png)\n  ```';
+  const blocks = paragraphBlocks(example + '\n\n![](result.png)', false);
+  expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
+  expect(renderMarkdown(example)).toContain('<li><pre data-language="md"><code>![](hidden.png)</code></pre></li>');
+});
+
+test('multiline code spans keep examples literal without hiding the following result', () => {
+  expect(answerPieces(['Type \\``\n![](hidden.png)\n` here'])).toBeNull();
+  expect(answerPieces(['Type `\n![end`](hidden.png)'])).toBeNull();
+  expect(answerPieces(['Type \\`\n![](visible.png)\n` here'])?.some(p => p.kind === 'view')).toBe(true);
+  const blocks = paragraphBlocks('Type `\n![](hidden.png)\n` then ``with `\n![](sample.png)\n`` here.\n![](result.png)', false);
+  expect(answerPieces(blocks)?.flatMap(p => p.kind === 'view' ? [p.path] : [])).toEqual(['result.png']);
 });
 
 test('a line of its own naming a file as an image places a view, and nothing else does', () => {
@@ -122,6 +173,14 @@ test('a file `boite attach` sent is drawn where a line of its answer places it, 
   expect(ids(placeViews(filesLast(timeline, idle), idle, views))).toEqual(['u1', 'n1', 'a1', 'f2', 'v1']);
   // While the turn runs an unplaced file stays where it was sent; the placed one is already in the answer.
   expect(ids(placeViews(filesLast(timeline, live('one')), live('one'), views))).toEqual(['u1', 'n1', 'f2', 'a1']);
+  const nested = [attached('root', 'one', 'menu.png'), attached('nested', 'one', 'captures/menu.png')];
+  expect(viewAt(nested, '/project/captures/menu.png')?.id).toBe('nested');
+  expect(viewAt(nested, 'menu.png')?.id).toBe('root');
+  expect(viewAt(nested, 'captures/./menu.png')?.id).toBe('nested');
+  expect(viewAt(nested, 'captures\\.\\\\menu.png')?.id).toBe('nested');
+  expect(viewAt(nested, 'captures/../menu.png')).toBeNull();
+  expect(viewAt([nested[0]!], 'captures/menu.png')).toBeNull();
+  expect(viewAt([nested[1]!], 'menu.png')?.id).toBe('nested');
   expect(viewAt(views.get('one')!, 'menu.png')?.id).toBe('f1');
   // Attached again, the latest copy is the one placed; the earlier stays a delivery under the answer.
   const again = [...timeline, attached('f3', 'one', 'captures/menu.png')];

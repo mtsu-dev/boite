@@ -36,7 +36,9 @@ export function notificationExcerpt(markdown: string, max = NOTIFICATION_TEXT_CH
 }
 
 /**
- * Code fences replaced by their content, an unclosed one running to the end.
+ * Code fences replaced by their content, an unclosed one running to the end;
+ * a ```decisions fence (the choices an agent made unasked) by nothing.
+ * Only backtick fences are read; a `~~~` one stays as written.
  * Scanned by hand: a regular expression for this backtracks on many fences.
  */
 function unfence(text: string): string {
@@ -48,8 +50,12 @@ function unfence(text: string): string {
     if (line < 0) return out + text.slice(at);
     const close = text.indexOf('```', line + 1);
     const end = close < 0 ? text.length : close;
-    out += `${text.slice(at, open)} ${text.slice(line + 1, end)} `;
+    // A ```decisions fence is drawn as a note under the answer, not read as its words; a longer
+    // run of backticks opens it too, as in the UI (`lib/fences.ts`).
+    const quoted = text.slice(open + 3, line).replace(/^`+/, '').trim().toLowerCase() === 'decisions' ? '' : text.slice(line + 1, end);
+    out += `${text.slice(at, open)} ${quoted} `;
     at = close < 0 ? text.length : close + 3;
+    while (text[at] === '`') at++;
   }
 }
 
@@ -83,7 +89,8 @@ export function requestExcerpt(request: Pick<QuestionRequest, 'text'> | Pick<Per
  * it gets: a permission, or a card asking to apply a change (a setting, an
  * agent's setting), is an approval; anything else the agent asks is a question.
  */
-export function requestKind(request: Pick<QuestionRequest, 'setting' | 'agentSetting'> | Pick<PermissionRequest, 'toolName'>): NotificationKind {
+export function requestKind(request: Pick<QuestionRequest, 'setting' | 'agentSetting' | 'async' | 'decision' | 'mailAccess' | 'modelSwitch' | 'team'> | Pick<PermissionRequest, 'toolName'>): NotificationKind {
   if ('toolName' in request) return 'approvals';
-  return request.agentSetting !== undefined || request.setting?.kind === 'change' ? 'approvals' : 'questions';
+  if (request.agentSetting || request.setting?.kind === 'change' || request.mailAccess || request.modelSwitch || request.team) return 'approvals';
+  return request.async && !request.decision && !request.setting ? 'optional' : 'questions';
 }

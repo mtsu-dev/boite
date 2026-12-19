@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { startDiagnosticsReport } from './diagnostics-report';
 import { RpcErrorCode, type AgentShape, type Message, type MessageId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Client } from './client';
@@ -37,7 +38,7 @@ export type { SettingsTab } from './settings-tabs';
 export type { Choice, Draft, FileAnswer, LoginState, PickPatch } from './store/types';
 
 /** What the toast says, and how long it stays. */
-type ShownError = { message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: true };
+type ShownError = { operation?: string; threadId?: string | null; message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: true };
 
 /**
  * The state of one machine's UI and every action on it, the object components
@@ -50,8 +51,12 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  #error = $state<ShownError | null>(null);
-  errorThreadId = $state<string | null>(null);
+  #errors = $state.raw<ShownError[]>([]);
+  get #error(): ShownError | undefined { return this.#errors.at(-1); }
+  get errorThreadId(): string | null { return this.#error?.threadId ?? null; }
+  set errorThreadId(value: string | null) {
+    if (this.#error) this.#errors = [...this.#errors.slice(0, -1), { ...this.#error, threadId: value }];
+  }
 
   get error(): string | null { return this.#error?.message() ?? null; }
   /** The error is a notice about this device (`deviceNotice`), not about the machine: Machines and updates leaves it to the toast. */
@@ -60,7 +65,26 @@ export class Store {
   /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
   set error(value: string | null) { this.#raise(value === null ? null : { message: () => value, severity: 'major', offline: false }); }
-  #raise(entry: ShownError | null): void { this.#error = entry; this.errorThreadId = null; }
+  #raise(entry: ShownError | null): void {
+    // Reporting a failed draft write must not subscribe the write effect to the notices it raises.
+    this.#errors = untrack(() => {
+      if (!entry) return this.#errors.slice(0, -1);
+      const remaining = this.#errors.filter(old => entry.operation ? old.operation !== entry.operation
+        : old.operation || old.message() !== entry.message());
+      return [...remaining.slice(-19), entry];
+    });
+  }
+
+  /** Only the operation that recovered may withdraw its notice. The log remains untouched. */
+  recovered(operation: string): void {
+    const cleared = (entry: ShownError) => entry.operation === operation || (operation === 'connection' && entry.offline);
+    const errors = untrack(() => this.#errors);
+    if (errors.some(cleared)) this.#errors = errors.filter(entry => !cleared(entry));
+  }
+
+  threadFailure(threadId: string, turnId: string, title: string): void {
+    this.#raise({ message: () => title, severity: 'major', offline: false, threadId, operation: 'turn:' + turnId });
+  }
 
   /** A notice about this device shown on this machine's view, read again when the app's language changes. */
   deviceNotice(text: () => string, severity: 'minor' | 'major' = 'major'): void { this.#raise({ message: text, severity, offline: false, device: true }); }
@@ -71,9 +95,9 @@ export class Store {
    * machine's offline state already shows, so it is minor too, and so is a
    * machine out of reach whose saved copy shows and says so (`errorOffline`).
    */
-  reportError(error: unknown, severity: 'minor' | 'major' = 'major'): void {
+  reportError(error: unknown, severity: 'minor' | 'major' = 'major', operation?: string): void {
     const offline = wasClosed(error) || (wasDropped(error) && this.connection !== 'ready');
-    this.#raise({ message: () => this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) });
+    this.#raise({ operation: operation ?? (offline ? 'connection' : undefined), message: () => this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) });
   }
 
   threadKey(id: string): string { return this.machineId ? JSON.stringify([this.machineId, id]) : id; }
@@ -107,7 +131,7 @@ export class Store {
 
   attach(client: Client, keepStartup = false): void {
     const ctx = this.#ctx;
-    if (!keepStartup) this.detach();
+    if (!keepStartup) { this.detach(); this.#errors = []; }
     ctx.threads.readingThreads.clear();
     ctx.displayImages.clear();
     this.readingPositions.clear();
@@ -536,6 +560,12 @@ export class Store {
   addProjects(...args: Parameters<Projects['addProjects']>) { return this.#ctx.projects.addProjects(...args); }
   removeProject(...args: Parameters<Projects['removeProject']>) { return this.#ctx.projects.removeProject(...args); }
   renameProject(...args: Parameters<Projects['renameProject']>) { return this.#ctx.projects.renameProject(...args); }
+  get projectCategories() { return this.#ctx.projects.projectCategories; }
+  addProjectCategory(...args: Parameters<Projects['addProjectCategory']>) { return this.#ctx.projects.addProjectCategory(...args); }
+  renameProjectCategory(...args: Parameters<Projects['renameProjectCategory']>) { return this.#ctx.projects.renameProjectCategory(...args); }
+  removeProjectCategory(...args: Parameters<Projects['removeProjectCategory']>) { return this.#ctx.projects.removeProjectCategory(...args); }
+  orderProjectCategories(...args: Parameters<Projects['orderProjectCategories']>) { return this.#ctx.projects.orderProjectCategories(...args); }
+  setProjectCategory(...args: Parameters<Projects['setProjectCategory']>) { return this.#ctx.projects.setProjectCategory(...args); }
   refreshProjects() { return this.#ctx.projects.refreshProjects(); }
   archiveProject(...args: Parameters<Projects['archiveProject']>) { return this.#ctx.projects.archiveProject(...args); }
   projectIconUrl(...args: Parameters<Projects['projectIconUrl']>) { return this.#ctx.projects.projectIconUrl(...args); }

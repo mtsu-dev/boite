@@ -1,18 +1,15 @@
 import { FLAKY_TITLE } from './flaky.ts';
 
-// The merge queue's pass rate over its last validations, and whether that
-// freezes it (docs/internals/ci.md#merge-queue): under THRESHOLD, only test and
-// CI fixes enter until it recovers. With --flaky, also the tests that passed on
-// their merge queue retry, most frequent first. Reads GitHub through `gh api`.
+// Report the merge queue's pass rate and failed runs (docs/internals/ci.md#merge-queue).
+// With --flaky, list tests that passed on retry, most frequent first.
 const USAGE = 'usage: bun scripts/ci/queue-health.ts [--flaky]';
 
 /** The validations counted: the newest ones that reached a verdict. */
 export const WINDOW = 10;
 /** Older validations say nothing about the tests on main now. */
 export const HOURS = 12;
-/** Fewer verdicts than this in HOURS are no rate: a quiet queue is open. */
+/** Fewer verdicts than this in HOURS are too few to report a rate. */
 export const MINIMUM = 5;
-export const THRESHOLD = 0.7;
 
 /** GitHub's annotation on a job stopped at its `timeout-minutes`. */
 const TIMED_OUT = 'exceeded the maximum execution time';
@@ -42,10 +39,10 @@ export function stoppedFirst<T extends { conclusion: string | null; completed_at
   return checks.filter(check => check.conclusion === 'cancelled' && check.completed_at !== null).sort((a, b) => Date.parse(a.completed_at!) - Date.parse(b.completed_at!))[0];
 }
 
-export function health(verdicts: Verdict[]): { passed: number; failed: number; rate: number | undefined; frozen: boolean } {
+export function health(verdicts: Verdict[]): { passed: number; failed: number; rate: number | undefined } {
   const passed = verdicts.filter(result => result === 'passed').length;
   const rate = verdicts.length < MINIMUM ? undefined : passed / verdicts.length;
-  return { passed, failed: verdicts.length - passed, rate, frozen: rate !== undefined && rate < THRESHOLD };
+  return { passed, failed: verdicts.length - passed, rate };
 }
 
 /** `<count> <file> > <test>` for each flaky warning, most frequent first. */
@@ -84,11 +81,11 @@ if (import.meta.main) {
     if (first && (await api<Annotation[]>(`repos/{owner}/{repo}/check-runs/${first.id}/annotations`)).some(({ message }) => message?.includes(TIMED_OUT))) result = 'failed';
     if (result) counted.push({ run, result, ...(checks ? { checks } : {}) });
   }
-  const { passed, failed, rate, frozen } = health(counted.map(({ result }) => result));
+  const { passed, failed, rate } = health(counted.map(({ result }) => result));
   const oldest = counted.at(-1)?.run.created_at;
   console.log(`Merge queue: ${passed} passed, ${failed} failed of its last ${counted.length} validations with a verdict${oldest ? ` (since ${oldest})` : ''}`);
-  if (rate === undefined) console.log(`Open: fewer than ${MINIMUM} verdicts in ${HOURS} h`);
-  else console.log(`${frozen ? 'Frozen' : 'Open'}: ${Math.round(rate * 100)} % passed, ${frozen ? `under ${THRESHOLD * 100} %: only test and CI fixes enter` : `${THRESHOLD * 100} % keeps it open`}`);
+  if (rate === undefined) console.log(`No pass rate: fewer than ${MINIMUM} verdicts in ${HOURS} h`);
+  else console.log(`${Math.round(rate * 100)} % passed`);
   for (const { run, result } of counted.filter(({ result }) => result === 'failed')) console.log(`  ${result} ${run.created_at} ${run.head_branch.replace('gh-readonly-queue/main/', '')} run ${run.id}`);
   if (args.includes('--flaky')) {
     const annotated = counted.flatMap(({ checks }) => checks ?? []).filter(check => check.output.annotations_count > 0 && /^(Core tests|E2E|UI tests|Type checks and UI tests)/.test(check.name));

@@ -3,7 +3,7 @@
   import { desktopShell, MOBILE_BUILD } from './lib/shell-platform';
   import { errorText } from './lib/errors';
   import { watchZoomWheel } from './lib/zoom';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { opensFromLink, readStoredEndpoint, shellStarting, takeNotificationTarget } from './lib/endpoint';
   import { agentBrowserActivity } from './lib/agent-browser-watch.svelte';
@@ -74,7 +74,7 @@
   import { startTheme } from './lib/theme';
   import { appName, appUpdater } from './lib/app-update.svelte';
   import { reportDesktopUpdates } from './lib/desktop-update.svelte';
-  import { watchUpdates } from './lib/update-watch';
+  import { showUpdateNotice, watchUpdates } from './lib/update-watch';
   import MobileConnect from './components/MobileConnect.svelte';
   import MobilePairing from './components/MobilePairing.svelte';
   import { attentionCount, syncAppBadge } from './lib/badge';
@@ -132,6 +132,7 @@
   const browserActivity = agentBrowserActivity(() => store, () => {
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
+  setContext(agentBrowserActivity, browserActivity);
   const mobileRecovery = $derived(startup.recovery);
   const earlyPairing = $derived(startup.earlyPairing);
   const wideRecovery = $derived(startup.wideRecovery);
@@ -289,7 +290,7 @@
     if (tour) need('Onboarding');
   });
 
-
+  $effect(() => showUpdateNotice(store));
   // This computer's own setting decides whether the window's updater installs by itself.
   $effect(() => { appUpdater.autoInstall = workspace.machines.find((machine) => machine.store.localCore)?.store.settings?.autoInstallUpdates === true; });
 
@@ -583,7 +584,7 @@
       <MobilePairing {store} onpaired={() => { mobileScreen = 'threads'; }} />
     {:else if mobileNavigation.current}
       {@const MobileNavigation = mobileNavigation.current}
-      <MobileNavigation {store} browserBackground={browserActivity.background} onbrowser={browserActivity.open} recover={mobileRecovery} onleavesettings={leaveSettings} bind:screen={mobileScreen} bind:tabbed={mobileTabs} />
+      <MobileNavigation {store} recover={mobileRecovery} onleavesettings={leaveSettings} bind:screen={mobileScreen} bind:tabbed={mobileTabs} />
     {:else if narrow.current && mobileNavigation.failed}
       <p class="mobile-navigation-failed" role="alert" data-testid="mobile-navigation-failed">
         <span>{strings.parts.navigationFailed}</span>
@@ -615,7 +616,7 @@
       <!-- A phone's Mochis screen is their list, then one's conversation over it (AgentsRail.svelte), with no thread list.
            The card below stays one block across the 720 px line, so a window resized keeps the open mochi's sheet or form. -->
       {#if !(store.page === 'agents' && experimentOn('resident-agents') && narrow.current)}
-        <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} browserBackground={browserActivity.background} onbrowser={browserActivity.open} />{/snippet}</Deferred>
+        <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} />{/snippet}</Deferred>
       {/if}
       {#if store.page === 'agents' && experimentOn('resident-agents')}
       <!-- A desktop opens a mochi's conversation in the card beside the sidebar, which keeps the threads and lists the mochis at its head. -->

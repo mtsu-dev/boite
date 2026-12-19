@@ -50,6 +50,7 @@ export interface PlannedPart {
   percent: number | null;
   /** Threads an agent update waits for to pause. */
   waitingFor: number;
+  waitingThreadIds?: string[];
   message: string | null;
   /** What the button starts: an offer, or a failure it retries. */
   startable: boolean;
@@ -118,6 +119,7 @@ function agentPart(update: HarnessUpdate): PlannedPart | null {
   const updating = update.state === 'updating';
   if (!updating && !harnessOffered(update)) return null;
   return { id: update.providerId, name: update.name, from: update.current, version: update.latest ?? '', state: updating ? 'updating' : update.state === 'failed' ? 'failed' : 'offered',
+    ...(update.waitingThreadIds ? { waitingThreadIds: update.waitingThreadIds } : {}),
     percent: null, waitingFor: update.waitingFor ?? 0, message: update.state === 'failed' ? update.message : null, startable: !updating };
 }
 

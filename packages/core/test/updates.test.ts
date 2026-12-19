@@ -794,6 +794,7 @@ describe('harness updates', () => {
     const asked = await client.call('providers.update', { providerId: 'update-fake' });
     expect(asked.state).toBe('updating');
     expect(asked.waitingFor).toBe(1);
+    expect(asked.waitingThreadIds).toEqual([thread.id]);
     // The tool call runs to its end before anything is replaced.
     await new Promise((done) => setTimeout(done, 300));
     expect(existsSync(`${state}.running`)).toBe(false);
@@ -953,6 +954,7 @@ describe('harness updates', () => {
     await new Promise((done) => setTimeout(done, 300));
     expect(released).toEqual([]);
     expect(asked.waitingFor).toBe(1);
+    expect(asked.waitingThreadIds).toEqual([thread.id]);
     expect(readFileSync(state, 'utf8')).toBe('1.0.0');
 
     const updated = client.next('providers.updatesChanged', (list) => list[0]?.state === 'idle' && list[0]?.current === '1.2.0', 20000);

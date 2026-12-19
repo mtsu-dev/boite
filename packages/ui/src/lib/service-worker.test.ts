@@ -247,3 +247,12 @@ test('the stamp refuses an id that is not hex, and a worker whose cache line mov
   expect(() => stampWorkerCache(source, "x'; evil")).toThrow('lowercase hex');
   expect(() => stampWorkerCache('const CACHE = somethingElse;', '0123456789abcdef')).toThrow("const CACHE = 'boite-ui-v<n>'");
 });
+
+test('two decisions in one conversation keep their own tags on a relayed push', async () => {
+  const sw = worker();
+  const core = 'a'.repeat(64);
+  for (const id of ['one', 'two']) {
+    await sw.emit('push', { data: { json: () => ({ title: 'Review', kind: 'approvals', core, threadId: 't', tag: core.slice(0, 16) + ':request-' + id }) } });
+    expect(sw.notification).toHaveBeenLastCalledWith('Review', expect.objectContaining({ tag: JSON.stringify(['request', core, id]), data: { threadId: 't', core } }));
+  }
+});

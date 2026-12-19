@@ -113,6 +113,8 @@ test('older cores do not flood sidebar errors and manual lookup explains the mis
   await page.evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(e => e.textContent.includes('Refresh pull request')).click()`);
   await page.waitFor(`document.querySelector('[data-testid="error-toast"]')?.textContent.includes('Update Boite')`);
   expect(await page.evaluate(`window.__prCalls`)).toBe(1);
+  await page.click('[data-testid=error-toast] .dismiss');
+  await page.waitFor('!document.querySelector("[data-testid=error-toast]")');
 });
 
 test('a failed turn offers a compact link to its thread on desktop and phone', async () => {
@@ -123,6 +125,7 @@ test('a failed turn offers a compact link to its thread on desktop and phone', a
       document.documentElement.dataset.theme = 'dark';
       await workspace.active.open('t-descriptors');
       workspace.active.showSettings();
+      workspace.active.error = 'Could not save the export';
       workspace.active.client.emitCoreLog('error', 'turn trn-cyber failed: This content was flagged for possible cybersecurity risk. Apply for Daybreak access before retrying.', { threadId: 't-trace' });
     })()`);
     await page.waitFor(`document.querySelector('[data-testid="settings-home"], [data-testid="mobile-settings-home"]')`);
@@ -137,7 +140,10 @@ test('a failed turn offers a compact link to its thread on desktop and phone', a
     expect(await page.evaluate(`(() => {const r = document.querySelector('[data-testid="error-toast"]').getBoundingClientRect();return r.left >= 0 && r.right <= innerWidth && r.height < 150;})()`)).toBe(true);
     await page.screenshot(join(import.meta.dir, '.artifacts', viewport.mobile ? 'thread-error-phone.png' : 'thread-error-desktop.png'));
     await page.click('[data-testid="error-toast"] .open-thread');
-    await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.trim() === "Finish the trace tab" && !document.querySelector('[data-testid="error-toast"]')`);
+    // Opening the failed turn leaves an unrelated error in view.
+    await page.waitFor(`document.querySelector('[data-testid="thread-title"]')?.textContent.trim() === "Finish the trace tab" && document.querySelector('[data-testid="error-toast"]')?.textContent.includes('Could not save the export')`);
+    await page.click('[data-testid=error-toast] .dismiss');
+    await page.waitFor('!document.querySelector("[data-testid=error-toast]")');
     expect(await page.evaluate(`(async () => {const {workspace} = await import('/src/lib/workspace.svelte.ts'); return {thread:workspace.active.openThread.id,page:workspace.active.page,error:workspace.active.error};})()`)).toEqual({thread:'t-trace',page:'chat',error:null});
   }
   // Selecting a thread must also reveal its chat underneath the phone list.

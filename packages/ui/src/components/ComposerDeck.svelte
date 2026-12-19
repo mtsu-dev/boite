@@ -47,4 +47,14 @@
   /* Each block stands `--deck-gap` (Composer) under the one above it and adds nothing under itself. */
   :global(.composer) .deck > :global(.activity) { padding: 0 6px; }
   :global(.composer) .deck > :global(.activity > *:first-child) { margin-top: var(--deck-gap); }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    /* Keep ink and decisions opaque. A slow device drops the one filtered layer. */
+    @media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) {
+      :global(html:not([data-motion='reduced']) .composer):has(.deck) {
+        --composer-blur: blur(8px);
+        background: color-mix(in srgb, var(--color-composer-surface) 94%, transparent);
+      }
+    }
+    .deck > :global(.thread-decision) { background: var(--color-composer-surface); border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+  }
 </style>

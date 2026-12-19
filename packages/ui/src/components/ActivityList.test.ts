@@ -24,7 +24,7 @@ afterEach(async () => {
   document.body.innerHTML = ''; localStorage.clear();
 });
 
-test('Filing finished threads leaves news, failures, permissions and questions to review', async () => {
+test('Filing finished threads and failures leaves news, permissions and questions to review', async () => {
   history.replaceState(null, '', '/?announcements=seed');
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
@@ -48,21 +48,21 @@ test('Filing finished threads leaves news, failures, permissions and questions t
   expect(news.nextElementSibling).toBeNull();
 
   const file = document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]')!;
-  expect(file.textContent).toBe('Move to Done (1)');
+  expect(file.textContent).toBe('Move to Done (2)');
   expect(document.querySelectorAll('[data-testid=activity-mark-all-read]')).toHaveLength(1);
   file.click();
-  await vi.waitFor(async () => { await settle(); expect(listed()).not.toContain(done.id); });
+  await vi.waitFor(async () => { await settle(); expect(listed()).not.toContain(done.id); expect(listed()).not.toContain(failed.id); });
   expect(call.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
   expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2);
   news.querySelector<HTMLButtonElement>('[data-testid=activity-mark-all-read]')!.click();
   await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-news]')).toBeNull(); });
   expect(call).toHaveBeenCalledWith('announcements.markRead', { ids: ['seed-release', 'seed-warning'] });
-  // The failure also remains, and nothing else is left to clear.
-  expect(new Set(listed())).toEqual(new Set([failed.id, asks.id, allow.id]));
+  // The requests remain, and nothing else is left to clear.
+  expect(new Set(listed())).toEqual(new Set([asks.id, allow.id]));
   expect(document.querySelector('[data-testid=activity-mark-all-read]')).toBeNull();
   // The core is told, thread by thread, so every client of the machine drops the same rows.
   const marked = call.mock.calls.filter(([method]) => method === 'threads.markRead').map(([, params]) => (params as { threadId: string }).threadId);
-  expect(marked).toEqual([done.id]);
+  expect(marked.sort()).toEqual([failed.id, done.id].sort());
 });
 
 test('with only questions waiting, Mark news as read dismisses every news card, the move to Release included', async () => {
@@ -165,22 +165,36 @@ test('requests filter by type with their numbers; the way back from a thread kee
   expect([inbox.kind, filters()[0]![3]]).toEqual(['all', 'true']);
 });
 
-test("the finished threads' title carries the middle click as a button with its number: read, not archived", async () => {
+test("Activity's head carries the middle click as one button for the finished threads and the failures: read, not archived", async () => {
   await seeded();
   const call = vi.spyOn(client, 'call');
   mounted = mount(ActivityList, { target: document.body, props: { store } });
   await settle();
   const button = document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]')!;
-  expect(button.closest('.updates-head')?.querySelector('[data-testid=activity-updates]')).not.toBeNull();
-  expect(button.textContent).toBe('Move to Done (1)');
+  expect(button.closest('.feed-head')?.querySelector('[data-testid=activity-needs]')).not.toBeNull();
+  expect(button.textContent).toBe('Move to Done (2)');
   expect(button.title).toBe(strings.activity.markFinishedHint);
   button.click();
   await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-mark-finished]')).toBeNull(); });
   const marked = call.mock.calls.filter(([method]) => method === 'threads.markRead').map(([, params]) => (params as { threadId: string }).threadId);
-  expect(marked).toEqual(['t-descriptors']);
-  // Nothing archived, and the failure and the requests stay.
+  expect(marked.sort()).toEqual(['t-descriptors', 't-trace']);
+  // Nothing archived, and the requests stay.
   expect(call.mock.calls.some(([method]) => method === 'threads.archive' || method === 'threads.remove')).toBe(false);
-  expect(listed()).toEqual(expect.arrayContaining(['t-trace', 't-scheduler', 't-bench']));
+  expect(listed()).toEqual(expect.arrayContaining(['t-scheduler', 't-bench']));
+  expect(listed()).not.toContain('t-trace');
+});
+
+test('with only failures left, Move to Done still clears them from the head', async () => {
+  await seeded();
+  store.threads = store.threads.map(thread => thread.id === 't-descriptors' ? { ...thread, unread: false } : thread);
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  expect(document.querySelector('[data-testid=activity-updates]')).toBeNull();
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]')!;
+  expect(button.textContent).toBe('Move to Done (1)');
+  button.click();
+  await vi.waitFor(async () => { await settle(); expect(listed()).not.toContain('t-trace'); });
+  expect(document.querySelector('[data-testid=activity-mark-finished]')).toBeNull();
 });
 
 test('the failure filter counts the sub-agent when its parent is idle', async () => {

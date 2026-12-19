@@ -179,12 +179,13 @@ self.addEventListener('push', (event) => {
     const threadId = typeof payload.threadId === 'string' ? payload.threadId : null;
     // Sent by another machine of the group through this one: the thread is on that machine.
     const core = typeof payload.core === 'string' && /^[0-9a-f]{64}$/.test(payload.core) ? payload.core : null;
+    const request = typeof payload.tag === 'string' && payload.kind && /^(?:[a-f0-9]{16}:)?request-(.+)$/.exec(payload.tag);
     const word = typeof payload.label === 'string' ? fillWord(await notificationWord(payload.label), payload.values) : null;
     const body = word || (typeof payload.body === 'string' ? payload.body : '');
     await self.registration.showNotification(typeof payload.title === 'string' ? payload.title : 'Boite', {
       body,
       icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
-      tag: threadId ? (core ? `thread-${core}-${threadId}` : `thread-${threadId}`) : typeof payload.tag === 'string' ? payload.tag : 'boite-update',
+      tag: request ? JSON.stringify(['request', core ?? '', request[1]]) : threadId ? (core ? `thread-${core}-${threadId}` : `thread-${threadId}`) : typeof payload.tag === 'string' ? payload.tag : 'boite-update',
       // A limit alert belongs to no thread: its tap opens Limits on the machine that sent it.
       data: payload.kind === 'limits' ? (core ? { limits: true, core } : { limits: true }) : core ? { threadId, core } : { threadId }
     });

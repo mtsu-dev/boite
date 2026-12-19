@@ -127,6 +127,10 @@ test('with a list, the memory pass puts follow-ups in it rather than in MEMORY.m
   expect(passPrompt()).not.toContain('Open list:');
   expect(existsSync(file)).toBe(false);
 
+  // A standalone artifact can follow the text that the next user message answers.
+  const path = join(h.core.threads.require(threadId).cwd, 'preview.png');
+  writeFileSync(path, 'preview');
+  await client.call('artifacts.publish', { threadId, path });
   const started = await client.call('agents.open.add', { agentId: agent.id, text: 'Ship the beta', waits: 'other' });
   answer = `SUMMARY: follow-ups to the list\n<memory>\n# Memory\n- 2026-12-01 user prefers short answers\n</memory>\n<open>\nadd doing: Review PR #1320 | see: PR #1320\nclose ${started.item.id}: the beta shipped\nupdate zzzz doing: nothing\n</open>`;
   await ask(threadId, 'The beta shipped. Review PR #1320 tomorrow.');

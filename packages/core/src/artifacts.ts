@@ -2,7 +2,7 @@ import { open, mkdir, rename, unlink, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, proofMessage, proofPart, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
+import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, proofMessage, proofPart, type Turn, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { existingInside, mediaOf } from './workdir.ts';
 import { invalidParams, notFound, refused } from './errors.ts';
@@ -29,10 +29,41 @@ export async function snapshotWindowCapture(core: Core, name: string, bytes: Uin
   return { part: { type: 'artifact', id, mimeType: 'image/png', name, bytes: bytes.length, windowCapture: true }, discard };
 }
 
+// The extension selects a preview renderer, but cannot by itself authorize an implicit copy.
+function imageHeader(mime: string, data: Buffer, size: number): boolean {
+  const head = data.toString('latin1', 0, 16);
+  switch (mime) {
+    case 'image/png': return head.startsWith('\x89PNG\r\n\x1a\n');
+    case 'image/jpeg': return head.startsWith('\xff\xd8\xff');
+    case 'image/gif': return /^GIF8[79]a/.test(head);
+    case 'image/webp': return head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP';
+    case 'image/avif': {
+      if (head.slice(4, 8) !== 'ftyp') return false;
+      const end = data.readUInt32BE(0);
+      if (end < 16 || end > size || end % 4 !== 0) return false;
+      // The major brand is followed by a minor version, then compatible brands.
+      for (let offset = 8; offset + 4 <= Math.min(end, data.length, 4096); offset += 4) {
+        if (offset === 12) continue;
+        const brand = data.toString('latin1', offset, offset + 4);
+        if (brand === 'avif' || brand === 'avis') return true;
+      }
+      return false;
+    }
+    case 'image/bmp': {
+      if (!head.startsWith('BM') || data.length < 26 || data.readUInt32LE(2) !== size) return false;
+      const pixels = data.readUInt32LE(10);
+      const dib = data.readUInt32LE(14);
+      return dib >= 12 && pixels >= 14 + dib && pixels < size;
+    }
+    default: return false;
+  }
+}
+
 /** Copy in bounded chunks; even a source that grows during the copy cannot exceed the cap. */
-async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFilePermit): Promise<{ part: MessagePart; stored: string | null }> {
+async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFilePermit, imageBudget?: number): Promise<{ part: MessagePart; stored: string | null }> {
   const found = existingInside(cwd, path, 'file', 'artifacts.publish path');
-  if (found.stats.size > ARTIFACT_MAX_BYTES) throw tooLarge(path);
+  const limit = imageBudget ?? ARTIFACT_MAX_BYTES;
+  if (found.stats.size > limit) throw tooLarge(path);
   const source = await open(found.absolute, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   const id = randomUUID();
   const directory = join(core.dataDir, 'artifacts');
@@ -54,6 +85,9 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
       let tail = '';
       for (;;) {
         const { bytesRead } = await source.read(buffer, 0, buffer.length, null);
+        if (total === 0 && imageBudget !== undefined && !imageHeader(mediaOf(found.relative).mime, buffer.subarray(0, bytesRead), Number(found.stats.size))) {
+          throw refused('Expected an image signature', { path });
+        }
         if (!bytesRead) break;
         if (permit) {
           const text = buffer.subarray(0, bytesRead).toString('utf8');
@@ -61,7 +95,7 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
         }
         if (total === 0) pdfSignature = buffer.subarray(0, Math.min(5, bytesRead)).toString() === '%PDF-';
         total += bytesRead;
-        if (total > ARTIFACT_MAX_BYTES) throw tooLarge(path);
+        if (total > limit) throw tooLarge(path);
         let written = 0;
         while (written < bytesRead) {
           const result = await output.write(buffer, written, bytesRead - written, null);
@@ -76,7 +110,8 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
     const mimeType = /\.pdf$/i.test(name)
       ? pdfSignature ? 'application/pdf' : 'application/octet-stream'
       : mediaOf(found.relative).mime;
-    if (total <= ATTACHMENT_MAX_BYTES) {
+    // A gallery can contain many small images. Keep automatic copies off the message wire.
+    if (imageBudget === undefined && total <= ATTACHMENT_MAX_BYTES) {
       const data = (await readFile(temporary)).toString('base64');
       return { part: { type: 'file', name, mimeType, data, source: found.relative }, stored: null };
     }
@@ -114,6 +149,37 @@ export async function publishProof(core: Core, params: RpcParams<'artifacts.prov
   return publish(core, threadId, params.path, [core.secrets.maskPart(threadId, proof)]);
 }
 
+function recordArtifact(core: Core, turn: Turn, parts: MessagePart[], permit?: SharedFilePermit): Message {
+  const { threadId } = turn;
+  const message: Message = {
+    id: newId('msg_'), threadId, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: Date.now(), parts,
+  };
+  core.sharedAccess.published(threadId, message.id, [permit]);
+  core.journal.append({ type: 'artifact.published', threadId, version: 1, payload: message }, () => core.journal.putMessage(message));
+  return message;
+}
+
+function announceArtifact(core: Core, message: Message): void {
+  core.bus.emit('message.started', message);
+  core.bus.emit('message.completed', { threadId: message.threadId, messageId: message.id, state: 'complete' });
+}
+
+/** Prepare bytes only. The gallery enters the journal and the bus with the successful turn. */
+export async function prepareAnswerImage(core: Core, turn: Turn, cwd: string, path: string, bytes: number, answerPaths: string[]) {
+  const permit = core.sharedAccess.file(turn.threadId, path, 'publish');
+  const { part, stored } = await snapshot(core, cwd, path, permit, bytes);
+  if (!stored || part.type !== 'artifact') throw new Error('Expected an image snapshot');
+  part.answerPaths = answerPaths;
+  return {
+    bytes: part.bytes,
+    stage() {
+      permit?.check();
+      announceArtifact(core, recordArtifact(core, turn, [part], permit));
+    },
+    discard: () => unlink(stored).catch(() => {}),
+  };
+}
+
 async function publish(core: Core, threadId: string, path: string | undefined, parts: MessagePart[]): Promise<Message> {
   const method = parts.length ? 'artifacts.prove' : 'artifacts.publish';
   const thread = core.threads.require(threadId);
@@ -127,18 +193,12 @@ async function publish(core: Core, threadId: string, path: string | undefined, p
   try {
     if (core.threads.require(thread.id).archived) throw refused(`${method} needs an active thread`, { threadId });
     permit?.check();
-    const message: Message = {
-      id: newId('msg_'), threadId: thread.id, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: Date.now(),
-      parts: file ? [...parts, file.part] : parts,
-    };
-    core.sharedAccess.published(thread.id, message.id, [permit]);
-    core.journal.append({ type: 'artifact.published', threadId: thread.id, version: 1, payload: message }, () => core.journal.putMessage(message));
+    const message = recordArtifact(core, turn, file ? [...parts, file.part] : parts, permit);
     committed = true;
     if (core.threads.runner.handles.has(thread.id) && core.journal.getTurn(turn.id)?.status === 'running') {
       core.threads.runner.answerAfter.set(turn.id, message.createdAt);
     }
-    core.bus.emit('message.started', message);
-    core.bus.emit('message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
+    announceArtifact(core, message);
     return message;
   } finally {
     if (!committed && file?.stored) await unlink(file.stored).catch(() => {});

@@ -3,26 +3,33 @@ import { startPointerDrag, type DragGrip } from './pointer-drag';
 import { projectView } from './project-view.svelte';
 import type { Store } from './store.svelte';
 
-/** The card a dragged project header becomes: its tile and name. */
+/** The card a dragged project header becomes: its tile and name; a category's head, its name alone. */
 export interface ProjectGhost extends DragGrip {
   name: string;
-  project: Project;
-  store: Store;
+  project?: Project;
+  store?: Store;
 }
 
 /**
  * The project being dragged and where it would land, each keyed as
  * `projectKey` gives it: `over` is the section the insertion line sits by,
  * before it or `after` it, and stays null where a drop would change nothing.
+ * `category` is the category head a project would join instead ('' for none),
+ * with project categories (`project-categories.svelte.ts`); a dragged category
+ * is keyed `category:` and its name's key, as `over` then is.
  */
 export const projectDrag = $state<{
   current: string | null;
   over: string | null;
   after: boolean;
+  category: string | null;
   ghost: ProjectGhost | null;
   x: number;
   y: number;
-}>({ current: null, over: null, after: false, ghost: null, x: 0, y: 0 });
+}>({ current: null, over: null, after: false, category: null, ghost: null, x: 0, y: 0 });
+
+/** The key a dragged category and its section take in `projectDrag`. */
+export const categoryDragKey = (key: string): string => `category:${key}`;
 
 /** How long a finger holds a project header still before it lifts: shorter than the phone's own long press. */
 export const PROJECT_HOLD = 350;
@@ -35,13 +42,22 @@ export function reorders(order: string[], source: string, target: string, after:
   return source !== target && from >= 0 && at >= 0 && at + Number(after) !== from;
 }
 
-/** The project section under a point: its key, and its upper or lower half. */
-function sectionAt(x: number, y: number): { key: string; after: boolean } | null {
-  const section = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-testid="project"][data-project-key]');
-  const key = section?.dataset['projectKey'];
+/** The project section under a point, or the category section for a dragged category: its key, and its upper or lower half. */
+function sectionAt(x: number, y: number, target: 'project' | 'category'): { key: string; after: boolean } | null {
+  const under = document.elementFromPoint(x, y);
+  const section = target === 'project'
+    ? under?.closest<HTMLElement>('[data-testid="project"][data-project-key]')
+    : under?.closest<HTMLElement>('[data-category-section][data-category-key]');
+  const key = target === 'project' ? section?.dataset['projectKey'] : section && categoryDragKey(section.dataset['categoryKey'] ?? '');
   if (!section || !key) return null;
   const box = section.getBoundingClientRect();
   return { key, after: y > box.top + box.height / 2 };
+}
+
+/** The category head under a point, '' for the place of the projects in none. */
+function categoryHeadAt(x: number, y: number): string | null {
+  const head = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-category-head]');
+  return head?.dataset['categoryKey'] ?? null;
 }
 
 export interface ProjectDragOptions {
@@ -51,6 +67,12 @@ export interface ProjectDragOptions {
   order: () => string[];
   /** Puts the dragged project before or after `target`. */
   drop: (target: string, after: boolean) => void;
+  /** Whether a drop before or after `target` changes anything; a change of `order` by default. */
+  changes?: (target: string, after: boolean) => boolean;
+  /** Category heads take a dragged project: it joins the one it is dropped on, '' for none. */
+  place?: { current: string; drop: (category: string) => void };
+  /** What the drag aims at: project cards, or category sections for a category's head. */
+  target?: 'project' | 'category';
 }
 
 /**
@@ -66,7 +88,7 @@ export function startProjectDrag(event: PointerEvent, options: ProjectDragOption
   startPointerDrag(event, {
     rootClass: 'project-dragging',
     hold: PROJECT_HOLD,
-    lifted: pressed?.closest('[data-testid="project"]') ?? pressed,
+    lifted: pressed?.closest('[data-testid="project"], [data-category-section]') ?? pressed,
     begin: (grip) => {
       projectDrag.ghost = { ...options.look, ...grip };
       projectDrag.current = options.key;
@@ -74,9 +96,16 @@ export function startProjectDrag(event: PointerEvent, options: ProjectDragOption
     aim: (x, y) => {
       projectDrag.x = x;
       projectDrag.y = y;
-      const at = sectionAt(x, y);
+      const head = options.place ? categoryHeadAt(x, y) : null;
+      if (head !== null) {
+        projectDrag.over = null;
+        projectDrag.category = head === options.place!.current ? null : head;
+        return;
+      }
+      projectDrag.category = null;
+      const at = sectionAt(x, y, options.target ?? 'project');
       if (at) {
-        const moves = reorders(options.order(), options.key, at.key, at.after);
+        const moves = options.changes ? options.changes(at.key, at.after) : reorders(options.order(), options.key, at.key, at.after);
         projectDrag.over = moves ? at.key : null;
         projectDrag.after = at.after;
         return;
@@ -87,10 +116,13 @@ export function startProjectDrag(event: PointerEvent, options: ProjectDragOption
     },
     end: (drop) => {
       const target = drop ? projectDrag.over : null, after = projectDrag.after;
+      const category = drop ? projectDrag.category : null;
       projectDrag.current = null;
       projectDrag.over = null;
+      projectDrag.category = null;
       projectDrag.ghost = null;
-      if (target) options.drop(target, after);
+      if (category !== null) options.place?.drop(category);
+      else if (target) options.drop(target, after);
     },
   });
 }

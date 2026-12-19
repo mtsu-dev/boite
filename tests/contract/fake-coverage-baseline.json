@@ -9,7 +9,6 @@
   "accounts.threads",
   "agent.addProject",
   "agent.move",
-  "agent.projects",
   "agent.settings",
   "agent.spawn",
   "agent.where",

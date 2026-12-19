@@ -1,4 +1,7 @@
-import { appUpdater } from './app-update.svelte';
+import { actionNotice } from './action-notice.svelte';
+import { claimUpdate } from './notify';
+import { fill, strings } from './strings';
+import { androidApp, appUpdater } from './app-update.svelte';
 import type { Store } from './store.svelte';
 import { freshenUpdates } from './update-freshness';
 
@@ -24,4 +27,16 @@ export function watchUpdates(stores: () => readonly Store[]): () => void {
     document.removeEventListener('visibilitychange', freshen);
     window.removeEventListener('focus', freshen);
   };
+}
+
+/** A silent, once-per-version notice for the phone that can install this update. */
+export function showUpdateNotice(store: Store): void {
+  const update = appUpdater.snapshot;
+  if (!androidApp() || !store.notifications || !claimUpdate(update, store.notificationKinds)) return;
+  actionNotice.show({
+    title: strings.appUpdate.heading,
+    detail: fill(strings.appUpdate.available, { version: update.version! }),
+    action: strings.appUpdate.updates,
+    run: () => store.showSettings('machines', 'updates'),
+  });
 }

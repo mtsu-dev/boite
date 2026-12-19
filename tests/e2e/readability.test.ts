@@ -515,8 +515,10 @@ test('multiple-choice questions are checkboxes and single-choice ones radios, ea
       expect(await page.evaluate(`document.querySelector('${option(2)} .box svg') === null`)).toBe(true);
       if (multiple) await page.click(option(1));
     }
+    // Start the next question expanded on desktop. New questions on a phone start folded.
+    await page.send('Emulation.setDeviceMetricsOverride', {width:1300, height:850, deviceScaleFactor:1, mobile:false});
+    await page.waitFor('innerWidth === 1300');
   }
-  await page.send('Emulation.setDeviceMetricsOverride', {width:1300, height:850, deviceScaleFactor:1, mobile:false});
 }, 30_000);
 
 test('search results scroll without shrinking the excerpts on desktop and phone', async () => {

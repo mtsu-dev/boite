@@ -12,6 +12,8 @@ test('a quiet wake reads its reason from a [quiet] line opening or closing its f
   const answer = (value: string) => [message('a', 'r', 'assistant', [call('x'), text('Checked.'), text(value)])];
   expect(quietReason(routine('r'), answer('All good.\n\n[quiet] 4 issues, nothing new'))).toBe('4 issues, nothing new');
   expect(quietReason(routine('r'), answer('[QUIET] inbox empty\nNothing to do.'))).toBe('inbox empty');
+  const image = message('i', 'r', 'assistant', [{ type: 'artifact', id: 'a', name: 'shot.png', bytes: 42, mimeType: 'image/png' }]);
+  expect(quietReason(routine('r'), [...answer('[quiet] no changes'), image])).toBe('no changes');
   // The marker counts only in the final text block of the final answer.
   expect(quietReason(routine('r'), [message('a', 'r', 'assistant', [text('[quiet] early'), call('x'), text('Here is what needs you.')])])).toBeNull();
   // The core may have marked it without a reason the client can read.

@@ -112,10 +112,8 @@ test('closed until asked, then the recents come first and the commands after the
   expect(document.body.textContent).toContain('Commands');
 });
 
-test('a query finds a project by its name and folder, and Enter starts a thread there with the keyboard in the composer', async () => {
-  const composer = document.createElement('textarea');
-  composer.dataset['testid'] = 'composer-input';
-  document.body.append(composer);
+test('a project opens its conversations without replacing the open chat or starting a draft', async () => {
+  const draft = vi.spyOn(store, 'startDraft');
   store.paletteOpen = true;
   flushSync();
   await tick();
@@ -136,10 +134,17 @@ test('a query finds a project by its name and folder, and Enter starts a thread 
   key('Enter');
   await new Promise((resolve) => setTimeout(resolve, 5));
   await tick();
-  expect(store.paletteOpen).toBe(false);
-  expect(store.openThread).toBeNull();
-  expect(store.draft?.projectId).toBe('p-boite');
-  expect(document.activeElement).toBe(composer);
+  expect(draft).not.toHaveBeenCalled();
+  expect(store.paletteOpen).toBe(true);
+  expect(store.openThread?.id).toBe('t-descriptors');
+  expect(document.activeElement).toBe(input);
+  expect(rows()).toContain('thread:t-trace');
+  expect(rows().every(id => id.startsWith('thread:'))).toBe(true);
+  expect(rows()).not.toContain('thread:t-descriptors');
+  key('Escape');
+  await tick();
+  expect(input.value).toBe('boite src');
+  expect(selectedId()).toBe(project);
 });
 
 test('an Enter WebKitGTK reports with keyCode 229 after fast typing, with no composition, runs the row', async () => {
@@ -214,6 +219,7 @@ test('metadata and message results coexist and Enter requests a page around the 
     flushSync();
     expect(document.querySelector('[data-section=mentions] mark')?.textContent).toBe('Echo');
   });
+  expect(document.querySelector('[data-section=mentions] .destination')?.textContent).toContain('Open passage');
   const id = rows().find(row => row.startsWith('mention:'))!;
   expect(rows().indexOf(id)).toBeGreaterThan(rows().indexOf('thread:t-trace'));
   while (selectedId() !== id) key('ArrowDown');
@@ -660,6 +666,8 @@ test('a query that is a command\'s whole name puts the command first, above the 
   });
   expect(rows()[0]).toBe('subagents');
   expect(selectedId()).toBe('subagents');
+  expect(document.querySelector('[data-testid=palette-legend]')?.textContent).toContain('Run command');
+  expect(document.querySelector('[aria-selected=true] mark')?.textContent).toBe('Show');
 });
 
 test('the foot names the keys: the arrows move, Enter opens, Esc closes', async () => {
@@ -755,4 +763,12 @@ test('a phone lists the commands without their chords, under a placeholder its f
     vi.unstubAllGlobals();
     window.matchMedia = wide;
   }
+});
+
+test('searching an internal status shows its display name', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('idle');
+  expect(document.querySelector('[data-testid=palette-match-hint]')?.textContent).toBe('Status: Idle');
 });

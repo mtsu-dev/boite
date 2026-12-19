@@ -249,12 +249,17 @@ pub(crate) fn build_main_window<R: Runtime>(
     // that cannot change later; the material itself is set once it exists. A
     // Windows with no material but solid (Windows 10) gets an opaque window
     // with nothing to composite, and no shadow band either.
+    //
+    // The transparent window also keeps no GDI surface under the page:
+    // WebView2 draws through DirectComposition, and since Tauri 2.13 nothing
+    // clears that surface, so the client area of an earlier size showed
+    // through the see-through page as a pale rectangle.
     #[cfg(windows)]
     let build = windows_build();
     #[cfg(windows)]
     {
         if supported_materials(build).contains(&"mica") {
-            builder = builder.transparent(true);
+            builder = builder.transparent(true).no_redirection_bitmap(true);
         }
         if !undecorated_shadow(build) {
             builder = builder.shadow(false);

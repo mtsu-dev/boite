@@ -44,6 +44,7 @@ import {
   type Principal,
   type ProcessRecord,
   type Project,
+  type ProjectCategory,
   type ProviderInstallState,
   type ProviderSummary,
   type QuestionAnswer,
@@ -291,6 +292,8 @@ export class FakeContext {
   /** The admin policy, as `policy.get` answers it: none, as on most machines, unless `?policy=` names a fixture (`policy.ts`). */
   policy: PolicyState;
   projects: Project[] = [];
+  /** The project categories and which project sits in each (`project-categories.ts`). */
+  projectCategories: { categories: ProjectCategory[]; placed: Record<string, string> } = { categories: [], placed: {} };
   readonly removedProjects = new Map<string, { project: Project; threads: Thread[]; open: Set<ThreadId> }>();
   /** The image of each project whose icon is one, as `projects.icon` answers it. */
   projectImages = new Map<string, { version: string; dataUrl: string }>();
@@ -864,6 +867,7 @@ export class FakeContext {
 
   publishActivity(thread: Thread): void {
     this.emit('thread.activity', { threadId: thread.id, activity: structuredClone(thread.activity!) });
+    this.emit('thread.updated', structuredClone(toSummary(thread)));
     followGoal(this, thread);
   }
 }

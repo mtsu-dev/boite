@@ -383,8 +383,9 @@ describe('usage', () => {
     expect(help.err).toContain('mochi new-session');
     // The mochi card keys notify, watch and morningBrief take one more line; mochi recall, the notebook flags, mochi open and mochi tidy a few; thread recover two;
     // a mochi's decision card (ask --decide) takes five (371 bytes); a mochi's own triggers and its Mail commands, whose detail is in boite mochi mail help, six (399 bytes);
-    // changing a workflow on its way (workflow edit|skip|continue, detailed in boite workflow help) one (42 bytes).
-    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(20_956);
+    // changing a workflow on its way (workflow edit|skip|continue, detailed in boite workflow help) one (42 bytes);
+    // the project categories two (132 bytes), whose arguments the category command's usage error names.
+    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(21_088);
     expect(help.err).not.toContain('mochi mail client');
     expect(help.out).toBe('');
     // Help names bots and threads; the old spellings still run but are not shown.
@@ -1274,6 +1275,17 @@ test('a thread that is not a mochi shows a thread it reaches, by its id or its f
     expect(shown.out).toContain(`${other}  "VM worker"`);
     expect(shown.out).toContain('last answer: Staging is back up.');
   }
+});
+
+test('owner thread show keeps the reply when an image follows it', async () => {
+  const client = await harness.connect();
+  const other = (await echoThread(harness, client, 'Gallery')).threadId;
+  writeFileSync(join(harness.dataDir, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+  const turn = await client.call('turns.start', { threadId: other, prompt: 'Staging is back up.\n\n![](shot.png)' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  expect(harness.core.threads.get(other).messages.at(-1)?.parts[0]?.type).toBe('artifact');
+  const shown = await ownerBoite(['thread', 'show', other, '--json']);
+  expect(JSON.parse(shown.out).lastAnswer).toContain('Staging is back up.');
 });
 
 test('the line that places a published file keeps its path readable back', () => {

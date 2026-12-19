@@ -100,6 +100,8 @@ test('a paused pull request watch shows its reason and next read instead of its 
   await settle();
   const wait = () => document.querySelector('[data-testid=thread-header] [data-testid=thread-wait]');
   expect(wait()?.textContent).toContain('CI running #12');
+  expect(wait()?.getAttribute('title')).toContain('Last checked');
+  expect(wait()?.getAttribute('title')).toContain('Next: check result');
   const paused = { ...watch, paused: { reason: 'rate-limit' as const, until: Date.now() + 60_000, message: 'rate limit' } };
   store.openThread = { ...thread, pullRequestWatches: [paused] };
   await settle();
@@ -520,9 +522,9 @@ test("the header's Mark done, Archive and Delete say where the thread goes befor
   document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
   const menu = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu]')!;
   const hint = (id: string) => menu.querySelector(`[data-value="${id}"] .hint`)?.textContent?.trim();
-  expect(hint('done')).toBe(strings.sidebar.goesTo.done);
+  expect(hint('done')).toContain('Deleted after 3 days');
   expect(hint('archive')).toBe(strings.sidebar.goesTo.archive);
-  expect(hint('delete')).toBe(strings.sidebar.goesTo.delete);
+  expect(hint('delete')).toContain('Purged after 30 days');
   // Three different places, and Delete alone in red, after its own rule.
   expect(new Set([hint('done'), hint('archive'), hint('delete')]).size).toBe(3);
   expect(menu.querySelector('[data-value="delete"]')!.previousElementSibling?.getAttribute('role')).toBe('separator');
@@ -540,7 +542,7 @@ test("the header's Mark done, Archive and Delete say where the thread goes befor
   await settle();
   const items = contextMenu.current?.items ?? [];
   expect(items.find(item => item.id === 'archive')?.hint).toBe(strings.sidebar.goesTo.archive);
-  expect(items.find(item => item.id === 'done')?.hint).toBe(strings.sidebar.goesTo.done);
+  expect(items.find(item => item.id === 'done')?.hint).toContain('Deleted after 3 days');
   contextMenu.close();
 });
 

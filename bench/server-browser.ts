@@ -289,8 +289,7 @@ try {
     await page.waitFor(`document.querySelector('${row}')`, 20_000);
     await page.click(row);
     await sleep(800);
-    if (phone && await page.evaluate<boolean>(`!!document.querySelector('${id('mobile-back')}')`)) await page.click(id('mobile-back'));
-    const background = phone ? `${id('mobile-list')} ${id('agent-browser-background')}` : id('agent-browser-background');
+    const background = `${id('chat')} ${id('agent-browser-background')}`;
     await page.waitFor(`document.querySelector('${background}')?.getBoundingClientRect().width > 0`, 20_000);
     await page.settleAnimations();
     await page.click(background);

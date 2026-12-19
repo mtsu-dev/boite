@@ -673,3 +673,23 @@ test('a failed compaction between loop iterations pauses nothing', async () => {
   expect(h.core.activity.get(threadId).loop?.nextRunAt).not.toBeNull();
   await waitFor(() => iterations >= 2, 8000);
 }, 15_000);
+
+test('a list without a chat subscription sees pause and resume without the goal text', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  const viewer = await h.connect();
+  const changes: unknown[] = [];
+  viewer.on('thread.updated', row => { if (row.id === threadId) changes.push(row.activityControls); });
+  await viewer.call('threads.list', {});
+  h.core.activity.set({ threadId, goal: { objective: 'Private objective' } });
+  h.core.activity.control({ threadId, kind: 'goal', action: 'pause' });
+  const list = await viewer.call('threads.list', {});
+  expect(list.find(row => row.id === threadId)?.activityControls).toEqual({ goal: 'paused' });
+  expect(JSON.stringify(list)).not.toContain('Private objective');
+  expect(changes).toContainEqual({ goal: 'active' });
+  expect(changes).toContainEqual({ goal: 'paused' });
+  h.core.activity.control({ threadId, kind: 'goal', action: 'resume' });
+  h.core.activity.control({ threadId, kind: 'goal', action: 'remove' });
+  await viewer.call('threads.list', {});
+  expect(changes.at(-1)).toBeNull();
+});

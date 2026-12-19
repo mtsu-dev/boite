@@ -9,7 +9,8 @@ export const fr: Translation = {
     searching: 'Recherche dans les messages et pièces jointes',
     searchFailed: 'Messages et pièces jointes non recherchés sur {machines}.',
     speakers: { user: 'Vous :', assistant: 'Agent :' },
-    matchFields: { project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Conversation parente :' },
+    status: { idle: 'Inactive', running: 'En cours', queued: 'En file', waiting: 'Vous attend', error: 'Échec' },
+    matchFields: { status: 'État :', keywords: 'Mot-clé :', project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Conversation parente :' },
     groups: { needs: 'Vous attend', running: 'En cours', finished: 'Récents', done: 'Terminés', archived: 'Archivés' },
     asks: { question: 'Répondre à sa question', permission: 'Autoriser ou refuser sa demande', questionWhat: 'Répondre : {what}', permissionWhat: 'Autoriser ou refuser : {what}' },
     moreOne: '1 de plus',
@@ -19,8 +20,8 @@ export const fr: Translation = {
     machines: 'Machines',
     /** Extra words a machine row answers to. */
     machineWords: 'machine ordinateur serveur renommer mises à jour',
-    /** Extra words a project row answers to: picking one starts a thread there. */
-    newThreadWords: 'nouvelle conversation nouveau fil démarrer brouillon new thread',
+    back: 'Retour aux résultats',
+    destination: { thread: 'Ouvrir le fil', project: 'Voir les fils', mention: 'Ouvrir le passage', command: 'Exécuter', file: 'Ouvrir le fichier', machine: 'Réglages machine', theme: 'Appliquer le thème' },
     keywords: {
       newThread: 'brouillon démarrer conversation',
       addProject: 'dossier ouvrir',

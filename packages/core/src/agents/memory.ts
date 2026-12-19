@@ -218,7 +218,11 @@ export class MemoryKeeper {
     const texts = (role: string) => messages.filter(m => m.role === role).map(m => textOf(m.parts)).join('\n');
     const said: Said[] = messages.flatMap(m => (m.role === 'user' || m.role === 'assistant') && textOf(m.parts).trim() ? [{ role: m.role, at: m.createdAt, text: cut(textOf(m.parts), SAID_TEXT_MAX) }] : []);
     const first = said.find(s => s.role === 'user');
-    const before = first ? this.#core.journal.db.query("SELECT parts, created_at FROM messages WHERE thread_id = ? AND role = 'assistant' AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(turn.threadId, first.at) as { parts: string; created_at: number } | null : null;
+    // Published images can follow the text that the user answered.
+    const before = first ? this.#core.journal.db.query(`SELECT parts, created_at FROM messages
+      WHERE thread_id = ? AND role = 'assistant' AND created_at < ?
+      AND NOT (json_array_length(parts) = 1 AND json_extract(parts, '$[0].type') IN ('artifact', 'file'))
+      ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(turn.threadId, first.at) as { parts: string; created_at: number } | null : null;
     let replied: Said | null = null;
     try { if (before) replied = { role: 'assistant', at: before.created_at, text: cut(textOf(JSON.parse(before.parts) as MessagePart[]), REPLIED_MAX, true) }; } catch { /* Parts that do not parse say nothing. */ }
     return { turnId: turn.id, asked: texts('user') || texts('system'), answered: texts('assistant'), replied: replied?.text.trim() ? replied.text : null, said: replied?.text.trim() ? [replied, ...said] : said };
