@@ -1,4 +1,4 @@
-import { permissionAutoDecision, rememberedCall } from '@boite/contracts';
+import { permissionAutoDecision, rememberedCall, ROOT_COMMAND_TOOL } from '@boite/contracts';
 import {
   answerAttachmentError,
   decisionAnswerText,
@@ -128,7 +128,8 @@ export class ThreadCards {
     this.#allowed.delete(threadId);
     const decision = permissionAutoDecision(mode);
     if (decision === null) return;
-    for (const request of this.listPermissions(threadId)) this.answerPermission({ requestId: request.id, decision }, `permission mode ${mode}`);
+    // A root command waits for the owner's own answer, whatever the mode (boiteos/root-requests.ts).
+    for (const request of this.listPermissions(threadId)) if (request.toolName !== ROOT_COMMAND_TOOL) this.answerPermission({ requestId: request.id, decision }, `permission mode ${mode}`);
   }
 
   /**
@@ -161,6 +162,7 @@ export class ThreadCards {
     if (params.scope !== undefined && params.scope !== 'call' && params.scope !== 'folder') throw invalidParams(`scope must be 'call' or 'folder', got ${JSON.stringify(params.scope)}`);
     const pending = this.#permissions.get(params.requestId);
     if (pending === undefined) throw notFound(`unknown permission request ${params.requestId}`, params);
+    if (params.always === true && pending.request.toolName === ROOT_COMMAND_TOOL) throw invalidParams('a root command is allowed once: always is refused for it', params);
     const folder = params.always === true && params.scope === 'folder' ? pending.request.folder ?? null : null;
     if (params.always === true && params.scope === 'folder' && folder === null) {
       throw invalidParams(`scope 'folder' needs a request with a folder: request ${params.requestId} has no folder field`, params);
@@ -665,14 +667,31 @@ export class ThreadCards {
     const unanswered = reason === 'shutdown' || reason === 'stop';
     for (const [id, pending] of [...this.#permissions]) {
       if (pending.request.threadId !== threadId) continue;
-      this.#permissions.delete(id);
-      logCard(this.#core, pending.request, 'permission.decided', `Permission for ${pending.request.toolName} denied because ${CLEARED_BECAUSE[reason]}`, { decision: 'deny', by: 'the core', reason });
-      if (unanswered) this.#unanswered.add(id);
-      // Without this the card stays on screen with live buttons, and pressing
-      // one answers `unknown permission request`.
-      this.#core.bus.emit('permission.resolved', { requestId: id, threadId, decision: 'deny', ...(unanswered ? { unanswered: true as const } : {}) });
-      pending.resolve('deny');
+      this.#close(id, pending, CLEARED_BECAUSE[reason], reason, unanswered);
     }
+  }
+
+  /**
+   * One card closed with no answer of the user's: whoever asked stopped
+   * waiting (`why`). It reads as unanswered. False when it was no longer open.
+   */
+  clearPermission(requestId: RequestId, why: string): boolean {
+    const pending = this.#permissions.get(requestId);
+    if (pending === undefined) return false;
+    this.#close(requestId, pending, why, 'withdrawn', true);
+    markRunning(this.#core, pending.request.threadId);
+    return true;
+  }
+
+  #close(id: RequestId, pending: PendingPermission, why: string, reason: string, unanswered: boolean): void {
+    const threadId = pending.request.threadId;
+    this.#permissions.delete(id);
+    logCard(this.#core, pending.request, 'permission.decided', `Permission for ${pending.request.toolName} denied because ${why}`, { decision: 'deny', by: 'the core', reason });
+    if (unanswered) this.#unanswered.add(id);
+    // Without this the card stays on screen with live buttons, and pressing
+    // one answers `unknown permission request`.
+    this.#core.bus.emit('permission.resolved', { requestId: id, threadId, decision: 'deny', ...(unanswered ? { unanswered: true as const } : {}) });
+    pending.resolve('deny');
   }
 
   /** A thread put away keeps no call allowed for good. */

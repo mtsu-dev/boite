@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Bot, FilePen, FileText, Globe, Search, ShieldCheck, ShieldQuestionMark, ShieldX, SquareTerminal, Wrench } from '@lucide/svelte';
-  import type { PermissionRequest } from '@boite/contracts';
+  import { ROOT_COMMAND_TOOL, type PermissionRequest } from '@boite/contracts';
   import { json } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import { decisionTitle } from '../lib/decision-title';
@@ -45,8 +45,12 @@
    */
   let sending = $state<'allow' | 'deny' | null>(null);
 
+  /** A root command on BoiteOS is allowed once or denied: the core refuses always for it. */
+  let onceOnly = $derived(toolName === ROOT_COMMAND_TOOL);
+
   async function choose(choice: 'allow' | 'deny', always: PermissionAlways = false): Promise<void> {
     if (sending !== null || decision !== null || (choice === 'allow' && previewMissing)) return;
+    if (always && onceOnly) return;
     if (always === 'folder' && !request?.folder) return;
     sending = choice;
     if ((await (always ? answer(choice, always) : answer(choice))) === false) sending = null;
@@ -129,16 +133,18 @@
       <button type="button" class="secondary" data-testid="permission-deny" title={strings.chat.denyKey} disabled={sending !== null} onclick={() => void choose('deny')}>
         <span class="ui-label">{strings.chat.deny}</span>
       </button>
-      {#if request?.folder && folderWords}
+      {#if request?.folder && folderWords && !onceOnly}
         <!-- The same tool anywhere in the folder the call reaches: its name alone is cut short, the full path in the title. -->
         <button type="button" class="secondary always folder" data-testid="permission-always-folder" title={folderButtonHint(toolName, request.folder)} aria-label={`${folderWords[0]}${request.folder}${folderWords[2]}`} disabled={sending !== null || previewMissing} onclick={() => void choose('allow', 'folder')}>
           <span class="ui-label folder-words">{folderWords[0]}<span class="folder-name" data-testid="permission-folder-name">{folderWords[1]}</span>{folderWords[2]}</span>
         </button>
       {/if}
+      {#if !onceOnly}
       <!-- The same call again (same command, file or input) runs unasked in this conversation until its mode changes. -->
       <button type="button" class="secondary always" data-testid="permission-always" title={strings.chat.alwaysAllowShortcut} disabled={sending !== null || previewMissing} onclick={() => void choose('allow', true)}>
         <span class="ui-label">{strings.chat.alwaysAllow}</span>
       </button>
+      {/if}
       <!-- An answer covers this one call: the button says so, the agent asks again next time. -->
       <button type="button" class="primary" data-testid="permission-allow" title={strings.chat.allowOnceKey} disabled={sending !== null || previewMissing} onclick={() => void choose('allow')}>
         <span class="ui-label">{strings.chat.allowOnce}</span>

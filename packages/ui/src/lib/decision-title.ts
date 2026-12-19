@@ -1,3 +1,4 @@
+import { ROOT_COMMAND_TOOL } from '@boite/contracts';
 import { fill, strings } from './strings';
 import { describeTool, fileName, permissionSentence } from './tool-summary';
 
@@ -10,6 +11,8 @@ import { describeTool, fileName, permissionSentence } from './tool-summary';
  * subagent waits and the Activity view all call this one function.
  */
 export function decisionTitle(name: string, input: unknown): string {
+  // Root on the machine is the act, whatever the command does.
+  if (name === ROOT_COMMAND_TOOL) return strings.chat.permissionAsk.root;
   const { family, subject } = describeTool(name, input);
   const titles = strings.chat.decisionTitle;
   if (family === 'command') return commandTitle(subject) ?? strings.chat.permissionAsk.command;

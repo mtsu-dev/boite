@@ -16,6 +16,9 @@ process.env.BOITE_KEEP_AWAKE = '0';
 // Tests read no BoiteOS guide from the machine they run on. Guide tests pass their own files.
 process.env.BOITE_BOITEOS_GUIDE = '';
 
+// Tests watch no BoiteOS root requests on the machine they run on. Root request tests turn it on.
+process.env.BOITE_ROOT_REQUESTS = '0';
+
 // Tests start no keeper, whose process would outlive the test's core. Keeper tests turn it on.
 process.env.BOITE_KEEPER = '0';
 

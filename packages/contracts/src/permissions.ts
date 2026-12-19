@@ -23,6 +23,13 @@ export interface PermissionRequest {
   folder?: string;
 }
 
+/**
+ * The tool name of a BoiteOS `os root` request (core `boiteos/root-requests.ts`):
+ * one command as root on this machine, run once only if the owner allows it.
+ * "Always" is refused for it and no permission mode answers it.
+ */
+export const ROOT_COMMAND_TOOL = 'RootCommand';
+
 /** What an "always" answer covers: the call alone, or the tool anywhere in the request's folder. */
 export type PermissionScope = 'call' | 'folder';
 

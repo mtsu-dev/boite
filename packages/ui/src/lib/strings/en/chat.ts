@@ -279,6 +279,7 @@ export const strings = {
     /** What the agent asks to do, one sentence per kind of tool (`lib/tool-summary.ts`). */
     permissionAsk: {
       command: 'Run a command',
+      root: 'Run a command as root on this machine',
       edit: 'Change {file}',
       editFiles: 'Change files',
       editFolder: 'Write files in {folder} from now on',
