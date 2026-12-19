@@ -59,7 +59,7 @@ test('the target channel gates both the subjects sent and the English note kept'
   const stable = 'feat: allow background compaction on all builds';
   const preview = 'fix(design): keep pins attached to the canvas';
   const experimental = 'feat: add an experimental voice recorder';
-  const dev = 'fix: improve Dexter pointer accuracy';
+  const dev = 'feat(desktop): point the mouse through a Dexter-1 server behind a Dev experiment';
   const sent: { system: string; messages: { content: string }[] }[] = [];
   const request = (async (_url, init) => {
     sent.push(JSON.parse(String(init?.body)));
@@ -69,13 +69,14 @@ test('the target channel gates both the subjects sent and the English note kept'
       { heading: 'Pointer', changes: ['Dexter pointer is more precise.'] },
     ] });
   }) as typeof fetch;
-  const changes = [stable, preview, experimental, dev];
+  const choices = 'feat(ui): note the choices an agent made unasked under its answer';
+  const changes = [stable, preview, experimental, dev, choices];
   const release = await draftNote('v2.1.0', changes, 'test', 'test', request);
   expect(JSON.parse(sent[0]!.messages[0]!.content)).toEqual([stable]);
   expect(sent[0]!.system).toContain('Release');
   expect(release?.text.en).toEqual([{ heading: 'Conversations', changes: ['Background compaction is available.'] }]);
   const nightly = await draftNote(tag, changes, 'test', 'test', request);
-  expect(JSON.parse(sent[1]!.messages[0]!.content)).toEqual([stable, preview, experimental]);
+  expect(JSON.parse(sent[1]!.messages[0]!.content)).toEqual([stable, preview, experimental, choices]);
   expect(sent[1]!.system).toContain('Nightly');
   expect(nightly?.text.en.map(section => section.heading)).toEqual(['Conversations', 'Design canvas']);
   expect(await draftNote('v2.1.0', [preview, dev], 'test', 'test', request)).toBeNull();

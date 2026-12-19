@@ -164,6 +164,8 @@ test('a Release refuses cards for finished and Nightly experiments, and still of
   // The rich presence left the experiments for a setting of this machine, in a Release too, off by
   // default: a card that still names its experiment asks about that setting, on its card in General.
   expect(read.settings.find(setting => setting.key === 'discordPresence')).toMatchObject({ value: false, page: 'general', section: 'discord-presence', sensitive: false });
+  const compaction = await owner.call('settings.request', { threadId, reason: 'Compact while working', key: 'experiment.background-compaction', value: true });
+  expect(compaction.setting).toMatchObject({ kind: 'change', key: 'backgroundCompaction', value: true, previous: false, page: 'advanced', section: 'background-compaction' });
   const presence = await owner.call('settings.request', { threadId, reason: 'Show my agents in Discord', key: 'experiment.discord-presence', value: true });
   expect(presence.setting).toMatchObject({ kind: 'change', key: 'discordPresence', value: true, previous: false, page: 'general', section: 'discord-presence' });
   expect(await owner.call('settings.request', { threadId, reason: 'Again', key: 'discordPresence', value: true }).catch((error: Error) => error.message)).toContain('a card asking about discordPresence is already open');

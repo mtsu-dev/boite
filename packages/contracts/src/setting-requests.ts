@@ -197,7 +197,10 @@ export function settingExperimentKey(key: string): ExperimentalSetting | null {
  * setting. A card saved with the old key stays a card about a finished
  * experiment, which the app answers as such.
  */
-export const FORMER_EXPERIMENT_SETTINGS: Readonly<Record<string, RequestableSetting>> = { 'discord-presence': 'discordPresence' };
+export const FORMER_EXPERIMENT_SETTINGS: Readonly<Record<string, RequestableSetting>> = {
+  'discord-presence': 'discordPresence',
+  'background-compaction': 'backgroundCompaction',
+};
 
 /** The owner setting an old `experiment.<id>` key now names, or null. */
 export function formerExperimentSetting(key: string): RequestableSetting | null {

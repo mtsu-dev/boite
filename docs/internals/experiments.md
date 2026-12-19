@@ -165,7 +165,11 @@ page it belongs to, as [chat files and previews](chat-files.md),
 
 A feature that starts off once finished is not named in
 `FINISHED_EXPERIMENT_IDS`: the core sends that list to older apps, which read
-each id there as on. The [Discord rich presence](presence.md) went this way on
+each id there as on. [Background compaction](context.md#background-compaction)
+keeps its existing machine setting. Requests that still name
+`experiment.background-compaction` reach `backgroundCompaction` in System.
+
+The [Discord rich presence](presence.md) went this way on
 2026-12-03, from `nightly` straight to a finished feature in every build:
 
 - its id left `EXPERIMENT_IDS`, `EXPERIMENT_STAGES` and `FEATURE_CUTS`, its

@@ -9,6 +9,13 @@ Return only a JSON object with one key "en", an array of English sections, most 
 
 const DEFAULT_MODEL = 'claude-opus-5-5';
 
+// Some subjects use a provider or a description instead of the switch name.
+const alternateNames: Partial<Record<ExperimentId, RegExp>> = {
+  'dexter-pointer': /\bdexter(?:-1)?\b/i,
+  'decisions-note': /\b(?:unasked (?:choices|decisions)|choices .{0,40}unasked)\b/i,
+  'session-import': /\bimport(?:ing|ed)? (?:\w+ ){0,4}sessions?\b/i,
+};
+
 // Titles come from the same checkout as the build. Include the ids that
 // appear in commit scopes as well as the names a reader would see.
 function channelRules(tag: string) {
@@ -19,10 +26,10 @@ function channelRules(tag: string) {
   const words = (value: string) => ' ' + value.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
   const hidden = [...new Set(names.map(words))];
   const allowed = (line: string) => {
-    if (/\bdev[ -]only\b/i.test(line)) return false;
+    if (/\bdev[ -](?:only|experiment)\b/i.test(line)) return false;
     if (channel === 'release' && /\b(experiments?|experimental|nightly)\b/i.test(line)) return false;
     const value = words(line);
-    return !hidden.some(name => value.includes(name));
+    return !hidden.some(name => value.includes(name)) && !excluded.some(id => alternateNames[id]?.test(line));
   };
   const audience = channel === 'nightly'
     ? 'This is a Nightly. You may include Nightly experiments. Identify them as optional experiments. Omit Dev-only work.'
