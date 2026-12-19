@@ -1,4 +1,4 @@
-import { boiteInstruction, CHAT_VISUALS, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS, type BoiteInstructions, type EditableBoiteInstructionId } from '@boite/contracts';
+import { boiteInstruction, CHAT_VISUALS, UNASKED_CHOICES, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS, type BoiteInstructions, type EditableBoiteInstructionId } from '@boite/contracts';
 import { REPORT_ISSUE_SKILL } from './builtin-skills.ts';
 
 /**
@@ -6,7 +6,7 @@ import { REPORT_ISSUE_SKILL } from './builtin-skills.ts';
  * reads its defaults: here each block is placed, under its condition, with
  * the owner's edit in place of its default and nothing where they emptied it.
  */
-export { CHAT_VISUALS, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS };
+export { CHAT_VISUALS, UNASKED_CHOICES, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS };
 
 type ListedSkill = { name: string; description: string; path: string };
 
@@ -79,8 +79,9 @@ export function unguidedMochiGuide(skills: readonly ListedSkill[], edits?: Boite
  * `teams`: the core can run Teams in this build.
  * `ownDone`: a top-level conversation, told to put itself in Done once its PRs merged.
  * `edits`: the owner's `Settings.boiteInstructions`.
+ * `decisions`: the `decisions-note` experiment is on, so the agent may end with a `decisions` fence.
  */
-export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: readonly ListedSkill[] = [], bot = false, goalTrack = false, pluginLines: readonly string[] = [], ownDone = false, teams = false, edits?: BoiteInstructions): string {
+export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: readonly ListedSkill[] = [], bot = false, goalTrack = false, pluginLines: readonly string[] = [], ownDone = false, teams = false, edits?: BoiteInstructions, decisions = false): string {
   if (bot) return mochiGuide(logAccess, skills, pluginLines, teams, edits);
   const report = skills.find(skill => skill.name === REPORT_ISSUE_SKILL.name);
   const others = skills.filter(skill => skill !== report);
@@ -95,6 +96,8 @@ export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: r
     [text(edits, 'agent.windows'), process.platform === 'linux' ? text(edits, 'agent.desktop') : ''].filter(Boolean).join(' '),
     text(edits, 'agent.visuals'),
     text(edits, 'agent.view'),
+    // Only while the owner has the `decisions-note` experiment on (docs/internals/experiments.md).
+    decisions ? text(edits, 'agent.decisions') : '',
     asyncQuestions ? text(edits, 'agent.ask') : '',
     text(edits, 'agent.secrets'),
     text(edits, 'agent.state'),

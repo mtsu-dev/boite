@@ -170,6 +170,7 @@ Answers, plans and Markdown previews draw these blocks:
 | An `options` fenced block | Choice cards that wrap across the column |
 | A `bars` fenced block | Horizontal bars measured against each other |
 | A `stats` fenced block | A grid of figures |
+| A `decisions` fenced block | The choices the agent made that you did not ask for, as a note under its answer |
 | `$x$` | Text, so a price or `$PATH` stays as written |
 
 - A diagram has a bar with a copy button, a switch between Diagram and Code,
@@ -180,6 +181,19 @@ Answers, plans and Markdown previews draw these blocks:
 - Copying a selection that holds a diagram or a formula copies its source.
   A `steps`, `options`, `bars` or `stats` block copies its source only when
   the whole block is selected; a part of it copies the text you selected.
+- While the experiment [Choices you didn't ask for](experiments.md#choices-you-didnt-ask-for)
+  is on, an agent ends its answer with a `decisions` block only when it made a
+  choice you did not ask for that changes what you get: a scope cut, one
+  reading of an ambiguous request, a behaviour it added, a step it skipped.
+  Once the answer is complete the block leaves the text and becomes a small
+  pill under the whole answer that counts the choices. Pressing it opens one
+  row per choice, three at most, the choice beside the other reading. A row's
+  other reading is a button that writes "Take the other reading: ..." in the
+  message box, unsent, for you to send or change; in a thread with no message
+  box (archived, locked, a team's, moving to another machine) it is plain
+  text. An empty block, or one with no line in the grammar, shows nothing.
+  Copying the answer and its notification leave the block out. A note already drawn stays after the experiment
+  goes off.
 - A diagram that cannot be read shows its code and the reason. A formula that
   cannot be read stays as written under a red wavy line, with the reason as a
   tooltip.

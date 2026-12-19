@@ -326,14 +326,18 @@ export class Composer {
     draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
   }
 
-  /** Add reviewed context to this machine's unsent draft without queuing a turn. */
+  /**
+   * Adds `text` as a paragraph of this machine's unsent draft, caret after it,
+   * without queuing a turn: the draft is kept as a typed one is.
+   */
   appendComposerText(threadId: string, text: string): void {
     if (!text.trim()) return;
-    this.composerStates[threadId] ??= {
-      text: '', attachments: [], queued: [], sending: false, paused: false
-    };
+    const before = this.composerStates[threadId]?.text.trimEnd() ?? '';
+    const value = before ? `${before}\n\n${text}` : text;
+    this.editComposerText(threadId, value);
     const draft = this.composerStates[threadId]!;
-    draft.text = draft.text ? `${draft.text}\n\n${text}` : text;
+    draft.selection = { start: value.length, end: value.length };
+    draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
   }
 
   /**

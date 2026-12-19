@@ -108,6 +108,7 @@ export const fr: Translation = {
       deviceStream: "Flux en direct de l'appareil",
       codexComputerUse: 'Codex Computer Use',
       dexterPointer: 'Pointeur Dexter',
+      decisionsNote: 'Choix que vous n’avez pas demandés',
       discordPresence: 'Statut Discord',
       cacheKeepalive: 'Garder le cache du prompt au chaud',
       autoGoals: 'Objectifs automatiques',

@@ -1,8 +1,8 @@
 import type { Message, MessagePart, MoveNotice, NewConversationNotice, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
 import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, blockText, continuesOrderedList, listLine, trailingOrderedList, type ListMarker } from './markdown';
 import { FenceScan, fenceLanguage, openFence } from './fences';
-import { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer } from './answer-text';
-export { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer };
+import { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, markerless, type AnswerReader } from './answer-text';
+export { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, type AnswerReader };
 
 export function messagePreview(message: Message): string {
   return message.parts.filter((part): part is Extract<MessagePart, { type: 'text' }> => part.type === 'text').map(part => promptText(part)).join(' ').trim();
@@ -211,7 +211,7 @@ export class ParagraphScan {
 /** The fences `lib/rich-markdown.ts` draws, or a formula on lines of its own (`lib/markdown.ts`), in any rendering. */
 const DRAWN = new Set(['mermaid', 'math', 'view']);
 /** The fences it draws only in rich rendering: `lib/native-blocks.ts`. */
-const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats']);
+const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats', 'decisions']);
 const DISPLAY_MATH = /^(?:\$\$|\\\[)/;
 
 /**
@@ -340,7 +340,7 @@ export function lastAnswerTurn(timeline: readonly Message[], folds: ReadonlyMap<
     if (message.role === 'user' || newConversationOf(message) || folds.has(message.id) || (message.turnId !== null && empty.has(message.turnId))) continue;
     const turn = turns.find(current => current.id === message.turnId);
     if (!turn || turn.execution?.operation === 'keepalive' || turn.status === 'queued' || turn.status === 'running') continue;
-    if (turn.status !== 'done' && !hasTurnAnswer(timeline, turn.id)) { empty.add(turn.id); continue; }
+    if (turn.status !== 'done' && !hasTurnAnswer(timeline, turn.id, markerless)) { empty.add(turn.id); continue; }
     return turn.id;
   }
   return null;

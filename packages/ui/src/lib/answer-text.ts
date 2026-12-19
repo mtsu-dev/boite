@@ -52,33 +52,39 @@ export function visibleAnswer(text: string): string {
   return fences.inside ? text : text.slice(0, start);
 }
 
+/** How a copy reads one text part of an answer: `copiedText` in `lib/decisions-fence.ts`, which leaves out what the note drew. */
+export type AnswerReader = (message: Message, part: Extract<MessagePart, { type: 'text' }>) => string;
+
+/** A text part without its protocol marker, nothing else cut. */
+export const markerless: AnswerReader = (_message, part) => visibleAnswer(part.text);
+
 /** Whether the agent wrote any copyable answer text in `turnId`. */
-export function hasTurnAnswer(messages: readonly Message[], turnId: string): boolean {
+export function hasTurnAnswer(messages: readonly Message[], turnId: string, read: AnswerReader): boolean {
   for (const message of messages) {
     if (message.turnId !== turnId || message.role !== 'assistant') continue;
-    for (const part of message.parts) if (part.type === 'text' && visibleAnswer(part.text).trim()) return true;
+    for (const part of message.parts) if (part.type === 'text' && read(message, part).trim()) return true;
   }
   return false;
 }
 
 /** Everything the agent wrote in one turn, its tool cards left out: what a copy of the answer takes. */
-export function turnAnswer(messages: readonly Message[], turnId: string): string {
+export function turnAnswer(messages: readonly Message[], turnId: string, read: AnswerReader): string {
   return messages
     .filter((message) => message.turnId === turnId && message.role === 'assistant')
-    .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [visibleAnswer(part.text).trim()] : [])))
+    .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [read(message, part).trim()] : [])))
     .filter(Boolean)
     .join('\n\n');
 }
 
 /** The newest turn's answer that has any text, or the empty string. */
-export function lastAnswer(messages: readonly Message[]): string {
+export function lastAnswer(messages: readonly Message[], read: AnswerReader): string {
   // A turn with no text is read once, however many messages it spans.
-  const read = new Set<string>();
+  const seen = new Set<string>();
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!;
-    if (message.role !== 'assistant' || message.turnId === null || read.has(message.turnId)) continue;
-    read.add(message.turnId);
-    const text = turnAnswer(messages, message.turnId);
+    if (message.role !== 'assistant' || message.turnId === null || seen.has(message.turnId)) continue;
+    seen.add(message.turnId);
+    const text = turnAnswer(messages, message.turnId, read);
     if (text) return text;
   }
   return '';

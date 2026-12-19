@@ -12,8 +12,8 @@ import { ITEM } from './answer-text';
  * A closed ```` ```mermaid ```` or ```` ```view ```` block and math between
  * `$$…$$`, `\[…\]`, `\(…\)` or in a ```` ```math ```` block become marked
  * elements that hold their source (`md-mermaid`, `md-view`, `md-math`);
- * so do ```` ```steps ````, ```` ```options ````, ```` ```bars ```` and
- * ```` ```stats ```` in rich rendering (`md-native`).
+ * so do ```` ```steps ````, ```` ```options ````, ```` ```bars ````,
+ * ```` ```stats ```` and ```` ```decisions ```` in rich rendering (`md-native`).
  * `lib/rich-markdown.ts` draws them once they are in the page. A ```` ```html ````
  * block stays code. A single `$` is never math: prices and `$PATH` stay text.
  */
@@ -447,7 +447,7 @@ function renderFence(lines: string[], start: number, end: number, fence: Fence, 
 }
 
 /** The blocks `lib/native-blocks.ts` draws from plain lines; without rich rendering they stay code. */
-const NATIVE = new Set(['steps', 'options', 'bars', 'stats']);
+const NATIVE = new Set(['steps', 'options', 'bars', 'stats', 'decisions']);
 
 /**
  * A formula on lines of its own: `$$` or `\[` opens it at the start of a

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { BOITE_INSTRUCTION_BLOCKS, BOITE_INSTRUCTION_MAX, CHAT_VISUALS, SHORT_ANSWERS, defaultInstruction, type BoiteInstructionBlock } from '@boite/contracts';
+import { BOITE_INSTRUCTION_BLOCKS, BOITE_INSTRUCTION_MAX, CHAT_VISUALS, SHORT_ANSWERS, UNASKED_CHOICES, defaultInstruction, type BoiteInstructionBlock } from '@boite/contracts';
 import { mochiGuide } from '../src/agent-guide.ts';
 import { coordinationGuide } from '../src/coordination-letter.ts';
 import { subagentGuide, subagentRole } from '../src/delegation/guide.ts';
@@ -32,11 +32,16 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
   };
   try {
     await owner.call('settings.set', { shortAnswers: true });
+    // The note under the answer is an experiment: off, its line stays out of the prompt.
+    expect(await fresh()).not.toContain(UNASKED_CHOICES);
+    await owner.call('settings.set', { decisionsNote: true });
     const before = await fresh();
     expect(before).toStartWith(INTRO);
     expect(before).toContain('Use a wait command or completion event. Avoid sleep loops.');
     expect(before).toContain('check that the returned file exists before use');
     expect(before).toContain(CHAT_VISUALS);
+    // Said once, right after the visuals it extends: the note under the answer is a fence like them.
+    expect(before).toContain(`\n${UNASKED_CHOICES}\n`);
     expect(before).toContain(SHORT_ANSWERS);
     expect(before).toContain('Boite coordination: `boite threads` lists the threads you can reach');
 
@@ -45,6 +50,7 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
     expect(edited).toStartWith('You run in Boite, my way.\n`boite where`');
     expect(edited).not.toContain(INTRO);
     expect(edited).not.toContain('Visuals need no command');
+    expect(edited).toContain(UNASKED_CHOICES);
     expect(edited).not.toContain(SHORT_ANSWERS);
     expect(edited).toContain('Answer in one line.\n\n');
     expect(edited).toContain('\nBoite coordination: Coordinate my way.');

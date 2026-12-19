@@ -308,6 +308,13 @@ export interface Settings {
    */
   dexterPointer?: boolean;
   /**
+   * Agents end a reply that rests on a choice the user did not ask for with a
+   * `decisions` fence, which the app draws as a note under the answer
+   * (docs/internals/boite-instructions.md). An experiment (`decisions-note`):
+   * off, the `agent.decisions` line stays out of the prompt. Missing reads as off.
+   */
+  decisionsNote?: boolean;
+  /**
    * The Dexter server's WebSocket address, `ws://` or `wss://`, such as
    * `ws://192.0.2.10:8765/ws`. Its key is not a setting: the core keeps it
    * in an owner-only file (`desktop.pointerKey`). Missing or null: none.
