@@ -1,7 +1,6 @@
 import type { Incident } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { mentionIds, splitMentions } from './incidents';
-import { rightPanel } from './right-panel.svelte';
 import './incident-mentions.css';
 
 /**
@@ -106,12 +105,10 @@ export function forgetIncidents(): void {
   caches = new WeakMap();
 }
 
-/**
- * Opens incident `id` of the thread's project in that thread's panel, on the
- * Store that owns it (`panel-api`: null and nothing opened when the switch is off).
- */
+// A link may name a report the agent never touched. Open the project page on its owning machine.
 export function openIncident(store: Store, threadId: string, id: number): void {
-  rightPanel.for(store.threadKey(threadId)).openIncident(id);
+  const incident = caches.get(store)?.threads.get(threadId)?.known.get(id);
+  if (incident) store.showIncidents(incident.projectId, id);
 }
 
 /** Where a `!123` is never a link: code, links and buttons already there, and the drawn blocks. */

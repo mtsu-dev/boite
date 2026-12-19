@@ -32,7 +32,7 @@ import type { Workbench } from './store/workbench.svelte';
 import type { Workflows } from './store/workflows.svelte';
 import type { Draft } from './store/types';
 
-export type Page = 'chat' | 'settings' | 'agents' | 'home';
+export type Page = 'chat' | 'settings' | 'agents' | 'home' | 'incidents';
 export type { SettingsTab } from './settings-tabs';
 export type { Choice, Draft, FileAnswer, LoginState, PickPatch } from './store/types';
 
@@ -318,6 +318,8 @@ export class Store {
   showPluginPreview(...args: Parameters<Layout['showPluginPreview']>) { return this.#ctx.layout.showPluginPreview(...args); }
   get agentsTarget() { return this.#ctx.layout.agentsTarget; }
   set agentsTarget(value) { this.#ctx.layout.agentsTarget = value; }
+  get incidentPage() { return this.#ctx.layout.incidentPage; }
+  showIncidents(...args: Parameters<Layout['showIncidents']>) { this.#ctx.layout.showIncidents(...args); }
   get contact() { return this.#ctx.layout.contact; }
   get sidebarOpen() { return this.#ctx.layout.sidebarOpen; }
   set sidebarOpen(value) { this.#ctx.layout.sidebarOpen = value; }

@@ -523,7 +523,7 @@
       <TasksSurface {store} />
     {:else if active?.kind === 'incidents' && experimentOn('incidents')}
       {#if store.openThread}
-        {#key store.threadKey(store.openThread.id)}<IncidentsSurface {store} surface={active} {panel} />{/key}
+        {#key store.threadKey(store.openThread.id)}<IncidentsSurface {store} />{/key}
       {/if}
     {:else if active?.kind === 'council' && active.councilId}
       <LazyCouncilSalon {store} councilId={active.councilId} threadId={panel.threadId ?? undefined} />

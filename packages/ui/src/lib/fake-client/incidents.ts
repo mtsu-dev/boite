@@ -3,6 +3,7 @@
  * one list per project, numbered from 1, refused while the `incidents` setting
  * is off. Who acts is read from the caller, never from the params.
  */
+import { incidentParticipation, incidentWindow } from '@boite/contracts';
 import type { Incident, IncidentAction, IncidentActor, IncidentScope, IncidentsRpcMethods, IncidentStatus, ProjectId } from '@boite/contracts';
 import { refusal } from './shared';
 import type { FakeContext } from './context';
@@ -29,7 +30,17 @@ function ensureOn(ctx: FakeContext): void {
 function scopeOf(ctx: FakeContext, scope: IncidentScope): { projectId: ProjectId; threadId: string | null } {
   if (scope.threadId) {
     if (ctx.bus.principal === 'agent' && ctx.agentThreadId !== scope.threadId) throw refusal('threadId: an agent reads incidents of its own thread only');
-    const projectId = ctx.thread(scope.threadId).projectId;
+    const ownProject = ctx.thread(scope.threadId).projectId;
+    const projectId = scope.projectId ?? ownProject;
+    if (projectId && projectId !== ownProject) {
+      const snapshot = ctx.agents.snapshot();
+      const id = snapshot.sessions.find(row => row.threadId === scope.threadId)?.agentId
+        ?? snapshot.status?.find(row => row.threadId === scope.threadId)?.agentId;
+      const mochi = snapshot.profiles.find(row => row.id === id);
+      if (!mochi?.projectIds?.includes(projectId) || mochi.status === 'archived' || !ctx.projects.some(p => p.id === projectId && !p.archived)) {
+        throw refusal('projectId: this conversation cannot access this project');
+      }
+    }
     if (projectId === null) throw refusal('threadId: this conversation has no project');
     return { projectId, threadId: scope.threadId };
   }
@@ -58,18 +69,20 @@ export function incidentMethods(ctx: FakeContext): Methods {
   return {
     'incidents.list': async (params) => {
       ensureOn(ctx);
-      const { projectId } = scopeOf(ctx, params);
+      const { projectId, threadId } = scopeOf(ctx, params);
       const list = register(ctx, projectId);
       const counts: Record<IncidentStatus, number> = { open: 0, in_progress: 0, resolved: 0 };
       for (const incident of list) counts[incident.status]++;
       const query = params.query?.trim().toLowerCase();
-      const incidents = sortIncidents(list).filter((incident) =>
+      const incidents = list.filter((incident) =>
+        (!params.participated || (threadId && incidentParticipation(incident, threadId))) &&
         (!params.status?.length || params.status.includes(incident.status)) &&
         (!params.priority?.length || params.priority.includes(incident.priority)) &&
         (!params.tags?.length || params.tags.every((tag) => incident.tags.includes(tag))) &&
         (!params.ids || params.ids.includes(incident.id)) &&
         (!query || `${incident.title}\n${incident.body}`.toLowerCase().includes(query)));
-      return { incidents: structuredClone(incidents.slice(0, 500)), counts };
+      const { rows, nextBeforeId } = incidentWindow(incidents, params.beforeId);
+      return { incidents: structuredClone(sortIncidents(rows).slice(0, 500)), counts, nextBeforeId };
     },
     'incidents.create': async (params) => {
       ensureOn(ctx);
@@ -111,6 +124,7 @@ export function incidentMethods(ctx: FakeContext): Methods {
         const text = params.resolution?.trim() ?? '';
         if (text.length < 10 || text.length > 4000) throw refusal('resolution: say what fixed it, 10 to 4000 characters');
         incident.status = 'resolved';
+        if (actor.kind === 'agent' && actor.threadId) incident.resolverThreadIds = [...new Set([...(incident.resolverThreadIds ?? []), actor.threadId])];
         incident.resolution = { text, by: actor, at };
         incident.resolvedAt = at;
         change = 'resolved';
@@ -162,6 +176,6 @@ export function seedIncidents(ctx: FakeContext, projectId: string, threadId: str
     { ...base, id: 1, title: 'Release build fails on the asset step', body: 'The packer stops on a texture larger than the atlas. Seen on two runs in a row.', status: 'open', priority: 'P0', tags: ['build', 'assets'], reporter: agent, assignee: null, createdAt: now - 12 * minute, updatedAt: now - 12 * minute, history: [{ at: now - 12 * minute, actor: agent, action: 'created' }] },
     { ...base, id: 2, title: 'Save file grows after each night', status: 'in_progress', priority: 'P1', tags: ['saves'], reporter: owner, assignee: agent, reports: 3, createdAt: now - 3 * 60 * minute, updatedAt: now - 30 * minute, history: [{ at: now - 3 * 60 * minute, actor: owner, action: 'created' }, { at: now - 30 * minute, actor: agent, action: 'assigned' }] },
     { ...base, id: 3, title: 'Menu text overlaps at 4K', status: 'open', priority: 'P3', tags: ['ui'], reporter: owner, assignee: null, machine: 'demo-laptop', createdAt: now - 26 * 60 * minute, updatedAt: now - 26 * 60 * minute, history: [{ at: now - 26 * 60 * minute, actor: owner, action: 'created' }] },
-    { ...base, id: 4, title: 'Test runner timed out on CI', status: 'resolved', priority: 'P2', tags: ['ci'], reporter: agent, assignee: agent, resolution: { text: 'Raised the per-test timeout for the shader suite and split it in two.', by: agent, at: now - 50 * minute }, resolvedAt: now - 50 * minute, createdAt: now - 5 * 60 * minute, updatedAt: now - 50 * minute, history: [{ at: now - 5 * 60 * minute, actor: agent, action: 'created' }, { at: now - 50 * minute, actor: agent, action: 'resolved' }] }
+    { ...base, id: 4, title: 'Test runner timed out on CI', status: 'resolved', priority: 'P2', tags: ['ci'], reporter: owner, assignee: agent, resolution: { text: 'Raised the per-test timeout for the shader suite and split it in two.', by: agent, at: now - 50 * minute }, resolvedAt: now - 50 * minute, createdAt: now - 5 * 60 * minute, updatedAt: now - 50 * minute, history: [{ at: now - 5 * 60 * minute, actor: owner, action: 'created' }, { at: now - 50 * minute, actor: agent, action: 'resolved' }] }
   );
 }

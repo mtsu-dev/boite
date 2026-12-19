@@ -3,10 +3,6 @@ import type { Incident } from '@boite/contracts';
 import type { Store } from './store.svelte';
 
 const opened: Array<{ key: string; id: number }> = [];
-vi.mock('./right-panel.svelte', () => ({
-  rightPanel: { for: (key: string) => ({ openIncident: (id: number) => { opened.push({ key, id }); return null; } }) }
-}));
-
 const { forgetIncidents, incidentLinks, noteIncident, resolveMentions } = await import('./incident-mentions.svelte');
 const { mentionIds } = await import('./incidents');
 
@@ -30,7 +26,7 @@ function fakeStore(held = [incident(1), incident(2, { status: 'resolved' })]) {
     }),
     on: vi.fn((_event: string, handler: (event: { incident: Incident }) => void) => { heard = handler; return () => { heard = null; }; })
   };
-  const store = { client, threadKey: (id: string) => `m-test:${id}` } as unknown as Store;
+  const store = { client, showIncidents: (projectId: string, id: number) => opened.push({ key: `m-test:${projectId}`, id }) } as unknown as Store;
   return { store, calls, emit: (one: Incident) => heard?.({ incident: one }) };
 }
 
@@ -88,7 +84,7 @@ test('only known numbers in text become links; code, links and unknown numbers s
   expect(calls).toHaveLength(1);
 
   links[0]!.click();
-  expect(opened).toEqual([{ key: 'm-test:t-1', id: 1 }]);
+  expect(opened).toEqual([{ key: 'm-test:p-a', id: 1 }]);
 
   // The switch going off puts the text back and drops what was read.
   action.update({ store, threadId: 't-1', on: false });

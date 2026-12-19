@@ -91,8 +91,6 @@ export interface Surface {
   councilId?: string;
   /** A plugin tab's `<plugin>/<tab>`: what draws it. */
   tab?: string;
-  /** The incident whose fiche the incidents tab shows, by its number in the thread's project; absent means the list. */
-  incidentId?: number;
 }
 
 /** What the tab menu, the close button and the close key ask for. */
@@ -155,7 +153,7 @@ function parse(raw: string): Record<string, PanelState> {
     const surfaces: Surface[] = [];
     for (const surface of raws) {
       if (typeof surface !== 'object' || surface === null) continue;
-      const { title, url, profile, zoom, path, line, runId, slug, frameId, peer, letterId, tab, incidentId } = surface as Surface;
+      const { title, url, profile, zoom, path, line, runId, slug, frameId, peer, letterId, tab } = surface as Surface;
       // A layout stored while workflows had a tab of their own: that tab is the subagents tab now.
       const merged = (surface as { kind?: unknown }).kind === 'workflow';
       // A layout stored while the salon was a debate's: the same tab, on the same id.
@@ -195,7 +193,6 @@ function parse(raw: string): Record<string, PanelState> {
         ...(typeof peer === 'string' && typeof letterId === 'string' ? { letterId } : {}),
         ...(kind === 'council' && typeof councilId === 'string' ? { councilId } : {}),
         ...(kind === 'plugin' && typeof tab === 'string' ? { tab } : {}),
-        ...(kind === 'incidents' && Number.isInteger(incidentId) && (incidentId as number) > 0 ? { incidentId } : {})
       });
     }
     const stored = (value as PanelState).activeSurfaceId;
@@ -607,21 +604,7 @@ export class BoundPanel {
   /** The incidents tab on its list. Null while the experiment is off. */
   openIncidents(): Surface | null {
     if (!isExperimentEnabled('incidents')) return null;
-    const opened = this.open('incidents');
-    this.update(opened.id, { incidentId: undefined });
-    return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
-  }
-
-  /**
-   * The incidents tab on one fiche, as a `!123` link asks: the number is read in
-   * this panel's thread's project, by the Store that owns the thread. Null while
-   * the experiment is off.
-   */
-  openIncident(incidentId: number): Surface | null {
-    if (!isExperimentEnabled('incidents') || !Number.isInteger(incidentId) || incidentId < 1) return null;
-    const opened = this.open('incidents');
-    this.update(opened.id, { incidentId });
-    return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
+    return this.open('incidents');
   }
 
   /** The subagents tab, on one workflow run when one is named. */

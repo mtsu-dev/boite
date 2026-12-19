@@ -1,7 +1,12 @@
 export const strings = {
 
-  /** The incidents panel: a project's register of problems, which the owner and its agents report, take and resolve. */
+  /** The incidents page: a project's register of problems, which the owner and its agents report, take and resolve. */
   incidents: {
+    projectPage: 'Project incidents',
+    thisAgent: 'This agent',
+    noneHere: 'This agent has not created or resolved any incidents yet.',
+    involvement: { created: 'Created by this agent', resolved: 'Resolved by this agent', both: 'Created and resolved by this agent' },
+    missing: 'This incident is unavailable.',
     /** The head: what the register holds now. */
     headActive: '{count} active',
     headActiveOne: '1 active',

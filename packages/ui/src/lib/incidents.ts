@@ -6,6 +6,7 @@
 
 import type { Incident, IncidentPriority } from '@boite/contracts';
 
+export { incidentParticipation as participation } from '@boite/contracts';
 export type { Incident, IncidentActor, IncidentHistoryEntry, IncidentPriority, IncidentStatus } from '@boite/contracts';
 
 /** Mirrors of the contract's lists, kept local so this file loads before the contract's index exports them. */

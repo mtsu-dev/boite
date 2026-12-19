@@ -52,7 +52,7 @@
     if (!contactsParts || !contactNotice || ContactRequestNotice) return;
     void contactsParts.ContactRequestNotice().then(module => { ContactRequestNotice = module.default; }).catch(() => {});
   });
-  let foldable = $derived(store.booted && !listless && (store.page === 'chat' || store.page === 'home' || (store.page === 'agents' && !mobile.current)));
+  let foldable = $derived(store.booted && !listless && (store.page === 'chat' || store.page === 'incidents' || store.page === 'home' || (store.page === 'agents' && !mobile.current)));
   function toggleSidebar() {
     if (mobile.current) store.sidebarOpen = !store.sidebarOpen;
     else store.toggleSidebar();
@@ -157,7 +157,7 @@
   {:else if firstRun}
     <span class="name" aria-hidden="true"></span>
   {:else}
-    <span class="name ui-label">{activity ? strings.mobile.activity : store.page === 'agents' ? strings.agents.heading : store.page === 'home' ? strings.contacts.heading : heading}</span>
+    <span class="name ui-label">{activity ? strings.mobile.activity : store.page === 'agents' ? strings.agents.heading : store.page === 'incidents' ? strings.rightPanel.incidents : store.page === 'home' ? strings.contacts.heading : heading}</span>
   {/if}
   {#if contactNotice && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
   {#if desktop && !mobile.current && store.booted && store.page !== 'settings' && (listless || store.sidebarCollapsed)}

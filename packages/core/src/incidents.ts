@@ -28,6 +28,8 @@ import {
   INCIDENT_TAGS_MAX,
   INCIDENT_TITLE_MAX,
   incidentKey,
+  incidentParticipation,
+  incidentWindow,
   maskIncidentSecrets,
 } from '@boite/contracts';
 import type {
@@ -179,7 +181,8 @@ function order(incidents: Incident[]): Incident[] {
 
 export function listIncidents(core: Core, params: RpcParams<'incidents.list'>): RpcResult<'incidents.list'> {
   requireEnabled(core);
-  const { projectId } = scopeOf(core, params);
+  const { projectId, threadId } = scopeOf(core, params);
+  if (params.beforeId !== undefined && (!Number.isSafeInteger(params.beforeId) || params.beforeId < 0)) throw refused('incidents: beforeId must be a non-negative integer', { field: 'beforeId' });
   const all = load(core, projectId).incidents;
   const counts: Record<IncidentStatus, number> = { open: 0, in_progress: 0, resolved: 0 };
   for (const row of all) counts[row.status] += 1;
@@ -189,6 +192,7 @@ export function listIncidents(core: Core, params: RpcParams<'incidents.list'>): 
   const ids = params.ids === undefined ? undefined : new Set(params.ids.filter((id) => Number.isInteger(id)));
   const words = typeof params.query === 'string' ? params.query.toLowerCase().split(/\s+/).filter(Boolean) : [];
   const matches = all.filter((row) => {
+    if (params.participated && (!threadId || !incidentParticipation(row, threadId))) return false;
     if (statuses && !statuses.includes(row.status)) return false;
     if (priorities && !priorities.includes(row.priority)) return false;
     if (wanted && !wanted.every((tag) => row.tags.includes(tag))) return false;
@@ -197,7 +201,8 @@ export function listIncidents(core: Core, params: RpcParams<'incidents.list'>): 
     const hay = `!${row.id} ${row.title} ${row.body} ${row.tags.join(' ')}`.toLowerCase();
     return words.every((word) => hay.includes(word));
   });
-  return { incidents: order(matches).slice(0, INCIDENT_LIST_MAX), counts };
+  const { rows, nextBeforeId } = incidentWindow(matches, params.beforeId);
+  return { incidents: order(rows).slice(0, INCIDENT_LIST_MAX), counts, nextBeforeId };
 }
 
 export function createIncident(core: Core, params: RpcParams<'incidents.create'>, identity: Identity): RpcResult<'incidents.create'> {
@@ -321,6 +326,7 @@ export function updateIncident(core: Core, params: RpcParams<'incidents.update'>
     if (target === 'resolved') {
       const resolution = text(params.resolution, 'resolution', INCIDENT_RESOLUTION_MAX, true);
       if (resolution.length < INCIDENT_RESOLUTION_MIN) throw refused(`incidents: a resolution is at least ${INCIDENT_RESOLUTION_MIN} characters, this one is ${resolution.length}`, { field: 'resolution' });
+      if (actor.kind === 'agent' && actor.threadId) incident.resolverThreadIds = [...new Set([...(incident.resolverThreadIds ?? []), actor.threadId])];
       incident.resolution = { text: resolution, by: actor, at: now };
       incident.resolvedAt = now;
       record({ action: 'resolved', from: incident.status, to: 'resolved', note: resolution });

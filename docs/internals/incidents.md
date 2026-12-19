@@ -34,6 +34,20 @@ refused with `incidents are off` and nothing is written or sent.
   bearer headers and `name=value` pairs whose name says secret become
   `[secret]`.
 
+## Project page and agent panel
+
+The project menu opens a page scoped to the project's Store and ID. A
+mention or a panel row opens the same page with a selected number. The
+panel passes both the project and conversation IDs with `participated: true`.
+The core filters before pagination. Only agent creators and resolvers
+match, by thread ID. A mochi sees separate lists for its granted projects.
+`resolverThreadIds` records each resolving agent once, including after a
+reopening or history truncation. Existing records also match by history.
+
+Both views start with `beforeId: 0` and follow `nextBeforeId` to load older
+numbers. A status change cannot move a row across this boundary. Clients
+that omit the cursor still get the first 500 rows in priority order.
+
 ## Access
 
 The owner, paired devices (`DEVICE_METHODS`) and agents (`AGENT_METHODS`).

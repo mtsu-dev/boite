@@ -37,6 +37,28 @@ describe('incidents', () => {
     expect(incidentsGuide(harness.core)).toBeNull();
   });
 
+  test('the panel only includes agent creations and resolutions, even after reopening', async () => {
+    harness = await startTestCore({ settings: { incidents: true } });
+    const owner = await harness.connect();
+    const { threadId } = await echoThread(harness, owner);
+    const agent = await agentOf(harness, threadId);
+    const mine = async () => (await owner.call('incidents.list', { threadId, participated: true, beforeId: 0 })).incidents.map(row => row.id);
+    const first = await owner.call('incidents.create', { threadId, title: 'The runner froze' });
+    const incidentId = first.incident.id;
+    await agent.call('incidents.update', { threadId, incidentId, assign: 'self' });
+    await agent.call('incidents.create', { threadId, title: 'The runner froze' });
+    expect(await mine()).toEqual([]);
+    await agent.call('incidents.update', { threadId, incidentId, status: 'resolved', resolution: 'Fixed the job timeout' });
+    expect(await mine()).toEqual([1]);
+    await owner.call('incidents.update', { threadId, incidentId, status: 'open', note: 'Still happens on Linux' });
+    await agent.call('incidents.create', { threadId, title: 'A new report' });
+    expect((await mine()).sort()).toEqual([1, 2]);
+    const earlier = await owner.call('incidents.list', { threadId, participated: true, beforeId: 2 });
+    expect(earlier.incidents.map(row => row.id)).toEqual([1]);
+    expect(earlier.nextBeforeId).toBeUndefined();
+    agent.close();
+  });
+
   test('report, dedup, take, resolve with an explanation, reopen, across a restart', async () => {
     // An explicit directory survives the stop, as a real restart does; removed at the end.
     const dataDir = mkdtempSync(join(tmpdir(), 'boite-incidents-'));
@@ -71,6 +93,7 @@ describe('incidents', () => {
     expect(await failure(owner.call('incidents.update', { threadId, incidentId: 1, status: 'open' }))).toContain('needs note');
     const reopened = await owner.call('incidents.update', { threadId, incidentId: 1, status: 'open', note: 'fails again on a clean checkout' });
     expect(reopened.resolution).toBeNull();
+    expect(reopened.resolverThreadIds).toEqual([threadId]);
     expect(reopened.history.map(entry => entry.action)).toContain('reopened');
     // A resolved incident never takes a new report: same title after resolution opens !2.
     await owner.call('incidents.update', { threadId, incidentId: 1, status: 'resolved', resolution: 'cleaned the cache directory too' });

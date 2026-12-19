@@ -3,6 +3,11 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   incidents: {
+    projectPage: 'Incidents du projet',
+    thisAgent: 'Cet agent',
+    noneHere: 'Cet agent n’a encore créé ni résolu d’incident.',
+    involvement: { created: 'Créé par cet agent', resolved: 'Résolu par cet agent', both: 'Créé et résolu par cet agent' },
+    missing: 'Cet incident est indisponible.',
     headActive: '{count} actifs',
     headActiveOne: '1 actif',
     headUrgent: '{count} urgents',

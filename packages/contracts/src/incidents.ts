@@ -86,6 +86,8 @@ export interface Incident {
   /** The name of the machine whose core holds it (this core's host name). */
   machine: string;
   reporter: IncidentActor;
+  /** Agent resolutions survive reopening and pruning of the bounded history. */
+  resolverThreadIds?: ThreadId[];
   assignee: IncidentActor | null;
   /** Present while resolved; the last one stays in the history after a reopening. */
   resolution: IncidentResolution | null;
@@ -112,7 +114,19 @@ export type IncidentScope =
   | { threadId: ThreadId; projectId?: ProjectId }
   | { projectId: ProjectId; threadId?: undefined };
 
+export function incidentParticipation(row: Incident, threadId: ThreadId): 'created' | 'resolved' | 'both' | null {
+  const agent = (who: IncidentActor | undefined) => who?.kind === 'agent' && who.threadId === threadId;
+  const created = agent(row.reporter);
+  const resolved = agent(row.resolution?.by) || row.resolverThreadIds?.includes(threadId)
+    || row.history.some(entry => entry.action === 'resolved' && agent(entry.actor));
+  return created ? (resolved ? 'both' : 'created') : (resolved ? 'resolved' : null);
+}
+
 export interface IncidentListFilter {
+  /** Only work created or resolved by the agent of the supplied thread. */
+  participated?: boolean;
+  /** Request a stable creation-number window, starting at the newest when zero. */
+  beforeId?: number;
   /** Absent: every status. */
   status?: IncidentStatus[];
   priority?: IncidentPriority[];
@@ -124,13 +138,22 @@ export interface IncidentListFilter {
   ids?: number[];
 }
 
+// A status change between calls cannot reorder the window. Legacy callers keep priority order.
+export function incidentWindow(rows: Incident[], beforeId?: number): { rows: Incident[]; nextBeforeId?: number } {
+  if (beforeId === undefined) return { rows };
+  const window = rows.filter(row => beforeId === 0 || row.id < beforeId).sort((a, b) => b.id - a.id);
+  if (window.length <= INCIDENT_LIST_MAX) return { rows: window };
+  const page = window.slice(0, INCIDENT_LIST_MAX);
+  return { rows: page, nextBeforeId: page[page.length - 1]!.id };
+}
+
 export interface IncidentsRpcMethods {
   /**
    * The project's incidents: open and in progress first, then by priority,
    * then newest; resolved last, newest resolution first. At most
    * `INCIDENT_LIST_MAX`. Refused while the experiment is off.
    */
-  'incidents.list': { params: IncidentScope & IncidentListFilter; result: { incidents: Incident[]; counts: Record<IncidentStatus, number> } };
+  'incidents.list': { params: IncidentScope & IncidentListFilter; result: { incidents: Incident[]; nextBeforeId?: number; counts: Record<IncidentStatus, number> } };
   /**
    * Report an incident. An open or in-progress incident of the same project
    * with the same key (`fingerprint`, else the title folded to lower case and
