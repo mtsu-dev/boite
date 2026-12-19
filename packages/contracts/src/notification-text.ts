@@ -89,7 +89,8 @@ export function requestExcerpt(request: Pick<QuestionRequest, 'text'> | Pick<Per
  * it gets: a permission, or a card asking to apply a change (a setting, an
  * agent's setting), is an approval; anything else the agent asks is a question.
  */
-export function requestKind(request: Pick<QuestionRequest, 'setting' | 'agentSetting'> | Pick<PermissionRequest, 'toolName'>): NotificationKind {
+export function requestKind(request: Pick<QuestionRequest, 'setting' | 'agentSetting' | 'async' | 'decision' | 'mailAccess' | 'modelSwitch' | 'team'> | Pick<PermissionRequest, 'toolName'>): NotificationKind {
   if ('toolName' in request) return 'approvals';
-  return request.agentSetting !== undefined || request.setting?.kind === 'change' ? 'approvals' : 'questions';
+  if (request.agentSetting || request.setting?.kind === 'change' || request.mailAccess || request.modelSwitch || request.team) return 'approvals';
+  return request.async && !request.decision && !request.setting ? 'optional' : 'questions';
 }

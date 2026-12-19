@@ -126,7 +126,7 @@ export class Drafts {
       if (generation !== this.#generation) return;
       this.#durableReady = readable;
       this.#writeFailed = !readable;
-      if (!readable && !late) s.error = strings.errors.draftStorage;
+      if (!readable && !late) s.reportError(strings.errors.draftStorage, 'major', 'draft-storage');
       this.#restore(local, durable);
       if (late) void this.#awaitJournal(generation);
     } catch { /* An unavailable or malformed journal leaves the current session usable. */ }
@@ -236,7 +236,7 @@ export class Drafts {
     let noticed = false;
     const notice = setTimeout(() => {
       if (generation !== this.#generation || this.#durableReady || s.error) return;
-      s.error = strings.errors.draftStorage;
+      s.reportError(strings.errors.draftStorage, 'major', 'draft-storage');
       noticed = true;
     }, LATE_JOURNAL_MS);
     try {
@@ -254,14 +254,14 @@ export class Drafts {
         this.#restore(local, durable);
         this.#durableReady = true;
         this.#writeFailed = false;
-        if (noticed && s.error === strings.errors.draftStorage && !this.#failedBackups.size && !this.#failedEntries.size) s.error = null;
+        if (noticed && !this.#failedBackups.size && !this.#failedEntries.size) s.recovered('draft-storage');
         this.#changed = true;
         this.persist();
         this.#pruneAssets();
         return;
       }
     } catch {
-      if (generation === this.#generation) s.error = strings.errors.draftStorage;
+      if (generation === this.#generation) s.reportError(strings.errors.draftStorage, 'major', 'draft-storage');
     } finally { clearTimeout(notice); }
   }
 
@@ -578,7 +578,7 @@ export class Drafts {
           // and each picture comes back as one the journal must still give.
           try { localStorage.setItem(line, `{"updatedAt":${updatedAt},"value":${JSON.stringify(value, withoutBytes)}}`); } catch { /* The older line stays. */ }
           // Without a journal, or while a late one is still opening, the backup is the only copy.
-          if (typeof indexedDB === 'undefined' || (this.#hydrated && !this.#durableReady)) this.ctx.store.error = strings.errors.draftStorage;
+          if (typeof indexedDB === 'undefined' || (this.#hydrated && !this.#durableReady)) this.ctx.store.reportError(strings.errors.draftStorage, 'major', 'draft-storage');
         }
         if (entry.backedUp) this.#failedBackups.delete(key);
         else this.#failedBackups.add(key);
@@ -588,7 +588,7 @@ export class Drafts {
     } catch {
       this.#failedEntries.add(key);
       this.#writeFailed = true;
-      this.ctx.store.error = strings.errors.draftStorage;
+      this.ctx.store.reportError(strings.errors.draftStorage, 'major', 'draft-storage');
     }
   }
 
@@ -704,7 +704,7 @@ export class Drafts {
           // journal's read does; the synchronous backup holds the words
           // meanwhile. Only a refusal, or a minute of them, is named, once.
           if (slow(error) && ++this.#slowWrites < LATE_JOURNAL_ATTEMPTS) { this.#pending ??= next; this.#writeLater(); }
-          else if (!this.#writeNoticed) { this.#writeNoticed = true; this.ctx.store.error = strings.errors.draftStorage; }
+          else if (!this.#writeNoticed) { this.#writeNoticed = true; this.ctx.store.reportError(strings.errors.draftStorage, 'major', 'draft-storage'); }
         }
       } finally { this.#writingAssets.clear(); this.#pruneAssets(); }
     }

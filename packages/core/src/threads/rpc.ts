@@ -328,7 +328,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     return { ok: true } as const;
   });
   core.router.register('threads.focus', (params, ctx) => {
-    core.threads.focus.set(ctx.connection.id, params.threadId, params.protectedThreadIds, params.protectAllThreads, params.attentive, params.idleMs);
+    core.threads.focus.set(ctx.connection.id, params.threadId, params.protectedThreadIds, params.protectAllThreads, params.attentive, params.idleMs, ctx.connection.identity.sessionId);
     if (params.threadId !== null) core.threads.autoCompact.shown(params.threadId);
     return { ok: true } as const;
   });

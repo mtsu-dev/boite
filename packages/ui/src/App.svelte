@@ -74,7 +74,7 @@
   import { startTheme } from './lib/theme';
   import { appName, appUpdater } from './lib/app-update.svelte';
   import { reportDesktopUpdates } from './lib/desktop-update.svelte';
-  import { watchUpdates } from './lib/update-watch';
+  import { showUpdateNotice, watchUpdates } from './lib/update-watch';
   import MobileConnect from './components/MobileConnect.svelte';
   import MobilePairing from './components/MobilePairing.svelte';
   import { attentionCount, syncAppBadge } from './lib/badge';
@@ -290,7 +290,7 @@
     if (tour) need('Onboarding');
   });
 
-
+  $effect(() => showUpdateNotice(store));
   // This computer's own setting decides whether the window's updater installs by itself.
   $effect(() => { appUpdater.autoInstall = workspace.machines.find((machine) => machine.store.localCore)?.store.settings?.autoInstallUpdates === true; });
 

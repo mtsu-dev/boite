@@ -272,13 +272,11 @@ test('new questions keep the oldest open and the last answer readable on desktop
     await capture(phone ? 'question-dock-latest-phone' : 'question-dock-latest-desktop');
     expect(await page.evaluate(lastAboveDock)).toBe(true);
   }
-  // At 360 px the question at the top of the composer keeps its pager and Skip whole, inside the screen and the card;
-  // its Answer is the composer's, whole inside the screen.
+  // At 360 px the open question keeps its pager, Skip and Answer inside the card.
   await page.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
   await page.waitFor('innerWidth === 360');
   await capture('question-dock-360');
-  // Questions that arrived while the box was typed in wait for its pause (`TYPING_PAUSE_MS`) before the box answers them.
-  await page.waitFor(`document.querySelector('${id('composer-send')}[data-answers]')`);
+  expect(await page.evaluate(`!!document.querySelector('${id('composer-send')}[data-answers]')`)).toBe(false);
   const whole = await page.evaluate<Record<string, boolean>>(`(() => {
     const card = document.querySelector('${id('thread-decision')}').getBoundingClientRect();
     const inside = (selector) => {
@@ -290,9 +288,7 @@ test('new questions keep the oldest open and the last answer readable on desktop
         // An icon button's pointer target reaches past its drawn box on purpose (\`--icon-button-target\`): only words can be clipped.
         && (node.matches('.icon-button') || node.scrollWidth <= node.clientWidth + 1);
     };
-    const send = document.querySelector('${id('composer-send')}[data-answers]')?.getBoundingClientRect();
-    const answer = !!send && send.width > 0 && send.left >= 0 && send.right <= innerWidth + 0.5 && send.bottom <= innerHeight + 0.5
-      && !document.querySelector('${visibleQuestion} ${id('question-submit')}');
+    const answer = inside('${visibleQuestion} ${id('question-submit')}');
     // The pager is a row of its own over the question it pages; Skip belongs to the question on screen.
     return { pager: inside('${id('activity-questions')} ${id('activity-question-index')}'), next: inside('${id('activity-questions')} ${id('activity-question-next')}'), skip: inside('${visibleQuestion} ${id('question-skip')}'), answer };
   })()`);

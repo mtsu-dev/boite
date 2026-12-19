@@ -6,12 +6,15 @@ import {
   notificationCore,
   pushCovers,
   pushHomeClient,
-  pushKinds,
+  pushPreferences,
   readPushHome,
   readNotificationKinds,
+  deviceKind,
+  reconcileDecisions,
+  withdrawDecision,
   readNotifications,
   requestNotificationPermission,
-  sameKinds,
+  samePushPreferences,
   sendNotification,
   shouldNotify,
   toastFor,
@@ -249,32 +252,60 @@ export class Layout {
   // Notifications
   // -------------------------------------------------------------------------
 
-  /**
-   * A toast for what happened where the user was not looking; the decision is
-   * `shouldNotify`. `detail` is the body, read only once a toast goes out.
-   */
-  notify(kind: NotifyKind, threadId: ThreadId, detail: string | null | (() => Promise<string | null>)): void {
+  /** A replay shares the same delivery. Withdrawal waits for that delivery to finish. */
+  #notices = new Map<string, Promise<void>>();
+
+  /** A relay shares its host's origin, but never its thread or decision IDs. */
+  #route() {
+    const s = this.ctx.store;
+    const relay = s.endpointUrl ? parseGroupRelayUrl(s.endpointUrl) : null;
+    const origin = !relay && s.endpointUrl ? new URL(s.endpointUrl).origin : undefined;
+    const core = relay?.coreId ?? notificationCore(s);
+    return { origin, core, viaGroup: !!relay || (core !== undefined && s.group !== null && origin !== location.origin) };
+  }
+
+  reconcile(current: () => boolean): void {
+    const s = this.ctx.store;
+    const { origin, core } = this.#route();
+    void reconcileDecisions(origin, core, id => !current() ||
+      [s.pendingQuestions, s.pendingPermissions, s.pendingSecrets].some(rows => rows.some(row => row.id === id)));
+  }
+
+  withdraw(threadId: string, requestId: string): void {
+    const s = this.ctx.store;
+    const { origin, core } = this.#route();
+    const key = s.threadKey(threadId);
+    const pending = this.#notices.get('request-' + requestId);
+    void Promise.resolve(pending).then(() => withdrawDecision(key, origin, core, requestId));
+  }
+
+  notify(kind: NotifyKind, threadId: ThreadId, detail: string | null | (() => Promise<string | null>), eventId?: string, requestId?: string): void {
+    kind = deviceKind(kind);
+    if (eventId && this.#notices.has(eventId)) return;
     const s = this.ctx.store;
     const go = shouldNotify({
       kind,
       threadId,
-      openThreadId: s.visible ? s.openThread?.id ?? null : null,
+      openThreadId: s.visible && s.page === 'chat' ? s.openThread?.id ?? null : null,
       focused: typeof document !== 'undefined' && document.hasFocus() && document.visibilityState === 'visible',
       enabled: readNotifications(),
       kinds: readNotificationKinds()
     });
     if (!go) return;
     const title = s.threads.find((t) => t.id === threadId)?.title ?? strings.app.name;
-    const origin = s.endpointUrl ? new URL(s.endpointUrl).origin : undefined;
+    const { origin, core, viaGroup } = this.#route();
     const key = s.threadKey(threadId);
-    void (async () => {
-      // A machine this page does not serve: its id in the group, which its pushes and a tap name.
-      const core = origin !== undefined && origin !== location.origin ? notificationCore(s) : undefined;
+    const delivered = (async () => {
       // A push already brings this one to the device: this page's core, or a member forwarding to the device's push home.
-      if (await pushCovers(origin, core !== undefined && s.group !== null)) return;
+      if (await pushCovers(origin, viaGroup)) return;
       const body = typeof detail === 'function' ? await detail().catch(() => null) : detail;
-      if (!await sendNotification({ ...toastFor(kind, key, title, body), coreThreadId: threadId, origin, ...(core === undefined ? {} : { core }) })) this.notificationsUnavailable();
+      if (kind === 'direct' && !body) return;
+      if (!await sendNotification({ ...toastFor(kind, key, title, body), ...(requestId ? { requestId } : {}), coreThreadId: threadId, origin, ...(core === undefined ? {} : { core }) })) this.notificationsUnavailable();
     })();
+    if (eventId) {
+      this.#notices.set(eventId, delivered);
+      if (this.#notices.size > 2048) this.#notices.delete(this.#notices.keys().next().value!);
+    }
   }
 
   /**
@@ -284,10 +315,9 @@ export class Layout {
   notifyLimit(alert: QuotaAlert): void {
     if (!readNotifications() || !readNotificationKinds().includes('limits')) return;
     const s = this.ctx.store;
-    const origin = s.endpointUrl ? new URL(s.endpointUrl).origin : undefined;
+    const { origin, core, viaGroup } = this.#route();
     void (async () => {
-      const core = origin !== undefined && origin !== location.origin ? notificationCore(s) : undefined;
-      if (await pushCovers(origin, core !== undefined && s.group !== null)) return;
+      if (await pushCovers(origin, viaGroup)) return;
       if (!await sendNotification({ ...limitToast(alert, limitsKey(s.machineId)), origin, ...(core === undefined ? {} : { core }) })) this.notificationsUnavailable();
     })();
   }
@@ -345,7 +375,7 @@ export class Layout {
     }
     const home = readPushHome();
     const client = home !== null ? pushHomeClient(home) : this.mayHoldPush() ? this.ctx.store.client : null;
-    void client?.call('push.kinds', { kinds: pushKinds() }).catch(() => undefined);
+    void client?.call('push.kinds', pushPreferences()).catch(() => undefined);
   }
 
   /**
@@ -362,7 +392,7 @@ export class Layout {
     const home = readPushHome();
     if (home !== null ? home !== (this.ctx.store.endpointUrl ?? '') : !this.mayHoldPush()) return;
     void client.call('push.status', {}).then((result) => {
-      if (result.subscribed && !sameKinds(result.kinds ?? [], pushKinds())) return client.call('push.kinds', { kinds: pushKinds() });
+      if (result.subscribed && !samePushPreferences(result)) return client.call('push.kinds', pushPreferences());
     }).catch(() => undefined);
   }
 

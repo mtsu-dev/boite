@@ -236,6 +236,7 @@ export const fr: Translation = {
     cleanupToast: '« {title} » supprimée. Annulation possible avant le nettoyage.',
     deletedToast: '« {title} » supprimée. Restaurez-la depuis Conversations supprimées, dans Réglages, Général.',
     deletedToastDevice: '« {title} » supprimée. Restaurez-la depuis Conversations supprimées, dans Réglages, Général, sur {machine}.',
+    archivedBatch: '{count} conversations archivées',
     archivedToast: '« {title} » archivée',
     undo: 'Annuler',
     undoHint: 'Annuler (Ctrl+Z)',

@@ -315,3 +315,12 @@ test('deletion due for cleanup still offers undo while the core can restore it',
   await undo.take();
   expect(store.threads.some(t => t.id === 't-trace')).toBe(true);
 });
+
+test('one undo restores consecutive archives on their own machines, even for identical thread ids', async () => {
+  const a = await ready(), b = await ready();
+  await archiveThread(a, 't-trace');
+  await archiveThread(b, 't-trace');
+  await undo.take();
+  for (const owner of [a, b]) expect(owner.threads.some(thread => thread.id === 't-trace')).toBe(true);
+  expect(undo.current).toBeNull();
+});

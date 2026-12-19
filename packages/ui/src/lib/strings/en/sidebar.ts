@@ -277,6 +277,7 @@ export const strings = {
     deletedToast: 'Deleted "{title}". Restore it from Deleted conversations, in Settings, General.',
     deletedToastDevice: 'Deleted "{title}". Restore it from Deleted conversations, in Settings, General, on {machine}.',
     /** The toast after an archive, with its way back: the button and Ctrl+Z. */
+    archivedBatch: 'Archived {count} conversations',
     archivedToast: 'Archived "{title}"',
     undo: 'Undo',
     undoHint: 'Undo (Ctrl+Z)',

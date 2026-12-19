@@ -4,6 +4,8 @@ import type { QuestionRequest, Thread, ThreadSummary } from '@boite/contracts';
 import { Store } from '../lib/store.svelte';
 import { replyTarget, repliesOf, sendAnswer } from '../lib/question-reply.svelte';
 import { workspace } from '../lib/workspace.svelte';
+import { phoneWidth } from '../test/phone-width';
+import { answerBack } from '../lib/mobile-history';
 import ThreadDecision from './ThreadDecision.svelte';
 
 let view: ReturnType<typeof mount> | undefined;
@@ -206,4 +208,26 @@ test('with no field focused, 1 to 9 pick the question\'s choices, and a permissi
   key(document.body, 'Escape');
   key(document.body, 'Enter');
   expect(answer).not.toHaveBeenCalledWith('perm', expect.anything());
+});
+
+test('phone Back folds the question before leaving the thread and keeps the pick separate from the draft', () => {
+  const restore = phoneWidth();
+  try {
+    const store = render();
+    flushSync(() => { store.pendingQuestions = [question('one', 1), question('two', 2)]; });
+    const fold = () => document.querySelector<HTMLButtonElement>('[data-testid=activity-question-toggle]')!;
+    expect(fold().ariaExpanded).toBe('false');
+    expect(replyTarget(store)).toBeNull();
+    flushSync(() => fold().click());
+    flushSync(() => document.querySelector<HTMLButtonElement>('[data-testid=question-option]')!.click());
+    const back = vi.spyOn(history, 'back');
+    flushSync(() => { store.pendingQuestions = store.pendingQuestions.map(q => ({ ...q })); });
+    expect(back).not.toHaveBeenCalled();
+    back.mockRestore();
+    expect(answerBack()).toBe(true);
+    flushSync();
+    expect(fold().ariaExpanded).toBe('false');
+    expect(repliesOf(store).picks.one).toEqual(['yes']);
+    expect(replyTarget(store)).toBeNull();
+  } finally { restore(); }
 });

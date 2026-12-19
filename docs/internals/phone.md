@@ -646,7 +646,7 @@ keys are not placed in events or logs. The encryption library loads on demand.
 
 Finished turns, errors, permission requests and questions trigger notifications
 through the shared core event bus, and so does a mochi's private post to the
-owner in a team chat ([teams](teams.md)), as a Finished notification whose
+owner in a team chat ([teams](teams.md)), as a direct message whose
 body is `<mochi>: <text>`. Stopped turns do not, and neither do the
 turns under a thread that are not news of their own: a delegated agent's turns
 (its parent's next turn reports the result), a parent's turn that ends while
@@ -682,8 +682,12 @@ through `openNotification`, and which the worker puts in the address it opens
 notification itself.
 
 Routine turn notifications wait while someone watches their conversation.
-Questions and permission requests notify immediately, including asynchronous
-questions, even when their conversation is open and focused. The desktop
+A phone watching the conversation skips its own alert. A different paired
+device still receives a request if it enabled that kind. The worker and
+the page use the machine and request ID as the tag for each decision.
+An answer dismisses that notice. On reconnect, a complete read of questions,
+permissions and secret requests also clears notices settled while the page
+was closed. A suspended page catches up when it runs again. The desktop
 notification switch still disables local toasts. A page reports its
 conversation `attentive` in `threads.focus` while it is visible, in front and
 used in the last 45 seconds (`lib/attention.ts`): the phone app in the
@@ -724,16 +728,28 @@ for those labels in the language it speaks to the worker's `boite-notify`
 cache, again on each language change; the worker shows them in place of the
 English body, which stays the fallback until the page has run once.
 
+### Answering from a phone
+
+A question opens from a single line above the message draft. Back folds it
+before leaving the thread. Picks and written answers belong to the question
+on its machine and survive folding and paging. The separate message box
+keeps its draft. The card waits for confirmation from the core, and a
+refused answer leaves the choices available for another try. A response
+from another device updates the receipt in the conversation.
+
 ### Choosing which notifications
 
-Each device chooses the kinds it gets, all on by default: Approvals
-(permission requests, plan approvals, settings and agent settings cards asking
-to apply a change), Questions (an agent's questions, `boite ask`, a delegated
-agent's), Finished, Errors and Limits (the alerts set on an account in
-Settings, Limits, [usage](usage.md#alerts)). The rows sit under the notifications switch, in
-General on the desktop and in Notifications on the phone, and dim while
-the switch is off. The choice lives in the page's `localStorage`: the kinds
-turned off under `boite.notifications.muted`, so a kind added later starts on.
+A phone starts with Approvals, blocking Questions, direct messages from
+mochis and silent alerts for installable app updates. Android's updater
+announces each version on the selected channel once. Optional questions,
+finished turns, errors and [limit alerts](usage.md#alerts) are opt-in.
+The phone keeps an explicit list in `boite.notifications.phone` and honors
+previously muted categories when it first reads the settings. Existing
+phones without an explicit list also switch to these quieter defaults.
+The desktop
+keeps its five categories in `boite.notifications.muted`. The rows sit
+under the notifications switch in General on the desktop and in Notifications
+on the phone.
 Local toasts read it (`shouldNotify` in `lib/notify.ts`). For Web Push the core
 sends, so a subscribed device hands it over: `push.subscribe` takes `kinds`,
 `push.kinds` changes them without subscribing again, `push.status` returns
@@ -743,7 +759,12 @@ change made while another machine is shown still goes there; the kinds are one
 state for every machine of the window. A subscription stored without
 kinds gets every kind. Every push carries its `kind` beside the `label`; a push
 forwarded through the group carries it too, and the device's home machine
-filters it by that subscription's kinds. The test notification has no kind and
+filters it by that subscription's kinds. A phone adds its exact filter as
+`phoneKinds`. The original `kinds` stays readable by older cores. Until the
+home machine upgrades, it cannot separate optional questions from blocking
+ones or deliver private messages independently of finished turns. A group
+member sends the original kind plus `specificKind` for these two cases.
+The test notification has no kind and
 always goes.
 
 Disabling removes the server subscription and unsubscribes the browser.

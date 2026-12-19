@@ -14,7 +14,7 @@
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
   import { installApp, installed, PUSH_ENABLED_KEY, worker } from '../lib/pwa';
-  import { pushKinds, readPushHome, sameKinds, writePushHome } from '../lib/notify';
+  import { pushPreferences, readPushHome, samePushPreferences, writePushHome } from '../lib/notify';
   import { checkSettingsPatch, parseGroupRelayUrl } from '@boite/contracts';
   import { servesThisPage } from '../lib/endpoint';
   let { store, showServerSettings = true }: { store: Store; showServerSettings?: boolean } = $props();
@@ -80,7 +80,7 @@
       else {
         writePushHome(here);
         // A choice made while this core was out of reach, or a subscription older than kinds: the device's choice wins.
-        if (!sameKinds(result.kinds ?? [], pushKinds())) void store.client?.call('push.kinds', { kinds: pushKinds() }).catch(() => undefined);
+        if (!samePushPreferences(result)) void store.client?.call('push.kinds', pushPreferences()).catch(() => undefined);
       }
     }).catch(reason => { if (live) error = String(reason); });
     return () => { live = false; };
@@ -104,7 +104,7 @@
       if (!subscription) subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       const json = subscription.toJSON();
       if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) throw new Error(strings.phone.subscriptionFailed);
-      await store.client.call('push.subscribe', { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth }, kinds: pushKinds() });
+      await store.client.call('push.subscribe', { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth }, ...pushPreferences() });
       subscribed = true;
       localStorage.setItem(PUSH_ENABLED_KEY, 'on');
       writePushHome(store.endpointUrl);

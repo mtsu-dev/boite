@@ -727,7 +727,9 @@
       return;
     }
     // An empty field lends its keys to the waiting permission (see permission-choice.ts): never while typing, answering a question or offline.
-    const permissionChoice = boxEmpty && permission && !reply && !offline && !composer?.editing ? permissionKeyChoice(event, !!permission.folder) : null;
+    // A mobile dialog restores focus here while the question still has its own answer field.
+    const answering = reply || (repliesOf(store).compact && repliesOf(store).docked);
+    const permissionChoice = boxEmpty && permission && !answering && !offline && !composer?.editing ? permissionKeyChoice(event, !!permission.folder) : null;
     if (permission && permissionChoice && (permissionChoice.decision === 'deny' || !touchScreen())) {
       event.preventDefault();
       void (permissionChoice.always ? store.answer(permission.id, permissionChoice.decision, permissionChoice.always) : store.answer(permission.id, permissionChoice.decision));
@@ -757,7 +759,7 @@
       // Ahead of the stop: leaving a queued prompt's edit neither ends the turn nor drops the prompt.
       event.preventDefault();
       returnToQueue();
-    } else if (event.key === 'Escape' && !reply && !away && (store.busy || thread?.activity?.goal?.status === 'active' || thread?.activity?.loop?.status === 'active')) {
+    } else if (event.key === 'Escape' && !answering && !away && (store.busy || thread?.activity?.goal?.status === 'active' || thread?.activity?.loop?.status === 'active')) {
       // Not while the box answers a question: a thread waiting on one opens
       // with the focus there, and an Escape pressed out of habit threw the
       // question away with the turn. Skip and the stop button still end it.

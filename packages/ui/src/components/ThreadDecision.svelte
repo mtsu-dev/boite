@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { phoneMedia } from '../lib/viewport';
+  import { mobileOverlay } from '../lib/mobile-history';
   import { untrack } from 'svelte';
   import { Bot, ChevronDown, ChevronLeft, ChevronRight, KeyRound, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
   import type { MessagePart, QuestionRequest, SecretRequest, ThreadSummary } from '@boite/contracts';
@@ -59,14 +61,25 @@
   let shownId = $state<string | null>(null);
   let shown = $derived(asked.find((question) => question.id === shownId) ?? asked[0]);
   let at = $derived(shown ? asked.indexOf(shown) : 0);
+  const phone = phoneMedia();
   let questionOpen = $state(true);
+  $effect.pre(() => {
+    const replies = repliesOf(store);
+    replies.compact = phone.current;
+    return () => { replies.compact = false; };
+  });
   // The first one in order. New arrivals keep the one on screen, its picks and its fold; the pager still wins.
   $effect(() => {
-    if (!asked.some((question) => question.id === shownId)) { shownId = asked[0]?.id ?? null; questionOpen = true; }
+    if (!asked.some((question) => question.id === shownId)) { shownId = asked[0]?.id ?? null; questionOpen = !phone.current || !asked[0] || !plain(asked[0]); }
   });
   /** A plain question draws its own head (`QuestionCard`): the fold sits in it, the pager on its own row over it. */
   // A build without the Teams has no team card (lib/teams-entry.ts): a request a Nightly left is a plain question there, so it can still be answered or refused.
   const plain = (question: Asked) => !question.secret && !question.setting && !question.agentSetting && !question.decision && !question.mailAccess && !(question.team && lazyTeamCard && experimentOn('teams'));
+  const openId = $derived(phone.current && questionOpen && shown && shown.id === shownId && plain(shown) ? shown.id : null);
+  $effect(() => {
+    const id = openId;
+    if (id) return mobileOverlay(() => { if (openId === id) toggleQuestion(id); });
+  });
   // A card's "Answer in writing" brings that question up.
   $effect(() => {
     const chosen = repliesOf(store).chosen;
@@ -81,7 +94,7 @@
   // The composer answers the question on screen when the agent stopped for none; its 1 to 9 pick it.
   $effect(() => {
     const replies = repliesOf(store);
-    replies.docked = shown?.id ?? null;
+    replies.docked = phone.current && !questionOpen ? null : shown?.id ?? null;
     return () => { replies.docked = null; };
   });
   // A question that arrived while the user wrote takes the composer once it is empty and quiet.
@@ -93,6 +106,11 @@
   /** The question on screen; one the box can answer becomes the box's, unless the user set the thread's questions aside. */
   function show(next: Asked): void {
     shownId = next.id;
+    if (phone.current) {
+      repliesOf(store).chosen = null;
+      questionOpen = true;
+      return;
+    }
     if (next.allowText && !next.secret && next.threadId === threadId && !repliesOf(store).ignored[next.id]) repliesOf(store).chosen = next.id;
   }
 
@@ -158,7 +176,7 @@
   {/if}
   {#if shown}
     <div class="questions" data-testid="activity-questions" data-count={asked.length}>
-      {#if plain(shown) && asked.length > 1}
+      {#if plain(shown) && asked.length > 1 && (!phone.current || questionOpen)}
         {@const upNext = asked[at + 1]}
         <!-- The pager, a row of its own over the question: where this one stands, and which comes next. -->
         <div class="pager-line">{@render pager()}{#if upNext}<span class="up-next ui-label" title={upNext.text} data-testid="activity-question-up-next">{fill(strings.chat.questionUpNext, { title: upNext.text })}</span>{/if}</div>
@@ -170,7 +188,7 @@
           title={foldTitle(shown.id)} data-testid="activity-question-toggle"
           onclick={() => toggleQuestion(shown!.id)}>
           <span class="question-line ui-label">{shown.secret ? shown.secret.name : questionOpen ? (shown.setting ? settingHeading(shown.setting) : shown.agentSetting ? fill(strings.agentSettingRequest.heading, { name: shown.agentSetting.agentName }) : shown.decision ? strings.decisions.heading : shown.mailAccess ? strings.mailAccess.heading : shown.team ? teamHeading(shown.team) : strings.chat.questionAsyncHeading) : shown.text}</span>
-          <ChevronDown size={16} class={questionOpen ? 'turned' : ''} />
+          <ChevronDown size={16} class={questionOpen && !phone.current ? 'turned' : ''} />
         </button>
         {#if shown.secret}
           <InfoTip text={strings.secrets.neverShown} topic={strings.secrets.cardLabel} />
@@ -224,6 +242,10 @@
             async={question.async === true}
             docked
             folded={!questionOpen}
+            compact={phone.current}
+            bind:written={() => repliesOf(store).written[question.id] ?? '', (text) => (repliesOf(store).written[question.id] = text)}
+            ontoggle={() => toggleQuestion(question.id)}
+            count={asked.length}
             answer={null}
             pending
             bind:picked={() => repliesOf(store).picks[question.id] ?? [], (ids) => (repliesOf(store).picks[question.id] = ids)}
@@ -232,7 +254,7 @@
             next={question.id === shown?.id && at < asked.length - 1}
             submit={() => answerAndPage(question)}
             skip={() => store.skipQuestion(question.threadId, question.id)}
-            onwrite={child ? undefined : () => writeAnswer(store, question.id)}
+            onwrite={child || (phone.current && (store.composerStates[threadId]?.text || store.composerStates[threadId]?.attachments.length)) ? undefined : () => writeAnswer(store, question.id)}
             page={question.open?.url}
             onopen={() => openQuestionPage(store, question.threadId, question.id)}
           >{#snippet head()}
@@ -243,7 +265,7 @@
             {/if}
             <button type="button" class="ghost small icon fold-toggle" aria-expanded={questionOpen} aria-label={foldTitle(question.id)}
               title={foldTitle(question.id)} data-testid="activity-question-toggle"
-              onclick={() => toggleQuestion(question.id)}><ChevronDown size={16} class={questionOpen ? 'turned' : ''} /></button>
+              onclick={() => toggleQuestion(question.id)}><ChevronDown size={16} class={questionOpen && !phone.current ? 'turned' : ''} /></button>
             {/if}
           {/snippet}</QuestionCard>{/snippet}</Deferred>
           {/if}
@@ -302,7 +324,8 @@
   .pager-line { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px 0 calc(var(--dock-inset) - 8px); }
   .up-next { flex: 1 1 auto; min-width: 0; contain: inline-size; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-subtle); font-size: var(--text-sm); }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
-    .thread-decision { --dock-row: 30px; --dock-inset: 12px; --question-cap: min(max(200px, calc(50dvh - 40px)), 50cqh); }
+    .thread-decision { --dock-row: 30px; --dock-inset: 12px; --question-cap: min(52dvh, max(180px, 100cqh - 180px)); overflow-y: auto; overscroll-behavior: contain; }
+    :global(html[data-keyboard='open']) .thread-decision:has(:global(.written:focus)) { --question-cap: max(180px, 100cqh - 85px); }
     .activity-row { gap: 6px; }
     /* A finger's arrows; the next title waits for a wider screen. */
     .pager { --icon-button: 40px; gap: 2px; }

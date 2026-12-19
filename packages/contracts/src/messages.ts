@@ -404,9 +404,15 @@ export type NotificationLabel = 'done' | 'failed' | 'needsYou' | 'connected' | '
  * permission or a change to approve, a question, a finished turn, a failed
  * one, a subscription limit crossing its alert threshold.
  */
-export type NotificationKind = 'approvals' | 'questions' | 'finished' | 'errors' | 'limits';
-/** Every kind, in the order the settings list them. A device that never chose gets them all. */
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ['approvals', 'questions', 'finished', 'errors', 'limits'];
+export type NotificationKind = 'approvals' | 'questions' | 'direct' | 'optional' | 'updates' | 'finished' | 'errors' | 'limits';
+/** Desktop keeps its original categories. A phone can distinguish direct messages and optional questions. */
+export const DESKTOP_NOTIFICATION_KINDS: readonly NotificationKind[] = ['approvals', 'questions', 'finished', 'errors', 'limits'];
+export const PHONE_DEFAULT_KINDS: readonly NotificationKind[] = ['approvals', 'questions', 'direct', 'updates'];
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = [...PHONE_DEFAULT_KINDS, 'optional', 'finished', 'errors', 'limits'];
+/** Older peers and desktop settings group these under the original switches. */
+export function desktopKind(kind: NotificationKind): NotificationKind {
+  return kind === 'direct' ? 'finished' : kind === 'optional' ? 'questions' : kind;
+}
 /** A Web Push payload, as the core sends it and the service worker reads it. */
 export interface PushPayload {
   title: string;
@@ -606,11 +612,11 @@ export interface MessagesRpcMethods {
   'artifacts.previewClose': { params: { threadId: ThreadId; path: string }; result: { ok: true } };
   /** Push credentials are owned by the authenticated pairing, never a caller-supplied session id. */
   /** `kinds` is what this device's subscription receives, every kind when it never chose. */
-  'push.status': { params: Record<string, never>; result: { publicKey: string; subscribed: boolean; kinds?: NotificationKind[] } };
-  /** Without `kinds`, the subscription receives every kind. */
-  'push.subscribe': { params: { endpoint: string; keys: { p256dh: string; auth: string }; kinds?: NotificationKind[] }; result: { ok: true } };
+  'push.status': { params: Record<string, never>; result: { publicKey: string; subscribed: boolean; kinds?: NotificationKind[]; phoneKinds?: NotificationKind[] } };
+  /** Older cores use only `kinds`. A phone supplies its finer filter separately. */
+  'push.subscribe': { params: { endpoint: string; keys: { p256dh: string; auth: string }; kinds?: NotificationKind[]; phoneKinds?: NotificationKind[] }; result: { ok: true } };
   /** The kinds this device's subscription receives from now on, without subscribing again. An empty list receives nothing. */
-  'push.kinds': { params: { kinds: NotificationKind[] }; result: { ok: true } };
+  'push.kinds': { params: { kinds: NotificationKind[]; phoneKinds?: NotificationKind[] }; result: { ok: true } };
   'push.unsubscribe': { params: Record<string, never>; result: { ok: true } };
   'push.test': { params: Record<string, never>; result: { ok: true } };
   /** Reserve the final workspace and initialize a native session without publishing a conversation or sending text. */

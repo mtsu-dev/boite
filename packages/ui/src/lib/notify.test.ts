@@ -5,13 +5,15 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn<(command: string, args?: Re
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 
 import {
+  claimUpdate,
+  withdrawDecision,
   finishNotifies,
   limitsKey,
   limitsMachine,
   limitToast,
   NOTIFICATION_MUTED_STORAGE_KEY,
   NOTIFICATIONS_STORAGE_KEY,
-  pushKinds,
+  pushKinds, pushPreferences,
   onNotificationOpen,
   pushCovers,
   readNotificationKinds,
@@ -174,6 +176,16 @@ describe('pushCovers', () => {
     expect(await pushCovers(location.origin)).toBe(true);
   });
 
+  test('a phone served by the app receives its push home once and keeps unrelated machines local', async () => {
+    device({ endpoint: 'https://web.push.apple.com/x' });
+    localStorage.setItem('boite.web-push', 'on');
+    localStorage.setItem('boite.web-push.home', 'https://paired.test');
+    try {
+      expect(await pushCovers('https://paired.test')).toBe(true);
+      expect(await pushCovers('https://other.test')).toBe(false);
+    } finally { localStorage.removeItem('boite.web-push.home'); }
+  });
+
   test('a device without push, or a toast about another machine, keeps the local notice', async () => {
     device({ endpoint: 'https://web.push.apple.com/x' });
     expect(await pushCovers(location.origin)).toBe(false);
@@ -330,4 +342,50 @@ describe('the desktop shell with no way to show a toast', () => {
     await expect(requestNotificationPermission()).resolves.toBe('granted');
     await expect(sendNotification(toast)).resolves.toBe(true);
   });
+});
+
+test('a new phone only alerts for decisions, direct messages and installable updates, and keeps opt-outs', () => {
+  localStorage.clear();
+  const match = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
+  try {
+    expect(readNotificationKinds()).toEqual(['approvals', 'questions', 'direct', 'updates']);
+    expect(pushPreferences()).toEqual({ kinds: ['approvals', 'questions'], phoneKinds: ['approvals', 'questions', 'direct', 'updates'] });
+    localStorage.setItem(NOTIFICATION_MUTED_STORAGE_KEY, JSON.stringify(['questions', 'finished']));
+    expect(readNotificationKinds()).toEqual(['approvals', 'updates']);
+    writeNotificationKinds([]);
+    expect(pushKinds()).toEqual([]);
+  } finally { match.mockRestore(); localStorage.clear(); }
+});
+
+test('the update alert follows the selected channel, eligibility and opt-out, once per version', () => {
+  localStorage.clear();
+  const offer = { phase: 'available', channel: 'stable', version: '2.1.1', currentVersion: '2.1.0', supported: true } as const;
+  const snapshot = { ...offer, currentChannel: 'stable', notes: null, publishedAt: null, received: 0, total: null, error: null } as const;
+  expect(claimUpdate({ ...snapshot, phase: 'blocked' }, ['updates'])).toBe(false);
+  expect(claimUpdate({ ...snapshot, channel: 'nightly' }, ['updates'])).toBe(false);
+  expect(claimUpdate(snapshot, [])).toBe(false);
+  expect(claimUpdate(snapshot, ['updates'])).toBe(true);
+  expect(claimUpdate({ ...snapshot, phase: 'ready' }, ['updates'])).toBe(false);
+});
+
+test('settling a decision elsewhere only closes its machine and request', async () => {
+  const close = vi.fn(), unrelated = vi.fn();
+  const core = 'a'.repeat(64);
+  const notices = [
+    { tag: JSON.stringify(['request', core, 'one']), close },
+    { tag: JSON.stringify(['request', core, 'two']), close: unrelated },
+    { tag: JSON.stringify(['request', 'b'.repeat(64), 'one']), close: unrelated }
+  ];
+  vi.stubGlobal('navigator', { serviceWorker: { getRegistration: async () => ({ getNotifications: async () => notices }) } });
+  try {
+    await withdrawDecision('thread', 'https://away.test', core, 'one');
+    expect(close).toHaveBeenCalledOnce();
+    expect(unrelated).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('a narrow desktop window keeps its desktop notification switches', () => {
+  const match = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query.includes('width') } as MediaQueryList));
+  try { expect(readNotificationKinds()).toContain('finished'); }
+  finally { match.mockRestore(); }
 });

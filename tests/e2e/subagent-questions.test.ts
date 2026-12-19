@@ -47,11 +47,14 @@ test('chatbar alerts open the child and written answers reach only that child on
         await page.settleAnimations();
         if (!async) await page.screenshot(join(import.meta.dir, `.artifacts/subagent-alert-${mobile ? 'phone' : 'desktop'}.png`));
         await page.click(alert);
-        await page.waitFor('document.querySelector("[data-testid=delegation-back-parent]") && document.querySelector("[data-testid=composer-reply]")');
+        await page.waitFor('document.querySelector("[data-testid=delegation-back-parent]")');
+        if (mobile) await page.click('[data-testid=activity-question-toggle][aria-expanded=false]');
+        else await page.waitFor('document.querySelector("[data-testid=composer-reply]")');
         const answer = `Use the custom parser ${mobile ? 'on phone' : 'on desktop'} ${async ? 'async' : 'blocking'}`;
-        await page.type('[data-testid=composer-input]', answer);
-        await page.click('[data-testid=composer-send]');
-        await page.waitFor('!document.querySelector("[data-testid=composer-reply]")');
+        await page.type(mobile ? '[data-testid=question-input]' : '[data-testid=composer-input]', answer);
+        if (mobile) expect(await page.evaluate('document.querySelector("[data-testid=composer-input]").value')).toBe('');
+        await page.click(mobile ? '[data-testid=question-submit]' : '[data-testid=composer-send]');
+        await page.waitFor(`!document.querySelector('${asked}')`);
         const childThread = await client.call('threads.get', { threadId: child.thread.id });
         expect(childThread.messages.some(message => message.parts.some(part => part.type === 'question' && part.answer?.text === answer))).toBe(true);
         const parentThread = await client.call('threads.get', { threadId: parent.id });

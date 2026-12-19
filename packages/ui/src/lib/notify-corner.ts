@@ -16,6 +16,19 @@ const toasts: HTMLElement[] = [];
 let timer = 0;
 let pollFrame = 0;
 let roomed: HTMLElement | null = null;
+let observed: Element | null = null;
+let observer: ResizeObserver | undefined;
+
+function watchComposer(phone: boolean): void {
+  const next = phone ? document.querySelector('[data-testid=composer]') : null;
+  if (next === observed || typeof ResizeObserver === 'undefined') return;
+  observer?.disconnect();
+  observed = next;
+  if (next) {
+    observer ??= new ResizeObserver(() => { if (cards.length || toasts.length) place(); });
+    observer.observe(next);
+  }
+}
 
 function setProp(node: HTMLElement, name: string, value: string | null): void {
   if (value === null) {
@@ -83,6 +96,7 @@ function holding(phone: boolean): boolean {
  */
 function place(): void {
   const phone = phoneLayout();
+  watchComposer(phone);
   const held = holding(phone);
   isHeld = held;
   if (held) {
@@ -111,7 +125,13 @@ function place(): void {
   const slottedSet = new Set(slotted);
   const unslotted = cards.filter((card) => (heights.get(card) ?? 0) > 0 && !slottedSet.has(card));
 
-  const stacked = [...up, ...slotted];
+  // The keyboard or a decision can leave almost no conversation above the composer.
+  // Measure the composer itself: the timeline's margin already includes the old reservation.
+  const composer = phone && over?.dataset.testid === 'timeline' ? shown('[data-testid=composer]') : null;
+  const edge = (composer?.closest('.composer-wrap') ?? composer)?.getBoundingClientRect().top;
+  const available = edge !== undefined && over ? edge - over.getBoundingClientRect().top : Infinity;
+  const deferCards = [...up, ...slotted].reduce((n, node) => n + (heights.get(node) ?? 0) + 8, 8) > available;
+  const stacked = deferCards ? up : [...up, ...slotted];
   const stackedSet = new Set(stacked);
   const room = stacked.reduce((sum, node) => sum + (heights.get(node) ?? 0) + 8, 0);
 
@@ -121,7 +141,7 @@ function place(): void {
   if (over) {
     const box = over.getBoundingClientRect();
     // The scroller's own bottom, before the room it keeps (its margin, even mid-transition).
-    top = box.bottom + (parseFloat(getComputedStyle(over).marginBottom) || 0) - room;
+    top = Math.min(edge ?? Infinity, box.bottom + (parseFloat(getComputedStyle(over).marginBottom) || 0)) - room;
     centre = box.left + box.width / 2;
   } else {
     if (phone) {
@@ -146,7 +166,7 @@ function place(): void {
   }
 
   // Pass 2 (WRITE ONLY): mutate styles and attributes only when values change.
-  for (const node of cards) setData(node, 'held', undefined);
+  for (const node of cards) setData(node, 'held', deferCards ? '' : undefined);
   for (const node of toasts) setData(node, 'held', undefined);
   reserve(over, room > 0 ? room + 8 : 0);
 
@@ -226,6 +246,7 @@ function track(list: HTMLElement[], node: HTMLElement): { destroy(): void } {
       if (at >= 0) list.splice(at, 1);
       if (cards.length || toasts.length) place();
       else {
+        watchComposer(false);
         stopTimer();
         document.removeEventListener('visibilitychange', onVisibility);
         window.removeEventListener('resize', place);

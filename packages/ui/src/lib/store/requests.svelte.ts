@@ -82,12 +82,22 @@ export class Requests {
   /** A list or an event of requests over the cards held: `mergeRequests` says what `scope` drops. */
   mergePermissions(requests: PermissionRequest[], scope: RequestScope): void {
     if (scope === 'one') for (const row of requests) this.#permissions.change(row.id, row);
+    const previous = this.pendingPermissions;
     ({ pending: this.pendingPermissions, records: this.permissionRequests } = mergeRequests(this.pendingPermissions, this.permissionRequests, requests, scope));
+    if (scope !== 'one') {
+      const pending = new Set(this.pendingPermissions.map(row => row.id));
+      for (const row of previous) if (!pending.has(row.id)) this.#settled('permission', row.id, row.threadId);
+    }
   }
 
   mergeQuestions(requests: QuestionRequest[], scope: RequestScope): void {
     if (scope === 'one') for (const row of requests) this.#questions.change(row.id, row);
+    const previous = this.pendingQuestions;
     ({ pending: this.pendingQuestions, records: this.questionRequests } = mergeRequests(this.pendingQuestions, this.questionRequests, requests, scope));
+    if (scope !== 'one') {
+      const pending = new Set(this.pendingQuestions.map(row => row.id));
+      for (const row of previous) if (!pending.has(row.id)) this.#settled('question', row.id, row.threadId);
+    }
   }
 
   permissionRead(client: Client, scope: ThreadId | 'all', fetch?: () => Promise<PermissionRequest[]>) {
@@ -197,7 +207,9 @@ export class Requests {
 
   #setSecrets(rows: SecretRequest[]): void {
     clearTimeout(this.#secretExpiry);
+    const previous = this.pendingSecrets;
     this.pendingSecrets = rows.filter(row => row.status === 'pending' && row.expiresAt > Date.now());
+    for (const row of previous) if (!this.pendingSecrets.some(current => current.id === row.id)) this.ctx.layout.withdraw(row.threadId, row.id);
     if (this.pendingSecrets.length) {
       const next = Math.min(...this.pendingSecrets.map(row => row.expiresAt));
       if (Number.isFinite(next)) this.#secretExpiry = setTimeout(() => this.#setSecrets(this.pendingSecrets), Math.max(0, next - Date.now()));
@@ -205,8 +217,23 @@ export class Requests {
   }
 
   cancelReads(): void { this.#permissions.clear(); this.#questions.clear(); this.#secrets.clear(); }
-  resolvePermission(id: RequestId): void { this.#permissions.change(id, null); this.pendingPermissions = this.pendingPermissions.filter(row => row.id !== id); }
-  resolveQuestion(id: RequestId): void { this.#questions.change(id, null); this.pendingQuestions = this.pendingQuestions.filter(row => row.id !== id); }
+
+  #settled(kind: string, id: string, threadId?: string): void {
+    this.ctx.store.recovered(kind + ':' + id);
+    if (threadId) this.ctx.layout.withdraw(threadId, id);
+  }
+
+  resolvePermission(id: RequestId): void {
+    this.#settled('permission', id, this.pendingPermissions.find(row => row.id === id)?.threadId);
+    this.#permissions.change(id, null);
+    this.pendingPermissions = this.pendingPermissions.filter(row => row.id !== id);
+  }
+
+  resolveQuestion(id: RequestId): void {
+    this.#settled('question', id, this.pendingQuestions.find(row => row.id === id)?.threadId);
+    this.#questions.change(id, null);
+    this.pendingQuestions = this.pendingQuestions.filter(row => row.id !== id);
+  }
 
   /**
    * The answers out to the core, by request: a second tap while one is in
@@ -256,7 +283,7 @@ export class Requests {
       return true;
     } catch (error) {
       // False gives the card back: a drop on a bad link must not leave it greyed out.
-      if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
+      if (this.ctx.currentClient(client, generation) && this.pendingQuestions.some(row => row.id === questionId)) this.ctx.fail(error, 'question:' + questionId);
       return false;
     }
   }
@@ -276,7 +303,7 @@ export class Requests {
       return true;
     } catch (error) {
       if (!this.ctx.currentClient(client, generation)) return false;
-      this.ctx.fail(error);
+      if (this.pendingQuestions.some(row => row.id === questionId)) this.ctx.fail(error, 'question:' + questionId);
       return false;
     }
   }
@@ -303,7 +330,7 @@ export class Requests {
       this.resolvePermission(requestId);
       return true;
     } catch (error) {
-      if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
+      if (this.ctx.currentClient(client, generation) && this.pendingPermissions.some(row => row.id === requestId)) this.ctx.fail(error, 'permission:' + requestId);
       return false;
     }
   }

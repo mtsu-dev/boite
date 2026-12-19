@@ -75,6 +75,7 @@
   import { contactsShown } from '../lib/contacts-rail.svelte';
   import { contactsShownAnywhere } from '../lib/contacts-anywhere';
   import { contactsParts } from '../lib/contacts-entry';
+  import { carryTitle } from '../lib/mobile-title';
   import { ScreenSlide } from '../lib/screen-slide.svelte';
   import { doneFilter, feedPlace, feedThread, inbox } from '../lib/inbox.svelte';
   import { followActivityReturn, leaveForAct, restoreActivity } from '../lib/activity-return.svelte';
@@ -253,6 +254,18 @@
         .filter(e => matches(e) && !e.project.archived && (!selected || (e.machine.id === selected.machine.id && e.project.id === selected.project.id)))
         .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
     : []);
+
+  // Measure before the old header leaves. The same row id may exist on another machine.
+  $effect.pre(() => {
+    const direction = slide.direction;
+    if (!direction) return;
+    return untrack(() => {
+      const machine = machines.find(entry => entry.store === store);
+      const thread = store.openThread;
+      if (!machine || !thread || !header || !scrollRoot) return;
+      return carryTitle(direction, header, scrollRoot, machine.id, thread.id);
+    });
+  });
 
   /** The list a conversation was opened from: Back returns to it. The landing conversation has none, so Back leaves. */
   let from = $state<'threads' | 'activity' | 'limits' | null>(null);

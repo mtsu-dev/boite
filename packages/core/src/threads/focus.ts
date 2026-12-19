@@ -29,7 +29,7 @@ export class ThreadFocus {
   /** `FOCUS_DWELL_MS`; a test shortens it. */
   dwellMs = FOCUS_DWELL_MS;
   /** Per connection, the thread its user is looking at and until when the core believes it (`ATTENTION_LEASE_MS`). */
-  readonly #attention = new Map<string, { threadId: ThreadId; until: number }>();
+  readonly #attention = new Map<string, { threadId: ThreadId; until: number; sessionId: string | null }>();
   readonly #attentionListeners = new Set<(report: AttentionReport) => void>();
   readonly #unlisten: () => void;
   #closed = false;
@@ -54,7 +54,7 @@ export class ThreadFocus {
     });
   }
 
-  set(connectionId: string, threadId: ThreadId | null, protectedThreadIds?: ThreadId[], protectAllThreads?: boolean, attentive?: boolean, idleMs?: number): void {
+  set(connectionId: string, threadId: ThreadId | null, protectedThreadIds?: ThreadId[], protectAllThreads?: boolean, attentive?: boolean, idleMs?: number, sessionId: string | null = null): void {
     if (threadId !== null && (typeof threadId !== 'string' || threadId.length === 0)) {
       throw invalidParams('threadId must be a nonempty thread id or null', { field: 'threadId' });
     }
@@ -84,7 +84,7 @@ export class ThreadFocus {
     }
     if (protectAllThreads === true) this.#protectAll.add(connectionId);
     else if (protectAllThreads === false) this.#protectAll.delete(connectionId);
-    this.#attend(connectionId, threadId, attentive === true, idleMs);
+    this.#attend(connectionId, threadId, attentive === true, idleMs, sessionId);
     const previous = this.#viewers.get(connectionId);
     const sharedView = threadId !== null && previous !== threadId && this.viewed(threadId);
     if (threadId === null) this.#viewers.delete(connectionId);
@@ -151,6 +151,14 @@ export class ThreadFocus {
     return until;
   }
 
+  /** An active screen suppresses its own push only, never another paired device's decision. */
+  watching(sessionId: string, threadId: ThreadId): boolean {
+    for (const lease of this.#attention.values()) {
+      if (lease.sessionId === sessionId && lease.threadId === threadId && lease.until > Date.now()) return true;
+    }
+    return false;
+  }
+
   attended(threadId: ThreadId): boolean { return this.attendedUntil(threadId) > 0; }
 
   /** Hears every report once the core has taken it in, and every disconnection as a report of nothing. */
@@ -164,10 +172,10 @@ export class ThreadFocus {
    * once. A page left alone past `ATTENTION_IDLE_MS` is not believed, whatever
    * it says.
    */
-  #attend(connectionId: string, threadId: ThreadId | null, attentive: boolean, idleMs: number | undefined): void {
+  #attend(connectionId: string, threadId: ThreadId | null, attentive: boolean, idleMs: number | undefined, sessionId: string | null): void {
     const now = Date.now();
     if (attentive && threadId !== null && (idleMs === undefined || idleMs < ATTENTION_IDLE_MS)) {
-      this.#attention.set(connectionId, { threadId, until: now + ATTENTION_LEASE_MS });
+      this.#attention.set(connectionId, { sessionId, threadId, until: now + ATTENTION_LEASE_MS });
     } else this.#attention.delete(connectionId);
     const report = { threadId, activeAt: idleMs === undefined || threadId === null ? null : now - idleMs };
     for (const listener of this.#attentionListeners) listener(report);

@@ -10,7 +10,8 @@ export function forgetArchivedThread(store: Store, threadId: ThreadId): void {
   for (let i = closed.length - 1; i >= 0; i--) {
     const entry = closed[i]!;
     if (entry.store !== store || entry.threadId !== threadId) continue;
-    if (undo.current?.id === entry.undoId) undo.dismiss();
+    if (undo.current?.archive) undo.forgetArchive(entry.undoId);
+    else if (undo.current?.id === entry.undoId) undo.dismiss();
     closed.splice(i, 1);
   }
 }

@@ -2323,6 +2323,19 @@ describe('Store', () => {
     }
   });
 
+  test('a recovered answer retires its own failure, preserving a different problem across reconnect', async ({ store, client }) => {
+    await store.open('t-scheduler');
+    store.error = 'Disk full';
+    vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('Answer failed'));
+    expect(await store.answerQuestion('t-scheduler', 'qst-seed-1', ['short'])).toBe(false);
+    expect(store.error).toContain('Answer failed');
+    expect(await store.answerQuestion('t-scheduler', 'qst-seed-1', ['short'])).toBe(true);
+    expect(store.error).toBe('Disk full');
+    client.drop();
+    await client.restore();
+    expect(store.error).toBe('Disk full');
+  });
+
   test('an answer sent while the socket is down says so and can be sent again', async ({ store, client }) => {
     await store.open('t-scheduler');
     client.drop();
@@ -2331,6 +2344,7 @@ describe('Store', () => {
     expect(store.error).toBeTruthy();
 
     await client.restore();
+    expect(store.error).toBeNull();
     expect(await store.answerQuestion('t-scheduler', 'qst-seed-1', ['short'])).toBe(true);
     expect(store.pendingQuestions).toEqual([]);
   });
@@ -2981,4 +2995,57 @@ describe('the shell core lost under a local store', () => {
       store.detach(); client.close();
     }
   });
+});
+
+test('a late rejection cannot revive a question settled by another device', async ({ store, client }) => {
+  await store.open('t-scheduler');
+  const call = client.call.bind(client);
+  const gate = deferred();
+  const spy = vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method !== 'questions.answer') return call(method, params);
+    await gate.promise;
+    throw new Error('Already answered');
+  });
+  try {
+    const sent = store.answerQuestion('t-scheduler', 'qst-seed-1', [], 'First');
+    await call('questions.answer', { threadId: 't-scheduler', questionId: 'qst-seed-1', optionIds: [], text: 'Second' });
+    gate.resolve();
+    expect(await sent).toBe(false);
+    expect(store.error).toBeNull();
+    expect(store.pendingQuestions).toHaveLength(0);
+    const card = store.openThread?.messages.flatMap(message => message.parts).find(part => part.type === 'question');
+    expect(card?.answer?.text).toBe('Second');
+  } finally { gate.resolve(); spy.mockRestore(); }
+});
+
+test('a fresh list closes stale push decisions even after a cold start', async ({ store }) => {
+  const close = vi.fn(), keep = vi.fn();
+  const notices = [
+    { tag: JSON.stringify(['request', '', 'old']), close },
+    { tag: JSON.stringify(['request', '', 'qst-seed-1']), close: keep },
+    { tag: JSON.stringify(['request', 'b'.repeat(64), 'old']), close: keep }
+  ];
+  store.endpointUrl = location.origin;
+  vi.stubGlobal('navigator', { serviceWorker: { getRegistration: async () => ({ getNotifications: async () => notices }) } });
+  try {
+    await store.reload();
+    expect(close).toHaveBeenCalledOnce();
+    expect(keep).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('a relay on the page origin cannot close a local decision with the same id', async ({ store }) => {
+  const close = vi.fn(), keep = vi.fn();
+  const core = 'c'.repeat(64);
+  store.endpointUrl = location.origin + '/group/relay/' + core;
+  const notices = [
+    { tag: JSON.stringify(['request', core, 'old']), close },
+    { tag: JSON.stringify(['request', '', 'old']), close: keep }
+  ];
+  vi.stubGlobal('navigator', { serviceWorker: { getRegistration: async () => ({ getNotifications: async () => notices }) } });
+  try {
+    await store.reload();
+    expect(keep).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+  } finally { vi.unstubAllGlobals(); }
 });

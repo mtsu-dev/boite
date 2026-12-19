@@ -3,7 +3,7 @@ import { proxyRevision } from './proxy-revision';
 import type { Client, EventHandler } from '../client';
 import { noteThisComputer } from '../device';
 import { noteQuestionAsked } from '../question-reply.svelte';
-import { finishNotifies } from '../notify';
+import { deviceKind, finishNotifies, readNotificationKinds } from '../notify';
 import { upkeepOf } from '../agent-upkeep';
 import { resetPullRequestSupport } from '../pull-request';
 import { revealRequested } from '../reveal';
@@ -65,7 +65,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           models.forgetConfirmed();
           models.probeTimes.clear();
           models.effortAttempts.clear();
-          s.error = null;
+          s.recovered('connection');
           s.core = client.core;
           // The primary machine's build decides which experiments exist.
           heardBuild(s, s.core?.version);
@@ -232,13 +232,18 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('quotas.alerted', (alert) => layout.notifyLimit(alert));
   on('turn.finished', (turn) => {
     threads.upsertTurn(turn.threadId, turn);
+    if (turn.status === 'done') s.recovered('turn:' + turn.id);
     // A stop is the user's own doing, and a delegated agent's result or a
     // persistent agent's routine work is not news of its own.
     if (!finishNotifies(s.threads, turn, upkeepOf(s))) return;
     // The start of the reply, as the core's push says it. An error's own text
     // is often a stack or a provider's JSON: the thread shows it, not the toast.
-    if (turn.status === 'done') layout.notify('finished', turn.threadId, () => lastReply(turn.threadId, turn.id));
-    else if (turn.status === 'error') layout.notify('errors', turn.threadId, null);
+    if (turn.status === 'done') {
+      const thread = s.threads.find(row => row.id === turn.threadId);
+      if (thread?.teamId || s.pendingQuestions.some(q => q.turnId === turn.id && readNotificationKinds().includes(deviceKind(requestKind(q))))) return;
+      layout.notify(thread?.agentSessionId ? 'direct' : 'finished', turn.threadId, () => lastReply(turn.threadId, turn.id), 'turn-' + turn.id);
+    }
+    else if (turn.status === 'error') layout.notify('errors', turn.threadId, null, 'turn-' + turn.id);
   });
 
   /** What the agent last wrote in the turn: from the thread on screen, else a short read of its tail. */
@@ -251,6 +256,11 @@ export function listen(ctx: StoreContext, client: Client): void {
   };
 
   on('message.started', (message) => {
+    for (const part of message.parts) {
+      if (part.type === 'text' && part.teamPost?.audience === 'private' && part.teamPost.to[0] === 'owner') {
+        layout.notify('direct', message.threadId, part.text, 'team-post-' + part.teamPost.id);
+      }
+    }
     threads.invalidateSync(message.threadId);
     // Before the push: the local row and the core's copy never share a frame.
     ctx.composer.landed(message);
@@ -293,7 +303,7 @@ export function listen(ctx: StoreContext, client: Client): void {
 
   on('permission.requested', (request) => {
     requests.mergePermissions([request], 'one');
-    layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null);
+    layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null, 'request-' + request.id, request.id);
   });
   on('permission.resolved', ({ requestId, threadId, decision, unanswered }) => {
     threads.invalidateSync(threadId);
@@ -314,12 +324,21 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('question.asked', (request) => {
     noteQuestionAsked(s, request);
     requests.mergeQuestions([request], 'one');
-    layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null);
+    layout.notify(requestKind(request), request.threadId, requestExcerpt(request) || null, 'request-' + request.id, request.id);
   });
-  on('question.answered', ({ questionId }) => {
+  on('question.answered', ({ questionId, threadId, answer }) => {
+    threads.invalidateSync(threadId);
+    for (const thread of threads.threadSnapshots(threadId)) {
+      for (const message of thread.messages) for (const part of message.parts) {
+        if (part.type === 'question' && part.questionId === questionId) part.answer = answer;
+      }
+    }
     requests.resolveQuestion(questionId);
   });
-  on('secret.requested', request => requests.mergeSecret(request));
+  on('secret.requested', request => {
+    requests.mergeSecret(request);
+    layout.notify('questions', request.threadId, null, 'request-' + request.id, request.id);
+  });
   on('secret.resolved', ({ requestId, threadId }) => {
     threads.invalidateSync(threadId);
     requests.resolveSecret(requestId);
@@ -478,6 +497,10 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('ui.reveal', ({ target }) => revealRequested(s, target));
   on('core.log', (entry) => {
     if (entry.level !== 'error') return;
+    if (entry.threadId && entry.turnId) {
+      s.threadFailure(entry.threadId, entry.turnId, s.threads.find(t => t.id === entry.threadId)?.title ?? strings.app.name);
+      return;
+    }
     s.error = entry.threadId
       ? s.threads.find(t => t.id === entry.threadId)?.title ?? strings.app.name
       : entry.message;
