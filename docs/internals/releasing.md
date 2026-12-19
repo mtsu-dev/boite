@@ -229,6 +229,12 @@ what separates them at run time: [experiments](experiments.md) do not exist in
 a Release, in the app or in the core, and nothing else has to be set when a
 version is cut.
 
+For each new commit, `scripts/ci/nightly.ts` takes the higher of the version
+in the root manifest without its prerelease suffix and the minor after the
+highest published stable release. For example, publishing 2.1.0 moves new
+nightlies to 2.2.0. Patches on `release/2.1` leave them there. A retry keeps
+the tag already reserved for its commit.
+
 A nightly that GitHub fails to run has its failed jobs rerun automatically,
 twice at most, when every one of them either got no hosted runner or failed on
 a dependency download a registry refused with 429. A failing build or test

@@ -13,6 +13,16 @@ test('nightly versions count daily builds and reuse a reserved version after fai
   expect(nightlyVersion('2.0.0-beta.1', '20260916', 'b'.repeat(40), tags)).toBe('2.0.0-nightly.20260916.1');
 });
 
+test('nightlies move past a published stable minor and stay there through patch releases', () => {
+  const sha = 'a'.repeat(40);
+  const plan = (base: string, releases: string[]) =>
+    nightlyVersion(base, '20261220', sha, [], releases);
+  expect(plan('2.1.0-beta.1', ['v2.1.0'])).toBe('2.2.0-nightly.20261220.1');
+  expect(plan('2.2.0-beta.1', ['v2.1.2', 'v2.1.1', 'v2.1.0'])).toBe('2.2.0-nightly.20261220.1');
+  expect(plan('2.2.0-beta.1', ['v2.1.2', 'v2.2.0', 'v2.3.0-nightly.20261219.1'])).toBe('2.3.0-nightly.20261220.1');
+  expect(plan('3.0.0-beta.1', ['v2.9.4'])).toBe('3.0.0-nightly.20261220.1');
+});
+
 test('nightly retries unpublished commits and skips already published commits', () => {
   const head = 'a'.repeat(40);
   expect(needsNightly(head, [])).toBe(true);
