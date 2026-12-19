@@ -7,6 +7,7 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { decisionTail } from '../lib/decision-tail.svelte';
+  import { docksByComposer } from '../lib/one-status';
   import { ignoreQuestions, pickOption, releaseWaiting, replyOf, repliesOf, sendAnswer, writeAnswer } from '../lib/question-reply.svelte';
   import { choiceDigit } from '../lib/focus';
   import { openQuestionPage } from '../lib/question-page';
@@ -39,9 +40,8 @@
   let children = $derived(new Map(store.threads.filter((row) => row.parentThreadId === threadId && !row.archived).map((row) => [row.id, row] as const)));
   type Asked = QuestionRequest & { secret?: SecretRequest };
   let asked: Asked[] = $derived.by(() => {
-    // A setting request the agent stopped for keeps its card in the timeline.
     const questions: Asked[] = store.pendingQuestions.filter((question) => (question.threadId === threadId || children.has(question.threadId))
-      && (question.async === true || !(question.setting || question.agentSetting)));
+      && docksByComposer(question));
     const secrets: Asked[] = store.pendingSecrets
       .filter((request) => request.threadId === threadId || children.has(request.threadId))
       .map((secret) => ({ id: secret.id, threadId: secret.threadId, turnId: secret.turnId, text: secret.reason, options: [], allowText: false, multiple: false, createdAt: secret.createdAt, secret }));
