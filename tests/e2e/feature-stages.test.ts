@@ -67,6 +67,7 @@ for (const [name, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
       ['experiment-device-stream', false],
       ['experiment-codex-computer-use', false],
       ['experiment-decisions-note', false],
+      ['experiment-incidents', false],
       ['experiment-dexter-pointer', false],
     ]);
     await capture(`dev-settings-${name}.png`);
