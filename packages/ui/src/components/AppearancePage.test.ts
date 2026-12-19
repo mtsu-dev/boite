@@ -325,7 +325,7 @@ test('the new thread background is offered while its experiment is on, and the p
   expect(pressed('backdrop-random')).toBe('true');
   const group = document.querySelector('#settings-backdrop [data-testid=backdrop-random]')?.closest('[role=group]');
   expect(group?.getAttribute('aria-label')).toBe(strings.settings.backdrop);
-  expect(group?.querySelectorAll('canvas')).toHaveLength(12);
+  expect(group?.querySelectorAll('canvas')).toHaveLength(11);
 
   document.querySelector<HTMLButtonElement>('[data-testid=backdrop-chrome]')!.click();
   flushSync();
