@@ -7,13 +7,15 @@
   import { untrack } from 'svelte';
   import { VIEW_SANDBOX, type PanelApp } from '@boite/contracts';
   import { viewTheme, watchViewTheme } from '../lib/inline-view';
-  import { panelDocument, snapshot } from '../lib/panel-app-document';
+  import { PANEL_HOST, panelDocument, snapshot } from '../lib/panel-app-document';
+  import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
   let { app, store, threadId }: { app: PanelApp; store: Store; threadId: string } = $props();
   let mount: HTMLDivElement;
   let port = $state.raw<MessagePort>();
   let theme = $state.raw(viewTheme());
+  let failed = $state(false);
   const appId = $derived(app.id);
   const publication = $derived(app.version);
 
@@ -29,13 +31,25 @@
     if (!client) return;
     const frame = document.createElement('iframe');
     frame.title = untrack(() => app.name);
-    frame.sandbox.value = VIEW_SANDBOX;
+    frame.setAttribute('sandbox', VIEW_SANDBOX);
     frame.referrerPolicy = 'no-referrer';
     frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'");
     let channel: MessagePort | undefined;
     let saving = false;
+    let active = true;
+    let sent = false;
+    const deadline = setTimeout(() => { failed = true; }, 20_000);
     function receive(event: MessageEvent) {
-      if (channel || event.source !== frame.contentWindow || event.origin !== 'null' || event.data !== 'panel-port' || event.ports.length !== 1) return;
+      if (channel || event.source !== frame.contentWindow || event.origin !== 'null' || event.ports.length !== 1) return;
+      if (!sent && event.data === 'panel-host') {
+        sent = true;
+        event.ports[0]!.postMessage(panelDocument(app, theme));
+        event.ports[0]!.close();
+        return;
+      }
+      if (!sent || event.data !== 'panel-port') return;
+      clearTimeout(deadline);
+      failed = false;
       channel = event.ports[0]!;
       port = channel;
       channel.onmessage = async ({ data }) => {
@@ -54,9 +68,16 @@
       };
     }
     window.addEventListener('message', receive);
-    frame.srcdoc = untrack(() => panelDocument(app, theme));
     mount.replaceChildren(frame);
+    failed = false;
+    void store.viewBlock(PANEL_HOST).then(result => {
+      if (!active) return;
+      if (result.ok) frame.src = result.value;
+      else failed = true;
+    });
     return () => {
+      active = false;
+      clearTimeout(deadline);
       window.removeEventListener('message', receive);
       channel?.close();
       port = undefined;
@@ -69,6 +90,7 @@
   });
 </script>
 
+{#if failed}<p role="alert">{strings.artifacts.failed}</p>{/if}
 <div class="panel-frame" bind:this={mount}></div>
 
 <style>

@@ -1,9 +1,10 @@
 import { AGENT_PICTURE_MAX_BYTES, AGENT_SETTING_KEYS } from '../../contracts/src/agent-setting-requests.ts';
+import { featureRuns } from '../../contracts/src/experiments.ts';
 import { SETTINGS_PAGES } from '../../contracts/src/setting-requests.ts';
 import { ShortUsage, Usage } from './cli-args.ts';
 import { BUILTIN_COMMANDS, BOT_HELP, GUESSED_COMMANDS, CONTROL_HELP, PLUGIN_HELP } from './cli-commands.ts';
 import type { CliIo } from './cli.ts';
-import { CORE_VERSION } from './version.ts';
+import { CORE_VERSION, runVersion } from './version.ts';
 
 const families = () => import('./cli-families.ts');
 
@@ -60,8 +61,7 @@ ${CONTROL_HELP}
   preview <file.html>             open local HTML and its assets
   preview-close <file.html>       stop the local preview
   open trace|tasks|changes|files|workflow|design [dir|run-id|slug]
-  design help                    edit artboards
-  app help                       HTML tabs in the panel (Nightly and Dev)
+  design help                    edit artboards${featureRuns('panel-apps', runVersion()) ? '\n  app help                       HTML tabs in the panel (Nightly and Dev)' : ''}
   status                         git status in this folder
   server check|update|cancel      check or update this server, or cancel the
                                  pending update; no thread needed as owner

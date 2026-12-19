@@ -4,7 +4,7 @@
   import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelRightClose, PanelsTopLeft } from '@lucide/svelte';
   import { floatingPanel, RESIZE_DIRECTIONS } from '../lib/floating-panel';
   import { browserBridge } from '../lib/browser-bridge';
-  import { observeStripOverflow } from '../lib/strip-overflow';
+  import { panelStrip } from '../lib/panel-strip.svelte';
   import { longPress } from '../lib/long-press';
   import { dragTab, openTabMenu, tabMentions, walkTabs } from '../lib/tab-menu';
   import { controlMenu, CONTROLS_SECTION } from '../lib/controls';
@@ -90,7 +90,7 @@
   let root = $state<HTMLElement | undefined>(undefined);
   /** Over the chat, the panel stops above the composer (`lib/panel-lift.svelte.ts`). */
   const lift = composerLift(() => ({ frame: root?.parentElement, over: over && !phone && !rightPanel.floating && !rightPanel.maximized }));
-  let overflowing = $state(false);
+  const { edges, readEdges, scrollBy, onwheel } = panelStrip(() => tabs, () => panel);
   let dragging = $state(false);
   let near = $state(false);
   /**
@@ -152,34 +152,6 @@
     return availableTo(kind, inShell, store.owner);
   }
 
-  /** Which ends of the strip hide a tab: that end fades instead of cutting a label in half, and its chevron rests. */
-  let hiddenStart = $state(false);
-  let hiddenEnd = $state(false);
-  function readEdges(): void {
-    const node = tabs;
-    if (!node) return;
-    hiddenStart = node.scrollLeft > 1;
-    hiddenEnd = node.scrollLeft < node.scrollWidth - node.clientWidth - 1;
-  }
-
-  $effect(() => {
-    const node = tabs;
-    if (!node) return;
-    // The strip is remeasured when its width or its content changes: the showing tab carries its name.
-    void surfaces.length;
-    const id = panel.activeSurfaceId;
-    return observeStripOverflow(node, (overflows) => {
-      overflowing = overflows;
-      // A quick drag out and back can leave the width unchanged but clamp
-      // scrollLeft. Reveal on each measurement, never on a manual scroll.
-      if (id) {
-        const tab = node.querySelector<HTMLElement>(`[data-surface-id="${CSS.escape(id)}"]`);
-        tab?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'instant' });
-      }
-      readEdges();
-    });
-  });
-
   /** The X shuts the panel and hands the keys to the header's door that opens it again; clicked, it left them on the page. */
   function shut(): void {
     // A phone's one back arrow steps back inside the surface first (a file to its list), then leaves the panel.
@@ -187,20 +159,6 @@
     panel.hide();
     // The door turns back from the switcher into the "Panels" button once the panel is gone.
     if (!phone) void tick().then(() => document.querySelector<HTMLElement>('[data-testid="panel-toggle"]')?.focus({ preventScroll: true }));
-  }
-
-  function scrollBy(direction: -1 | 1): void {
-    const node = tabs;
-    if (!node) return;
-    const step = Math.max(120, Math.round(node.clientWidth * 0.75));
-    node.scrollBy({ left: step * direction, behavior: 'smooth' });
-  }
-
-  function onwheel(event: WheelEvent): void {
-    const node = tabs;
-    if (!node || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    event.preventDefault();
-    node.scrollLeft += event.deltaY;
   }
 
   function onTabPointerDown(event: MouseEvent, surface: Surface): void {
@@ -371,13 +329,13 @@
         <GripHorizontal size={16} />
       </button>
     {/if}
-    {#if overflowing}
+    {#if edges.overflowing}
       <button
         type="button"
         class="ghost small icon chev"
         title={strings.rightPanel.scrollLeft}
         aria-label={strings.rightPanel.scrollLeft}
-        disabled={!hiddenStart}
+        disabled={!edges.start}
         onclick={() => scrollBy(-1)}
       >
         <ChevronLeft size={14} strokeWidth={1.75} />
@@ -386,8 +344,8 @@
 
     <div
       class="tabs"
-      class:hidden-start={overflowing && hiddenStart}
-      class:hidden-end={overflowing && hiddenEnd}
+      class:hidden-start={edges.overflowing && edges.start}
+      class:hidden-end={edges.overflowing && edges.end}
       role="tablist"
       tabindex="-1"
       bind:this={tabs}
@@ -437,13 +395,13 @@
       {/each}
     </div>
 
-    {#if overflowing}
+    {#if edges.overflowing}
       <button
         type="button"
         class="ghost small icon chev"
         title={strings.rightPanel.scrollRight}
         aria-label={strings.rightPanel.scrollRight}
-        disabled={!hiddenEnd}
+        disabled={!edges.end}
         onclick={() => scrollBy(1)}
       >
         <ChevronRight size={14} strokeWidth={1.75} />

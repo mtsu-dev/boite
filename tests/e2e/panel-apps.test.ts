@@ -1,20 +1,44 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { echoThread, startTestCore } from '../../packages/core/test/harness.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startUi } from './lib/ui.ts';
 
 const dir = join(import.meta.dir, '.artifacts', 'panel-apps');
 let page: BrowserPage;
+let origin: string;
 let server: Awaited<ReturnType<typeof startUi>>;
 beforeAll(async () => {
   mkdirSync(dir, { recursive: true });
   const port = await freePort();
   server = await startUi(port);
-  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&thread=t-trace&contactNotice=0` });
+  origin = `http://127.0.0.1:${port}`;
+  page = await BrowserPage.launch({ url: `${origin}/?fake=1&thread=t-trace&contactNotice=0` });
   await page.waitFor("window.__boiteTest?.workspace.active.openThread?.id === 't-trace'");
 }, 60_000);
 afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
+
+test('a live core serves the isolated host and receives a versioned save from its nested app', async () => {
+  const core = await startTestCore({ settings: { panelApps: true, browserOrigins: [origin] } });
+  let live: BrowserPage | undefined;
+  try {
+    const owner = await core.connect();
+    const { threadId } = await echoThread(core, owner);
+    live = await BrowserPage.launch({ url: `${origin}/?core=${encodeURIComponent(core.url)}&token=${encodeURIComponent(core.token)}` });
+    await live.click('[data-testid=confirm-ok]');
+    await live.waitFor("window.__boiteTest?.workspace.active.connection === 'ready'", 30_000);
+    await live.click(`[data-thread-id="${threadId}"]`);
+    await live.waitFor(`window.__boiteTest.workspace.active.openThread?.id === '${threadId}'`);
+    const saved = owner.next('panelApps.changed', e => e.threadId === threadId && e.change === 'update', 15_000);
+    const app = await owner.call('panelApps.create', {
+      threadId, name: 'Steps', mission: 'Count steps', state: 4,
+      html: '<script>boiteApp.save(boiteApp.state + 1)</script>',
+    });
+    expect((await saved).id).toBe(app.id);
+    expect(await owner.call('panelApps.read', { threadId, id: app.id })).toMatchObject({ state: 5, stateVersion: 2 });
+  } finally { await live?.close(); await core.stop(); }
+}, 60_000);
 
 const style = `<style>
 body{margin:0;padding:24px;color:var(--color-foreground);font:15px/1.5 system-ui}

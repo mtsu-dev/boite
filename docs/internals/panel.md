@@ -48,7 +48,9 @@ check both versions. App deletion and permanent conversation erasure delete
 those rows. The guide receipt covers names, ids and missions. A resume,
 compaction or new session brings back the reminder and a read command.
 
-`PanelAppFrame.svelte` hosts an opaque sandbox with a second sandbox inside.
+`PanelAppFrame.svelte` loads a fixed wrapper through a temporary view ticket.
+The wrapper receives the app document over a one-use port and starts it in
+a second opaque sandbox. The ticket contains no app code, state or data.
 The enclosing policy blocks child navigation to network URLs. The app has
 inline script and style, embedded media and the theme tokens of a view.
 It receives a dedicated message port. Only a JSON state save for that app

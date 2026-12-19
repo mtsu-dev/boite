@@ -26,7 +26,9 @@ function bootstrap(initial: ReturnType<typeof snapshot>) {
     save(state: unknown) {
       if (pending) return Promise.reject(new Error('Await the previous save first'));
       return new Promise<void>((resolve, reject) => {
-        port.postMessage({ type: 'save', stateVersion: current.stateVersion, json: JSON.stringify(state) });
+        const json = JSON.stringify(state);
+        if (json === undefined) throw new TypeError('Expected JSON state');
+        port.postMessage({ type: 'save', stateVersion: current.stateVersion, json });
         pending = { resolve, reject };
       });
     },
@@ -61,15 +63,31 @@ function bootstrap(initial: ReturnType<typeof snapshot>) {
 export function panelDocument(app: PanelApp, theme: ViewTheme): string {
   const policy = `<meta http-equiv="Content-Security-Policy" content="${VIEW_CONTENT_POLICY}; frame-src 'none'; worker-src 'none'; connect-src 'none'"><meta name="referrer" content="no-referrer">`;
   const json = JSON.stringify(snapshot(app, theme)).replaceAll('<', '\\u003c');
-  const page = `<!doctype html>${policy}<style>body{color:var(--color-foreground);font:var(--text-base) var(--font-sans)}</style><script>(${bootstrap.toString()})(${json})</script>${app.html}`;
-  const escaped = page.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
-  return `<!doctype html>${policy}<style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style>
-<script>
-function handoff(event) {
-  if (event.source !== document.querySelector('iframe')?.contentWindow || event.data !== 'panel-port' || event.ports.length !== 1) return;
-  removeEventListener('message', handoff);
-  parent.postMessage('panel-port', '*', [event.ports[0]]);
+  return `<!doctype html>${policy}<style>body{color:var(--color-foreground);font:var(--text-base) var(--font-sans)}</style><script>(${bootstrap.toString()})(${json})</script>${app.html}`;
 }
-addEventListener('message', handoff);
-</script><iframe title="App" sandbox="${VIEW_SANDBOX}" referrerpolicy="no-referrer" srcdoc="${escaped}"></iframe>`;
-}
+
+// Only this fixed envelope travels through the view ticket. The shell blocks
+// inline script in a direct srcdoc, so start from the core's sandboxed origin.
+export const PANEL_HOST = `<!doctype html>
+<style>html,body{margin:0;padding:0;overflow:hidden}iframe{display:block;width:100%;height:100vh;border:0}</style>
+<body><script>
+(() => {
+  const child = document.createElement('iframe');
+  child.title = 'App';
+  child.sandbox.value = '${VIEW_SANDBOX}';
+  child.referrerPolicy = 'no-referrer';
+  function handoff(event) {
+    if (event.source !== child.contentWindow || event.data !== 'panel-port' || event.ports.length !== 1) return;
+    removeEventListener('message', handoff);
+    parent.postMessage('panel-port', '*', [event.ports[0]]);
+  }
+  const link = new MessageChannel();
+  link.port1.onmessage = event => {
+    link.port1.close();
+    addEventListener('message', handoff);
+    child.srcdoc = event.data;
+    document.body.append(child);
+  };
+  parent.postMessage('panel-host', '*', [link.port2]);
+})();
+</script>`;
