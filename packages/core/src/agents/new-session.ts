@@ -8,7 +8,7 @@ import { quoted } from './validation.ts';
 
 /**
  * A mochi's new conversation (`agents.session.new`, `boite mochi new-session`):
- * its thread stays, with its memory, routines, desk, settings, teams and the
+ * its thread stays, with its memory, routines, desk, settings and the
  * history the user sees, but its next turn opens a fresh provider session that
  * carries none of the earlier messages. It is the same step a compaction swap,
  * an account switch or a move takes (a new session generation, no session id),

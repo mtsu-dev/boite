@@ -223,7 +223,7 @@ export function searchThreadMessages(db: Database, query: string, { limit = 20, 
     else { wordsWithInfix.push(word); infixOnly.push(pattern); }
   }
   const visible = `
-    t.incognito = 0
+    t.incognito = 0 AND t.team_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM thread_deletions WHERE thread_id = t.id)
     AND (t.project_id IS NULL OR t.project_id NOT IN (${REMOVED_PROJECTS}))
     ${includeArchived ? '' : 'AND t.archived = 0'}
