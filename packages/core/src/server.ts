@@ -85,6 +85,8 @@ export interface ServerOptions {
   host?: string;
   port?: number;
   helloTimeoutMs?: number;
+  /** How long a relayed client may leave its buffer unread before it is told to reconnect; `OUTBOUND_CONGESTION_TIMEOUT_MS` by default. */
+  relayCongestionTimeoutMs?: number;
   /**
    * A core in a group may answer on this machine's tailnet address and its
    * private LAN addresses through listeners of their own
@@ -450,7 +452,7 @@ export function startServer(options: ServerOptions): RunningServer {
     }
     const identity = authenticateToken(core, credential);
     return identity === null || identity.principal === 'agent' || identity.principal === 'plugin' ? null : { sessionId: identity.sessionId };
-  }, { helloTimeoutMs, helloMaxBytes: PREAUTH_FRAME_MAX_BYTES });
+  }, { helloTimeoutMs, helloMaxBytes: PREAUTH_FRAME_MAX_BYTES, congestionTimeoutMs: options.relayCongestionTimeoutMs });
   core.relays = relays;
   let stopping = false;
 
