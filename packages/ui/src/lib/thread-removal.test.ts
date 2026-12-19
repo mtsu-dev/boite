@@ -212,13 +212,18 @@ test('an older core keeps the conversation and explains which machine needs an u
   expect(undo.current).toBeNull();
 });
 
-test.each([0, 1, 12])('deletion shows the owning machine’s retention (%s days) and offers Archive', async days => {
+test.each([
+  [0, 'You can restore it anytime in Settings > General.'],
+  [1, 'Restore it in Settings > General within 1 day.'],
+  [12, 'Restore it in Settings > General within 12 days.'],
+  [30, 'Restore it in Settings > General within 30 days.'],
+] as const)('deletion explains how long you can restore it (%s days) and offers Archive', async (days, explanation) => {
   const store = await ready();
   await store.saveSettings({ threadDeletionRetentionDays: days });
   const thread = store.threads.find(t => t.id === 't-trace')!;
   const removal = deleteThread(store, thread);
   try {
-    expect(confirm.current?.body).toBe(`Settings > General · ${days === 0 ? 'No automatic purge' : days === 1 ? 'Purged after 1 day' : 'Purged after 12 days'}`);
+    expect(confirm.current?.body).toBe(explanation);
     expect(confirm.current?.danger).toBeFalsy();
     expect(confirm.current?.focusCancel).toBe(true);
     expect(confirm.current?.altLabel).toBe(strings.sidebar.archive);
@@ -238,7 +243,7 @@ test('a paired phone deletes a conversation and undo brings it back', async () =
   expect(store.threads.some(t => t.id === 't-trace')).toBe(false);
   // Its own Settings have no list of deleted conversations: both lines name the machine that has it.
   const host = store.core!.hostname;
-  expect(choose.mock.calls[0]![0].body).toContain(`${host} > Settings > General`);
+  expect(choose.mock.calls[0]![0].body).toBe(`Restore it in Settings > General on ${host} within 30 days.`);
   expect(undo.current?.message).toContain(`in Settings, General, on ${host}.`);
   await undo.take();
   expect(store.threads.some(t => t.id === 't-trace')).toBe(true);
@@ -274,9 +279,9 @@ test('deleting offline before the settings arrived says why nothing happened', a
 });
 
 test.each([
-  ['classic', 'Restorable for 7 days · No automatic purge', false],
-  ['storage', 'Restorable for 30 days · No automatic purge', false],
-  ['delete', 'Undo until cleanup · Purged after 7 days', true],
+  ['classic', 'Restore it in Settings > General within 7 days. After that, only an audit copy remains.', false],
+  ['storage', 'Restore it in Settings > General within 30 days. After that, only an audit copy remains.', false],
+  ['delete', 'You can undo this until the next cleanup. The history is erased after 7 days.', true],
 ] as const)('deletion follows the %s storage policy instead of the legacy delay', async (mode, line, nextCleanup) => {
   const store = await ready();
   await store.saveSettings({ threadDeletionRetentionDays: 12, transcriptStorage: { mode } });
@@ -286,6 +291,17 @@ test.each([
     expect(confirm.current?.body).not.toContain('12 days');
     expect(confirm.current?.danger).toBeFalsy();
     if (nextCleanup) expect(confirm.current?.body).not.toContain('Settings');
+  } finally { confirm.answer(false); await removal; }
+});
+
+test('a custom rule can end recovery before permanent deletion', async () => {
+  const store = await ready();
+  await store.saveSettings({ transcriptStorage: { mode: 'custom', custom: {
+    idleCompactDays: null, deletedCompactDays: 1, deletedEraseDays: 14, imagesEraseDays: null,
+  } } });
+  const removal = deleteThread(store, store.threads.find(t => t.id === 't-trace')!);
+  try {
+    expect(confirm.current?.body).toBe('Restore it in Settings > General within 1 day. The history is erased after 14 days.');
   } finally { confirm.answer(false); await removal; }
 });
 

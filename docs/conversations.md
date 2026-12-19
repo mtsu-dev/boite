@@ -521,8 +521,8 @@ prevents the next iteration. On a phone, press and hold the row for its menu.
   desktop, point to the row or focus it with the keyboard. Restore is visible
   on touch screens.
 - Delete done conversations after (days) defaults to 3. Manual archives are kept.
-- Delete shows how long the conversation's machine keeps its history and where
-  to restore it. Choose Archive in the same dialog to put a current
+- Delete tells you how long you have to restore the conversation and where
+  to find it. By default, you have 30 days. Choose Archive in the same dialog to put a current
   conversation aside. Its toast offers Undo for a few seconds.
 - The owner can restore a deleted conversation from Show deleted conversations
   for the number of days set in Keep deleted conversations for. Find both under

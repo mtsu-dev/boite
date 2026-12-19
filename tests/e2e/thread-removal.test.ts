@@ -108,7 +108,13 @@ for (const width of [1280, 390]) {
           const dialog = document.querySelector('[data-testid=confirm-dialog]:not(.closing)');
           return dialog && Number(getComputedStyle(dialog).opacity) === 1 && !document.querySelector('[role=menu]');
         })()`);
-        expect(await page.evaluate(`document.querySelector('[data-testid=confirm-dialog]').textContent.includes('30 days')`)).toBe(true);
+        expect(await page.text('#confirm-body')).toContain('30 days');
+        // The default recovery instruction fits on one line at both widths.
+        expect(await page.evaluate(`(async () => {
+          await document.fonts.ready;
+          const body = document.querySelector('#confirm-body');
+          return body.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(body).lineHeight)) && body.scrollWidth <= body.clientWidth;
+        })()`)).toBe(true);
         expect(await page.evaluate(`document.querySelector('[data-testid=confirm-alt]').textContent.trim()`)).toBe('Archive');
         await page.evaluate(`Promise.all(document.querySelector('[data-testid=confirm-dialog]').parentElement.getAnimations({subtree:true}).map(animation => animation.finished.catch(() => {})))`);
         await page.screenshot(join(import.meta.dir, '.artifacts', `thread-delete-confirm-${width}.png`));

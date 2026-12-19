@@ -34,10 +34,24 @@ export function deletionRetention(settings: Settings) {
   const purge = erase === null ? s.deleteThreadForever : erase === 0 ? s.purgeNow
     : erase === 1 ? s.deleteThreadDay : fill(s.deleteThreadDays, { count: String(erase) });
   // Compaction ends restoration even when the archive stays readable for audits.
-  const limit = compact !== null && (erase === null || compact < erase)
+  const compactFirst = compact !== null && (erase === null || compact < erase);
+  const limit = compactFirst
     ? compact === 0 ? s.undoUntilCleanup : compact === 1 ? s.restoreDay : fill(s.restoreDays, { count: String(compact) })
     : null;
-  return { line: limit ? `${limit} · ${purge}` : purge, nextCleanup: erase === 0 || compact === 0 };
+  const restore = compactFirst ? compact : erase;
+  return { line: limit ? `${limit} · ${purge}` : purge, nextCleanup: restore === 0, restore, erase };
+}
+
+function deletionExplanation({ restore, erase }: ReturnType<typeof deletionRetention>, machine: string | null): string {
+  const s = strings.sidebar;
+  const path = machine === null ? s.deleteThreadRestore : fill(s.deleteThreadRestoreDevice, { machine });
+  if (restore === null) return fill(s.restoreAnytime, { path });
+  if (erase === 0) return s.eraseAtCleanup;
+  const recovery = restore === 0 ? s.undoBeforeCleanup : restore === 1 ? fill(s.restoreWithinDay, { path })
+    : fill(s.restoreWithinDays, { count: String(restore), path });
+  if (restore === erase) return recovery;
+  const history = erase === null ? s.auditCopy : erase === 1 ? s.eraseHistoryDay : fill(s.eraseHistoryDays, { count: String(erase) });
+  return `${recovery} ${history}`;
 }
 
 /** Explain the owning machine's retention before moving a conversation to Trash. */
@@ -60,10 +74,9 @@ export async function deleteThread(store: Store, thread: ThreadSummary): Promise
     const s = strings.sidebar, where = restoreWhere(store);
     const retention = deletionRetention(settings);
     nextCleanup = retention.nextCleanup;
-    const path = where === null ? s.deleteThreadRestore : `${where} > ${s.deleteThreadRestore}`;
     const choice = await confirm.choose({
       title: fill(s.deleteThreadTitle, { title: thread.title }),
-      body: nextCleanup ? retention.line : `${path} · ${retention.line}`,
+      body: deletionExplanation(retention, where),
       confirmLabel: strings.common.delete, cancelLabel: strings.common.cancel, focusCancel: true,
       ...(thread.archived ? {} : { altLabel: s.archive }),
     });
