@@ -134,6 +134,8 @@ to run one command as root. The card shows the exact command, the folder and
 the time limit.
 
 - Allow once runs that command once. There is no Always allow.
+- You allow it on its card only. The bar above the composer, the Activity row
+  and the Enter key can deny it or open it, never allow it.
 - No mode answers it, No limits included.
 - Nothing runs if you deny it or BoiteOS stops waiting (ten minutes by default).
 

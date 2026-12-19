@@ -101,6 +101,17 @@ test('the pill counts what Send declines: two waiting read as two, though no tim
   await vi.waitFor(() => expect(document.querySelector('[data-testid=decision-pill]')?.textContent).toContain('2 decisions waiting:'));
 });
 
+test('a root command in the foot is denied or shown, never allowed there: only its card shows its folder and warnings', async () => {
+  await open();
+  const threadId = store.openThread!.id;
+  store.pendingPermissions = [{ id: 'perm-root', threadId, turnId: 'turn', toolName: 'RootCommand', input: { command: 'systemctl restart nginx' }, folder: '/etc', description: 'As root on this machine, from /etc.', createdAt: 1 }];
+  decisionTail.away = true;
+  foot();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=decision-pill-deny]')).not.toBeNull());
+  expect(document.querySelector('[data-testid=decision-pill-show]')).not.toBeNull();
+  for (const id of ['decision-pill-allow', 'decision-pill-always', 'decision-pill-always-folder']) expect(document.querySelector(`[data-testid=${id}]`)).toBeNull();
+});
+
 test('Always allow in the foot answers the oldest with always, as the card does', async () => {
   await open();
   const threadId = store.openThread!.id;

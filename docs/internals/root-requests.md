@@ -49,6 +49,11 @@ shell line, the argv, the folder, the time limit and the BoiteOS thread.
 
 - It is answered once. `permissions.answer` refuses `always` for it, and the
   card offers only Deny and Allow once.
+- Only its card allows it, since only the card shows the folder and its
+  warning whole. The pill above the composer offers Deny and Show, the
+  Activity row turns to Review, and Enter in an empty composer leaves it
+  waiting; Escape still denies it (`allowedOnItsCard` in
+  `packages/ui/src/lib/permission-choice.ts`).
 - No permission mode answers it, No limits included: a mode change leaves it
   waiting.
 - A council member, a pass run apart and a conversation that runs no tool

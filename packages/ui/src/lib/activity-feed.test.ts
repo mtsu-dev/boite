@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { stateInbox, threadState, workingChildren, type PermissionRequest, type QuestionRequest, type ThreadSummary } from '@boite/contracts';
-import { activityFeed, feedOperation, readableThreads, storeNeeds } from './activity-feed';
+import { activityFeed, feedAllow, feedOperation, readableThreads, storeNeeds } from './activity-feed';
 
 const NOW = Date.UTC(2026, 10, 7, 12);
 
@@ -181,4 +181,10 @@ test('a mochi comes into Activity for its own request only: a permission its sub
   const store = { pendingQuestions: [], pendingPermissions: permissions, subagents: (id: string) => children.get(id as ThreadSummary['id']) ?? null };
   const feed = activityFeed([mochi, child].map(t => ({ machine: { id: 'local', store }, thread: t, project: undefined })));
   expect(feed.map(row => [row.thread.id, row.kind, row.verb])).toEqual([['child', 'permission', 'allow']]);
+});
+
+test('Activity never allows a root command in place: its row reviews it, as only its card shows its folder and warnings', () => {
+  const asking = (toolName: string) => ({ pendingPermissions: [{ id: 'p', threadId: 't', toolName, input: { command: 'systemctl restart nginx' }, createdAt: NOW } as PermissionRequest], pendingQuestions: [], answer: async () => true, skipQuestion: async () => true });
+  expect(feedAllow(asking('RootCommand') as never, 't' as ThreadSummary['id'], 'allow')).toBeNull();
+  expect(feedAllow(asking('Bash') as never, 't' as ThreadSummary['id'], 'allow')).not.toBeNull();
 });
