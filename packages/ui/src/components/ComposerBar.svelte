@@ -157,13 +157,13 @@
   let displayedMode = $derived<PermissionMode>(shownMode(choice?.permissionMode ?? 'default', provider));
   let modes = $derived(modesFor(provider));
   /**
-   * The chosen account answered that it is signed out and no other account of
-   * its agent can take the next send: the core moves a thread to one that can,
-   * so only the agent's last signed-out login asks to sign in again.
+   * The chosen account answered that it is signed out: the core refuses the
+   * next send rather than move the thread to another login of its agent, which
+   * may be another person's or another job's, so the chip asks to sign in again.
    */
   let signedOut = $derived.by(() => {
     const account = choice ? store.accountOf(choice.accountId) : null;
-    return account?.status === 'unauthenticated' && store.usableAccountOf(account.providerId, account.id) === null ? account : null;
+    return account?.status === 'unauthenticated' ? account : null;
   });
   /** The open thread's provider was turned off in Providers: the core refuses its next turn. */
   let providerOff = $derived.by(() => {

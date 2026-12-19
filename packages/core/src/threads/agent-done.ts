@@ -18,17 +18,19 @@ import { saveThread } from './records.ts';
  * Done never hides an answer the user has not read: while the thread is
  * unread, the request is kept on the thread (`agentDoneAt`), Activity lists
  * it, and Done follows the user's read (`read`). A turn that starts meanwhile
- * takes the request back (`threads/lifecycle.ts`).
+ * takes the request back (`threads/lifecycle.ts`). A request made with `now`
+ * (the user asked the agent to close the thread) skips that read.
  */
 export class AgentDoneRequests {
-  readonly #waiting = new Set<ThreadId>();
+  /** The threads whose request waits, each with its `now`. */
+  readonly #waiting = new Map<ThreadId, boolean>();
   readonly #core: Core;
 
   constructor(core: Core, private readonly threads: ThreadStore) {
     this.#core = core;
   }
 
-  request(threadId: ThreadId): AgentDone {
+  request(threadId: ThreadId, now = false): AgentDone {
     const thread = this.threads.require(threadId);
     if (thread.parentThreadId) {
       throw refused('a sub-thread is put away with its parent once its work is delivered', { threadId, field: 'threadId', expected: 'a top-level thread' });
@@ -36,16 +38,17 @@ export class AgentDoneRequests {
     if (thread.agentSessionId) throw refused('a mochi\'s thread stays open', { threadId, field: 'threadId', expected: 'a conversation thread' });
     if (thread.archived) throw refused('this thread is already archived', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
     if (this.threads.isBusy(threadId)) {
-      this.#waiting.add(threadId);
+      // A plain request after a `now` one in the same turn keeps the `now`.
+      this.#waiting.set(threadId, now || this.#waiting.get(threadId) === true);
       return { threadId, when: 'turn-end' };
     }
     // Refused now if anything holds the thread; put away on the next tick, once
     // this answer has left: Done closes the agent's own connection.
     assertIdleFamily(this.#core, threadId, 'explicit');
     this.#assertNoInput(threadId);
-    this.#waiting.add(threadId);
+    this.#waiting.set(threadId, now);
     setImmediate(() => this.#settle(threadId));
-    return { threadId, when: thread.unread ? 'read' : 'done' };
+    return { threadId, when: thread.unread && !now ? 'read' : 'done' };
   }
 
   /**
@@ -87,12 +90,13 @@ export class AgentDoneRequests {
   }
 
   #settle(threadId: ThreadId): void {
-    if (!this.#waiting.delete(threadId) || this.#core.journal.isClosed()) return;
+    const now = this.#waiting.get(threadId);
+    if (now === undefined || !this.#waiting.delete(threadId) || this.#core.journal.isClosed()) return;
     const thread = this.#core.journal.getThread(threadId);
     if (!thread || thread.archived) return;
     this.#apply(threadId, () => {
       // The user has not read the answer yet: the thread waits for that read, listed in Activity.
-      if (thread.unread) saveThread(this.#core, { ...thread, agentDoneAt: Date.now() }, 'thread.updated');
+      if (thread.unread && !now) saveThread(this.#core, { ...thread, agentDoneAt: Date.now() }, 'thread.updated');
       else this.#archive(threadId);
     });
   }

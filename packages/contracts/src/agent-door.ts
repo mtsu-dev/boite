@@ -181,8 +181,11 @@ export interface AgentDoorRpcMethods {
    * user wrote again, background work still runs) is a system message on the
    * thread, which stays open. Refused for a sub-thread, a bot's thread and an
    * archived one. A core restart before the turn ends drops the request.
+   * `now`: the user asked the agent to close the thread, so Done does not wait
+   * for the user to read the last answer (never `read`); it still waits for
+   * the turn's end and goes through the same refusals.
    */
-  'agent.done': { params: { threadId: ThreadId }; result: AgentDone };
+  'agent.done': { params: { threadId: ThreadId; now?: boolean }; result: AgentDone };
   /**
    * The unarchived projects the owner added, the caller's own marked
    * `current`: the names `delegation.spawn` and `agent.move` accept.

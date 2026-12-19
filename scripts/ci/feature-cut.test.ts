@@ -160,7 +160,7 @@ function sources(root: string, directory: string): string[] {
   return readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
     const path = `${directory}/${entry.name}`;
     if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : sources(root, path);
-    return /\.(?:ts|svelte)$/.test(entry.name) && !entry.name.endsWith('.test.ts') ? [path] : [];
+    return /\.(?:ts|js|svelte)$/.test(entry.name) && !entry.name.endsWith('.test.ts') ? [path] : [];
   });
 }
 
@@ -182,7 +182,7 @@ test('every module of a cut feature calls markFeature with its marker, no other 
     for (const directory of directories) {
       for (const name of readdirSync(join(root, directory))) {
         const file = `${directory}/${name}`;
-        if (name.endsWith('.test.ts') || !/\.(?:ts|svelte)$/.test(name)) continue;
+        if (name.endsWith('.test.ts') || !/\.(?:ts|js|svelte)$/.test(name)) continue;
         expect(own.has(file) || file in STAYS, `${file} is in the directory of ${id}: list it in feature-modules.ts, or in STAYS with its reason`).toBe(true);
       }
     }

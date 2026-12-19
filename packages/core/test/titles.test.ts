@@ -515,4 +515,36 @@ describe('thread titles', () => {
       restore();
     }
   });
+
+  test('a thread whose account signed out never writes its title on another account of its agent, even one Settings names', async () => {
+    const asked: string[] = [];
+    const restore = setDriver('echo', {
+      ...echoDriver,
+      title: async (ctx) => {
+        asked.push(ctx.account.id);
+        return 'Named elsewhere';
+      },
+    });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client, 'barrels');
+      await client.call('threads.subscribe', { threadId });
+      const retitled = client.next('thread.updated', (thread) => thread.id === threadId && thread.titleSource === 'agent', EVENT_TIMEOUT_MS);
+      await client.call('turns.start', { threadId, prompt: 'roll the barrels' });
+      await retitled;
+      expect(asked).toHaveLength(1);
+
+      // Another signed-in login of the same agent, which may be another person's or another job's.
+      const other = await client.call('accounts.add', { providerId: 'echo', label: 'Other' });
+      const account = harness.core.journal.getAccount((await client.call('threads.get', { threadId })).accountId)!;
+      expect(other.id).not.toBe(account.id);
+      harness.core.journal.putAccount({ ...account, status: 'unauthenticated' });
+      expect(await client.call('threads.retitle', { threadId })).toMatchObject({ title: 'roll the barrels', titleSource: 'prompt' });
+      await client.call('settings.set', { titleModel: { providerId: 'echo', model: 'echo-small' } });
+      expect(await client.call('threads.retitle', { threadId })).toMatchObject({ title: 'roll the barrels', titleSource: 'prompt' });
+      expect(asked).toHaveLength(1);
+    } finally {
+      restore();
+    }
+  });
 });

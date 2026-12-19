@@ -1,5 +1,5 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
-import { promptText, readProof, visibleAnswer } from './message-display';
+import { promptText, readProof, visibleAnswer } from './answer-text';
 import { planOf } from './plan';
 import { fill, strings } from './strings';
 

@@ -37,10 +37,12 @@ export function worktreeLine(worktree: DelegationWorktree): string {
   switch (worktree.state) {
     case 'pending': return `Worktree: ${worktree.path} on branch ${worktree.branch}, made from your HEAD when its first turn starts${error}.`;
     case 'active': return `Worktree: ${worktree.path} on branch ${worktree.branch}, in use${error}.`;
-    case 'removed': return `Worktree: removed with its branch ${worktree.branch}, no commit and no change beyond ${base}.`;
+    case 'removed': return (worktree.commits ?? 0) > 0
+      ? `Worktree: removed with its branch ${worktree.branch}, whose commits were merged or are on another branch.`
+      : `Worktree: removed with its branch ${worktree.branch}, no commit and no change beyond ${base}.`;
     case 'kept': {
       const what = [`${worktree.commits ?? 0} commit${worktree.commits === 1 ? '' : 's'} beyond ${base}`, ...(worktree.dirty ? ['uncommitted changes'] : [])].join(' and ');
-      return `Worktree kept: ${worktree.path} on branch ${worktree.branch}, ${what}${error}. Merge it with git merge ${worktree.branch}${worktree.dirty ? ' once its changes are committed' : ''}.`;
+      return `Worktree kept: ${worktree.path} on branch ${worktree.branch}, ${what}${error}. Merge it with git merge ${worktree.branch}${worktree.dirty ? ' once its changes are committed' : ''}.${worktree.dirty ? '' : ' Once this subagent is done, Boite removes the folder and keeps the branch.'}`;
     }
   }
 }

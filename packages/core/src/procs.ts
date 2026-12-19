@@ -136,9 +136,10 @@ export class ProcRegistry {
       ...platformNotes(this.#bus, this.memory, options.diagnostic),
     }, guardEvents(this.#bus, options.diagnostic));
     // Fast while a turn runs, a task-manager view leases the numbers, memory is under pressure, a startup is boosted or a process was busy.
-    this.#loadPace = new LoadPace(() => this.sampleLoad(), () => this.#running.size > 0 || this.#resources.active
-      || this.memory.state !== 'ok' || this.#startups.size > 0 || this.#loadBusy,
-    options.loadIntervalMs ?? LOAD_INTERVAL_MS, options.idleLoadIntervalMs ?? IDLE_LOAD_INTERVAL_MS, options.loadSampling !== false);
+    const fast = () => this.#running.size > 0 || this.#resources.active || this.memory.state !== 'ok' || this.#startups.size > 0 || this.#loadBusy;
+    const needed = () => fast() || this.#lastLoad.size > 0 || [...this.#live.values()].some(byPid => byPid.size > 0);
+    this.#loadPace = new LoadPace(() => this.sampleLoad(), fast,
+      options.loadIntervalMs ?? LOAD_INTERVAL_MS, options.idleLoadIntervalMs ?? IDLE_LOAD_INTERVAL_MS, options.loadSampling !== false, needed);
   }
 
   capability(): TraceCapability {
@@ -499,6 +500,7 @@ export class ProcRegistry {
     processEventDiagnostic('registry.start-accepted', {threadId, pid: record.pid, startedAt: identity.startedAt,
       incarnation: identity.incarnation, root: entry.root});
     byPid.set(record.pid, entry);
+    this.#loadPace.hurry();
     // Both spawn paths and the job's own grandchild events land here, so this is
     // the one place the guard learns a pid whose windows it has to push back.
     this.platform.pidAdded(threadId, record.pid, !this.#shown.has(threadId));

@@ -38,7 +38,8 @@ wherever a shortcut says Ctrl.
 ## Without a mouse
 
 1. Alt+Down opens the next conversation in the list, and the keyboard lands
-   in its message box. Alt+Up goes back. While a menu or the search is open,
+   in its message box. Alt+Up goes back. Both follow the list in order, even
+   when the next row is off screen. While a menu or the search is open,
    its arrows stay its own, and so do a text field's other than the message
    box. On a Mac, Option+Up and Option+Down in the message box switch
    conversations instead of moving by paragraph unless you reassign the

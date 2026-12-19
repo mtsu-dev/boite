@@ -109,14 +109,20 @@ export class StreamBuffer {
     this.#armDeltaTimer();
   }
 
-  flushDeltas(): void {
-    if (this.#deltaTimer !== null) {
+  /** A snapshot drains its own thread only. Commits drain every stream. */
+  flushDeltas(threadId?: string): void {
+    if (this.#deltas.size === 0 || this.#journal.isClosed()) return;
+    const items: PendingDelta[] = [];
+    for (const [key, item] of this.#deltas) {
+      if (threadId !== undefined && item.threadId !== threadId) continue;
+      items.push(item);
+      this.#deltas.delete(key);
+    }
+    if (items.length === 0) return;
+    if (this.#deltas.size === 0 && this.#deltaTimer !== null) {
       clearTimeout(this.#deltaTimer);
       this.#deltaTimer = null;
     }
-    if (this.#deltas.size === 0 || this.#journal.isClosed()) return;
-    const items = [...this.#deltas.values()];
-    this.#deltas.clear();
     const stored: PendingDelta[] = [];
     for (const item of items) {
       if (this.#open.has(item.messageId)) this.#appendToPart(item.messageId, item.partIndex, item.text);
@@ -258,6 +264,15 @@ export class StreamBuffer {
   /** True while any message is streaming. */
   hasOpen(): boolean {
     return this.#open.size > 0;
+  }
+
+  /** True while any message of `threadId` is streaming. */
+  hasOpenFor(threadId: string): boolean {
+    if (this.#open.size === 0) return false;
+    for (const open of this.#open.values()) {
+      if (open.message.threadId === threadId) return true;
+    }
+    return false;
   }
 
   /** Lets go of every held message of these threads, without writing them. */

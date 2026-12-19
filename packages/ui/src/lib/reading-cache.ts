@@ -41,6 +41,21 @@ function documentChars(document: ToolDocument): number {
   return document.data.length;
 }
 
+const toolInputChars = new WeakMap<object, number>();
+
+function inputCharsOf(input: unknown): number {
+  if (input === null || input === undefined) return 4;
+  if (typeof input === 'string') return input.length + 2;
+  if (typeof input === 'object') {
+    const cached = toolInputChars.get(input);
+    if (cached !== undefined) return cached;
+    const len = JSON.stringify(input)?.length ?? 0;
+    toolInputChars.set(input, len);
+    return len;
+  }
+  return String(input).length;
+}
+
 /** The characters a part holds, read from its strings rather than from a JSON copy of it. */
 function partChars(part: MessagePart): number {
   switch (part.type) {
@@ -52,7 +67,7 @@ function partChars(part: MessagePart): number {
     case 'file':
       return part.data.length;
     case 'tool': {
-      let chars = (part.output?.length ?? 0) + (part.inputText?.length ?? 0) + (JSON.stringify(part.input ?? null)?.length ?? 0);
+      let chars = (part.output?.length ?? 0) + (part.inputText?.length ?? 0) + inputCharsOf(part.input);
       for (const document of part.documents ?? []) chars += documentChars(document);
       return chars;
     }

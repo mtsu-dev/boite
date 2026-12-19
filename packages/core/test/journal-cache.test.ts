@@ -22,6 +22,27 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test('a transaction inside a settings batch sees its writes without caching rolled-back values', () => {
+  journal = new Journal(join(dir, 'journal.db'));
+  const writer = journal;
+  writer.setSetting('cached', 1);
+  const write = writer.db.transaction((commit: boolean) => {
+    writer.setSetting('cached', 2);
+    writer.setSetting('new', 3);
+    const read = [writer.getSetting('cached'), writer.getSetting('new')];
+    if (!commit) throw new Error('rollback');
+    return read;
+  });
+  writer.withSettingsBatch(() => {
+    expect(() => write(false)).toThrow('rollback');
+    expect(writer.getSetting('new')).toBeUndefined();
+  });
+  writer.withSettingsBatch(() => {
+    expect(write(true)).toEqual([2, 3]);
+    expect(writer.getSetting('cached')).toBe(2);
+  });
+});
+
 /** Bytes this process asked the kernel to read, from any file: Linux's `rchar`. */
 function bytesRead(): number {
   return Number(/^rchar: (\d+)$/m.exec(readFileSync('/proc/self/io', 'utf8'))![1]);

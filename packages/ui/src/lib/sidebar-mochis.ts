@@ -10,6 +10,7 @@ import { experimentOn } from './experiments.svelte';
 import { count } from './format';
 import { fill, strings } from './strings';
 import { formatLocale } from './i18n.svelte';
+import { formatDate, localZone } from './schedule';
 
 /**
  * The Mochis category at the head of the desktop's list (SidebarMochis.svelte):
@@ -145,12 +146,15 @@ export function mochisListed(stores: readonly Store[]): boolean {
 export function wakeShort(at: number, now: number): string {
   const locale = formatLocale();
   const date = new Date(at);
-  const time = date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  const time = formatDate(locale, 'hm', { hour: 'numeric', minute: '2-digit' }, date);
   const start = (value: number) => { const day = new Date(value); day.setHours(0, 0, 0, 0); return day.getTime(); };
   const days = Math.round((start(at) - start(now)) / 86_400_000);
   if (days === 0) return time;
-  if (days > 0 && days < 7) return `${date.toLocaleDateString(locale, { weekday: 'short' })} ${time}`;
-  return date.toLocaleDateString(locale, { day: 'numeric', month: 'short', ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}) });
+  if (days > 0 && days < 7) return `${formatDate(locale, 'wd', { weekday: 'short' }, date)} ${time}`;
+  const sameYear = date.getFullYear() === new Date(now).getFullYear();
+  return sameYear
+    ? formatDate(locale, 'dm', { day: 'numeric', month: 'short' }, date)
+    : formatDate(locale, 'dmy', { day: 'numeric', month: 'short', year: 'numeric' }, date);
 }
 
 /**
@@ -160,13 +164,11 @@ export function wakeShort(at: number, now: number): string {
  */
 export function wakeFull(at: number, remote: { zone?: string | null } | null): string {
   const locale = formatLocale();
-  const local = new Date(at).toLocaleString(locale, { dateStyle: 'full', timeStyle: 'short' });
-  if (!remote) return local;
-  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const zoned = new Date(at).toLocaleString(locale, { dateStyle: 'full', timeStyle: 'long' });
+  if (!remote) return formatDate(locale, 'full-short', { dateStyle: 'full', timeStyle: 'short' }, at);
+  const zoned = formatDate(locale, 'full-long', { dateStyle: 'full', timeStyle: 'long' }, at);
   const zone = remote.zone;
-  if (!zone || zone === here) return zoned;
+  if (!zone || zone === localZone()) return zoned;
   let there: string;
-  try { there = new Date(at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZone: zone }); } catch { return zoned; }
+  try { there = formatDate(locale, 'hm', { hour: 'numeric', minute: '2-digit', timeZone: zone }, at); } catch { return zoned; }
   return fill(strings.sidebar.mochis.wakeZone, { date: zoned, time: there, zone });
 }

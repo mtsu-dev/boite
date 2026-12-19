@@ -1,6 +1,7 @@
 import { ChangeLog, listCursorProblem, THREAD_LIST_PAGE_BYTES, ThreadListPages, type RpcEventName, type RpcEvents, type RpcParams, type ThreadListChanges, type ThreadSummary } from '@boite/contracts';
 import type { EventPayload } from '../bus.ts';
 import type { Core } from '../core.ts';
+import { withChildQuestions } from '../delegation/members.ts';
 import { invalidParams } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { recentThreadIds } from '../journal/thread-rows.ts';
@@ -29,6 +30,10 @@ export class ThreadListLog {
     });
   }
 
+  readBatch<T>(read: () => T): T {
+    return this.core.journal.withSettingsBatch(() => withChildQuestions(this.core, read));
+  }
+
   answer(params: RpcParams<'threads.listChanges'>, connection: Connection): ThreadListChanges {
     const since = params?.since;
     const page = params?.page;
@@ -43,7 +48,8 @@ export class ThreadListLog {
     const changed = since === undefined ? null : this.log.since(since);
     if (changed === null) return page ? this.#start(connection, cursor) : { kind: 'full', cursor, threads: this.core.threads.list({}) };
     const asked = new Set([...changed, ...this.core.procs.liveThreads()]);
-    const threads = this.core.journal.listThreadsIn(asked).filter(thread => !thread.archived).map(thread => withLoad(this.core, thread));
+    const threads = this.readBatch(() => this.core.journal.listThreadsIn(asked)
+      .filter(thread => !thread.archived).map(thread => withLoad(this.core, thread)));
     const listed = new Set(threads.map(thread => thread.id));
     const answer: ThreadListChanges = { kind: 'changes', cursor, threads, removed: changed.filter(id => !listed.has(id)) };
     return page && Buffer.byteLength(JSON.stringify(answer)) > THREAD_LIST_PAGE_BYTES ? this.#start(connection, cursor) : answer;
@@ -60,14 +66,14 @@ export class ThreadListLog {
     // so the next one shows a thread archived, removed or renamed in between.
     let batch = new Map<string, ThreadSummary>();
     let batchEnd = 0;
-    const page = this.#pages.get(connection)?.take(token, (id, ids, offset) => {
+    const page = this.readBatch(() => this.#pages.get(connection)?.take(token, (id, ids, offset) => {
       if (offset >= batchEnd) {
         batchEnd = offset + PAGE_READ_AHEAD;
         batch = new Map(this.core.journal.listThreadsIn(ids.slice(offset, batchEnd)).map(thread => [thread.id, thread]));
       }
       const thread = batch.get(id);
       return thread ? withLoad(this.core, thread) : null;
-    });
+    }));
     if (!page) throw invalidParams('threads.listChanges.page: expected the next cursor of this connection');
     return page;
   }
