@@ -7,7 +7,7 @@ import { startDevUi } from './lib/ui';
 const id = (name: string) => `[data-testid="${name}"]`;
 const CANVAS = `document.querySelector('${id('draft-backdrop')}')`;
 const shot = (name: string) => join(import.meta.dir, '.artifacts', `backdrop-${name}.png`);
-const SCENES = ['neon', 'lake', 'park', 'silk', 'dial', 'swell', 'chrome', 'minidisc', 'aqua', 'memory', 'riviera', 'echoes'] as const;
+const SCENES = ['neon', 'lake', 'park', 'silk', 'dial', 'swell', 'chrome', 'aqua', 'memory', 'riviera', 'echoes'] as const;
 
 interface Pace { rate: number; cost: number }
 
@@ -63,7 +63,7 @@ test('the experiment enables the gallery and backgrounds follow the theme and wi
     await page.screenshot(shot('off-desktop'));
 
     await settings(page, 'experiments', 'experiment-draft-backdrop');
-    // Nothing picked yet: one of the twelve, drawn for this screen.
+    // Nothing picked yet: one of the eleven, drawn for this screen.
     await page.waitFor(CANVAS);
     expect(SCENES as readonly string[]).toContain(await page.evaluate<string>(`${CANVAS}.dataset.scene`));
 

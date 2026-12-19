@@ -12,7 +12,6 @@ export const scenes = {
   dial: () => import('./scenes/dial.js'),
   swell: () => import('./scenes/swell.js'),
   chrome: () => import('./scenes/chrome.js'),
-  minidisc: () => import('./scenes/minidisc.js'),
   aqua: () => import('./scenes/aqua.js'),
   memory: () => import('./scenes/memory.js'),
   riviera: () => import('./scenes/riviera.js'),
