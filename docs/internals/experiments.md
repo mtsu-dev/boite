@@ -498,7 +498,9 @@ machines in one list, categories merge by trimmed, case-insensitive name; the
 first machine that has a name gives its place, so moving a category past
 one that no machine shares with it changes nothing. Placing a project in a
 category its machine lacks creates it there. A folded category shows its
-project count and the `projectRollup` of its threads, as a folded card does.
+project count and, apart in a tinted tag (`CategoryCounters.svelte`), the
+`categoryCounts` of its threads: how many need the user, as a project card's
+count, else how many work.
 
 Without a mouse: the project menu's Category submenu places a project or makes
 a new category, and the category menu (its button or right-click) renames,

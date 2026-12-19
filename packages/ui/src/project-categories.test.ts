@@ -85,7 +85,7 @@ async function pick(selector: string): Promise<void> {
   document.querySelector<HTMLElement>(`[role=menu] ${selector}`)!.click();
 }
 
-test('in the custom order, categories replace the automatic sections; a folded one shows its count and the most urgent mark', async () => {
+test('in the custom order, categories replace the automatic sections; a folded one shows its count of projects apart from what its threads need', async () => {
   await mountOnFake();
   writeExperiments(['project-categories']);
   // A project with no conversation, and one at rest: the automatic folds would take them.
@@ -119,15 +119,26 @@ test('in the custom order, categories replace the automatic sections; a folded o
   expect(inCategory('Focus')).toEqual(['p-boite']);
   expect(inCategory('Later')!.sort()).toEqual([empty.id, resting.id].sort());
 
-  // Folded, a category hides its cards and says how many it holds and what waits there.
+  // Folded, a category hides its cards and says how many it holds; what waits there is a count of its own, in words,
+  // never a mark beside the number of projects, which read as that many threads at work.
   setThread(quiet.id, { status: 'waiting' });
   toggle('Later').click();
   await waitFor(() => toggle('Later').getAttribute('aria-expanded') === 'false');
   expect(toggle('Later').querySelector('.fold-count')?.textContent).toBe('2');
-  expect(toggle('Later').querySelector('[data-testid=project-rollup]')?.getAttribute('data-state')).toBe('waiting');
+  const counts = () => toggle('Later').querySelector<HTMLElement>('[data-testid=category-counts]');
+  await waitFor(() => counts()?.dataset['state'] === 'waiting');
+  expect(counts()?.dataset['count']).toBe('1');
+  expect(counts()?.textContent).toBe('Needs you1');
+  expect(counts()?.getAttribute('aria-label')).toBe('Later: 1 need you');
+  setThread(quiet.id, { status: 'running' });
+  await waitFor(() => counts()?.dataset['state'] === 'working');
+  expect(counts()?.textContent).toBe('Working1');
+  expect(toggle('Later').querySelector('.fold-count')?.textContent).toBe('2');
+  setThread(quiet.id, { status: 'idle' });
+  await waitFor(() => counts() === null);
   expect(JSON.parse(localStorage.getItem('boite.categoryFolds.v1') ?? '[]')).toEqual(['later']);
-  // An open category draws no mark: its cards show their own.
-  expect(toggle('Focus').querySelector('[data-testid=project-rollup]')).toBeNull();
+  // An open category draws no count: its cards show their own.
+  expect(toggle('Focus').querySelector('[data-testid=category-counts]')).toBeNull();
 
   // Switched off, the custom order is back to its sections.
   writeExperiments([]);
