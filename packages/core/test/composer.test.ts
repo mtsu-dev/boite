@@ -868,7 +868,7 @@ test.each(['/goal2', '/goal-reviewed'])('a retired %s queued before an update st
   const { threadId } = await echoThread(h, a);
   h.core.composer.stop();
   // An older app still stamps the id of the experiment `/goal2` graduated from.
-  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0, value: { input: { ...value('').input, queued: [{ id: 'reviewed', text: command + ' keep the review', attachments: [], experiments: ['goal2'] as never }] } } });
+  await a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: 0, value: { input: { ...value('').input, queued: [{ id: 'reviewed', text: command + ' keep the review', attachments: [], experiments: ['goal2'] as never }, { id: 'later', text: 'next', attachments: [] }] } } });
   a.close();
   await h.stop();
   h = await startTestCore({ dataDir: restartDir });
@@ -877,6 +877,7 @@ test.each(['/goal2', '/goal-reviewed'])('a retired %s queued before an update st
   expect(h.core.journal.listTurns(threadId)).toHaveLength(0);
   expect(h.core.activity.get(threadId).goal).toBeNull();
   expect(input()?.queued[0]?.request?.failed).toContain('/goal');
+  expect(input()?.queued.map(entry => entry.id)).toEqual(['reviewed', 'later']);
   expect(input()?.queued[0]?.text).toBe(command + ' keep the review');
 });
 

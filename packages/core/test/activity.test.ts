@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ThreadActivity } from '@boite/contracts';
 import { Core } from '../src/core.ts';
 import { ActivityStore, GOAL_TURNS_WITHOUT_CLAIM } from '../src/activity.ts';
@@ -35,25 +38,6 @@ test.each([
   await waitFor(() => h.core.activity.get(threadId).goal!.iterations > 0 && h.core.threads.get(threadId).status === 'idle');
   expect(h.core.activity.get(threadId).goal?.status).toBe(expected);
   h.core.activity.pauseAll(threadId);
-});
-
-test('old reviewed goals keep their history without resuming as ordinary goals', async () => {
-  const client = await h.connect();
-  const { threadId } = await echoThread(h, client);
-  const review = { reviewerThreadId: 'old-reviewer', verdicts: [{ threadId: 'old-verdict' }] };
-  const old = { objective: 'Check the review', status: 'active', iterations: 3, error: null, review, checklist: { threadId: 'old-list' } };
-  h.core.journal.setSetting(`activity:${threadId}`, { goal: old, loop: null, tasks: [] });
-  const loaded = new ActivityStore(h.core);
-  try {
-    expect(loaded.get(threadId).goal).toMatchObject({ ...old, status: 'paused', retired: true, error: expect.stringContaining('removed') });
-    expect(loaded.controls(threadId)).toBeNull();
-    expect(() => loaded.control({ threadId, kind: 'goal', action: 'resume' })).toThrow('removed');
-    for (const child of ['old-reviewer', 'old-verdict', 'old-list']) expect(loaded.ownsLegacyChild(child)).toBe(true);
-    expect(loaded.control({ threadId, kind: 'goal', action: 'remove' }).goal).toBeNull();
-  } finally { loaded.close(); }
-  const input = { objective: 'Do not start this', review: true };
-  expect(await thrown(client.call('threads.activity.set', { threadId, goal: input }))).toThrow('removed');
-  expect(h.core.journal.listTurns(threadId)).toHaveLength(0);
 });
 
 test('paused activity writes nothing when loaded or closed again', async () => {
@@ -459,6 +443,38 @@ test('restart preserves tasks and pauses persisted active work', async () => {
     expect(restarted.activity.get('deleted')).toEqual({ goal: null, loop: null, tasks: [] });
     expect(restarted.activity.get('orphan')).toEqual({ goal: null, loop: null, tasks: [] });
   } finally { await restarted.close(); }
+});
+
+test('a reviewed goal an older version saved stays on disk, paused for good: never resumed, never run as a plain goal', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'activity-legacy-'));
+  await h.stop();
+  h = await startTestCore({ dataDir: dir });
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const review = { phase: 'working', reviewerThreadId: 'thr_old_reviewer', verdicts: [] };
+    const checklist = { threadId: 'thr_old_checklist', phase: 'idle', items: [{ text: 'Keep me', status: 'open' }] };
+    h.core.journal.setSetting(`activity:${threadId}`, { goal: { objective: 'reviewed work', status: 'active', iterations: 2, error: null, review, checklist }, loop: null, tasks: [] });
+    await h.stop();
+    h = await startTestCore({ dataDir: dir });
+    const owner = await h.connect();
+    expect(h.core.activity.get(threadId).goal).toMatchObject({ objective: 'reviewed work', status: 'paused', retired: true, error: 'Reviewed goals were removed. Remove this goal or start a new /goal.' });
+    // Its stored record keeps what the older version wrote.
+    expect(h.core.journal.getSetting(`activity:${threadId}`)).toMatchObject({ goal: { review, checklist } });
+    expect(h.core.activity.ownsLegacyChild('thr_old_reviewer')).toBe(true);
+    expect(h.core.activity.ownsLegacyChild('thr_old_checklist')).toBe(true);
+    expect(await thrown(owner.call('threads.activity.control', { threadId, kind: 'goal', action: 'resume' }))).toThrow('Reviewed goals were removed');
+    // A reply runs as an ordinary turn and leaves the goal where it was.
+    const turn = await owner.call('turns.start', { threadId, prompt: 'carry on' });
+    await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'done');
+    expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
+    expect(h.core.activity.get(threadId).goal).toMatchObject({ status: 'paused', retired: true });
+    // A new reviewed goal is refused; removing the old one and starting a plain /goal works.
+    expect(await thrown(owner.call('threads.activity.set', { threadId, goal: { objective: 'again', review: true } } as never))).toThrow('reviewed goals were removed');
+    await owner.call('threads.activity.control', { threadId, kind: 'goal', action: 'remove' });
+    expect(h.core.activity.get(threadId).goal).toBeNull();
+    expect((await owner.call('threads.activity.set', { threadId, goal: { objective: 'plain' } })).goal).toMatchObject({ objective: 'plain', status: 'active' });
+  } finally { await h.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('uploads waiting for the first goal turn survive restart and are consumed after resume', async () => {

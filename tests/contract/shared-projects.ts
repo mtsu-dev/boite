@@ -36,6 +36,10 @@ export const SHARED_SCENARIOS:Record<string,Scenario>={
     await peer.call('contacts.grant',{coreId:a.ref.coreId,projectId:b.project.id,readThreads:true});
     await until(async()=>{try{return (await env.call('sharedProjects.threads',as)).threads.find(t=>t.ref.project.coreId===b.ref.coreId)?.readThreads===true;}catch{return false;}});
     check((await env.call('sharedProjects.read',{...as,target:remote.ref})).contact.threadId===b.thread.id,'wrong transcript');
+    const before=(await env.call('sharedProjects.get',as)).shared.access.find(x=>x.project.coreId===a.ref.coreId)!;
+    const configured=await env.call('sharedProjects.configure',{sharedProjectId:as.sharedProjectId,compute:{enabled:false,profiles:[],permissionMode:'default',maxConcurrent:1}});
+    const after=configured.shared.access.find(x=>x.project.coreId===a.ref.coreId)!;
+    check(after.compute.maxConcurrent===1&&after.revision===before.revision+1,'own grant change not recorded');
     await peer.call('collaboration.configure',{threadId:b.thread.id,config:{mode:'brief',remote:true,paused:true,resources:''}});
     await peer.call('contacts.update',{coreId:a.ref.coreId,name:'Receiver chosen name'});
     const letter={threadId:a.thread.id,to:remote.ref.address,text:'External human letter',requestId:'human-contract'};

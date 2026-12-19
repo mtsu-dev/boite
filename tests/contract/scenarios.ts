@@ -208,6 +208,16 @@ export const SCENARIOS: Record<string, Scenario> = {
       same((await env.call('threads.moveMachineCancel', { threadId })).machineMove, null, 'the owner dismissed the proposal');
     } finally { agent.disconnect(); }
   },
+  'project todos are listed, moved and removed for the threads of their project, without fields of the retired board': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    const card = await env.call('todos.add', { threadId, text: 'Plain card' });
+    same((await env.call('todos.update', { threadId, todoId: card.id, status: 'claimed' })).status, 'claimed', 'the moved card');
+    const listed = await env.call('todos.list', { threadId });
+    same(listed.map((todo) => [todo.id, todo.status]), [[card.id, 'claimed']], 'the listed cards');
+    for (const field of ['goalThreadId', 'goal', 'shared']) check(!(field in listed[0]!), `a card still carries ${field}`);
+    await env.call('todos.remove', { threadId, todoId: card.id });
+    same(await env.call('todos.list', { threadId }), [], 'the cards after removal');
+  },
   ...SHARED_SCENARIOS,
   ...COMPOSER_SCENARIOS,
   ...DESIGN_SCENARIOS,

@@ -210,8 +210,6 @@
   "threads.unsubscribe",
   "threads.unwatchPullRequest",
   "threads.watchPullRequest",
-  "todos.add",
-  "todos.remove",
   "trace.get",
   "turns.cancelRetry",
   "turns.recover",

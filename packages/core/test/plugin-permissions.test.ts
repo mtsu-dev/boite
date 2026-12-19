@@ -71,7 +71,6 @@ describe('the plugin permission table', () => {
     expect(accessRefusal('settings.set', caller)?.message).toBe('settings.set is for the owner only; a plugin reaches the methods of its permissions (granted: threads.read)');
     const writer = { ...caller, permissions: ['threads.read', 'threads.write', 'todos.read', 'todos.write'] as const };
     expect(accessRefusal('threads.archive', writer, { threadId: 't', archived: false })?.message).toContain('a plugin only archives');
-    expect(accessRefusal('todos.update', writer, { threadId: 't', todoId: 'x', sharedProjectId: 's' })?.message).toContain('sharedProjectId is not for plugins');
     // A granted permission's events reach the plugin; another's do not.
     expect(mayHearEvent('todos.updated', 'plugin', ['todos.read'])).toBe(true);
     expect(mayHearEvent('todos.updated', 'plugin', ['todos.write'])).toBe(false);

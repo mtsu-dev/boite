@@ -7,7 +7,7 @@ import { backgroundWaitOf } from './records.ts';
  * own background tasks, a Boite child here or on another machine still at
  * work, or a workflow run of the conversation at work. A persistent agent's
  * memory pass is Boite's own housekeeping and never counts, nor does a routine's pass run apart; `skip` leaves out
- * other children the caller owns, such as a goal's reviewer and checklist.
+ * other children the caller owns.
  * `ownTasks: false` leaves out the agent's own tasks, which may be a server
  * that runs for hours rather than work that reports back.
  */
