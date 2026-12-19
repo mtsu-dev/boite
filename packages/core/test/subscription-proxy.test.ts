@@ -357,7 +357,7 @@ for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerI
   expect(JSON.parse(env['OPENCODE_CONFIG_CONTENT']!)).toEqual({
     ...base, [collection]: { existing: { name: 'Existing provider' }, douane: integration },
   });
-  // OpenCode 2's own background compaction follows the experiment, beside the gateway, and is written off too; version 1 has none.
+  // OpenCode 2's own background compaction follows the setting, beside the gateway, and is written off too; version 1 has none.
   const withBackground = (on: boolean) => providerId === 'opencode'
     ? JSON.parse(env['OPENCODE_CONFIG_CONTENT']!)
     : { ...JSON.parse(env['OPENCODE_CONFIG_CONTENT']!), experimental: { background_compaction: on } };
