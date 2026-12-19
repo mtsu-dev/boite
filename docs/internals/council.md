@@ -68,7 +68,7 @@ it, the command is refused with `models not read yet`, and running it again
 returns the id once the read is done; if only the effort scale is missing, a
 warning says the member runs at its default.
 
-A top-level thread starts a council. A subagent, a team chat, a salon, an
+A top-level thread starts a council. A subagent, a salon, an
 archived thread and a thread whose subagents are paused are refused.
 
 ## Rounds

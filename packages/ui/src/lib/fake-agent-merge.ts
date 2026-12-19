@@ -18,14 +18,12 @@ const MERGE_BLOCKS: Record<AgentMergeBlock, string> = {
   busy: 'it is at work; wait until its turn and those below it end',
   waiting: 'a question, a decision card or a permission waits for the user on it, which archiving would drop; answer it first',
   moving: 'it is moving to another machine',
-  'team-elsewhere': 'it belongs to a team another machine holds, which this merge cannot change',
 };
 const MERGE_UNDO_BLOCKS: Record<AgentMergeUndoBlock, string> = {
   gone: 'one of the mochis it was made of, or the merged one, was deleted',
   restored: 'one of the mochis it was made of was restored meanwhile',
   'merged-again': 'it was merged again into another mochi; undo that merge first',
   busy: 'it is at work or waits on the user; wait until it is free',
-  'team-full': 'a team would hold more members than it may',
 };
 const MERGE_PROMPT = 'You were just made by merging other mochis, now archived. Your MEMORY.md is a short map: read it, then the notebook of each domain it lists. '
   + 'Introduce yourself to the user in two sentences: who you are now and which domains you follow. '

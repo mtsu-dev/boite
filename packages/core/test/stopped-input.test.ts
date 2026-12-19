@@ -127,7 +127,7 @@ test('stopped file attachments remain readable when resuming a native session', 
 });
 
 test('a native command stays bare and does not consume interrupted instructions', async () => {
-  const { client, seen, start, stop, complete } = await setup('native-session');
+  const { seen, start, stop, complete } = await setup('native-session');
   await start('Establish the native session');
   await complete();
   const instruction = 'Keep the entire specification: ' + 'constraint '.repeat(1500);

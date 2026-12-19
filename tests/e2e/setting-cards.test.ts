@@ -41,7 +41,6 @@ test('an agent reads the app\'s language and this device\'s experiments, and a s
   // A finished feature is on in every build: it is not a setting an agent reads or asks for.
   expect(read.settings.filter(reading => reading.key.startsWith('experiment')).map(reading => [reading.key, reading.value, reading.label])).toEqual([
     ['experiment.draft-backdrop', false, 'Fond des nouvelles conversations'],
-    ['experiment.teams', false, 'Équipes'],
     ['experiment.session-import', false, 'Import de sessions'],
     ['experiment.work-details', false, 'Suivi'],
     ['experiment.design', false, 'Canvas design'],

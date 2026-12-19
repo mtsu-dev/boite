@@ -111,8 +111,6 @@ import { strings as contactInvite } from './strings/en/contactInvite';
 import { strings as shared } from './strings/en/shared';
 import { strings as windows } from './strings/en/windows';
 import { strings as policy } from './strings/en/policy';
-import { strings as teamRequest } from './strings/en/teamRequest';
-import { strings as teamChat } from './strings/en/teamChat';
 import { strings as council } from './strings/en/council';
 
 export const strings = {
@@ -122,8 +120,6 @@ export const strings = {
   ...decisions,
   ...mailAccess,
   ...agentRights,
-  ...teamRequest,
-  ...teamChat,
   ...council,
   ...remoteBrowser,
   ...agentBrowser,

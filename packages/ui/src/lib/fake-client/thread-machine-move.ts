@@ -21,7 +21,7 @@ export function cancelFakeMachineMoveForInput(ctx: FakeContext, thread: Thread):
 function source(ctx: FakeContext, thread: Thread): Project {
   assertFakeMachineWritable(thread);
   const project = ctx.projects.find(project => project.id === thread.projectId && project.kind !== 'drafts' && !project.missing);
-  if (!project || thread.archived || thread.incognito || thread.agentSessionId || thread.parentThreadId || thread.teamId || thread.councilId) {
+  if (!project || thread.archived || thread.incognito || thread.agentSessionId || thread.parentThreadId || thread.councilId) {
     throw refusal('Only an active project conversation can move between machines');
   }
   return project;

@@ -58,6 +58,23 @@ interface CouncilState {
   requests: Map<string, { id: string; fingerprint: string }>;
   rounds: Map<string, string>;
 }
+const AGENT_METHODS = ['turns.start', 'turns.steer', 'turns.recover', 'threads.retitle', 'threads.compact', 'threads.rewind', 'threads.unrewind', 'threads.fork', 'threads.move',
+  'threads.btw', 'threads.btw.fork', 'threads.update', 'threads.activity.set'] as const satisfies readonly (keyof FakeMethods)[];
+
+/** As in the core's requireAgent, a council salon cannot run an agent. */
+export function refuseCouncilSalons(ctx: FakeContext, methods: FakeMethods): FakeMethods {
+  for (const name of AGENT_METHODS) {
+    const answer = methods[name] as (params: { threadId: string }, ...rest: unknown[]) => Promise<unknown>;
+    // Not async: an extra tick before the method would let a running fake turn end first.
+    (methods as Record<string, unknown>)[name] = (params: { threadId: string }, ...rest: unknown[]) => {
+      const thread = ctx.threads.get(params.threadId);
+      if (thread?.councilId) return Promise.reject(refused('a council\'s salon runs no agent; post to it through council.post', { threadId: params.threadId }));
+      return answer(params, ...rest);
+    };
+  }
+  return methods;
+}
+
 const states = new WeakMap<FakeContext, CouncilState>();
 function state(ctx: FakeContext): CouncilState {
   let found = states.get(ctx);
@@ -147,7 +164,7 @@ export function councilMethods(ctx: FakeContext): CouncilMethods {
     'council.start': async (params) => {
       const parent = ctx.thread(text(params?.threadId, 'threadId', 128));
       if (parent.parentThreadId) throw refused('a subagent cannot start a council; ask its parent', { threadId: parent.id });
-      if (parent.teamId || parent.councilId) throw refused('a team chat or a council salon cannot start a council', { threadId: parent.id });
+      if (parent.councilId) throw refused('a council salon cannot start a council', { threadId: parent.id });
       if (parent.archived) throw refused('the thread is archived', { threadId: parent.id });
       const request = text(params.request, 'request', COUNCIL_LIMITS.requestChars);
       const named = params.models !== undefined && params.models !== null;

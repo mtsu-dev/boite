@@ -13,7 +13,7 @@ export type QuotaReorderOptions = {
   onreorder: () => ((order: string[]) => Promise<boolean>) | undefined;
   /** What one item is, matched from the pointer: it carries `data-account-id`, or the `attribute` below. */
   item: string;
-  /** The `dataset` key that names an item, `accountId` (`data-account-id`) by default: the sidebar's mochis reorder bots and teams by theirs. */
+  /** The `dataset` key that names an item, `accountId` (`data-account-id`) by default: the sidebar's mochis reorder bots by theirs. */
   attribute?: string;
   /** Where a touch drag may start inside an item. */
   grip: string;

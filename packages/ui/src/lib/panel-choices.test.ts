@@ -61,7 +61,7 @@ test('one list holds every panel once in named groups, the showing panel checked
   expect(named['customize']).toMatchObject({ label: 'Customize', title: 'Customize, formerly Choose the buttons' });
 });
 
-test('a phone, a mochi or a team thread lists what it can open, and an unreachable kind says why', () => {
+test('a phone, a mochi thread lists what it can open, and an unreachable kind says why', () => {
   // A mochi's thread has its desk first and its Linked threads, where a Pause stops its letters, and no terminal.
   const bot = ids(panelChoices(stub(), thread({ agentSessionId: 's1' }), { phone: true, available: () => true }));
   expect(bot).toContain('desk');
@@ -75,8 +75,6 @@ test('a phone, a mochi or a team thread lists what it can open, and an unreachab
   expect(ids(panelChoices(stub(), thread(), { available: () => true }))).not.toContain('terminal-toggle');
   expect(ids(panelChoices(stub({ owner: false }), thread(), { phone: true, available: () => true }))).not.toContain('terminal-toggle');
   expect(ids(panelChoices(stub(), thread({ agentSessionId: 's1' }), { available: () => true }))).toContain('coordination');
-  const team = ids(panelChoices(stub(), thread({ teamId: 'team-1' } as Partial<ThreadSummary>), { available: () => true }));
-  expect(team).not.toContain('terminal-toggle');
   const shut = panelChoices(stub(), thread(), { available: (kind) => kind !== 'changes' }).find((item) => item.id === 'changes');
   expect(shut).toMatchObject({ disabled: true });
   expect(shut?.hint).toBeTruthy();

@@ -10,7 +10,7 @@ export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
     refused: refusal,
     read(id) {
       const thread = ctx.thread(id);
-      if (thread.archived || thread.teamId || thread.councilId) throw refusal('threadId: expected an open local conversation or delegate');
+      if (thread.archived || thread.councilId) throw refusal('threadId: expected an open local conversation or delegate');
       const latest = thread.turns.at(-1);
       const pinging = latest?.execution?.operation === 'keepalive' && (latest.status === 'running' || latest.status === 'queued');
       const turn = thread.turns.findLast(t => t.execution?.operation !== 'keepalive') ?? null;

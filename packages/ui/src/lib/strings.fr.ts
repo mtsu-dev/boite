@@ -115,8 +115,6 @@ import { fr as contactInvite } from './strings/fr/contactInvite';
 import { fr as shared } from './strings/fr/shared';
 import { fr as windows } from './strings/fr/windows';
 import { fr as policy } from './strings/fr/policy';
-import { fr as teamRequest } from './strings/fr/teamRequest';
-import { fr as teamChat } from './strings/fr/teamChat';
 import { fr as council } from './strings/fr/council';
 
 export const fr: Translation = {
@@ -126,8 +124,6 @@ export const fr: Translation = {
   ...decisions,
   ...mailAccess,
   ...agentRights,
-  ...teamRequest,
-  ...teamChat,
   ...council,
   ...remoteBrowser,
   ...agentBrowser,

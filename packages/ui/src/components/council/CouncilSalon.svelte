@@ -9,7 +9,7 @@
   import { secureId } from '../../lib/secure-id';
   import { fill, strings } from '../../lib/strings';
   import type { Store } from '../../lib/store.svelte';
-  import { listNames } from '../../lib/teams.svelte';
+  import { listNames } from '../../lib/format';
   import ComposerMenu from '../ComposerMenu.svelte';
   import Prose from '../Prose.svelte';
   import CouncilAvatar from './CouncilAvatar.svelte';

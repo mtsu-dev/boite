@@ -7,7 +7,7 @@ import { delegationConfig, workflowChild, workflowAnswer, type ChildRoute } from
 import { secureId } from '../secure-id';
 import { assertSharedActive, cloneShared, endpoints, invalidShared, notifyShared, onceShared, projectAddress, remoteShared, requireShared, refusedShared, sameProject, sharedScope, sharedState, sharedText } from './shared-state';
 
-interface Record {job:SharedComputeJob;content:string;task:string;repository:string;parent:string;base:string;accountId:string;cancelRequest?:string;claimClosed?:true}
+interface Record {job:SharedComputeJob;content:string;task:string;repository:string;parent:string;base:string;accountId:string;cancelRequest?:string}
 interface HostState {nativeProtected:boolean;bindings:Map<string,string>;jobs:Map<string,Record>;requests:Map<string,Record>;sources:Map<string,Record>;repos:Map<string,{repository:string;head:string;commits:Set<string>}>}
 const states=new WeakMap<FakeContext,HostState>();
 function stateOf(ctx:FakeContext):HostState{let state=states.get(ctx);if(!state){state={nativeProtected:false,bindings:new Map(),jobs:new Map(),requests:new Map(),sources:new Map(),repos:new Map()};states.set(ctx,state);}return state;}
@@ -114,12 +114,6 @@ export function sharedComputeMethods(ctx:FakeContext){
       if(terminal(source.job))delete source.cancelRequest;
     }
   });
-  sharedState(ctx).stopClaim=(id,claimId,worker)=>{
-    for(const record of [...stateOf(ctx).jobs.values(),...stateOf(ctx).sources.values()])if(record.job.sharedProjectId===id&&record.job.claimId===claimId&&JSON.stringify(record.job.source)===JSON.stringify(worker)){
-      record.claimClosed=true;
-      if(!terminal(record.job))record.job={...record.job,status:'cancelled',result:null,revision:record.job.revision+1};
-    }
-  };
   function job(p:{threadId:string;sharedProjectId:string;jobId:string}){
     const {shared}=sharedScope(ctx,p),found=records(ctx,shared,p.threadId).find(r=>r.record.job.id===p.jobId);
     if(!found)throw refusedShared('jobId: expected a captured job in this source/host scope');return {...found,shared};
@@ -129,7 +123,7 @@ export function sharedComputeMethods(ctx:FakeContext){
     'sharedCompute.models':async p=>{const {shared}=computeSource(ctx,p);return cloneShared(routes(hostFor(ctx,shared,p.host),shared));},
     'sharedCompute.start':async p=>{
       const {shared,local}=computeSource(ctx,p);
-      for(const key of Object.keys(p))if(!['threadId','sharedProjectId','requestId','host','profileId','task','title','baseCommit','claimId'].includes(key))throw invalidShared(`compute.${key}: expected only job fields`);
+      for(const key of Object.keys(p))if(!['threadId','sharedProjectId','requestId','host','profileId','task','title','baseCommit'].includes(key))throw invalidShared(`compute.${key}: expected only job fields`);
       sharedText(p.requestId,'requestId');sharedText(p.task,'task',12000);if(p.title!==undefined)sharedText(p.title,'title',120);
       if(!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(p.baseCommit))throw invalidShared('baseCommit: expected a full lowercase git commit object id');
       const host=hostFor(ctx,shared,p.host),route=routes(host,shared).find(r=>r.profileId===p.profileId);
@@ -141,15 +135,13 @@ export function sharedComputeMethods(ctx:FakeContext){
       if(saved){if(saved.content!==content)throw refusedShared('requestId: already used for different compute content');return cloneShared(saved.job);}
       const policy=shared.access[endpoints(host,shared).index].compute;
       if(policy.maxConcurrent!==null&&[...stateOf(host).jobs.values()].filter(r=>r.job.sharedProjectId===shared.id&&!terminal(r.job)).length>=policy.maxConcurrent)throw refusedShared('compute: host contribution is full');
-      if(p.claimId)sharedText(p.claimId,'claimId');
       const resolved=parentRoute(host,shared,p.profileId),child=workflowChild(host,resolved.parent,resolved.route,p.title??p.task.slice(0,120),p.task),thread=host.thread(child),worker={project:p.host,threadId:child,address:projectAddress(p.host,child)};
       thread.permissionMode=policy.permissionMode;thread.branch=`boite/sub-${child.slice(4,14)}`;thread.cwd=`${host.projects.find(pr=>pr.id===p.host.projectId)!.path}/.boite/worktrees/${child}`;
-      const now=Date.now(),record:Record={content,task:p.task,repository:hostRepo.repository,parent:resolved.parent.id,accountId:resolved.route.accountId,base:p.baseCommit,job:{id:`scj_${secureId()}`,revision:1,sharedProjectId:shared.id,requestId:p.requestId,source,host:p.host,worker,grantRevision:shared.access[endpoints(host,shared).index].revision,profileId:p.profileId,providerId:route.providerId,model:route.model,effort:resolved.route.effort,permissionMode:policy.permissionMode,status:'running',claimId:p.claimId??null,result:null,error:null,createdAt:now,updatedAt:now}};
+      const now=Date.now(),record:Record={content,task:p.task,repository:hostRepo.repository,parent:resolved.parent.id,accountId:resolved.route.accountId,base:p.baseCommit,job:{id:`scj_${secureId()}`,revision:1,sharedProjectId:shared.id,requestId:p.requestId,source,host:p.host,worker,grantRevision:shared.access[endpoints(host,shared).index].revision,profileId:p.profileId,providerId:route.providerId,model:route.model,effort:resolved.route.effort,permissionMode:policy.permissionMode,status:'running',claimId:null,result:null,error:null,createdAt:now,updatedAt:now}};
       // Keep a source namespace key and the public job id pointed at one record.
       stateOf(host).requests.set(key,record);stateOf(host).jobs.set(record.job.id,record);stateOf(ctx).sources.set(record.job.id,host===ctx?record:cloneShared(record));
       sharedState(host).workerScopes.set(child,shared.id);
       sharedState(host).workerRevisions.set(child,record.job.grantRevision);sharedState(host).workerJobs.set(child,record.job.id);
-      if(p.claimId){try{sharedState(host).checkClaim?.(shared,source,p.claimId);if(!sharedState(host).checkClaim)throw refusedShared('claim authority unavailable');}catch{record.job.status='failed';record.job.error='Host could not admit the captured checkout, execution policy or provider';}}
       notifyShared(ctx,shared.id);return cloneShared(record.job);
     },
     'sharedCompute.list':async p=>{const {shared}=sharedScope(ctx,p);return cloneShared([...new Map(records(ctx,shared,p.threadId).map(r=>[r.record.job.id,r.record.job])).values()]);},
@@ -165,7 +157,6 @@ export function sharedComputeMethods(ctx:FakeContext){
       computeSource(ctx,p);const found=job(p),{host,shared}=found,text=sharedText(p.text,'text',4000),requestId=sharedText(p.requestId,'requestId');
       if(found.record.job.host.coreId!==ctx.identity.coreId&&!remoteShared(ctx,shared))throw refusedShared('compute.host: unavailable');
       const record=stateOf(host).jobs.get(found.record.job.id)!;
-      if(record.claimClosed||found.record.claimClosed)throw refusedShared('compute.claim: reservation is permanently closed');
       if(terminal(record.job)&&record.job.status!=='done'||found.record.cancelRequest)throw refusedShared('jobId: execution authority is closed');
       return onceShared(host,`compute-send:${record.job.id}:${requestId}`,{text},()=>{record.job={...record.job,status:'running',revision:record.job.revision+1,result:null};notifyShared(ctx,shared.id);return {ok:true as const};});
     },

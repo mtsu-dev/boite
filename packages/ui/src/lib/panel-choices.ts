@@ -111,7 +111,7 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
   const inShell = typeof window !== 'undefined' && desktopShell();
   const can = options.available ?? ((kind: SurfaceKind) => availableTo(kind, inShell, store.owner));
   const showing = 'showing' in options ? options.showing : store.panelOpen ? store.panel.active?.kind : undefined;
-  const plain = !!thread && !thread.teamId && !thread.councilId;
+  const plain = !!thread && !thread.councilId;
   const terminalKey = store.keyLabel('terminal');
   const kinds: SurfaceKind[] = [...(thread?.agentSessionId ? ['desk' as const] : []), ...offeredCards().map((card) => card.kind)];
   const rows = new Map<string, MenuItem>();

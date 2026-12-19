@@ -1,7 +1,6 @@
 <script lang="ts">
   import { appMark } from '../lib/app-update.svelte';
-  import { teamChat as lazyTeamChat, councilSalon as lazyCouncilSalon } from '../lib/chat-views';
-  import { experimentOn } from '../lib/experiments.svelte';
+  import { councilSalon as lazyCouncilSalon } from '../lib/chat-views';
   import { getContext, untrack } from 'svelte';
   import { agentBrowserActivity } from '../lib/agent-browser-watch.svelte';
   import BackgroundBrowser from './BackgroundBrowser.svelte';
@@ -103,11 +102,11 @@
   // The timeline still needs agent messages after reload, even with settings hidden.
   let threadId = $derived(thread?.id);
   /** The composer is drawn (the markup below): a message that writes into it asks first (`lib/composer-reach.ts`). */
-  const composes = $derived(!locked && !thread?.archived && !thread?.teamId && !machineMoveLocks(thread?.machineMove));
+  const composes = $derived(!locked && !thread?.archived && !machineMoveLocks(thread?.machineMove));
   provideComposerReach(() => composes);
   let agentSession = $derived(!!thread?.agentSessionId);
-  /** A team's chat runs no agent: no coordination letters, and its own composer (`teams/TeamChat.svelte`). A council's salon neither (`council/CouncilSalon.svelte`). */
-  let teamChat = $derived(!!thread?.teamId || !!thread?.councilId);
+  /** A council salon runs no agent and receives no coordination letters. */
+  const councilChat = $derived(!!thread?.councilId);
   /** A salon opened as a thread of its own moves beside its conversation; one whose council cannot be read stays here. */
   let salonId = $derived(thread?.councilId);
   $effect(() => {
@@ -117,7 +116,7 @@
   const openingThread = $derived(store.loadingThreadId === threadId);
   $effect(() => {
     const id = threadId;
-    if (id && !openingThread && !agentSession && !teamChat) untrack(() => void store.loadCoordination(id, false));
+    if (id && !openingThread && !agentSession && !councilChat) untrack(() => void store.loadCoordination(id, false));
   });
   let project = $derived(store.openProject);
   /** The machine the draft's project is on: the heading ends with it, one machine or several. */
@@ -154,8 +153,6 @@
     <h1>{strings.thread.none}</h1>
     <p class="muted">{strings.thread.noneBody}</p>
   </div>
-{:else if thread?.teamId && experimentOn('teams') && lazyTeamChat}
-  <Deferred part={lazyTeamChat}>{#snippet children(TeamChat)}{#key thread.id}<TeamChat {store} {thread} />{/key}{/snippet}</Deferred>
 {:else if !thread && !sending && !store.loadingThreadId && needsAnAI(store)}
   <!-- Nothing to start a thread on yet: one action first, the folder and the composer after it. -->
   <Deferred part={firstRunScreen}>{#snippet children(FirstRun)}<FirstRun {store} />{/snippet}</Deferred>

@@ -26,7 +26,7 @@ export function questionsWaiting(store: Store, threadId: string): number {
   const children = new Set(store.threads.filter((row) => row.parentThreadId === threadId && !row.archived).map((row) => row.id));
   const near = (ask: { threadId: string }) => ask.threadId === threadId || children.has(ask.threadId);
   const questions = store.pendingQuestions.filter((question) => near(question)
-    && (question.async === true || !(question.setting || question.agentSetting || question.team)));
+    && (question.async === true || !(question.setting || question.agentSetting)));
   const held = new Set([...questions, ...store.pendingSecrets.filter(near)].map((ask) => ask.threadId));
   return questions.length + store.pendingSecrets.filter(near).length
     + store.subagentQuestions(threadId).filter((child) => !held.has(child.threadId)).length;

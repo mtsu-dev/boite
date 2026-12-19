@@ -6,7 +6,6 @@ import {
   accessRefusal, mayHearEvent, pluginClosedReason, type MessagePart, type WorkflowRun,
 } from '@boite/contracts';
 import { connect } from '../src/client.ts';
-import type { Connection } from '../src/router.ts';
 import { mayResume } from '../src/workflows/resume.ts';
 import { carriedGrant } from '../src/plugins/grants.ts';
 import { parseManifest } from '../src/plugins/manifest.ts';

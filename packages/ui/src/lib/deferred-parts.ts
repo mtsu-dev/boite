@@ -1,15 +1,10 @@
 import { LazyComponent } from './lazy-component.svelte';
 import { parts as nested } from './nested-parts';
-import { isExperimentEnabled } from './experiments';
-
-export const lazyTeamCard = typeof __BOITE_HAS_TEAMS__ === 'undefined' || __BOITE_HAS_TEAMS__
-  ? new LazyComponent(() => import('../components/TeamCard.svelte'))
-  : null;
 
 /**
  * Components that rows and bars of the first screen hold but do not draw on
  * it: the image viewer, the dictation panel's microphone, a diff, the quota
- * popup's table and the limits glance, question, secret, team and council cards, the coordination
+ * popup's table and the limits glance, question, secret and council cards, the coordination
  * settings, the updates card, a robot's face and the model picker's popover.
  * Each is its own chunk; the place asks when it mounts
  * (`components/Deferred.svelte`), and App fetches them all once the app is
@@ -37,7 +32,6 @@ export const parts = {
 /** The idle prefetch of every part (App.svelte). A failure is quiet: the part asks again when drawn. */
 export function prefetchParts(): void {
   for (const part of Object.values(parts)) void part.load().catch(() => undefined);
-  if (lazyTeamCard && isExperimentEnabled('teams')) void lazyTeamCard.load().catch(() => undefined);
 }
 
 /** Shared rows load only for an expanded project. */

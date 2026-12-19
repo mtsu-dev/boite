@@ -1,5 +1,5 @@
 import { withLoad } from './threads/records.ts';
-import { activityControls, experimentStartRefusal, threadActive } from '@boite/contracts';
+import { activityControls, threadActive } from '@boite/contracts';
 import type { ActivityIteration, ActivityTurn, AgentTask, Attachment, ComposerChoice, MessagePart, RpcParams, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused } from './errors.ts';

@@ -36,7 +36,7 @@ export function paletteThreads(machines: readonly Machine[], shelved: ReadonlyMa
       const project = thread.projectId ? projects.get(thread.projectId) ?? null : null;
       const id = `thread:${machine.store.threadKey(thread.id)}`;
       const bot = project ? null : agentDirectory(machine.store).ownerOf(thread);
-      const botThread = !project && (bot !== null || !!thread.agentSessionId || !!thread.teamId);
+      const botThread = !project && (bot !== null || !!thread.agentSessionId);
       const section = botThread ? BOTS_SECTION : threadGroup(thread, threadState(thread, rowAsks(machine.store, thread.id)));
       const parentThread = thread.parentThreadId ? byId.get(thread.parentThreadId) : undefined;
       const parent = parentThread?.title ?? null;

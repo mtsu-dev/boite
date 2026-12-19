@@ -29,8 +29,8 @@ type CommandDefinition = {
 
 export function drawerCommandAvailable(store: Store): boolean {
   const open = store.openThread;
-  // Mochis and teams have no drawer. Returning to Chat from one would restore another thread.
-  if (!open || store.page === 'agents' || open.agentSessionId || open.teamId) return false;
+  // Mochis have no drawer. Returning to Chat from one would restore another thread.
+  if (!open || store.page === 'agents' || open.agentSessionId) return false;
   return store.owner;
 }
 

@@ -15,10 +15,6 @@ export const fr: Translation = {
       title: 'Contacts',
       hint: 'Une page Accueil à côté des conversations, où vous reliez votre Boite à celle d’un autre propriétaire via Tailscale. Un mochi intégré, la Standardiste, porte chaque demande entre vos agents et les siens. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
     },
-    teams: {
-      title: 'Équipes',
-      hint: 'Des mochis qui travaillent ensemble dans un salon commun, affiché au-dessus d’eux sur la page Mochis : un message réveille les mochis qu’il nomme, et chacun répond au groupe ou en privé. Vos mochis y écrivent avec boite team. Pas encore prêt pour un usage quotidien'
-    },
     'session-import': {
       title: 'Import de sessions',
       hint: 'Ouvrez comme une conversation une session Claude Code ou Codex lancée hors de Boite, depuis la palette de commandes. Pas encore prêt pour un usage quotidien'

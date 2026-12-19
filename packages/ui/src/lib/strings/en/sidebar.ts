@@ -291,15 +291,14 @@ export const strings = {
     draftQueueFailed: 'Not started: {reason}',
     /** Its menu takes the queued prompt back into the draft, which then waits to be sent again. */
     cancelQueuedDraft: 'Cancel the start',
-    /** The head of the desktop's list (SidebarMochis.svelte): the Mochis category, a card per mochi and team. */
+    /** The head of the desktop's list (SidebarMochis.svelte): the Mochis category, a card per mochi. */
     mochis: {
       heading: 'Mochis',
       /** The category's tooltip: what it gathers and in which order. */
-      hint: 'Your mochis and teams: the ones that need you first, then the ones at work. Each lists the conversations it still handles.',
-      add: 'New mochi or team',
+      hint: 'Your mochis: the ones that need you first, then the ones at work. Each lists the conversations it still handles.',
       /** Under the category before the first mochi: what one is, since the tour does not show them. */
       none: 'No mochis yet. A mochi keeps its name, memory and routines, and works on its own.',
-      /** The fold under the cards shown: the mochis and teams at rest past the fourth. */
+      /** The fold under the cards shown: the mochis at rest past the fourth. */
       moreResting: '{count} more at rest',
       /** A card's chip, and the category's beside its count, folded or not: a mochi waits on the user. */
       yourTurn: 'Your turn',

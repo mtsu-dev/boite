@@ -14,7 +14,7 @@ test("a mochi's picture reads its thread first, then its snapshot, a question ou
   expect(railBotState(active, null, null, false)).toBe('idle');
 });
 
-test("the needs-you count is Activity's waiting rows: a mochi's, a team's, a helper's and an archived thread count elsewhere, a mochi's worker for itself", () => {
+test("the needs-you count is Activity's waiting rows: a mochi's, a helper's and an archived thread count elsewhere, a mochi's worker for itself", () => {
   const base = { unread: false, backgroundWork: undefined, openQuestions: undefined };
   const waiting = { ...base, status: 'waiting' as const };
   const store = {
@@ -23,7 +23,6 @@ test("the needs-you count is Activity's waiting rows: a mochi's, a team's, a hel
       { id: 'b', ...base, status: 'running' as const },
       { id: 'c', ...waiting, archived: true },
       { id: 'd', ...waiting, agentSessionId: 'bot' },
-      { id: 'e', ...waiting, teamId: 'team' },
       { id: 'f', ...waiting, parentThreadId: 'a' },
       { id: 'g', ...waiting, parentThreadId: 'd' },
     ] as unknown as ThreadSummary[],

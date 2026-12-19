@@ -77,7 +77,7 @@ keeps its own behavior.
   `/compact` followed by your own instructions wins over it.
 - Automatic compactions wait while a goal or a loop is active.
 - On a phone connected as the owner, Automatic compaction is a card under
-  Settings, System.
+  [Settings, System](images/compaction-phone.png).
 
 Background compaction is off by default. In Settings, System, select the
 machine and turn on Background compaction under Automatic compaction.

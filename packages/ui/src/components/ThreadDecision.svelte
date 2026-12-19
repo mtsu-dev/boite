@@ -2,7 +2,7 @@
   import { phoneMedia } from '../lib/viewport';
   import { mobileOverlay } from '../lib/mobile-history';
   import { untrack } from 'svelte';
-  import { Bot, ChevronDown, ChevronLeft, ChevronRight, KeyRound, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
+  import { Bot, ChevronDown, ChevronLeft, ChevronRight, KeyRound, Mail, MessageCircleQuestionMark, Scale, Settings2 } from '@lucide/svelte';
   import type { MessagePart, QuestionRequest, SecretRequest, ThreadSummary } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
@@ -11,10 +11,8 @@
   import { choiceDigit } from '../lib/focus';
   import { openQuestionPage } from '../lib/question-page';
   import { settingHeading } from '../lib/setting-requests';
-  import { teamHeading } from '../lib/team-requests';
   import Deferred from './Deferred.svelte';
-  import { lazyTeamCard, parts } from '../lib/deferred-parts';
-  import { experimentOn } from '../lib/experiments.svelte';
+  import { parts } from '../lib/deferred-parts';
   import InfoTip from './InfoTip.svelte';
   import SettingRequestCard from './SettingRequestCardLoader.svelte';
   import AgentSettingCard from './AgentSettingCardLoader.svelte';
@@ -41,9 +39,9 @@
   let children = $derived(new Map(store.threads.filter((row) => row.parentThreadId === threadId && !row.archived).map((row) => [row.id, row] as const)));
   type Asked = QuestionRequest & { secret?: SecretRequest };
   let asked: Asked[] = $derived.by(() => {
-    // A setting, an agent's setting or a team request the agent stopped for keeps its card in the timeline.
+    // A setting request the agent stopped for keeps its card in the timeline.
     const questions: Asked[] = store.pendingQuestions.filter((question) => (question.threadId === threadId || children.has(question.threadId))
-      && (question.async === true || !(question.setting || question.agentSetting || question.team)));
+      && (question.async === true || !(question.setting || question.agentSetting)));
     const secrets: Asked[] = store.pendingSecrets
       .filter((request) => request.threadId === threadId || children.has(request.threadId))
       .map((secret) => ({ id: secret.id, threadId: secret.threadId, turnId: secret.turnId, text: secret.reason, options: [], allowText: false, multiple: false, createdAt: secret.createdAt, secret }));
@@ -73,8 +71,7 @@
     if (!asked.some((question) => question.id === shownId)) { shownId = asked[0]?.id ?? null; questionOpen = !phone.current || !asked[0] || !plain(asked[0]); }
   });
   /** A plain question draws its own head (`QuestionCard`): the fold sits in it, the pager on its own row over it. */
-  // A build without the Teams has no team card (lib/teams-entry.ts): a request a Nightly left is a plain question there, so it can still be answered or refused.
-  const plain = (question: Asked) => !question.secret && !question.setting && !question.agentSetting && !question.decision && !question.mailAccess && !(question.team && lazyTeamCard && experimentOn('teams'));
+  const plain = (question: Asked) => !question.secret && !question.setting && !question.agentSetting && !question.decision && !question.mailAccess;
   const openId = $derived(phone.current && questionOpen && shown && shown.id === shownId && plain(shown) ? shown.id : null);
   $effect(() => {
     const id = openId;
@@ -183,11 +180,11 @@
       {/if}
       {#if !plain(shown)}
       <div class="activity-row question-row">
-        {#if shown.secret}<KeyRound size={16} />{:else if shown.setting?.kind === 'bot'}<Bot size={16} />{:else if shown.setting}<Settings2 size={16} />{:else if shown.agentSetting}<Bot size={16} />{:else if shown.decision}<Scale size={16} />{:else if shown.mailAccess}<Mail size={16} />{:else if shown.team}<Users size={16} />{:else}<MessageCircleQuestionMark size={16} />{/if}
+        {#if shown.secret}<KeyRound size={16} />{:else if shown.setting?.kind === 'bot'}<Bot size={16} />{:else if shown.setting}<Settings2 size={16} />{:else if shown.agentSetting}<Bot size={16} />{:else if shown.decision}<Scale size={16} />{:else if shown.mailAccess}<Mail size={16} />{:else}<MessageCircleQuestionMark size={16} />{/if}
         <button type="button" class="ghost objective question-toggle" aria-expanded={questionOpen}
           title={foldTitle(shown.id)} data-testid="activity-question-toggle"
           onclick={() => toggleQuestion(shown!.id)}>
-          <span class="question-line ui-label">{shown.secret ? shown.secret.name : questionOpen ? (shown.setting ? settingHeading(shown.setting) : shown.agentSetting ? fill(strings.agentSettingRequest.heading, { name: shown.agentSetting.agentName }) : shown.decision ? strings.decisions.heading : shown.mailAccess ? strings.mailAccess.heading : shown.team ? teamHeading(shown.team) : strings.chat.questionAsyncHeading) : shown.text}</span>
+          <span class="question-line ui-label">{shown.secret ? shown.secret.name : questionOpen ? (shown.setting ? settingHeading(shown.setting) : shown.agentSetting ? fill(strings.agentSettingRequest.heading, { name: shown.agentSetting.agentName }) : shown.decision ? strings.decisions.heading : shown.mailAccess ? strings.mailAccess.heading : strings.chat.questionAsyncHeading) : shown.text}</span>
           <ChevronDown size={16} class={questionOpen && !phone.current ? 'turned' : ''} />
         </button>
         {#if shown.secret}
@@ -221,10 +218,6 @@
           {:else if question.mailAccess}
           <MailAccessCard {store} ask={question.mailAccess} answer={null} pending docked
             respond={(optionId) => store.answerQuestion(question.threadId, question.id, [optionId])} />
-          {:else if question.team && lazyTeamCard && experimentOn('teams')}
-          {@const team = question.team}
-          <Deferred part={lazyTeamCard}>{#snippet children(TeamCard)}<TeamCard {store} questionId={question.id} text={question.text} {team} answer={null} pending docked
-            respond={(optionId) => store.answerQuestion(question.threadId, question.id, [optionId])} />{/snippet}</Deferred>
           {:else if question.setting?.kind === 'bot'}
           <BotRequestCard {store} threadId={question.threadId} questionId={question.id} setting={question.setting} answer={null} pending docked
             respond={(optionId) => store.answerQuestion(question.threadId, question.id, [optionId])} />
@@ -301,7 +294,7 @@
   .asked:not([hidden]) > :global(*) { flex: none; }
   /* The card under a folded head: out of the layout, still mounted. */
   .held:not([hidden]) { display: contents; }
-  /* A setting, bot, team or secret card taller than the cap scrolls inside it rather than losing its pair under the edge. */
+  /* A setting, bot or secret card taller than the cap scrolls inside it rather than losing its pair under the edge. */
   .held:not([hidden]) > :global(*) { min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .asked:not([hidden]) > :global(.question.docked) { flex: 0 1 auto; min-height: 0; }
   /* A subagent's alert and a question: a hairline parts them. */

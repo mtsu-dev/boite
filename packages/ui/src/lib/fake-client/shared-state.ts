@@ -33,8 +33,6 @@ interface State {
   workerScopes: Map<string,string>;
   workerRevisions: Map<string,number>;
   workerJobs: Map<string,string>;
-  checkClaim?: (shared:SharedProject,source:import('@boite/contracts').SharedThreadRef,claimId:string)=>void;
-  stopClaim?: (sharedId:string,claimId:string,worker:import('@boite/contracts').SharedThreadRef)=>void;
   hostJob?: (sharedId:string,jobId:string)=>import('@boite/contracts').SharedComputeJob|undefined;
 }
 const states = new WeakMap<FakeContext, State>();

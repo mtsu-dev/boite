@@ -238,7 +238,7 @@
             <span class="ui-label">{parentTitle}</span>
           </button>
           <span class="crumb-sep" aria-hidden="true">/</span>
-        {:else if projectLabel && !mobile.current && !thread.teamId && !thread.councilId}
+        {:else if projectLabel && !mobile.current && !thread.councilId}
           <button type="button" class="ghost crumb" data-testid="thread-project-crumb" title={fill(strings.thread.backToList, { project: projectLabel })} onclick={() => void backToList()}>
             <span class="ui-label">{projectLabel}</span>
           </button>
@@ -255,12 +255,9 @@
             data-testid="thread-rename-input"
             use:focusOnMount
           />
-        {:else if thread.teamId}
-          <!-- A team's chat takes its team's name and no thread action: the core refuses them on a chat that runs no agent. -->
-          <span class="title team" data-testid="thread-title" title={thread.title}><UsersRound size={15} strokeWidth={1.75} /><span class="ui-label">{thread.title}</span></span>
         {:else if thread.councilId}
-          <!-- A council's salon runs no agent either: its title is the council's, and it has no thread action. -->
-          <span class="title team" data-testid="thread-title" title={threadTitle(thread)}><MessagesSquare size={15} strokeWidth={1.75} /><span class="ui-label">{threadTitle(thread)}</span></span>
+          <!-- A council's salon runs no agent: its title is the council's, and it has no thread action. -->
+          <span class="title council" data-testid="thread-title" title={threadTitle(thread)}><MessagesSquare size={15} strokeWidth={1.75} /><span class="ui-label">{threadTitle(thread)}</span></span>
         {:else}
           <button
             type="button"
@@ -393,8 +390,8 @@
   }
 
   .title > .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .title.team { gap: 6px; margin-left: 0; }
-  .title.team > :global(svg) { flex: none; color: var(--color-muted-foreground); }
+  .title.council { gap: 6px; margin-left: 0; }
+  .title.council > :global(svg) { flex: none; color: var(--color-muted-foreground); }
 
   /* The field's 1 px border and 10 px padding stand left of its text, so the text starts where the title's did. */
   .rename {
@@ -479,8 +476,8 @@
     /* The row's room, never more: the panel door and the chips after it stay clear of the field. */
     .rename { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The thread's title button gives way to its menu; a team's name has no menu and stays. */
-    .title:not(.team) { display: none; }
-    .title.team { max-width: none; }
+    .title:not(.council) { display: none; }
+    .title.council { max-width: none; }
     /* Back, the title, then the menu at the row's end, whatever the header draws between. */
     .title-menu { order: 1; }
     /* Full touch target on phone so the thread menu is easy to hit with a thumb. */

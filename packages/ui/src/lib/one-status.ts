@@ -15,7 +15,7 @@ export function inStrip(store: Store, agent: DelegatedAgent): boolean {
 
 /** A settings, agent setting or team card the agent stopped for keeps its own card; any other question docks. */
 function docks(ask: { async?: boolean; setting?: unknown; agentSetting?: unknown; team?: unknown }): boolean {
-  return ask.async === true || !(ask.setting || ask.agentSetting || ask.team);
+  return ask.async === true || !(ask.setting || ask.agentSetting);
 }
 
 /** The thread on screen has a question waiting at the top of its composer (`ThreadDecision`). */

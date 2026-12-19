@@ -4,8 +4,7 @@ import { test } from '../../test/fake-client';
 import { AgentsView, agentOfThread, agentRows, openAgent } from '../../lib/agents.svelte';
 import { rightPanel } from '../../lib/right-panel.svelte';
 import { strings } from '../../lib/strings';
-import { newBot, newTeam } from '../../lib/agents-view.svelte';
-import { setExperiment } from '../../lib/experiments';
+import { newBot } from '../../lib/agents-view.svelte';
 import AgentsPage from './AgentsPage.svelte';
 import AgentDesk from './AgentDesk.svelte';
 import SidebarMochis from '../SidebarMochis.svelte';
@@ -198,14 +197,6 @@ test("a desktop's Mochis page is the open mochi's conversation, the list left to
     await view.refresh();
     await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=titlebar] [data-testid=agent-header]')).not.toBeNull(); });
     expect(agentsChat.shown).toBe(true);
-    // The New team form over the conversation: not on screen for the screen's hold until it closes.
-    setExperiment('teams', true);
-    newTeam(store);
-    await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=team-dialog]')).not.toBeNull(); });
-    expect(agentsChat.shown).toBe(false);
-    document.querySelector<HTMLButtonElement>('[data-testid=team-dialog-close]')!.click();
-    await vi.waitFor(() => { flushSync(); expect(agentsChat.shown).toBe(true); });
-    setExperiment('teams', false);
 
     // No list of its own: the mochis sit at the sidebar's head, which stays.
     expect(document.querySelector('.agents-rail')).toBeNull();

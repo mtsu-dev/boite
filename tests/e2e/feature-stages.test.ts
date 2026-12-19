@@ -8,7 +8,7 @@ import { startUi } from './lib/ui.ts';
 /*
  * The stages of `EXPERIMENT_STAGES` as a person meets them: a Dev build has
  * an Experiments page with device switches off until chosen, a Release
- * has no such page, the five features that were experiments have no gate
+ * has no such page, features that graduated have no gate
  * left, and Bots are there on a profile that stored nothing. The in-memory
  * core says its version (`?fake=1&version=`), the way a real hello does.
  */
@@ -55,7 +55,6 @@ for (const [name, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
     expect(await page.evaluate(`[...document.querySelectorAll('[data-testid="experiments-page"] input[data-testid^="experiment-"]')].map((node) => [node.dataset.testid, node.checked])`)).toEqual([
       // This device's switches come first, in their card, then the machine's.
       ['experiment-draft-backdrop', false],
-      ['experiment-teams', false],
       ['experiment-session-import', false],
       ['experiment-work-details', false],
       ['experiment-design', false],
@@ -88,6 +87,10 @@ for (const [name, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
         await page.waitFor(`(() => { const box = document.querySelector('[data-testid="settings-family"][data-family="advanced"]').getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; })()`);
       }
       await capture(`${build.toLowerCase()}-settings-${name}.png`);
+      // A new owner can opt into background compaction directly in System.
+      await page.evaluate(`window.__boiteTest.workspace.active.showSettings('advanced', 'background-compaction')`);
+      await page.waitFor(`document.querySelector('[data-testid="background-compaction-on"]')?.getBoundingClientRect().width > 0`);
+      expect(await page.evaluate(`document.querySelector('[data-testid="background-compaction-on"]').checked`)).toBe(false);
       await page.evaluate(`localStorage.removeItem('boite.experiments.build')`);
     }, 60000);
   }

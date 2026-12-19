@@ -202,8 +202,8 @@ plugins granted that domain reach it with no change of their own.
 | `projects.write` | Adds a folder as a project, renames or archives one. |
 | `todos.read` | Project todos, read only. |
 | `todos.write` | Adds, updates and removes todos. |
-| `agents.read` | Agents, delegations, workflows, teams and councils, read only. |
-| `agents.write` | Opens agents, posts to teams and councils, sends and stops delegations, controls workflows. |
+| `agents.read` | Agents, delegations, workflows and councils, read only. |
+| `agents.write` | Opens agents, posts to councils, sends and stops delegations, controls workflows. |
 | `files.read` | Git status and diffs, the files of a project and their content. |
 | `questions.write` | Answers the cards agents wait on, permission requests included: shown in red at install, since it answers in the owner's name. |
 | `screens.read` | The devices, windows and remote browser Boite shows, their frames included. |
