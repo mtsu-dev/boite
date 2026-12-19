@@ -468,8 +468,11 @@ The `project-categories` app switch, in Nightly and Dev, changes the Projects
 view in the custom order only (`categoriesShown` in
 `packages/ui/src/lib/project-categories.svelte.ts`): the Working and Inactive
 sections and the No conversations shelf give way to the owner's categories.
-Projects in none are drawn first as plain cards, then each category as a
-`ProjectCardsSection` of kind `category`, then the archived shelf. The in-card
+Each category is drawn as a `ProjectCardsSection` of kind `category`, then
+the projects in none (`looseGroup`) in a `loose` section of that kind named
+No category, keyed `''` for its fold and as a drop target but never dragged,
+then the archived shelf. With no category yet, the projects in none stay plain
+cards. The in-card
 working fold (`groupWorking`) stays; the Inactive grouping toggle is hidden.
 Recent order and the switch off draw the old sections.
 
@@ -500,7 +503,9 @@ project count and the `projectRollup` of its threads, as a folded card does.
 Without a mouse: the project menu's Category submenu places a project or makes
 a new category, and the category menu (its button or right-click) renames,
 moves up or down and deletes. On a computer a project dragged onto a category
-head joins it, and a category head drags to reorder. The phone groups the
+head joins it, and so does one dropped on an open category's body away from its
+cards (`categoryAt` in `lib/project-drag.svelte.ts`); a card itself places it by
+the insertion line. A category head drags to reorder. The phone groups the
 same way and edits through the menus only.
 
 ## Codex Computer Use

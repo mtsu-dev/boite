@@ -36,7 +36,7 @@ export interface CategoryGroup {
 }
 
 export interface Categorized {
-  /** The projects in no category, drawn above the categories. */
+  /** The projects in no category, drawn under the categories. */
   loose: ProjectEntry[];
   categories: CategoryGroup[];
 }
@@ -66,9 +66,18 @@ export function categorize(entries: readonly ProjectEntry[], stores: readonly St
   return { loose, categories: [...groups.values()] };
 }
 
-/** The projects in drawn order: the loose ones, then each category's. */
+/** The projects in drawn order: each category's, then the loose ones. */
 export function categorizedOrder(grouped: Categorized): ProjectEntry[] {
-  return [...grouped.loose, ...grouped.categories.flatMap(group => group.entries)];
+  return [...grouped.categories.flatMap(group => group.entries), ...grouped.loose];
+}
+
+/**
+ * The projects in no category as a fold of their own, under the categories,
+ * keyed '' (no category name trims to it); null while there is no category to
+ * set them apart from, or none of them.
+ */
+export function looseGroup(grouped: Categorized): CategoryGroup | null {
+  return grouped.categories.length > 0 && grouped.loose.length > 0 ? { key: '', name: strings.sidebar.noCategory, entries: grouped.loose } : null;
 }
 
 /** What a folded category's head says beside its count: the most urgent state among its projects' threads, as a folded card's mark. */

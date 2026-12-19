@@ -104,7 +104,7 @@ test('in the custom order, categories replace the automatic sections; a folded o
   expect(categories()).toEqual([]);
   expect(document.querySelector('[data-testid=project-shelf]')).not.toBeNull();
 
-  // Custom order: loose projects first, then each category in its order; no automatic section.
+  // Custom order: each category in its order, then the loose projects in a No category fold; no automatic section.
   projectView.order = 'manual';
   await waitFor(() => categories().length === 2);
   expect(categories()).toEqual(['Focus', 'Later']);
@@ -112,6 +112,10 @@ test('in the custom order, categories replace the automatic sections; a folded o
   expect(document.querySelector('[data-testid=working-projects]')).toBeNull();
   expect(document.querySelector('[data-testid=project-shelf]')).toBeNull();
   expect(looseCards()).toEqual(['p-notes']);
+  const loose = document.querySelector<HTMLElement>('[data-testid=loose-projects]')!;
+  expect(loose.querySelector('[data-testid=category-projects-toggle]')?.textContent).toContain('No category');
+  const lastCategory = [...document.querySelectorAll('[data-testid=category-projects]')].at(-1)!;
+  expect(lastCategory.compareDocumentPosition(loose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(inCategory('Focus')).toEqual(['p-boite']);
   expect(inCategory('Later')!.sort()).toEqual([empty.id, resting.id].sort());
 
@@ -164,7 +168,7 @@ test('the project menu puts a project in a category, makes a new one, and takes 
   await pick('[data-value=up]');
   await waitFor(() => categories().join() === 'Focus,Side quests,Later');
 
-  // Project menu > Category > No category: the card goes back above the categories.
+  // Project menu > Category > No category: the card goes back under the categories.
   document.querySelector<HTMLButtonElement>('section[data-project-id=p-notes] [data-testid=project-menu]')!.click();
   await pick('[data-value=category]');
   await pick('[data-value=category-none]');

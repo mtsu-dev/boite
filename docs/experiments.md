@@ -69,16 +69,17 @@ custom order. The recent order does not change.
 
 - **Place a project:** open its menu and pick a category under Category, or
   No category to take it out. On a computer you can also drag the project
-  onto a category's name.
+  onto a category's name, or into an open category, its empty space included.
 - **Fold a category:** click its name. A folded category shows how many
   projects it holds and the mark of the most urgent conversation inside, for
   example one waiting for you. Each device remembers its own folds.
 - **Rename, move or delete a category:** use the button beside its name, or
   right-click the name. Move up and Move down change the order. On a computer
   you can also drag the name. Deleting a category keeps its projects and puts
-  them back above the categories.
+  them back under the categories.
 
-Projects in no category sit above the categories. Archived projects keep
+Projects in no category sit under the categories, in a No category fold you
+can close like the others. Archived projects keep
 their shelf at the bottom. Group working conversations still folds the
 working conversations inside each project. Group inactive projects is hidden
 while categories are shown.
