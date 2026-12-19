@@ -138,7 +138,7 @@ linux('a held root command is a once-only card no mode answers, and the owner an
   const shared = await card(client, threadId);
   expect(shared.input).toMatchObject({ cwd_shared: true });
   expect(shared.description).toContain(`from $'/home/x\\u202e',`);
-  expect(shared.description).toContain('Another account than root can change that folder');
+  expect(shared.description).toStartWith('Another account than root can change that folder');
 });
 
 linux('osd ending a request, a lost connection and an unknown thread close the card or draw none, without running anything', async () => {
@@ -183,4 +183,6 @@ test('an argv reads as one shell line, quoted only where needed, nothing in it h
   expect(shellLine(['rm', 'cod\u202Egnp.sh'])).toBe(`rm $'cod\\u202egnp.sh'`);
   expect(shellLine(['rm', '-rf', '/\u200B', "it's\u00A0x\\"])).toBe(`rm -rf $'/\\u200b' $'it\\'s\\u00a0x\\\\'`);
   expect(shellLine(['echo', 'tab\there', '\x1b[2J'])).toBe(`echo $'tab\\there' $'\\x1b[2J'`);
+  // A variation selector, a tag beyond U+FFFF (bash's \U and 8 digits) and a look-alike letter.
+  expect(shellLine(['cp', 'conf\uFE0F', 'x\u{E0061}', '\u0430dmin'])).toBe(`cp $'conf\\ufe0f' $'x\\U000e0061' $'\\u0430dmin'`);
 });

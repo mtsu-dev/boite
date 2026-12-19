@@ -78,7 +78,7 @@ test('a root command on BoiteOS offers only once or deny, and says it runs as ro
     props: {
       toolName: 'RootCommand',
       decision: null,
-      request: { id: 'r1', toolName: 'RootCommand', input: { command: 'systemctl restart nginx' }, folder: '/etc' } as never,
+      request: { id: 'r1', toolName: 'RootCommand', input: { command: 'systemctl restart nginx' }, folder: '/etc', description: 'Another account than root can change that folder. As root on this machine, from /etc.' } as never,
       answer: (...args: unknown[]) => { sent.push(args); return undefined; }
     }
   });
@@ -87,6 +87,8 @@ test('a root command on BoiteOS offers only once or deny, and says it runs as ro
   expect(pair.map((entry) => entry.dataset.testid)).toEqual(['permission-deny', 'permission-allow']);
   expect(document.querySelector('[data-testid=permission-card]')?.textContent).toContain('Run a command as root on this machine');
   expect(document.querySelector('[data-testid=permission-card]')?.textContent).toContain('systemctl restart nginx');
+  // Its reason carries the folder warning: shown whole, never clamped to three lines.
+  expect(document.querySelector('[data-testid=permission-why]')?.classList.contains('whole')).toBe(true);
   button('permission-allow').click();
   expect(sent).toEqual([['allow']]);
 });

@@ -38,11 +38,14 @@ Each `ask` becomes a permission request with the tool name `RootCommand`
 running turn, or under its last turn. Its input carries the command as a
 shell line, the argv, the folder, the time limit and the BoiteOS thread.
 
-- A word holding a line break, a control, a bidi or zero-width character, or
-  a space other than the plain one is written as bash's `$'...'` with each of
-  them escaped, so the card shows the whole command.
-- A folder another account can change is said on the card: what it holds
-  may differ when the command runs.
+- A word holding anything outside printable ASCII (a line break, a control,
+  a bidi, zero-width or variation character, a tag, another space, a letter
+  that looks like an ASCII one) is written as bash's `$'...'` with each of them
+  escaped (`\xHH`, `\uHHHH`, `\UHHHHHHHH`), so the card shows the whole
+  command and bash reads back the same characters.
+- A folder another account can change is said first on the card: what it
+  holds may differ when the command runs. The card shows that reason whole,
+  never cut to three lines.
 
 - It is answered once. `permissions.answer` refuses `always` for it, and the
   card offers only Deny and Allow once.

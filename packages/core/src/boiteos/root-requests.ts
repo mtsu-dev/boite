@@ -53,20 +53,22 @@ interface OpenCard {
 const OSD_ID = /^r\d{1,20}$/;
 const SAFE_WORD = /^[\w@%+=:,./-]+$/;
 /**
- * What a card would draw unseen or out of place: line breaks and other controls, bidi overrides
- * and isolates, zero-width and other invisible format characters, line and paragraph separators,
- * spaces other than the plain one and the blank fillers.
+ * What a card could draw unseen, out of place or as a look-alike: everything outside printable
+ * ASCII (controls, bidi and zero-width characters, variation selectors, tags, other spaces, and
+ * letters that look like ASCII ones). Rare in a root command, so written out whenever present.
  */
-const HIDDEN_CHARS = '\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\u115f\\u1160\\u3164\\uffa0';
-const HIDDEN = new RegExp(`[${HIDDEN_CHARS}]`, 'u');
-const HIDDEN_ALL = new RegExp(`[${HIDDEN_CHARS}]`, 'gu');
+const HIDDEN = /[^\x20-\x7e]/u;
+const HIDDEN_ALL = /[^\x20-\x7e]/gu;
 const ESCAPES: Record<string, string> = { '\n': '\\n', '\t': '\\t', '\r': '\\r' };
 
 /** A word with hidden characters, written as bash's `$'...'` with each of them escaped. */
 function escaped(word: string): string {
   const body = word.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(HIDDEN_ALL, char => {
     const code = char.codePointAt(0)!;
-    return ESCAPES[char] ?? (code < 0x80 ? `\\x${code.toString(16).padStart(2, '0')}` : `\\u${code.toString(16).padStart(4, '0')}`);
+    // bash reads at most 2, 4 and 8 hex digits after \x, \u and \U.
+    if (ESCAPES[char]) return ESCAPES[char];
+    const hex = code.toString(16);
+    return code < 0x80 ? `\\x${hex.padStart(2, '0')}` : code <= 0xffff ? `\\u${hex.padStart(4, '0')}` : `\\U${hex.padStart(8, '0')}`;
   });
   return `$'${body}'`;
 }
@@ -227,8 +229,9 @@ export class RootRequests {
     const command = shellLine(ask.argv);
     const cwd = shellWord(ask.cwd);
     const input = { command, argv: ask.argv, cwd: ask.cwd, cwd_shared: ask.cwd_shared, timeout_secs: ask.timeout_secs, sandbox: ask.thread };
-    const shared = ask.cwd_shared ? ' Another account than root can change that folder, so what it holds may differ when it runs.' : '';
-    const description = `As root on this machine, from ${cwd}, for at most ${ask.timeout_secs} s. It runs once, only if you allow it.${shared}`;
+    // The warning first: it must not be the part a narrow card leaves out.
+    const shared = ask.cwd_shared ? 'Another account than root can change that folder, so what it holds may differ when it runs. ' : '';
+    const description = `${shared}As root on this machine, from ${cwd}, for at most ${ask.timeout_secs} s. It runs once, only if you allow it.`;
     const ticket = this.#core.threads.cards.requestPermission(thread, turn, ROOT_COMMAND_TOOL, input, description);
     if (!this.#core.threads.cards.listPermissions(thread.id).some(request => request.id === ticket.requestId)) {
       // Denied without a card (a council member, a pass run apart, a conversation that runs no tool).

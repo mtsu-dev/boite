@@ -119,7 +119,8 @@
       <button type="button" class="ghost small" data-testid="permission-open-asker" title={fill(strings.activity.openSubagentHint, { title: asker.title })} onclick={asker.open}><span class="ui-label">{strings.activity.openSubagent}</span></button>
     </p>
   {/if}
-  {#if why}<p class="why" data-testid="permission-why"><CodeText text={why} /></p>{/if}
+  <!-- A root command's reason holds its folder and any warning about it: never cut. -->
+  {#if why}<p class="why" class:whole={onceOnly} data-testid="permission-why"><CodeText text={why} /></p>{/if}
   {#if subjectBlock}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <pre class="mono command" data-testid="permission-subject" tabindex="0"><CommandWords text={subjectBlock} /></pre>
@@ -199,6 +200,7 @@
   .asker button { flex: none; margin-left: auto; }
   /* The agent's own words for the call, first: three lines at most, the rest in the raw input. */
   .why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; padding: 0 14px 8px; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 20px; overflow-wrap: anywhere; }
+  .why.whole { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
   /* The command whole in a code block: wrapped at its spaces (CommandWords), about seven lines, then it scrolls. */
   .command { margin: 0 12px 12px; padding: 8px 10px; max-height: 148px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-code-background); color: var(--color-foreground); font-size: var(--text-meta); line-height: 19px; white-space: pre-wrap; scrollbar-width: thin; }
   .command:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
