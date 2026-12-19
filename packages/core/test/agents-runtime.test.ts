@@ -456,7 +456,7 @@ test('a turn the core starts by itself meets the pause and the budget: held with
   const held = () => lines(threadId).filter(text => text.startsWith('Held the turn its background work asked for'));
   expect(held()).toEqual(['Held the turn its background work asked for: mochis are paused. It runs once mochis resume.']);
   // Every other way the core starts a turn by itself meets the same gate.
-  for (const origin of [{ kind: 'coordination' }, { kind: 'delegation' }, { kind: 'goal-check' }, { kind: 'pull-request' }, { kind: 'resume', reason: 'carry-on', requestId: 'auto-continue_trn_x' }] as const) {
+  for (const origin of [{ kind: 'coordination' }, { kind: 'delegation' }, { kind: 'pull-request' }, { kind: 'resume', reason: 'carry-on', requestId: 'auto-continue_trn_x' }] as const) {
     let error: unknown = null;
     try { h.core.threads.startTurn(threadId, 'autonomous', origin); } catch (caught) { error = caught; }
     expect(isAgentHeld(error)).toBe(true);

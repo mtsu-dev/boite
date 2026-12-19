@@ -43,7 +43,7 @@ export type TurnOrigin =
   /** `followUp`: whoever delegated this thread's work writes to it again, as opposed to its own agents reporting or Boite running a step. */
   /** `opensRequest`: a report on work asked while the thread was at rest, such as a council the owner started between turns. */
   | Keyed & { kind: 'delegation'; followUp?: true; workflowSummary?: true; opensRequest?: true }
-  | Keyed & { kind: 'goal-check' | 'background' | 'pull-request' | 'routine' | 'event' };
+  | Keyed & { kind: 'background' | 'pull-request' | 'routine' | 'event' };
 
 export interface StartTurnOptions {
   /** Refuses the start when the thread's agent selection changed since the client read it. */
@@ -69,11 +69,10 @@ export type TurnOperation = NonNullable<Turn['execution']>['operation'];
 
 export const USER_ORIGIN: TurnOrigin = { kind: 'user' };
 
-/** The operation stored on the turn. A goal check runs on its tracker, a delegated child, so it counts as delegation. */
+/** The operation stored on the turn. */
 export function originOperation(origin: TurnOrigin): TurnOperation | undefined {
   switch (origin.kind) {
     case 'user': case 'goal': case 'spawned': return undefined;
-    case 'goal-check': return 'delegation';
     default: return origin.kind;
   }
 }
@@ -99,7 +98,6 @@ export function autonomousSource(origin: TurnOrigin): AutonomousSource | null {
     case 'goal': return 'goal';
     case 'coordination': return 'coordination';
     case 'background': case 'delegation': case 'pull-request': return origin.kind;
-    case 'goal-check': return 'delegation';
     case 'resume': return origin.reason === 'handoff' || origin.reason === 'delegation-restart' || origin.reason === 'manual' ? null : 'resume';
     default: return null;
   }

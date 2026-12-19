@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EXPERIMENT_IDS, EXPERIMENT_STAGES, FEATURE_CUTS, buildKindOf, effectiveExperiments, experimentRefusal, experimentStartRefusal, featureCompiled, featureDefines, featureFlag, featureMarker, stageRuns, isReleaseVersion, listedExperiments, testBuildVersion, withFinished, type ClientPreferences, type ExperimentId } from '@boite/contracts';
+import { EXPERIMENT_SETTINGS, EXPERIMENT_IDS, EXPERIMENT_STAGES, FEATURE_CUTS, buildKindOf, effectiveExperiments, experimentRefusal, experimentStartRefusal, featureCompiled, featureDefines, featureFlag, featureMarker, stageRuns, isReleaseVersion, listedExperiments, testBuildVersion, withFinished, type ClientPreferences, type ExperimentId } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { echoThread, startTestCore, type TestCore } from './harness.ts';
 
@@ -136,6 +136,12 @@ test('a Release refuses cards for finished and Nightly experiments, and still of
   expect(read.settings.filter(setting => setting.key.startsWith('experiment.'))).toEqual([]);
   const asked = await owner.call('settings.request', { threadId, reason: 'Try the background', key: 'experiment.draft-backdrop', value: true }).catch((error: Error) => error.message);
   expect(asked).toContain(`experiment.draft-backdrop runs in Nightly and Dev builds only, and this machine runs a Release (${RELEASE})`);
+  for (const [id, key] of Object.entries(EXPERIMENT_SETTINGS)) {
+    expect(read.settings.some(setting => setting.key === key)).toBe(false);
+    const denial = await owner.call('settings.request', { threadId, key, value: true, reason: 'Enable the experiment' }).catch((error: unknown) => error);
+    expect(denial).toHaveProperty('message', experimentStartRefusal(id as ExperimentId, RELEASE));
+    expect(denial).toHaveProperty('rpc.data.reason', 'experiment-off');
+  }
   expect(read.settings.find(setting => setting.key === 'backgroundCompaction')).toMatchObject({ value: false, page: 'advanced', section: 'background-compaction' });
   expect(read.settings.find(setting => setting.key === 'cacheKeepalive')).toMatchObject({ value: null, page: 'advanced', section: 'cache-keepalive' });
 
@@ -185,6 +191,8 @@ test('a Release save preserves the Nightly choice for an experimental setting', 
 
   const release = await core(RELEASE, dataDir);
   owner = await release.connect();
+  const { threadId } = await echoThread(release, owner);
+  expect(await owner.call('devices.list', { threadId })).toMatchObject({ liveStream: false });
   expect(await owner.call('settings.get', {})).toMatchObject({ deviceStream: false, backgroundCompaction: true, compactionByType: { bot: { backgroundCompaction: true } } });
   await owner.call('settings.set', { deviceStream: false, backgroundCompaction: false, compactionByType: { bot: { autoCompact: null, backgroundCompaction: false } } });
   expect(release.core.settings.stored()).toMatchObject({ deviceStream: true, backgroundCompaction: false, cacheKeepalive: { hours: 2 }, compactionByType: { bot: { backgroundCompaction: false } } });

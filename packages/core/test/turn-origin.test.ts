@@ -15,7 +15,6 @@ test('a turn\'s operation, voice and autonomous source follow from its origin ki
     [{ kind: 'resume', reason: 'handoff', requestId: 'any' }, 'resume', false, null],
     [{ kind: 'resume', reason: 'delegation-restart' }, 'resume', false, null],
     [{ kind: 'delegation' }, 'delegation', false, 'delegation'],
-    [{ kind: 'goal-check' }, 'delegation', false, 'delegation'],
     [{ kind: 'coordination' }, 'coordination', false, 'coordination'],
     [{ kind: 'background' }, 'background', false, 'background'],
     [{ kind: 'pull-request' }, 'pull-request', false, 'pull-request'],
