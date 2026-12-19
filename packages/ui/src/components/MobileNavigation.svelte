@@ -64,6 +64,7 @@
   import EmptyState from './EmptyState.svelte';
   import ActivityFilters from './ActivityFilters.svelte';
   import ActivityUpdates from './ActivityUpdates.svelte';
+  import ActivityFile from './ActivityFile.svelte';
   import { threadsNeedingYou } from '../lib/app-rail';
   import { needsUser, projectRollup, threadState } from '../lib/thread-state';
   import { foldQuiet } from '../lib/card-fold';
@@ -586,6 +587,7 @@
       {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
         {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.mobile.feed.needs}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
+        {#if inbox.kind === 'all'}<ActivityFile rows={readable} />{/if}
       </div>{/if}
       <ActivityFilters {needs} contacts={asked ? inbox.contacts : 0} />
       <div class="feed-tiles">
@@ -594,7 +596,7 @@
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>
       {#if inbox.kind === 'all' && updates.length > 0}
-      <ActivityUpdates rows={readable} />
+      <ActivityUpdates />
       <div class="feed-tiles"><WindowList items={updates} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity-updates')}>
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>

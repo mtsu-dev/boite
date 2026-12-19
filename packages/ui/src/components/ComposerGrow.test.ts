@@ -66,7 +66,7 @@ test('a box that sizes itself reads no height on a keystroke', async () => {
 
 test('without field-sizing a keystroke measures the composer once, a preview insertion still measures it', async () => {
   const supports = CSS.supports.bind(CSS) as (...args: string[]) => boolean;
-  vi.spyOn(CSS, 'supports').mockImplementation(((...args: string[]) => args[0] === 'field-sizing' ? false : supports(...args)) as typeof CSS.supports);
+  vi.spyOn(CSS, 'supports').mockImplementation(((...args: string[]) => args[0] === 'field-sizing' || args[0] === 'scrollbar-gutter' ? false : supports(...args)) as typeof CSS.supports);
   const field = await openComposer();
   let measures = 0;
   Object.defineProperty(field, 'scrollHeight', { configurable: true, get: () => { measures += 1; return 40; } });
@@ -82,7 +82,7 @@ test('without field-sizing a keystroke measures the composer once, a preview ins
     expect(measures).toBe(1);
   }
 
-  // The paint layer over the field stretches with it and leaves out the scrollbar the measure read.
+  // Without a stable gutter the paint layer over the field stretches with it and leaves out the scrollbar the measure read.
   Object.defineProperty(field, 'offsetWidth', { configurable: true, get: () => 629 });
   Object.defineProperty(field, 'clientWidth', { configurable: true, get: () => 612 });
   field.value = '/loop 2 check';
@@ -147,4 +147,18 @@ test('only an edit that added characters and removed none counts as growing', ()
   expect(addedOnly('the quick', 'the brown fox')).toBe(false);
   expect(addedOnly('the quick', 'the quick')).toBe(false);
   expect(addedOnly('', 'a')).toBe(true);
+});
+
+test('where both keep a scrollbar\'s room, the paint layer wraps at the field\'s own width and reads no gutter', async () => {
+  const supports = CSS.supports.bind(CSS) as (...args: string[]) => boolean;
+  vi.spyOn(CSS, 'supports').mockImplementation(((...args: string[]) => args[0] === 'scrollbar-gutter' ? args[1] === 'stable' : supports(...args)) as typeof CSS.supports);
+  const field = await openComposer();
+  // A gutter read at a stale moment, or rounded to whole pixels, put the painted words a line apart from the caret.
+  Object.defineProperty(field, 'offsetWidth', { configurable: true, get: () => 629 });
+  Object.defineProperty(field, 'clientWidth', { configurable: true, get: () => 612 });
+  field.focus();
+  field.value = '/loop 2 check';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(document.querySelector<HTMLElement>('[data-testid=composer-highlight]')?.style.right).toBe('0px');
 });

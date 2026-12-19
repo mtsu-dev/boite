@@ -192,6 +192,8 @@
   /* The hint is one line at any width: a box sized to its content would grow a second line for it. */
   textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .input-paint { max-height: none; }
+  /* Both keep a scrollbar's room, shown or not: the paint wraps at the field's width by construction, never at a measured copy of it (lib/composer-size.ts). */
+  @supports (scrollbar-gutter: stable) { textarea, .input-highlight, .input-ghost { scrollbar-gutter: stable; } }
   @supports (field-sizing: content) { textarea { field-sizing: content; max-height: min(200px, 30dvh, calc(8lh + 16px)); max-height: calc(round(down, min(200px, 30dvh, calc(8lh + 16px)) - var(--composer-input-top, 12px), 1lh) + var(--composer-input-top, 12px)); } }
 
   /* The strip leaves its own gap. Scrolling the field must not add a partial line of padding. */

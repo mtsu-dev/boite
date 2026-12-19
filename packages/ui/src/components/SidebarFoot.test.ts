@@ -44,7 +44,7 @@ const marked = (call: { mock: { calls: unknown[][] } }) => call.mock.calls
   .filter(([method]) => method === 'threads.markRead')
   .map(([, params]) => (params as { threadId: string }).threadId);
 
-test("a middle click on the list foot's Activity clears the finished rows on every machine and leaves the rest", async () => {
+test("a middle click on the list foot's Activity clears the finished rows and the failures on every machine and leaves the rest", async () => {
   const [local, remote] = [await machine('local'), await machine('home')];
   workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
   workspace.active = local;
@@ -69,15 +69,15 @@ test("a middle click on the list foot's Activity clears the finished rows on eve
   await settle();
   // Activity does not open.
   expect(inbox.open).toBe(false);
-  // Each machine's own core is told about its finish alone, the same id on both since ids collide between machines.
-  for (const call of calls) expect(marked(call)).toEqual(['t-descriptors']);
+  // Each machine's own core is told about its finish and its failure alone, the same ids on both since ids collide between machines.
+  for (const call of calls) expect(marked(call).sort()).toEqual(['t-descriptors', 't-trace']);
   for (const store of stores) {
     const unread = (id: string) => store.threads.find(thread => thread.id === id)!.unread;
-    expect([unread('t-descriptors'), unread('t-trace')]).toEqual([false, true]);
+    expect([unread('t-descriptors'), unread('t-trace')]).toEqual([false, false]);
   }
-  // The failure, the questions and the permissions stay, and so does the badge that counts them.
+  // The questions and the permissions stay; the badge no longer counts the two failures.
   expect({ questions: local.pendingQuestions.length, permissions: local.pendingPermissions.length }).toEqual(asks);
-  expect(badge()).toBe(before);
+  expect(Number(badge())).toBe(Number(before) - 2);
 });
 
 test("the list foot's Activity still opens on a left click and clears nothing", async () => {
