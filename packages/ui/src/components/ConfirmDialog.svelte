@@ -23,7 +23,7 @@
     held = current;
     overlay.show();
     void tick().then(() => {
-      const target = card?.querySelector<HTMLElement>(current.requiredText !== undefined || current.initialText !== undefined ? '[data-testid=confirm-name]' : current.note ? '[data-testid=confirm-note]' : current.danger ? '[data-cancel]' : '[data-confirm]');
+      const target = card?.querySelector<HTMLElement>(current.requiredText !== undefined || current.initialText !== undefined ? '[data-testid=confirm-name]' : current.note ? '[data-testid=confirm-note]' : current.danger || current.focusCancel ? '[data-cancel]' : '[data-confirm]');
       focusInitial(target, card);
       if (current.initialText !== undefined && target instanceof HTMLInputElement) target.select();
     });

@@ -290,12 +290,10 @@ test('the header holds the search, opened in place, the new thread and the Setti
   // A short first level, Open in a new tab on top, a new title beside Rename, Hide until later by Archive; with no bot to give it to, the move is a row of its own and the path stays on the desktop.
   const menuValues = () => Array.from(id(`mobile-thread-menu-${threadId}-menu`)?.querySelectorAll<HTMLElement>('[data-value]') ?? []).map(item => item.dataset['value']);
   const first = menuValues();
-  expect(first.length).toBeLessThanOrEqual(10);
-  expect(first[0]).toBe('open-tab');
-  expect(first.indexOf('retitle')).toBe(first.indexOf('rename') + 1);
-  expect(first).toContain('move');
-  expect(first).not.toContain('more');
-  expect(first).not.toContain('copy');
+  expect(first).toEqual([
+    'open-tab', 'rename', 'retitle', 'pin', 'copy-thread-id', 'copy-thread-link',
+    'snooze', 'done', 'archive', 'move', 'delete',
+  ]);
   // No panel in a row's menu: the panels have their own door, beside the title.
   expect(menuValues().filter(value => value?.startsWith('kind:') || value === 'board-toggle')).toEqual([]);
 

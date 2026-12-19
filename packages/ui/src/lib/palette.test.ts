@@ -64,6 +64,13 @@ describe('rankItems', () => {
   });
 });
 
+test('abbreviated commands show the same word starts that matched their label or alias', () => {
+  const commands: PaletteItem[] = [{ id: 'tab', label: 'Open trace tab', kind: 'command', keywords: 'processes load' }];
+  const first = (query: string) => paletteSections(query, commands)[0]!.items[0]!;
+  expect(first('ott').titleRanges).toEqual([{ start: 0, end: 1 }, { start: 5, end: 6 }, { start: 11, end: 12 }]);
+  expect(first('pl').matchedText).toBe('processes load');
+});
+
 describe('scoreFields', () => {
   const boite = [{ text: 'Boite' }, { text: 'm2', penalty: 5 }, { text: '/home/boite/projects/boite', penalty: 15 }];
   const other = [{ text: 'Boite' }, { text: 'PC', penalty: 5 }, { text: 'D:/Dev/boite', penalty: 15 }];

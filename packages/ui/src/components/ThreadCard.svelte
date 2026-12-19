@@ -9,7 +9,7 @@
   import { workspace } from '../lib/workspace.svelte';
   import { contextMenu } from '../lib/context-menu.svelte';
   import { canMove, moveBlocked, pendingLine, startThreadDrag, threadDrag } from '../lib/thread-move.svelte';
-  import { pickThreadAction, threadMenuItems, threadToolItems } from '../lib/thread-menu';
+  import { pickThreadAction, quickThreadItems, threadMenuItems, threadToolItems } from '../lib/thread-menu';
   import { openInTab, tabbable } from '../lib/thread-tab-open';
   import { focusOnMount } from '../lib/actions';
   import { focusComposer } from '../lib/focus';
@@ -31,6 +31,8 @@
   import { ago, exactTime } from '../lib/format';
   import { snoozeBack } from '../lib/snooze';
   import { trackThreadPullRequest } from '../lib/thread-pull-request.svelte';
+  import { typing } from '../lib/undo.svelte';
+  import { doneDestination } from '../lib/thread-removal';
   import { canMarkDone, markDone } from '../lib/recent.svelte';
   import { ThreadRename, commitOnUnmount } from '../lib/thread-rename.svelte';
   import { agentDirectory } from '../lib/agent-directory.svelte';
@@ -122,6 +124,8 @@
   let typedAt = Number.NEGATIVE_INFINITY;
   const TYPING_SPACE_MS = 1000;
   function rowKey(event: KeyboardEvent) {
+    if (event.key === 'Shift' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) keyboardQuick = true;
+    if (event.key === 'Escape' && quick.length) return dismissQuick(event);
     // The pull request mark is no button inside the row's: Alt+Enter on the row opens it.
     if (event.key === 'Enter' && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && pullRequest) {
       event.preventDefault();
@@ -163,7 +167,7 @@
   let movable = $derived(canMove(thread) && !moveBlocked(owner, thread.id));
   function dragStart(event: PointerEvent) {
     // The row's own buttons, its pull request link and an Activity action keep their press: a small drift stays a click.
-    if (event.target instanceof Element && event.target.closest('.work-slot, .actions, .done, .feed-actions, a')) return;
+    if (event.target instanceof Element && event.target.closest('.work-slot, .actions, .done, .quick, .feed-actions, a')) return;
     startThreadDrag(event, owner, { machineId: machine.id, threadId: thread.id, projectId: thread.projectId, movable }, { title: thread.title, providerId: thread.providerId }, workspace.active);
   }
   /** Ctrl or Cmd with the click, or the middle button, opens the thread in a tab beside the one on screen, as a browser does. */
@@ -173,9 +177,51 @@
       && row?.closest('[data-testid=sidebar]')) return void openToWrite();
     void workspace.select(owner, thread.id);
   }
+  let hovered = $state(false);
+  let focused = $state(false);
+  let shift = $state(false);
+  let keyboardQuick = $state(false);
+  const listening = $derived(hovered || focused);
+  const quick = $derived((shift && listening) || keyboardQuick ? quickThreadItems(owner, thread) : []);
+
+  // Listen only while this row can reveal shortcuts. Tab can enter them and release Shift.
+  $effect(() => {
+    if (!listening) return;
+    const down = (event: KeyboardEvent) => {
+      if (event.key === 'Shift' && hovered && !focused && !typing(event.target)
+        && !event.ctrlKey && !event.metaKey && !event.altKey) shift = true;
+    };
+    const up = (event: KeyboardEvent) => { if (event.key === 'Shift') shift = false; };
+    const clear = () => { shift = keyboardQuick = false; };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', clear);
+    return () => {
+      clear();
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', clear);
+    };
+  });
+
+  function dismissQuick(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    shift = keyboardQuick = false;
+    row?.focus({ preventScroll: true });
+  }
+
+  function shortcut(event: MouseEvent, id: string) {
+    if (id === 'snooze') {
+      const choices = quick.find(item => item.id === id)?.items ?? [];
+      contextMenu.open(event, choices.filter(item => !item.back), action => pickThreadAction(owner, thread, action, { rename }));
+    } else pickThreadAction(owner, thread, id, { rename });
+  }
+
   /** The common actions first; All tools opens the rest in the same place, and Back returns. */
   function menu(event: MouseEvent) {
-    const options = { open, showDone, prLoading: pr.loading, mention: true, tab: true };
+    const options = { open, showDone, destinations: true, shortcuts: true, prLoading: pr.loading, mention: true, tab: true };
     const main = threadMenuItems(owner, thread, options);
     const pick = (action: string): void => {
       if (action === 'more') return contextMenu.follow(threadToolItems(owner, thread, options), pick);
@@ -263,6 +309,7 @@
     class:unread={thread.unread}
     class:pinned={thread.pinned}
     class:compact
+    style:--act-room={quick.length ? `calc(${quick.length} * var(--act) + 3px)` : undefined}
     class:classic
     class:meta
     class:has-bot={bot !== null}
@@ -271,6 +318,10 @@
     class:offline={away}
     class:dragging={threadDrag.current?.threadId === thread.id && threadDrag.current.machineId === machine.id}
     data-movable={movable}
+    onpointerenter={event => { hovered = true; shift = !focused && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey; }}
+    onpointerleave={() => { hovered = shift = false; }}
+    onfocusin={event => { focused = true; if (event.target instanceof Element && event.target.hasAttribute('data-quick')) keyboardQuick = true; }}
+    onfocusout={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focused = keyboardQuick = false; }}
     onpointerdown={dragStart}
     ondragstart={(event) => event.preventDefault()}
     oncontextmenu={menu}
@@ -310,8 +361,17 @@
         {/snippet}
       </Deferred>
     {/if}
+    {#if quick.length}
+      <div class="quick">
+        {#each quick as item (item.id.replace(/^(pause|resume)-/, 'activity-'))}
+          {@const Glyph = item.glyph}
+          <button type="button" class="ghost small icon" data-quick={item.id} title={item.id === 'archive' ? item.hint : item.label}
+            aria-label={item.label} onkeydown={dismissQuick} onclick={event => shortcut(event, item.id)}>{#if Glyph}<Glyph size={15} />{/if}</button>
+        {/each}
+      </div>
+    {/if}
     {#if showDone && doneAllowed}<button type="button" class="ghost small icon done" data-testid="thread-done"
-      aria-label={strings.sidebar.markDone} title={strings.sidebar.markDone} onclick={() => void markDone(owner, thread)}><Check size={14} /></button>{/if}
+      aria-label={strings.sidebar.markDone} title={doneDestination(owner.settings)} onclick={() => void markDone(owner, thread)}><Check size={14} /></button>{/if}
     <button
       type="button"
       class="ghost small icon actions"
@@ -476,6 +536,11 @@
   }
   /* Centred on the title's first line, 17 px down the row (7 px of padding, half its 20 px line). Nothing sits
      under them (the line below makes room), so they need no backing of their own. */
+  .quick { position: absolute; right: 3px; top: calc(17px - var(--act) / 2); display: flex; }
+  .classic .quick { top: calc(19px - var(--act) / 2); }
+  .quick button { width: var(--act); height: var(--act); }
+  .thread:has(.quick) :is(.actions, .done, .work-slot) { display: none; }
+
   .actions, .done {
     position: absolute;
     top: calc(17px - var(--act) / 2);

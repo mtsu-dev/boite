@@ -7,6 +7,8 @@ export interface ConfirmRequest {
   /** A second way forward between Cancel and Confirm, answered as `'alt'` by `choose`. */
   altLabel?: string;
   danger?: boolean;
+  /** Keep Enter on Cancel even for a reversible choice. */
+  focusCancel?: boolean;
   /** An exact name the user must enter before confirming a destructive action. */
   requiredText?: string;
   /** A plain text prompt, prefilled and selected when the dialog opens. */

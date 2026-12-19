@@ -593,3 +593,50 @@ test('a space typed on a row right after a character is more typing, not a press
   expect(key(' ')).toBe(true);
   expect(key(' ', 'keyup')).toBe(true);
 });
+
+test('Shift on a focused conversation offers only applicable shortcuts and copies a machine-qualified link', async () => {
+  const { project, thread } = await connectBranched();
+  const copy = vi.spyOn(store, 'copy').mockResolvedValue(true);
+  await show(project, { ...thread, activityControls: { goal: 'active' } });
+  const row = document.querySelector<HTMLButtonElement>('[data-testid=thread-row]')!;
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('[data-quick]')];
+  row.focus();
+  expect(buttons()).toHaveLength(0);
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }));
+  await settle();
+  expect(buttons().map(b => b.dataset.quick)).toEqual(['pause-goal', 'snooze', 'copy-thread-link', 'archive']);
+  buttons()[2]!.focus();
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' }));
+  await settle();
+  buttons()[2]!.closest('.thread')!.dispatchEvent(new MouseEvent('pointerenter'));
+  await settle();
+  expect((document.activeElement as HTMLElement).dataset.quick).toBe('copy-thread-link');
+  buttons()[2]!.click();
+  expect(copy).toHaveBeenCalledWith(`${store.core!.coreId}/${thread.id}`);
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  buttons()[2]!.dispatchEvent(escape);
+  await settle();
+  expect(escape.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(row);
+  expect(buttons()).toHaveLength(0);
+});
+
+test('typing capitals and reverse tabbing from the menu leave the hovered row alone', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  const input = document.body.appendChild(document.createElement('textarea'));
+  const menu = document.querySelector<HTMLButtonElement>('[data-testid=thread-menu]')!;
+  menu.closest('.thread')!.dispatchEvent(new MouseEvent('pointerenter'));
+  await settle();
+  for (const target of [input, menu]) {
+    target.focus();
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }));
+    await settle();
+    expect(document.querySelector('[data-quick]')).toBeNull();
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' }));
+  }
+  menu.blur();
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }));
+  await settle();
+  expect(document.querySelector('[data-quick=archive]')).not.toBeNull();
+});
