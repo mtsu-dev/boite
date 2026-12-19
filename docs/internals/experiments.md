@@ -15,7 +15,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `session-import`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`) |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `session-import`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`) |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -87,9 +87,9 @@ nothing. In a build below their tag:
   (`settingsInForce`).
 
 The Experiments page shows them beside the app's switches and writes the
-setting on the machine picked above the page, as System does. `teams`,
+setting on the machine picked above the page, as System does.
 `session-import`, `work-details`, `draft-backdrop`, `design`, `raw-audio` and `project-categories` stay an app's choice; the core gates
-its side of `teams`, `session-import`, `design` and `project-categories` on its own version (`featureRuns`),
+its side of `session-import`, `design` and `project-categories` on its own version (`featureRuns`),
 whatever an app reports.
 
 [Keep the prompt cache warm](prompt-cache.md#keeping-the-cache-warm)
@@ -104,7 +104,7 @@ run": the version in the hello (`info.version`) is enough.
 - `client-preferences.ts` normalizes the experiments an app reports with
   `effectiveExperiments` for the core's version. `threads/cards.ts` uses
   `checkSettingRequest` to refuse change cards for experiments unavailable
-  in that build. The core runs the Council in every build. Teams, session
+  in that build. The core runs the Council in every build. Session
   import and Design follow the core's version, and the setting experiments read
   the machine settings in force. These gates work before any app reports.
 - The app (`packages/ui/src/lib/experiments.ts`) follows the version of its
@@ -130,7 +130,7 @@ run": the version in the hello (`info.version`) is enough.
 - The in-memory client (`lib/fake-client`) has a core version like the real
   one (`FakeClientOptions.version`, `?fake=1&version=2.0.0`). It gives the
   version to `checkSettingRequest`, uses `settingsInForce` for effective
-  settings and applies the build gate to new team work, Design and imports.
+  settings and applies the build gate to Design and imports.
 
 ## Tagging and promoting a feature
 
@@ -192,7 +192,7 @@ The [Discord rich presence](presence.md) went this way on
 ## Out of the build
 
 `FEATURE_CUTS` names the cuts in Release bundles. The UI loses
-the new thread background, Work details, Contacts screens, Teams screens, and the Design canvas. The core loses the Teams runtime, and the Design store, importers and CLI. The
+the new thread background, Work details, Contacts screens and the Design canvas. The core loses the Design store, importers and CLI. The
 Contacts core, session import, device stream and the
 `decisions-note` instruction are gated at run time. The Whip, the Council, Mochis and the Discord rich presence ship in every
 build.
@@ -201,7 +201,7 @@ A packaged build knows its kind when it is compiled. `featureDefines(version)`
 turns the stamped version into `__BOITE_BUILD_KIND__` and one boolean per
 feature tagged `nightly` or `dev`, derived from `EXPERIMENT_STAGES`. The cuts
 use `__BOITE_HAS_WORK_DETAILS__`, `__BOITE_HAS_DRAFT_BACKDROP__`, `__BOITE_HAS_CONTACTS__`,
-`__BOITE_HAS_TEAMS__`, and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
+and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
 
 - the UI, through Vite's `define` (`packages/ui/vite.config.ts`), from the
   root `package.json`;
@@ -231,16 +231,13 @@ the feature's modules. Nothing else may import those modules: one static
 import elsewhere puts them back in every build.
 
 The UI entries are `lib/work-entry.ts`, `lib/backdrop-entry.svelte.ts`, `lib/contacts-entry.ts`,
-`lib/teams-entry.ts`, and `lib/design-entry.ts`. Shared project rows and the
-Team card also use their flags in `lib/deferred-parts.ts`. The Whip, the
+and `lib/design-entry.ts`. Shared project rows also use their flag in `lib/deferred-parts.ts`. The Whip, the
 Council and the Discord rich presence keep their lazy entries without build
 flags.
 
-The core builds the Teams and Design stores in its constructor and admits a prompt
-synchronously. `teams-entry.ts`, and `design-entry.ts` put the flag before
-`require`, which Bun can drop the same way. `teams-entry.ts` and `design-entry.ts` also gate the
-dynamic imports of `team-cli.ts` and `design/cli.ts`. The team tables and the code for reading and
-removing stored records ship in every build.
+The core builds the Design store in its constructor. `design-entry.ts`
+puts the flag before `require`, which Bun can drop the same way, and gates
+the dynamic import of `design/cli.ts`.
 
 ### The proof
 
@@ -290,10 +287,6 @@ up in the scan, while an import behind its flag drops out.
 5. Run `bun scripts/ci/feature-cut.ts --build`. A leak names the chunk that
    holds the marker: find who imports the feature outside its entry.
 
-A service the core builds at startup can follow `teams-entry.ts`. It puts
-`require` behind the flag and uses `HeldTeams` for a build below the tag.
-That class extends `StoredTeams` and keeps the existing records accessible.
-
 ## Devices and the desktop app
 
 The client switches are off by default and belong to this device. They do not
@@ -328,7 +321,7 @@ the phone's page follows the desktop app again. The desktop app follows no one.
 
 `EXPERIMENT_IDS` in `packages/contracts/src/experiments.ts` lists the ids.
 `lib/experiment-copy.ts` supplies the labels of the switches. The app's
-switches are [New thread background](#new-thread-background), [Teams](#teams)
+switches are [New thread background](#new-thread-background)
 and [Session import](#session-import).
 
 The Grain theme (a choice in Appearance), the [prompt cache](prompt-cache.md)
@@ -406,15 +399,6 @@ mochis and `+` at the head of the sidebar, the phone's Mochis tab and the link
 from a mochi's own thread. The command palette has no Mochis row. Mochis are finished
 (`resident-agents` is `release`): the page is there in every build, with no
 switch.
-
-## Teams
-
-The `teams` switch shows the Teams section above the mochis and opens team
-chats there on desktop and phone. The Nightly and Dev core runs team work
-according to its own version, including after a restart. The Release core
-refuses new work with `experiment-off` and keeps the methods for listing,
-reading and archiving existing teams, removing members and leaving teams.
-See [Teams](teams.md#in-the-app).
 
 ## Council
 
@@ -570,10 +554,10 @@ what that build has; the browser files it starts run in test processes of
 their own, as the suite's build.
 
 `packages/core/test/feature-stages.test.ts` covers build kinds, tags and flags,
-Release reads for teams and councils before any app has reported, and
+Release reads for councils before any app has reported, and
 experimental settings. It checks settings cards in Nightly and Release,
 preserves stored choices on a Release save and checks the `contacts-off`
-refusal. `teams.test.ts`, `imports.test.ts` and
+refusal. `imports.test.ts` and
 `contacts.test.ts` cover Release behavior for their features.
 
 `ExperimentsPage.test.ts` checks that Nightly offers the machine switches on

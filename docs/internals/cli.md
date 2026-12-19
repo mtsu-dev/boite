@@ -652,7 +652,6 @@ boite mochi unschedule <routine-id>
 boite mochi watch|unwatch <thread-id>
 boite mochi new-session [--note <text>]
 boite mochi event <mochi> [--key <key>] <text>
-boite team list|say|dm|read|propose|invite|leave
 boite delegate models [--machine <name>]
 boite delegate profiles
 boite delegate list [--details]
@@ -751,10 +750,6 @@ and the table arrive as one message, `council again` asks the same members for o
 Coordination commands are documented in [coordination](coordination.md#agent-commands),
 child controls in [delegation](delegation.md#agent-commands), and plan/output
 commands in [workflows](workflows.md#commands).
-
-`team` lets a mochi talk with the other mochis of its teams: group or
-private posts, reading, and cards that ask the owner to
-create, join or leave a team ([teams](teams.md#commands)).
 
 Mochis schedule work from their own conversation. `mochi schedule` accepts `name`, `prompt`, `schedule` and an optional `check`
 (a command; the routine wakes the mochi only when it prints something new, see [routines](mochis.md#routines)).

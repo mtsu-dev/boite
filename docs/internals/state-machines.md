@@ -516,7 +516,6 @@ to the contract by `packages/ui/src/lib/fake-client.contract.test.ts`.
 | --- | --- | --- | --- |
 | Project todos | `open`, `claimed`, `done` | `packages/contracts/src/todos.ts:13`, `packages/core/src/todos.ts:169` | a claim is by thread; an agent adds cards only under a cap |
 | Shared compute jobs | `queued`, `running`, `waiting`, `uncertain`, `done`, `failed`, `cancelled`, `revoked` | `packages/contracts/src/shared-projects.ts:186`, `packages/core/src/contacts/compute.ts:499` | `uncertain` is the cross-machine twin of the composer's: the host may have started it |
-| Team post delivery | `waiting`, `delivered`, `held`, `expired`, `rejected`, `unreachable` | `packages/contracts/src/teams.ts:97` | per member of a post |
 | Coordination letters | `queued`, `received`, `delivered`, `uncertain`, `expired`, `rejected` | `packages/contracts/src/coordination.ts:111` | a wake that cannot cross returns its letters to the inbox (section 1) |
 | Cache keepalive | idle or pinging per thread | `packages/core/src/threads/cache-keepalive.ts:41` | a ping is a `keepalive` turn; real work preempts it through `yieldTo` |
 | Tool parts | `running`, `done`, `error`, `denied` | `packages/contracts/src/messages.ts:18` | a part left `running` by a closed turn is closed as `error` at settlement |
