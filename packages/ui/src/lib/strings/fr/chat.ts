@@ -232,6 +232,7 @@ export const fr: Translation = {
     },
     permissionAsk: {
       command: 'Lancer une commande',
+      root: 'Lancer une commande en root sur cette machine',
       edit: 'Modifier {file}',
       editFiles: 'Modifier des fichiers',
       editFolder: 'Écrire dans {folder} à partir de maintenant',

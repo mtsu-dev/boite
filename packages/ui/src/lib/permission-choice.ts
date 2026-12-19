@@ -1,4 +1,4 @@
-import { folderName, type Chord } from '@boite/contracts';
+import { folderName, ROOT_COMMAND_TOOL, type Chord } from '@boite/contracts';
 import { chordLabel, isMac } from './keybindings';
 import { fill, strings } from './strings';
 
@@ -7,6 +7,15 @@ import { fill, strings } from './strings';
  * this tool in the request's folder (`'folder'`), or deny.
  */
 export type PermissionAlways = boolean | 'folder';
+
+/**
+ * A request only its own card may allow: a root command on BoiteOS, whose card alone shows the
+ * whole command, its folder and any warning about it. Elsewhere (the foot's pill, Activity, the
+ * composer's keys) it can be denied or opened, never allowed.
+ */
+export function allowedOnItsCard(toolName: string): boolean {
+  return toolName === ROOT_COMMAND_TOOL;
+}
 
 /** Mod+Shift+Enter: Enter allows once and Shift+Enter always, so the widest grant takes the most keys. */
 const FOLDER_CHORD: Chord = { mod: true, ctrl: false, alt: false, shift: true, meta: false, key: 'enter' };

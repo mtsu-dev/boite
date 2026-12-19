@@ -1413,6 +1413,20 @@ test('a question in the field keeps Enter and Escape from a permission waiting b
   store.pendingPermissions = store.pendingPermissions.filter((request) => request.id !== ask.id);
 });
 
+test('the field\'s Enter never allows a root command, which only its card allows; Escape still denies it', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const ask = { id: 'perm-root', threadId: 't-trace', turnId: store.openThread!.turns.at(-1)?.id ?? 'turn', toolName: 'RootCommand', input: { command: 'systemctl restart nginx' }, description: null, createdAt: Date.now() };
+  store.pendingPermissions = [...store.pendingPermissions, ask];
+  flushSync();
+  const answer = vi.spyOn(store, 'answer').mockResolvedValue(true);
+  input().focus();
+  press('Enter');
+  expect(answer).not.toHaveBeenCalled();
+  press('Escape');
+  expect(answer.mock.calls).toEqual([['perm-root', 'deny']]);
+  store.pendingPermissions = store.pendingPermissions.filter((request) => request.id !== ask.id);
+});
+
 test('a message sent while a permission waits declines it and redirects, and Send says so: the denial goes, and the message is the next turn', async ({ app: _app }) => {
   await store.open('t-trace');
   await type('Hold on [permission]');

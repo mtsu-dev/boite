@@ -1,5 +1,5 @@
 import { checkPaste } from './secrets';
-import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
+import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, ROOT_COMMAND_TOOL, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
 import { noteUserMessage } from './checklist';
 import { fakeContextModeOn } from './context-mode';
 import { startAutoGoal, startsAutoGoal } from './activity';
@@ -428,7 +428,8 @@ export function threadMethods(ctx: FakeContext) {
         }
         const decision = permissionAutoDecision(params.permissionMode);
         if (decision) for (const [id, pending] of ctx.pendingPermissions) {
-          if (pending.request.threadId !== thread.id) continue;
+          // As the core: a root command waits for the owner's own answer, whatever the mode.
+          if (pending.request.threadId !== thread.id || pending.request.toolName === ROOT_COMMAND_TOOL) continue;
           ctx.pendingPermissions.delete(id);
           pending.resolve(decision);
         }

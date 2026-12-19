@@ -127,6 +127,20 @@ folder allows, a wider sandbox (granted for the rest of the turn) and a tool
 from an MCP server each draw a card. A request that needs a form, a link or a
 device check is declined. Stop cancels an open Codex card rather than refusing it.
 
+## Root commands on BoiteOS
+
+On a BoiteOS machine whose owner turned on `root.enabled`, an agent can ask
+to run one command as root. The card shows the exact command, the folder and
+the time limit.
+
+- Allow once runs that command once. There is no Always allow.
+- You allow it on its card only. The bar above the composer, the Activity row
+  and the Enter key can deny it or open it, never allow it.
+- No mode answers it, No limits included.
+- Nothing runs if you deny it or BoiteOS stops waiting (ten minutes by default).
+
+How it works: [BoiteOS root requests](internals/root-requests.md).
+
 ## Questions are not permissions
 
 An agent can also ask you a question, under Asks you. No mode answers it, and

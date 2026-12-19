@@ -2,6 +2,7 @@ import { activityEvents, activityKind, activityListedState, feedThread, NEEDS_RA
 import { projectName } from './format';
 import { fill, strings } from './strings';
 import { describeTool, permissionSentence } from './tool-summary';
+import { allowedOnItsCard } from './permission-choice';
 
 /**
  * Activity, as triage: what needs the user (asks, permissions, failures to
@@ -72,6 +73,8 @@ export function feedSecondary(owner: Answering, threadId: ThreadSummary['id'], v
 export function feedAllow(owner: Answering, threadId: ThreadSummary['id'], verb: FeedVerb | null): ((always?: boolean) => Promise<boolean>) | null {
   if (verb !== 'allow') return null;
   const permission = owner.pendingPermissions.find(p => p.threadId === threadId);
+  // A root command is allowed on its card only, which shows its folder and warnings: Review opens it.
+  if (permission && allowedOnItsCard(permission.toolName)) return null;
   return permission ? (always = false) => always ? owner.answer(permission.id, 'allow', true) : owner.answer(permission.id, 'allow') : null;
 }
 

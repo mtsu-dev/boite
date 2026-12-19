@@ -1,4 +1,4 @@
-import { toolFamily, toolInputDiff, type ToolFamily } from '@boite/contracts';
+import { ROOT_COMMAND_TOOL, toolFamily, toolInputDiff, type ToolFamily } from '@boite/contracts';
 import { fill, strings } from './strings';
 
 /**
@@ -110,7 +110,7 @@ export function permissionSentence(name: string, input: unknown): string {
   const asks = strings.chat.permissionAsk;
   const fields = record(input) ?? {};
   switch (family) {
-    case 'command': return asks.command;
+    case 'command': return name === ROOT_COMMAND_TOOL ? asks.root : asks.command;
     case 'edit':
       // Codex asks for a file change with no file, or for a root to write under.
       if ('grantRoot' in fields) return typeof fields['grantRoot'] === 'string' && fields['grantRoot'].length > 0 ? fill(asks.editFolder, { folder: fields['grantRoot'] }) : asks.editFiles;

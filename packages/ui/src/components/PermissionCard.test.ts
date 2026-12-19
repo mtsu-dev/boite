@@ -71,6 +71,28 @@ test('Allow says its scope, one call, and the keys live in the titles, not as ke
   expect(button('permission-allow').classList.contains('primary')).toBe(true);
 });
 
+test('a root command on BoiteOS offers only once or deny, and says it runs as root', () => {
+  const sent: unknown[][] = [];
+  running = mount(PermissionCard, {
+    target: document.body,
+    props: {
+      toolName: 'RootCommand',
+      decision: null,
+      request: { id: 'r1', toolName: 'RootCommand', input: { command: 'systemctl restart nginx' }, folder: '/etc', description: 'Another account than root can change that folder. As root on this machine, from /etc.' } as never,
+      answer: (...args: unknown[]) => { sent.push(args); return undefined; }
+    }
+  });
+  flushSync();
+  const pair = [...document.querySelectorAll<HTMLButtonElement>('.decision-actions > button')];
+  expect(pair.map((entry) => entry.dataset.testid)).toEqual(['permission-deny', 'permission-allow']);
+  expect(document.querySelector('[data-testid=permission-card]')?.textContent).toContain('Run a command as root on this machine');
+  expect(document.querySelector('[data-testid=permission-card]')?.textContent).toContain('systemctl restart nginx');
+  // Its reason carries the folder warning: shown whole, never clamped to three lines.
+  expect(document.querySelector('[data-testid=permission-why]')?.classList.contains('whole')).toBe(true);
+  button('permission-allow').click();
+  expect(sent).toEqual([['allow']]);
+});
+
 test('the waiting row is the command itself, its reason and the pair; out of view the foot row names it, and once allowed one receipt line', async () => {
   let seen: ((entries: Partial<IntersectionObserverEntry>[]) => void) | null = null;
   vi.stubGlobal('IntersectionObserver', class { constructor(callback: typeof seen) { seen = callback; } observe() {} disconnect() {} });

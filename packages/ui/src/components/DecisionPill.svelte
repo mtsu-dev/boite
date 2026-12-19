@@ -12,7 +12,7 @@
   import { fill, strings } from '../lib/strings';
   import { wordFit } from '../lib/word-fit';
   import DecisionActions from './DecisionActions.svelte';
-  import { folderButtonHint, folderButtonWords, type PermissionAlways } from '../lib/permission-choice';
+  import { allowedOnItsCard, folderButtonHint, folderButtonWords, type PermissionAlways } from '../lib/permission-choice';
 
   let { permission, count, answer }: {
     /** The oldest waiting permission, named by its title (`lib/decision-title.ts`). */
@@ -35,6 +35,8 @@
   /** The permission whose answer is on its way: both buttons stay down until it lands, a newer one gets them back. */
   let sending = $state<string | null>(null);
   let folderWords = $derived(permission.folder ? folderButtonWords(permission.folder) : null);
+  /** A root command is allowed on its card only: the pill denies it or shows the card. */
+  let cardOnly = $derived(allowedOnItsCard(permission.toolName));
   async function choose(choice: 'allow' | 'deny', always: PermissionAlways = false): Promise<void> {
     if (sending === permission.id) return;
     const id = permission.id;
@@ -64,6 +66,7 @@
       <button type="button" class="secondary small" data-testid="decision-pill-deny" title={strings.chat.denyKey} disabled={sending === permission.id} onclick={() => void choose('deny')}>
         <span class="ui-label">{strings.chat.deny}</span>
       </button>
+      {#if !cardOnly}
       {#if permission.folder && folderWords}
         <!-- As on the card: the same tool anywhere in that folder, its name cut short, the full path in the title. -->
         <button type="button" class="secondary small always folder" data-testid="decision-pill-always-folder" title={folderButtonHint(permission.toolName, permission.folder)} aria-label={`${folderWords[0]}${permission.folder}${folderWords[2]}`} disabled={sending === permission.id} onclick={() => void choose('allow', 'folder')}>
@@ -77,6 +80,7 @@
       <button type="button" class="primary small" data-testid="decision-pill-allow" title={strings.chat.allowOnceKey} disabled={sending === permission.id} onclick={() => void choose('allow')}>
         <span class="ui-label">{strings.chat.allowOnce}</span>
       </button>
+      {/if}
     </DecisionActions>
   </div>
 {/if}

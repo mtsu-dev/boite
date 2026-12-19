@@ -31,7 +31,7 @@
   import { composerStash } from '../lib/composer-stash';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
-  import { permissionKeyChoice } from '../lib/permission-choice';
+  import { allowedOnItsCard, permissionKeyChoice } from '../lib/permission-choice';
   import type { Choice, Store } from '../lib/store.svelte';
   import { TakenPrompt } from '../lib/composer-taken.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
@@ -730,7 +730,8 @@
     // A mobile dialog restores focus here while the question still has its own answer field.
     const answering = reply || (repliesOf(store).compact && repliesOf(store).docked);
     const permissionChoice = boxEmpty && permission && !answering && !offline && !composer?.editing ? permissionKeyChoice(event, !!permission.folder) : null;
-    if (permission && permissionChoice && (permissionChoice.decision === 'deny' || !touchScreen())) {
+    // A root command is allowed on its card only: the field's Escape still denies it.
+    if (permission && permissionChoice && (permissionChoice.decision === 'deny' || (!touchScreen() && !allowedOnItsCard(permission.toolName)))) {
       event.preventDefault();
       void (permissionChoice.always ? store.answer(permission.id, permissionChoice.decision, permissionChoice.always) : store.answer(permission.id, permissionChoice.decision));
       return;

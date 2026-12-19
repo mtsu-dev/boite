@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Bot, FilePen, FileText, Globe, Search, ShieldCheck, ShieldQuestionMark, ShieldX, SquareTerminal, Wrench } from '@lucide/svelte';
-  import type { PermissionRequest } from '@boite/contracts';
+  import { ROOT_COMMAND_TOOL, type PermissionRequest } from '@boite/contracts';
   import { json } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import { decisionTitle } from '../lib/decision-title';
@@ -45,8 +45,12 @@
    */
   let sending = $state<'allow' | 'deny' | null>(null);
 
+  /** A root command on BoiteOS is allowed once or denied: the core refuses always for it. */
+  let onceOnly = $derived(toolName === ROOT_COMMAND_TOOL);
+
   async function choose(choice: 'allow' | 'deny', always: PermissionAlways = false): Promise<void> {
     if (sending !== null || decision !== null || (choice === 'allow' && previewMissing)) return;
+    if (always && onceOnly) return;
     if (always === 'folder' && !request?.folder) return;
     sending = choice;
     if ((await (always ? answer(choice, always) : answer(choice))) === false) sending = null;
@@ -115,7 +119,8 @@
       <button type="button" class="ghost small" data-testid="permission-open-asker" title={fill(strings.activity.openSubagentHint, { title: asker.title })} onclick={asker.open}><span class="ui-label">{strings.activity.openSubagent}</span></button>
     </p>
   {/if}
-  {#if why}<p class="why" data-testid="permission-why"><CodeText text={why} /></p>{/if}
+  <!-- A root command's reason holds its folder and any warning about it: never cut. -->
+  {#if why}<p class="why" class:whole={onceOnly} data-testid="permission-why"><CodeText text={why} /></p>{/if}
   {#if subjectBlock}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <pre class="mono command" data-testid="permission-subject" tabindex="0"><CommandWords text={subjectBlock} /></pre>
@@ -129,16 +134,18 @@
       <button type="button" class="secondary" data-testid="permission-deny" title={strings.chat.denyKey} disabled={sending !== null} onclick={() => void choose('deny')}>
         <span class="ui-label">{strings.chat.deny}</span>
       </button>
-      {#if request?.folder && folderWords}
+      {#if request?.folder && folderWords && !onceOnly}
         <!-- The same tool anywhere in the folder the call reaches: its name alone is cut short, the full path in the title. -->
         <button type="button" class="secondary always folder" data-testid="permission-always-folder" title={folderButtonHint(toolName, request.folder)} aria-label={`${folderWords[0]}${request.folder}${folderWords[2]}`} disabled={sending !== null || previewMissing} onclick={() => void choose('allow', 'folder')}>
           <span class="ui-label folder-words">{folderWords[0]}<span class="folder-name" data-testid="permission-folder-name">{folderWords[1]}</span>{folderWords[2]}</span>
         </button>
       {/if}
+      {#if !onceOnly}
       <!-- The same call again (same command, file or input) runs unasked in this conversation until its mode changes. -->
       <button type="button" class="secondary always" data-testid="permission-always" title={strings.chat.alwaysAllowShortcut} disabled={sending !== null || previewMissing} onclick={() => void choose('allow', true)}>
         <span class="ui-label">{strings.chat.alwaysAllow}</span>
       </button>
+      {/if}
       <!-- An answer covers this one call: the button says so, the agent asks again next time. -->
       <button type="button" class="primary" data-testid="permission-allow" title={strings.chat.allowOnceKey} disabled={sending !== null || previewMissing} onclick={() => void choose('allow')}>
         <span class="ui-label">{strings.chat.allowOnce}</span>
@@ -193,6 +200,7 @@
   .asker button { flex: none; margin-left: auto; }
   /* The agent's own words for the call, first: three lines at most, the rest in the raw input. */
   .why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; padding: 0 14px 8px; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 20px; overflow-wrap: anywhere; }
+  .why.whole { display: block; -webkit-line-clamp: unset; line-clamp: none; overflow: visible; }
   /* The command whole in a code block: wrapped at its spaces (CommandWords), about seven lines, then it scrolls. */
   .command { margin: 0 12px 12px; padding: 8px 10px; max-height: 148px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-code-background); color: var(--color-foreground); font-size: var(--text-meta); line-height: 19px; white-space: pre-wrap; scrollbar-width: thin; }
   .command:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }

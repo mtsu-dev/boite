@@ -1,5 +1,5 @@
 /** Permission requests and questions: asked by a turn, answered by the user. */
-import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn, callPath, pathInside, rememberedCall } from '@boite/contracts';
+import { RpcErrorCode, ROOT_COMMAND_TOOL, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn, callPath, pathInside, rememberedCall } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
@@ -391,6 +391,7 @@ export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
     'permissions.answer': async (params) => {
       const pending = ctx.pendingPermissions.get(params.requestId);
       if (!pending) throw ctx.notFound('permission request', params.requestId);
+      if (params.always === true && pending.request.toolName === ROOT_COMMAND_TOOL) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'a root command is allowed once: always is refused for it' });
       if (params.always !== undefined && typeof params.always !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'always must be a boolean' });
       if (params.always === true && params.decision !== 'allow') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'always goes with allow: a deny is never remembered' });
       if (params.scope !== undefined && params.scope !== 'call' && params.scope !== 'folder') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `scope must be 'call' or 'folder', got ${JSON.stringify(params.scope)}` });
