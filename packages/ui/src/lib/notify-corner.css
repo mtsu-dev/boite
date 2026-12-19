@@ -38,7 +38,7 @@
 
 /* The first-launch tour docks at a computer's right edge (Onboarding.svelte): the corner moves out beside it. */
 @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
-  :root:has([data-tour-docked]) :is(.notify-corner, .toast-slot):not([data-slot='bottom']) {
+  :root[data-tour-docked] :is(.notify-corner, .toast-slot):not([data-slot='bottom']) {
     right: calc(var(--tour-width) + 2 * var(--frame-gap) + 8px);
   }
 }

@@ -202,7 +202,7 @@ test('a loop on screen while agents work changes on the shared 60 Hz grid', () =
  * a scrolled list restyled the container on every node it mounted.
  */
 test('no :has() takes the whole app for its subject', () => {
-  const global = /(?:^|[\s,{}>+~])(?:html|body|#app|\.app|\.body)(?:[.#][\w-]+|\[[^\]]*\])*:has\(/m;
+  const global = /(?:^|[\s,{}>+~])(?::root|html|body|#app|\.app|\.body)(?:[.#][\w-]+|\[[^\]]*\])*:has\(/m;
   const offending = sources(SRC).filter((path) => global.test(styleOf(path).replace(/\/\*[\s\S]*?\*\//g, ''))).map(relative);
   expect(offending).toEqual([]);
 });

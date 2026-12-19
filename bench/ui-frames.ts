@@ -177,7 +177,7 @@ async function main(): Promise<void> {
   const debugPort = await freePort();
   const profile = mkdtempSync(join(tmpdir(), 'boite-ui-frames-profile-'));
   const chrome = Bun.spawn({
-    cmd: [option('browser') ?? findBrowser(), '--headless=new', ...(GPU ? ['--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl', '--disable-software-rasterizer'] : ['--disable-gpu', '--disable-software-rasterizer', '--disable-3d-apis']), '--mute-audio',
+    cmd: [option('browser') ?? findBrowser(), '--headless=new', ...(GPU ? ['--enable-gpu', '--use-gl=angle', process.platform === 'win32' ? '--use-angle=d3d11' : '--use-angle=gl-egl', '--disable-software-rasterizer'] : ['--disable-gpu', '--disable-software-rasterizer', '--disable-3d-apis']), '--mute-audio',
       '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--lang=en-US',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--remote-allow-origins=*',
       `--window-size=${W},${H}`, `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`, 'about:blank'],
@@ -305,6 +305,15 @@ async function main(): Promise<void> {
       await page.evaluate(`document.querySelector('[data-testid=activity-tasks-toggle]').click()`);
       await Bun.sleep(400);
     };
+    const scrollBesideFiles = async (streaming: boolean): Promise<void> => {
+      await open('open=recent&long=1' + (streaming ? '&stream=tokens' : ''));
+      await page.waitFor(`globalThis.__bench.store.openThread?.id === 't-long'`);
+      await page.evaluate(`(() => { const { store, panel } = globalThis.__bench; panel.for(store.threadKey(store.openThread.id)).open('files'); })()`);
+      await page.waitFor(`document.querySelector('[data-testid=files-row], [data-testid=files-empty]')`);
+      await Bun.sleep(450);
+      if (streaming) await stream();
+      wheel();
+    };
     const scenarios: Record<string, () => Promise<void>> = {
       'idle thread': () => open('open=recent'),
       'streaming answer': async () => { await open('open=recent&stream=tokens'); await stream(); },
@@ -316,6 +325,8 @@ async function main(): Promise<void> {
       'activity panel over stream': async () => { await open('open=recent&stream=tokens'); await stream(); await openActivity(); },
       'long thread scroll': async () => { await open('open=recent&long=1'); wheel(); },
       'scroll while streaming': async () => { await open('open=recent&stream=tokens&long=1'); await stream(); wheel(); },
+      'scroll beside files': () => scrollBesideFiles(false),
+      'scroll beside files while streaming': () => scrollBesideFiles(true),
       'heavy thread scroll': async () => { await openHeavy(); wheel(); },
       // Twenty answers of 20 to 40 KB of Markdown and code (`?fake=1&markdown=1`), opened 100 ms into the measured window.
       'open heavy thread': async () => {

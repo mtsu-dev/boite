@@ -2786,6 +2786,7 @@ bun bench/ui-frames.ts --ui <other checkout>/packages/ui --cpu 4 --size 1920x108
 bun bench/ui-frames.ts --trace --only "typing,long thread scroll"   # layouts per window, and how many a script forced
 bun bench/ui-frames.ts --runs 5 --only "heavy thread scroll,heavy thread flick,heavy thread jumps,heavy scroll while streaming"
 bun bench/ui-frames.ts --gpu --only "heavy thread scroll"          # composited on the machine's GPU, never a software renderer
+bun bench/ui-frames.ts --gpu --size 2560x1440 --only "sidebar scroll,long thread scroll,scroll beside files,scroll while streaming,scroll beside files while streaming"
 bun bench/ui-at-rest.ts --runs 2                                   # renderer and GPU CPU, frames, with 16 threads at work, in front or behind
 bun bench/rpc-actions.ts --journal <journal.db> --runs 6   # latency, core CPU, bytes and RSS per RPC (Linux)
 bun bench/claude-turn-heap.ts                  # heap a scripted Claude turn leaves; STEER=1 IMAGE_MIB=0 for a follow-up cut
@@ -2816,7 +2817,8 @@ client sends a non-loopback `Host`, otherwise the core would treat it as local.
 WebView2 profile, and reads the page's own timings over the debugging port.
 
 `bench/ui-frames.ts` builds the fake-client UI in a child process, serves it,
-and plays each scenario in headless Chrome without a GPU: frames drawn, long
+and plays each scenario in headless Chrome without a GPU by default. It counts
+animation frame callbacks (the display can present fewer frames), long
 tasks and main-thread time, per 1,000 px for the scroll scenarios, and each
 key's latency for the typing ones. `--noblur` repeats each one with backdrop
 filters off, `--css "<rules>"` with the rules it is given, `--ui` measures
@@ -2825,7 +2827,9 @@ forced and the paints, and the last two columns give the main thread's own
 CPU time and the nodes under the scroller: numbers that hold on a busy
 machine. `--profile <dir>` writes a CPU profile per scenario. `--gpu`
 composites on the machine's GPU, as an accelerated WebView2 does, and stops
-when Chrome only finds a software renderer. The heavy scenarios play the
+when Chrome only finds a software renderer. On Windows it uses ANGLE with
+Direct3D 11. The two scrolls beside Files use the same 400-message thread
+as the closed-panel runs. The heavy scenarios play the
 11.5 MiB thread of `?fake=1&heavy=1`.
 
 `bench/rpc-actions.ts` starts a core as a child process and times the boot
