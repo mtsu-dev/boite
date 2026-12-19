@@ -1,17 +1,7 @@
 import type { Message, MessagePart } from '@boite/contracts';
 import { FenceScan } from './fences';
 
-/** List item marker regex shared by markdown rendering and timeline row slicing. */
-export const ITEM = /^(\s*)(?:[-*+]|(\d+)([.)]))\s+(.*)\r?$/;
-
-/** A line of an answer that places a view or file: `![title](path)` alone on its line. */
-const PLACE = /^ {0,3}!\[[^\]\r\n]*\]\([\t ]*(?:<([^>\r\n]+)>|([^\s()]+))[\t ]*\)[\t ]*$/;
-
-/** The path a line places, or null for any other line. */
-export function placedPath(line: string): string | null {
-  const match = PLACE.exec(line);
-  return match ? (match[1] ?? match[2])!.trim() : null;
-}
+export { ITEM, placedPath } from '@boite/contracts';
 
 /** Undo proofPart's Markdown envelope only on a marked proof. Its last fenced line is the result. */
 export function readProof(text: string) {

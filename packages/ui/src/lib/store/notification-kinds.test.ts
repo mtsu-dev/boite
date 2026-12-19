@@ -50,6 +50,29 @@ test('kinds changed while another machine is shown go to the machine holding the
   expect(calls).toEqual([{ on: 'home', params: { kinds: ['approvals', 'finished', 'errors', 'limits'] } }]);
 });
 
+test('a notification for an unopened thread still quotes the reply before a full gallery', async ({ ready }) => {
+  localStorage.clear();
+  const { store, client } = await ready();
+  store.visible = false;
+  (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke: () => undefined };
+  invoke.mockResolvedValue(true);
+  const call = client.call.bind(client);
+  client.call = (async (method: string, params: { threadId: string; limit?: number }) => {
+    if (method !== 'threads.get' || params.threadId !== 't-trace') return call(method as never, params as never);
+    const thread = await call('threads.get', params);
+    const reply = thread.messages.at(-1)!;
+    const gallery = Array.from({ length: 16 }, (_, index) => ({
+      ...reply, id: 'preview-' + index,
+      parts: [{ type: 'artifact' as const, id: 'file-' + index, name: index + '.png', mimeType: 'image/png', bytes: 42 }]
+    }));
+    reply.parts = [{ type: 'text', text: 'All previews ready.' }];
+    return { ...thread, messages: [reply, ...gallery].slice(-(params.limit ?? 17)) };
+  }) as typeof call;
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'finish' });
+  await client.settled();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('notify', expect.objectContaining({ body: 'All previews ready.' })));
+});
+
 test('a machine in the background that finds no way to show a toast turns the switch off on the machine shown, and says so there', async ({ ready }) => {
   localStorage.clear();
   const away = await ready();

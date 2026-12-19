@@ -64,6 +64,16 @@ most 512 MB.
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.
 
+When the agent puts a local image on a line of its own in a reply, Boite
+copies it from the thread's folder as the reply finishes. You can open the
+image on your phone even if the original changes. A missing file, an image
+outside the folder or a web address stays a link. Examples in fenced blocks and inline code
+stay as code. Boite skips automatic copies in incognito conversations,
+shared threads, teams, councils and subagent replies.
+
+Relative paths start at the thread's folder. If the agent works in a
+subfolder, include that folder in the path or use an absolute path.
+
 The agent can place a file inside its answer, under the paragraph it
 illustrates, with a short caption under the file. Its other files show where
 the agent sent them while the turn runs, and move under the last thing the

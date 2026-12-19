@@ -154,7 +154,9 @@ export function turnResult(core: Core, turn: Turn | null, rest: ResultRest = 'de
   const rows = core.journal.db.query(`SELECT id, rowid AS position, substr((SELECT group_concat(substr(json_extract(value, '$.text'), 1, 4001), char(10))
     FROM json_each(messages.parts) WHERE json_extract(value, '$.type') = 'text'), 1, 4001) AS answer
     FROM messages WHERE thread_id = ? AND turn_id = ? AND role = 'assistant'
-    AND json_extract(parts, '$[0].proof') IS NULL ORDER BY rowid DESC LIMIT 8`).all(turn.threadId, turn.id) as { id: string; position: number; answer: string | null }[];
+    AND json_extract(parts, '$[0].proof') IS NULL
+    AND NOT (json_array_length(parts) = 1 AND json_extract(parts, '$[0].type') = 'artifact')
+    ORDER BY rowid DESC LIMIT 8`).all(turn.threadId, turn.id) as { id: string; position: number; answer: string | null }[];
   for (const row of rows) {
     const answer = row.answer?.trim();
     if (!answer) continue;
