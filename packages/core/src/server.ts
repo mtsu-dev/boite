@@ -452,10 +452,7 @@ export function startServer(options: ServerOptions): RunningServer {
     }
     const identity = authenticateToken(core, credential);
     return identity === null || identity.principal === 'agent' || identity.principal === 'plugin' ? null : { sessionId: identity.sessionId };
-  }, {
-    helloTimeoutMs, helloMaxBytes: PREAUTH_FRAME_MAX_BYTES,
-    ...(options.relayCongestionTimeoutMs === undefined ? {} : { congestionTimeoutMs: options.relayCongestionTimeoutMs }),
-  });
+  }, { helloTimeoutMs, helloMaxBytes: PREAUTH_FRAME_MAX_BYTES, congestionTimeoutMs: options.relayCongestionTimeoutMs });
   core.relays = relays;
   let stopping = false;
 
