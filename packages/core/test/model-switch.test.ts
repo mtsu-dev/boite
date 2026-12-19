@@ -133,6 +133,89 @@ test('a switch back starts fresh with the whole history when what came since is 
   expect(seen.at(-1)?.prompt).toContain('opening request');
 });
 
+for (const mode of ['none', 'native', 'in-turn', 'summary']) test(`switch back after compaction on another provider: ${mode}`, async () => {
+  const { client, threadId, accountId } = await setup();
+  const provider = h.core.providers.require('claude');
+  Object.assign(provider, h.core.providers.require('echo'), { id: 'claude', protocol: mode === 'summary' ? 'acp' : 'echo' });
+  h.core.journal.putAccount({ ...h.core.accounts.require('second-account'), providerId: provider.id });
+  const seen: TurnContext[] = [];
+  const interrupted = 'Keep exactly this request\n  including indentation.';
+  const startTurn = (ctx: TurnContext) => {
+    if (ctx.thread.id.endsWith('~compact')) return echoDriver.startTurn(ctx);
+    seen.push(ctx);
+    if (ctx.prompt.endsWith(interrupted)) {
+      const gate = Promise.withResolvers<TurnResult>();
+      return { done: gate.promise, stop: () => gate.resolve({ status: 'stopped', sessionId: ctx.sessionId, usage: null }) };
+    }
+    ctx.commands([]);
+    ctx.context({ tokens: 1000, window: 100000 });
+    const id = ctx.emit.startMessage('assistant');
+    const text = ctx.turn.execution?.operation === 'compact' ? 'portable summary' : `answer ${seen.length}`;
+    ctx.emit.part(id, 0, { type: 'text', text });
+    ctx.emit.complete(id, 'complete');
+    return { stop() {}, done: Promise.resolve<TurnResult>({ status: 'done', sessionId: ctx.sessionId ?? `session-${seen.length}`, usage: null }) };
+  };
+  const echo = setDriver('echo', { protocol: 'echo', capabilities: { stepSwap: mode === 'in-turn' }, startTurn });
+  const acp = setDriver('acp', { protocol: 'acp', startTurn });
+  restore = () => { acp(); echo(); };
+  const run = async (prompt: string) => {
+    const turn = await client.call('turns.start', { threadId, prompt });
+    await waitFor(() => h.core.journal.getTurn(turn.id)?.finishedAt != null);
+    expect(h.core.journal.getTurn(turn.id)?.status).toBe('done');
+    return turn.id;
+  };
+  await run('opening on A');
+  await client.call('threads.update', { threadId, accountId: 'second-account', model: 'echo' });
+  const cut = await run('discarded on B');
+  expect(seen[1]?.provider.id).toBe(provider.id);
+  if (mode === 'native' || mode === 'in-turn') {
+    await client.call('settings.set', { autoCompact: { tokens: 100000, moments: [] }, backgroundCompaction: true });
+  }
+  if (mode === 'native') {
+    const background = h.core.threads.backgroundCompact;
+    const source = h.core.threads.require(threadId);
+    expect(background.startIdle(source)).toBe(true);
+    await waitFor(() => background.ready(source));
+    expect(background.due(source)).toBe('swapped');
+    expect(h.core.threads.require(threadId).sessionId).toBe(`session-2~${cut}`);
+  } else if (mode === 'summary') {
+    const compact = await client.call('threads.compact', { threadId });
+    await waitFor(() => h.core.journal.getTurn(compact.id)?.status === 'done');
+  }
+  const stopped = await client.call('turns.start', { threadId, prompt: interrupted });
+  await waitFor(() => seen.at(-1)?.turn.id === stopped.id);
+  if (mode === 'in-turn') {
+    const ctx = seen.at(-1)!;
+    const checkpoint = { sessionId: ctx.sessionId!, entry: 'step' };
+    await ctx.step!({ checkpoint, tokens: 85000, window: 120000 });
+    const decision = await ctx.step!({ checkpoint, tokens: 100000, window: 120000 });
+    expect(decision?.swap.sessionId).toBe('session-2~step');
+  }
+  await client.call('turns.stop', { threadId });
+  await waitFor(() => h.core.journal.getTurn(stopped.id)?.status === 'stopped');
+  await client.call('threads.update', { threadId, accountId, model: 'echo' });
+  await run('continue on A');
+  const back = seen.at(-1)!;
+  expect(back.provider.id).toBe('echo');
+  expect(back.sessionId).toBe(mode === 'none' ? 'session-1' : null);
+  expect(back.prompt).not.toContain('opening on A');
+  expect(back.prompt.includes('discarded on B')).toBe(mode === 'none');
+  expect(back.prompt.includes('answer 2')).toBe(mode === 'none');
+  expect(back.prompt.includes('portable summary')).toBe(mode === 'summary');
+  expect(back.prompt.split(interrupted)).toHaveLength(2);
+  await run('one more');
+  expect(seen.at(-1)?.prompt).not.toContain(interrupted);
+  if (mode === 'native') {
+    await client.call('threads.update', { threadId, accountId: 'second-account', model: 'echo' });
+    await run('return to the compacted session');
+    expect(seen.at(-1)?.sessionId).toBe(`session-2~${cut}`);
+    const divider = h.core.threads.get(threadId).messages.find(m => m.parts.some(p => p.type === 'compaction'))!;
+    const fork = await client.call('threads.fork', { threadId, messageId: divider.id });
+    const input = continuationInput(h.core.journal, fork.id, 'next', { prompt: 'next', attachments: [] }, provider);
+    expect(input.prompt).not.toContain('discarded on B');
+  }
+});
+
 for (const compacted of [false, true]) test(`a switch back carries a prompt stopped before the session saved it${compacted ? ', across a compaction' : ''}`, async () => {
   const { client, threadId, accountId } = await setup();
   const seen: TurnContext[] = [];

@@ -333,10 +333,12 @@ export type MessagePart =
    * left after when it says so. Drawn as a divider in the timeline.
    * `background`: the summary was made ahead, on a copy of the session, and
    * the thread switched to it between turns (`backgroundCompaction`).
+   * `fork`: first part outside a native background summary. Fresh sessions
+   * can carry only the exchanges since this point.
    * `summary`: Boite asked the agent for it, the agent having no compaction
    * of its own; each fresh session starts from the newest one. Not drawn.
    */
-  | { type: 'compaction'; trigger: 'auto' | 'manual'; preTokens: number | null; postTokens: number | null; background?: true; summary?: string }
+  | { type: 'compaction'; trigger: 'auto' | 'manual'; preTokens: number | null; postTokens: number | null; background?: true; fork?: { messageId: string; partIndex: number }; summary?: string }
   /**
    * One of the user's own hooks ended the turn: it blocked the prompt, or told
    * the agent to stop. `event` is the agent's own name for the hook event. A
