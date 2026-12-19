@@ -84,6 +84,7 @@ const RECORDER_SCRIPT = `window.__boiteRecorder = (() => {
       return true;
     },
     ended: () => done,
+    drawn: () => frames,
     stop,
     async read(offset, max) {
       if (!blob) throw new Error('the recording has not stopped');
@@ -132,6 +133,8 @@ export class TabRecorder {
 
   get running(): boolean { return this.#finish !== null && this.#result === null && !this.#withheld; }
   get result(): BrowserRecording | null { return this.#withheld ? null : this.#result; }
+  /** The pictures the running take has drawn so far; once it ended, its count. */
+  async drawn(): Promise<number> { return this.running ? this.#evaluate<number>('__boiteRecorder.drawn()') : this.result?.frames ?? 0; }
   /** Whether the take showed what no recording may keep: it stopped then, and nothing of it is read. */
   get withheld(): boolean { return this.#withheld; }
 

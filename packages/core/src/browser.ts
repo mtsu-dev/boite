@@ -148,6 +148,8 @@ export class AgentBrowser {
   set sleepAfterMs(ms: number) { this.#sleep.afterMs = ms; }
   /** Whether the tab's page is frozen now; a test waits on it rather than on a guess of the time. */
   asleep(tabId: string): boolean { return this.#tabs.get(tabId)?.sleep.asleep ?? false; }
+  /** The pictures the tab's take has drawn so far: a test waits on them rather than on a guess of the encoder's speed. */
+  async recordedFrames(tabId: string): Promise<number> { return await this.#tabs.get(tabId)?.recorder?.drawn() ?? 0; }
   /** The renderer processes of the tab's browser, which a test kills as the memory guard does. */
   async rendererPids(tabId: string): Promise<number[]> {
     return ((await this.#tabs.get(tabId)?.engine.cdp.send<{ processInfo: Array<{ type: string; id: number }> }>('SystemInfo.getProcessInfo'))?.processInfo ?? []).filter(process => process.type === 'renderer').map(process => process.id);

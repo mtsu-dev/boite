@@ -600,16 +600,27 @@ real('a recording keeps every picture of a page that draws slower than the take'
 }, 150_000);
 
 real('a recording is an MP4 made in the browser itself, and one left running when the turn ends is thrown away', async () => {
-  const { owner, agent, threadId } = browserFixture;
-  await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/moving') } });
+  const { harness, owner, agent, threadId } = browserFixture;
+  const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/moving') } });
+  const beforeStart = Date.now();
   await agent.call('browser.command', { threadId, action: { kind: 'recording-start' } });
+  const afterStart = Date.now();
   expect(await thrown(agent.call('browser.command', { threadId, action: { kind: 'recording-start' } }))).toThrow('already running');
-  // A slow encoder drops frames by design: an Intel macOS runner keeps 3 to 5 a second, so 4 s still clears 10.
+  // A slow encoder drops frames by design: 20 to 30 a second on an idle machine, 2 on a loaded Intel macOS runner.
+  // The take lasts 4 s, then until it has drawn more than 10; a take that draws nothing still fails at the deadline.
   await Bun.sleep(4000);
-  const { recording, tabId } = await agent.call('browser.command', { threadId, action: { kind: 'recording-stop' } });
+  let drawn = await harness.core.browser.recordedFrames(tabId!);
+  for (const deadline = Date.now() + 60_000; drawn <= 10 && Date.now() < deadline; drawn = await harness.core.browser.recordedFrames(tabId!)) await Bun.sleep(250);
+  const beforeStop = Date.now();
+  const { recording } = await agent.call('browser.command', { threadId, action: { kind: 'recording-stop' } });
+  const afterStop = Date.now();
   expect(recording).toMatchObject({ mime: 'video/mp4', codec: 'h264', reason: 'stopped', frameRate: 30 });
   expect(recording!.bytes).toBeGreaterThan(1000);
+  expect(recording!.frames).toBeGreaterThanOrEqual(drawn);
   expect(recording!.frames).toBeGreaterThan(10);
+  // The take lasted from its start to its stop, as the calls around them saw it.
+  expect(recording!.durationMs).toBeGreaterThanOrEqual(beforeStop - afterStart);
+  expect(recording!.durationMs).toBeLessThanOrEqual(afterStop - beforeStart);
   const chunk = (await agent.call('browser.command', { threadId, tabId, action: { kind: 'recording-read', recordingId: recording!.id, offset: 0, maxBytes: 1024 } })).value as { base64: string; nextOffset: number; done: boolean };
   expect(Buffer.from(chunk.base64, 'base64').subarray(4, 8).toString()).toBe('ftyp');
   expect(chunk).toMatchObject({ nextOffset: 1024, done: false });
