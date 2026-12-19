@@ -1,3 +1,5 @@
+import type { PanelAppsRpcEvents, PanelAppsRpcMethods } from './panel-apps';
+export * from './panel-apps';
 import type { DesignRpcMethods, DesignRpcEvents } from './design';
 export * from './design';
 import type { AgentsRpcMethods, AgentsRpcEvents } from './agents';
@@ -217,6 +219,7 @@ export interface RpcMethods extends
   PanelRpcMethods,
   TodosRpcMethods,
   IncidentsRpcMethods,
+  PanelAppsRpcMethods,
   GitRpcMethods,
   FilesRpcMethods,
   PairingRpcMethods,
@@ -271,6 +274,7 @@ export interface RpcEvents extends
   PanelRpcEvents,
   TodosRpcEvents,
   IncidentsRpcEvents,
+  PanelAppsRpcEvents,
   CoordinationRpcEvents,
   GroupRpcEvents,
   DelegationRpcEvents,

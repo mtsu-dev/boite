@@ -22,6 +22,16 @@ export const fr: Translation = {
     file: 'Fichier',
     tasks: 'Objectif et tâches',
     incidents: 'Incidents',
+    apps: {
+      heading: 'Applications du panneau', tab: 'Application', details: 'Détails de l’application',
+      maintained: 'Fil responsable', pin: 'Épingler au projet', pinned: 'Épinglée au projet', unpin: 'Désépingler du projet',
+      sources: 'Sources de données', pending: 'En attente d’autorisation ({count})', errors: 'Erreurs de source ({count})',
+      file: 'Fichier du projet', https: 'Adresse HTTPS', thread: 'État et horodatages du fil',
+      allow: 'Autoriser', revoke: 'Révoquer', decline: 'Refuser',
+      allowTitle: 'Autoriser {name} à lire cette source ?',
+      remove: 'Supprimer l’application', removeTitle: 'Supprimer {name} ?',
+      removeBody: 'Cette action supprime l’application, toutes ses versions, son état enregistré et ses sources de données pour tout le projet.'
+    },
     device: 'Appareil',
     window: 'Fenêtre',
     ownerOnly: "Seulement dans l'application du propriétaire",

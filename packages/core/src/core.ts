@@ -56,6 +56,7 @@ import { ScratchCleanup } from './storage-cleanup.ts';
 import { scheduleArtifactRetention } from './artifact-retention.ts';
 import type { DesignStore } from './design/store.ts';
 import { designStore } from './design-entry.ts';
+import { registerPanelApps } from './panel-apps.ts';
 import { ArtifactPreviews } from './artifact-preview.ts';
 import { AgentBrowser, BROWSER_SCOPE } from './browser.ts';
 import { MobileDevices } from './devices/control.ts';
@@ -274,6 +275,7 @@ export class Core {
   readonly secrets: SecretStore;
   readonly stopArtifactRetention: () => Promise<void>;
   readonly designs: DesignStore;
+  readonly #stopPanelApps: () => void;
   readonly artifactPreviews = new ArtifactPreviews(this);
   readonly browser = new AgentBrowser(this);
   /** Simulators and emulators open in conversations' Device panels. */
@@ -537,6 +539,7 @@ export class Core {
     this.linkedPullRequests = new LinkedPullRequests(this, (threadId, url, refresh) => this.pullRequests.detail(threadId, url, refresh));
     this.pullRequestWatches = new PullRequestWatches(this, (threadId, args) => this.pullRequests.gh(threadId, args), options.pullRequestWatches);
     registerModules(this);
+    this.#stopPanelApps = registerPanelApps(this);
     phase('startup.stores-ready', 'Stores and RPC handlers ready', { methods: this.router.methods().length });
     this.#onShutdown = options.onShutdown;
     this.router.register('core.shutdown', () => {
@@ -752,6 +755,7 @@ export class Core {
     this.mcp.close();
     this.lazyMcp.close();
     this.designs.close();
+    this.#stopPanelApps();
     this.artifactPreviews.stop();
     this.threads.sideQuestions.close();
     await this.mergedPrAsk.close();

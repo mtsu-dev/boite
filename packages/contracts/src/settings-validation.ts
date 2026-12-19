@@ -448,6 +448,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   dexterPointer: bool('dexterPointer') as FieldRule<'dexterPointer'>,
   decisionsNote: bool('decisionsNote') as FieldRule<'decisionsNote'>,
   incidents: bool('incidents') as FieldRule<'incidents'>,
+  panelApps: bool('panelApps') as FieldRule<'panelApps'>,
   dexterPointerUrl: value => {
     if (value === null) return null;
     return dexterServerUrl(value) ?? refuse(DEXTER_URL_EXPECTED);

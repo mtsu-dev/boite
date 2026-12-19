@@ -4,13 +4,15 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Fourteen experiments exist today. Thirteen are tagged `nightly`: a Nightly and a Dev
+Sixteen experiments exist today. Fifteen are tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
 [Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
 [Design canvas](../design.md) (`design`),
 [Raw audio](../voice.md) (`raw-audio`),
 [Project categories](#project-categories) (`project-categories`),
+[Incidents](incidents.md) (`incidents`),
+[Panel apps](panel.md#panel-apps) (`panel-apps`),
 [Codex Computer Use](#codex-computer-use) (`codex-computer-use`),
 [Choices you didn't ask for](#choices-you-didnt-ask-for) (`decisions-note`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
@@ -27,7 +29,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`) |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`), `panel-apps` ([Panel apps](panel.md#panel-apps), setting `panelApps`) |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -79,12 +81,12 @@ and on a phone. A Nightly lists one tag and shows none.
 
 ## Setting experiments
 
-Seven experiments are switched by a machine setting the core stores, not by
+Nine experiments are switched by a machine setting the core stores, not by
 the list an app reports (`EXPERIMENT_SETTINGS`): `contacts` by `contacts`,
 `auto-goal` by `autoGoals`, `background-compaction` by
 `backgroundCompaction`, `device-stream` by `deviceStream`,
 `codex-computer-use` by `codexComputerUse`, `decisions-note` by
-`decisionsNote` and `dexter-pointer` by
+`decisionsNote`, `incidents` by `incidents`, `panel-apps` by `panelApps` and `dexter-pointer` by
 `dexterPointer`. The core reads
 them itself, so a restart or an app that has not connected yet changes
 nothing. In a build below their tag:
@@ -203,8 +205,8 @@ each id there as on. The [Discord rich presence](presence.md) went this way on
 
 `FEATURE_CUTS` names the cuts in Release bundles. The UI loses
 the new thread background, Work details, Contacts screens, Teams screens, the automatic
-goal threshold control and the Design canvas. The core loses the Teams runtime, the automatic
-goal implementation and the Design store, importers and CLI. The
+goal threshold control, the Design canvas and the panel app surface. The core loses the Teams runtime, the automatic
+goal implementation, the panel app store, sources and CLI, and the Design store, importers and CLI. The
 Contacts core, session import, background compaction, device stream and the
 `decisions-note` instruction are gated at run time. The Whip, the Council, Mochis and the Discord rich presence ship in every
 build.
@@ -213,7 +215,7 @@ A packaged build knows its kind when it is compiled. `featureDefines(version)`
 turns the stamped version into `__BOITE_BUILD_KIND__` and one boolean per
 feature tagged `nightly` or `dev`, derived from `EXPERIMENT_STAGES`. The cuts
 use `__BOITE_HAS_WORK_DETAILS__`, `__BOITE_HAS_DRAFT_BACKDROP__`, `__BOITE_HAS_CONTACTS__`,
-`__BOITE_HAS_TEAMS__`, `__BOITE_HAS_AUTO_GOAL__` and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
+`__BOITE_HAS_TEAMS__`, `__BOITE_HAS_AUTO_GOAL__`, `__BOITE_HAS_PANEL_APPS__` and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
 
 - the UI, through Vite's `define` (`packages/ui/vite.config.ts`), from the
   root `package.json`;

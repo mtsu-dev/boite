@@ -238,6 +238,10 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         : await client.call('threads.pullRequests', { threadId, refresh: action === 'refresh' });
       print(result.map(pr => `${pr.state} #${pr.number} ${pr.title} (${pr.head} -> ${pr.base}) ${pr.url}${pr.error ? ` [${pr.error}]` : ''}`), result);
     },
+    app: async () => {
+      const { appCommand } = await (await families()).panelAppsCli();
+      await appCommand(client, threadId, io, rest, print);
+    },
     design: async () => {
       const { designCommand } = await (await families()).designCli();
       await designCommand(client, threadId, io.cwd, rest, print, io.env.FIGMA_TOKEN);

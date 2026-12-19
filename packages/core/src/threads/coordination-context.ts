@@ -1,5 +1,5 @@
 /**
- * Coordination and delegation instructions go to a native session in full
+ * Coordination, delegation and panel app instructions go to a native session in full
  * on the first eligible turn and whenever the corresponding text changes.
  *
  * The record is written when the turn that carried the text ends done, not
@@ -19,7 +19,7 @@ import type { Core } from '../core.ts';
 export const COORDINATION_SENT_PREFIX = 'coordination-sent:';
 
 interface GuideSent { hash: string; sessionGeneration: number }
-type GuideKind = 'coordination' | 'delegation';
+type GuideKind = 'coordination' | 'delegation' | 'panelApps';
 type GuidesSent = Partial<Record<GuideKind, GuideSent>>;
 interface Pending { turnId: string; guides: GuidesSent }
 

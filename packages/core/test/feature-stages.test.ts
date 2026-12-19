@@ -11,7 +11,7 @@ const NIGHTLY = '2.0.1-nightly.20261113.1';
 const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
 const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
-const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents'];
+const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'panel-apps'];
 /** The switches tagged `dev`: listed in a Dev build only. */
 const DEV_ONLY: ExperimentId[] = ['dexter-pointer'];
 /** The finished features: on in every build, with no switch. */
@@ -154,6 +154,8 @@ test('a Release refuses cards for finished and Nightly experiments, and still of
   const read = await owner.call('agent.settings', { threadId });
   // A Release lists no experiment, and says which builds have the one it is asked for.
   expect(read.settings.filter(setting => setting.key.startsWith('experiment.'))).toEqual([]);
+  expect(read.settings.some(setting => setting.key === 'panelApps')).toBe(false);
+  expect(await owner.call('settings.set', { panelApps: true }).catch((error: Error) => error.message)).toContain('panelApps is an experiment');
   const asked = await owner.call('settings.request', { threadId, reason: 'Try the background', key: 'experiment.draft-backdrop', value: true }).catch((error: Error) => error.message);
   expect(asked).toContain(`experiment.draft-backdrop runs in Nightly and Dev builds only, and this machine runs a Release (${RELEASE})`);
   expect(read.settings.find(setting => setting.key === 'cacheKeepalive')).toMatchObject({ value: null, page: 'advanced', section: 'cache-keepalive' });
@@ -186,6 +188,8 @@ test('a Nightly core keeps the experiment an app chose beside the finished featu
   expect(setting).toMatchObject({ kind: 'change', key: 'experiment.draft-backdrop', value: true, previous: false });
   const stream = await owner.call('settings.request', { threadId, reason: 'Watch the phone', key: 'deviceStream', value: true });
   expect(stream.setting).toMatchObject({ kind: 'change', key: 'deviceStream', value: true, previous: false, page: 'experiments', section: 'device-stream' });
+  const apps = await owner.call('settings.request', { threadId, reason: 'Keep a dashboard', key: 'panelApps', value: true });
+  expect(apps.setting).toMatchObject({ kind: 'change', key: 'panelApps', value: true, previous: false, page: 'experiments', section: 'panel-apps' });
   expect(await owner.call('client.preferences', report(['draft-backdrop']))).toEqual({ ok: true, desktop: withFinished([...FINISHED, 'draft-backdrop']), desktopChosen: withFinished(['draft-backdrop']) });
   owner.close();
 });

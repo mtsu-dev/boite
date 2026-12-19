@@ -89,6 +89,7 @@ import { projectCategoryMethods } from './fake-client/project-categories';
 import { spawnMethods } from './fake-client/spawn';
 import { todoMethods } from './fake-client/todos';
 import { incidentMethods, seedIncidents } from './fake-client/incidents';
+import { panelAppMethods } from './fake-client/panel-apps';
 import { designMethods } from './fake-client/design';
 import { checkSurface, workdirMethods } from './fake-client/workdir';
 import { browserMethods } from './fake-client/browser';
@@ -771,6 +772,7 @@ export class FakeClient implements ObservableClient {
       ...contactMethods(ctx, coordination['collaboration.send']),
       ...todoMethods(ctx),
       ...incidentMethods(ctx),
+      ...panelAppMethods(ctx),
       ...designMethods(ctx),
       ...workdirMethods(ctx, () => methods),
       ...browserMethods(ctx),

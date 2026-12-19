@@ -19,6 +19,8 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { designEntry } from '../lib/design-entry';
+  import { panelAppEntry } from '../lib/panel-app-entry';
+  import { panelAppList } from '../lib/panel-apps.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { offeredCards, available as availableTo, label, tooltip } from '../lib/surface-labels';
   import { CUSTOMIZE, notePanelUse, panelChoices, panelPlace, usedPanels } from '../lib/panel-choices';
@@ -243,6 +245,8 @@
   }
 
   const PLUGIN_TAB = 'plugin-tab:';
+  const APP_TAB = 'app:';
+  const apps = typeof __BOITE_HAS_PANEL_APPS__ === 'undefined' || __BOITE_HAS_PANEL_APPS__ ? panelAppList(() => store) : null;
   /** Plugin interfaces load from the window's own core, so their tabs are offered on its threads. */
   const pluginTabsHere = $derived(store === workspace.primary);
 
@@ -254,7 +258,11 @@
     const thread = store.openThread?.id ?? null;
     // The tabs plugin interfaces add, on the machine that loaded them.
     const plugins = pluginTabsHere ? pluginUi.tabs.map((tab) => ({ id: `${PLUGIN_TAB}${tab.key}`, label: tab.title, glyph: surfaceGlyph('plugin') })) : [];
-    return panelChoices(store, store.openThread, { phone, available, showing: active?.kind, used: usedPanels(store, thread, active?.kind), plugins });
+    const appRows = apps?.items.map(app => ({
+      id: APP_TAB + app.id, label: app.name, hint: app.mission, glyph: surfaceGlyph('app'),
+      active: active?.appId === app.id
+    }));
+    return panelChoices(store, store.openThread, { phone, available, showing: active?.kind, used: usedPanels(store, thread, active?.kind), plugins, apps: appRows });
   });
   function note(kind: string): void {
     const thread = store.openThread?.id;
@@ -300,6 +308,7 @@
     if (id === 'terminal-toggle' || id === 'board-toggle' || id === 'coordination') note(id);
     if (id === CLOSE_TAB) { if (active) void closeTabs(panel, 'close', active.id); }
     else if (id === CUSTOMIZE) customizePanels();
+    else if (id.startsWith(APP_TAB)) apps?.open(id.slice(APP_TAB.length));
     else if (id.startsWith(PLUGIN_TAB)) { const tab = pluginUi.tab(id.slice(PLUGIN_TAB.length)); if (tab) panel.openPluginTab(tab.key, tab.title); }
     else if (id === 'terminal-toggle' || id === 'board-toggle' || id === 'coordination') {
       // A phone's sheet covers the chat the drawers and the dialog belong to.
@@ -529,9 +538,19 @@
       <LazyCouncilSalon {store} councilId={active.councilId} threadId={panel.threadId ?? undefined} />
     {:else if active?.kind === 'plugin' && active.tab}
       {#key active.tab}<PluginTabSurface tab={active.tab} threadId={pluginTabsHere ? (store.openThread?.id ?? null) : null} />{/key}
+    {:else if active?.kind === 'app' && active.appId && panelAppEntry && apps?.enabled && store.openThread && active.projectId === store.openThread.projectId}
+      {@const id = active.appId}
+      {@const threadId = store.openThread.id}
+      {#key store}
+        {#key threadId}
+          <Deferred part={panelAppEntry}>{#snippet children(PanelAppSurface)}<PanelAppSurface {store} {id} {threadId} />{/snippet}</Deferred>
+        {/key}
+      {/key}
     {:else}
       <SurfaceLauncher
         {available}
+        apps={apps?.items ?? []}
+        onapp={apps?.open}
         onlaunch={launch}
         onmenu={(event, kind) => controlMenu(event, store, `panel.${kind}` as ControlId)}
         oncustomize={customizePanels}
