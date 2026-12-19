@@ -81,7 +81,6 @@ import { councilStore } from './council-entry.ts';
 import { GroupStore, type NetworkSink } from './group.ts';
 import { ContactStore } from './contacts/store.ts';
 import { SharedProjects } from './contacts/projects.ts';
-import { SharedBoard } from './contacts/board.ts';
 import type { RelaySink } from './group/relay.ts';
 import { Delegation } from './delegation.ts';
 import { SharedCompute } from './contacts/compute.ts';
@@ -259,7 +258,6 @@ export class Core {
   /** Other owners' Boites linked for agent work on the projects each side opens. */
   readonly contacts: ContactStore;
   readonly sharedProjects: SharedProjects;
-  readonly sharedBoard: SharedBoard;
   readonly sharedCompute: SharedCompute;
   readonly sharedAccess: SharedAccess;
   readonly sharedReview: SharedReview;
@@ -513,7 +511,6 @@ export class Core {
     this.settings.seedContacts();
     this.contacts = new ContactStore(this);
     this.sharedProjects = new SharedProjects(this);
-    this.sharedBoard = new SharedBoard(this);
     this.delegation = new Delegation(this);
     this.sharedCompute = new SharedCompute(this);
     this.sharedAccess = new SharedAccess(this);
@@ -656,7 +653,7 @@ export class Core {
       version: this.version,
       ...(this.bundleHash ? { bundleHash: this.bundleHash } : {}),
       protocolVersion: PROTOCOL_VERSION,
-      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, chunkedUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, projectBoard: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
+      features: { threadSnapshots: true, threadPrefixProofs: true, chunkedAnswers: true, readingPages: true, messagePositions: true, deferredToolParts: true, deferredThinking: true, deviceKeys: true, draftPreparation: true, catalogDrops: true, attachmentUploads: true, chunkedUploads: true, composerPersistence: true, composerPages: true, revealMachines: true, loadEvents: true, desktopUpdates: true, gatewayMove: true, pluginGrants: true, deviceProjects: true, boiteInstructions: true, settingsHome: true, botsHome: true, botMove: true, botMoveQueue: true, botMoveBrain: true, botMerge: true, botDomains: true, threadMachineMove: true, listChanges: true, threadListPages: true, messageSearch: true, streamChannels: true, browserStream: true, diffOnlyToolParts: true },
       coreId: this.coordination.card().coreId,
       hostname: machineName(),
       os: currentOs(),
@@ -699,7 +696,6 @@ export class Core {
     this.group.beginClose();
     this.contacts.beginClose();
     this.sharedProjects.beginClose();
-    this.sharedBoard.beginClose();
     this.sharedCompute.beginClose();
     this.sharedReview.beginClose();
     this.activity.close();
@@ -790,7 +786,6 @@ export class Core {
     await this.group.close();
     await this.contacts.close();
     await this.sharedProjects.close();
-    await this.sharedBoard.close();
     await this.sharedCompute.close();
     await this.sharedReview.close();
     await this.delegation.worktrees.close();

@@ -750,7 +750,6 @@ test('a team chat refuses what would reach a provider: turns, retitle, compact, 
     ['threads.move', () => owner.call('threads.move', { threadId, projectId: project.id })],
     ['threads.btw', () => owner.call('threads.btw', { threadId, question: 'and?', requestId: 'btw-00001' })],
     ['threads.update', () => owner.call('threads.update', { threadId, model: 'other' })],
-    ['threads.goal.track', () => owner.call('threads.goal.track', { threadId })],
     ['turns.recover', () => owner.call('turns.recover', { threadId, turnId: message!.turnId, action: 'resume' })],
   ];
   const refusals: [string, string][] = [];

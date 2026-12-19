@@ -10,7 +10,7 @@ import { steerUser, userSteeringUnavailable } from './threads/user-steering.ts';
 import { DraftReservationLedger, type DraftOwnership } from './threads/draft-reservation-ledger.ts';
 import { needsModelDiscovery } from './threads/selection.ts';
 import { admissionRefusal, checkTurnInput, prepareTurnExecution } from './threads/admission.ts';
-import { composerActivity, isComposerActivity, startsAutoGoal } from './composer-activity.ts';
+import { composerActivity, isComposerActivity } from './composer-activity.ts';
 import { composerBatch } from './composer-batch.ts';
 import { checkTurnRequest } from './threads/inputs.ts';
 import { ensureThreadCwd, folderPresent } from './threads/cwd.ts';
@@ -412,9 +412,8 @@ export class Composer {
             const child = target.parentThreadId || this.#core.delegation.remote.parentOf(id);
             const last = child ? taskTurn(this.#core, id) : null;
             const followUp = last && pendingComposerFollowUp(this.#core, last) ? { turnId: last.id, requestId: batch.requestId } : undefined;
-            this.#core.activity.set({ threadId: id, ...activity, attachments }, undefined, choice, false, followUp);
-          } else this.#core.threads.startTurn(id, { prompt: batch.text, attachments, previews: batch.previewReferences }, { kind: 'user', requestId: batch.requestId, sentFrom: batch.entries[0]!.sentFrom ?? null }, { expectedSelectionVersion: (followsThread ? target : current).selectionVersion ?? 0, choice,
-            autoGoal: startsAutoGoal(batch.text, this.#core.settings.get()) ? batch.text : undefined });
+            this.#core.activity.set({ threadId: id, ...activity, attachments }, choice, followUp);
+          } else this.#core.threads.startTurn(id, { prompt: batch.text, attachments, previews: batch.previewReferences }, { kind: 'user', requestId: batch.requestId, sentFrom: batch.entries[0]!.sentFrom ?? null }, { expectedSelectionVersion: (followsThread ? target : current).selectionVersion ?? 0, choice });
           this.#complete(section, recordId, batch.entries.map(entry => entry.id));
         });
       } catch (error) {
@@ -439,7 +438,7 @@ export class Composer {
     if (threads.accountSessions.carrying(threadId) === turn.id || threads.backgroundCompact.carrying(threadId) === turn.id
       || threads.spawns.awaitingFirstResult(threadId)) return false;
     const { goal, loop } = activity.get(threadId);
-    return goal?.status !== 'active' && loop?.status !== 'active' && !activity.ownsReviewer(threadId) && !activity.ownsTracker(threadId);
+    return goal?.status !== 'active' && loop?.status !== 'active' && !activity.ownsLegacyChild(threadId);
   }
 
   #providerNeedingDiscovery(choice: ComposerChoice) {

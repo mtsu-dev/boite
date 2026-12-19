@@ -171,8 +171,7 @@ export function lastUserInput(core: Core, threadId: ThreadId, turnId: TurnId, me
     const moved = message.parts.find((part) => part.type === 'text' && part.moved !== undefined);
     const note = moved?.type === 'text' ? moved.moved?.note ?? '' : '';
     const sent = message.role === 'user' ? message.parts.find((part) => part.type === 'text' && part.sentFrom !== undefined) : undefined;
-    // The user's turn an automatic goal adopted carries the goal's rules, its message left as typed.
-    const said = message.parts.map((part) => part.type === 'text' ? part.activity ? activityPrompt(part.activity.kind, part.text, part.activity.iteration, part.activity.review, part.activity.checklist) : message.role === 'user' && core.activity.autoGoalTurn(turnId) ? activityPrompt('goal', `/goal2 ${part.text}`, 1) : part.text : '').join('');
+    const said = message.parts.map((part) => part.type === 'text' ? part.activity ? activityPrompt(part.activity.kind, part.text, part.activity.iteration) : part.text : '').join('');
     return {
       // Said after the move note: a voice note sent alone stays the request when the thread moved.
       prompt: note + (message.role === 'user' ? mediaOnlyRequest({ prompt: said, attachments }, media).prompt : said),

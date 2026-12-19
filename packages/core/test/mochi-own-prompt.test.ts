@@ -62,8 +62,8 @@ test('a mochi\'s prompt says first that it prevails, keeps its sections in order
   expect(WHOLE).toContain(OWN_ROUTE);
   expect(OWN_ROUTE).toMatch(/never comment on them or propose changing them unless the user asks/);
   // The same text for every mochi: nothing in it depends on the agent, the turn or the user's other settings.
-  for (const [asyncQuestions, goalTrack, ownDone] of [[true, false, false], [false, true, true]] as const) {
-    expect(agentGuide(asyncQuestions, true, listed, true, goalTrack, [], ownDone, true)).toBe(WHOLE);
+  for (const [asyncQuestions, ownDone] of [[true, false], [false, true]] as const) {
+    expect(agentGuide(asyncQuestions, true, listed, true, [], ownDone, true)).toBe(WHOLE);
   }
   // Each longer how-to is a skill that says when to read it and what it is not for, and the prompt names it.
   for (const skill of MOCHI_SKILLS) {

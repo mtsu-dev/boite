@@ -11,7 +11,7 @@ const NIGHTLY = '2.0.1-nightly.20261113.1';
 const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
 const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
-const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents'];
+const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents'];
 /** The switches tagged `dev`: listed in a Dev build only. */
 const DEV_ONLY: ExperimentId[] = ['dexter-pointer'];
 /** The finished features: on in every build, with no switch. */
@@ -116,25 +116,6 @@ test('a Release core can read teams and councils before any app reported', async
   expect(h.core.clients.desktopExperiments()).toBeNull();
   expect((await owner.call('teams.list', {})).teams).toEqual([]);
   expect((await owner.call('council.list', {})).councils).toEqual([]);
-  owner.close();
-});
-
-test('automatic goals follow the machine\'s own setting: off by default, on only when true, for prompts and goal track alike', async () => {
-  const { startsAutoGoal } = await import('../src/composer-activity.ts');
-  const long = 'x'.repeat(2000);
-  expect(startsAutoGoal(long, {})).toBe(false);
-  expect(startsAutoGoal(long, { autoGoals: true })).toBe(true);
-  expect(startsAutoGoal(long, { autoGoals: true, autoGoalMinChars: 3000 })).toBe(false);
-  expect(startsAutoGoal(long, { autoGoals: false })).toBe(false);
-  const h = await core(NIGHTLY);
-  const owner = await h.connect();
-  const { threadId } = await echoThread(h, owner);
-  expect(() => h.core.activity.track(threadId)).toThrow('goal track needs automatic goals, which are off on this machine');
-  await owner.call('settings.set', { autoGoals: true });
-  expect(() => h.core.activity.track(threadId)).toThrow('this conversation has no prompt of the user to track');
-  await owner.call('settings.set', { autoGoals: false });
-  expect(() => h.core.activity.track(threadId)).toThrow('goal track needs automatic goals, which are off on this machine');
-  expect(await owner.call('settings.set', { autoGoals: 'yes' } as never).catch((error: Error) => error.message)).toContain('autoGoals must be a boolean');
   owner.close();
 });
 

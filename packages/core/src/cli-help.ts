@@ -144,8 +144,6 @@ ${PLUGIN_HELP}
   todo claim <id>                mark a card finished, awaiting the user
   report <title>                 report an incident
   incidents [action]             list or update
-  goal track                     a reviewed goal and checklist on the user's
-                                 last prompt, unless automatic goals are off
   threads find <words>           locate threads by words of their chat, title,
                                  project, branch or model
   threads read <thread>          its conversation (--last <n>, --before <ms>; --entry <id> --offset <n>: the rest of a cut entry; --entry <id> --tool <id> [--offset <n>]: your own thread's tool output)

@@ -22,7 +22,7 @@ const WORKER_METHODS = new Set<string>([
   // Draft input/dependencies use publish permits; its ticket and result recheck consent.
   'artifacts.viewCheck',
   'sharedProjects.list', 'sharedProjects.get', 'sharedProjects.threads', 'sharedProjects.search', 'sharedProjects.read', 'sharedProjects.subscribe',
-  'sharedBoard.get', 'sharedBoard.apply', 'sharedBoard.start', 'sharedCompute.models', 'sharedCompute.start', 'sharedCompute.list', 'sharedCompute.get', 'sharedCompute.send', 'sharedCompute.cancel',
+  'sharedCompute.models', 'sharedCompute.start', 'sharedCompute.list', 'sharedCompute.get', 'sharedCompute.send', 'sharedCompute.cancel',
   'sharedAccess.get', 'workflows.output', 'threads.tasks.get', 'threads.tasks.set', 'threads.tasks.change', 'threads.capabilities',
   'collaboration.get', 'collaboration.wait',
 ]);
@@ -72,11 +72,8 @@ export class SharedAccess {
       const current = this.core.sharedCompute.journal.get(record.compute.job.id, 'host');
       if (!current || current.stopping || ['revoked', 'cancelled', 'failed', 'uncertain'].includes(current.job.status)) throw refused('shared file policy: job or host consent is closed');
     }
-    if (record.board) {
-      const entry = this.core.sharedBoard.journal.entry(ctx.shared.id, record.board.cardId);
-      const active = this.core.journal.getSetting(`activity:shared:${record.board.threadId}`) as {claimId?: string; sharedProjectId?: string} | null;
-      if (!ctx.shared.access[index].board || active?.claimId !== record.board.claimId || active.sharedProjectId !== ctx.shared.id || entry?.kind !== 'card' || entry.card.assignment?.claimId !== record.board.claimId) throw refused('shared file policy: board claim is closed');
-    }
+    // A conversation an older version started for a contact's shared card stays closed: that board is gone.
+    if (record.board) throw refused('shared file policy: board claim is closed');
     if (record.job.grantRevision !== ctx.shared.access[index].revision) throw refused('shared file policy: job or host consent is closed');
     const worker = this.core.threads.require(record.threadId);
     let checkout: string | undefined;

@@ -5,10 +5,10 @@ import { projectRef, sameProject, threadRef } from './project-policy.ts';
 
 export function computeInput(raw: SharedComputeStart): SharedComputeStart {
   if (!raw || typeof raw !== 'object') throw invalidParams('compute: expected a job request');
-  for (const field of Object.keys(raw)) if (!['requestId', 'host', 'profileId', 'task', 'title', 'baseCommit', 'claimId'].includes(field)) throw invalidParams(`compute.${field}: expected only job fields, no path, account, permission or result`);
+  for (const field of Object.keys(raw)) if (!['requestId', 'host', 'profileId', 'task', 'title', 'baseCommit'].includes(field)) throw invalidParams(`compute.${field}: expected only job fields, no path, account, permission or result`);
   const baseCommit = commit(raw.baseCommit, 'baseCommit');
   return { requestId: text(raw.requestId, 'requestId', 100), host: projectRef(raw.host, 'host'), profileId: text(raw.profileId, 'profileId', 128), task: text(raw.task, 'task', 12000), baseCommit,
-    ...(raw.title === undefined ? {} : { title: text(raw.title, 'title', 120) }), ...(raw.claimId === undefined ? {} : { claimId: text(raw.claimId, 'claimId', 100) }) };
+    ...(raw.title === undefined ? {} : { title: text(raw.title, 'title', 120) }) };
 }
 export function commit(raw: unknown, field: string): string {
   if (typeof raw !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(raw)) throw invalidParams(`${field}: expected a full lowercase git commit object id`);

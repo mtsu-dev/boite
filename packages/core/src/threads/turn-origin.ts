@@ -64,8 +64,6 @@ export interface StartTurnOptions {
   quotaBasis?: 'reset';
   /** The route it was admitted for (`TurnExecution.quotaRoute`). */
   quotaRoute?: string;
-  /** The prompt as typed, when it may start an automatic goal (`docs/internals/goals.md`). */
-  autoGoal?: string;
 }
 
 export type TurnOperation = NonNullable<Turn['execution']>['operation'];

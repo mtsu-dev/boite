@@ -91,8 +91,6 @@ export class TurnContexts {
     const written = builtinSkills(this.#core.dataDir, warn);
     // Echo treats "question" as a test directive, including in injected help.
     // A persistent agent's thread has no checkout of its own: no pull request to watch, no project to add.
-    // `boite goal track` needs automatic goals on (Settings, the machine's own switch) and a top-level thread of the user's.
-    const goalTrack = !thread.parentThreadId && !thread.agentSessionId && settings.autoGoals === true;
     // A council's member reviews read-only and starts no council: neither that skill nor checkout-writing skills are for it.
     const member = !!thread.parentThreadId && this.#core.council?.owns(thread.id) === true;
     // A mochi hands code to project threads: its own skills replace checkout-bound skills.
@@ -104,7 +102,7 @@ export class TurnContexts {
     const plugins = pluginGuideLines(this.#core.plugins.installedPlugins(), message => { try { this.#core.logs.warn(message, { source: 'plugins', event: 'plugins.skill-write-failed' }); } catch { /* The guide is built without that skill. */ } });
     const incidents = incidentsGuide(this.#core);
     // On BoiteOS, the `os` guide Claude Code reads by itself, for every other harness.
-    return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, goalTrack, plugins, !thread.parentThreadId && !thread.agentSessionId, featureRuns('teams', this.#core.version), settings.boiteInstructions, settings.decisionsNote === true)
+    return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, plugins, !thread.parentThreadId && !thread.agentSessionId, featureRuns('teams', this.#core.version), settings.boiteInstructions, settings.decisionsNote === true)
       + boiteosGuide(provider.protocol)
       + (incidents === null ? '' : `\n${incidents}\n`);
   }

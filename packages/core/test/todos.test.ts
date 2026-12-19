@@ -9,9 +9,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { CoreClient } from '../src/client.ts';
 import { connect } from '../src/client.ts';
-import { setDriver } from '../src/drivers/index.ts';
 import { addTodo, AGENT_OPEN_TODOS_MAX } from '../src/todos.ts';
-import { echoThread, startTestCore, waitFor } from './harness.ts';
+import { echoThread, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -25,11 +24,7 @@ beforeEach(async () => {
   ({ threadId } = await echoThread(harness, client));
 });
 
-let restoreDriver: (() => void) | undefined;
-
 afterEach(async () => {
-  restoreDriver?.();
-  restoreDriver = undefined;
   await harness.stop();
 });
 
@@ -275,111 +270,30 @@ describe('the todo list of a project', () => {
   });
 });
 
-describe('the project board', () => {
-  /** An echo agent that claims the goal at once, a tracker with one item it sees done, a reviewer that passes or fails. */
-  function passingGoal(verdict = 'PASS'): void {
-    restoreDriver = setDriver('echo', {
-      protocol: 'echo',
-      startTurn(ctx) {
-        const id = ctx.emit.startMessage('assistant');
-        const text = harness.core.activity.ownsTracker(ctx.thread.id)
-          ? (ctx.prompt.includes('Say which open items') ? '```json\n{"done":[1]}\n```' : '```json\n{"items":[{"text":"Do the card","source":"objective"}]}\n```')
-          : ctx.prompt.includes('You review a Boite goal') ? `Checked.\nVERDICT: ${verdict}` : 'Done.\n[BOITE_GOAL_COMPLETE]';
-        ctx.emit.part(id, 0, { type: 'text', text });
-        ctx.emit.complete(id, 'complete');
-        return { stop() {}, done: Promise.resolve({ status: 'done', sessionId: null, usage: null }) };
-      },
-    });
-  }
-
-  test('a card started as a /goal2 carries its goal, and the passed review leaves it for the user to confirm', async () => {
-    passingGoal();
-    const card = await client.call('todos.add', { threadId, text: 'Do the card' });
-    const goal = await echoThread(harness, client, 'Do the card');
-    const linked = await client.call('todos.update', { threadId, todoId: card.id, goalThreadId: goal.threadId });
-    expect(linked.goalThreadId).toBe(goal.threadId);
-    expect(linked.goal).toBeUndefined();
-
-    await client.call('threads.activity.set', { threadId: goal.threadId, goal: { objective: card.text, review: true } });
-    await waitFor(() => harness.core.activity.get(goal.threadId).goal?.status === 'complete');
-    const [claimed] = await client.call('todos.list', { threadId });
-    expect(claimed).toMatchObject({ status: 'claimed', threadId: goal.threadId, goal: { status: 'complete', reviewing: false } });
-    expect(claimed?.goal?.checklist?.items.map((item) => [item.text, item.status])).toEqual([['Do the card', 'done']]);
-    // The goal is read on every send, never written into the stored list.
-    const projectId = harness.core.threads.require(threadId).projectId;
-    expect((harness.core.journal.getSetting(`todos:${projectId}`) as Record<string, unknown>[])[0]).not.toHaveProperty('goal');
-
-    // Moved back to work after the pass, it stays open when the goal's thread moves again.
-    await client.call('todos.update', { threadId, todoId: card.id, status: 'open' });
-    const sent = client.next<'todos.updated'>('todos.updated');
-    await client.call('threads.tasks.set', { threadId: goal.threadId, tasks: [{ id: '1', text: 'look again', status: 'pending' }] });
-    await client.call('threads.activity.control', { threadId: goal.threadId, kind: 'goal', action: 'remove' });
-    expect((await sent).todos[0]).toMatchObject({ id: card.id, status: 'open' });
-    expect((await client.call('todos.list', { threadId }))[0]?.goal).toBeUndefined();
+describe('cards beyond the list', () => {
+  test('a card an older version linked to a goal or a shared board is listed plain, and its stored row keeps those fields', async () => {
+    const projectId = harness.core.threads.require(threadId).projectId!;
+    const legacy = { id: 'todo_legacy', projectId, text: 'linked before', status: 'open', threadId: null, createdAt: 1, updatedAt: 1,
+      goalThreadId: threadId, goal: { status: 'active' }, shared: { sharedProjectId: 'sp_old' } };
+    harness.core.journal.setSetting(`todos:${projectId}`, [legacy]);
+    const [listed] = await client.call('todos.list', { threadId });
+    expect(listed).toEqual({ id: 'todo_legacy', projectId, text: 'linked before', status: 'open', threadId: null, createdAt: 1, updatedAt: 1 });
+    const heard = client.next<'todos.updated'>('todos.updated');
+    const updated = await client.call('todos.update', { threadId, todoId: legacy.id, text: 'edited now' });
+    expect(updated).not.toHaveProperty('goalThreadId');
+    expect((await heard).todos[0]).not.toHaveProperty('shared');
+    const [saved] = harness.core.journal.getSetting(`todos:${projectId}`) as Record<string, unknown>[];
+    expect(saved).toMatchObject({ text: 'edited now', goalThreadId: threadId, goal: { status: 'active' }, shared: { sharedProjectId: 'sp_old' } });
   });
 
-  test('a card start cannot replace a plain goal that appeared after confirmation', async () => {
+  test('a goal set only if missing cannot replace a plain goal', async () => {
     await client.call('threads.activity.set', { threadId, goal: { objective: 'Check the palette' } });
     await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'pause' });
-    const start = () => client.call('threads.activity.set', { threadId, goal: { objective: 'Do the card', review: true, onlyIfMissing: true } });
+    const start = () => client.call('threads.activity.set', { threadId, goal: { objective: 'Do the card', onlyIfMissing: true } });
     expect(await thrown(start())).toThrow('already has a goal');
     expect(harness.core.activity.get(threadId).goal).toMatchObject({ objective: 'Check the palette', status: 'paused' });
     await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'remove' });
     expect((await start()).goal?.objective).toBe('Do the card');
-  });
-
-  test('a goal completed by hand after a failed review claims nothing', async () => {
-    passingGoal('FAIL');
-    const card = await client.call('todos.add', { threadId, text: 'Do the card' });
-    const goal = await echoThread(harness, client, 'Do the card');
-    await client.call('todos.update', { threadId, todoId: card.id, goalThreadId: goal.threadId });
-    await client.call('threads.activity.set', { threadId: goal.threadId, goal: { objective: card.text, review: true } });
-    await waitFor(() => (harness.core.activity.get(goal.threadId).goal?.review?.verdicts.length ?? 0) > 0);
-    await client.call('threads.activity.control', { threadId: goal.threadId, kind: 'goal', action: 'complete' });
-    expect(harness.core.activity.get(goal.threadId).goal?.review?.verdicts.at(-1)?.verdict).toBe('fail');
-    expect((await client.call('todos.list', { threadId }))[0]).toMatchObject({ status: 'open', goal: { status: 'complete' } });
-  });
-
-  test('a second start loses to the first link, and a conversation moved to another project lets go of its card', async () => {
-    passingGoal();
-    const card = await client.call('todos.add', { threadId, text: 'one agent only' });
-    const first = await echoThread(harness, client, 'first');
-    const second = await echoThread(harness, client, 'second');
-    await client.call('todos.update', { threadId, todoId: card.id, goalThreadId: first.threadId });
-    expect(await thrown(client.call('todos.update', { threadId, todoId: card.id, goalThreadId: second.threadId }))).toThrow(
-      `todo ${card.id} already works in conversation ${first.threadId}`,
-    );
-    await client.call('threads.activity.set', { threadId: first.threadId, goal: { objective: card.text, review: true } });
-    // Done, so no turn of the goal or its checklist holds the move back.
-    await waitFor(() => harness.core.activity.get(first.threadId).goal?.status === 'complete' && harness.core.activity.get(first.threadId).goal?.checklist?.phase === 'idle');
-    expect((await client.call('todos.list', { threadId }))[0]?.goal?.checklist?.items).toHaveLength(1);
-
-    const path = join(harness.dataDir, 'moved-to');
-    mkdirSync(path, { recursive: true });
-    const other = await client.call('projects.add', { path, name: 'moved-to' });
-    const heard = client.next<'todos.updated'>('todos.updated');
-    await client.call('threads.move', { threadId: first.threadId, projectId: other.id });
-    const sent = (await heard).todos[0];
-    // The old project's agents no longer read the moved conversation's checklist.
-    expect(sent).toMatchObject({ id: card.id, goalThreadId: null });
-    expect(sent).not.toHaveProperty('goal');
-    // Let go, the card takes a new conversation.
-    expect((await client.call('todos.update', { threadId, todoId: card.id, goalThreadId: second.threadId })).goalThreadId).toBe(second.threadId);
-  });
-
-  test('a card links only a conversation of its own project, and null unlinks it', async () => {
-    const path = join(harness.dataDir, 'board-elsewhere');
-    mkdirSync(path, { recursive: true });
-    const other = await client.call('projects.add', { path, name: 'elsewhere' });
-    const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'echo');
-    const stranger = await client.call('threads.create', { projectId: other.id, providerId: 'echo', accountId: account?.id ?? '', title: 'elsewhere' });
-    const card = await client.call('todos.add', { threadId, text: 'stay home' });
-    expect(await thrown(client.call('todos.update', { threadId, todoId: card.id, goalThreadId: stranger.id }))).toThrow(
-      `goalThreadId ${stranger.id} is not a conversation of this card's project`,
-    );
-    const sibling = await echoThread(harness, client, 'sibling');
-    expect((await client.call('todos.update', { threadId, todoId: card.id, goalThreadId: sibling.threadId })).goalThreadId).toBe(sibling.threadId);
-    expect((await client.call('todos.update', { threadId, todoId: card.id, goalThreadId: null })).goalThreadId).toBeNull();
   });
 
   test('a paired device reads, moves and confirms cards, and hears every change', async () => {

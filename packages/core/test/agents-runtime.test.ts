@@ -47,7 +47,7 @@ const read = (routineId: string) => h.core.workforce.records.get('routine', rout
 const lines = (threadId: string) => h.core.journal.listMessages(threadId).filter(m => m.role === 'system').flatMap(m => m.parts.flatMap(p => p.type === 'text' ? [p.text] : []));
 
 test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s project-bound commands; its block carries that prompt less the tools section only with the guide off', async () => {
-  const bot = agentGuide(true, false, [], true, false, [], false, true);
+  const bot = agentGuide(true, false, [], true, [], false, true);
   const thread = agentGuide(true, false, [], false);
   // A bot also learns its teams: where its answer goes, group or private, when to propose one.
   expect(bot).toContain(`\n${TEAM_GUIDE}\n`);

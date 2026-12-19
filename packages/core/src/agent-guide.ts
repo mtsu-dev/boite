@@ -81,7 +81,7 @@ export function unguidedMochiGuide(skills: readonly ListedSkill[], edits?: Boite
  * `edits`: the owner's `Settings.boiteInstructions`.
  * `decisions`: the `decisions-note` experiment is on, so the agent may end with a `decisions` fence.
  */
-export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: readonly ListedSkill[] = [], bot = false, goalTrack = false, pluginLines: readonly string[] = [], ownDone = false, teams = false, edits?: BoiteInstructions, decisions = false): string {
+export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: readonly ListedSkill[] = [], bot = false, pluginLines: readonly string[] = [], ownDone = false, teams = false, edits?: BoiteInstructions, decisions = false): string {
   if (bot) return mochiGuide(logAccess, skills, pluginLines, teams, edits);
   const report = skills.find(skill => skill.name === REPORT_ISSUE_SKILL.name);
   const others = skills.filter(skill => skill !== report);
@@ -102,8 +102,6 @@ export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: r
     text(edits, 'agent.secrets'),
     text(edits, 'agent.state'),
     text(edits, 'agent.tasks'),
-    // Only while the user has Automatic goals on (`docs/internals/goals.md`).
-    goalTrack ? text(edits, 'agent.goals') : '',
     text(edits, 'agent.projects'),
     // Only while the owner lets agents read diagnostics; a skill that could not be written leaves the hint.
     logAccess ? logLine(report) : '',

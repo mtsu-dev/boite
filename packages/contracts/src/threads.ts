@@ -398,98 +398,21 @@ export interface AgentCommand {
   hint: string | null;
 }
 
-/** One review of a reviewed goal (`/goal2`): a fresh conversation that judged the work. */
-export interface GoalVerdict {
-  round: number;
-  /** `missing`: the reviewer ended without a `VERDICT:` line, which counts as not passing. */
-  verdict: 'pass' | 'partial' | 'fail' | 'missing';
-  /** The reviewer's findings above its verdict line, at most 2000 characters. */
-  summary: string;
-  /** The reviewer's own conversation, a child of the goal's thread. */
-  threadId: ThreadId;
-  finishedAt: Timestamp;
-}
-
-/**
- * Set on a goal started with `/goal2`. The agent's `[BOITE_GOAL_COMPLETE]` is a
- * claim: a reviewer in a new child conversation, with none of the agent's
- * context, checks the checkout and answers PASS, PARTIAL or FAIL. Anything but
- * PASS goes back to the agent as the next round's feedback.
- */
-export interface GoalReview {
-  phase: 'working' | 'reviewing';
-  /** Reviews before the goal stops for the user; each reply then allows one more. */
-  maxRounds: number;
-  /** The reviewer conversation of the review in progress, else null. */
-  reviewerThreadId: ThreadId | null;
-  /** The agent turn whose completion claim is under review. */
-  claimTurnId: TurnId | null;
-  /** How many verdicts the agent has already been sent. */
-  delivered: number;
-  /** Oldest first, at most `maxRounds` plus one per reply after it. */
-  verdicts: GoalVerdict[];
-}
-
-/** One thing the user asked for in a `/goal2`, as its tracker wrote it. */
-export interface GoalChecklistItem {
-  /** From 1, in the order the items were written; never reused. */
-  id: number;
-  /** A verb and a visible result in the user's language, at most `GOAL_CHECKLIST_TEXT_MAX` characters. */
-  text: string;
-  /** The words of the user's message it comes from, at most `GOAL_CHECKLIST_SOURCE_MAX` characters. */
-  source: string;
-  /** `done`: a check saw it done. `cancelled`: a later message of the user dropped it. */
-  status: 'open' | 'done' | 'cancelled';
-  /** Added by a message after the objective. */
-  added?: boolean;
-  /** Changed by a message after the objective. */
-  changed?: boolean;
-  /** Completion claims sent back to the agent because this item was still open; at 2 it no longer holds one. */
-  bounced?: number;
-}
-
-/**
- * A `/goal2`'s checklist. A tracker conversation, a child of the goal's
- * thread with none of its history, writes it from the objective, updates it
- * on every later message of the user, and after each turn of the agent marks
- * what the turn did. What stays open goes to the agent's next goal turn; a
- * completion claim with an open item goes back to the agent before any review.
- * The tracker reads only what Boite hands it: it runs nothing and edits nothing.
- */
-export interface GoalChecklist {
-  /** The tracker conversation; null before it starts or when it could not. */
-  threadId: ThreadId | null;
-  /** `writing`: reading the objective or a new message. `checking`: reading the agent's last turn. */
-  phase: 'idle' | 'writing' | 'checking';
-  items: GoalChecklistItem[];
-  /** The tracker's provider, model and effort, as `claude/claude-opus-5-5`, for the panel. */
-  model: string | null;
-  effort: string | null;
-  /** Why the last pass gave nothing; the goal goes on without it. */
-  error: string | null;
-}
-
 /** What an automated goal or loop turn carries on its user message, for the driver prompt. */
 export interface ActivityTurn {
   kind: 'goal' | 'loop';
   iteration: number;
-  /** A reviewed goal's first turn after a failed review: what the reviewer reported. */
-  review?: { round: number; feedback: string };
-  /**
-   * A `/goal2` turn after its tracker's check: the checklist items still open.
-   * `bounced`: the agent claimed completion with them open, so no review ran.
-   */
-  checklist?: { open: string[]; bounced: boolean };
 }
 
 export interface ThreadActivity {
   /**
    * `blocked`: the agent ended a goal turn with `[BOITE_GOAL_BLOCKED]` and
    * waits for the user. The goal is paused; the user's next message resumes it.
-   * `auto`: the core started this reviewed goal by itself, from a long prompt
-   * or `boite goal track` (the `auto-goal` experiment, `docs/internals/goals.md`).
+   * `retired`: a reviewed or automatic goal an older version started. Its
+   * stored record is kept as it was; it stays paused, never resumes, and can
+   * only be read, completed or removed.
    */
-  goal: { objective: string; status: 'active' | 'paused' | 'complete'; iterations: number; error: string | null; dismissed?: boolean; blocked?: boolean; review?: GoalReview; checklist?: GoalChecklist; auto?: true } | null;
+  goal: { objective: string; status: 'active' | 'paused' | 'complete'; iterations: number; error: string | null; dismissed?: boolean; blocked?: boolean; retired?: true } | null;
   loop: { prompt: string; intervalMs: number; maxIterations?: number | null; status: 'active' | 'paused' | 'complete'; iterations: number; nextRunAt: number | null; error: string | null; history?: ActivityIteration[] } | null;
   tasks: AgentTask[];
   tasksDismissed?: boolean;
@@ -500,7 +423,7 @@ export type ActivityControls = Partial<Record<'goal' | 'loop', 'active' | 'pause
 export function activityControls(activity?: ThreadActivity): ActivityControls | null {
   const { goal, loop } = activity ?? {};
   const controls: ActivityControls = {};
-  if (goal && goal.status !== 'complete' && !goal.blocked) controls.goal = goal.status;
+  if (goal && goal.status !== 'complete' && !goal.blocked && !goal.retired) controls.goal = goal.status;
   if (loop && loop.status !== 'complete' && !(loop.status === 'paused' && loop.maxIterations && loop.iterations >= loop.maxIterations)) controls.loop = loop.status;
   return controls.goal || controls.loop ? controls : null;
 }
@@ -618,19 +541,9 @@ export interface ThreadsRpcMethods extends ThreadControlsRpcMethods, ThreadMoveR
   };
   /** Owner-only, private bounded diagnostic history, including earlier runs. */
   'journal.inspect': { params: { cursor?: JournalInspectionCursor | null; limit?: number }; result: JournalInspection };
-  /**
-   * Attachments accompany the first turn of a single new goal or loop, then remain in its conversation history.
-   * `goal.review` starts a reviewed goal (`/goal2`, see `GoalReview`).
-   */
-  'threads.activity.set': { params: { threadId: ThreadId; goal?: { objective: string; review?: boolean; onlyIfMissing?: boolean } | null; loop?: { prompt: string; intervalMs: number; maxIterations?: number | null } | null; attachments?: Attachment[] }; result: ThreadActivity };
+  /** Attachments accompany the first turn of a single new goal or loop, then remain in its conversation history. */
+  'threads.activity.set': { params: { threadId: ThreadId; goal?: { objective: string; onlyIfMissing?: boolean } | null; loop?: { prompt: string; intervalMs: number; maxIterations?: number | null } | null; attachments?: Attachment[] }; result: ThreadActivity };
   'threads.activity.control': { params: { threadId: ThreadId; kind: 'goal' | 'loop'; action: 'pause' | 'resume' | 'remove' | 'complete' }; result: ThreadActivity };
-  /**
-   * `boite goal track`: an automatic reviewed goal on the thread whose
-   * objective is the user's last prompt, verbatim. Refused while the
-   * `auto-goal` experiment is off on the desktop app, while a goal or loop is
-   * under way, and when that prompt already started one.
-   */
-  'threads.goal.track': { params: { threadId: ThreadId }; result: ThreadActivity };
   /** The agent's task list, whole, as the tasks surface shows it. */
   'threads.tasks.set': { params: { threadId: ThreadId; tasks: AgentTask[] }; result: ThreadActivity };
   'threads.tasks.get': { params: { threadId: ThreadId }; result: AgentTask[] };

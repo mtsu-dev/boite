@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'dexter-pointer'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'dexter-pointer'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -62,7 +62,6 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   // Released on 2026-11-20 (#1176) before they had run for real, back to nightly on 2026-11-26.
   contacts: 'nightly',
   teams: 'nightly',
-  'auto-goal': 'nightly',
   'session-import': 'nightly',
   'device-stream': 'nightly',
   'work-details': 'nightly',
@@ -88,7 +87,6 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
  */
 export const EXPERIMENT_SETTINGS = {
   contacts: 'contacts',
-  'auto-goal': 'autoGoals',
   'device-stream': 'deviceStream',
   'codex-computer-use': 'codexComputerUse',
   incidents: 'incidents',
@@ -193,7 +191,7 @@ export function featureCompiled(id: ExperimentId, compiled: BuildKind | null = C
   return compiled === null || stageRuns(EXPERIMENT_STAGES[id], compiled);
 }
 
-/** The name of the compile-time flag of a feature: `auto-goal` gives `__BOITE_HAS_AUTO_GOAL__`. */
+/** The name of the compile-time flag of a feature: `device-stream` gives `__BOITE_HAS_DEVICE_STREAM__`. */
 export function featureFlag(id: ExperimentId): string {
   return `__BOITE_HAS_${id.toUpperCase().replaceAll('-', '_')}__`;
 }
@@ -218,7 +216,6 @@ export function featureDefines(version: string | null | undefined, stages: Recor
 export const FEATURE_CUTS: Partial<Record<ExperimentId, { ui: boolean; core: boolean }>> = {
   'draft-backdrop': { ui: true, core: false },
   'work-details': { ui: true, core: false },
-  'auto-goal': { ui: true, core: true },
   contacts: { ui: true, core: false },
   teams: { ui: true, core: true },
   design: { ui: true, core: true },

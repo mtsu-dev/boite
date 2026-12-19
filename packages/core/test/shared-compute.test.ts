@@ -175,41 +175,6 @@ test('completion racing a source cancellation keeps the verified result and clea
   } finally {unblock(); a.h.core.coordination.request = request;}
 }, 30000);
 
-test('releasing a completed claim preserves history and fences a follow-up already in transport across host restart', async () => {
-  const {a, b, scope, baseCommit, enable} = await pair(); await enable(b);
-  for (const side of [a, b]) await side.client.call('sharedProjects.configure', {sharedProjectId: scope.sharedProjectId, board: true});
-  const added = await a.client.call('sharedBoard.apply', {...scope, command: {kind: 'add', requestId: 'completed-card', cardId: 'completed', text: 'Complete once'}});
-  const claimed = await a.client.call('sharedBoard.apply', {...scope, command: {kind: 'claim', requestId: 'completed-claim', cardId: 'completed', expectedRevision: added.revision, worker: {project: a.ref, threadId: a.threadId, address: {coreId: a.coreId, threadId: a.threadId}}}});
-  const claimId = claimed.card!.assignment!.claimId;
-  const job = await a.client.call('sharedCompute.start', {...scope, requestId: 'claim-history', host: b.ref, profileId: 'conversation', task: 'One result', baseCommit, claimId});
-  const completed = await done(a, scope, job), hosted = b.h.core.sharedCompute.journal.get(job.id, 'host')!.job;
-  const held = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>();
-  const request = a.h.core.coordination.request.bind(a.h.core.coordination);
-  let captured!: Parameters<typeof request>;
-  a.h.core.coordination.request = async (...args) => {
-    if (args[1] === 'contact.project' && (args[2] as {method?: string}).method === 'compute.send') {captured = args; entered.resolve(); await held.promise;}
-    return request(...args);
-  };
-  try {
-    const sending = a.client.call('sharedCompute.send', {...scope, jobId: job.id, text: 'Must never resume', requestId: 'late-claim-send'}).catch(error => error);
-    await entered.promise;
-    expect((await a.client.call('sharedBoard.apply', {...scope, command: {kind: 'release', requestId: 'release-completed', cardId: 'completed', claimId}})).outcome).toBe('applied');
-    held.resolve();
-    const error = await sending;
-    expect(error).toBeInstanceOf(Error); expect(error.message).toContain('claim');
-    expect(b.h.core.sharedCompute.journal.get(job.id, 'host')!.job).toEqual(hosted);
-    expect(a.h.core.sharedCompute.journal.get(job.id, 'source')!.job.result).toEqual(completed.result);
-    expect(await thrown(a.client.call('sharedCompute.send', {...scope, jobId: job.id, text: 'Still closed', requestId: 'closed-source'}))).toThrow('claim');
-    await b.h.stop();
-    // Observe the old link closing so the next wait cannot accept its stale route.
-    await waitFor(() => !a.h.core.contacts.linked(b.coreId));
-    const restarted = await startTestCore({dataDir: b.h.dataDir, port: Number(new URL(b.h.url).port)}); cores.push(restarted);
-    await waitFor(() => a.h.core.contacts.linked(b.coreId), 10000);
-    expect(await thrown(request(...captured))).toThrow('claim');
-    expect(restarted.core.sharedCompute.journal.get(job.id, 'host')!.job).toEqual(hosted);
-  } finally {held.resolve(); a.h.core.coordination.request = request;}
-}, 30000);
-
 test('a send refuses remote permission disabled during its association lookup without persisting a letter', async () => {
   const {a, b} = await pair();
   const threads = a.h.core.sharedProjects.threads.bind(a.h.core.sharedProjects);
@@ -618,47 +583,6 @@ test('workflow stop cancels the captured remote execution; a paused restart reat
   expect(restarted.core.workflows.get(a.threadId, next.id).status).toBe('done');
   expect(restarted.core.workflows.get(a.threadId, next.id).nodes[0]!.instances[0]!.compute!.jobId).toBe(identity.jobId);
   expect(b.h.core.journal.listChildThreads()).toHaveLength(2);
-}, 30000);
-
-test('board release cancels its exact delegated job before releasing the reservation and closes delayed starts', async () => {
-  const {a, b, scope, baseCommit, enable} = await pair(); await enable(b);
-  for (const s of [a, b]) await s.client.call('sharedProjects.configure', {sharedProjectId: scope.sharedProjectId, board: true});
-  const add = await a.client.call('sharedBoard.apply', {...scope, command: {kind: 'add', requestId: 'add', cardId: 'card', text: 'delegated card'}});
-  const worker = {project: a.ref, threadId: a.threadId, address: {coreId: a.coreId, threadId: a.threadId}};
-  const claim = await a.client.call('sharedBoard.apply', {...scope, command: {kind: 'claim', requestId: 'claim', cardId: 'card', expectedRevision: add.revision, worker}});
-  const claimId = claim.card!.assignment!.claimId;
-  const input = {...scope, requestId: 'claimed-compute', host: b.ref, profileId: 'conversation', baseCommit, claimId, task: '[sleep:15000]'};
-  let job = await a.client.call('sharedCompute.start', input);
-  await waitFor(() => b.h.core.sharedCompute.journal.get(job.id, 'host')?.job.status === 'running');
-  job = await a.client.call('sharedCompute.get', {...scope, jobId: job.id});
-  expect(job.status).toBe('running');
-  let released;
-  try {
-    released = await a.client.call('sharedBoard.apply', {...scope, command: {kind: 'release', requestId: 'release', cardId: 'card', claimId}});
-  } catch (error) {
-    for (const {h, coreId, threadId} of [a, b]) {
-      try {
-        console.error(JSON.stringify({stage: 'shared-compute.board-release-failed', coreId,
-          logs: await h.core.logs.query({limit: 100}),
-          workers: [threadId, job.worker!.threadId].map(id => ({threadId: id,
-            status: h.core.journal.getThread(id)?.status, activity: h.core.activity.get(id),
-            processes: h.core.procs.liveOf(id),
-          })),
-          jobs: h.core.sharedCompute.journal.all(scope.sharedProjectId).map(({role, job}) => ({
-            role, id: job.id, status: job.status, revision: job.revision, error: job.error, worker: job.worker?.threadId,
-          })),
-        }));
-      } catch (snapshotError) {console.error(`shared-compute.board-release-snapshot: ${String(snapshotError)}`);}
-    }
-    throw error;
-  }
-  expect(released.outcome).toBe('applied'); expect(released.card!.assignment).toBeNull();
-  expect(b.h.core.sharedCompute.journal.get(job.id, 'host')?.job.status).toBe('cancelled');
-  expect(b.h.core.procs.liveCount(job.worker!.threadId)).toBe(0);
-  let late = await a.client.call('sharedCompute.start', {...input, requestId: 'late'});
-  await waitFor(() => b.h.core.sharedCompute.journal.get(late.id, 'host')?.job.status === 'failed');
-  late = await a.client.call('sharedCompute.get', {...scope, jobId: late.id});
-  expect(late.status).toBe('failed');
 }, 30000);
 
 test('one source request cannot launch once locally and once remotely under colliding job IDs', async () => {

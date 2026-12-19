@@ -58,7 +58,7 @@ async function associated() {
 test.each(['unsubscribe', 'disconnect'] as const)('a current grant revision closes the peer lease on %s', async action => {
   const {a,b,scope}=await associated();
   await a.client.call('sharedProjects.subscribe',{...scope,enabled:true});
-  await b.client.call('sharedProjects.configure',{sharedProjectId:scope.sharedProjectId,board:true});
+  await b.client.call('sharedProjects.configure',{sharedProjectId:scope.sharedProjectId,compute:{enabled:false,profiles:[],permissionMode:'default',maxConcurrent:1}});
   await waitFor(()=>a.h.core.sharedProjects.require(scope.sharedProjectId).access[1].revision===b.h.core.sharedProjects.require(scope.sharedProjectId).access[1].revision);
   if(action==='unsubscribe') await a.client.call('sharedProjects.subscribe',{...scope,enabled:false});
   else a.client.close();

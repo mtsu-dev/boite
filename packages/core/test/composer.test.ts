@@ -683,7 +683,7 @@ test.each([['goal', 'supported'], ['loop', 'supported'], ['goal', 'unsupported']
   h.core.providers.require('echo').protocol = 'acp';
   await a.call('providers.probe', { providerId: 'echo', accountId });
   const choice = { providerId: 'echo', accountId, model: 'discovered', effort: 'high', permissionMode: 'default' as const };
-  h.core.activity.set({ threadId, ...(kind === 'goal' ? { goal: { objective: 'complete captured work' } } : { loop: { prompt: 'complete captured work', intervalMs: 1000, maxIterations: 1 } }) }, undefined, choice);
+  h.core.activity.set({ threadId, ...(kind === 'goal' ? { goal: { objective: 'complete captured work' } } : { loop: { prompt: 'complete captured work', intervalMs: 1000, maxIterations: 1 } }) }, choice);
   h.core.activity.pauseAll(threadId);
   await h.stop();
   forgetProbes({ providerId: 'echo', accountId });

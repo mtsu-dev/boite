@@ -124,7 +124,7 @@ async function git(h: TestCore, cwd: string, ...args: string[]) {
   if (code) throw new Error(err); return out.trim();
 }
 
-test('a real secret-file denial revokes letters, board execution and compute without stopping local work', async () => {
+test('a real secret-file denial revokes letters and compute without stopping local work', async () => {
   const {a, b, id, scope, configure} = await fixture();
   for (const side of [a, b]) {
     await git(side.h, side.path, 'init', '-b', 'main');
@@ -132,15 +132,7 @@ test('a real secret-file denial revokes letters, board execution and compute wit
   }
   await git(a.h, a.path, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'base');
   await git(b.h, b.path, 'fetch', a.path, 'main'); await git(b.h, b.path, 'reset', '--hard', 'FETCH_HEAD');
-  for (const side of [a, b]) await side.client.call('sharedProjects.configure', {sharedProjectId: id, board: true});
   await b.client.call('sharedProjects.configure', {sharedProjectId: id, computeThreadId: b.threadId, compute: {enabled: true, profiles: ['conversation'], permissionMode: 'default', maxConcurrent: null}});
-  const board = await b.client.call('threads.create', {projectId: b.ref.projectId, providerId: 'echo', accountId: b.accountId});
-  const boardScope = {...scope, threadId: board.id};
-  const add = await b.client.call('sharedBoard.apply', {...boardScope, command: {kind: 'add', requestId: 'add', cardId: 'card', text: '[sleep:90000]'}});
-  const claim = await b.client.call('sharedBoard.apply', {...boardScope, command: {kind: 'claim', requestId: 'claim', cardId: 'card', expectedRevision: add.card!.revision,
-    worker: {project: b.ref, threadId: board.id, address: {coreId: b.coreId, threadId: board.id}}}});
-  await b.client.call('sharedBoard.start', {...boardScope, cardId: 'card', claimId: claim.card!.assignment!.claimId});
-  await waitFor(() => b.h.core.journal.lastTurn(board.id)?.status === 'running');
   const input = {threadId: a.threadId, sharedProjectId: id, requestId: 'compute', host: b.ref, profileId: 'conversation', baseCommit: await git(a.h, a.path, 'rev-parse', 'HEAD'), task: '[sleep:90000]'};
   const job = await a.client.call('sharedCompute.start', input);
   await waitFor(() => b.h.core.sharedCompute.journal.get(job.id, 'host')?.job.status === 'running');
@@ -171,14 +163,11 @@ test('a real secret-file denial revokes letters, board execution and compute wit
     await waitFor(() => b.h.core.sharedProjects.require(id).state === 'revoked');
     await waitFor(() => b.h.core.sharedCompute.journal.get(job.id, 'host')?.job.status === 'revoked');
     expect(b.h.core.sharedCompute.journal.get(job.id, 'host')?.job.result).toBeNull();
-    expect(b.h.core.activity.get(board.id).goal).toBeNull();
-    await waitFor(() => b.h.core.journal.lastTurn(board.id)?.status !== 'running');
     expect(b.h.core.journal.getTurn(turn.id)?.status).toBe('running');
     for (const sent of [letter, queued]) expect(letters().find(l => l.id === sent.id)?.status).toBe('rejected');
     expect(b.h.core.coordination.prepareWake(b.threadId, 'turn_late')).toBe(false);
     expect(await thrown(a.client.call('sharedCompute.start', input))).toThrow();
     expect(await thrown(agent.call('files.read', {threadId: worker.id, path: '.env'}))).toThrow();
-    expect(await thrown(b.client.call('sharedBoard.start', {...boardScope, cardId: 'card', claimId: claim.card!.assignment!.claimId}))).toThrow();
   } finally {agent.close();}
 }, 30000);
 

@@ -74,9 +74,8 @@ export function teamInstructions(core: Core, threadId: string, request: string |
   const root = thread.parentThreadId ? core.threads.require(thread.parentThreadId) : thread, config = core.delegation.config(root.id);
   const workflow = thread.parentThreadId ? core.workflows.instructions(threadId) : '';
   if (workflow) return workflow;
-  // A memory pass's or a `/goal2` checklist pass's prompt says everything it needs; it neither delegates nor writes mail.
-  if (thread.parentThreadId && (core.workforce.memory.owns(threadId) || core.activity.ownsTracker(threadId))) return '';
-  if (thread.parentThreadId && core.activity.ownsReviewer(threadId)) return `\n${defaultInstruction('delegation.reviewer')}\n`;
+  // A memory pass's prompt says everything it needs, and an older reviewed goal's reviewer or checklist has nothing left to do: neither delegates nor writes mail.
+  if (thread.parentThreadId && (core.workforce.memory.owns(threadId) || core.activity.ownsLegacyChild(threadId))) return '';
   if (thread.parentThreadId && core.council.owns(threadId)) return `\n${defaultInstruction('delegation.councilMember')}\n`;
   // A routine's pass run apart: its prompt says the rest, and its token reaches reads only (`agents/apart.ts`).
   if (thread.parentThreadId && core.workforce.apart.owns(threadId)) return `\n${defaultInstruction('delegation.routineApart')}\n`;
