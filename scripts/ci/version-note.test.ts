@@ -83,6 +83,21 @@ test('the target channel gates both the subjects sent and the English note kept'
   expect(sent).toHaveLength(2);
 });
 
+test('a stable channel change survives, while settings and retired previews stay out', async () => {
+  const update = 'feat(core): choose a managed server’s update channel and move it off Nightly';
+  const sent: string[][] = [];
+  const request = (async (_url, init) => {
+    sent.push(JSON.parse(JSON.parse(String(init?.body)).messages[0].content));
+    return response(text);
+  }) as typeof fetch;
+  await draftNote('v2.1.0', [
+    update, 'fix: persist deviceStream across reloads', 'fix: connect scrcpy over USB',
+    'feat: add a Nightly-only screen', 'feat(goals): automatic goals start off by default',
+    'feat(teams): add a shared chat', 'fix: restore the DecisionsNote switch',
+  ], 'test', 'test', request);
+  expect(sent).toEqual([[update]]);
+});
+
 test('partial, malformed and unsafe summaries are rejected before reaching the package', async () => {
   for (const data of [{}, { fr: text.en }, { en: [{ heading: 'Threads', changes: [] }] },
     ...['@mention', 'line\nbreak', '<img>', 'x'.repeat(181)].map(heading => ({ ...text, en: [{ heading, changes: ['change'] }] }))]) {

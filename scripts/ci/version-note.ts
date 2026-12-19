@@ -11,6 +11,7 @@ const DEFAULT_MODEL = 'claude-opus-5-5';
 
 // Some subjects use a provider or a description instead of the switch name.
 const alternateNames: Partial<Record<ExperimentId, RegExp>> = {
+  'device-stream': /\bscrcpy\b/i,
   'dexter-pointer': /\bdexter(?:-1)?\b/i,
   'decisions-note': /\b(?:unasked (?:choices|decisions)|choices .{0,40}unasked)\b/i,
   'session-import': /\bimport(?:ing|ed)? (?:\w+ ){0,4}sessions?\b/i,
@@ -23,18 +24,26 @@ function channelRules(tag: string) {
   const labels: Partial<Record<ExperimentId, { title: string }>> = strings.experiments;
   const excluded = EXPERIMENT_IDS.filter(id => !stageRuns(EXPERIMENT_STAGES[id], channel));
   const names = excluded.flatMap(id => [id, labels[id]?.title ?? id]);
-  const words = (value: string) => ' ' + value.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+  const words = (value: string) => ' ' + value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
   const hidden = [...new Set(names.map(words))];
   const allowed = (line: string) => {
     if (/\bdev[ -](?:only|experiment)\b/i.test(line)) return false;
-    if (channel === 'release' && /\b(experiments?|experimental|nightly)\b/i.test(line)) return false;
+    if (channel === 'release') {
+      if (/\b(experiments?|experimental|nightly[ -]only)\b/i.test(line)) return false;
+      if (/\bnightly\b/i.test(line) && !/\b(?:update|switch) channels?\b/i.test(line)) return false;
+      // A Release can span older Nightlies with switches since removed from the registry.
+      if (/\b(?:teams|team chat|auto(?:matic)?[ -]goals?)\b/i.test(line)) return false;
+    }
     const value = words(line);
     return !hidden.some(name => value.includes(name)) && !excluded.some(id => alternateNames[id]?.test(line));
   };
   const audience = channel === 'nightly'
     ? 'This is a Nightly. You may include Nightly experiments. Identify them as optional experiments. Omit Dev-only work.'
     : 'This is a Release. Only describe features available in the stable app. Omit experiments, previews, feature flags and all Nightly-only and Dev-only changes, including fixes to those features.';
-  const system = instruction + audience + ' Do not mention these unavailable features or their changes, even indirectly: ' + excluded.map(id => labels[id]?.title ?? id).join(', ') + '.';
+  const unavailable = excluded.map(id => labels[id]?.title ?? id);
+  const system = instruction + audience + (unavailable.length
+    ? ' Do not mention these unavailable features or their changes, even indirectly: ' + unavailable.join(', ') + '.'
+    : '');
   return { system, allowed };
 }
 
