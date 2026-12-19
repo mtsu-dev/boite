@@ -5,6 +5,7 @@ import type { CoreClient } from './client.ts';
 import type { CliIo } from './cli.ts';
 import { BROWSER_HEADERS } from './browser/network.ts';
 import { vendorlessAdvice } from './browser/chromium.ts';
+import { browserPasskey, passkeyNotice } from './browser-passkey-cli.ts';
 
 export const BROWSER_HELP = `boite browser <command> [args] [-q] [--tab <id>] [--json]
 The conversation's headless Chrome, with agent-browser's commands. The user sees your tabs live
@@ -59,6 +60,15 @@ Actions
                                   networkidle; --timeout <ms> (default 10000, at most 15000)
   dialog accept [text]|dismiss|status
                                   how the next alert, confirm and prompt are answered (accept by default)
+Passkeys: a page's passkey request shows no dialog; it waits for you, then is refused after 2 min
+or the site's own limit. An action that led to one names it, a wait fails at a new one; passkey
+[status] lists them. Ask the user before signing in with or making a passkey of theirs.
+  passkey use <id> <file|->       sign in with a passkey of the user's vault: an item's JSON
+                                  (bw get item), an export, or a file create wrote; - reads stdin
+  passkey create <id> <file>      let the site register one: writes it with its private key in the
+                                  vault's fido2Credentials shape (never over a file; mode 0600 off
+                                  Windows); add it to the vault item, then delete the file
+  passkey cancel <id>             refuse it, as closing the dialog would: the site offers its other ways
 Reading
   get text|html|value|attr|title|url|count|box [target] [attribute]   is visible|enabled|checked <target>
   eval <js>                       evaluate JavaScript, promises included
@@ -436,11 +446,12 @@ interface ActionValue { ok?: boolean; url?: string; title?: string; navigated?: 
 const raw = (data: unknown) => typeof data === 'string' ? data : JSON.stringify(data, null, 2);
 
 function statusLines(_action: BrowserAction, result: BrowserReply): string[] {
-  const value = result.value as { tabs?: { tabId: string; url: string; title: string; profileName?: string; active: boolean; stuck?: BrowserStuckAction }[]; blocking?: BrowserBlockingCommand; browser?: { path: string; name?: string; version?: string; vendor?: boolean } } | undefined;
+  const value = result.value as { tabs?: { tabId: string; url: string; title: string; profileName?: string; active: boolean; stuck?: BrowserStuckAction; passkey?: { id: string } }[]; blocking?: BrowserBlockingCommand; browser?: { path: string; name?: string; version?: string; vendor?: boolean } } | undefined;
   const tabs = value?.tabs ?? [];
   const lines = tabs.length ? tabs.flatMap(tab => [
     `${tab.active ? '*' : ' '} ${tab.tabId}  ${tab.title || '(untitled)'}  ${tab.url}${tab.profileName ? `  [${tab.profileName}]` : ''}`,
     ...(tab.stuck ? [`  still running the ${tab.stuck.action} given up at ${new Date(tab.stuck.since).toISOString()}; only close works on this tab until it ends`] : []),
+    ...(tab.passkey ? [`  its page waits for an answer to passkey request ${tab.passkey.id}; boite browser passkey status shows it`] : []),
   ]) : ['no browser tab; open one with boite browser open <url>'];
   const blocking = value?.blocking;
   if (blocking) lines.push(`running: ${blocking.action}${blocking.tabId ? ` on ${blocking.tabId}` : ''} since ${new Date(blocking.startedAt).toISOString()}, at its ${blocking.step} step since ${new Date(blocking.stepStartedAt).toISOString()}; later commands except reads wait for it`);
@@ -561,10 +572,13 @@ export function browserLines(action: BrowserAction, result: BrowserReply): strin
 }
 
 export async function browserCommand(args: string[], io: CliIo, client: CoreClient, threadId: string): Promise<{ lines: string[]; value: unknown }> {
+  if (args[0] === 'passkey') return browserPasskey(args.slice(1), io, client, threadId);
   const { action, tabId, output, quiet } = browserAction(args);
   const result = await browserStep(action, tabId, output, io, client, threadId);
   // The site reached after redirects: a short link or a login names that site's recipes.
   if (action.kind === 'open' || action.kind === 'navigate') result.lines.push(...await recipesFor((result.value as BrowserReply | undefined)?.url || action.url, client, threadId));
+  // A passkey request the action led to waits with no dialog anyone sees: the agent hears of it even with -q.
+  if (OBSERVED.has(action.kind)) result.lines.push(...await passkeyNotice(client, threadId));
   if (quiet || !OBSERVED.has(action.kind)) return result;
   // The current tab, not the one acted on: a click that opened a sign-in window made that window current,
   // and reading the first tab by its id would make it current again.
@@ -576,7 +590,7 @@ export async function browserCommand(args: string[], io: CliIo, client: CoreClie
 }
 
 /** Actions whose output ends with the page they leave, so the agent needs no snapshot call of its own. */
-const OBSERVED = new Set<BrowserAction['kind']>(['open', 'navigate', 'history', 'click', 'hover', 'check', 'uncheck', 'fill', 'type', 'select', 'press', 'scroll', 'wait']);
+export const OBSERVED = new Set<BrowserAction['kind']>(['open', 'navigate', 'history', 'click', 'hover', 'check', 'uncheck', 'fill', 'type', 'select', 'press', 'scroll', 'wait']);
 /** What that page holds at most: a page an agent wants whole is one snapshot -i away. */
 const OBSERVED_CHARS = 8000;
 

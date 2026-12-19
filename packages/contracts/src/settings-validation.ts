@@ -1,9 +1,9 @@
 import type { GoalTrackerModel, ModelFavorite, ModelFavorites, Settings, SubscriptionProxy, TitleModel } from './index.ts';
 import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, browserProfileIdError, browserProfileNameError, browserUserAgentError, DEFAULT_BROWSER_PROFILE, type BrowserBuiltinProfiles, type BrowserEngine, type BrowserProfile } from './browser';
-import { checkBoiteInstructions } from './boite-instructions';
+import { checkBoiteInstructions } from './boite-instructions-check';
 import { SYNC_KEY_PATTERN, SYNC_OVERRIDES_MAX } from './settings-sync';
 import { TRANSCRIPT_DAYS_MAX, TRANSCRIPT_MODES, TRANSCRIPT_POLICY_FIELDS, transcriptPolicyValid } from './transcripts';
-import { AGENT_BOT_CREATION, COORDINATION_REACH, type AgentBotCreation, type CoordinationReach } from './settings';
+import { AGENT_BOT_CREATION, COORDINATION_REACH, STORAGE_CLEANUP_LIMITS, WORKTREE_KEEP_WHEN, type AgentBotCreation, type CoordinationReach, type StorageCleanup } from './settings';
 
 // Both supported hosts expose URL; contracts otherwise need no DOM or Node types.
 declare const URL: new (value: string) => {
@@ -248,13 +248,55 @@ function worktreeStorageRule(value: unknown): Settings['worktreeStorage'] | Refu
   const storage = record(value);
   if (storage === null || !['project', 'shared'].includes(storage.mode as string)) return refuse('worktreeStorage.mode must be project or shared');
   const directory = typeof storage.directory === 'string' ? storage.directory.trim() : storage.directory;
-  // Accept either host's absolute paths; the core checks its own OS before use.
-  const absolute = typeof directory === 'string' && directory.length > 0 && !/[\u0000-\u001f]/.test(directory)
-    && (directory.startsWith('/') || /^[a-z]:[\\/]/i.test(directory) || /^\\\\[^\\/]+[\\/][^\\/]+/.test(directory));
+  const absolute = typeof directory === 'string' && absolutePath(directory);
   if (!absolute && !(storage.mode === 'project' && directory === null)) {
     return refuse('worktreeStorage.directory must be an absolute folder path, or null in project mode');
   }
   return { mode: storage.mode, directory } as Settings['worktreeStorage'];
+}
+
+function storageCleanupRule(value: unknown): Settings['storageCleanup'] | Refusal {
+  const given = record(value);
+  if (given === null) return refuse('storageCleanup must be an object');
+  const known = ['worktreeKeepWhen', 'worktreeIdleDays', 'scratchFolders', 'scratchAfterDays', 'scratchKeep'];
+  const extra = Object.keys(given).find(key => !known.includes(key));
+  if (extra !== undefined) return refuse(`storageCleanup has no field ${extra}; it holds ${known.join(', ')}`);
+  const out: Partial<StorageCleanup> = {};
+  if (given.worktreeKeepWhen !== undefined) {
+    if (!(WORKTREE_KEEP_WHEN as readonly unknown[]).includes(given.worktreeKeepWhen)) return refuse(`storageCleanup.worktreeKeepWhen must be one of ${WORKTREE_KEEP_WHEN.join(', ')}`);
+    out.worktreeKeepWhen = given.worktreeKeepWhen as StorageCleanup['worktreeKeepWhen'];
+  }
+  const days = (field: 'worktreeIdleDays' | 'scratchAfterDays', min: number): Refusal | null => {
+    const days = given[field];
+    if (days === undefined) return null;
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < min || days > STORAGE_CLEANUP_LIMITS.days) {
+      return refuse(`storageCleanup.${field} must be an integer between ${min} and ${STORAGE_CLEANUP_LIMITS.days} days${min === 0 ? ' (0 never)' : ''}`);
+    }
+    out[field] = days;
+    return null;
+  };
+  const daysRefusal = days('worktreeIdleDays', 0) ?? days('scratchAfterDays', 1);
+  if (daysRefusal !== null) return daysRefusal;
+  if (given.scratchFolders !== undefined) {
+    const folders = given.scratchFolders;
+    const valid = Array.isArray(folders) && folders.length <= STORAGE_CLEANUP_LIMITS.folders && folders.every(folder => typeof folder === 'string' && absolutePath(folder.trim()));
+    if (!valid) return refuse(`storageCleanup.scratchFolders must list at most ${STORAGE_CLEANUP_LIMITS.folders} absolute folder paths`);
+    out.scratchFolders = [...new Set((folders as string[]).map(folder => folder.trim()))];
+  }
+  if (given.scratchKeep !== undefined) {
+    const names = given.scratchKeep;
+    const valid = Array.isArray(names) && names.length <= STORAGE_CLEANUP_LIMITS.keep && names.every(name => typeof name === 'string'
+      && name.trim().length > 0 && name.trim().length <= STORAGE_CLEANUP_LIMITS.name && !/[\\/\u0000-\u001f]/.test(name) && name.trim() !== '.' && name.trim() !== '..');
+    if (!valid) return refuse(`storageCleanup.scratchKeep must list at most ${STORAGE_CLEANUP_LIMITS.keep} folder names, without a slash, of 1 to ${STORAGE_CLEANUP_LIMITS.name} characters`);
+    out.scratchKeep = [...new Set((names as string[]).map(name => name.trim()))];
+  }
+  return out as StorageCleanup;
+}
+
+/** Either host's absolute path; the core checks its own OS before use. */
+function absolutePath(path: string): boolean {
+  return path.length > 0 && !/[\u0000-\u001f]/.test(path)
+    && (path.startsWith('/') || /^[a-z]:[\\/]/i.test(path) || /^\\\\[^\\/]+[\\/][^\\/]+/.test(path));
 }
 
 const engineValid = (value: unknown): value is BrowserEngine | undefined => value === undefined || BROWSER_ENGINES.includes(value as BrowserEngine);
@@ -343,6 +385,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   agentBotCreation: value => (AGENT_BOT_CREATION as readonly unknown[]).includes(value) ? value as AgentBotCreation : refuse(`agentBotCreation must be one of ${AGENT_BOT_CREATION.join(', ')}`),
   coordinationReach: value => (COORDINATION_REACH as readonly unknown[]).includes(value) ? value as CoordinationReach : refuse(`coordinationReach must be one of ${COORDINATION_REACH.join(', ')}`),
   worktreeStorage: worktreeStorageRule,
+  storageCleanup: storageCleanupRule,
   transcriptStorage: transcriptStorageRule,
   publicUrl: value => {
     if (value === null) return null;
@@ -403,6 +446,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   deviceStream: bool('deviceStream') as FieldRule<'deviceStream'>,
   codexComputerUse: bool('codexComputerUse') as FieldRule<'codexComputerUse'>,
   dexterPointer: bool('dexterPointer') as FieldRule<'dexterPointer'>,
+  decisionsNote: bool('decisionsNote') as FieldRule<'decisionsNote'>,
   dexterPointerUrl: value => {
     if (value === null) return null;
     return dexterServerUrl(value) ?? refuse(DEXTER_URL_EXPECTED);

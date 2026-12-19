@@ -1,4 +1,4 @@
-import type { BoiteInstructions } from './boite-instructions';
+import type { BoiteInstructions } from './boite-instructions-check';
 import type { BrowserBuiltinProfiles, BrowserProfile } from './browser';
 import type { AccountId, ProviderId, RequestId } from './ids';
 import type { ExperimentId, FinishedExperimentId } from './experiments.ts';
@@ -98,6 +98,12 @@ export interface Settings {
   threadDoneRetentionDays?: number;
   /** New worktrees only. Missing means project mode; existing checkouts keep their path. */
   worktreeStorage?: WorktreeStorage;
+  /**
+   * What the automatic cleanup removes once agents are done with it: settled
+   * worktrees and old scratch folders (`storage-cleanup.ts`). Missing fields
+   * take `DEFAULT_STORAGE_CLEANUP`.
+   */
+  storageCleanup?: Partial<StorageCleanup>;
   /** Exact browser origins allowed to connect alongside the shell and this core's own origin. */
   browserOrigins?: string[];
   /**
@@ -302,6 +308,13 @@ export interface Settings {
    */
   dexterPointer?: boolean;
   /**
+   * Agents end a reply that rests on a choice the user did not ask for with a
+   * `decisions` fence, which the app draws as a note under the answer
+   * (docs/internals/boite-instructions.md). An experiment (`decisions-note`):
+   * off, the `agent.decisions` line stays out of the prompt. Missing reads as off.
+   */
+  decisionsNote?: boolean;
+  /**
    * The Dexter server's WebSocket address, `ws://` or `wss://`, such as
    * `ws://192.0.2.10:8765/ws`. Its key is not a setting: the core keeps it
    * in an owner-only file (`desktop.pointerKey`). Missing or null: none.
@@ -454,6 +467,49 @@ export interface ModelFavorites {
 export type WorktreeStorage =
   | { mode: 'project'; directory: string | null }
   | { mode: 'shared'; directory: string };
+
+/**
+ * What still keeps a put-away worktree: `uncommitted-changes`, tracked edits
+ * and untracked files (ignored files such as `node_modules` are rebuilt, not
+ * work); `any-local-files`, ignored files too.
+ */
+export const WORKTREE_KEEP_WHEN = ['uncommitted-changes', 'any-local-files'] as const;
+export type WorktreeKeepWhen = (typeof WORKTREE_KEEP_WHEN)[number];
+
+export interface StorageCleanup {
+  worktreeKeepWhen: WorktreeKeepWhen;
+  /**
+   * Days without activity after which the clean worktree of a conversation
+   * that is still open goes, its branch kept: the next message checks it out
+   * again. 0 never.
+   */
+  worktreeIdleDays: number;
+  /**
+   * Absolute folders whose direct subfolders are scratch space (for instance
+   * `~/projects/.temp`): one untouched for `scratchAfterDays` is deleted,
+   * unless it holds uncommitted or unpushed git work or a running process.
+   */
+  scratchFolders: string[];
+  /** Days a scratch folder stays after its last change. */
+  scratchAfterDays: number;
+  /** Names of subfolders of `scratchFolders` never deleted. */
+  scratchKeep: string[];
+}
+
+export const DEFAULT_STORAGE_CLEANUP: StorageCleanup = {
+  worktreeKeepWhen: 'uncommitted-changes',
+  worktreeIdleDays: 14,
+  scratchFolders: [],
+  scratchAfterDays: 7,
+  scratchKeep: [],
+};
+
+export const STORAGE_CLEANUP_LIMITS = { days: 3650, folders: 16, keep: 500, name: 255 } as const;
+
+/** The settings with each missing field at its default. */
+export function storageCleanupOf(settings: Pick<Settings, 'storageCleanup'>): StorageCleanup {
+  return { ...DEFAULT_STORAGE_CLEANUP, ...settings.storageCleanup };
+}
 
 /** One provider's model, picked in Settings to write thread titles. */
 export interface TitleModel {

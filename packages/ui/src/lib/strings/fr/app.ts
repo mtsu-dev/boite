@@ -33,7 +33,7 @@ export const fr: Translation = {
       /** The rail's limits button, in its name card under the sentence (LimitsButton.svelte): how long until the first account serves again. */
       limitsBack: 'retour dans {time}',
       /** Activity's name card: a middle click on the button takes the finished rows off without opening it. */
-      middleClickFinished: 'clic molette pour ranger dans Terminés ce que leur agent a fini',
+      middleClickFinished: 'clic molette pour ranger dans Terminés ce que leur agent a fini et effacer les échecs',
     }
   }
 };

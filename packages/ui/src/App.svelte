@@ -3,7 +3,7 @@
   import { desktopShell, MOBILE_BUILD } from './lib/shell-platform';
   import { errorText } from './lib/errors';
   import { watchZoomWheel } from './lib/zoom';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { opensFromLink, readStoredEndpoint, shellStarting, takeNotificationTarget } from './lib/endpoint';
   import { agentBrowserActivity } from './lib/agent-browser-watch.svelte';
@@ -62,7 +62,7 @@
   import { tourRequested, tourSeen } from './lib/onboarding.svelte';
   import { needsAnAI } from './lib/first-run';
   import { whenIdle } from './lib/idle';
-  import { prefetchAllowed, prefetchNames, warmPages } from './lib/prefetch';
+  import { scheduleIdlePrefetch, warmPages } from './lib/prefetch';
   import { parts, prefetchParts } from './lib/deferred-parts';
   import { LazyComponent } from './lib/lazy-component.svelte';
   import { appViews } from './lib/app-views';
@@ -74,7 +74,7 @@
   import { startTheme } from './lib/theme';
   import { appName, appUpdater } from './lib/app-update.svelte';
   import { reportDesktopUpdates } from './lib/desktop-update.svelte';
-  import { watchUpdates } from './lib/update-watch';
+  import { showUpdateNotice, watchUpdates } from './lib/update-watch';
   import MobileConnect from './components/MobileConnect.svelte';
   import MobilePairing from './components/MobilePairing.svelte';
   import { attentionCount, syncAppBadge } from './lib/badge';
@@ -132,6 +132,7 @@
   const browserActivity = agentBrowserActivity(() => store, () => {
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
+  setContext(agentBrowserActivity, browserActivity);
   const mobileRecovery = $derived(startup.recovery);
   const earlyPairing = $derived(startup.earlyPairing);
   const wideRecovery = $derived(startup.wideRecovery);
@@ -160,7 +161,7 @@
   if (desktopStartup || !narrow.current || readStoredEndpoint() || opensFromLink()) {
     if (!inShell && narrow.current) loadMobileNavigation();
     if (desktopStartup) void activityPage.load().catch(() => undefined);
-    const views = desktopStartup ? [sidebar, chatView, agentsLayout] : [sidebar, chatView];
+    const views = desktopStartup ? [sidebar, chatView, agentsLayout] : (!inShell && narrow.current) ? [chatView] : [sidebar, chatView];
     // Connect the core while the desktop's views load, then draw them together.
     void Promise.allSettled(views.map(view => view.load())).then(() => { desktopViewsSettled = true; });
   }
@@ -218,15 +219,21 @@
         store.error = strings.phone.dialogOffline;
       });
   }
-  function needAll(): void {
-    const names = Object.keys(appViews) as AppView[];
-    for (const name of prefetchNames(names, { tourSeen: tourSeen(), owner: store.owner })) need(name);
-  }
   // Once the first load has landed rather than against it, and the rest only on a
   // link that can spare the bytes (lib/prefetch.ts). The plugin update notice reads its own list, so it loads on any link, as does the analytics question that waits for a quiet moment.
   $effect(() => {
     if (!booted || earlyPairing) return;
-    return whenIdle(() => { need('PluginUiHost'); if (store.owner) need('TelemetryAsk'); if (!prefetchAllowed()) return need('PluginUpdateNotice'); needAll(); prefetchParts(); warmPages(store, experimentOn('resident-agents')); });
+    return scheduleIdlePrefetch({
+      names: Object.keys(appViews) as AppView[],
+      tourSeen: tourSeen(),
+      owner: store.owner,
+      narrow: () => narrow.current,
+      loading: () => store.loadingThreadId !== null,
+      whenIdle,
+      need,
+      onImmediate: () => { need('PluginUiHost'); need('PluginUpdateNotice'); if (store.owner) need('TelemetryAsk'); },
+      onFinished: () => { prefetchParts(); warmPages(store, experimentOn('resident-agents')); },
+    });
   });
   // With the first open thread, so the corner is there before a stop lands in it; a stop elsewhere asks for it too.
   $effect(() => { if (store.openThread || store.memoryStop) need('MemoryCorner'); });
@@ -283,7 +290,7 @@
     if (tour) need('Onboarding');
   });
 
-
+  $effect(() => showUpdateNotice(store));
   // This computer's own setting decides whether the window's updater installs by itself.
   $effect(() => { appUpdater.autoInstall = workspace.machines.find((machine) => machine.store.localCore)?.store.settings?.autoInstallUpdates === true; });
 
@@ -577,7 +584,7 @@
       <MobilePairing {store} onpaired={() => { mobileScreen = 'threads'; }} />
     {:else if mobileNavigation.current}
       {@const MobileNavigation = mobileNavigation.current}
-      <MobileNavigation {store} browserBackground={browserActivity.background} onbrowser={browserActivity.open} recover={mobileRecovery} onleavesettings={leaveSettings} bind:screen={mobileScreen} bind:tabbed={mobileTabs} />
+      <MobileNavigation {store} recover={mobileRecovery} onleavesettings={leaveSettings} bind:screen={mobileScreen} bind:tabbed={mobileTabs} />
     {:else if narrow.current && mobileNavigation.failed}
       <p class="mobile-navigation-failed" role="alert" data-testid="mobile-navigation-failed">
         <span>{strings.parts.navigationFailed}</span>
@@ -609,7 +616,7 @@
       <!-- A phone's Mochis screen is their list, then one's conversation over it (AgentsRail.svelte), with no thread list.
            The card below stays one block across the 720 px line, so a window resized keeps the open mochi's sheet or form. -->
       {#if !(store.page === 'agents' && experimentOn('resident-agents') && narrow.current)}
-        <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} browserBackground={browserActivity.background} onbrowser={browserActivity.open} />{/snippet}</Deferred>
+        <Deferred part={sidebar}>{#snippet children(Sidebar)}<Sidebar {store} />{/snippet}</Deferred>
       {/if}
       {#if store.page === 'agents' && experimentOn('resident-agents')}
       <!-- A desktop opens a mochi's conversation in the card beside the sidebar, which keeps the threads and lists the mochis at its head. -->

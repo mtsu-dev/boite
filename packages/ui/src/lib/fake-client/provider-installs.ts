@@ -43,11 +43,13 @@ export function updateHarness(ctx: FakeContext, providerId: string): RpcResult<'
   update.state = 'updating';
   update.pending = false;
   // The real core pauses each running turn of the agent after its tool call first; the fake shows them as waited for.
-  const running = [...ctx.threads.values()].filter((thread) => thread.providerId === providerId && ['running', 'waiting'].includes(thread.status)).length;
-  update.waitingFor = running;
+  const running = [...ctx.threads.values()].filter((thread) => thread.providerId === providerId && ['running', 'waiting'].includes(thread.status));
+  update.waitingThreadIds = running.map(thread => thread.id);
+  update.waitingFor = running.length;
   ctx.emit('providers.updatesChanged', structuredClone(ctx.harnessUpdates));
   setTimeout(() => {
     delete update.waitingFor;
+    delete update.waitingThreadIds;
     update.state = 'idle';
     update.current = update.latest ?? update.current;
     // An updater that checks by itself names its newest release by running: the one it reports now.
@@ -56,7 +58,7 @@ export function updateHarness(ctx: FakeContext, providerId: string): RpcResult<'
     // As the core: the update dropped the agent's model lists, then the row settles.
     announceProviders(ctx, [providerId]);
     ctx.emit('providers.updatesChanged', structuredClone(ctx.harnessUpdates));
-  }, running > 0 ? 8000 : 1200);
+  }, running.length > 0 ? 8000 : 1200);
   return structuredClone(update);
 }
 
@@ -152,6 +154,7 @@ async function runInstall(
   if (!running()) return;
   ctx.installBefore.delete(provider.id);
   provider.available = true;
+  if (provider.id === MANAGED_ID) provider.login = { kind: 'acp' };
   provider.executable = provider.id === MANAGED_ID ? MANAGED_EXE : provider.executable ?? `${DATA_DIR}/agents/${provider.id}/current/${provider.id}.exe`;
   // Same order as the core: the provider list first, so no client sees
   // `installed` on a provider it still believes is missing.
@@ -196,8 +199,9 @@ function uninstall(ctx: FakeContext, providerId: string): ProviderInstallState {
   const provider = managed(ctx, providerId);
   const release = releaseOf(providerId);
   ctx.installBefore.delete(providerId);
-  provider.available = false;
-  provider.executable = null;
+  provider.executable = providerId === MANAGED_ID ? ctx.antigravityCli : null;
+  provider.available = provider.executable !== null;
+  if (provider.available) provider.login = false;
   const state: ProviderInstallState = {
     state: 'absent',
     version: release.version,

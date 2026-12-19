@@ -1,5 +1,5 @@
 import { createHash, ECDH, randomUUID } from 'node:crypto';
-import { lastAgentText, NOTIFICATION_KINDS, notificationExcerpt, notifiesOnFinish, quotaAlertLeft, quotaAlertTitle, requestExcerpt, requestKind } from '@boite/contracts';
+import { desktopKind, lastAgentText, NOTIFICATION_KINDS, notificationExcerpt, notifiesOnFinish, quotaAlertLeft, quotaAlertTitle, requestExcerpt, requestKind } from '@boite/contracts';
 import type { CoordinationPeer, NotificationKind, NotificationLabel, PushPayload, QuotaAlert, RpcEvents, RpcParams } from '@boite/contracts';
 import type { PushSubscription } from 'web-push';
 import type { Core } from './core.ts';
@@ -11,7 +11,7 @@ import { activeChildren } from './threads/records.ts';
 /** A device's destination; without `kinds`, written before devices chose, it receives every kind. */
 type Subscription = RpcParams<'push.subscribe'>;
 /** What a push says before it has a badge; the title is the thread's unless the news brings one. */
-type News = Pick<PushPayload, 'body' | 'label' | 'values'> & { kind: NotificationKind; title?: string };
+type News = Pick<PushPayload, 'body' | 'label' | 'values'> & { kind: NotificationKind; title?: string; coveredBy?: NotificationKind[] };
 type Keys = { publicKey: string; privateKey: string };
 const SUBSCRIPTIONS = 'web-push.subscriptions';
 const KEYS = 'web-push.keys';
@@ -22,7 +22,7 @@ const LABELS: readonly NotificationLabel[] = ['done', 'failed', 'needsYou', 'con
  * the machine it is about, which the home adds. `id` is the same on every
  * address the sender tries, so the home pushes once however many reach it.
  */
-type Forwarded = { id: string; device: string; push: Omit<PushPayload, 'core'> };
+type Forwarded = { id: string; device: string; coveredBy?: NotificationKind[]; push: Omit<PushPayload, 'core'> & { specificKind?: 'direct' | 'optional' } };
 /** How long a forwarded push's id is remembered: past the minute a coordination request is accepted in. */
 const FORWARD_IDS_MS = 120_000;
 
@@ -30,7 +30,7 @@ const FORWARD_IDS_MS = 120_000;
 function readForwarded(value: unknown): Forwarded {
   const bad = (field: string) => invalidParams(`group.push ${field} is malformed`, { field });
   if (typeof value !== 'object' || value === null) throw bad('payload');
-  const { id, device, push } = value as { id?: unknown; device?: unknown; push?: Record<string, unknown> };
+  const { id, device, push, coveredBy } = value as { coveredBy?: unknown; id?: unknown; device?: unknown; push?: Record<string, unknown> };
   if (typeof device !== 'string' || device.length > 300) throw bad('device');
   if (typeof push !== 'object' || push === null) throw bad('push');
   const string = (field: string, max: number): string => {
@@ -44,7 +44,9 @@ function readForwarded(value: unknown): Forwarded {
   const badge = push['badge'];
   if (badge !== undefined && (!Number.isSafeInteger(badge) || (badge as number) < 0 || (badge as number) > 100_000)) throw bad('push.badge');
   // A member older than kinds sends none: its pushes go to every subscription, as they did.
-  const kind = push['kind'];
+  const specific = push['specificKind'];
+  if (specific !== undefined && ((specific !== 'direct' && specific !== 'optional') || desktopKind(specific) !== push['kind'])) throw bad('push.specificKind');
+  const kind = specific ?? push['kind'];
   if (kind !== undefined && !NOTIFICATION_KINDS.includes(kind as NotificationKind)) throw bad('push.kind');
   if (typeof id !== 'string' || id.length === 0 || id.length > 64) throw bad('id');
   const values = push['values'];
@@ -53,6 +55,7 @@ function readForwarded(value: unknown): Forwarded {
   return {
     id,
     device,
+    ...(coveredBy === undefined ? {} : { coveredBy: validateKinds(coveredBy, 'group.push') }),
     push: {
       title: string('title', 300), body: string('body', 2000), threadId, tag: string('tag', 200),
       ...(label === undefined ? {} : { label: label as NotificationLabel }),
@@ -72,8 +75,11 @@ function validateKinds(value: unknown, method: string): NotificationKind[] {
 }
 
 /** Whether a subscription receives a push of this kind. One without a kind, the test, goes to all. */
-function wants(subscription: Subscription, kind: NotificationKind | undefined): boolean {
-  return kind === undefined || subscription.kinds === undefined || subscription.kinds.includes(kind);
+function wants(subscription: Subscription, kind: NotificationKind | undefined, coveredBy?: NotificationKind[]): boolean {
+  if (coveredBy?.some(other => wants(subscription, other))) return false;
+  if (kind === undefined) return true;
+  if (subscription.phoneKinds) return subscription.phoneKinds.includes(kind);
+  return !subscription.kinds || subscription.kinds.includes(desktopKind(kind));
 }
 
 /** An authenticated phone cannot turn push delivery into a request to a local service. */
@@ -95,7 +101,8 @@ export function validateSubscription(value: Subscription): Subscription {
   try { ECDH.convertKey(Buffer.from(value.keys.p256dh, 'base64url'), 'prime256v1'); }
   catch { throw invalidParams('push.subscribe keys.p256dh must be a valid P-256 public key'); }
   const kinds = value.kinds === undefined ? undefined : validateKinds(value.kinds, 'push.subscribe');
-  return { endpoint: url.href, keys: { ...value.keys }, ...(kinds === undefined ? {} : { kinds }) };
+  const phoneKinds = value.phoneKinds === undefined ? undefined : validateKinds(value.phoneKinds, 'push.subscribe');
+  return { endpoint: url.href, keys: { ...value.keys }, ...(kinds && { kinds }), ...(phoneKinds && { phoneKinds }) };
 }
 
 /** Loaded by the core without loading the encryption library or making a network request. */
@@ -103,6 +110,7 @@ export class PushStore {
   readonly #off: () => void;
   #pending = new Set<Promise<unknown>>();
   #closed = false;
+  readonly #seen = new Set<string>();
   #keysPromise: Promise<Keys> | null = null;
   /** By tag, the pushes held back while their thread is watched (`notify`). */
   readonly #held = new Map<string, { threadId: string; text: News; at: number }>();
@@ -128,7 +136,7 @@ export class PushStore {
         // A capture waiting on the owner's consent card, which no question or permission event announces.
         const message = payload as RpcEvents['message.started'];
         const consent = message.parts.find(part => part.type === 'window_consent');
-        if (consent?.type === 'window_consent') this.notify(message.threadId, { body: `Wants to capture ${consent.process}`, kind: 'approvals' }, `request-${consent.requestId}`, true);
+        if (consent?.type === 'window_consent') this.notify(message.threadId, { body: `Wants to capture ${consent.process}`, kind: 'approvals' }, `consent-${consent.requestId}`, true);
       } else if (name === 'secret.requested') {
         // Only that the user is needed: the push service is a third party, and a value never comes this way.
         const request = payload as RpcEvents['secret.requested'];
@@ -144,12 +152,16 @@ export class PushStore {
         if (this.#closed || this.#core.journal.isClosed() || (turn.status !== 'done' && turn.status !== 'error') || !this.reachable()) return;
         const thread = this.#core.journal.getThread(turn.threadId);
         if (thread === null || !notifiesOnFinish(thread, turn, activeChildren(this.#core, thread.id))) return;
+        if (turn.status === 'done' && thread.teamId) return;
+        // Suppress a second alert only on devices that also receive the outstanding question.
+        const coveredBy = turn.status === 'done'
+          ? this.#core.threads.cards.listQuestions(thread.id).filter(q => q.turnId === turn.id).map(requestKind) : [];
         // The reply is the news; an error's own message is often a stack or a
         // provider's JSON, so the phone says only that the turn failed.
         const reply = turn.status === 'done' ? this.#lastReply(turn.threadId, turn.id) : null;
-        const kind = turn.status === 'done' ? 'finished' : 'errors';
-        this.notify(turn.threadId, reply ? { body: reply, kind }
-          : turn.status === 'done' ? { body: 'Done', label: 'done', kind } : { body: 'The agent encountered an error', label: 'failed', kind }, `turn-${turn.id}`);
+        const kind = turn.status === 'error' ? 'errors' : thread.agentSessionId && reply ? 'direct' : 'finished';
+        this.notify(turn.threadId, reply ? { body: reply, kind, coveredBy }
+          : turn.status === 'done' ? { body: 'Done', label: 'done', kind, coveredBy } : { body: 'The agent encountered an error', label: 'failed', kind }, `turn-${turn.id}`);
       } else if (name === 'quotas.alerted') {
         if (this.#closed || this.#core.journal.isClosed() || !this.reachable()) return;
         this.#deliverAll(null, limitNews(payload as QuotaAlert), `limit-${(payload as QuotaAlert).accountId}-${(payload as QuotaAlert).window.id}`);
@@ -160,7 +172,7 @@ export class PushStore {
   /** A bot's private post to the owner in a team chat, which runs no turn of its own to report. */
   teamPost(threadId: string, body: string, tag: string): void {
     if (this.#closed || this.#core.journal.isClosed()) return;
-    this.notify(threadId, { body: notificationExcerpt(body), kind: 'finished' }, tag);
+    this.notify(threadId, { body: notificationExcerpt(body), kind: 'direct' }, tag);
   }
 
   /** The start of what the agent last wrote in the turn, one line. */
@@ -206,7 +218,7 @@ export class PushStore {
   async status(sessionId: string | null) {
     const id = this.#requireSession(sessionId);
     const subscription = this.#subscriptions()[id];
-    return { publicKey: (await this.keys()).publicKey, subscribed: Boolean(subscription), ...(subscription ? { kinds: subscription.kinds ?? [...NOTIFICATION_KINDS] } : {}) };
+    return { publicKey: (await this.keys()).publicKey, subscribed: Boolean(subscription), ...(subscription ? { kinds: subscription.kinds ?? [...NOTIFICATION_KINDS], ...(subscription.phoneKinds && { phoneKinds: subscription.phoneKinds }) } : {}) };
   }
 
   subscribe(sessionId: string | null, input: Subscription) {
@@ -236,7 +248,8 @@ export class PushStore {
     const all = this.#subscriptions();
     const subscription = all[id];
     if (!subscription) throw refused('Enable notifications on this device first');
-    all[id] = { ...subscription, kinds };
+    const phoneKinds = params.phoneKinds === undefined ? undefined : validateKinds(params.phoneKinds, 'push.kinds');
+    all[id] = { endpoint: subscription.endpoint, keys: subscription.keys, kinds, ...(phoneKinds && { phoneKinds }) };
     this.#core.journal.append({ type: 'push.kinds', threadId: null, version: 1, payload: { sessionId: id, kinds } }, () => {
       this.#core.journal.setSetting(SUBSCRIPTIONS, all);
     });
@@ -284,6 +297,9 @@ export class PushStore {
    */
   private notify(threadId: string, text: News, tag: string, needsInput = false) {
     if (this.#closed || !this.reachable()) return;
+    if (this.#seen.has(tag)) return;
+    this.#seen.add(tag);
+    if (this.#seen.size > 2048) this.#seen.delete(this.#seen.values().next().value!);
     if (!needsInput && this.#core.threads.focus.attended(threadId)) {
       this.#held.set(tag, { threadId, text, at: Date.now() });
       this.releaseHeld();
@@ -317,13 +333,13 @@ export class PushStore {
   }
 
   #deliverAll(threadId: string | null, text: News, tag: string) {
-    const { title: own, ...news } = text;
+    const { title: own, coveredBy, ...news } = text;
     const title = own ?? (threadId === null ? null : this.#core.journal.getThread(threadId)?.title) ?? 'Boite';
     const badge = this.badge(threadId);
     const subscriptions = this.#subscriptions();
     for (const [sessionId, subscription] of Object.entries(subscriptions)) {
       // The device turned this kind off: it stays subscribed and hears nothing of it.
-      if (!wants(subscription, text.kind)) continue;
+      if (!wants(subscription, text.kind, coveredBy) || (threadId && this.#core.threads.focus.watching(sessionId, threadId))) continue;
       // A device of the group may run a page no machine serves: its push says which machine the thread is on.
       const self = this.#core.group.clients.deviceOf(sessionId) === undefined ? undefined : this.#core.coordination.card().coreId;
       this.#track(this.deliver(sessionId, { title, ...news, threadId, tag, badge, ...(self === undefined ? {} : { core: self }) }).catch(() => {
@@ -335,15 +351,17 @@ export class PushStore {
     // subscription is there: the news goes through that machine, once per device.
     const forwarded = new Set<string>();
     for (const session of this.#core.journal.listSessions()) {
-      if (subscriptions[session.id]) continue;
+      if (subscriptions[session.id] || (threadId && this.#core.threads.focus.watching(session.id, threadId))) continue;
       const target = deviceElsewhere(this.#core, session.id);
       if (target === null || forwarded.has(target.device)) continue;
       forwarded.add(target.device);
       // Cut to what the home machine reads (`readForwarded`), so a long title or reply still arrives.
       // The home holds the device's subscription and its kinds: it filters, from the kind sent along.
-      const payload: Forwarded = { id: randomUUID(), device: target.device, push: { title: title.slice(0, 300), body: text.body.slice(0, 2000),
+      const payload: Forwarded = { id: randomUUID(), device: target.device, ...(coveredBy?.length ? { coveredBy } : {}), push: { title: title.slice(0, 300), body: text.body.slice(0, 2000),
         ...(text.label === undefined ? {} : { label: text.label }), ...(text.values === undefined ? {} : { values: text.values }),
-        kind: text.kind, threadId: threadId === null ? null : threadId.slice(0, 128), tag: tag.slice(0, 200), badge } };
+        // Older homes validate the original kind and ignore the refinement.
+        kind: desktopKind(text.kind), ...(text.kind === 'direct' || text.kind === 'optional' ? { specificKind: text.kind } : {}),
+        threadId: threadId === null ? null : threadId.slice(0, 128), tag: tag.slice(0, 200), badge } };
       this.#track(this.forward(target.home, payload).catch(() => {
         this.#core.log('warn', `a notification for a device of ${target.home.name} did not reach that machine; the conversation remains available in Boite`);
       }));
@@ -361,7 +379,7 @@ export class PushStore {
    */
   relayed(from: CoordinationPeer, value: unknown): { delivered: boolean } {
     if (!this.#core.group.peers().some((member) => member.coreId === from.coreId)) throw refused('only a machine of this group sends its devices notifications');
-    const { id, device, push } = readForwarded(value);
+    const { id, device, push, coveredBy } = readForwarded(value);
     const sessionId = ownDevice(this.#core, device);
     if (sessionId === null) throw refused(`group.push device ${device} is not a device of this machine`);
     // A slow first address makes the sender try the others, and two of them can lead here: one push.
@@ -373,7 +391,7 @@ export class PushStore {
     const subscription = this.#subscriptions()[sessionId];
     if (this.#closed || !subscription) return { delivered: false };
     // Received and dropped on purpose: the device turned this kind off.
-    if (!wants(subscription, push.kind)) return { delivered: true };
+    if (!wants(subscription, push.kind, coveredBy)) return { delivered: true };
     // The icon counts the threads waiting here as well as there.
     const badge = (push.badge ?? 0) + this.badge();
     // A tag of that machine's never replaces a notification of this one's.
@@ -412,7 +430,7 @@ export class PushStore {
     if (this.#closed || !this.#core.journal.getSession(sessionId)) return;
     const subscription = this.#subscriptions()[sessionId];
     // The policy may have turned push off while the keys were read.
-    if (!subscription || this.#core.policy.networkOff('push')) return;
+    if (!subscription || !wants(subscription, payload.kind) || this.#core.policy.networkOff('push')) return;
     try {
       await this.send({ endpoint: subscription.endpoint, keys: subscription.keys }, JSON.stringify(payload), keys, createHash('sha256').update(payload.tag).digest('base64url').slice(0, 32));
     } catch (error) {

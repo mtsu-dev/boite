@@ -1,10 +1,10 @@
 import { foldSearch, originalSearchRange, type SearchRange } from '@boite/contracts';
 
-export type FieldName = 'title' | 'project' | 'model' | 'branch' | 'pr' | 'machine' | 'parent' | 'keywords';
+export type FieldName = 'title' | 'project' | 'model' | 'branch' | 'pr' | 'machine' | 'parent' | 'status' | 'keywords';
 export type ThreadField = { field: FieldName; text: string };
-export type MatchHint = { field: Exclude<FieldName, 'title' | 'keywords'>; text: string; ranges: SearchRange[] };
+export type MatchHint = { field: Exclude<FieldName, 'title'>; text: string; ranges: SearchRange[] };
 
-const penalties: Record<FieldName, number> = { title: 0, project: 9, model: 15, branch: 22, pr: 22, machine: 28, parent: 30, keywords: 34 };
+const penalties: Record<FieldName, number> = { title: 0, project: 9, model: 15, branch: 22, pr: 22, machine: 28, parent: 30, status: 34, keywords: 34 };
 
 interface Word extends SearchRange { value: string; raw: string }
 function fieldsOf(text: string): Word[] {
@@ -102,7 +102,7 @@ export function matchThreadFields(query: string, fields: readonly ThreadField[])
       titleRanges.push(title.range);
       continue;
     }
-    if (best.field === 'title' || best.field === 'keywords') continue;
+    if (best.field === 'title') continue;
     if (hint?.field === best.field && hint.text === best.text) hint.ranges.push(best.range);
     else if (!hint || hint.field === 'project') hint = { field: best.field, text: best.text, ranges: [best.range] };
   }

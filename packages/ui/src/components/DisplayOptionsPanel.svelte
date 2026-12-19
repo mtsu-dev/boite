@@ -13,6 +13,7 @@
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { recentPreferences } from '../lib/recent.svelte';
+  import { categoriesShown } from '../lib/project-categories.svelte';
   import { doneFilter } from '../lib/inbox.svelte';
   import { projectName, shortPath } from '../lib/format';
   import { fill, strings } from '../lib/strings';
@@ -239,7 +240,8 @@
     {@render toggle('working', strings.sidebar.groupWorkingRow, recentPreferences.groupWorking, strings.settings.groupWorkingThreadsHint,
       () => recentPreferences.setGroupWorking(!recentPreferences.groupWorking), false, strings.sidebar.groupWorkingLine)}
     {@render toggle('done', strings.sidebar.showDoneRow, doneFilter.shown, strings.sidebar.showDoneHint, () => doneFilter.set(!doneFilter.shown), false, strings.sidebar.showDoneLine)}
-    {#if projects}
+    <!-- With project categories in the custom order the user's categories replace the Inactive and No conversations folds: no switch that would do nothing. -->
+    {#if projects && !categoriesShown()}
       {@render toggle('other', strings.sidebar.groupIdleRow, recentPreferences.groupOtherProjects, strings.settings.groupOtherProjectsHint,
         () => recentPreferences.setGroupOtherProjects(!recentPreferences.groupOtherProjects), false, strings.sidebar.groupIdleLine)}
     {/if}
@@ -344,8 +346,7 @@
   /* The After work row: the word over the project it speaks for, how many of its rules are on, then the way in. */
   .row.after-work { height: auto; min-height: 40px; padding-block: 5px; }
   .after-work-words { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 1px; }
-  /* Two labels stacked: each keeps its own line box, without the trim and negative margins that centre a lone label. */
-  .after-work-words .ui-label { flex: none; margin-block: 0; padding-block: 0; line-height: 1.25; text-box: normal; }
+  .after-work-words .ui-label { flex: none; }
   .after-work-words .project-name { color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
   .row .after-work-count { flex: none; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
   .row.back { color: var(--color-muted-foreground); }

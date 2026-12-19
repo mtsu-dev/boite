@@ -1,11 +1,10 @@
 /** The provider list, its reload and dry run, and the model catalog a probe reads. */
-import { RpcErrorCode, checkLocalAcpCommand, dshModels, providerEnabled, subscriptionProxyOnly, resolveModelSelection, threadActive, tierOf, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
+import { RpcErrorCode, checkLocalAcpCommand, dshModels, providerEnabled, subscriptionProxyOf, subscriptionProxyOnly, resolveModelSelection, threadActive, tierOf, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
 import { agentListsModels } from '../agent-listed';
 import { RpcFailure } from '../client';
 import { CLAUDE_MODELS } from './accounts-seed';
-import { gatewayServes } from './accounts';
 import { MUSE_EFFORT, PI_EFFORT, PROBE_MS, PROBED_MODELS, UPDATABLE_ID } from './providers';
-import { turnedOff } from './checks';
+import { checkCliGateway, turnedOff } from './checks';
 import { DATA_DIR } from './shared';
 import type { FakeContext, FakeMethods } from './context';
 import { markBlockedProviders, policyRefusal } from './policy';
@@ -96,6 +95,7 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
   }
   // The probe starts the agent: a provider turned off lists nothing.
   if (!providerEnabled(provider)) throw turnedOff(provider);
+  checkCliGateway(ctx, provider, account);
   const dynamic = agentListsModels(provider.protocol);
   if (dynamic && !provider.available) {
     throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `${provider.name} is not available on this machine` });
@@ -103,7 +103,7 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
   // As the core: an agent that runs behind the gateway alone lists nothing
   // without it, and with it lists only the gateway's one route.
   const gatewayOnly = subscriptionProxyOnly(provider);
-  if (gatewayOnly && !gatewayServes(ctx, provider)) {
+  if (gatewayOnly && !subscriptionProxyOf(ctx.settings, provider)) {
     throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${provider.name} runs only through Douane; turn it on in Settings to list its model`, data: { providerId } });
   }
   let models = structuredClone(provider.models);

@@ -10,7 +10,9 @@ current file in the project. Open a project link to see the current version.
    conversation. On a computer, Attach a folder in the same menu adds every
    file of the folder you pick; the Linux app does not offer it yet, so drop
    or pick the files themselves there.
-2. Remove any file you added by mistake before you send.
+2. If the files fill the row, press the + count to see the rest. On a
+   small screen, scroll the thumbnails separately from your message.
+   Remove any file you added by mistake before you send.
 3. Send the message.
 
 A picture you sent shows its file name under it in the message, and a new
@@ -61,6 +63,16 @@ most 512 MB.
 - The file is a copy taken when the agent sent it. It stays downloadable after
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.
+
+When the agent puts a local image on a line of its own in a reply, Boite
+copies it from the thread's folder as the reply finishes. You can open the
+image on your phone even if the original changes. A missing file, an image
+outside the folder or a web address stays a link. Examples in fenced blocks and inline code
+stay as code. Boite skips automatic copies in incognito conversations,
+shared threads, teams, councils and subagent replies.
+
+Relative paths start at the thread's folder. If the agent works in a
+subfolder, include that folder in the path or use an absolute path.
 
 The agent can place a file inside its answer, under the paragraph it
 illustrates, with a short caption under the file. Its other files show where
@@ -168,6 +180,7 @@ Answers, plans and Markdown previews draw these blocks:
 | An `options` fenced block | Choice cards that wrap across the column |
 | A `bars` fenced block | Horizontal bars measured against each other |
 | A `stats` fenced block | A grid of figures |
+| A `decisions` fenced block | The choices the agent made that you did not ask for, as a note under its answer |
 | `$x$` | Text, so a price or `$PATH` stays as written |
 
 - A diagram has a bar with a copy button, a switch between Diagram and Code,
@@ -178,6 +191,19 @@ Answers, plans and Markdown previews draw these blocks:
 - Copying a selection that holds a diagram or a formula copies its source.
   A `steps`, `options`, `bars` or `stats` block copies its source only when
   the whole block is selected; a part of it copies the text you selected.
+- While the experiment [Choices you didn't ask for](experiments.md#choices-you-didnt-ask-for)
+  is on, an agent ends its answer with a `decisions` block only when it made a
+  choice you did not ask for that changes what you get: a scope cut, one
+  reading of an ambiguous request, a behaviour it added, a step it skipped.
+  Once the answer is complete the block leaves the text and becomes a small
+  pill under the whole answer that counts the choices. Pressing it opens one
+  row per choice, three at most, the choice beside the other reading. A row's
+  other reading is a button that writes "Take the other reading: ..." in the
+  message box, unsent, for you to send or change; in a thread with no message
+  box (archived, locked, a team's, moving to another machine) it is plain
+  text. An empty block, or one with no line in the grammar, shows nothing.
+  Copying the answer and its notification leave the block out. A note already drawn stays after the experiment
+  goes off.
 - A diagram that cannot be read shows its code and the reason. A formula that
   cannot be read stays as written under a red wavy line, with the reason as a
   tooltip.

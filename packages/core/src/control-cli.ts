@@ -40,8 +40,11 @@ export function spawnedLines(spawned: AgentSpawn, machine: string | undefined, p
 }
 
 /** What an agent's own `thread done` prints. */
-function doneLine(done: { when: 'turn-end' | 'read' | 'done' }): string {
-  if (done.when === 'turn-end') return 'This thread goes to Done when this turn ends, or once the user has read your answer if they have not yet; the user can restore it.';
+function doneLine(done: { when: 'turn-end' | 'read' | 'done' }, now: boolean): string {
+  if (done.when === 'turn-end') {
+    return now ? 'This thread goes to Done when this turn ends, read or not; the user can restore it.'
+      : 'This thread goes to Done when this turn ends, or once the user has read your answer if they have not yet; the user can restore it.';
+  }
   return done.when === 'read' ? 'This thread goes to Done once the user has read your answer; the user can restore it.' : 'This thread is in Done; the user can restore it.';
 }
 
@@ -340,10 +343,11 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
         print([`restored: ${target}`], restored);
         return;
       }
+      const now = parsed.now === true;
       if (action === 'done' && rest.length === 1) {
         if (owner) throw new Usage('thread done needs a thread id (boite threads lists them)');
-        const done = await client.call('agent.done', { threadId });
-        print([doneLine(done)], done);
+        const done = await client.call('agent.done', { threadId, ...(now ? { now } : {}) });
+        print([doneLine(done, now)], done);
         return;
       }
       if (action === 'move') {
@@ -371,7 +375,8 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
             client.call('projects.list', {}), client.call('questions.list', { threadId: target }), client.call('permissions.list', { threadId: target }),
             client.call('threads.get', { threadId: target, limit: 20, compactTools: true, compactFiles: true, compactImages: true }),
           ]);
-          const last = page.messages.findLast(message => message.role === 'assistant');
+          const last = page.messages.findLast(message => message.role === 'assistant'
+            && message.parts.some(part => part.type === 'text' && part.text.trim()));
           const answer = last?.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim() || null;
           const detail = { thread: ownerRow(thread, projects, questions, permissions), questions, permissions, lastAnswer: answer && answer.length > 4000 ? `${answer.slice(0, 3900)}\n[Truncated.]` : answer, wake: thread.wake ?? null };
           print([threadLine(detail.thread), `cwd: ${thread.cwd}`, ...wakeLines(detail.wake), ...questions.flatMap(questionLines), ...permissions.map(permissionLine), `last answer: ${detail.lastAnswer ?? '(none)'}`], detail);
@@ -439,10 +444,11 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
       }
       if (action !== 'stop' && action !== 'done' && action !== 'archive' && action !== 'unarchive' && action !== 'remove') throw new Usage(`thread: unknown action ${action}`);
       if (!owner && action === 'done' && target === threadId && machine === undefined) {
-        const done = await client.call('agent.done', { threadId });
-        print([doneLine(done)], done);
+        const done = await client.call('agent.done', { threadId, ...(now ? { now } : {}) });
+        print([doneLine(done, now)], done);
         return;
       }
+      if (now) throw new Usage('thread done --now is for an agent\'s own thread: boite thread done --now');
       if (!owner) {
         if (action === 'remove') ownerOnly('deleting a thread');
         if (action === 'unarchive' && (await client.call('resident.view', { threadId })).agentId === null) {

@@ -571,9 +571,17 @@ test('a first probe shows a reading column, never the descriptor list it is abou
   expect(legacyFold()).toBeNull();
   expect(document.querySelectorAll('[data-testid=composer-picker-menu] .skeleton').length).toBe(3);
 
+  // The account list can open while the models are still loading.
+  accountButton()!.click();
+  await waitFor(() => accountItems().some(item => item === document.activeElement));
+  const focused = document.activeElement;
   outcome = 'land';
   await waitFor(() => rows() > 0 && probing() === null);
   expect(document.querySelector('[data-model="claude-fable-5-1"]')).not.toBeNull();
+  expect(document.activeElement).toBe(focused);
+  expect(accountItems()).toContain(focused);
+  key(focused!, 'Escape');
+  flushSync();
   expect(legacyFold()).not.toBeNull();
 
   // The account changed, so its answer is gone; this time the agent fails and
@@ -586,12 +594,21 @@ test('a first probe shows a reading column, never the descriptor list it is abou
   await openClaude();
   await waitFor(() => probing() !== null);
   expect(rows()).toBe(0);
+  // Another login completes while the account list is open. Its focused sign-in button disappears.
+  accountButton()!.click();
+  await waitFor(() => accountItems().some(item => item === document.activeElement));
+  query<HTMLButtonElement>('[data-testid=picker-account-sign-in]').focus();
+  store.accounts = store.accounts.map(a => a.id === 'a-claude-side' ? { ...a, status: 'ok' } : a);
+  flushSync();
+  expect(accountItems()).toHaveLength(2);
+  expect(document.activeElement).toBe(document.body);
   outcome = 'fail';
   await waitFor(() => document.querySelector('[data-testid=picker-no-models]') !== null && probing() === null);
   expect(rows()).toBe(0);
   expect(legacyFold()).toBeNull();
   expect(store.probedModels['claude::a-claude-main']).toBeUndefined();
   const search = document.querySelector<HTMLInputElement>('[data-testid=picker-search]')!;
+  expect(document.activeElement).toBe(search);
   search.value = 'gpt';
   search.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();

@@ -9,7 +9,7 @@
   import ProviderLogo from './ProviderLogo.svelte';
   import ProviderTiles from './ProviderTiles.svelte';
   import { floating } from '../lib/floating';
-  import { focusInitial } from '../lib/focus';
+  import { focusInitial, focusWithin } from '../lib/focus';
   import { Closing } from '../lib/closing.svelte';
   import type { AnchoredPopover } from '../lib/anchored-popover.svelte';
   import { fill, strings } from '../lib/strings';
@@ -295,11 +295,11 @@
     return shown !== null && choice?.providerId === shown.id && choice.accountId === shownAccountId && store.modelOf(choice)?.id === model.id;
   }
 
-  // Desktop can type immediately. Phones keep their keyboard closed until tapped. A view without
-  // the field (the favorites, a list still being read) gives the frame the keys: opened from the
-  // message box, they went on into the draft behind the picker.
+  // Focus the frame until search is ready. Phones keep the keyboard closed until tapped.
   $effect(() => {
     if (!popover.open) return;
+    // Keep account navigation intact, but reclaim focus if the focused control disappeared.
+    if (menu?.querySelector('.accounts') && focusWithin(menu)) return;
     focusInitial(searchable && searchBox ? searchBox : menu, menu);
   });
 

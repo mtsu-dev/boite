@@ -253,6 +253,7 @@ export function registerAgentMethods(core: Core): void {
   core.router.register('browser.remoteStream', (params, { connection }) => core.browser.remoteStream(params, connection));
   core.router.register('browser.remoteInput', (params, { connection }) => core.browser.remoteInput(params, connection));
   core.router.register('browser.remoteSelection', (params, { connection }) => core.browser.remoteSelection(params, connection));
+  core.router.register('browser.remotePasskeyCancel', (params, { connection }) => core.browser.remotePasskeyCancel(params, connection));
   core.router.register('devices.list', (params, { connection }) => core.devices.list(params, connection));
   core.router.register('devices.sessions', (params, { connection }) => core.devices.sessions(params, connection));
   core.router.register('devices.open', (params, { connection }) => core.devices.open(params, connection));
@@ -306,14 +307,19 @@ export function registerAgentMethods(core: Core): void {
   core.router.register('agent.move', (params) => core.threads.moves.request(params.threadId, params.project));
   core.router.register('agent.proposeMachineMove', params => core.threads.machineMoves.propose(params.threadId, params.reason));
   core.router.register('agent.model', params => core.threads.agentState.models.request(params));
-  core.router.register('agent.done', (params) => core.threads.agentDone.request(params.threadId));
+  core.router.register('agent.done', (params) => core.threads.agentDone.request(params.threadId, params.now === true));
   core.router.register('agent.spawn', (params) => core.threads.spawns.spawn(params));
   core.router.register('agent.addProject', (params) => core.threads.spawns.addProject(params));
   core.router.register('agent.projects', (params) => {
     const own = core.threads.require(params.threadId).projectId;
-    return core.projects.list().filter((project) => project.archived !== true).map((project) => ({
-      id: project.id, name: project.name, path: project.path, repository: project.repository === true, drafts: project.kind === 'drafts', current: project.id === own,
-    }));
+    const categories = new Map(core.projects.categories.list().map((category) => [category.id, category.name]));
+    return core.projects.list().filter((project) => project.archived !== true).map((project) => {
+      const category = project.category === undefined ? undefined : categories.get(project.category);
+      return {
+        id: project.id, name: project.name, path: project.path, repository: project.repository === true, drafts: project.kind === 'drafts', current: project.id === own,
+        ...(category === undefined ? {} : { category }),
+      };
+    });
   });
   core.router.register('panel.open', async (params) => {
     const thread = core.threads.require(params.threadId);

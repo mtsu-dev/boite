@@ -167,6 +167,9 @@ export class RemoteDrive {
     (entry.idle as { unref?: () => void }).unref?.();
   }
 
+  /** Refuses a connection that is not subscribed to the active conversation. */
+  viewer(threadId: ThreadId, connection: Connection): void { this.#viewer(threadId, connection); }
+
   #viewer(threadId: ThreadId, connection: Connection): void {
     if (this.#context.require(threadId).archived || !connection.subscriptions.has(threadId)) throw refused('subscribe to the active conversation before watching its browser');
   }

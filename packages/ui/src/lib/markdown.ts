@@ -1,3 +1,5 @@
+import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, tableDelimiter, displayMathReader, paragraphStart } from '@boite/contracts';
+export { HEADING, ITEM, LIST_CONT, QUOTE, RULE } from '@boite/contracts';
 import { inline, mathHtml } from './markdown-inline';
 import { FenceScan, closesFence, fenceLanguage, openFence, type Fence } from './fences';
 import { workerIdle } from './worker-idle';
@@ -11,8 +13,8 @@ import { workerIdle } from './worker-idle';
  * A closed ```` ```mermaid ```` or ```` ```view ```` block and math between
  * `$$…$$`, `\[…\]`, `\(…\)` or in a ```` ```math ```` block become marked
  * elements that hold their source (`md-mermaid`, `md-view`, `md-math`);
- * so do ```` ```steps ````, ```` ```options ````, ```` ```bars ```` and
- * ```` ```stats ```` in rich rendering (`md-native`).
+ * so do ```` ```steps ````, ```` ```options ````, ```` ```bars ````,
+ * ```` ```stats ```` and ```` ```decisions ```` in rich rendering (`md-native`).
  * `lib/rich-markdown.ts` draws them once they are in the page. A ```` ```html ````
  * block stays code. A single `$` is never math: prices and `$PATH` stay text.
  */
@@ -26,8 +28,10 @@ function escape(text: string): string {
 }
 
 
-// A closing run of `#` after a space is not part of the title.
-export const HEADING = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/;
+// A closing run of # after a space is not part of the title.
+function headingTitle(heading: RegExpExecArray): string {
+  return heading[2]!.trimEnd().replace(/\s#+$/, '').trimEnd();
+}
 
 /** The anchor a heading titled `title` gets: what a `#fragment` link to it names. */
 function headingId(title: string): string {
@@ -48,20 +52,14 @@ export function headingAt(text: string, id: string): number {
     for (let quoted = QUOTE.exec(line); quoted; quoted = QUOTE.exec(line)) line = quoted[1] ?? '';
     if (!fences.line(line) && !fences.inside) {
       const heading = HEADING.exec(line);
-      if (heading && headingId(heading[2] ?? '') === id) return start;
+      if (heading && headingId(headingTitle(heading)) === id) return start;
     }
     if (end < 0) break;
     start = end + 1;
   }
   return -1;
 }
-export const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-export const ITEM = /^(\s*)(?:[-*+]|(\d+)([.)]))\s+(.*)\r?$/;
-export const LIST_CONT = /^\s{2,}\S/;
 const TASK = /^\[([ xX])\]\s+(.*)$/;
-/** A quoted line: its text is a document of its own once the mark is off (`readQuote`). */
-export const QUOTE = /^\s*>\s?(.*)$/;
-const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 
 export interface ListMarker {
   indent: number;
@@ -88,7 +86,7 @@ export function blockText(text: string): string {
   const block = text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
   const cut = block.indexOf('\n');
   const first = cut < 0 ? block : block.slice(0, cut);
-  return openFence(first.trimStart()) || ITEM.test(first) ? block : block.trimStart();
+  return paragraphStart(first) === first ? block : block.trimStart();
 }
 
 interface ListItem extends ListLine {
@@ -298,6 +296,7 @@ export function trailingOrderedList(source: string, previous: ListMarker | null)
 
 function walkMarkdown(source: string, rich: boolean, html: string[] | null, previous: ListMarker | null = null, copyLabel?: string): OrderedListTail | null {
   const lines = source.replaceAll('\r\n', '\n').split('\n');
+  const readMath = displayMathReader(lines);
   let paragraph: string[] = [];
   const list = html ? new MarkdownList(rich) : null;
   let root = previous;
@@ -332,23 +331,23 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
     // An indented line under an open item belongs to the item, a fence included: there it
     // stays code, never a drawing, so streaming has nothing to hold back (`DrawingScan`).
     const followsItem = root !== null && LIST_CONT.test(line);
-    const fence = readFence(lines, index, rich, copyLabel, !followsItem);
-    if (fence && followsItem) {
+    const fence = readFence(lines, index, rich, copyLabel, !followsItem && !item);
+    if (fence && !item && followsItem) {
       list?.appendBlock(fence.html);
       index = fence.end;
       continue;
     }
-    if (fence) {
+    if (fence && !item) {
       flushAll();
       html?.push(fence.html());
       index = fence.end;
       continue;
     }
 
-    const math = readDisplayMath(lines, index);
+    const math = readMath(index);
     if (math) {
       flushAll();
-      html?.push(math.html());
+      html?.push(mathHtml('div', math.tex, math.source, true));
       index = math.end;
       continue;
     }
@@ -364,7 +363,7 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
       flushAll();
       if (html) {
         const level = Math.min(6, (heading[1]?.length ?? 1) + 2);
-        const title = heading[2] ?? '';
+        const title = headingTitle(heading);
         const id = rich ? ` id="${escape(headingId(title))}"` : '';
         html.push(`<h${level}${id}>${inline(title, rich)}</h${level}>`);
       }
@@ -394,7 +393,11 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
         if (!root || item.delimiter !== root.delimiter) listStart = index;
         root = item;
       }
-      list?.add(item);
+      list?.add(fence ? { ...item, text: '' } : item);
+      if (fence) {
+        list?.appendBlock(fence.html);
+        index = fence.end;
+      }
       continue;
     }
 
@@ -446,28 +449,7 @@ function renderFence(lines: string[], start: number, end: number, fence: Fence, 
 }
 
 /** The blocks `lib/native-blocks.ts` draws from plain lines; without rich rendering they stay code. */
-const NATIVE = new Set(['steps', 'options', 'bars', 'stats']);
-
-/**
- * A formula on lines of its own: `$$` or `\[` opens it at the start of a
- * line and its closing mark ends a line, the same one or a later one. With no
- * closing mark, the lines stay text.
- */
-function readDisplayMath(lines: string[], start: number): Block | null {
-  const first = (lines[start] ?? '').trim();
-  const close = first.startsWith('$$') ? '$$' : first.startsWith('\\[') ? '\\]' : null;
-  if (!close) return null;
-  for (let end = start; end < lines.length; end++) {
-    const line = (lines[end] ?? '').trim();
-    if (!line.endsWith(close) || (end === start && line.length < 4)) continue;
-    const source = lines.slice(start, end + 1).map(text => text.trim()).join('\n');
-    const tex = source.slice(2, -2).trim();
-    // `$$a$$ and $$b$$` on one line is two formulas in a paragraph, not one from `a` to `b`.
-    if (!tex || tex.includes(close === '$$' ? '$$' : '\\]')) return null;
-    return { html: () => mathHtml('div', tex, source, true), end };
-  }
-  return null;
-}
+const NATIVE = new Set(['steps', 'options', 'bars', 'stats', 'decisions']);
 
 function readQuote(lines: string[], start: number, rich: boolean, copyLabel?: string): Block | null {
   const quoted: string[] = [];
@@ -484,7 +466,7 @@ function readQuote(lines: string[], start: number, rich: boolean, copyLabel?: st
 function readTable(lines: string[], start: number, rich: boolean): Block | null {
   const head = lines[start] ?? '';
   const delimiter = lines[start + 1] ?? '';
-  if (!head.includes('|') || !TABLE_DELIMITER.test(delimiter) || ITEM.test(head)) return null;
+  if (!head.includes('|') || !tableDelimiter(delimiter) || ITEM.test(head)) return null;
   const body: string[] = [];
   let cursor = start + 2;
   while (cursor < lines.length) {

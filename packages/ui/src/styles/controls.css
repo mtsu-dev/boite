@@ -4,18 +4,25 @@
 
 /* Read by a screen reader, not drawn: the full name of a control whose column head says it once. */
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A cut one-line label (lib/word-fit.ts): its whole text stays in its flow, read by a screen reader and laid out
+   unpainted, so the box keeps its width whatever it shows; the cut is drawn over it, on the same line. */
+.word-fit-whole { color: transparent; text-decoration-color: transparent; }
+.word-fit-shown { position: absolute; inset: 0; display: block; padding: inherit; text-box: inherit; overflow: hidden; white-space: nowrap; unicode-bidi: inherit; }
 
-/* Centre labels using the font's cap height and alphabetic baseline.
-   Apply to the text leaf: trimming does not propagate through flex or grid.
-   Padding keeps accents and descenders inside labels that truncate overflow;
-   the negative margins keep that extra ink room out of the row's layout.
-   Browsers without text-box retain the existing line-height alignment. */
+/* Give stacked labels separate line boxes. With cap trimming the reading
+   fonts need up to 0.34em on either side for accents and descenders.
+   Keep a shorter line set by a badge and full leading between wrapped lines. */
 .ui-label {
   display: block;
   min-width: 0;
-  padding-block: 0.5em;
-  margin-block: -0.5em;
-  text-box: trim-both cap alphabetic;
+  margin-block: 0;
+}
+
+@supports (text-box: trim-both cap alphabetic) and (height: 1cap) {
+  .ui-label {
+    text-box: trim-both cap alphabetic;
+    padding-block: clamp(0px, (1lh - 1cap) / 2, 0.35em);
+  }
 }
 
 /* An email address, blurred until the pointer or the keyboard reaches it (PrivateText.svelte, the Accounts page). */

@@ -44,14 +44,14 @@ test('follows parts in progress without offering them twice, and offers a failur
   const plan = planOf([
     machine('m2', {
       server: { mode: 'systemd', phase: 'downloading', currentVersion: '2.0.0', version: '2.1.0', received: 30, total: 120, error: null },
-      agents: [agent('claude', { state: 'updating', pending: false, waitingFor: 2 }), agent('codex', { state: 'failed', message: 'npm said no', pending: false })]
+      agents: [agent('claude', { state: 'updating', pending: false, waitingFor: 2, waitingThreadIds: ['a', 'b'] }), agent('codex', { state: 'failed', message: 'npm said no', pending: false })]
     }),
     machine('pc', { local: true, server: null })
   ], { ...app, phase: 'ready' });
 
   const parts = Object.fromEntries(plan.flatMap((entry) => entry.parts.map((part) => [`${entry.id}/${part.id}`, part])));
   expect(parts['m2/boite']).toMatchObject({ state: 'downloading', percent: 25, startable: false });
-  expect(parts['m2/claude']).toMatchObject({ state: 'updating', waitingFor: 2, startable: false });
+  expect(parts['m2/claude']).toMatchObject({ state: 'updating', waitingFor: 2, waitingThreadIds: ['a', 'b'], startable: false });
   expect(parts['m2/codex']).toMatchObject({ state: 'failed', message: 'npm said no', startable: true });
   // Downloaded and waiting for the click: still what the button starts.
   expect(parts['pc/app']).toMatchObject({ state: 'ready', startable: true });

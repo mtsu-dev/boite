@@ -4,55 +4,13 @@
  * like the answer around it (theme tokens, the reader's motion setting, the
  * app's own font faces). docs/internals/chat-files.md has the whole feature.
  */
-import { VIEW_TOKENS, type InlineView, type Message, type MessagePart, type Turn, type ViewHostMessage, type ViewTheme } from '@boite/contracts';
+import { VIEW_TOKENS, placementCodeLines, placeable, placedPath, placementSource, viewAt, viewPart, type Message, type Turn, type ViewHostMessage, type ViewTheme } from '@boite/contracts';
 import { glides } from './motion';
 import { paragraphBlocks, visibleAnswer } from './message-display';
-import { FenceScan } from './fences';
 import { writtenPlan } from './plan';
 import { blockText } from './markdown';
 
-export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
-
-/** The view a message is, when it is nothing else: `boite view` publishes each one as its own message. */
-export function viewPart(message: Message): ViewPart | null {
-  if (message.role !== 'assistant') return null;
-  const part = message.parts[0];
-  return part?.type === 'artifact' && part.view && message.parts.length === 1 ? (part as ViewPart) : null;
-}
-
-/** A file `boite attach` published, alone in its message: what a line of the answer can place like a view. */
-export type PlacedFilePart = Extract<MessagePart, { type: 'file' | 'artifact' }>;
-
-export function filePart(message: Message): PlacedFilePart | null {
-  if (message.role !== 'assistant' || message.parts.length !== 1) return null;
-  const part = message.parts[0];
-  if (part?.type === 'file') return part.source || part.name ? part : null;
-  return part?.type === 'artifact' && !part.view && !part.windowCapture ? part : null;
-}
-
-/** A view or a published file: what an answer's line places (`answerPieces`). */
-export function placeable(message: Message): ViewPart | PlacedFilePart | null {
-  return viewPart(message) ?? filePart(message);
-}
-
-/** The path a placeable was published from; a file from an older core only has its name. */
-function sourceOf(part: ViewPart | PlacedFilePart): string {
-  if (part.type === 'artifact' && part.view) return part.view.source ?? part.name;
-  return part.source ?? part.name ?? '';
-}
-
-/**
- * A line of an answer that places a view where it stands: `![title](path)`
- * alone on its line, the path the one `boite view` was run on. The angle
- * bracket form takes a path with spaces.
- */
-const PLACE = /^ {0,3}!\[[^\]\r\n]*\]\([\t ]*(?:<([^>\r\n]+)>|([^\s()]+))[\t ]*\)[\t ]*$/;
-
-/** The path a line places, or null for any other line. */
-export function placedPath(line: string): string | null {
-  const match = PLACE.exec(line);
-  return match ? (match[1] ?? match[2])!.trim() : null;
-}
+export { filePart, placeable, placedPath, viewAt, viewPart, type PlacedFilePart, type ViewPart } from '@boite/contracts';
 
 /** The caption a placing line writes between its brackets, empty for none. */
 export function placedCaption(line: string): string {
@@ -75,8 +33,8 @@ export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
   let placed = false;
   blocks.forEach((block, index) => {
     if (!block.includes('](')) { pieces.push({ kind: 'text', key: String(index), block }); return; }
-    const lines = block.split('\n');
-    const fences = new FenceScan();
+    const lines = block.split(/\r?\n/);
+    const code = placementCodeLines(lines);
     let from = 0;
     let piece = 0;
     const text = (to: number) => {
@@ -85,8 +43,8 @@ export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
       piece += 1;
     };
     lines.forEach((line, at) => {
-      if (fences.line(line)) return;
-      const path = fences.inside ? null : placedPath(line);
+      if (code[at]) return;
+      const path = placedPath(line);
       if (path === null) return;
       text(at);
       pieces.push({ kind: 'view', key: `${index}.${piece}`, path, line: line.trim() });
@@ -97,45 +55,6 @@ export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
     text(lines.length);
   });
   return placed ? pieces : null;
-}
-
-/** A path as `boite view` and `boite attach` store it: forward slashes, no leading `./`. */
-const slashes = (path: string) => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
-
-/**
- * The paths a line names: with `%XX` read first, since the CLI prints `%`,
- * `<`, `>`, `:`, line breaks and edge spaces encoded (`placeLine`), then as
- * written. A URL names no file here.
- */
-function wantedPaths(path: string): string[] {
-  if (/^[a-z][a-z\d+.-]+:/i.test(path) || path.startsWith('//')) return [];
-  let read = path;
-  try { read = decodeURIComponent(path); } catch { /* a stray % stays as written */ }
-  return [...new Set([slashes(read), slashes(path)])].filter(Boolean);
-}
-
-/**
- * The view or file of `views` that `path` places: the file it was published
- * from, written relative to the working directory as the command printed it,
- * or with more or fewer folders in front (an absolute path, the bare file
- * name). The decoded path wins over the path as written, either over a
- * shorter or longer one, and a page over a file published from the same
- * path. A file attached twice is placed by its latest copy.
- */
-export function viewAt(views: readonly Message[], path: string): Message | null {
-  const wanted = wantedPaths(path);
-  if (!wanted.length) return null;
-  let best: { message: Message; rank: number; source: string } | null = null;
-  for (const message of views) {
-    const part = placeable(message);
-    const source = part ? slashes(sourceOf(part)) : '';
-    if (!source) continue;
-    const exact = wanted.indexOf(source);
-    if (exact < 0 && !wanted.some((want) => source.endsWith(`/${want}`) || want.endsWith(`/${source}`))) continue;
-    const rank = (exact < 0 ? 2 : exact) * 2 + (viewPart(message) ? 0 : 1);
-    if (!best || rank < best.rank || (rank === best.rank && source === best.source)) best = { message, rank, source };
-  }
-  return best?.message ?? null;
 }
 
 /**
@@ -152,7 +71,7 @@ export function turnViews(timeline: readonly Message[], previous?: ReadonlyMap<s
     if (!part) continue;
     const list = views.get(message.turnId) ?? [];
     const view = part.type === 'artifact' && part.view;
-    const earlier = view ? list.findIndex((other) => viewPart(other) && sourceOf(viewPart(other)!) === sourceOf(part)) : -1;
+    const earlier = view ? list.findIndex((other) => viewPart(other) && placementSource(viewPart(other)!) === placementSource(part)) : -1;
     if (earlier >= 0) list[earlier] = message; else list.push(message);
     views.set(message.turnId, list);
   }

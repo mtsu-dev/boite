@@ -9,6 +9,7 @@
  * where that data goes, so the owner still sees everything Boite adds.
  */
 import { VIEW_GUIDE_LINE } from './view';
+import { EDITABLE_BOITE_INSTRUCTION_IDS, type BoiteInstructions } from './boite-instructions-check';
 
 /** Where a block is written, in the order Settings lists them. */
 export const BOITE_INSTRUCTION_GROUPS = ['every', 'agent', 'mochi', 'delegation', 'coordination'] as const;
@@ -29,14 +30,6 @@ export interface BoiteInstructionBlock {
   variants?: readonly { id: string; text: string }[];
 }
 
-/** One edited block, at most. The longest default is about a third of it. */
-export const BOITE_INSTRUCTION_MAX = 4000;
-/** Every edited block together, at most. */
-export const BOITE_INSTRUCTIONS_TOTAL_MAX = 40000;
-
-/** The owner's edits: block id to text, an empty text leaving the block out. A missing id keeps the default. */
-export type BoiteInstructions = Record<string, string>;
-
 /**
  * Sent before every normal turn while Settings > General > Short answers is on.
  * Keep intermediate text brief and leave the full result in the final reply.
@@ -52,6 +45,15 @@ export const SHORT_ANSWERS = 'Answer style: brief updates. Lead with the result.
  * costs its HTML and CSS (`packages/ui/src/lib/native-blocks.ts`).
  */
 export const CHAT_VISUALS = 'Visuals need no command: chat draws a ```mermaid fence (flowchart, sequenceDiagram, xychart-beta with "quoted" labels, pie, gantt, timeline, quadrantChart, sankey-beta, mindmap), TeX in `$$` or backslash-parens, never single `$`, and a ```view fence of HTML, SVG, CSS and script for an interactive or animated piece, drawn offline in the app\'s theme: write no fixed color. Plain lines draw too: ```steps and ```options (`title | detail`), ```bars and ```stats (`label | value | note`), a leading `* ` highlights one; prefer them to a view. Use them when asked for a visual or when a picture explains better than text.';
+
+/**
+ * The choices an agent made that the user did not ask for, said at the end of
+ * its reply in a ```decisions fence: chat draws them as one note under the
+ * answer, each other reading a button that writes it in the composer
+ * (`packages/ui/src/lib/unasked-choices.ts`). No extra model call, no hook.
+ * The bar is high on purpose: a note under every answer would be noise.
+ */
+export const UNASKED_CHOICES = 'Only when your reply rests on a choice the user did not ask for that changes what they get (scope, behaviour, data, UX; not wording, naming, file layout or obvious defaults), end it with a ```decisions fence, at most 3 lines: `what you chose | what they may have meant`.';
 
 /**
  * A conversation's agent closes its own thread in the turn its last PR merges:
@@ -142,7 +144,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'every.shortAnswers', group: 'every', editable: true, text: SHORT_ANSWERS },
 
   { id: 'agent.intro', group: 'agent', editable: true, text: 'You run in Boite: Markdown chat on desktop and phone, with a panel and process tracing. `boite help` lists commands.' },
-  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops.' },
+  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops. Delete scratch folders you created once done.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },
   { id: 'agent.done', group: 'agent', editable: true, text: OWN_DONE },
   { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. `boite attach <file>` (512 MB). Put `![caption](file)` alone on a line. `boite proof <output-line> <unchecked> [capture]` shares the newest command whose output holds that line.' },
@@ -152,6 +154,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.desktop', group: 'agent', editable: true, text: 'Run GUI apps with `boite desktop help`.' },
   { id: 'agent.visuals', group: 'agent', editable: true, text: CHAT_VISUALS },
   { id: 'agent.view', group: 'agent', editable: true, text: VIEW_GUIDE_LINE },
+  { id: 'agent.decisions', group: 'agent', editable: true, text: UNASKED_CHOICES },
   { id: 'agent.ask', group: 'agent', editable: true, text: '`boite ask` delivers replies asynchronously. Keep working on independent tasks; silence grants no approval. For sign-in, use `--open <url>`, name the site and why, offer "Signed in" and "Skip".' },
   { id: 'agent.secrets', group: 'agent', editable: true, text: 'Open a requested Secret Drop first with `boite secret ask <NAME> --why <reason>`. Keep secrets out of chat. `boite secret write|run|pipe <ref>`: RAM, user-picked lifetime.' },
   { id: 'agent.state', group: 'agent', editable: true, text: '`boite state` reads the UI state. `boite settings [mochi]` reads settings or asks for changes with a card. `boite settings mochi create` creates a requested mochi.' },
@@ -279,8 +282,14 @@ export const BOITE_INSTRUCTION_BLOCKS = [
 export type BoiteInstructionId = (typeof BOITE_INSTRUCTION_BLOCKS)[number]['id'];
 export type EditableBoiteInstructionId = Extract<(typeof BOITE_INSTRUCTION_BLOCKS)[number], { editable: true }>['id'];
 
+type CheckedEditableId = (typeof EDITABLE_BOITE_INSTRUCTION_IDS)[number];
+type _EditableIdsMatch = [EditableBoiteInstructionId] extends [CheckedEditableId]
+  ? ([CheckedEditableId] extends [EditableBoiteInstructionId] ? true : never)
+  : never;
+const _editableIdsMatch: _EditableIdsMatch = true;
+void _editableIdsMatch;
+
 const BLOCKS = new Map<string, BoiteInstructionBlock>(BOITE_INSTRUCTION_BLOCKS.map(block => [block.id, block]));
-const EDITABLE_IDS = BOITE_INSTRUCTION_BLOCKS.filter(block => block.editable).map(block => block.id).join(', ');
 
 /**
  * The block's default text. A read-only block's text is its full template:
@@ -293,41 +302,4 @@ export function defaultInstruction(id: BoiteInstructionId): string {
 /** The text an agent reads for `id`: the owner's edit, '' when they left the block out, else the default. */
 export function boiteInstruction(edits: BoiteInstructions | null | undefined, id: EditableBoiteInstructionId): string {
   return edits && Object.hasOwn(edits, id) ? edits[id]! : defaultInstruction(id);
-}
-
-/**
- * The edits as stored, or why they are refused, naming the field and what it
- * expects: known editable ids only, each text at most `BOITE_INSTRUCTION_MAX`
- * characters and all of them at most `BOITE_INSTRUCTIONS_TOTAL_MAX`. Line
- * endings are stored as `\n`.
- */
-export function checkBoiteInstructions(value: unknown): { ok: true; value: BoiteInstructions } | { ok: false; field: string; message: string } {
-  const refuse = (field: string, message: string) => ({ ok: false as const, field, message });
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return refuse('boiteInstructions', 'boiteInstructions must be an object of block id to text');
-  const kept: BoiteInstructions = {};
-  let total = 0;
-  for (const [id, text] of Object.entries(value as Record<string, unknown>)) {
-    const block = BLOCKS.get(id);
-    if (!block?.editable) return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be the id of an editable block, one of ${EDITABLE_IDS}`);
-    if (typeof text !== 'string') return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be a string`);
-    const normalized = text.replace(/\r\n?/g, '\n');
-    if (normalized.length > BOITE_INSTRUCTION_MAX) return refuse(`boiteInstructions.${id}`, `boiteInstructions.${id} must be at most ${BOITE_INSTRUCTION_MAX} characters`);
-    total += normalized.length;
-    kept[id] = normalized;
-  }
-  if (total > BOITE_INSTRUCTIONS_TOTAL_MAX) return refuse('boiteInstructions', `boiteInstructions must total at most ${BOITE_INSTRUCTIONS_TOTAL_MAX} characters`);
-  return { ok: true, value: kept };
-}
-
-/**
- * `settings.boiteInstruction`: the stored edits with one block changed, `text`
- * null putting the default back. The core applies it to the edits it holds
- * at that moment, so two windows saving different blocks keep both.
- */
-export function withBoiteInstruction(edits: BoiteInstructions | null | undefined, params: unknown): { ok: true; value: BoiteInstructions } | { ok: false; field: string; message: string } {
-  const { id, text } = (params ?? {}) as Record<string, unknown>;
-  if (typeof id !== 'string' || !BLOCKS.get(id)?.editable) return { ok: false, field: 'id', message: `boiteInstructions.${String(id)} must be the id of an editable block, one of ${EDITABLE_IDS}` };
-  if (text !== null && typeof text !== 'string') return { ok: false, field: 'text', message: 'text must be a string, or null to reset the block' };
-  const { [id]: _old, ...rest } = edits ?? {};
-  return checkBoiteInstructions(text === null ? rest : { ...rest, [id]: text });
 }

@@ -196,22 +196,29 @@ describe('settled worktree cleanup', () => {
     expect((await summary(thread.id)).worktreeRemoved).toMatchObject({ reason: 'pr-merged', pullRequest: { number: 12, url: 'https://github.com/example/repo/pull/12' } });
   });
 
-  test('keeps an unmerged head when the merged pull request names another commit', async () => {
+  test('retires an unmerged head when the merged pull request names another commit: the branch stays and the next message restores it', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Moved on');
     const merged = commitWork(thread.cwd);
     writeFileSync(join(thread.cwd, 'later.txt'), 'after the merge\n');
     git(thread.cwd, 'add', 'later.txt');
     git(thread.cwd, 'commit', '-q', '-m', 'later');
+    const later = git(thread.cwd, 'rev-parse', 'HEAD');
     await client.call('threads.archive', { threadId: thread.id });
     mergedPullRequest(git(thread.cwd, 'branch', '--show-current'), merged);
 
-    expect(await cleanup.run()).toEqual([]);
-    expect(existsSync(thread.cwd)).toBe(true);
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchDeleted: false, branchKept: true })]);
+    expect(existsSync(thread.cwd)).toBe(false);
+    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(later);
+    // No notice: nothing was lost, so nothing stands in the way of the next message.
     expect((await summary(thread.id)).worktreeRemoved ?? null).toBeNull();
+    await client.call('threads.archive', { threadId: thread.id, archived: false });
+    await client.call('turns.start', { threadId: thread.id, prompt: 'back to it' });
+    expect(readFileSync(join(thread.cwd, 'later.txt'), 'utf8')).toBe('after the merge\n');
+    expect(git(thread.cwd, 'branch', '--show-current')).toBe(thread.branch!);
   });
 
-  test('keeps a live thread\'s worktree, a fresh archive, a dirty one, an unproved one and a project that turned it off', async () => {
+  test('keeps a live thread\'s worktree, a fresh archive, a dirty one and a project that turned it off; retires an unproved one', async () => {
     const project = await repoProject();
     const live = await worktreeThread(project, 'Live');
     const dirty = await worktreeThread(project, 'Dirty');
@@ -225,9 +232,12 @@ describe('settled worktree cleanup', () => {
     expect(await graceful.run()).toEqual([]);
     await graceful.close();
 
-    // No gh: an unmerged head without a proof stays.
-    expect((await cleanup.run()).map((entry) => entry.path)).toEqual([expect.stringContaining(fresh.cwd.split(/[\\/]/).pop()!)]);
-    for (const thread of [live, dirty, unproved]) expect(existsSync(thread.cwd)).toBe(true);
+    // No gh: an unmerged head without a proof loses its folder, never its branch.
+    const ran = await cleanup.run();
+    expect(ran.map((entry) => [entry.branch, entry.branchKept]).sort()).toEqual([[fresh.branch, false], [unproved.branch, true]].sort());
+    for (const thread of [live, dirty]) expect(existsSync(thread.cwd)).toBe(true);
+    expect(existsSync(unproved.cwd)).toBe(false);
+    expect(branches(project)).toContain(unproved.branch!);
 
     const off = await worktreeThread(project, 'Off');
     await client.call('threads.archive', { threadId: off.id });
@@ -237,8 +247,9 @@ describe('settled worktree cleanup', () => {
     expect(existsSync(off.cwd)).toBe(true);
   });
 
-  test.each([false, true])('keeps ignored files in archived worktrees, written at removal: %s', async late => {
+  test.each([false, true])('keeps ignored files in archived worktrees when any local file keeps one, written at removal: %s', async late => {
     const project = await repoProject();
+    await client.call('settings.set', { storageCleanup: { worktreeKeepWhen: 'any-local-files' } });
     writeFileSync(join(project.path, '.gitignore'), 'notes.txt\n');
     git(project.path, 'add', '.gitignore');
     git(project.path, 'commit', '-qm', 'ignore notes');
@@ -798,7 +809,7 @@ describe('why a settled worktree stays', () => {
     ]);
   });
 
-  test('a head whose changes reached the default branch without a pull request stays whole with its branch, and says why', async () => {
+  test('a head whose changes reached the default branch without a pull request loses its folder, never its branch or its history', async () => {
     const project = await repoProject();
     const applied = await worktreeThread(project, 'Squashed into main by hand');
     // Work the branch reverted before its tip: the net change matches main, this commit does not.
@@ -813,34 +824,21 @@ describe('why a settled worktree stays', () => {
     writeFileSync(join(pending.cwd, 'extra.txt'), 'only here\n');
     git(pending.cwd, 'add', 'extra.txt');
     git(pending.cwd, 'commit', '-qm', 'extra');
+    const extra = git(pending.cwd, 'rev-parse', 'HEAD');
     landOnMain(project, 'work.txt');
     expect(git(project.path, 'branch', '--contains', sha)).not.toContain('main');
     for (const thread of [applied, pending]) await client.call('threads.archive', { threadId: thread.id });
-    const admin = git(applied.cwd, 'rev-parse', '--absolute-git-dir');
-    const adminFiles = readdirSync(admin).sort();
-    const files = readdirSync(applied.cwd).sort();
-    const logs = cleanupLogs();
-    const kept = () => logs.events().filter((entry) => entry.event === 'worktrees.kept' && entry.message.includes(applied.cwd));
 
-    // A matching tree proves the files, not the commits behind them nor the worktree's own git state: nothing goes.
-    expect(await cleanup.run()).toEqual([]);
-    expect(readdirSync(applied.cwd).sort()).toEqual(files);
-    expect(git(applied.cwd, 'status', '--porcelain')).toBe('');
-    expect(readdirSync(admin).sort()).toEqual(adminFiles);
-    expect(registration(project, applied.branch!)).not.toMatch(/locked|prunable/);
-    expect(existsSync(pending.cwd)).toBe(true);
+    // A matching tree proves the files, not the commits behind them: both branches stay.
+    const ran = await cleanup.run();
+    expect(ran.map((entry) => [entry.branch, entry.branchDeleted, entry.branchKept]).sort()).toEqual([[applied.branch, false, true], [pending.branch, false, true]].sort());
+    for (const thread of [applied, pending]) expect(existsSync(thread.cwd)).toBe(false);
     expect(branches(project).sort()).toEqual(['main', applied.branch!, pending.branch!].sort());
     expect(git(project.path, 'rev-parse', applied.branch!)).toBe(sha);
+    expect(git(project.path, 'rev-parse', pending.branch!)).toBe(extra);
     expect(git(project.path, 'branch', '--format=%(refname:short)', '--contains', draft)).toBe(applied.branch!);
     expect((await summary(applied.id)).worktreeRemoved ?? null).toBeNull();
-    expect(kept()).toEqual([expect.objectContaining({ reason: 'applied', message: expect.stringContaining('already on the default branch (applied); nothing was removed') })]);
-    // Settled as kept: the next pass neither comes back to it nor logs it again.
     expect(await cleanup.run()).toEqual([]);
-    expect(kept()).toHaveLength(1);
-    // Settings says the same, for a person who wants it gone.
-    const listed = await client.call('worktrees.list', { projectId: project.id });
-    expect(listed.find((entry) => entry.branch === applied.branch)).toMatchObject({ unmerged: true, applied: true, dirty: false });
-    expect(listed.find((entry) => entry.branch === pending.branch)).toMatchObject({ unmerged: true, applied: false });
   });
 
   /** The same files land on main as a new commit: rebased, cherry-picked or squashed. */
@@ -881,11 +879,12 @@ describe('why a settled worktree stays', () => {
     ]);
   });
 
-  test('a merge driver that keeps the default side, or a replaced object, never proves a head applied', async () => {
+  test('a merge driver that keeps the default side, or a replaced object, never lets a branch go', async () => {
     const project = await repoProject();
     const driven = await worktreeThread(project, 'Edited what main edited too');
     writeFileSync(join(driven.cwd, 'README.md'), 'mine\n');
     git(driven.cwd, 'commit', '-qam', 'mine');
+    const mine = git(driven.cwd, 'rev-parse', 'HEAD');
     const replaced = await worktreeThread(project, 'Added what main added otherwise');
     const sha = commitWork(replaced.cwd);
     writeFileSync(join(project.path, 'README.md'), 'theirs\n');
@@ -898,19 +897,14 @@ describe('why a settled worktree stays', () => {
     // A replacement makes the worktree's file read as main's.
     git(project.path, 'replace', git(project.path, 'rev-parse', `${sha}:work.txt`), git(project.path, 'rev-parse', 'main:work.txt'));
     for (const thread of [driven, replaced]) await client.call('threads.archive', { threadId: thread.id });
-    const logs = cleanupLogs();
 
-    expect(await cleanup.run()).toEqual([]);
-    for (const thread of [driven, replaced]) expect(existsSync(thread.cwd)).toBe(true);
+    expect((await cleanup.run()).map((entry) => entry.branchKept)).toEqual([true, true]);
     expect(branches(project).sort()).toEqual(['main', driven.branch!, replaced.branch!].sort());
-    // Neither is reported as applied, in the log or in Settings.
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.reason)).toEqual([
-      expect.stringContaining('not in main'), expect.stringContaining('not in main'),
-    ]);
-    expect((await client.call('worktrees.list', { projectId: project.id })).map((entry) => entry.applied)).toEqual([false, false]);
+    expect(git(project.path, 'rev-parse', driven.branch!)).toBe(mine);
+    expect(git(project.path, 'rev-parse', replaced.branch!)).toBe(sha);
   });
 
-  test('ignored build output keeps a settled worktree whole', async () => {
+  test('ignored build output goes with a settled worktree, never what a link in it points at', async () => {
     const project = await repoProject();
     writeFileSync(join(project.path, '.gitignore'), 'node_modules\ntarget/\n');
     writeFileSync(join(project.path, 'Cargo.toml'), '[package]\n');
@@ -921,7 +915,7 @@ describe('why a settled worktree stays', () => {
       mkdirSync(dirname(join(built.cwd, name)), { recursive: true });
       writeFileSync(join(built.cwd, name), 'built\n');
     }
-    // A link to a shared store: neither the link nor what it points at may go.
+    // A link to a shared store: the link goes, what it points at stays.
     const store = join(harness.dataDir, 'shared-store');
     mkdirSync(join(store, 'pkg'), { recursive: true });
     writeFileSync(join(store, 'pkg', 'keep.js'), 'built\n');
@@ -930,16 +924,44 @@ describe('why a settled worktree stays', () => {
       symlinkSync(store, join(built.cwd, 'web', 'node_modules'));
     }
     await client.call('threads.archive', { threadId: built.id });
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: built.branch, branchDeleted: true })]);
+    expect(existsSync(built.cwd)).toBe(false);
+    expect(readFileSync(join(store, 'pkg', 'keep.js'), 'utf8')).toBe('built\n');
+    if (process.platform !== 'darwin') expect(readdirSync(dirname(built.cwd)).filter(name => name.startsWith('.boite-removing-'))).toEqual([]);
+  });
+
+  test('an ignored folder holding a repository of its own keeps the worktree whole', async () => {
+    const project = await repoProject();
+    writeFileSync(join(project.path, '.gitignore'), 'vendor/\n');
+    git(project.path, 'add', '-A');
+    git(project.path, 'commit', '-qm', 'ignore vendor');
+    const thread = await worktreeThread(project, 'A clone inside');
+    const inner = join(thread.cwd, 'vendor', 'lib');
+    mkdirSync(inner, { recursive: true });
+    git(inner, 'init', '-q', '-b', 'main');
+    writeFileSync(join(inner, 'local.txt'), 'never pushed\n');
+    await client.call('threads.archive', { threadId: thread.id });
     const logs = cleanupLogs();
 
     expect(await cleanup.run()).toEqual([]);
-    expect(readFileSync(join(built.cwd, 'node_modules', 'pkg', 'index.js'), 'utf8')).toBe('built\n');
-    expect(readFileSync(join(built.cwd, 'target', 'debug', 'app'), 'utf8')).toBe('built\n');
-    expect(readFileSync(join(store, 'pkg', 'keep.js'), 'utf8')).toBe('built\n');
-    expect(branches(project)).toContain(built.branch!);
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
-      expect.objectContaining({ message: expect.stringContaining('ignored') }),
-    ]);
+    expect(readFileSync(join(inner, 'local.txt'), 'utf8')).toBe('never pushed\n');
+    expect(branches(project)).toContain(thread.branch!);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining('repository')]);
+  });
+
+  test('a commit only the worktree\'s reflog holds gets a ref before the folder goes', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Reset away');
+    const lost = commitWork(thread.cwd);
+    git(thread.cwd, 'reset', '-q', '--hard', 'HEAD~1');
+    await client.call('threads.archive', { threadId: thread.id });
+
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch })]);
+    expect(existsSync(thread.cwd)).toBe(false);
+    const kept = git(project.path, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/boite/kept/');
+    expect(kept).toContain(lost);
+    expect(git(project.path, 'cat-file', '-t', lost)).toBe('commit');
   });
 
   test('a checkout that leaves its proved head while it is removed keeps its registration', async () => {
@@ -1067,13 +1089,9 @@ describe('why a settled worktree stays', () => {
     git(project.path, 'add', 'work.txt');
     git(project.path, 'commit', '-qm', 'experiment');
     await client.call('threads.archive', { threadId: thread.id });
-    const logs = cleanupLogs();
 
-    expect(await cleanup.run()).toEqual([]);
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchDeleted: false, branchKept: true })]);
     expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept')).toEqual([
-      expect.objectContaining({ message: expect.stringContaining('not in origin/trunk, and') }),
-    ]);
   });
 
   test('a remote default whose branch is not fetched, or the one fallback chosen, never lets another local branch witness', async () => {
@@ -1086,23 +1104,23 @@ describe('why a settled worktree stays', () => {
     git(project.path, 'add', 'work.txt');
     git(project.path, 'commit', '-qm', 'experiment');
     await client.call('threads.archive', { threadId: thread.id });
-    const logs = cleanupLogs();
-    const kept = () => logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message);
 
-    expect(await cleanup.run()).toEqual([]);
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchDeleted: false, branchKept: true })]);
     expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
-    // A failed git read would say so instead: the dangling name was read, and nothing stood in for it.
-    expect(kept()).toEqual([expect.stringContaining('commits on no other branch, not in a default branch, and the cleanup could not verify a merged pull request for this head')]);
 
     // No remote default at all: init.defaultBranch names trunk, as new worktrees start from it; main is not looked at.
     git(project.path, 'symbolic-ref', '--delete', 'refs/remotes/origin/HEAD');
     git(project.path, 'branch', 'trunk', 'main~1');
     git(project.path, 'config', 'init.defaultBranch', 'trunk');
-    const again = new WorktreeCleanup(harness.core, { graceMs: 0, startDelayMs: 3_600_000 });
-    try { expect(await again.run()).toEqual([]); }
-    finally { await again.close(); }
-    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
-    expect(kept()).toEqual([expect.any(String), expect.stringContaining('commits on no other branch, not in trunk, and')]);
+    const second = await worktreeThread(project, 'Only in main again');
+    writeFileSync(join(second.cwd, 'again.txt'), 'again\n');
+    git(second.cwd, 'add', 'again.txt');
+    git(second.cwd, 'commit', '-qm', 'again');
+    const again = git(second.cwd, 'rev-parse', 'HEAD');
+    expect(git(project.path, 'branch', '--contains', again, '--format=%(refname:short)')).toBe(second.branch!);
+    await client.call('threads.archive', { threadId: second.id });
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: second.branch, branchDeleted: false, branchKept: true })]);
+    expect(git(project.path, 'rev-parse', second.branch!)).toBe(again);
   });
 
   test('a fresh checkout of the same branch and commit at the checked path is not removed', async () => {
@@ -1191,7 +1209,7 @@ describe('why a settled worktree stays', () => {
     expect(registration(project, thread.branch!)).toBeDefined();
   });
 
-  test('a graft that cuts the default branch off a head keeps it, by the cleanup and by Remove', async () => {
+  test('a graft that cuts the default branch off a head keeps its branch, by the cleanup and by Remove', async () => {
     const project = await repoProject();
     const thread = await worktreeThread(project, 'Grafted away');
     const sha = commitWork(thread.cwd);
@@ -1202,17 +1220,12 @@ describe('why a settled worktree stays', () => {
     writeFileSync(join(project.path, '.git', 'info', 'grafts'), `${git(project.path, 'rev-parse', 'HEAD')}\n`);
     expect(git(project.path, 'branch', '--contains', sha, '--format=%(refname:short)')).toBe(thread.branch!);
     await client.call('threads.archive', { threadId: thread.id });
-    const logs = cleanupLogs();
 
-    expect(await cleanup.run()).toEqual([]);
-    expect(existsSync(join(thread.cwd, 'work.txt'))).toBe(true);
-    expect(registration(project, thread.branch!)).toBeDefined();
-    expect(branches(project)).toContain(thread.branch!);
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining('commits on no other branch')]);
     expect((await rejection(client.call('worktrees.remove', { projectId: project.id, path: thread.cwd }))).reason).toMatchObject({
       rpc: { message: expect.stringContaining('commits on no other branch') },
     });
-    expect(branches(project)).toContain(thread.branch!);
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchDeleted: false, branchKept: true })]);
+    expect(git(project.path, 'rev-parse', thread.branch!)).toBe(sha);
   });
 
   test('a local read that fails after the pull request lookup is the worktree\'s error, read once', async () => {
@@ -1240,11 +1253,11 @@ describe('why a settled worktree stays', () => {
 
     expect(await cleanup.run()).toEqual([]);
     expect(reads).toBe(1);
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining('git could not check it: git for-each-ref failed')]);
+    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([expect.stringContaining("git could not list the checkout's own refs")]);
     expect(branches(project)).toContain(thread.branch!);
   });
 
-  test('a partial clone fetches nothing for the applied report: a comparison that needs a missing tree stays unverified', async () => {
+  test('a partial clone fetches nothing when its worktree is retired', async () => {
     // A bare origin that serves filters, and a seed that pushes to it.
     const seed = join(harness.dataDir, 'seed');
     mkdirSync(join(seed, 'dir', 'sub'), { recursive: true });
@@ -1269,7 +1282,8 @@ describe('why a settled worktree stays', () => {
     writeFileSync(join(seed, 'other.txt'), 'other\n');
     git(seed, 'add', '.');
     git(seed, 'commit', '-qm', 'landed');
-    git(seed, 'push', '-q', bare, 'main');
+    // Fetched by the bare origin rather than pushed to it: the same refs, without a push.
+    git(bare, 'fetch', '-q', seed, '+main:main');
     git(path, 'fetch', '-q', 'origin');
     const missing = () => Bun.spawnSync({ cmd: ['git', 'cat-file', '-e', 'origin/main^{tree}'], cwd: path, env: { ...FIXTURE_GIT_ENV, GIT_NO_LAZY_FETCH: '1' } }).exitCode !== 0;
     expect(missing()).toBe(true);
@@ -1286,15 +1300,10 @@ describe('why a settled worktree stays', () => {
     };
     const before = objects();
     await client.call('threads.archive', { threadId: thread.id });
-    const logs = cleanupLogs();
 
-    expect(await cleanup.run()).toEqual([]);
-    expect((await client.call('worktrees.list', { projectId: project.id })).map((entry) => entry.applied)).toEqual([false]);
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchKept: true })]);
     expect(objects()).toEqual(before);
     expect(missing()).toBe(true);
-    expect(logs.events().filter((entry) => entry.event === 'worktrees.kept').map((entry) => entry.message)).toEqual([
-      expect.stringMatching(/commits on no other branch, not in main, whether origin\/main has its changes could not be verified \(git diff-tree: .+\), and the cleanup could not verify/),
-    ]);
   });
 
   test('logs why a worktree stays once, and again only when the reason changes', async () => {
@@ -1309,14 +1318,106 @@ describe('why a settled worktree stays', () => {
     expect(await cleanup.run()).toEqual([]);
     expect(kept()).toEqual([expect.objectContaining({ message: expect.stringContaining('untracked') })]);
 
+    // Committed, it is no longer at risk: the folder goes and the branch keeps the commit.
     git(thread.cwd, 'add', 'notes.txt');
     git(thread.cwd, 'commit', '-qm', 'notes');
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchKept: true })]);
+    expect(kept()).toHaveLength(1);
+    expect(existsSync(thread.cwd)).toBe(false);
+  });
+});
+
+describe('what Boite deletes by itself', () => {
+  test('an open conversation idle past worktreeIdleDays loses its folder, keeps its branch and gets it back on its next message', async () => {
+    const project = await repoProject();
+    const thread = await worktreeThread(project, 'Left open');
+    const sha = commitWork(thread.cwd);
+    const busy = await worktreeThread(project, 'Still recent');
+    commitWork(busy.cwd);
+    const journal = harness.core.journal;
+    const old = Date.now() - 20 * 86_400_000;
+    journal.putThread({ ...journal.getThread(thread.id)!, updatedAt: old });
+    for (const path of [join(thread.cwd, '.git'), join(git(thread.cwd, 'rev-parse', '--absolute-git-dir'), 'HEAD'), join(git(thread.cwd, 'rev-parse', '--absolute-git-dir'), 'index'), join(git(thread.cwd, 'rev-parse', '--absolute-git-dir'), 'logs', 'HEAD')]) {
+      if (existsSync(path)) utimesSync(path, old / 1000, old / 1000);
+    }
+
+    // 0 never retires.
+    await client.call('settings.set', { storageCleanup: { worktreeIdleDays: 0 } });
     expect(await cleanup.run()).toEqual([]);
-    expect(await cleanup.run()).toEqual([]);
-    expect(kept()).toEqual([
-      expect.objectContaining({ message: expect.stringContaining('untracked') }),
-      expect.objectContaining({ message: expect.stringContaining('not in main') }),
-    ]);
-    expect(existsSync(thread.cwd)).toBe(true);
+    await client.call('settings.set', { storageCleanup: { worktreeIdleDays: 14 } });
+    expect(await cleanup.run()).toEqual([expect.objectContaining({ branch: thread.branch, branchDeleted: false, branchKept: true })]);
+    expect(existsSync(thread.cwd)).toBe(false);
+    expect(existsSync(busy.cwd)).toBe(true);
+    expect((await summary(thread.id)).worktreeRemoved ?? null).toBeNull();
+
+    await client.call('turns.start', { threadId: thread.id, prompt: 'back to it' });
+    expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(sha);
+  });
+
+  test('a retired subagent\'s worktree goes without the hour of grace an archived conversation waits', async () => {
+    const project = await repoProject();
+    const parent = await worktreeThread(project, 'Parent');
+    const child = await worktreeThread(project, 'Subagent');
+    const archived = await worktreeThread(project, 'Archived by hand');
+    const journal = harness.core.journal;
+    const now = Date.now();
+    journal.putThread({ ...journal.getThread(child.id)!, parentThreadId: parent.id, archived: true, archivedAt: now, doneAt: now });
+    await client.call('threads.archive', { threadId: archived.id });
+    const graceful = new WorktreeCleanup(harness.core, { graceMs: 3_600_000, startDelayMs: 3_600_000 });
+    try {
+      expect((await graceful.run()).map((entry) => entry.branch)).toEqual([child.branch]);
+    } finally {
+      await graceful.close();
+    }
+    expect(existsSync(child.cwd)).toBe(false);
+    expect(existsSync(archived.cwd)).toBe(true);
+    expect(existsSync(parent.cwd)).toBe(true);
+  });
+
+  test('storage.cleanup lists first and changes nothing, then applies the same plan; owner only', async () => {
+    const project = await repoProject();
+    const clean = await worktreeThread(project, 'Clean');
+    const unpushed = await worktreeThread(project, 'Unpushed');
+    const sha = commitWork(unpushed.cwd);
+    const dirty = await worktreeThread(project, 'Dirty');
+    writeFileSync(join(dirty.cwd, 'notes.txt'), 'unsaved\n');
+    for (const thread of [clean, unpushed, dirty]) await client.call('threads.archive', { threadId: thread.id });
+    // The core's own cleanup answers the RPC, after the same hour of grace.
+    const journal = harness.core.journal;
+    for (const thread of [clean, unpushed, dirty]) journal.putThread({ ...journal.getThread(thread.id)!, archivedAt: Date.now() - 2 * 3_600_000 });
+
+    const listed = await client.call('storage.cleanup', {});
+    const plan = (report: typeof listed) => report.items.filter((item) => item.kind === 'worktree').map((item) => [item.branch, item.action]).sort();
+    expect(listed.applied).toBe(false);
+    expect(plan(listed)).toEqual([[clean.branch, 'remove'], [dirty.branch, 'keep'], [unpushed.branch, 'retire']].sort());
+    for (const thread of [clean, unpushed, dirty]) expect(existsSync(thread.cwd)).toBe(true);
+    expect(listed.items.every((item) => item.done === undefined)).toBe(true);
+
+    let output = '';
+    const cli = await runCli(['projects', 'cleanup', '--core', harness.url], {
+      cwd: project.path, env: { BOITE_TOKEN: harness.token }, out: text => { output += text; }, err: text => { throw new Error(text); },
+    });
+    expect(cli).toBe(0);
+    // The plan names a worktree as the filesystem does (`/private/var` for macOS `/var`).
+    expect(output).toContain(`retire worktree ${realpathSync(unpushed.cwd)} (${unpushed.branch})`);
+    expect(output).toContain('Run boite projects cleanup apply to do it.');
+
+    const applied = await client.call('storage.cleanup', { apply: true });
+    expect(applied.applied).toBe(true);
+    expect(plan(applied)).toEqual(plan(listed));
+    expect(existsSync(clean.cwd)).toBe(false);
+    expect(existsSync(unpushed.cwd)).toBe(false);
+    expect(readFileSync(join(dirty.cwd, 'notes.txt'), 'utf8')).toBe('unsaved\n');
+    expect(git(project.path, 'rev-parse', unpushed.branch!)).toBe(sha);
+    expect(branches(project)).not.toContain(clean.branch!);
+    // The periodic pass still starts its own after the RPC's.
+    const later = await worktreeThread(project, 'Later');
+    await client.call('threads.archive', { threadId: later.id });
+    journal.putThread({ ...journal.getThread(later.id)!, archivedAt: Date.now() - 2 * 3_600_000 });
+    expect(await harness.core.worktreeCleanup.run()).toContainEqual(expect.objectContaining({ branch: later.branch }));
+    expect(existsSync(later.cwd)).toBe(false);
+    for (const principal of ['session', 'agent', 'device'] as const) {
+      expect(() => assertAllowed('storage.cleanup', { identity: { principal, threadId: 'thr_fixture', sessionId: 'fixture' } } as never, {})).toThrow();
+    }
   });
 });

@@ -4,6 +4,11 @@ Open Settings, Usage to compare work by provider, project or time period.
 Open Settings, Limits to see how much of a subscription remains. API estimate
 uses public rates and can differ from your bill.
 
+Point at a turn's token count or open its details on a phone to compare
+today with yesterday on the machine that ran it. The chart uses local hours.
+It counts finished turns with usage reports and lists missing reports separately.
+The info button beside the token total on the Usage page follows its filters.
+
 ## The Usage page
 
 ![Usage by provider with a partial token count and daily totals](images/settings-usage.png)

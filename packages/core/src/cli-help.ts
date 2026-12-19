@@ -25,9 +25,13 @@ export const USAGE = `usage: boite <command> [args] [--json]
                                  Agents can use --machine <name> and an absolute
                                  path there with that owner's permission. Mochis
                                  with addProjects can add and hold a local folder.
+  projects categories            the Projects view's categories
+  projects category add|rename|remove|order|set|clear  changes them
   projects archive|unarchive|remove <p>
                                  owner only; remove keeps the folder
   projects recoveries            files kept on worktree removal, owner only
+  projects cleanup [apply]       list, then remove, settled worktrees and old
+                                 scratch folders; owner only
 ${CONTROL_HELP}
   attach <file>                  publish a file in chat, up to 512 MB
   proof <output-line> <unchecked> [capture]

@@ -23,7 +23,7 @@
   import { machineName, workspace } from '../lib/workspace.svelte';
   import Menu from './Menu.svelte';
   import { ThreadRename, commitOnUnmount } from '../lib/thread-rename.svelte';
-  import { watchStatus } from '../lib/pull-request-watch';
+  import { watchDetails } from '../lib/pull-request-watch';
   import ContextModeBadge from './ContextModeBadge.svelte';
   import PanelDoor from './PanelDoor.svelte';
   import MachinePlace from './MachinePlace.svelte';
@@ -147,15 +147,18 @@
   });
   /** The thread's pull request, opened from its menu: a phone row draws no mark, and a desktop row's mark is pointer-only. */
   let pullRequest = $state<NonNullable<ThreadSummary['pullRequest']> | null>(null);
+  const watchItems = $derived((thread?.pullRequestWatches ?? []).flatMap((watch): MenuItem[] => [
+    { id: `checks:${watch.url}`, label: `${strings.thread.openChecks} #${watch.number}`, hint: watchDetails(watch), title: watch.url, glyph: GitPullRequest },
+    { id: `watch:${watch.url}`, label: fill(strings.tasks.stopWatchOf, { number: String(watch.number) }), title: watch.url, glyph: Pause },
+  ]));
   /** Where it lives, first in the group's folder rows: its pull request, then its watches on a phone, its branch on a desktop. */
   let where = $derived.by((): MenuItem[] => {
     if (!thread) return [];
-    const watches = thread.pullRequestWatches ?? [];
     const pr = pullRequest;
     const start = thread.worktreeStart;
     return [
       ...(pr ? [{ id: 'thread-pr', label: pullRequestLabel(pr), title: pr.url, glyph: pr.state === 'MERGED' ? GitMerge : pr.state === 'CLOSED' ? GitPullRequestClosed : GitPullRequest }] : []),
-      ...(mobile.current ? watches.map((watch): MenuItem => ({ id: `watch:${watch.url}`, label: fill(strings.tasks.stopWatchOf, { number: String(watch.number) }), hint: watchStatus(watch), title: watch.url, glyph: GitPullRequest })) : []),
+      ...(mobile.current ? watchItems : []),
       ...(start ? [{
         id: 'thread-base', glyph: GitBranch, label: fill(strings.thread.copyBase, { commit: start.commit.slice(0, 8) }), title: start.commit,
         hint: start.fallback ? fill(start.diverged ? strings.thread.divergedBase : strings.thread.offlineBase, { ref: start.fallback }) : undefined
@@ -199,6 +202,7 @@
     else if (action === 'thread-base' && open.worktreeStart) void store.copy(open.worktreeStart.commit);
     else if (action === 'thread-branch' && open.branch) void store.copy(open.branch);
     else if (action === 'thread-pr' && pullRequest) void openExternal(pullRequest.url);
+    else if (action.startsWith('checks:')) void openExternal(action.slice('checks:'.length) + '/checks');
     else if (action.startsWith('watch:')) void store.unwatchPullRequest(open.id, action.slice('watch:'.length));
     else if (action === 'subagents') store.showTeam();
     else if (action === 'palette') store.paletteOpen = true;
@@ -272,10 +276,10 @@
           <!-- On a phone the title reads as text over its place, and the one menu closes the header's row. -->
           {#if mobile.current}
             <span class="title-lines" class:waiting={wait !== null}>
-              <span class="title-text ui-label">{thread.title}</span>
+              <span class="title-text">{thread.title}</span>
               {#if wait}<WaitLine {wait} />{/if}
               <!-- A subagent's line names its parent where another's names its project: the desktop's "parent / child". -->
-              {#if place || parentTitle}<span class="title-place ui-label" data-testid="thread-place">{#if parentTitle}<span class="place-project" data-testid="thread-place-parent">{parentTitle}</span>{:else if place?.project}<span class="place-project">{place.project}</span>{/if}{#if place?.machine}<MachinePlace host={place.machine} />{/if}</span>{/if}
+              {#if place || parentTitle}<span class="title-place" data-testid="thread-place">{#if parentTitle}<span class="place-project" data-testid="thread-place-parent">{parentTitle}</span>{:else if place?.project}<span class="place-project">{place.project}</span>{/if}{#if place?.machine}<MachinePlace host={place.machine} />{/if}</span>{/if}
             </span>
           {/if}
           <!-- A small chevron exposes thread actions on the desktop. -->
@@ -346,8 +350,8 @@
         <!-- What a watch saw and its Stop; a phone finds them in its menu. -->
         <span class="watch-chip" data-testid="thread-watches">
           <Menu
-            items={watches.map((watch): MenuItem => ({ id: watch.url, label: fill(strings.tasks.stopWatchOf, { number: String(watch.number) }), hint: watchStatus(watch), title: watch.url, glyph: GitPullRequest }))}
-            onpick={(url) => void store.unwatchPullRequest(thread.id, url)}
+            items={watchItems}
+            onpick={titleAction}
             label={strings.tasks.watchSection}
             placement="bottom"
             testid="thread-watches-trigger"
@@ -484,8 +488,6 @@
     .title-lines { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; overflow: hidden; line-height: 1.25; font-weight: 600; color: var(--color-foreground); }
     .title-lines ~ .spacer { display: none; }
     .title-lines.waiting { line-height: 1.1; }
-    /* Two lines stacked: a label's ascender room and its trim to the capitals would pull the second over the first. */
-    .title-lines > .ui-label { margin-block: 0; padding-block: 0; text-box: normal; }
     /* A long title takes a second line rather than losing its end. */
     .title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-width: 100%; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
     .title-place { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; white-space: nowrap; font-size: var(--text-xs); font-weight: 400; color: var(--color-muted-foreground); }

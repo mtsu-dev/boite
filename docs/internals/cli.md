@@ -203,6 +203,17 @@ raised while an action runs is accepted, or dismissed after `dialog dismiss`,
 and listed in the output of that action. One raised between commands, by a
 person acting in the panel, is declined, except an alert.
 
+A passkey request of a page waits instead ([Passkeys](browser.md#passkeys)),
+and every command that acts on the page prints it, `-q` included, with the
+command that answers it; a `browser wait` fails at one the page makes meanwhile, and `browser run` prints it after a step as a command would. `boite browser passkey` lists the requests.
+`browser passkey use <id> <file|->` signs in with a passkey from a Bitwarden
+or Vaultwarden item, or an export holding several, in JSON: only those of the
+request's site are sent, 20 at most, and the private key never appears in the
+output or an error. `browser passkey create <id> <file>` lets the site make
+one and writes it as such an item, readable by its owner only, to a new file;
+the output names it without its key, and `-` is refused so the key never
+reaches a terminal. `browser passkey cancel <id>` refuses the request.
+
 `boite browser screenshot <path>` writes a PNG to the chosen file (`--output <path>` too).
 Relative paths resolve from the working directory; absolute paths may point to
 a temporary directory outside the checkout. The parent directory must exist,
@@ -544,7 +555,8 @@ runs).
 boite where                      thread, title, project, cwd, branch, worktree, agent
 boite thread move <project>      move this thread to another project (name, id or
                                  folder) when this turn ends
-boite thread done                put this thread in Done when this turn ends
+boite thread done [--now]        put this thread in Done when this turn ends
+                                 (--now: without waiting for the user's read)
 boite thread new <project> <brief> [--worktree] [--title <title>] [--machine <name>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [context flags]
                                  start a thread in a project, on this machine or
                                  another of the group; its first answer comes
@@ -556,6 +568,18 @@ boite projects add <folder> [--name <name>] [--machine <name>]
                                  machine or another of the group
 boite projects archive|unarchive|remove <project>
                                  the owner's; removing leaves the folder on disk
+boite projects categories        the Projects view's categories and the projects in each
+                                 (the project-categories experiment)
+boite projects category add <name> | rename <category> <name> | remove <category>
+boite projects category order <category>... | set <project> <category> | clear <project>
+                                 make, rename, delete or reorder categories, place
+                                 a project in one or take it out; a mochi moves
+                                 only its entrusted projects. Writes need a
+                                 Nightly or Dev core
+boite projects recoveries        files kept after a worktree removal, owner only
+boite projects cleanup [apply]   what the worktree and scratch cleanup would
+                                 delete and why the rest stays; apply does it.
+                                 Owner only
 boite threads [list] [--project <p>] [--archived]
                                  the threads you may see and their machine
 boite thread show <id>           state, pending questions and permissions, last answer
@@ -776,7 +800,10 @@ the same checks as the user's Mark done. Done never hides an answer the user
 has not read: an unread thread keeps the request (`agentDoneAt`), Activity
 lists it under Done by their agent, and it goes to Done when the user reads it
 (`when: 'read'` for an idle request). A turn that starts first takes the
-request back. A refusal that only appears at the end of the turn or at the read
+request back. `--now` (`now: true`) is for a thread the user asked the agent
+to close, such as a catch-up that found the work obsolete: Done does not wait
+for the read, so it never answers `read`; the turn's end and every refusal
+below still apply. Anything else omits it. A refusal that only appears at the end of the turn or at the read
 (the user wrote again, background work still runs) leaves a system line and the
 thread open. A sub-thread, a mochi's thread and an archived one are refused; a
 core restart drops a request that still waits for its turn's end. Boite asks

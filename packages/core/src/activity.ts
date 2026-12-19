@@ -1,4 +1,5 @@
-import { experimentStartRefusal, threadActive } from '@boite/contracts';
+import { withLoad } from './threads/records.ts';
+import { activityControls, experimentStartRefusal, threadActive } from '@boite/contracts';
 import type { ActivityIteration, ActivityTurn, AgentTask, Attachment, ComposerChoice, GoalReview, MessagePart, RpcParams, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused } from './errors.ts';
@@ -39,6 +40,7 @@ type ComposerFollowUp = { turnId: string; requestId: string; kind: 'goal' | 'loo
 
 /** Activity survives reconnects; a restarted core requires an explicit resume. */
 export class ActivityStore {
+  readonly #controls = new Map<string, NonNullable<ThreadSummary['activityControls']>>();
   readonly #states = new Map<string, ThreadActivity>();
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** The loop iterations the last undo cut, kept while their messages can still come back. */
@@ -100,6 +102,8 @@ export class ActivityStore {
         run.status = 'error'; run.summary = 'Core restarted before this iteration finished.'; run.finishedAt = Date.now(); changed = true;
       }
       this.#states.set(thread.id, saved);
+      const controls = activityControls(saved);
+      if (controls) this.#controls.set(thread.id, controls);
       if (changed) this.#save(thread.id);
     }
     core.bus.onAny((name, payload) => {
@@ -130,6 +134,7 @@ export class ActivityStore {
         this.#modelsRead.delete(threadId);
         this.#clearTimer(threadId);
         this.#states.delete(threadId);
+        this.#controls.delete(threadId);
         core.journal.deleteSetting(composerFollowUpKey(threadId));
         core.journal.deleteSetting(`activity:${threadId}`);
         core.journal.deleteSetting(`activity-input:${threadId}`);
@@ -162,6 +167,8 @@ export class ActivityStore {
     this.pauseAll(threadId, error);
     if (active) this.#goalEnded({ threadId, outcome: 'stopped', text: error });
   }
+
+  controls(threadId: string) { return this.#controls.get(threadId) ?? null; }
 
   get(threadId: string): ThreadActivity { return structuredClone(this.#states.get(threadId) ?? empty()); }
 
@@ -369,7 +376,7 @@ export class ActivityStore {
     this.#core.journal.setSetting(`activity:${threadId}`, state);
     return () => {
       this.#states.set(threadId, state);
-      this.#core.bus.emit('thread.activity', { threadId, activity: this.get(threadId) });
+      this.#publish(threadId, this.get(threadId));
     };
   }
 
@@ -717,6 +724,19 @@ export class ActivityStore {
     // The settings row alone restores the state. An event row per save held the
     // whole loop history, up to 200 KB on every task-list update, and nothing read it.
     this.#core.journal.setSetting(`activity:${threadId}`, activity);
+    this.#publish(threadId, activity);
+  }
+
+  #publish(threadId: string, activity: ThreadActivity): void {
+    // Only subscribers receive thread.activity. Refresh the list only when a shortcut changes.
+    const before = this.controls(threadId);
+    const next = activityControls(activity);
+    if (before?.goal !== next?.goal || before?.loop !== next?.loop) {
+      if (next) this.#controls.set(threadId, next);
+      else this.#controls.delete(threadId);
+      const thread = this.#core.journal.getThread(threadId);
+      if (thread && !thread.archived && !this.#closed) this.#core.bus.emit('thread.updated', withLoad(this.#core, thread));
+    }
     this.#core.bus.emit('thread.activity', { threadId, activity });
   }
 

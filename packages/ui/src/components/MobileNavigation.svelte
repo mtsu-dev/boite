@@ -22,6 +22,7 @@
   import { tabOnScreen } from '../lib/thread-tab-open';
   import { ADD_MENTION, addMention } from '../lib/composer-mention.svelte';
   import { projectMenu } from '../lib/project-menu';
+  import { categorize, categorizedOrder, categoriesShown, categoryChoice, categoryFolds, categoryMenu, categoryRollup } from '../lib/project-categories.svelte';
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
   import Menu from './Menu.svelte';
@@ -34,7 +35,6 @@
   import { focusOnMount } from '../lib/actions';
   import { watchRowCut } from '../lib/row-cut';
   import MobileThreadRow from './MobileThreadRow.svelte';
-  import BackgroundBrowser from './BackgroundBrowser.svelte';
   import FoldMore from './FoldMore.svelte';
   import DisplayOptions from './DisplayOptions.svelte';
   import ViewSwitch from './ViewSwitch.svelte';
@@ -65,6 +65,7 @@
   import EmptyState from './EmptyState.svelte';
   import ActivityFilters from './ActivityFilters.svelte';
   import ActivityUpdates from './ActivityUpdates.svelte';
+  import ActivityFile from './ActivityFile.svelte';
   import { threadsNeedingYou } from '../lib/app-rail';
   import { needsUser, projectRollup, threadState } from '../lib/thread-state';
   import { foldQuiet } from '../lib/card-fold';
@@ -74,15 +75,14 @@
   import { contactsShown } from '../lib/contacts-rail.svelte';
   import { contactsShownAnywhere } from '../lib/contacts-anywhere';
   import { contactsParts } from '../lib/contacts-entry';
+  import { carryTitle } from '../lib/mobile-title';
   import { ScreenSlide } from '../lib/screen-slide.svelte';
   import { doneFilter, feedPlace, feedThread, inbox } from '../lib/inbox.svelte';
   import { followActivityReturn, leaveForAct, restoreActivity } from '../lib/activity-return.svelte';
 
-  let { store, recover = false, browserBackground, onbrowser, onleavesettings = () => store.showChat(), screen = $bindable('chat'), tabbed = $bindable(false) }: {
+  let { store, recover = false, onleavesettings = () => store.showChat(), screen = $bindable('chat'), tabbed = $bindable(false) }: {
     store: Store;
     recover?: boolean;
-    browserBackground?: boolean;
-    onbrowser?: () => void;
     onleavesettings?: () => void;
     screen: 'chat' | 'threads' | 'activity' | 'limits';
     tabbed?: boolean;
@@ -173,14 +173,19 @@
   /** The thread list on screen, with projects to show: its header names its two views. */
   let threadViews = $derived(headerList === 'threads' && store.page === 'chat' && !recover && groups.length > 0);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold, as on the desktop. */
-  let sections = $derived(projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
-  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search excepted. */
-  const layout = $derived(JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
+  /** With project categories in the custom order, the user's categories replace the sections, as on the desktop. */
+  const grouped = $derived(categoriesShown() ? categorize(groups, machines.map(each => each.store)) : null);
+  let sections = $derived(grouped
+    ? { working: [], open: categorizedOrder(grouped), paused: [], idle: [] }
+    : projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
+  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search or hidden/leaving list excepted. */
+  const flipActive = $derived(listShown && !leaving && !query);
+  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
     projectKey(group), group.machine.store.threadsOf(group.project.id).map(thread => [thread.id, thread.status, thread.pinned, thread.unread, lastActivity(thread)])
   ]))]));
   const flip = new ListFlip();
-  $effect.pre(() => { void layout; untrack(() => flip.measure(query ? undefined : scrollRoot)); });
-  $effect(() => { void layout; untrack(() => flip.play(query ? undefined : scrollRoot)); });
+  $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
+  $effect(() => { void layout; const active = flipActive; untrack(() => flip.play(active ? scrollRoot : undefined)); });
   let shelved = $derived(allProjects.filter(({ project }) => project.archived === true));
   let selected = $derived(projectView.selected(groups));
   let draftOwner = $derived(listScreen === 'threads' && workspace.view === 'recent' && selected ? selected.machine.store : store);
@@ -250,6 +255,18 @@
         .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
     : []);
 
+  // Measure before the old header leaves. The same row id may exist on another machine.
+  $effect.pre(() => {
+    const direction = slide.direction;
+    if (!direction) return;
+    return untrack(() => {
+      const machine = machines.find(entry => entry.store === store);
+      const thread = store.openThread;
+      if (!machine || !thread || !header || !scrollRoot) return;
+      return carryTitle(direction, header, scrollRoot, machine.id, thread.id);
+    });
+  });
+
   /** The list a conversation was opened from: Back returns to it. The landing conversation has none, so Back leaves. */
   let from = $state<'threads' | 'activity' | 'limits' | null>(null);
   $effect(() => {
@@ -314,7 +331,7 @@
   }
   /** A phone's row menu: the desktop's short first level, its named group opening in the same sheet (`Menu.svelte`). */
   function rowItems(owner: Store, thread: ThreadSummary): MenuItem[] {
-    return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true, mention: true, tab: true });
+    return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true, mention: true, tab: true, destinations: true, shortcuts: true });
   }
   /** Thread ids can collide between machines: the row's own store acts, and its pickers hang under the row's own trigger. */
   function rowAction(owner: Store, thread: ThreadSummary, action: string, machineId: string) {
@@ -481,12 +498,11 @@
       <!-- Only on screen: kept under a page, its pairing would answer the page's own (Machines) and leave it. -->
       {#if listShown}<MobileConnect {store} onpaired={() => show('threads')} />{/if}
     {:else}
-    {#if browserBackground && listScreen === 'threads'}<BackgroundBrowser onclick={() => { show('chat'); onbrowser?.(); }} />{/if}
     <!-- Recent's filters are the display menu's, counted on its button: the list starts with its rows. -->
     {#snippet threadRow(row: typeof rows[number], grouped = false, helpers: typeof rows = [])}
       <!-- Activity: the row's verb is its own, else the first asking sub-agent's, which opens that sub-agent (ActivityRow.svelte). -->
       {@const target = feedTarget(row, helpers)}
-      <MobileThreadRow machine={row.machine} thread={row.thread} project={row.project} {now} compact={!grouped} reason={row.reason} at={row.at} {helpers} verb={target.verb ?? null} kind={target.kind ?? null} where={rowWhere(row, grouped)} placed={grouped && !!hostName(row.machine, machines, home?.id)?.away} items={rowItems(row.machine.store, row.thread)}
+      <MobileThreadRow machine={row.machine} thread={row.thread} project={row.project} {now} hidden={!listShown} compact={!grouped} reason={row.reason} at={row.at} {helpers} verb={target.verb ?? null} kind={target.kind ?? null} where={rowWhere(row, grouped)} placed={grouped && !!hostName(row.machine, machines, home?.id)?.away} items={rowItems(row.machine.store, row.thread)}
         onopen={() => { show('chat'); return workspace.select(row.machine.store, row.thread.id); }}
         onverb={(event) => { leaveForAct(target.machine.store, target.thread.id, event?.currentTarget as Element ?? null, true); show('chat'); void workspace.select(target.machine.store, target.thread.id); }}
         onaction={action => rowAction(row.machine.store, row.thread, action, row.machine.id)} />
@@ -528,7 +544,7 @@
             {/if}
             <!-- The desktop header's menu: a new thread here, the path, archived threads, managing the project. -->
             <button type="button" class="ghost icon project-actions" data-testid="mobile-project-menu" title={strings.sidebar.projectMenu} aria-label={strings.sidebar.projectMenu}
-              onclick={(event) => projectMenu(event, group.machine.store, group.project, undefined, () => show('chat'), true)}><Ellipsis size={18} /></button>
+              onclick={(event) => projectMenu(event, group.machine.store, group.project, undefined, () => show('chat'), true, grouped ? categoryChoice(group, grouped) : undefined)}><Ellipsis size={18} /></button>
           </div>
           <!-- Out of reach, said once under the name with its next step; the rows below dim as last seen. -->
           {#if group.machine.store.connection === 'closed'}<div class="offline"><MachineOffline store={group.machine.store} label={group.machine.label} /></div>{/if}
@@ -563,6 +579,22 @@
       {/each}
       {/snippet}
       {#if query}{@render projectRows(groups)}
+      {:else if grouped}
+        {@render projectRows(grouped.loose)}
+        {#each grouped.categories as category (category.key)}
+          {@const open = categoryFolds.open(category.key)}
+          <ProjectCardsSection kind="category" count={category.entries.length} category={{
+            key: category.key, name: category.name, open,
+            ontoggle: () => categoryFolds.toggle(category.key),
+            onmenu: event => categoryMenu(event, category, grouped.categories, machines.map(each => each.store)),
+            rollup: open ? null : categoryRollup(category)
+          }}>
+            {@render projectRows(category.entries)}
+            {#if category.entries.length === 0}<p class="empty">{strings.sidebar.emptyCategory}</p>{/if}
+          </ProjectCardsSection>
+        {/each}
+        <ProjectShelf kind="archived" projects={shelved} {homonyms} multi={several} {now} {scrollRoot} onopen={() => show('chat')} />
+        {@render contacts()}
       {:else}
         {#if sections.working.length > 0}<ProjectCardsSection kind="working" count={sections.working.length}>{@render projectRows(sections.working)}</ProjectCardsSection>{/if}
         {@render projectRows(sections.open)}
@@ -589,6 +621,7 @@
       {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
         {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.mobile.feed.needs}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
+        {#if inbox.kind === 'all'}<ActivityFile rows={readable} />{/if}
       </div>{/if}
       <ActivityFilters {needs} contacts={asked ? inbox.contacts : 0} />
       <div class="feed-tiles">
@@ -597,7 +630,7 @@
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>
       {#if inbox.kind === 'all' && updates.length > 0}
-      <ActivityUpdates rows={readable} />
+      <ActivityUpdates />
       <div class="feed-tiles"><WindowList items={updates} keyOf={group => JSON.stringify([group.row.machine.id, group.row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('activity-updates')}>
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>

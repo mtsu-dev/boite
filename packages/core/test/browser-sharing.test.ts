@@ -1,7 +1,8 @@
 import { expect, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { connect } from '../src/client.ts';
+import { RpcErrorCode } from '@boite/contracts';
+import { connect, rpcErrorOf, type CoreClient } from '../src/client.ts';
 import { Cdp } from '../src/browser/cdp.ts';
 import { gpuArgs, renderScale, waitForEndpoint } from '../src/browser/chromium.ts';
 import { TabSleep, type Sleeper } from '../src/browser/sleep.ts';
@@ -12,6 +13,18 @@ import { thrown } from './settle.ts';
 const browserFixture = createBrowserFixture();
 const { real, url, evaluate, fakeHost } = browserFixture;
 
+// A screencast can draw before the new profile's document can report its layout.
+async function profilePicture(client: CoreClient, threadId: string, tabId: string | undefined) {
+  try {
+    return await picture(client.call('browser.remoteFrame', { threadId, tabId }));
+  } catch (error) {
+    const rpc = rpcErrorOf(error);
+    if (rpc?.code !== RpcErrorCode.Refused || rpc.message !== 'the page is loading; ask for the next frame') throw error;
+    await Bun.sleep(125); // Requests on one connection must be at least 120 ms apart.
+    return picture(client.call('browser.remoteFrame', { threadId, tabId }));
+  }
+}
+
 real('switching the cookies reloads the same tab in an isolated profile', async () => {
   const { harness, owner, agent, threadId } = browserFixture;
   await owner.call('threads.subscribe', { threadId });
@@ -21,7 +34,7 @@ real('switching the cookies reloads the same tab in an isolated profile', async 
   await agent.call('browser.command', { threadId, tabId, action: { kind: 'preset', preset: 'iphone-15-pro', orientation: 'landscape' } });
   await agent.call('browser.command', { threadId, tabId, action: { kind: 'appearance', colorScheme: 'dark' } });
   expect(await thrown(agent.call('browser.command', { threadId, tabId, action: { kind: 'profile-switch', profile: 'Second account' } }))).toThrow('owner only');
-  const before = await picture(owner.call('browser.remoteFrame', { threadId, tabId }));
+  const before = await profilePicture(owner, threadId, tabId);
   const switched = await owner.call('browser.command', { threadId, tabId, action: { kind: 'profile-switch', profile: 'Second account' } });
   expect(await evaluate('[innerWidth, innerHeight, matchMedia("(prefers-color-scheme: dark)").matches]', tabId)).toEqual([852, 393, true]);
   expect(switched.title).toBe('Fixture');
@@ -33,7 +46,7 @@ real('switching the cookies reloads the same tab in an isolated profile', async 
     threadId, frameId: before.id, input: { kind: 'reload' },
   }))).toThrow('refresh the live browser');
   await evaluate("document.cookie = 'account=second; path=/'", tabId);
-  const current = await picture(owner.call('browser.remoteFrame', { threadId, tabId }));
+  const current = await profilePicture(owner, threadId, tabId);
   await owner.call('browser.remoteInput', { threadId, frameId: current.id, input: { kind: 'viewport', width: 700, height: 500 } });
   await owner.call('browser.command', { threadId, tabId, action: { kind: 'profile-switch', profile: 'default' } });
   expect(await evaluate('document.cookie', tabId)).toBe('account=first');
@@ -43,7 +56,7 @@ real('switching the cookies reloads the same tab in an isolated profile', async 
   const other = await harness.connect();
   try {
     await other.call('threads.subscribe', { threadId });
-    expect(await picture(other.call('browser.remoteFrame', { threadId, tabId }))).toMatchObject({ width: 700, height: 500, sizing: 'pinned' });
+    expect(await profilePicture(other, threadId, tabId)).toMatchObject({ width: 700, height: 500, sizing: 'pinned' });
   } finally { other.close(); }
 }, 150_000);
 
@@ -71,7 +84,7 @@ real('a frame asked for before a profile change cannot reopen the retired screen
     resume.resolve();
     expect(await pending).toThrow('browser tab changed profiles');
     await Bun.sleep(125);
-    expect(await picture(owner.call('browser.remoteFrame', { threadId, tabId }))).toMatchObject({ tabId, title: 'Fixture' });
+    expect(await profilePicture(owner, threadId, tabId)).toMatchObject({ tabId, title: 'Fixture' });
   } finally { resume.resolve(); relay.mockRestore(); }
 }, 60_000);
 

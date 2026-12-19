@@ -313,7 +313,8 @@ test(
     expect((await page.text(testid('tool-diff-counts'))).replace(/\s+/g, ' ').trim()).toBe('+2 \u22121');
     expect(await page.evaluate(`document.querySelector('${testid('diff-view')}') === null`)).toBe(true);
     await page.click(`${testid('tool-card')}[data-family=edit] ${testid('tool-toggle')}`);
-    await page.waitFor(`document.querySelector('${testid('tool-document')}[data-kind=diff]')`);
+    // The diff view is a lazy chunk the idle prefetch may not have fetched yet: wait for its rows, not its placeholder.
+    await page.waitFor(`document.querySelector('${testid('tool-document')}[data-kind=diff] ${testid('diff-row')}')`);
 
     const gutters = await page.evaluate<string[]>(
       `Array.from(document.querySelectorAll('${testid('diff-row')}')).map((row) => row.querySelector('.gutter').textContent)`,

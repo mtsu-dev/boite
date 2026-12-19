@@ -108,10 +108,10 @@ export class StoreContext {
     return errorText(error, this.store.core?.hostname);
   }
 
-  fail(error: unknown): void {
+  fail(error: unknown, operation?: string): void {
     if (error instanceof RpcFailure) console.error(`rpc ${error.code}: ${error.message}`, error);
     else console.error(error);
-    this.store.reportError(error, minorFailure(error) ? 'minor' : 'major');
+    this.store.reportError(error, minorFailure(error) ? 'minor' : 'major', operation);
   }
 
   currentNavigation(client: Client, generation: number): boolean {

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { floating } from '../lib/floating';
+  import { onDestroy, untrack } from 'svelte';
   import { Bot as BotIcon, MessageSquare, Plus } from '@lucide/svelte';
   import type { AgentProfile } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
@@ -213,7 +214,42 @@
    * To do and To read: each lists its mochis under the header, the pick opening that conversation. Listing them reads
    * nothing; only the conversation opened does, as anywhere else.
    */
+  let preview = $state.raw<{ anchor: HTMLElement; kind: 'asks' | 'unread' } | null>(null);
+  let delay: ReturnType<typeof setTimeout>;
+  const previewRows = $derived(preview?.kind === 'asks' ? asking : toRead);
+
+  function hidePreview() {
+    clearTimeout(delay);
+    preview = null;
+  }
+
+  function peek(event: PointerEvent, kind: 'asks' | 'unread') {
+    if (event.pointerType !== 'mouse' || !(event.currentTarget instanceof HTMLElement)) return;
+    const anchor = event.currentTarget;
+    hidePreview();
+    delay = setTimeout(() => { if (anchor.isConnected && !contextMenu.current) preview = { anchor, kind }; }, 180);
+  }
+
+  function leave() {
+    clearTimeout(delay);
+    delay = setTimeout(hidePreview, 180);
+  }
+
+  onDestroy(() => clearTimeout(delay));
+  $effect(() => {
+    if (!preview) return;
+    if (!previewRows.length || contextMenu.current) return hidePreview();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      hidePreview();
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  });
+
   function showList(anchor: HTMLElement, list: MochiEntry[], kind: 'asks' | 'unread') {
+    hidePreview();
     const rect = anchor.getBoundingClientRect();
     const items: MenuItem[] = list.map(entry => ({
       id: entry.key,
@@ -350,6 +386,7 @@
   const addLabel = $derived(teamsOn && store.owner ? labels.add : strings.agents.newAgent);
   /** What the Mochis page's forms offer, from here: the page owns them (agents-view.svelte.ts). */
   function addMenu(anchor: HTMLElement) {
+    hidePreview();
     const rect = anchor.getBoundingClientRect();
     contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, [
       { id: 'bot', label: strings.agents.newAgent },
@@ -401,12 +438,12 @@
         {#if asking.length > 0 || toRead.length > 0}<div class="ways">
         {#if asking.length > 0}
           {@const asksLabel = asking.length === 1 ? labels.yourTurnOne : fill(labels.yourTurnMany, { count: String(asking.length) })}
-          <button type="button" class="ghost small way asks" data-testid="sidebar-mochis-asks" data-count={asking.length} title={asksLabel} aria-label={asksLabel} aria-haspopup="menu"
+          <button type="button" class="ghost small way asks" data-testid="sidebar-mochis-asks" data-count={asking.length} onpointerenter={event => peek(event, 'asks')} onpointerleave={leave} aria-label={asksLabel} aria-haspopup="menu"
             onclick={(event) => showList(event.currentTarget, asking, 'asks')}><span class="dot" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.toDo}</span><span class="ui-label number" aria-hidden="true">{count(asking.length)}</span></button>
         {/if}
         {#if toRead.length > 0}
           {@const readLabel = toRead.length === 1 ? labels.toReadOne : fill(labels.toReadMany, { count: String(toRead.length) })}
-          <button type="button" class="ghost small way unread" data-testid="sidebar-mochis-unread" data-count={toRead.length} title={readLabel} aria-label={readLabel} aria-haspopup="menu"
+          <button type="button" class="ghost small way unread" data-testid="sidebar-mochis-unread" data-count={toRead.length} onpointerenter={event => peek(event, 'unread')} onpointerleave={leave} aria-label={readLabel} aria-haspopup="menu"
             onclick={(event) => showList(event.currentTarget, toRead, 'unread')}><span class="ring" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.toRead}</span><span class="ui-label number" aria-hidden="true">{count(toRead.length)}</span></button>
         {/if}
         </div>{/if}
@@ -428,10 +465,27 @@
   {/if}
 </div>
 
+{#if preview}
+  <div class="mochi-preview tooltip-surface" role="group" data-testid="mochi-preview"
+    aria-label={preview.kind === 'asks' ? labels.toDo : labels.toRead}
+    use:floating={{ anchor: () => preview?.anchor ?? null, sheet: false, dismiss: hidePreview }}
+    onpointerenter={() => clearTimeout(delay)} onpointerleave={leave}>
+    {#each previewRows as entry (entry.key)}
+      <button type="button" class="ghost" onclick={() => { hidePreview(); openEntry(entry); }}>
+        <strong>{nameOf(entry)}{#if several} · {machineName(machineOf(entry))}{/if}</strong>
+        <span>{preview.kind === 'asks' ? lineOf(entry).text : unreadWords(entry, unreadOf(entry))}</span>
+      </button>
+    {/each}
+  </div>
+{/if}
+
 <style>
+  .mochi-preview { width: min(300px, 100vw - 24px); padding: var(--space-1); max-height: 48vh; overflow-y: auto; }
+  .mochi-preview button { display: grid; width: 100%; justify-content: stretch; height: auto; gap: 2px; padding: var(--space-2); text-align: left; }
+  .mochi-preview span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; }
   /* Above the project cards, set apart from them as the working projects are (ProjectCardsSection.svelte). */
-  .category { margin-bottom: 10px; border-bottom: 1px solid var(--color-border); }
+  .category { --separator-gap: 10px; margin-bottom: var(--separator-gap); border-bottom: 1px solid var(--color-border); }
   /* The heading, its two ways in, the add button; a list too narrow for all three puts the ways on a line of their
      own under the heading, so the heading is never cut for them. */
   .category-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 2px; padding-right: 4px; }
@@ -455,6 +509,7 @@
   /* Clipped for the fold without being a scroll box. */
   .cards { padding-top: 2px; overflow: clip; }
   .list { margin: 0; padding: 0; list-style: none; }
+  .cards > :global(:last-child) { margin-bottom: var(--separator-gap); }
   /* Empty, the category is one row of the fold headers' height and ink, its icon where their caret sits. */
   .category.empty { padding: 0; margin-bottom: 6px; }
   .empty-row { width: auto; min-width: 0; height: auto; min-height: var(--row); justify-content: flex-start; gap: var(--fold-gap); padding: 8px var(--fold-inset); color: var(--color-muted-foreground); font-size: var(--text-sm); }

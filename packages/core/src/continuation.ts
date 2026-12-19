@@ -36,52 +36,69 @@ export type HistoryStart = { messageId: string; turnId: string; at: number };
  */
 export const SUMMARY_LIMIT = 32_000;
 
-/**
- * The newest divider of a compaction by summary in the thread, with its rowid
- * and summary (`threads/summary-compact.ts`), or null. Dividers of native
- * compactions, which carry no summary, are passed over. A divider is written
- * whole, never streamed, so the stored row is all there is.
- */
-function lastCompactionSummary(journal: Journal, threadId: string): { rowid: number; message: Message; summary: string } | null {
-  const rows = journal.db
-    .query(`SELECT rowid AS row, id FROM messages WHERE thread_id = ? AND role = 'assistant' AND parts LIKE '%"type":"compaction"%' ORDER BY rowid DESC`)
-    .all(threadId) as { row: number; id: string }[];
-  for (const row of rows) {
-    const message = journal.getMessage(row.id, threadId);
-    const part = message?.parts.find(part => part.type === 'compaction' && part.summary);
-    if (message && part?.type === 'compaction' && part.summary) return { rowid: row.row, message, summary: part.summary };
-  }
-  return null;
+interface HistoryBoundary {
+  after: number;
+  skipTurn?: string;
+  since?: number;
+  fork?: PartPlace & { row: number; stopped?: string };
+  summary: string | null;
 }
 
-/**
- * The rowid history starts after, and the older messages a late write moved
- * past it: `putMessage` replaces a row, so an update gives a message a newer
- * rowid. The turn the marker closed is the one such a write may still reach.
- * A marker no longer in the journal bounds by time instead. `summary`: what
- * the newest compaction by summary after that start kept of the messages
- * before its divider, which history then starts after; a rewind that removed
- * the divider falls back to the one before it.
- */
-function historyStart(journal: Journal, threadId: string): { after: number; before: (message: Message) => boolean; summary: string | null } {
+/** A portable summary replaces everything through its divider. A native
+ * summary stays in the provider's session, so only the tail is portable.
+ * The copy may have forked well before its divider was written. */
+function historyStart(journal: Journal, threadId: string): HistoryBoundary {
   const start = journal.getSetting(`${HISTORY_START_PREFIX}${threadId}`) as HistoryStart | undefined;
   const rowid = start === undefined ? null : journal.messageRowid(threadId, start.messageId);
-  const compacted = lastCompactionSummary(journal, threadId);
-  if (compacted !== null && (start === undefined || (rowid === null ? compacted.message.createdAt >= start.at : compacted.rowid > rowid))) {
-    const { turnId } = compacted.message;
-    return { after: compacted.rowid, before: message => message.turnId === turnId, summary: compacted.summary };
+  const rows = journal.db
+    .query(`SELECT rowid AS row, id FROM messages WHERE thread_id = ? AND role IN ('assistant', 'system') AND parts LIKE '%"type":"compaction"%' ORDER BY rowid DESC`)
+    .all(threadId) as { row: number; id: string }[];
+  for (const row of rows) {
+    if (rowid !== null && row.row <= rowid) break;
+    const message = journal.getMessage(row.id, threadId);
+    if (!message || (start && rowid === null && message.createdAt < start.at)) continue;
+    for (const part of message.parts) {
+      if (part.type !== 'compaction') continue;
+      // Late writes can move another message of the summary turn past the divider.
+      if (part.summary) return { after: row.row, skipTurn: message.turnId, summary: part.summary };
+      if (part.fork) {
+        const cut = journal.db.query('SELECT rowid AS row, turn_id AS turnId FROM messages WHERE thread_id = ? AND id = ?')
+          .get(threadId, part.fork.messageId) as { row: number; turnId: string } | null;
+        if (!cut || cut.row <= (rowid ?? -1)) continue;
+        // A step can compact an unanswered request. Keep its user messages,
+        // even those written before the step, without replaying earlier answers.
+        const stopped = journal.getTurn(cut.turnId)?.status === 'stopped' ? cut.turnId : undefined;
+        const first = stopped ? turnStart(journal, threadId, stopped) : undefined;
+        return { after: (first ?? cut.row) - 1, fork: { ...part.fork, row: cut.row, stopped }, summary: null };
+      }
+    }
   }
-  if (start === undefined) return { after: -1, before: () => false, summary: null };
-  return rowid === null
-    ? { after: -1, before: message => message.createdAt < start.at, summary: null }
-    : { after: rowid, before: message => message.turnId === start.turnId, summary: null };
+  if (!start) return { after: -1, summary: null };
+  return rowid === null ? { after: -1, since: start.at, summary: null }
+    : { after: rowid, skipTurn: start.turnId, summary: null };
+}
+
+function* historyMessages(journal: Journal, threadId: string, start: HistoryBoundary, options: Parameters<Journal['walkMessages']>[1]) {
+  for (const message of journal.walkMessages(threadId, { after: start.after, ...options })) {
+    if (message.turnId === start.skipTurn || (start.since !== undefined && message.createdAt < start.since)) continue;
+    const fork = start.fork;
+    if (fork?.stopped && message.turnId === fork.stopped) {
+      if (message.role === 'user') { yield message; continue; }
+      if ((journal.messageRowid(threadId, message.id) ?? 0) < fork.row) continue;
+    }
+    if (fork?.messageId !== message.id) yield message;
+    // Keep part indexes stable for image and file references.
+    else if (fork.partIndex < message.parts.length) yield {
+      ...message, parts: message.parts.map((part, i) => i < fork.partIndex ? { type: 'text' as const, text: '' } : part),
+    };
+  }
 }
 
 /** Whether a fresh session's history of the thread holds an image, as `continuationInput` counts them, read without the images. */
 export function historyHasImages(journal: Journal, threadId: string): boolean {
   const start = historyStart(journal, threadId);
-  for (const message of journal.walkMessages(threadId, { after: start.after, blobs: false })) {
-    if (!start.before(message) && message.parts.some(part => part.type === 'image')) return true;
+  for (const message of historyMessages(journal, threadId, start, { blobs: false })) {
+    if (message.parts.some(part => part.type === 'image')) return true;
   }
   return false;
 }
@@ -335,9 +352,8 @@ export function continuationInput(
   // A resume note can pin the history to an exclusive rowid before it is written.
   let end = typeof upTo === 'number' ? upTo : undefined;
   const start = historyStart(journal, threadId);
-  for (const message of journal.walkMessages(threadId, { after: start.after, before: end, blobs: false })) {
+  for (const message of historyMessages(journal, threadId, start, { before: end, blobs: false })) {
     if (message.turnId === upTo) { end = journal.messageRowid(threadId, message.id)!; break; }
-    if (start.before(message)) continue;
     if (message.parts.some((part) => part.type === 'text' && part.moved !== undefined)) moved = true;
     message.parts.forEach((part, partIndex) => {
       if (part.type !== 'image') return;
@@ -377,8 +393,7 @@ export function continuationInput(
   let firstSize = 0;
   let cut = 0;
   let overflow: { id: string; entry: string; cut: boolean } | undefined;
-  for (const message of journal.walkMessages(threadId, { after: start.after, before: end })) {
-    if (start.before(message)) continue;
+  for (const message of historyMessages(journal, threadId, start, { before: end })) {
     const next = entry(message);
     if (next === null) continue;
     if (firstSize + next.length > firstLimit) { overflow = { id: message.id, entry: next, cut: mark.cut }; break; }
@@ -393,8 +408,7 @@ export function continuationInput(
   if (overflow) {
     const after = journal.messageRowid(threadId, overflow.id)! - 1;
     let oldest = overflow.id;
-    for (const message of journal.walkMessages(threadId, { after, before: end, newestFirst: true })) {
-      if (start.before(message)) continue;
+    for (const message of historyMessages(journal, threadId, start, { after, before: end, newestFirst: true })) {
       const next = message.id === overflow.id ? overflow.entry : entry(message);
       if (next === null) continue;
       if (recent.length > 0 && recentSize + next.length > recentRoom) break;
@@ -406,8 +420,8 @@ export function continuationInput(
     recent.reverse();
     // The newest of the messages in between, read without their large values, as the count above read them.
     if (entries > first.length + recent.length) {
-      for (const message of journal.walkMessages(threadId, { after, before: journal.messageRowid(threadId, oldest)!, newestFirst: true, blobs: false })) {
-        if (carried(historyMessage(message)) && !start.before(message)) left.push({ id: message.id, role: message.role });
+      for (const message of historyMessages(journal, threadId, start, { after, before: journal.messageRowid(threadId, oldest)!, newestFirst: true, blobs: false })) {
+        if (carried(historyMessage(message))) left.push({ id: message.id, role: message.role });
         if (left.length === OMITTED_IDS) break;
       }
     }

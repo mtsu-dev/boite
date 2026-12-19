@@ -30,6 +30,8 @@ import { MERGE_SCENARIOS } from './merge.ts';
 import { DOMAIN_SCENARIOS } from './domains.ts';
 import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
 import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
+import { PROJECT_CATEGORY_SCENARIOS } from './project-categories.ts';
+import { STORAGE_CLEANUP_SCENARIOS } from './storage-cleanup.ts';
 import { JOB_WAKE_SCENARIOS } from './job-wakes.ts';
 import { HOST_ACCESS_SCENARIOS } from './host-access.ts';
 import { REWIND_SCENARIOS } from './rewind.ts';
@@ -374,6 +376,8 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...DOMAIN_SCENARIOS,
   ...MOVE_PREVIEW_SCENARIOS,
   ...THREAD_SNOOZE_SCENARIOS,
+  ...PROJECT_CATEGORY_SCENARIOS,
+  ...STORAGE_CLEANUP_SCENARIOS,
   ...JOB_WAKE_SCENARIOS,
   ...HOST_ACCESS_SCENARIOS,
   ...REWIND_SCENARIOS,
@@ -677,6 +681,8 @@ export const SCENARIOS: Record<string, Scenario> = {
     await refusedWith(env.call('browser.remoteStream', { threadId, maxWidth: 99 }), RpcErrorCode.Refused);
     await refusedWith(env.call('browser.remoteStream', { threadId }), RpcErrorCode.Refused);
     await refusedWith(env.call('browser.remoteInput', { threadId, frameId: 'none', input: { kind: 'key', key: 'Enter' } }), RpcErrorCode.Refused);
+    await refusedWith(env.call('browser.remotePasskeyCancel', { threadId, requestId: 'not-a-request' }), RpcErrorCode.Refused);
+    await refusedWith(env.call('browser.remotePasskeyCancel', { threadId, requestId: 'pk-0123456789ab' }), RpcErrorCode.Refused);
   },
   'the virtual desktop refuses bad input before starting anything and has nothing to stop': async env => {
     const setup = await echo(env);
@@ -1089,6 +1095,20 @@ export const SCENARIOS: Record<string, Scenario> = {
     same([account.label, account.status, account.isolationDir], ['Account', 'ok', null], 'the echo account');
     const { account: isolated } = await unavailable(env);
     same(isolated.status, 'unauthenticated', 'a new isolated account that signs in');
+  },
+  'a thread whose account was removed waits for an account chosen in it, even with another account of its agent signed in': async (env) => {
+    const setup = await echo(env);
+    const work = await env.call('accounts.add', { providerId: setup.provider.id, label: 'Work', useDefaultLocation: false });
+    const { id: threadId } = await env.call('threads.create', { projectId: setup.projectId, providerId: setup.provider.id, accountId: work.id, title: 'contract' });
+    await env.call('accounts.remove', { accountId: work.id });
+    const data = await refusedWith(env.call('turns.start', { threadId, prompt: 'hello' }), RpcErrorCode.Refused, ['field']);
+    same([data['field'], data['accountId']], ['accountId', work.id], 'the refusal names the removed account');
+    same((await summary(env, threadId)).accountId, work.id, 'the thread stays on its removed account');
+    same((await env.call('threads.get', { threadId })).turns, [], 'no turn ran on another account');
+    same((await env.call('threads.update', { threadId, accountId: setup.account.id })).accountId, setup.account.id, 'the account chosen in the thread');
+    const turn = await env.call('turns.start', { threadId, prompt: 'hello' });
+    same(turn.execution?.accountId, setup.account.id, 'the turn on the chosen account');
+    await until('the turn ends', async () => (await summary(env, threadId)).status === 'idle');
   },
   'accounts.add refuses an unknown provider': async (env) => {
     await refusedWith(env.call('accounts.add', { providerId: 'no-such-provider', label: 'x' }), RpcErrorCode.NotFound);

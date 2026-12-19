@@ -17,16 +17,25 @@
  * the core is the one that sends those.
  */
 
-import { NOTIFICATION_KINDS, notifiesOnFinish, quotaAlertLeft, quotaAlertTitle, threadBusy, type NotificationKind, type NotificationLabel, type QuotaAlert, type ThreadSummary, type Turn } from '@boite/contracts';
+import { desktopKind, DESKTOP_NOTIFICATION_KINDS, PHONE_DEFAULT_KINDS, NOTIFICATION_KINDS, notifiesOnFinish, quotaAlertLeft, quotaAlertTitle, threadBusy, type NotificationKind, type NotificationLabel, type QuotaAlert, type ThreadSummary, type Turn } from '@boite/contracts';
+import type { UpdateSnapshot } from './app-update.svelte';
 import type { Client } from './client';
 import { PUSH_ENABLED_KEY } from './pwa';
 import { fill, strings } from './strings';
-import { desktopShell } from './shell-platform';
+import { desktopShell, mobileApp } from './shell-platform';
 
 export const NOTIFICATIONS_STORAGE_KEY = 'boite.notifications';
 export const NOTIFICATION_MUTED_STORAGE_KEY = 'boite.notifications.muted';
 
 export type NotifyKind = NotificationKind;
+
+export function phoneAlerts(): boolean {
+  return mobileApp() || (!desktopShell() && typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches);
+}
+
+export function deviceKind(kind: NotifyKind): NotifyKind {
+  return phoneAlerts() ? kind : desktopKind(kind);
+}
 
 export interface NotifyDecision {
   kind: NotifyKind;
@@ -39,10 +48,10 @@ export interface NotifyDecision {
   kinds: readonly NotifyKind[];
 }
 
-/** Requests for input notify wherever the user is; routine news only when looking elsewhere. */
+/** Desktop requests can interrupt an open conversation. Phones stay quiet while it is in front. */
 export function shouldNotify(input: NotifyDecision): boolean {
   if (!input.enabled || !input.kinds.includes(input.kind)) return false;
-  if (input.kind === 'approvals' || input.kind === 'questions') return true;
+  if (!phoneAlerts() && (input.kind === 'approvals' || input.kind === 'questions')) return true;
   if (!input.focused) return true;
   return input.openThreadId !== input.threadId;
 }
@@ -82,19 +91,33 @@ export function writeNotifications(enabled: boolean): void {
   }
 }
 
-/** The kinds this device keeps, every one unless turned off. */
+// Keep the desktop's old muted list format. The phone records an explicit choice,
+// including an empty one, so a migration cannot turn a switch back on.
+const PHONE_KINDS_KEY = 'boite.notifications.phone';
 export function readNotificationKinds(): NotifyKind[] {
+  const phone = phoneAlerts();
+  const defaults = phone ? PHONE_DEFAULT_KINDS : DESKTOP_NOTIFICATION_KINDS;
   try {
-    const muted: unknown = JSON.parse(window.localStorage.getItem(NOTIFICATION_MUTED_STORAGE_KEY) ?? '[]');
-    return NOTIFICATION_KINDS.filter((kind) => !Array.isArray(muted) || !muted.includes(kind));
+    if (phone) {
+      const chosen: unknown = JSON.parse(localStorage.getItem(PHONE_KINDS_KEY) ?? 'null');
+      if (Array.isArray(chosen)) return NOTIFICATION_KINDS.filter(kind => chosen.includes(kind));
+    }
+    const muted: unknown = JSON.parse(localStorage.getItem(NOTIFICATION_MUTED_STORAGE_KEY) ?? '[]');
+    if (!Array.isArray(muted)) return [...defaults];
+    return defaults.filter(kind => !muted.includes(kind) && !(phone && kind === 'direct' && muted.includes('finished'))
+      && !(phone && kind === 'updates' && DESKTOP_NOTIFICATION_KINDS.every(old => muted.includes(old))));
   } catch {
-    return [...NOTIFICATION_KINDS];
+    return [...defaults];
   }
 }
 
 export function writeNotificationKinds(kinds: readonly NotifyKind[]): void {
   try {
-    const muted = NOTIFICATION_KINDS.filter((kind) => !kinds.includes(kind));
+    if (phoneAlerts()) {
+      localStorage.setItem(PHONE_KINDS_KEY, JSON.stringify(kinds));
+      return;
+    }
+    const muted = DESKTOP_NOTIFICATION_KINDS.filter((kind) => !kinds.includes(kind));
     if (muted.length === 0) window.localStorage.removeItem(NOTIFICATION_MUTED_STORAGE_KEY);
     else window.localStorage.setItem(NOTIFICATION_MUTED_STORAGE_KEY, JSON.stringify(muted));
   } catch {
@@ -107,6 +130,17 @@ export function pushKinds(): NotifyKind[] {
   return readNotifications() ? readNotificationKinds() : [];
 }
 
+export function pushPreferences() {
+  const kinds = pushKinds();
+  return phoneAlerts() ? { kinds: kinds.filter(kind => DESKTOP_NOTIFICATION_KINDS.includes(kind)), phoneKinds: kinds } : { kinds };
+}
+
+export function samePushPreferences(status: { kinds?: NotifyKind[]; phoneKinds?: NotifyKind[] }): boolean {
+  const { kinds, phoneKinds } = pushPreferences();
+  return sameKinds(status.kinds ?? [], kinds) && (phoneKinds && status.phoneKinds
+    ? sameKinds(status.phoneKinds, phoneKinds) : phoneKinds === status.phoneKinds);
+}
+
 /** Whether two lists hold the same kinds, whatever their order. */
 export function sameKinds(a: readonly NotifyKind[], b: readonly NotifyKind[]): boolean {
   return a.length === b.length && a.every((kind) => b.includes(kind));
@@ -115,6 +149,7 @@ export function sameKinds(a: readonly NotifyKind[], b: readonly NotifyKind[]): b
 export interface Toast {
   title: string;
   body: string;
+  requestId?: string;
   /** The core that owns this event, for per-origin Web Push deduplication. */
   origin?: string;
   /** Unqualified ID for the same-origin service worker's click handler. */
@@ -210,7 +245,7 @@ export async function storeWorkerLocale(locale: string): Promise<void> {
  */
 export async function pushCovers(origin: string | undefined, viaGroup = false): Promise<boolean> {
   try {
-    if (!navigator.serviceWorker || (!viaGroup && (origin === undefined || origin !== location.origin))) return false;
+    if (!navigator.serviceWorker || (!viaGroup && !isPushHome(origin))) return false;
     if (localStorage.getItem(PUSH_ENABLED_KEY) !== 'on' || typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
     const registration = await navigator.serviceWorker.getRegistration();
     return Boolean(await registration?.pushManager?.getSubscription());
@@ -313,6 +348,48 @@ async function shellSender(toast: Toast): Promise<void> {
   await invoke('notify', { title: toast.title, body: toast.body, threadId: toast.threadId });
 }
 
+const notices = new Map<string, Notification>();
+const decisionTag = (owner: string, id: string) => JSON.stringify(['request', owner, id]);
+
+function isPushHome(origin?: string): boolean {
+  const home = readPushHome();
+  return origin !== undefined && origin === (home ? new URL(home, location.origin).origin : location.origin);
+}
+
+function decisionOwners(origin?: string, core?: string): string[] {
+  return [...(isPushHome(origin) ? [''] : []), ...(core ? [core] : [])];
+}
+
+/** Reconcile only after a complete, current read. A new request can arrive while the worker responds. */
+export async function reconcileDecisions(origin: string | undefined, core: string | undefined, pending: (id: string) => boolean): Promise<void> {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (!registration?.getNotifications) return;
+    const owners = decisionOwners(origin, core);
+    for (const notice of await registration.getNotifications()) {
+      if (!notice.tag.startsWith('["request",')) continue;
+      const [, owner, id] = JSON.parse(notice.tag);
+      if (owners.includes(owner) && typeof id === 'string' && !pending(id)) notice.close();
+    }
+  } catch { /* The browser may have revoked permission. */ }
+}
+
+/** Same tag as the worker, including the machine even when two cores issued the same id. */
+export async function withdrawDecision(key: string, origin: string | undefined, core: string | undefined, id: string): Promise<void> {
+  const local = decisionTag(key, id);
+  notices.get(local)?.close();
+  notices.delete(local);
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (!registration?.getNotifications) return;
+    const owners = [...decisionOwners(origin, core), key];
+    for (const owner of owners) {
+      const tag = decisionTag(owner, id);
+      for (const notice of await registration.getNotifications({ tag })) if (notice.tag === tag) notice.close();
+    }
+  } catch { /* Notification access may have been revoked since delivery. */ }
+}
+
 async function webSender(toast: Toast): Promise<void> {
   if (typeof Notification === 'undefined') return;
   if (Notification.permission === 'default') await Notification.requestPermission();
@@ -343,7 +420,7 @@ async function webSender(toast: Toast): Promise<void> {
         const core = own ? undefined : toast.core;
         await registration.showNotification(toast.title, {
           body: toast.body,
-          tag: core ? `thread-${core}-${id}` : own ? `thread-${id}` : `thread-${toast.threadId}`,
+          tag: toast.requestId ? decisionTag(core ?? (own ? '' : toast.threadId), toast.requestId) : core ? `thread-${core}-${id}` : own ? `thread-${id}` : `thread-${toast.threadId}`,
           icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
           // A machine with no group id: the window opens it by this window's own key for the thread.
           data: core ? { threadId: id, core } : own ? { threadId: id } : { threadId: id, key: toast.threadId }
@@ -352,7 +429,12 @@ async function webSender(toast: Toast): Promise<void> {
       }
     } catch { /* A missing worker must not disable the browser fallback. */ }
   }
-  const notification = new Notification(toast.title, { body: toast.body, tag: toast.threadId });
+  const tag = toast.requestId ? decisionTag(toast.threadId, toast.requestId) : toast.threadId;
+  const notification = new Notification(toast.title, { body: toast.body, tag });
+  if (toast.requestId) {
+    notices.set(tag, notification);
+    notification.onclose = () => { if (notices.get(tag) === notification) notices.delete(tag); };
+  }
   notification.onclick = () => {
     window.focus();
     notification.close();
@@ -406,4 +488,21 @@ export async function requestNotificationPermission(): Promise<'granted' | 'deni
   } catch {
     return 'denied';
   }
+}
+
+const announced = new Set<string>();
+
+/** Only the local updater can say an APK on the selected channel is installable. */
+export function claimUpdate(snapshot: UpdateSnapshot, kinds: readonly NotifyKind[]): boolean {
+  const { supported, phase, channel, version, currentVersion } = snapshot;
+  if (!supported || !kinds.includes('updates') || !version || version === currentVersion ||
+    (phase !== 'available' && phase !== 'ready') || version.includes('-nightly.') !== (channel === 'nightly')) return false;
+  const key = 'boite.update-notified.' + channel;
+  if (announced.has(key + version)) return false;
+  try {
+    if (localStorage.getItem(key) === version) return false;
+    localStorage.setItem(key, version);
+  } catch { /* Without storage it is still once per window. */ }
+  announced.add(key + version);
+  return true;
 }

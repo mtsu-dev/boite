@@ -30,10 +30,11 @@ environment variables, with `{isolationDir}` substituted at spawn:
 - Muse Code moves with the three XDG homes, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`
   and `XDG_STATE_HOME`, and files its login at `muse/auth.json` under the config
   one, which is `~/.config/muse/auth.json` for the default account.
-- Antigravity moves with `GEMINI_HOME`, files `antigravity-acp/acp_token.json`
-  under it, and has no default account at all: its descriptor says
-  `isolation.alwaysIsolated`, so `accounts.add` gives every account a directory
-  of its own whatever the request asked for. The agent reads its user skills
+- Managed Antigravity accounts use `GEMINI_HOME` and store
+  `antigravity-acp/acp_token.json` there. `isolation.alwaysIsolated` keeps
+  ordinary account creation from adopting the user's IDE login. Only an
+  explicit [Antigravity CLI account](providers.md#gemini-enterprise) uses the
+  CLI's own home. The agent reads its user skills
   under `GEMINI_HOME`, so the descriptor shares `config/skills` and
   `antigravity-cli/skills` from the user's own `~/.gemini`; its MCP servers and
   settings stay out. Project skills (`.gemini/skills`, `.agents/skills`, then
@@ -111,7 +112,7 @@ Removing a default account opts that provider out of automatic adoption on this
 core. Reloads, managed installs and core restarts respect that choice, even if
 the CLI remains signed in or changes its login. The CLI's own files stay intact,
 and other providers are unaffected. Guided sign-in can still create a new
-isolated account. "Use my command-line login" explicitly restores the CLI
+isolated account. "Use terminal login" explicitly restores the CLI
 account and permits automatic adoption again, through an account added with
 `useDefaultLocation: true`.
 
@@ -268,8 +269,7 @@ indicator. The dialog renders beside the app root, so the link listener that
 hands `http(s)` links to the shell's system browser sits on the document body:
 on the root alone, the dialog's sign-in link did nothing in the desktop app.
 
-An account that answered `unauthenticated`, with no other account of its agent
-signed in, gets a `Sign in again` chip beside
+An account that answered `unauthenticated` gets a `Sign in again` chip beside
 the model chip, and an error in its thread carries the same button. Both open
 the dialog on that account, so the login lands on it instead of creating a
 second one; a default-location account, which Boite never logs in, is told to
@@ -345,11 +345,9 @@ never walks into the user's own `skills` or `plugins`.
 Conversations that name the account stay, archived ones included. `accounts.threads`
 counts them, and the confirmation says how many before anything is deleted. Such a
 conversation keeps its history and its title, and its mode can still change. Its
-next turn moves it to another account of the agent
-([below](#a-conversation-follows-its-agent)). A model change, and a turn when the
-agent has no other account to run on, are refused with `field: accountId` until
-`threads.update` gives it one; the composer then shows an Account removed chip
-that opens the model picker.
+next turn and model changes are refused with `field: accountId` until
+`threads.update` gives it an account. The Account removed chip opens the
+model picker.
 
 ## Transcripts Boite removes
 
@@ -374,36 +372,28 @@ or under an id Boite does not keep, so their transcripts stay where the agent
 wrote them. A path that cannot be listed, read or removed, other than a missing
 one, is reported in one `warn` line per pass and never holds the purge back.
 
-## A conversation follows its agent
+## A conversation stays on its account
 
-A thread records the account its last turn used, yet that account does not hold
-it hostage. `packages/core/src/threads/account-fallback.ts` holds the rule, and
-the in-memory client mirrors it:
+`packages/core/src/threads/account-fallback.ts` and the in-memory client
+keep the selected account even if another login for that provider is ready.
+A provider can have both personal and work logins. A missing or signed-out
+account stops the next turn until the user signs back in or explicitly
+switches accounts. A mochi's grants alone never trigger a switch.
 
-- When a turn starts on a thread whose account was removed or reads
-  `unauthenticated`, the core moves it to another account of the same provider:
-  signed in (`ok`) first, then `unknown`, then `error`. The move is the
-  `threads.update` switch the model picker makes, so the native session of the
-  old login goes and the turn starts a fresh one with the journal's context.
-  The model, effort and speed stay when the new account lists them, else the
-  model alone, else the provider's default model.
-- With no other account able to run, a removed account is refused as above and
-  a signed-out one names itself in the turn's check, as before.
-- A title for such a thread is written on the account its next turn would use.
-- A mochi keeps the account its profile names.
-
-The composer follows the same rule. A draft opens on the remembered account
-while it is signed in, else on another of that provider. The picker shows a
-provider's models for its first signed-in account, and a signed-out account
-chip cannot be picked; it signs in again from Providers. `Sign in again` and
-Account removed appear only when no other account of the agent can take the
-next turn.
+The composer keeps a draft's selected account. The model picker lets the
+user choose a different account. Its normal [context handover](model-switching.md)
+then applies. An explicitly configured route or quota switch keeps its own
+rules.
 
 ## Provider controls and account pools
 
-Settings > Providers shows installation and sign-in steps, account labels and
-identities, Check connection, Rename, Remove, Add another account and Use my
-command-line login. Default-location accounts keep their external login.
+Settings > Providers and the guided connection share `ProviderMethods.svelte`.
+Available sign-in methods depend on the descriptor and any existing local
+account. Default-location accounts keep their external login. My accounts
+shows labels and identities. Its account menus offer Check connection,
+Rename and Remove. Eligible signed-in accounts also offer Sign in again,
+or Open terminal for a linked Antigravity CLI. Advanced settings holds the
+provider switch and defaults.
 The provider's default model and effort are device preferences. This page shows
 no usage or quotas; [Usage and Limits](usage.md) owns quota sources, freshness,
 credit balances, confirmed banked resets, monitoring and the tray window.

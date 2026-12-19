@@ -1,6 +1,9 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
-import { promptText, readProof, visibleAnswer } from './message-display';
+import { promptText, readProof, visibleAnswer } from './answer-text';
 import { planOf } from './plan';
+import { choicesLabel } from './choices-label';
+import { settledText } from './decisions-fence';
+import { messageChoices, partChoices } from './unasked-choices';
 import { fill, strings } from './strings';
 
 /**
@@ -35,9 +38,11 @@ function occurrences(text: string, needle: string): number[] {
  * plan and a council card's title. Other tool cards are folded to one line and left out.
  */
 function readable(message: Message): { part: number; text: string; command?: string }[] {
-  return message.parts.flatMap((part, index) => {
+  const read = message.parts.flatMap((part, index): { part: number; text: string; command?: string }[] => {
     if (part.type === 'text') {
-      const text = message.role === 'user' ? promptText(part) : visibleAnswer(part.text);
+      const shown = message.role === 'user' ? promptText(part) : visibleAnswer(part.text);
+      // Offsets in the text the rows cut (`shownText`): a settled answer's choices left it for the note.
+      const text = settledText(message, part) ? partChoices(part, shown).text : shown;
       const proof = part.proof && message.role === 'assistant' ? readProof(text) : null;
       return [proof ? { part: index, text: `${proof.line}\n${proof.note}`, command: proof.command } : { part: index, text }];
     }
@@ -48,6 +53,12 @@ function readable(message: Message): { part: number; text: string; command?: str
     if (part.type === 'council' || part.type === 'debate') return [{ part: index, text: fill(strings.council.title, { topic: part.topic }) }];
     return [];
   });
+  // The note under the answer reads after its last part, so it counts as the part past them: its own entry, never
+  // merged with a proof's or missing when the message ends on a tool, on the row that draws the message's end.
+  const choices = messageChoices(message);
+  // As drawn: the pill's count, then each choice and its other reading; the "or" between them is not read (`data-find-skip`).
+  if (choices.length) read.push({ part: message.parts.length, text: [choicesLabel(choices.length), ...choices.flatMap(choice => (choice.other ? [choice.chosen, choice.other] : [choice.chosen]))].join('\n') });
+  return read;
 }
 
 /**
@@ -95,7 +106,7 @@ export function findRanges(root: Node, query: string): Range[] {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = findText(node.nodeValue ?? '');
     const first = text.indexOf(needle);
-    if (first < 0 || node.parentElement?.closest('.proof-output, .proof button, .proof .command')) continue;
+    if (first < 0 || node.parentElement?.closest('.proof-output, .proof button, .proof .command, [data-find-skip]')) continue;
     for (let at = first; at >= 0; at = text.indexOf(needle, at + needle.length)) {
       const range = document.createRange();
       range.setStart(node, at);
@@ -113,6 +124,19 @@ const MESSAGE_SEARCH = 'boite-message-search';
 /** Palette results can name a command that the in-thread search leaves folded. */
 export const revealProof = new WeakMap<HTMLElement, () => Promise<void>>();
 
+/** The folds whose text stays in the page while closed (`data-fold`), each with what opens it: the note under an answer. */
+export const revealFold = new WeakMap<HTMLElement, () => void>();
+
+/** Opens the closed fold a match lands in, so the words found are seen; whether one opened. */
+export function unfold(words: Range): boolean {
+  const start = words.startContainer;
+  const fold = (start instanceof Element ? start : start.parentElement)?.closest<HTMLElement>('[data-fold]');
+  const open = fold && revealFold.get(fold);
+  if (!open) return false;
+  open();
+  return true;
+}
+
 export function messageSearchPosition(message: Message, terms: MessageSearchTerm[]): { part: number; offset: number; command?: true } | undefined {
   for (const { part, text, command } of readable(message)) {
     const first = messageMatchRanges(text, terms)[0];
@@ -127,7 +151,7 @@ export function messageSearchPosition(message: Message, terms: MessageSearchTerm
  * Marks a search's words in a row's text and returns the first, for the caller to bring into view: a long message
  * opens at its top, its words screens below. A part inside another matched part is read once, with it.
  */
-export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"]'): Range | null {
+export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"], .part[data-kind="choices"]'): Range | null {
   const ranges: Range[] = [];
   for (const part of root.querySelectorAll(selector)) {
     const outer = part.parentElement?.closest(selector);
@@ -137,7 +161,7 @@ export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[]
     const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const value = node.nodeValue ?? '';
-      if (!value || node.parentElement?.closest('.proof-output, .proof button')) continue;
+      if (!value || node.parentElement?.closest('.proof-output, .proof button, [data-find-skip]')) continue;
       nodes.push({ node, start: text.length, end: text.length + value.length });
       text += value;
     }

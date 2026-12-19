@@ -9,7 +9,7 @@
   import { workspace } from '../lib/workspace.svelte';
   import { contextMenu } from '../lib/context-menu.svelte';
   import { canMove, moveBlocked, pendingLine, startThreadDrag, threadDrag } from '../lib/thread-move.svelte';
-  import { pickThreadAction, threadMenuItems, threadToolItems } from '../lib/thread-menu';
+  import { pickThreadAction, quickThreadItems, threadMenuItems, threadToolItems } from '../lib/thread-menu';
   import { openInTab, tabbable } from '../lib/thread-tab-open';
   import { focusOnMount } from '../lib/actions';
   import { focusComposer } from '../lib/focus';
@@ -31,6 +31,8 @@
   import { ago, exactTime } from '../lib/format';
   import { snoozeBack } from '../lib/snooze';
   import { trackThreadPullRequest } from '../lib/thread-pull-request.svelte';
+  import { typing } from '../lib/undo.svelte';
+  import { doneDestination } from '../lib/thread-removal';
   import { canMarkDone, markDone } from '../lib/recent.svelte';
   import { ThreadRename, commitOnUnmount } from '../lib/thread-rename.svelte';
   import { agentDirectory } from '../lib/agent-directory.svelte';
@@ -88,7 +90,7 @@
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
   const chip = $derived(away && !placed && !where?.host?.away && stateForm(kind) !== 'work');
-  let open = $derived(workspace.active === owner && owner.openThread?.id === thread.id);
+  let open = $derived(workspace.active === owner && (owner.loadingThreadId !== null ? owner.loadingThreadId === thread.id : owner.openThread?.id === thread.id));
   /** The rename in progress, bound to the machine and thread it began on. */
   let renaming = $state<ThreadRename | null>(null);
   commitOnUnmount(() => renaming);
@@ -106,23 +108,24 @@
   function rename() {
     renaming = new ThreadRename(owner, thread.id, thread.title);
   }
-  /** A double click opens the thread and hands the keyboard to its message box: what is typed next goes there, never into the title.
-      Rename stays in the row menu, the header and F2 on the row. */
+  /** Selection paints the conversation synchronously. Give it the keys after that render,
+      never after the refresh, when the user may have moved on. */
   async function openToWrite() {
-    const opening = workspace.select(owner, thread.id);
-    // The thread on screen, or a visit the open painted at once, takes the keys now: the open's round trip
-    // can take seconds, and what was typed meanwhile went to the row and was lost.
+    const target = owner;
+    const id = thread.id;
+    void workspace.select(target, id);
     await tick();
-    if (open) focusComposer();
-    await opening;
-    await tick();
+    if (workspace.active !== target || target.openThread?.id !== id || target.page !== 'chat') return;
     const at = document.activeElement;
-    if (!at || at === document.body || at === row) focusComposer();
+    if (at && at !== document.body && at !== row) return;
+    if (!contextMenu.current && !document.querySelector('[aria-modal=true], dialog[open]')) focusComposer();
   }
   /** When a character was last typed on the row: a space right after it is more typing (a rename just left), not a press. */
   let typedAt = Number.NEGATIVE_INFINITY;
   const TYPING_SPACE_MS = 1000;
   function rowKey(event: KeyboardEvent) {
+    if (event.key === 'Shift' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) keyboardQuick = true;
+    if (event.key === 'Escape' && quick.length) return dismissQuick(event);
     // The pull request mark is no button inside the row's: Alt+Enter on the row opens it.
     if (event.key === 'Enter' && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && pullRequest) {
       event.preventDefault();
@@ -164,17 +167,61 @@
   let movable = $derived(canMove(thread) && !moveBlocked(owner, thread.id));
   function dragStart(event: PointerEvent) {
     // The row's own buttons, its pull request link and an Activity action keep their press: a small drift stays a click.
-    if (event.target instanceof Element && event.target.closest('.work-slot, .actions, .done, .feed-actions, a')) return;
+    if (event.target instanceof Element && event.target.closest('.work-slot, .actions, .done, .quick, .feed-actions, a')) return;
     startThreadDrag(event, owner, { machineId: machine.id, threadId: thread.id, projectId: thread.projectId, movable }, { title: thread.title, providerId: thread.providerId }, workspace.active);
   }
   /** Ctrl or Cmd with the click, or the middle button, opens the thread in a tab beside the one on screen, as a browser does. */
   function pick(event: MouseEvent) {
     if ((event.ctrlKey || event.metaKey) && tabbable(owner, thread)) { openInTab(owner, thread.id); return; }
+    if (event.detail > 0 && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+      && row?.closest('[data-testid=sidebar]')) return void openToWrite();
     void workspace.select(owner, thread.id);
   }
+  let hovered = $state(false);
+  let focused = $state(false);
+  let shift = $state(false);
+  let keyboardQuick = $state(false);
+  const listening = $derived(hovered || focused);
+  const quick = $derived((shift && listening) || keyboardQuick ? quickThreadItems(owner, thread) : []);
+
+  // Listen only while this row can reveal shortcuts. Tab can enter them and release Shift.
+  $effect(() => {
+    if (!listening) return;
+    const down = (event: KeyboardEvent) => {
+      if (event.key === 'Shift' && hovered && !focused && !typing(event.target)
+        && !event.ctrlKey && !event.metaKey && !event.altKey) shift = true;
+    };
+    const up = (event: KeyboardEvent) => { if (event.key === 'Shift') shift = false; };
+    const clear = () => { shift = keyboardQuick = false; };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', clear);
+    return () => {
+      clear();
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', clear);
+    };
+  });
+
+  function dismissQuick(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    shift = keyboardQuick = false;
+    row?.focus({ preventScroll: true });
+  }
+
+  function shortcut(event: MouseEvent, id: string) {
+    if (id === 'snooze') {
+      const choices = quick.find(item => item.id === id)?.items ?? [];
+      contextMenu.open(event, choices.filter(item => !item.back), action => pickThreadAction(owner, thread, action, { rename }));
+    } else pickThreadAction(owner, thread, id, { rename });
+  }
+
   /** The common actions first; All tools opens the rest in the same place, and Back returns. */
   function menu(event: MouseEvent) {
-    const options = { open, showDone, prLoading: pr.loading, mention: true, tab: true };
+    const options = { open, showDone, destinations: true, shortcuts: true, prLoading: pr.loading, mention: true, tab: true };
     const main = threadMenuItems(owner, thread, options);
     const pick = (action: string): void => {
       if (action === 'more') return contextMenu.follow(threadToolItems(owner, thread, options), pick);
@@ -262,6 +309,7 @@
     class:unread={thread.unread}
     class:pinned={thread.pinned}
     class:compact
+    style:--act-room={quick.length ? `calc(${quick.length} * var(--act) + 3px)` : undefined}
     class:classic
     class:meta
     class:has-bot={bot !== null}
@@ -270,6 +318,10 @@
     class:offline={away}
     class:dragging={threadDrag.current?.threadId === thread.id && threadDrag.current.machineId === machine.id}
     data-movable={movable}
+    onpointerenter={event => { hovered = true; shift = !focused && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey; }}
+    onpointerleave={() => { hovered = shift = false; }}
+    onfocusin={event => { focused = true; if (event.target instanceof Element && event.target.hasAttribute('data-quick')) keyboardQuick = true; }}
+    onfocusout={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focused = keyboardQuick = false; }}
     onpointerdown={dragStart}
     ondragstart={(event) => event.preventDefault()}
     oncontextmenu={menu}
@@ -309,8 +361,17 @@
         {/snippet}
       </Deferred>
     {/if}
+    {#if quick.length}
+      <div class="quick">
+        {#each quick as item (item.id.replace(/^(pause|resume)-/, 'activity-'))}
+          {@const Glyph = item.glyph}
+          <button type="button" class="ghost small icon" data-quick={item.id} title={item.id === 'archive' ? item.hint : item.label}
+            aria-label={item.label} onkeydown={dismissQuick} onclick={event => shortcut(event, item.id)}>{#if Glyph}<Glyph size={15} />{/if}</button>
+        {/each}
+      </div>
+    {/if}
     {#if showDone && doneAllowed}<button type="button" class="ghost small icon done" data-testid="thread-done"
-      aria-label={strings.sidebar.markDone} title={strings.sidebar.markDone} onclick={() => void markDone(owner, thread)}><Check size={14} /></button>{/if}
+      aria-label={strings.sidebar.markDone} title={doneDestination(owner.settings)} onclick={() => void markDone(owner, thread)}><Check size={14} /></button>{/if}
     <button
       type="button"
       class="ghost small icon actions"
@@ -405,32 +466,28 @@
   .title-line { position: relative; display: flex; align-items: flex-start; min-width: 0; padding-left: var(--gutter); }
   /* No kind line: the menu stays on the title's first line, which keeps its room, and the row's mark stands in the
      glyph's column, on the middle of the title's capitals. */
-  .feed:not(.led) { --menu-at: calc(0.36 * var(--text-head)); }
+  .feed:not(.led) { --menu-at: 10px; }
   .feed:not(.led) .title-line { margin-right: calc(var(--menu-w) + 4px); }
-  .lone-mark { position: absolute; left: 0; top: calc(0.36 * var(--text-head) - 10px); display: flex; height: 20px; align-items: center; }
+  .lone-mark { position: absolute; left: 0; top: 0; display: flex; height: 20px; align-items: center; }
   .title-line > :global(.headline) { flex: 1; align-items: flex-start; }
-  /* The card's strongest line. A clamped title's second line keeps its untrimmed box: .ui-label's half-em under it
-     showed the top of the third line, so only a descender's room is kept. */
-  .feed .row :global(.headline .title) { flex: 0 1 auto; font-size: var(--text-head); font-weight: var(--weight-title); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; padding-bottom: 0.25em; margin-bottom: -0.25em; }
-  .feed .row :global(.headline > :is(.tile, .provider)) { margin-top: 2px; }
+  /* Activity leaves room for two lines. */
+  .feed .row :global(.headline .title) { flex: 0 1 auto; font-size: var(--text-head); font-weight: var(--weight-title); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
   /* The menu at the kind line's end, its glyph's box on the card's right edge, so the title keeps the card's width. */
   .feed .actions { top: calc(var(--feed-pad) + var(--menu-at) - var(--menu-h) / 2); right: calc(var(--pad-x) - (var(--menu-w) - 14px) / 2); width: var(--menu-w); height: var(--menu-h); min-height: 0; }
-  /* The place line under the title, a descender's room and the row's 4 px clear of it, one line: the project gives
-     way at a word, then the machine. Every item is trimmed to its capitals (.ui-label) and centred, so all stand on
-     one baseline. */
+  /* One line under the title. The project gives way at a word, then the machine. */
   .feed .row-extra { padding: 4px var(--pad-x) 0; }
   .feed .where { height: 20px; line-height: 20px; margin: 2px 0 0 var(--gutter); }
   /* The pair answers what is asked, right under it: right-aligned on the card's edge. */
   .feed-actions { padding: 0 var(--pad-x) var(--feed-pad); margin-top: -2px; }
   /* Where Activity has room (ActivityList.svelte's three columns), the title block takes the page's first column, the
      pair the next two, the outline action in one and the solid one in the next, so every pair lines up on the card's
-     edge, centred on the title's first line (its capitals' middle, 0.36 em into its trimmed box). What is asked runs
+     edge, centred on the title's first line. What is asked runs
      under them, the card's whole width, so no empty band parts the text from the pair. */
   @container activity (min-width: 640px) {
     .thread.feed { display: grid; grid-template-columns: subgrid; align-items: start; }
     .thread.feed > :is(.row, .row-main) { grid-column: 1; grid-row: 1; }
     .feed-detail { grid-column: 1 / -1; grid-row: 2; }
-    .feed-actions { grid-column: 2 / -1; grid-row: 1; display: grid; grid-template-columns: subgrid; margin: 0; padding: calc(var(--feed-pad) + var(--feed-lead) + 0.36 * var(--text-head) - var(--control) / 2) var(--pad-x) 0 0; }
+    .feed-actions { grid-column: 2 / -1; grid-row: 1; display: grid; grid-template-columns: subgrid; margin: 0; padding: calc(var(--feed-pad) + var(--feed-lead) + 10px - var(--control) / 2) var(--pad-x) 0 0; }
     .feed-actions > :global(.decision-actions) { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: 0; }
     .feed-actions :global(.decision-actions > button) { grid-column: 2; }
     .feed-actions :global(.decision-actions > button:not(:last-child)) { grid-column: 1; margin: 0 8px 0 var(--space-4); }
@@ -450,15 +507,9 @@
   /* The keyboard reads the whole title: the focused row's title wraps, and word-fit (lib/word-fit.ts) shows it uncut
      once its line is no longer one. The pointer gets it in the tooltip, so the list never moves under it. */
   .thread:not(.feed) .row:focus-visible :global(.headline .title) { display: block; -webkit-line-clamp: none; line-clamp: none; }
-  /* A list row's title holds one line, cut after its last whole word (word-fit honours the clamp), so every row of a
-     card keeps one height; its marks and time stand on that line, centred on its capitals: .ui-label trims the
-     title's box to them, so the line opens 5 px down and their middle sits 0.36 em under that. */
-  .thread:not(.feed) .row :global(.headline) { align-items: flex-start; padding-top: 5px; }
-  .thread:not(.feed) .row :global(.headline .title) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow-wrap: anywhere; padding-bottom: 0.25em; margin-bottom: -0.25em; }
-  .thread:not(.feed) .row :global(.headline > :is(.when, .at, .provider, .draft, .pin, .pr)) { height: 20px; margin-top: calc(0.36 * var(--text-body) - 10px); }
-  /* The time on the same line whether the row's mark draws it (no state) or the row does. */
-  .thread:not(.feed) .row :global(.headline > :is(.at, .when:not(.state))) { line-height: 20px; }
-  .thread:not(.feed) .row :global(.headline > .tile) { margin-top: calc(0.36 * var(--text-body) - 8px); }
+  /* Keep the marks on the first line when the keyboard expands a title. */
+  .thread:not(.feed) .row :global(.headline) { align-items: flex-start; }
+  .thread:not(.feed) .row :global(.headline .title) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow-wrap: anywhere; }
   /* The Recent list keeps the cards' insets and gaps, so its titles get the same room (about 30 characters). */
   .row:hover:not(:disabled) {
     background: transparent;
@@ -485,6 +536,11 @@
   }
   /* Centred on the title's first line, 17 px down the row (7 px of padding, half its 20 px line). Nothing sits
      under them (the line below makes room), so they need no backing of their own. */
+  .quick { position: absolute; right: 3px; top: calc(17px - var(--act) / 2); display: flex; }
+  .classic .quick { top: calc(19px - var(--act) / 2); }
+  .quick button { width: var(--act); height: var(--act); }
+  .thread:has(.quick) :is(.actions, .done, .work-slot) { display: none; }
+
   .actions, .done {
     position: absolute;
     top: calc(17px - var(--act) / 2);
@@ -519,9 +575,8 @@
      sits under the title's own edge, past the mark, a size and a tier under it, so the eye runs down the titles. */
   .classic.meta .row { min-height: calc(var(--row) + 28px); padding: 11px 10px 33px; }
   .thread.classic.meta .row :global(.headline .title) { font-weight: 600; }
-  .thread.classic .row :global(.headline) { align-items: center; padding-top: 0; }
-  .thread.classic .row :global(.headline .title) { display: block; white-space: nowrap; -webkit-line-clamp: none; line-clamp: none; padding-bottom: 0.5em; margin-bottom: -0.5em; }
-  .thread.classic .row :global(.headline > :is(.when, .at, .provider, .draft, .pin, .pr, .tile)) { margin-top: 0; }
+  .thread.classic .row :global(.headline) { align-items: center; }
+  .thread.classic .row :global(.headline .title) { display: block; white-space: nowrap; -webkit-line-clamp: none; line-clamp: none; }
   /* The provider's 14 px mark centred under the project card's 18 px tile (Sidebar.svelte), the title kept under its name.
      The headline steps out with the mark: the hover fade masks the headline's own box and would cut a mark past its edge. */
   .thread.classic .row :global(.headline:has(> .provider)) { margin-left: calc(-1 * var(--provider-shift)); }

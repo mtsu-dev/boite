@@ -8,7 +8,7 @@ export const strings = {
     },
     'draft-backdrop': {
       title: 'New conversation background',
-      hint: 'An animated scene in the manner of an early 2000s console behind the empty new conversation screen. Pick it under Appearance. Respects reduced motion'
+      hint: 'Choose an animated scene for new conversations in Appearance. It uses your accent colour and respects reduced motion'
     },
     contacts: {
       title: 'Contacts',
@@ -41,6 +41,14 @@ export const strings = {
     'raw-audio': {
       title: 'Raw audio',
       hint: 'A model that accepts audio gets your recording itself as a voice note, so it hears your tone as well as your words. Choose it per device with Raw audio in Settings, Voice. Not ready for everyday use'
+    },
+    'decisions-note': {
+      title: "Choices you didn't ask for",
+      hint: 'Agents end a reply that rests on a choice you did not ask for with a short note: a pill under the answer that opens on each choice and the other reading, which goes into the message box in one press. Applies to this machine. Not ready for everyday use'
+    },
+    'project-categories': {
+      title: 'Project categories',
+      hint: 'In the custom order, put your projects in categories you name and fold, instead of the Working, Inactive and No conversations sections. Categories live on each machine, so your other devices and your agents see the same ones. Not ready for everyday use'
     },
     'dexter-pointer': {
       title: 'Dexter pointer',

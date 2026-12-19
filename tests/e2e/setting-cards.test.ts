@@ -46,6 +46,7 @@ test('an agent reads the app\'s language and this device\'s experiments, and a s
     ['experiment.work-details', false, 'Suivi'],
     ['experiment.design', false, 'Canvas design'],
     ['experiment.raw-audio', false, 'Audio brut'],
+    ['experiment.project-categories', false, 'Catégories de projets'],
   ]);
   // The rich presence left the experiments for a setting of the machine, under the name its card gives it.
   expect(read.settings.find(reading => reading.key === 'discordPresence')).toMatchObject({ value: false, label: 'Statut Discord' });

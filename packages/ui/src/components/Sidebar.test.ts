@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { threadsNeedingYou } from '../lib/app-rail';
 import { FakeClient } from '../lib/fake-client';
+import { runCommand } from '../lib/command-table';
 import { Store } from '../lib/store.svelte';
 import { snoozeThread } from '../lib/snooze';
 import { workspace } from '../lib/workspace.svelte';
@@ -17,6 +18,31 @@ afterEach(async () => {
   mounted = undefined; store?.detach(); client?.close();
   workspace.machines = []; workspace.active = previousActive;
   vi.restoreAllMocks(); document.body.innerHTML = ''; localStorage.clear();
+});
+
+test('the chevron after the project name follows its rows through folding and reopening', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('projects');
+  mounted = mount(Sidebar, { target: document.body, props: { store } });
+  await settle();
+  const toggle = document.querySelector<HTMLButtonElement>('[data-testid=project-row][data-project-id=p-boite]')!;
+  const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+  const check = (open: boolean) => {
+    expect(toggle.querySelector('[data-testid=project-tile]')).not.toBeNull();
+    const caret = toggle.querySelector('.names ~ .fold-caret');
+    expect(caret).not.toBeNull();
+    expect(caret!.classList.contains('open')).toBe(open);
+    expect(toggle.getAttribute('aria-expanded')).toBe(String(open));
+    expect(body.inert).toBe(!open);
+    expect(!!toggle.querySelector('[data-testid=project-thread-count]')).toBe(!open);
+  };
+  check(true);
+  toggle.click(); await settle();
+  check(false);
+  toggle.click(); await settle();
+  check(true);
 });
 
 test('a machine out of reach keeps its project card\'s count of what needs the user, the rail badge\'s count', async () => {
@@ -58,6 +84,33 @@ test('Recent heads its rows by day, Today then Yesterday, under the pins', async
   expect(heads).toEqual(['Today', 'Yesterday']);
   const day = document.querySelector('[data-testid=list-day] time');
   expect(day?.getAttribute('datetime')).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+});
+
+test('opening outside the Recent window reveals the row and keeps its keyboard neighbours', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  const thread = store.openThread!;
+  const now = Date.now();
+  store.threads = Array.from({ length: 50 }, (_, i) => ({
+    ...thread, id: 'row-' + i, status: 'waiting' as const, pinned: false, lastUserMessageAt: now - i * 1000,
+  })).reverse();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('recent');
+  mounted = mount(Sidebar, { target: document.body, props: { store } });
+  await settle();
+  const target = '[data-testid=thread-row][data-thread-id="row-40"]';
+  expect(document.querySelector(target)).toBeNull();
+  store.openThread = { ...thread, id: 'row-40' };
+  await settle();
+  expect.soft(document.querySelector(target)).not.toBeNull();
+  const select = vi.spyOn(workspace, 'select').mockResolvedValue();
+  runCommand(store, 'thread-next', false);
+  expect(select).toHaveBeenCalledWith(store, 'row-41');
+  runCommand(store, 'thread-previous', false);
+  expect(select).toHaveBeenLastCalledWith(store, 'row-39');
+  runCommand(store, 'waiting-next', false);
+  expect(select).toHaveBeenLastCalledWith(store, 'row-41');
 });
 
 test('a thread hidden until later leaves Recent for its fold, says when it comes back, and Show now lists it again', async () => {

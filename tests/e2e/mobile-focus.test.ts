@@ -29,10 +29,17 @@ async function shiftTab() {
   for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', modifiers: 8, windowsVirtualKeyCode: 9 });
 }
 
-async function ask() {
+async function ask(compact = false) {
   await page.evaluate(`(() => { const store = __boiteTest.workspace.active;
     return store.client.call('questions.ask', { threadId: store.openThread.id, text: 'Which checks should run?', options: ['Unit tests', 'Browser tests'] });
   })()`);
+  if (compact) {
+    const fold = '[data-testid=activity-question-toggle][aria-expanded=false]';
+    await page.waitFor(`document.querySelector('${fold}')`);
+    expect(await page.evaluate(typing)).toBe(false);
+    await page.settleAnimations();
+    await tap(fold);
+  }
   await page.waitFor(`document.querySelector('[data-testid=activity-question]:not([hidden]) [data-testid=question-option]')`);
 }
 
@@ -61,12 +68,12 @@ test('phone choices, folder browsing and overlay dismissal never focus a text fi
   await page.evaluate(`window.typingFocus = []; document.addEventListener('focusin', event => {
     if (event.target.matches('textarea, input:not([type=radio]):not([type=checkbox])')) window.typingFocus.push(event.target.dataset.testid ?? event.target.tagName);
   });`);
-  await ask();
+  await ask(true);
   expect(await page.evaluate(typing)).toBe(false);
   await capture('keyboard-choices-phone.png');
   await tap('[data-testid=activity-question]:not([hidden]) [data-testid=question-option]');
-  await page.waitFor(`!document.querySelector('[data-testid=composer-send]').disabled`);
-  await tap('[data-testid=composer-send]');
+  await page.waitFor(`document.querySelector('[data-testid=question-option][aria-checked=true]')`);
+  await tap('[data-testid=question-submit]');
   await page.waitFor(`!document.querySelector('[data-testid=activity-question]')`);
   expect(await page.evaluate(typing)).toBe(false);
   await page.evaluate('__boiteTest.workspace.active.projectPickerOpen = true');
@@ -75,6 +82,22 @@ test('phone choices, folder browsing and overlay dismissal never focus a text fi
   await tap('[data-testid=project-cancel]');
   await page.waitFor(`!document.querySelector('[data-testid=project-picker]')`);
   expect(await page.evaluate('window.typingFocus')).toEqual([]);
+
+  // Only an explicit tap opens the answer field. Reopening it retains the answer without refocusing.
+  await ask(true);
+  await page.settleAnimations();
+  await tap('[data-testid=question-input]');
+  await page.waitFor(`document.activeElement?.matches('[data-testid=question-input]')`);
+  await page.send('Input.insertText', { text: 'Both' });
+  await page.evaluate('history.back()');
+  await page.waitFor(`document.querySelector('[data-testid=activity-question-toggle][aria-expanded=false]')`);
+  expect(await page.evaluate(typing)).toBe(false);
+  await tap('[data-testid=activity-question-toggle]');
+  await page.waitFor(`document.querySelector('[data-testid=question-input]')?.value === 'Both'`);
+  expect(await page.evaluate(typing)).toBe(false);
+  await page.settleAnimations();
+  await tap('[data-testid=question-submit]');
+  await page.waitFor(`!document.querySelector('[data-testid=activity-question]')`);
 
   // A tap to write is intentional. Dismissing a later dialog must not summon it again.
   await tap('[data-testid=composer-input]');

@@ -1,48 +1,12 @@
+import { inlineGroups } from '@boite/contracts';
 import type { Message, MessagePart, MoveNotice, NewConversationNotice, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
 import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, blockText, continuesOrderedList, listLine, trailingOrderedList, type ListMarker } from './markdown';
 import { FenceScan, fenceLanguage, openFence } from './fences';
-
-/** Undo proofPart's Markdown envelope only on a marked proof. Its last fenced line is the result. */
-export function readProof(text: string) {
-  const fence = /^`{3,}(?=\n)/.exec(text)?.[0];
-  if (!fence) return null;
-  const end = text.indexOf(`\n${fence}\n\n`, fence.length);
-  if (end < 0) return null;
-  const split = text.lastIndexOf('\n', end - 1);
-  const note = text.slice(end + fence.length + 3);
-  if (split <= fence.length + 1 || split + 1 === end || !note) return null;
-  return { command: text.slice(fence.length + 1, split), line: text.slice(split + 1, end), note };
-}
-
-/** Older cores journalled the whole goal instruction as a user message. */
-export function visibleUserText(text: string): string {
-  const legacy = /^Work toward this goal: ([\s\S]*?)\r?\nContinue until the objective is achieved\./.exec(text);
-  return legacy ? `/goal ${legacy[1]}` : text;
-}
-
-/** Hide protocol-only lines, including a marker that is still streaming. */
-export function visibleAnswer(text: string): string {
-  // Only the last line that is not blank can hold the marker, so the regex reads
-  // from the break before it rather than trying every offset of the answer.
-  const from = Math.max(0, text.trimEnd().lastIndexOf('\n'));
-  const tail = /(?:^|\n)([\t ]*\[BOITE[^\r\n]*?)[\t ]*(?:\r?\n[\t ]*)*$/.exec(text.slice(from));
-  if (!tail) return text;
-  const marker = tail[1]!.trim();
-  if (!['[BOITE_GOAL_COMPLETE]', '[BOITE_GOAL_BLOCKED]'].some(value => value.startsWith(marker))) return text;
-  const index = from + tail.index;
-  const start = index + (text[index] === '\n' ? 1 : 0);
-  // A terminal marker inside an unfinished fenced example is still answer content.
-  const fences = new FenceScan();
-  for (const line of text.slice(0, start).split('\n')) fences.line(line);
-  return fences.inside ? text : text.slice(0, start);
-}
+import { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, markerless, type AnswerReader } from './answer-text';
+export { visibleAnswer, visibleUserText, promptText, readProof, hasTurnAnswer, turnAnswer, lastAnswer, type AnswerReader };
 
 export function messagePreview(message: Message): string {
   return message.parts.filter((part): part is Extract<MessagePart, { type: 'text' }> => part.type === 'text').map(part => promptText(part)).join(' ').trim();
-}
-
-export function promptText(part: Extract<MessagePart, { type: 'text' }>): string {
-  return part.displayText ?? visibleUserText(part.text);
 }
 
 export interface PromptSegment {
@@ -130,6 +94,7 @@ export class ParagraphScan {
   #read = 0;
   #searched = 0;
   #previous = '';
+  #finished = false;
   #epoch: object | undefined;
   #start = 0;
   // ParagraphScan never splits inside a fenced block: keeping FenceScan here
@@ -199,8 +164,13 @@ export class ParagraphScan {
 
   /** An epoch is supplied only by a writer that records appends and rotates it on replacement. */
   blocks(text: string, live: boolean, epoch?: object): string[] {
+    if (!live && this.#finished && text === this.#previous && this.#result) return this.#result;
+    // Once the answer is complete we can tell which formula and table lines
+    // consumed apparent fences. Rebuild those paragraphs before placing files.
+    const complete = !live && (text.includes('$$') || text.includes('\\[') || text.includes('|'))
+      ? inlineGroups(text.split(/\r?\n/)).code : undefined;
     const append = epoch !== undefined && epoch === this.#epoch && text.length >= this.#previous.length;
-    if ((epoch !== undefined && epoch !== this.#epoch) || (!append && !text.startsWith(this.#previous))) {
+    if (complete || this.#finished || (epoch !== undefined && epoch !== this.#epoch) || (!append && !text.startsWith(this.#previous))) {
       this.#read = 0;
       this.#searched = 0;
       this.#start = 0;
@@ -212,17 +182,19 @@ export class ParagraphScan {
       this.#drawing = new DrawingScan(this.#rich);
       this.#drawAt = -1;
     }
+    this.#finished = !live;
     this.#previous = text;
     this.#epoch = epoch;
-    let offset = this.#read;
+    let offset = this.#read, row = 0;
     let grew = false;
     for (let end = text.indexOf('\n', this.#searched); end !== -1; end = text.indexOf('\n', offset)) {
       const start = offset;
       const line = text.slice(offset, end);
       if (this.#drawAt < 0 && this.#drawing.line(line)) this.#drawAt = offset;
       offset = end + 1;
-      this.#fences.line(line);
-      if (!this.#fences.inside && !line.trim()) {
+      if (!complete) this.#fences.line(line);
+      const inside = complete ? complete[row++] : this.#fences.inside;
+      if (!inside && !line.trim()) {
         if (start > this.#start) {
           this.#completeBlock(text, offset);
           grew = true;
@@ -248,7 +220,7 @@ export class ParagraphScan {
 /** The fences `lib/rich-markdown.ts` draws, or a formula on lines of its own (`lib/markdown.ts`), in any rendering. */
 const DRAWN = new Set(['mermaid', 'math', 'view']);
 /** The fences it draws only in rich rendering: `lib/native-blocks.ts`. */
-const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats']);
+const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats', 'decisions']);
 const DISPLAY_MATH = /^(?:\$\$|\\\[)/;
 
 /**
@@ -300,7 +272,7 @@ class DrawingScan {
     // Mirrors `renderMarkdown`: a fence indented under an open list item is
     // code inside the item, never a drawing, but its lines are still code.
     const fence = openFence(line);
-    if (fence && this.#inList && LIST_CONT.test(line)) {
+    if (fence && (ITEM.test(line) || (this.#inList && LIST_CONT.test(line)))) {
       if (complete) this.#fences.line(line);
       return false;
     }
@@ -377,7 +349,7 @@ export function lastAnswerTurn(timeline: readonly Message[], folds: ReadonlyMap<
     if (message.role === 'user' || newConversationOf(message) || folds.has(message.id) || (message.turnId !== null && empty.has(message.turnId))) continue;
     const turn = turns.find(current => current.id === message.turnId);
     if (!turn || turn.execution?.operation === 'keepalive' || turn.status === 'queued' || turn.status === 'running') continue;
-    if (turn.status !== 'done' && !hasTurnAnswer(timeline, turn.id)) { empty.add(turn.id); continue; }
+    if (turn.status !== 'done' && !hasTurnAnswer(timeline, turn.id, markerless)) { empty.add(turn.id); continue; }
     return turn.id;
   }
   return null;
@@ -414,36 +386,4 @@ export function startedFrom(message: Message): ThreadLink | null {
 export function pendingMoveOf(thread: Pick<ThreadSummary, 'id' | 'moveNote'> | null, threadId: string): MoveNotice | null {
   if (!thread || thread.id !== threadId) return null;
   return thread.moveNote ?? null;
-}
-
-/** Whether the agent wrote any copyable answer text in `turnId`. */
-export function hasTurnAnswer(messages: readonly Message[], turnId: string): boolean {
-  for (const message of messages) {
-    if (message.turnId !== turnId || message.role !== 'assistant') continue;
-    for (const part of message.parts) if (part.type === 'text' && visibleAnswer(part.text).trim()) return true;
-  }
-  return false;
-}
-
-/** Everything the agent wrote in one turn, its tool cards left out: what a copy of the answer takes. */
-export function turnAnswer(messages: readonly Message[], turnId: string): string {
-  return messages
-    .filter((message) => message.turnId === turnId && message.role === 'assistant')
-    .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [visibleAnswer(part.text).trim()] : [])))
-    .filter(Boolean)
-    .join('\n\n');
-}
-
-/** The newest turn's answer that has any text, or the empty string. */
-export function lastAnswer(messages: readonly Message[]): string {
-  // A turn with no text is read once, however many messages it spans.
-  const read = new Set<string>();
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]!;
-    if (message.role !== 'assistant' || message.turnId === null || read.has(message.turnId)) continue;
-    read.add(message.turnId);
-    const text = turnAnswer(messages, message.turnId);
-    if (text) return text;
-  }
-  return '';
 }

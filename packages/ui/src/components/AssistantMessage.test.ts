@@ -1,11 +1,12 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { proofPart, type Message } from '@boite/contracts';
+import { messageSearchTerms, proofPart, type Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
-import { findRanges } from '../lib/find';
+import { findHits, findRanges, paintMessageSearch, unfold } from '../lib/find';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
+import UnaskedChoices from './UnaskedChoices.svelte';
 import { SPLIT_FROM, TimelineRows, textSlice, type TextSlice } from '../lib/timeline-rows';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -550,4 +551,89 @@ test('a running turn on a machine out of reach marks its words stale; back in re
   store.connection = 'ready';
   flushSync();
   expect(parts().dataset.stale).toBeUndefined();
+});
+
+test('choices the agent made unasked are one note under the whole answer once it settles; a row hands its other reading to the composer unsent', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  const fence = '```decisions\nKept the CSV export | Drop CSV, keep JSON only\nRead `fast` as a warm start\n```';
+  message.state = 'streaming';
+  message.parts = [
+    { type: 'text', text: `${fence}\n\nI made the export faster.` },
+    { type: 'tool', toolId: 'tool', name: 'Bash', status: 'done', input: { command: 'bun test' }, output: 'ok' },
+    { type: 'text', text: 'Tests pass.\n\n```decisions\nSkipped the Windows run | Run it on [Windows](https://example.com/ci) too\n```' }
+  ];
+  show(store, message);
+  // While the answer is written its fences stay where they stand, and no note is drawn yet.
+  expect(document.querySelector('[data-testid=unasked-choices]')).toBeNull();
+  message.state = 'complete';
+  flushSync();
+  const note = document.querySelector('[data-testid=unasked-choices]')!;
+  // Closed, it is one pill that counts the choices; its rows stay out of reach until it opens.
+  const pill = note.querySelector<HTMLButtonElement>('[data-testid=unasked-choices-toggle]')!;
+  const drawer = note.querySelector<HTMLElement>('[data-fold]')!;
+  expect(pill.textContent).toBe("3 choices you didn't ask for");
+  expect(pill.getAttribute('aria-expanded')).toBe('false');
+  expect(drawer.inert).toBe(true);
+  expect(pill.getAttribute('aria-controls')).toBe(drawer.id);
+  // Find counts the note as drawn: the pill's words and the rows, never the "or" between a choice and its reading.
+  const read = findHits([message], 'or').filter(hit => hit.part === message.parts.length);
+  expect(read).toHaveLength(2);
+  expect(findRanges(note, 'or')).toHaveLength(read.length);
+  // A match in the closed note opens it, so the words found are seen.
+  const found = paintMessageSearch(document.body, messageSearchTerms('warm start'));
+  expect(note.contains(found?.startContainer ?? null)).toBe(true);
+  expect(unfold(found!)).toBe(true);
+  flushSync();
+  expect(pill.getAttribute('aria-expanded')).toBe('true');
+  expect(drawer.inert).toBe(false);
+  pill.click();
+  flushSync();
+  expect(drawer.inert).toBe(true);
+  pill.click();
+  flushSync();
+  expect(drawer.inert).toBe(false);
+  // Under every part of the message, the fence at the top included, and gone from the text.
+  expect(note.closest('.part')).toBe(document.querySelector('.parts > .part:last-child'));
+  expect([...document.querySelectorAll('[data-testid=unasked-choice]')].map(row => row.querySelector('.chosen')!.textContent)).toEqual(['Kept the CSV export', 'Read fast as a warm start', 'Skipped the Windows run']);
+  expect(document.querySelector('[data-testid=unasked-choice] code')?.textContent).toBe('fast');
+  expect(document.body.textContent).not.toContain('Drop CSV, keep JSON only |');
+  expect(document.querySelectorAll('pre')).toHaveLength(0);
+  // A choice with no other reading has nothing to press.
+  const others = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=unasked-choice-other]')];
+  expect(others.map(button => button.querySelector('.other-text')!.textContent)).toEqual(['Drop CSV, keep JSON only', 'Run it on Windows too']);
+  // Its name is the prompt it writes, in the words shown: no Markdown read aloud, and no hidden text for find to count.
+  expect(others[1]!.getAttribute('aria-label')).toBe('Take the other reading: Run it on Windows too');
+  expect(others[1]!.textContent).toBe('Run it on Windows too');
+  expect(others[1]!.previousElementSibling?.getAttribute('aria-hidden')).toBe('true');
+  // A link in a reading is its words: a press on them takes the reading, it never opens a page.
+  expect(others[1]!.querySelector('a')).toBeNull();
+  const sent = vi.spyOn(store, 'send');
+  store.composerStates[message.threadId] = { text: 'Also:', attachments: [], queued: [], sending: false, paused: false };
+  others[0]!.click();
+  flushSync();
+  const prefilled = 'Also:\n\nTake the other reading: Drop CSV, keep JSON only';
+  expect(store.composerStates[message.threadId]?.text).toBe(prefilled);
+  expect(store.composerStates[message.threadId]?.selection).toEqual({ start: prefilled.length, end: prefilled.length });
+  expect(sent).not.toHaveBeenCalled();
+});
+
+test('in a conversation with no composer the other reading is words, not a button that would fill a box nobody sees', () => {
+  mounted = mount(UnaskedChoices, { target: document.body, props: { choices: [{ chosen: 'Kept CSV', other: 'Drop CSV' }] } });
+  flushSync();
+  expect(document.querySelector('[data-testid=unasked-choice-other]')).toBeNull();
+  expect(document.querySelector('[data-testid=unasked-choice-text]')?.textContent).toBe('Drop CSV');
+  // With no button to name the reading, a screen reader hears the "or" between the two.
+  expect(document.querySelector('[data-testid=unasked-choice] .or')?.hasAttribute('aria-hidden')).toBe(false);
+});
+
+test('an empty or malformed decisions fence draws nothing at all; one quoted inside another block stays in the answer as written', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  message.parts = [{ type: 'text', text: 'The format:\n\n````md\n```decisions\nA | B\n```\n````\n\n```decisions\nA | B | C\n```\n\n```decisions\n```' }];
+  show(store, message);
+  expect(document.querySelector('[data-testid=unasked-choices]')).toBeNull();
+  expect(document.querySelectorAll('pre')).toHaveLength(1);
+  expect(document.querySelector('pre')!.textContent).toContain('A | B');
+  expect(document.body.textContent).not.toContain('A | B | C');
 });

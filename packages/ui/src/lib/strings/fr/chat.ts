@@ -307,6 +307,7 @@ export const fr: Translation = {
     questionHeading: 'Vous attend',
     questionAsyncHeading: 'Vous attend',
     questionAsyncHint: 'L\'agent continue. Sans réponse, il poursuit avec un choix par défaut.',
+    questionPending: 'Envoi en cours',
     questionAnswer: 'Répondre',
     questionAnswerNextHint: 'Répondre et afficher la question suivante',
     questionPickFirst: 'Choisissez d\'abord une option',
@@ -381,6 +382,14 @@ export const fr: Translation = {
     errorServerHint: 'Réessayez dans un instant.',
     errorDetails: 'Détails techniques',
     failedAttempts: '{count} tentatives en échec',
+    choices: {
+      title: 'Choix que vous n’avez pas demandés',
+      one: '1 choix que vous n’avez pas demandé',
+      many: '{count} choix que vous n’avez pas demandés',
+      or: 'ou',
+      takeOther: 'Prendre l’autre lecture',
+      prompt: 'Prends l’autre lecture : {other}'
+    },
     /** A Mermaid block of an answer, drawn (`lib/rich-markdown.ts`). */
     diagram: {
       label: 'Diagramme',

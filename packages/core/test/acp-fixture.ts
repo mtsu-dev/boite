@@ -1,4 +1,4 @@
-// What acp.test.ts and acp-paused-queue.test.ts share: the core a test starts, the fake ACP agent and its log.
+// What the ACP suites share: the core a test starts, the fake ACP agent and its log.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

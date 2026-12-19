@@ -60,6 +60,8 @@ export interface Preload extends PageAsk {
   /** The base used by the network request, including an inherited idle page. */
   base: Thread | undefined;
   snapshot: { page?: Thread; read: Promise<Thread | undefined> } | undefined;
+  /** An in-flight idle read-ahead page that can paint immediately while the subscription/revalidation finishes. */
+  idlePreview?: Promise<Thread | undefined>;
   progress: Opener['loadingBytes'];
   permissionRead?: ReturnType<StoreContext['requests']['permissionRead']>;
   questionRead?: ReturnType<StoreContext['requests']['questionRead']>;
@@ -299,7 +301,7 @@ export class ThreadPreloads {
         return next.subscribed ? Promise.all([next.subscribed, next.fetched]).then(([, page]) => page) : next.fetched;
       })
     } : request(held);
-    made = { ...ask, threadId, client, clientGeneration, held, base: held, snapshot, thread: null, progress: null, failed: false, summaryRead, holders: 1, started: !idlePage, resumeIdle };
+    made = { ...ask, threadId, client, clientGeneration, held, base: held, snapshot, idlePreview: idlePage, thread: null, progress: null, failed: false, summaryRead, holders: 1, started: !idlePage, resumeIdle };
     const entry = made;
     if (snapshot) void snapshot.read.then(page => { entry.snapshot!.page = page; });
     if (this.ctx.store.core?.features?.threadSnapshots) {

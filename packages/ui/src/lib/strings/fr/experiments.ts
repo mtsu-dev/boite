@@ -9,7 +9,7 @@ export const fr: Translation = {
     },
     'draft-backdrop': {
       title: 'Fond des nouvelles conversations',
-      hint: 'Une scène animée à la manière d’une console du début des années 2000 derrière l’écran vide d’une nouvelle conversation. À choisir dans Apparence. Respecte la réduction des animations'
+      hint: 'Choisissez dans Apparence un fond animé pour les nouvelles conversations. Il reprend votre couleur d’accent et respecte la réduction des animations'
     },
     contacts: {
       title: 'Contacts',
@@ -42,6 +42,14 @@ export const fr: Translation = {
     'raw-audio': {
       title: 'Audio brut',
       hint: 'Un modèle qui accepte le son reçoit l\'enregistrement lui-même en note vocale, et entend votre ton en plus de vos mots. Choisissez-le par appareil avec Audio brut dans Réglages, Voix. Pas encore prêt pour un usage quotidien'
+    },
+    'decisions-note': {
+      title: 'Choix que vous n’avez pas demandés',
+      hint: 'Quand une réponse repose sur un choix que vous n’avez pas demandé, l’agent ajoute une courte note : une pastille sous la réponse qui s’ouvre sur chaque choix et l’autre lecture, que vous mettez dans la zone de saisie d’un appui. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
+    'project-categories': {
+      title: 'Catégories de projets',
+      hint: 'Dans l\'ordre personnalisé, rangez vos projets dans des catégories que vous nommez et repliez, à la place des sections En cours, Inactifs et Aucune conversation. Les catégories sont gardées par chaque machine : vos autres appareils et vos agents voient les mêmes. Pas encore prêt pour un usage quotidien'
     },
     'dexter-pointer': {
       title: 'Pointeur Dexter',

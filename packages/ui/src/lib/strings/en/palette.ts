@@ -7,7 +7,8 @@ export const strings = {
     searching: 'Searching messages and attachments',
     searchFailed: 'Messages and attachments not searched on {machines}.',
     speakers: { user: 'You:', assistant: 'Agent:' },
-    matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent conversation:' },
+    status: { idle: 'Idle', running: 'Running', queued: 'Queued', waiting: 'Needs you', error: 'Failed' },
+    matchFields: { status: 'Status:', keywords: 'Keyword:', project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent conversation:' },
     /** A heading over conversations in one state: waiting on you, at work, the rest by recency, done, archived. */
     /** `needs` is the list's own "Needs you": the conversations that wait for an answer or an approval, apart from the work under way. */
     groups: { needs: 'Needs you', running: 'Running', finished: 'Recent', done: 'Done', archived: 'Archived' },
@@ -21,10 +22,10 @@ export const strings = {
     machines: 'Machines',
     /** Extra words a machine row answers to. */
     machineWords: 'machine computer server rename updates',
-    /** Extra words a project row answers to: picking one starts a thread there. */
-    newThreadWords: 'new conversation thread start draft',
+    back: 'Back to results',
+    destination: { thread: 'Open conversation', project: 'Show conversations', mention: 'Open passage', command: 'Run command', file: 'Open file', machine: 'Machine settings', theme: 'Apply theme' },
     /**
-     * Extra words each command row answers to, never shown: the ways people
+     * Extra words each command row answers to: the ways people
      * name what the row does. Written per language, so a French query finds
      * French words; accents never count.
      */

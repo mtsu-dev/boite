@@ -122,8 +122,7 @@ real('desktop and phone reveal background browser tabs, and their taps reach the
       await Bun.sleep(1000);
       const { tabId } = await owner.call('browser.command', { threadId: thread.id, action: { kind: 'open', url: site.url.href } });
       expect(await page.evaluate(`document.querySelector('${id('right-panel')}') === null`)).toBe(true);
-      if (phone) await page.click(id('mobile-back'));
-      const background = phone ? `${id('mobile-list')} ${id('agent-browser-background')}` : id('agent-browser-background');
+      const background = `${id('chat')} ${id('agent-browser-background')}`;
       await page.waitFor(`document.querySelector('${background}')?.getBoundingClientRect().width > 0`);
       await page.settleAnimations();
       await capture(page, `agent-browser-core-background-${phone ? 'phone' : 'desktop'}.png`);

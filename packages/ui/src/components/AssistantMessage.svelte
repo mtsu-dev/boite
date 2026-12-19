@@ -1,3 +1,28 @@
+<script lang="ts" module>
+  import type { MessagePart, Turn } from '@boite/contracts';
+  import type { ActivityPart, CompactionPart } from '../lib/tool-groups';
+
+  function turnById(turns: readonly Turn[] | undefined, id: string | null): Turn | undefined {
+    if (!turns || !id) return undefined;
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const t = turns[i]!;
+      if (t.id === id) return t;
+    }
+    return undefined;
+  }
+  function runSlices(run: { indices: number[] }, parts: readonly MessagePart[]): { activity: ActivityPart[]; compactions: CompactionPart[] } {
+    const activity: ActivityPart[] = [];
+    const compactions: CompactionPart[] = [];
+    for (let i = 0; i < run.indices.length; i++) {
+      const part = parts[run.indices[i]!];
+      if (!part) continue;
+      if (part.type === 'tool' || part.type === 'thinking' || part.type === 'permission') activity.push(part);
+      else if (part.type === 'compaction') compactions.push(part);
+    }
+    return { activity, compactions };
+  }
+</script>
+
 <script lang="ts">
   import { Activity, Bot, FishingHook, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
   import ProofOutput from './ProofOutput.svelte';
@@ -27,7 +52,7 @@
   import ChatFile from './ChatFile.svelte';
   import InlineView from './InlineView.svelte';
   import ToolGroup from './ToolGroup.svelte';
-  import { activityShown, compactionText, runKey, type ActivityPart, type CompactionPart } from '../lib/tool-groups';
+  import { activityShown, compactionText, runKey } from '../lib/tool-groups';
   import { MessageRuns } from '../lib/memory-timeline';
   import { chatPrefs } from '../lib/chat-prefs.svelte';
   import { shownText as shownTextOf, type TextSlice } from '../lib/timeline-rows';
@@ -44,6 +69,10 @@
   import { asksDocked, cardResume, cardedCall, failedCall, questionDocked } from '../lib/one-status';
   import { machineAway } from '../lib/machine-away';
   import { textRevision } from '../lib/text-revisions';
+  import { messageChoices } from '../lib/unasked-choices';
+  import { focusComposer } from '../lib/focus';
+  import UnaskedChoices from './UnaskedChoices.svelte';
+  import { composerShown } from '../lib/composer-reach';
 
   /**
    * An assistant or system message in the timeline: the model that wrote it,
@@ -91,7 +120,7 @@
     return message.parts.findLastIndex(part => part.type === 'text');
   }
 
-  const turn = $derived(store.openThread?.turns.find((turn) => turn.id === message.turnId));
+  const turn = $derived(turnById(store.openThread?.turns, message.turnId));
   const execution = $derived(turn?.execution);
   /**
    * The model that answered in the thread's place when its own refused the
@@ -100,9 +129,16 @@
    */
   const answeredBy = $derived.by(() => {
     if (message.role !== 'assistant') return null;
-    const said = (store.openThread?.messages ?? [message]).filter(entry => entry.turnId === message.turnId).flatMap(entry => entry.parts)
-      .findLast(part => part.type === 'notice' && part.notice.kind === 'model_fallback');
-    return said?.type === 'notice' && said.notice.kind === 'model_fallback' ? said.notice.to : null;
+    const list = store.openThread?.messages ?? [message];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const entry = list[i]!;
+      if (entry.turnId !== message.turnId) continue;
+      for (let j = entry.parts.length - 1; j >= 0; j--) {
+        const part = entry.parts[j]!;
+        if (part.type === 'notice' && part.notice.kind === 'model_fallback') return part.notice.to;
+      }
+    }
+    return null;
   });
   const nameModel = (id: string) => execution ? modelLabel(store, execution.providerId, execution.accountId, id) : id;
   /** The failed call the error card already says: its line drops its exit code (`cardedCall`). */
@@ -149,6 +185,16 @@
   const toolRunning = $derived(message.parts.some(part => part.type === 'tool' && part.status === 'running') ||
     latestInTurn && store.openThread?.messages.some(current => current.turnId === message.turnId && current.role === 'assistant' && current.parts.some(part => part.type === 'tool' && part.status === 'running')));
   const isBackground = (toolId: string) => store.openThread?.background?.some((task) => task.toolId === toolId) ?? false;
+  /**
+   * The choices the agent made unasked, from every settled part of the message:
+   * one note under its body, drawn by the row that draws the message's end.
+   */
+  const choices = $derived(end === message.parts.length && !(slice && from === end - 1 && slice.end !== undefined) ? messageChoices(message) : []);
+  const composes = composerShown();
+  const takeOther = (other: string) => {
+    store.appendComposerText(threadId, fill(strings.chat.choices.prompt, { other }));
+    focusComposer({ typing: true });
+  };
   // A proposed plan is read from its call's input: a page that cut it is completed at once.
   $effect(() => {
     for (let at = from; at < end; at += 1) {
@@ -188,8 +234,7 @@
     {#if run.kind === 'memory'}
       <!-- Never built here (no events go in): a memory stop is machine news for the corner. -->
     {:else if run.kind === 'activity'}
-      {@const activity = run.indices.map((at) => message.parts[at]).filter((part): part is ActivityPart => part?.type === 'tool' || part?.type === 'thinking' || part?.type === 'permission')}
-      {@const compactions = run.indices.map((at) => message.parts[at]).filter((part): part is CompactionPart => part?.type === 'compaction')}
+      {@const { activity, compactions } = runSlices(run, message.parts)}
       {@const lastAt = run.indices.at(-1) ?? -1}
       {@const tail = message.parts[lastAt]}
       {@const thinkingLive = message.state === 'streaming' && lastAt === message.parts.length - 1 && tail?.type === 'thinking' && tail.finishedAt == null}
@@ -365,6 +410,7 @@
     {/if}
     {/if}
   {/each}
+  {#if choices.length}<div class="part" data-kind="choices"><UnaskedChoices {choices} onpick={composes() ? takeOther : undefined} /></div>{/if}
 </div>
 
 <style>

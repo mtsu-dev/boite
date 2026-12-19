@@ -50,7 +50,8 @@ export function scanRecall(db: Database, scan: RecallScan): RecallRow[] {
       (k.thread_id = ?2 AND k.created_at < ?3)
       OR (k.role = 'assistant' AND k.thread_id IN (SELECT value FROM json_each(?4))
         AND NOT EXISTS (SELECT 1 FROM messages later WHERE later.thread_id = m.thread_id AND later.turn_id = m.turn_id
-          AND later.role = 'assistant' AND later.created_at > m.created_at))
+          AND later.role = 'assistant' AND later.created_at > m.created_at
+          AND NOT (json_array_length(later.parts) = 1 AND json_extract(later.parts, '$[0].type') IN ('artifact', 'file'))))
     )
     ORDER BY messages_fts.rowid DESC LIMIT ?5`).all(match, scan.own?.threadId ?? '', before ?? -1, JSON.stringify(scan.desk), SCAN_MAX);
   return rows.flatMap(row => {

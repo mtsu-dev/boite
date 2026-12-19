@@ -13,7 +13,8 @@ Look at the machine name before changing a setting for its agents.
 | [Session import](conversations.md#import-a-claude-code-or-codex-session) opens an existing Claude Code or Codex session. | [Background compaction](context.md#automatic-compaction) can summarize a copy while you work. |
 | [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
 | [Design canvas](design.md) opens artboards in the panel. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
-| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
+| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Choices you didn't ask for](#choices-you-didnt-ask-for) puts a note under an answer when the agent picked something for you. |
+| [Project categories](#project-categories) sorts your projects into folds you name, in the custom order. | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 
 ## Where they exist
 
@@ -42,20 +43,60 @@ Changing a switch on the phone gives it a local override.
 
 ## New conversation background
 
-An animated scene plays behind the empty new conversation screen, drawn in thin
-dark lines around the heading and the message box: a wire tunnel, a tunnel of
-characters, contour lines or a belt of wire crates. It follows your theme and
-accent colour, and stays dim around the heading so the words remain easy to
-read.
+Choose a scene for the empty conversation screen on this device. The
+background uses your theme and accent colour. Move your pointer or tap the
+scene to interact with it. For example, tap the lake to make ripples or
+brush the leaves aside in Park.
 
-1. In Settings, Experiments, turn on New conversation background.
-2. In Settings, Appearance, pick it under New conversation background: Off,
-   Random or one of the four scenes. Random draws a scene each time the
-   screen opens, and may draw the same one again.
+1. In Settings > Experiments, turn on New conversation background.
+2. In Settings > Appearance, find New conversation background. Pick a
+   thumbnail from Neon, Lake, Park, Silk, Dial, Swell, Chrome, Aqua,
+   Memory, Riviera and Echoes.
+3. Choose Random to draw a scene each time the screen opens, or Off to
+   leave the background empty. Random can pick the same scene twice.
 
-The pick belongs to the device. A device that asks for reduced motion gets a
-still picture. On a device whose browser cannot draw it, the screen stays as
-it was.
+The scene disappears when you send a message. If your device asks for
+reduced motion, Boite shows a still picture.
+
+## Project categories
+
+Sort your projects into categories you name, then fold the ones you are not
+working on. Categories replace Working, Inactive and No conversations in the
+custom order. The recent order does not change.
+
+1. In Settings > Experiments, turn on Project categories.
+2. In the Projects view, choose Custom order in the display options.
+3. Open a project's menu, then Category > New category, and type a name.
+
+- **Place a project:** open its menu and pick a category under Category, or
+  No category to take it out. On a computer you can also drag the project
+  onto a category's name.
+- **Fold a category:** click its name. A folded category shows how many
+  projects it holds and the mark of the most urgent conversation inside, for
+  example one waiting for you. Each device remembers its own folds.
+- **Rename, move or delete a category:** use the button beside its name, or
+  right-click the name. Move up and Move down change the order. On a computer
+  you can also drag the name. Deleting a category keeps its projects and puts
+  them back above the categories.
+
+Projects in no category sit above the categories. Archived projects keep
+their shelf at the bottom. Group working conversations still folds the
+working conversations inside each project. Group inactive projects is hidden
+while categories are shown.
+
+Categories are saved on the machine that holds the projects, so your phone
+and your other computers see the same ones. On the phone, use the menus:
+dragging is not available there. With several machines in the list, two
+categories with the same name, ignoring case, show as one.
+
+Agents can manage categories too, for example:
+
+```sh
+boite projects categories
+boite projects category add Focus
+boite projects category set <project> Focus
+boite projects category clear <project>
+```
 
 ## Codex Computer Use
 
@@ -64,6 +105,27 @@ apps through its Codex Computer Use instead of a virtual desktop. Turn on
 Computer Use in the ChatGPT app first, then Codex Computer Use here. Each app
 an agent uses asks you on a card first. On Windows the agent takes the mouse
 and keyboard while it acts. Details: [devices](devices.md#codex-computer-use).
+
+## Choices you didn't ask for
+
+An agent sometimes settles something you left open: it reads an ambiguous
+request one way, leaves part of the work out, adds a behaviour or skips a
+step. With this switch on, the machine's agents end such an answer with a short
+list of those choices, three at most, and only the ones that change what you
+get. Under the answer a small pill counts them, such as 2 choices you didn't
+ask for. Press it to see each choice beside the other reading the agent
+turned down. Pressing an other reading writes "Take the other reading: ..."
+in the message box without sending it, so you can send it or change it first.
+An answer where the agent chose nothing unasked shows no pill.
+
+1. In Settings, Experiments, under For agents, turn on Choices you didn't ask
+   for.
+2. New conversations get the instruction, open ones when their agent next
+   starts a fresh session. You can reword it in Settings, Boite instructions.
+
+Turning the switch off stops the instruction. Notes already written stay
+under their answers. Searching a conversation also finds the words of a closed
+note and opens it.
 
 ## Dexter pointer
 

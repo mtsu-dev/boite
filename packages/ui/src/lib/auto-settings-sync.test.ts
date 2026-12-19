@@ -82,11 +82,14 @@ test('a failed copy reports its stage and the next change retries, and the home 
     ? Promise.reject(new Error('target unavailable')) : call<RpcMethodName>(method, params));
   home('source');
   await vi.waitFor(() => expect(target.store.error).toContain('target unavailable'));
+  target.store.reportError('Other', 'major', 'other');
   spy.mockRestore();
   expect(sync.source(source)).toBeUndefined();
   expect(sync.source(target)).toBe(source);
   await source.store.client!.call('settings.set', { muteAgents: false });
   await vi.waitFor(() => expect(target.store.settings?.asyncQuestions).toBe(false));
+  expect(target.store.error).toBe('Other');
+  target.store.recovered('other');
   expect(target.store.error).toBeNull();
 });
 

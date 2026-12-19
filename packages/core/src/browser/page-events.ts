@@ -19,6 +19,8 @@ export interface WatchedPage {
   requests: Map<string, string>;
   /** The page's own calls still loading, by request id: when each began. */
   loading: Map<string, number>;
+  /** When the last of them ended: a page acts on an answer a moment after it arrives. */
+  callEnded: number;
 }
 
 /** The calls an action waits for: what a page fetches or navigates to, not images, scripts or a stream it keeps open. */
@@ -26,6 +28,14 @@ const AWAITED = new Set(['Document', 'Fetch', 'XHR']);
 /** A call still loading after this long is a long poll or a stuck server: an action no longer waits for it. */
 const FRESH_MS = 1500;
 const LOADING_MAX = 200;
+
+/** How long after a call ends an action still waits, for what the page does with the answer. */
+const CALL_TAIL_MS = 100;
+
+/** The calls an action waits for: those of `loading` that began within `FRESH_MS`, and one that just ended. */
+export function busyCalls(tab: Pick<WatchedPage, 'loading' | 'callEnded'>, now = Date.now()): number {
+  return freshCalls(tab.loading, now) + (now - tab.callEnded < CALL_TAIL_MS ? 1 : 0);
+}
 
 /** How many of `loading` began within `FRESH_MS` of `now`; older ones are forgotten. */
 export function freshCalls(loading: Map<string, number>, now = Date.now()): number {
@@ -208,7 +218,7 @@ export function watchPage(
   });
   on('Network.loadingFinished', ({ requestId }) => {
     scripts.delete(requestId);
-    tab.loading.delete(String(requestId));
+    if (tab.loading.delete(String(requestId))) tab.callEnded = Date.now();
   });
   on('Network.responseReceived', params => {
     const { status, statusText, url } = params.response as { status: number; statusText?: string; url: string };
@@ -230,7 +240,7 @@ export function watchPage(
   on('Network.loadingFailed', params => {
     const state = scripts.get(params.requestId);
     scripts.delete(params.requestId);
-    tab.loading.delete(String(params.requestId));
+    if (tab.loading.delete(String(params.requestId))) tab.callEnded = Date.now();
     if (params.canceled) return;
     if (state) {
       state.failedScripts++;

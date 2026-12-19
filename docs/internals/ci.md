@@ -90,12 +90,9 @@ validations with a verdict passed, over 12 hours at most, and the failed ones.
 A group passed when its run did and failed when one of its jobs did, or went
 over its time limit: GitHub reports that job as cancelled, first of its run,
 with an annotation the script reads. Any other cancelled run, rebuilt behind
-another group's failure, has no verdict. Under 80 % the queue is frozen: only pull requests that fix a test or
-CI (`test:`, `ci:` or `fix(ci):` titles) enter it, and the others wait, green
-or not, until the rate is back. Fewer than 5 verdicts are no rate and leave it
-open. From 2026-12-15 to 2026-12-17, 53 of the 210 groups that reached a
-verdict passed, 83 % of the 47,495 runner minutes went to groups that did not
-merge, and feature pull requests kept entering. With `--flaky`, the script
+another group's failure, has no verdict. The script reports a pass rate
+once it has at least 5 verdicts. The rate is informational and never limits
+which pull requests enter the queue. With `--flaky`, the script
 also lists the tests that passed on their [retry](#run-modes-and-platforms) in
 those validations, most frequent first: each is a test to fix. GitHub keeps
 ten warnings a step, so a shard with more of them counts short.
@@ -616,7 +613,13 @@ Mac cut `acp.test.ts` at its 300 s deadline after 188 of its 191 tests (run
 47236302185, attempt 1), and the rerun passed in 296 s. `acp-paused-queue.test.ts`
 took the paused-queue family, 45 tests and 131 s of those 296 s (44 to 51 % of
 the old file on every runner), with the helpers both files use in `acp-fixture.ts`;
-the record splits the same way until a refresh. On 2026-12-16 the Intel Mac
+the record splits the same way until a refresh. On 2026-12-18 the Intel Mac
+again cut `acp.test.ts` at 300 s (runs 50293399005 and 50362188568).
+`acp-queued-input.test.ts` now runs the parallel tool and queued delivery
+scenarios. Until a refresh, each runner splits the old file's weight by the
+share of test time these scenarios took in run 50373973531 (32 to 39 %).
+
+On 2026-12-16 the Intel Mac
 reached the deadline in `pi.test.ts`, recorded at 198 s there (run 49931743876).
 Its 195 tests now run in five files sharing `pi-fixture.ts`: `pi.test.ts` keeps
 the catalogs, settings and launch checks, `pi-driver.test.ts` the prompts,
@@ -1142,8 +1145,7 @@ its summary.
 - Diagnose a failed job before retrying it; with the head unchanged, rerun only
   the failed jobs. A merge-queue failure removes the PR
   ([merge queue](#merge-queue)): its owner fixes it like any failure, or shows
-  the test is flaky, then merges again; never unread, and only test and CI
-  fixes while the queue is frozen.
+  the test is flaky, then queues it again.
 - Merge the base only when a conflict or a dependency requires it.
 - Done means required checks pass, the automatic review of the current head
   has finished (or the head only answers a review with no critical or major

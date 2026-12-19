@@ -20,7 +20,7 @@ const WORKER = '/sw.js';
 const RPC_PATH = '/rpc';
 const ASSETS_PREFIX = '/assets/';
 /** How long a navigation waits on the core before the cached shell is served instead. */
-const SHELL_PATIENCE_MS = 2500;
+const SHELL_PATIENCE_MS = 600;
 /** Notification words in the user's language, written by the page; outside the `boite-ui-` caches `activate` deletes. */
 const WORDS_CACHE = 'boite-notify';
 const WORDS_PATH = '/notification-words';
@@ -131,7 +131,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.pathname.startsWith(ASSETS_PREFIX) || url.pathname.startsWith('/fonts/') || url.pathname.startsWith('/icons/')) {
-    event.respondWith(assetFromCacheFirst(request));
+    event.respondWith(assetFromCacheFirst(event));
   }
 });
 
@@ -179,12 +179,13 @@ self.addEventListener('push', (event) => {
     const threadId = typeof payload.threadId === 'string' ? payload.threadId : null;
     // Sent by another machine of the group through this one: the thread is on that machine.
     const core = typeof payload.core === 'string' && /^[0-9a-f]{64}$/.test(payload.core) ? payload.core : null;
+    const request = typeof payload.tag === 'string' && payload.kind && /^(?:[a-f0-9]{16}:)?request-(.+)$/.exec(payload.tag);
     const word = typeof payload.label === 'string' ? fillWord(await notificationWord(payload.label), payload.values) : null;
     const body = word || (typeof payload.body === 'string' ? payload.body : '');
     await self.registration.showNotification(typeof payload.title === 'string' ? payload.title : 'Boite', {
       body,
       icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
-      tag: threadId ? (core ? `thread-${core}-${threadId}` : `thread-${threadId}`) : typeof payload.tag === 'string' ? payload.tag : 'boite-update',
+      tag: request ? JSON.stringify(['request', core ?? '', request[1]]) : threadId ? (core ? `thread-${core}-${threadId}` : `thread-${threadId}`) : typeof payload.tag === 'string' ? payload.tag : 'boite-update',
       // A limit alert belongs to no thread: its tap opens Limits on the machine that sent it.
       data: payload.kind === 'limits' ? (core ? { limits: true, core } : { limits: true }) : core ? { threadId, core } : { threadId }
     });
@@ -277,16 +278,20 @@ async function openOrTell(url, message) {
  * A file under `/assets/` carries its content hash in its name, so the copy in
  * the cache is the file. A new build asks for new names and stores those.
  */
-async function assetFromCacheFirst(request) {
-  const cache = await caches.open(CACHE);
-  const cached = await cache.match(request);
-  if (cached) return cached;
+async function assetFromCacheFirst(event) {
+  const { request } = event;
+  let cache = null;
+  try {
+    cache = await caches.open(CACHE);
+    const cached = await cache.match(request);
+    if (cached) return cached;
+  } catch { /* Storage unavailable: fall through to network. */ }
 
   const response = await fetch(request);
   // Only a whole 200 is worth keeping: a 206 or an opaque answer would be
-  // replayed later as if it were the entire file.
-  if (response.status === 200 && response.type === 'basic') {
-    await cache.put(request, response.clone());
+  // replayed later as if it were the entire file. A full disk must never fail a 200 load.
+  if (cache && response.status === 200 && response.type === 'basic') {
+    event.waitUntil(cache.put(request, response.clone()).catch(() => undefined));
   }
   return response;
 }

@@ -30,14 +30,23 @@ export class LoadPace {
     private readonly idleMs: number,
     /** False never ticks (`ProcRegistryOptions.loadSampling`). */
     sampling = true,
+    /** When provided and false, the timer disarms until `hurry()` wakes it. */
+    private readonly active?: () => boolean,
   ) {
-    if (sampling) this.arm(fastMs);
-    else this.closed = true;
+    if (sampling) {
+      if (!active || active()) this.arm(fastMs);
+    } else {
+      this.closed = true;
+    }
   }
 
   /** Something started working: the next tick comes at the fast pace, not after an idle wait. */
   hurry(): void {
-    if (this.closed || this.timer === null) return;
+    if (this.closed) return;
+    if (this.timer === null) {
+      this.arm(this.fastMs);
+      return;
+    }
     if (this.dueAt - Date.now() > this.fastMs) this.arm(this.fastMs);
   }
 
@@ -53,7 +62,7 @@ export class LoadPace {
     this.timer = setTimeout(() => {
       this.timer = null;
       try { this.tick(); }
-      finally { if (!this.closed) this.arm(this.fast() ? this.fastMs : this.idleMs); }
+      finally { if (!this.closed && (!this.active || this.active())) this.arm(this.fast() ? this.fastMs : this.idleMs); }
     }, delayMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
   }

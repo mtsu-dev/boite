@@ -41,7 +41,7 @@ import { machineName } from './paths.ts';
 import { findChromium, showIdentity } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
 import { TabRecorder } from './browser/recorder.ts';
-import { errorDocument, freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
+import { errorDocument, busyCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
 import { BrowserHost } from './browser/host.ts';
 import { BrowserEngines } from './browser/engines.ts';
 import { addProfile, importedProfile, profileName, pruneProfiles } from './browser/profiles.ts';
@@ -57,7 +57,7 @@ import { readsConsole } from './browser/page-runtime.ts';
 import { linked, sleepState, TabSleep } from './browser/sleep.ts';
 import { TabsJoining } from './browser/joining.ts';
 import { BrowserPopups } from './browser/popups.ts';
-import { refusePasskeys } from './browser/passkeys.ts';
+import { PagePasskeys, passkeyCommand } from './browser/passkey-requests.ts';
 import { BrowserDownloads } from './browser/downloads.ts';
 import { BrowserRecipes } from './browser/recipes.ts';
 import { historyChallenge, settleChallenge } from './browser/challenge.ts';
@@ -182,9 +182,9 @@ export class AgentBrowser {
     return oldest;
   }
 
-  /** What keeps a tab awake with no command running: a viewer, a recording. Its conversation's running turn does too, for a while (`sleep.ts`). */
+  /** What keeps a tab awake with no command running: a viewer, a recording, a passkey request. Its conversation's running turn does too, for a while (`sleep.ts`). */
   #held(tab: Tab): boolean {
-    return !!tab.recorder?.running || this.#remote.watching(tab.id);
+    return !!tab.recorder?.running || this.#remote.watching(tab.id) || !!tab.passkeys?.pending;
   }
 
   /**
@@ -207,10 +207,7 @@ export class AgentBrowser {
   }
 
   #wakeThread(threadId: ThreadId): void {
-    for (const id of this.#threads.get(threadId)?.order ?? []) {
-      const tab = this.#tabs.get(id);
-      if (tab) void this.#sleep.use(tab, async () => {}).catch(() => {});
-    }
+    for (const tab of this.#tabsOf(threadId)) void this.#sleep.use(tab, async () => {}).catch(() => {});
   }
 
   // ---------- conversations and their tabs ----------
@@ -228,7 +225,7 @@ export class AgentBrowser {
       const tab = this.#tabs.get(id);
       if (!tab) return [];
       const health = tab.health?.();
-      return [{ tabId: id, url: tab.url, title: tab.title, profile: tab.engine.profile, profileName: profileName(this.#core.settings.get(), tab.engine.profile), active: id === state.active, ...(tab.engine.hosted ? { view: tab.targetId } : {}), ...(tab.stuck ? { stuck: { action: tab.stuck.action, since: tab.stuck.since } } : {}), ...(health ? { health } : {}) }];
+      return [{ tabId: id, url: tab.url, title: tab.title, profile: tab.engine.profile, profileName: profileName(this.#core.settings.get(), tab.engine.profile), active: id === state.active, ...(tab.engine.hosted ? { view: tab.targetId } : {}), ...(tab.stuck ? { stuck: { action: tab.stuck.action, since: tab.stuck.since } } : {}), ...(health ? { health } : {}), ...(tab.passkeys?.pending ? { passkey: tab.passkeys.pending } : {}) }];
     });
   }
 
@@ -248,6 +245,8 @@ export class AgentBrowser {
     const thread = this.#core.threads.require(threadId);
     if (thread.archived) throw refused('the agent browser needs an active conversation');
   }
+
+  #tabsOf(threadId: ThreadId): Tab[] { return (this.#threads.get(threadId)?.order ?? []).flatMap(id => this.#tabs.get(id) ?? []); }
 
   #tabOf(threadId: ThreadId, tabId?: string): Tab {
     if (tabId !== undefined && (typeof tabId !== 'string' || !TAB_ID.test(tabId))) throw refused('browser tabId must come from browser status or open');
@@ -282,13 +281,13 @@ export class AgentBrowser {
     const { sessionId } = await engine.cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
     const tab: Tab = {
       id: replacing?.id ?? `browser:${crypto.randomUUID()}`, threadId, engine, targetId, sessionId, url, title: replacing?.title ?? '', titled: 0,
-      viewport: null, sizing: 'free', fitted: replacing?.fitted ?? null, colorScheme: 'system', diagnostics: [], dropped: 0, history: [], requests: new Map(), loading: new Map(), network: null,
+      viewport: null, sizing: 'free', fitted: replacing?.fitted ?? null, colorScheme: 'system', diagnostics: [], dropped: 0, history: [], requests: new Map(), loading: new Map(), callEnded: 0, network: null,
       recorder: null, discarded: false, frame: null, screen: screenTurns(), off: [], frames: new Set(), acting: false, actor: null, stuck: null, sleep: sleepState(!engine.hosted),
       page: {
         session: sessionId,
         send: (method, params = {}, timeoutMs) => engine.cdp.send(method, params, sessionId, timeoutMs),
         dialogs: [], dialogPolicy: { accept: true, text: null }, downloads: 0,
-        busy: () => freshCalls(tab.loading),
+        busy: () => busyCalls(tab), asking: () => tab.passkeys?.pending?.id,
       },
     };
     const on = (method: string, listener: (params: Record<string, unknown>) => void) =>
@@ -305,8 +304,9 @@ export class AgentBrowser {
     on('Page.frameNavigated', params => { const frame = params.frame as { id: string }; if (tab.frames.size < 500) tab.frames.add(String(frame.id)); });
     // A frame moving to another process (`swap`) is still the page's: only a removed one goes.
     on('Page.frameDetached', params => { if (params.reason !== 'swap') tab.frames.delete(String(params.frameId)); });
-    // Before its first request: a windowed browser's identity, and passkey requests refused at once (`browser/passkeys.ts`).
-    await Promise.all([showIdentity(engine.cdp, engine.identity, sessionId), !engine.hosted && refusePasskeys(tab, this.#core.logs)]);
+    // Before its first request: a windowed browser's identity, and passkey requests waiting for an answer (`browser/passkey-requests.ts`).
+    if (!engine.hosted) tab.passkeys = new PagePasskeys(tab, this.#core.logs, () => { if (this.#tabs.get(tab.id) === tab) this.#changed(threadId, true); });
+    await Promise.all([showIdentity(engine.cdp, engine.identity, sessionId), tab.passkeys?.start()]);
     // Only `browser network` reads response bodies (`Network.getResponseBody`): until it starts, Chromium keeps none for this tab.
     await Promise.all([
       engine.cdp.send('Page.enable', {}, sessionId).then(() => engine.cdp.send('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId).catch(() => {})),
@@ -469,7 +469,8 @@ export class AgentBrowser {
     if (params.tabId !== undefined && (typeof params.tabId !== 'string' || !TAB_ID.test(params.tabId))) throw refused('browser tabId must come from browser status or open');
     if (this.#closed) throw refused('the core is shutting down');
     this.#watch();
-    if (READS.has(action.kind)) return Promise.resolve().then(() => this.#run(threadId, params.tabId, action, null));
+    // A passkey answer never waits behind a command that waits for the page it answers.
+    if (READS.has(action.kind) || action.kind === 'passkey') return Promise.resolve().then(() => this.#run(threadId, params.tabId, action, null));
     const previous = this.#queues.get(threadId) ?? Promise.resolve();
     let at = performance.now(); // Reset when the command runs: the wait behind the thread's previous one is not its time.
     const run = previous.catch(() => {}).then(() => {
@@ -552,11 +553,7 @@ export class AgentBrowser {
 
   /** The current tab is the last window a page opened: a command that names no tab waits for those still joining. */
   async #joined(threadId: ThreadId): Promise<void> {
-    const engines = new Set<Engine>();
-    for (const id of this.#threads.get(threadId)?.order ?? []) {
-      const engine = this.#tabs.get(id)?.engine;
-      if (engine && !engine.hosted) engines.add(engine);
-    }
+    const engines = new Set(this.#tabsOf(threadId).map(tab => tab.engine).filter(engine => !engine.hosted));
     await this.#popups.adoptListed(threadId, engines);
     await this.joining.windows(threadId);
     this.#require(threadId);
@@ -589,6 +586,7 @@ export class AgentBrowser {
       case 'recipe-save': return { value: this.#recipes.save(action) };
       case 'recipe-delete': this.#recipes.delete(action.name); return { value: { ok: true } };
       case 'recipe-result': return { value: this.#recipes.result(action.name, action.ok, action.error) };
+      case 'passkey': return passkeyCommand(this.#tabsOf(threadId), action, (tab, run) => this.#sleep.use(tab, run));
       case 'open': {
         // agent-browser's `open` drives the current tab; a named profile opens a tab of its own.
         if (action.reuse && action.profile === undefined) await this.#joined(threadId);
@@ -731,9 +729,7 @@ export class AgentBrowser {
       case 'preset': {
         const size = browserPresetSize(action.preset, action.orientation);
         await this.#resize(tab, size, 'pinned');
-        this.#remote.stale(tab);
-        await this.#settle(tab);
-        return done(size);
+        this.#remote.stale(tab); await this.#settle(tab); return done(size);
       }
       case 'appearance':
         await setAppearance(tab, action.colorScheme);
@@ -804,9 +800,8 @@ export class AgentBrowser {
 
   /** A turn that ran has ended: a recording its agent left running is stopped and thrown away. */
   async #discardRunning(threadId: ThreadId): Promise<void> {
-    for (const id of this.#threads.get(threadId)?.order ?? []) {
-      const tab = this.#tabs.get(id);
-      if (!tab?.recorder?.running) continue;
+    for (const tab of this.#tabsOf(threadId)) {
+      if (!tab.recorder?.running) continue;
       const recorder = tab.recorder; tab.recorder = null; tab.discarded = true;
       await recorder.dispose();
     }
@@ -844,6 +839,12 @@ export class AgentBrowser {
   remoteWatch(params: RpcParams<'browser.remoteWatch'>, connection: Connection): Promise<{ ok: true }> { return this.#remote.remoteWatch(params, connection); }
   remoteInput(params: RpcParams<'browser.remoteInput'>, connection: Connection): Promise<RpcResult<'browser.remoteInput'>> { return this.#remote.remoteInput(params, connection); }
   remoteSelection(params: RpcParams<'browser.remoteSelection'>, connection: Connection): Promise<RemoteBrowserSelection> { return this.#remote.remoteSelection(params, connection); }
+  /** A viewer refuses a passkey request, as closing Chrome's dialog would. */
+  async remotePasskeyCancel({ threadId, requestId }: RpcParams<'browser.remotePasskeyCancel'>, connection: Connection): Promise<{ ok: true }> {
+    this.#remote.viewer(threadId, connection);
+    await passkeyCommand(this.#tabsOf(threadId), { kind: 'passkey', decision: 'cancel', requestId }, (_tab, run) => run());
+    return { ok: true };
+  }
 
   /** Captures, size changes (`strict`) and reads of the page's size (`strict`) take turns: see `takeTurn` in `browser/frames.ts`. */
   #screen<T>(tab: Tab, run: () => Promise<T>, strict = false): Promise<T> {
@@ -871,12 +872,7 @@ export class AgentBrowser {
   /** The conversation was archived or removed: its tabs close, its recordings with them. */
   release(threadId: ThreadId): void {
     this.#downloads.release(threadId);
-    const state = this.#threads.get(threadId);
-    if (!state) return;
-    for (const id of [...state.order]) {
-      const tab = this.#tabs.get(id);
-      if (tab) void this.#closeTab(tab);
-    }
+    for (const tab of this.#tabsOf(threadId)) void this.#closeTab(tab);
   }
 
   /** The desktop app of this machine hosts new tabs from now on (`browser/host.ts`). */

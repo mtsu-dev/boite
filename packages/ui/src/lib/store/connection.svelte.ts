@@ -137,10 +137,10 @@ export class Connection {
     const connecting = s.connect();
     try {
       if (await Promise.race([connecting, late]) !== 'late') return;
-      s.error = strings.machines.timeout;
+      s.reportError(strings.machines.timeout, 'major', 'connection');
       // A handshake that fails after the wait says why in its own words; the screen keeps saying it did not answer.
       void connecting.then(() => {
-        if (client !== null && this.ctx.currentClient(client, generation) && client.state !== 'ready' && s.error !== null) s.error = strings.machines.timeout;
+        if (client !== null && this.ctx.currentClient(client, generation) && client.state !== 'ready' && s.error !== null) s.reportError(strings.machines.timeout, 'major', 'connection');
       }, () => undefined);
     } finally {
       clearTimeout(timer);
@@ -284,7 +284,6 @@ export class Connection {
     this.paired = paired;
     // Keep the recovery form mounted during a new handshake with this machine.
     this.pairingRequired = repairing;
-    this.ctx.store.error = null;
     this.localCore = endpoint.local === true;
     this.#keyless = endpoint.token === '' && endpoint.grant === undefined && endpoint.ticket === undefined && endpoint.signs === undefined;
     let key = endpoint.token;
@@ -367,7 +366,7 @@ export class Connection {
         this.environments = revokeEnvironment(url, key);
         this.connection = 'closed';
         this.pairingRequired = true;
-        this.ctx.store.error = strings.errors.revoked;
+        this.ctx.store.reportError(strings.errors.revoked, 'major', 'connection');
       },
       clientName: desktopShell() ? 'shell' : 'pwa',
       version: UI_VERSION,
@@ -549,9 +548,9 @@ export class Connection {
     const lost = client.state === 'closed' || client.state === 'idle' && this.connection === 'closed';
     if (lost && await this.#followLocalCore(client) !== 'same') return;
     try {
-      s.error = null;
       const core = await client.connect(admit);
       if (!this.ctx.currentClient(client, generation)) return;
+      s.recovered('connection');
       this.core = core;
       // The primary machine's build decides which experiments exist; a client that reports no state says it here.
       heardBuild(s, core.version);
@@ -574,7 +573,7 @@ export class Connection {
       if (error instanceof RpcFailure && error.code === RpcErrorCode.Unauthorized && !this.localCore) {
         this.#authenticationFailed(error);
       }
-      else this.ctx.fail(error);
+      else this.ctx.fail(error, 'connection');
     }
   }
 
@@ -617,8 +616,8 @@ export class Connection {
     const s = this.ctx.store;
     // A first connection catches the rejection after onRevoked has explained it.
     // A refused grant keeps its own error; attachEndpoint cleared the old notice.
-    if (this.#keyless) s.error = strings.errors.unpaired;
-    else if (s.error !== strings.errors.revoked && s.error !== error.message) this.ctx.fail(error);
+    if (this.#keyless) s.reportError(strings.errors.unpaired, 'major', 'connection');
+    else if (s.error !== strings.errors.revoked && s.error !== error.message) this.ctx.fail(error, 'connection');
   }
 
   /** Point the UI at another core, from the Settings page. It stays remembered. */
@@ -857,7 +856,11 @@ export class Connection {
       slice(secretRead.promise, rows => secretRead.apply(rows), secretRead.cancel),
       ...(reopened ? [reopened] : [])
     ];
+    void Promise.all([permissionRead.promise, questionRead.promise, secretRead.promise]).then(() => {
+      if (current()) this.ctx.layout.reconcile(current);
+    }, () => { /* An incomplete list cannot retire notifications. */ });
     const secondary = [
+      slice(this.ctx.projects.readProjectCategories(client), () => {}),
       slice(client.call('scheduler.get', {}), value => { if (revisions.scheduler === this.ctx.metadataRevision.scheduler) s.scheduler = value; }),
       slice(s.owner ? client.call('accounts.logins', {}) : Promise.resolve([]), rows => accounts.restoreLogins(rows, loginRevision)),
       slice(client.call('keybindings.get', {}), value => { if (revisions.keybindings === this.ctx.metadataRevision.keybindings) s.keybindings = value; }),

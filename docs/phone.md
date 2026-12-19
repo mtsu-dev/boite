@@ -82,12 +82,17 @@ open the chat. The gear opens [Settings](images/phone/menu.png).
 - Turned sideways, the phone keeps this layout.
 - In Activity, tap a request type to see just those requests. All brings
   back the full list.
-- Beside Done by their agent, Move to Done shows how many finished
-  conversations it will file. A search limits the action to the results.
-  Failures, stopped turns, questions and permissions stay in the list.
+- At the top of Activity, Move to Done shows how many finished
+  conversations and failures it will clear. A search limits the action to
+  the results. Stopped turns, questions and permissions stay in the list.
   Mark news as read applies only to News from Boite.
 - In a conversation the New messages line marks the first unread reply.
   Scroll to the bottom to clear it.
+- Tap a question above the message box to open it. Pick an option or type
+  your answer in the question itself. Back folds it first. You can switch
+  questions and come back to your picks without changing your message draft.
+  Tap Answer to send. Sending stays visible until the machine replies. If
+  the send fails, you can retry with the same choices.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
 - On a narrow phone, the status and time appear below the title. Tap the
@@ -150,13 +155,21 @@ cloud storage and work folders such as `~/.worktrees` remain readable.
    on iOS 16.4 or later), open Settings, General, Notifications, Enable
    notifications. In the Android app, skip to step 3.
 2. Tap Send test notification to check the push service accepts it.
-3. Turn off the kinds you do not want: Approvals, Questions, Finished, Errors
-   and Limits. The choice belongs to this device.
+3. Choose which alerts this phone receives. Approvals, Questions that need
+   an answer to continue, and Direct messages from a mochi start on.
+   The Android app also offers App updates, a silent notice once per version
+   when you can install an update on your channel. Boite respects alerts you
+   already turned off.
+4. Turn on Other questions if you want to hear from agents that can keep
+   working while they wait. Finished, Errors and Limits are also optional.
 
 The app gets the notifications of the machine it was installed from, and
 through it those of every other machine of the group. A finished turn waits
 while you watch that conversation on another device, and reaches the phone at
-most 45 seconds after you stop. Questions and approvals arrive at once.
+most 45 seconds after you stop. Questions and approvals arrive at once
+unless you're already reading the conversation on this phone. If you
+answer elsewhere, the alert clears when the phone gets the answer or
+refreshes the list of requests.
 Opened over plain HTTP, the screen says so first and its switches stay greyed
 out.
 

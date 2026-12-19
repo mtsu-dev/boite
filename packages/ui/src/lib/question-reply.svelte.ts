@@ -19,6 +19,9 @@ import { strings } from './strings';
  * draft as the message it was meant to be. The card can still choose it.
  */
 class QuestionReplies {
+  // The phone's folded question never borrows the message box.
+  compact = $state(false);
+  written = $state<Record<string, string>>({});
   picks = $state<Record<string, string[]>>({});
   ignored = $state<Record<string, true>>({});
   /** The question the dock shows, among several asked without stopping. */
@@ -93,8 +96,10 @@ export function replyTarget(store: Store): QuestionRequest | null {
   const thread = store.openThread?.id;
   if (!thread || store.composerStates[thread]?.editing) return null;
   const held = repliesOf(store);
+
   const open = store.pendingQuestions.filter((question) =>
     question.threadId === thread && question.allowText && !held.ignored[question.id] && (!held.waiting[question.id] || question.id === held.chosen));
+  if (held.compact) return open.find(question => question.id === held.chosen) ?? null;
   const dockedElsewhere = held.docked !== null && (store.pendingSecrets.some(request => request.id === held.docked)
     || store.hostCards.some(card => card.requestId === held.docked)
     || store.pendingQuestions.some((question) => question.id === held.docked && question.threadId !== thread));
@@ -126,7 +131,7 @@ export async function sendAnswer(store: Store, question: QuestionRequest): Promi
   // Read as the press lands: the answer may restart the turn before it comes back.
   const state = replyTarget(store)?.id === question.id ? store.composerStates[question.threadId] : undefined;
   const optionIds = held.picks[question.id] ?? [];
-  const text = state?.text ?? '';
+  const text = state?.text ?? held.written[question.id] ?? '';
   if (state) {
     const ready = readyToSend(store, state, () => store.composerStates[question.threadId]!);
     if (!(typeof ready === 'boolean' ? ready : await ready) || replyTarget(store)?.id !== question.id) return false;
@@ -141,6 +146,7 @@ export async function sendAnswer(store: Store, question: QuestionRequest): Promi
   } finally {
     if (state) state.sending = false;
   }
+  if (held.written[question.id] === text) delete held.written[question.id];
   if (state?.text === text) state.text = '';
   if (state?.attachments === attachments) state.attachments = [];
   if ((held.picks[question.id] ?? []) === optionIds) delete held.picks[question.id];

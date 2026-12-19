@@ -71,7 +71,6 @@
 
 <style>
   .separator { height: 1px; background: var(--color-border); margin: var(--space-1) var(--overlay-row-pad); }
-  /* A section title is read, never tapped: its trimmed label box (`.ui-label`) reaches over the row above, which keeps the tap. */
   .section { padding: var(--space-3) var(--overlay-row-pad) var(--space-2); font-size: var(--text-meta); font-weight: 600; color: var(--color-subtle); pointer-events: none; }
   .section:first-child, :global(.sheet-title) + .section { padding-top: var(--space-1); }
   .section.sheet { padding-top: var(--space-4); }
@@ -96,14 +95,13 @@
   .inline-hint .hint { grid-column: 2; grid-row: 1; }
   .inline-hint .check { grid-column: 3; grid-row: 1; }
   /* A switch row is a menu row's height (44 px under a finger, app.css); a hint grows it. */
-  .item.with-switches.checkable { grid-template-columns: minmax(0, 1fr) 36px; min-height: var(--overlay-row); padding: var(--space-1) var(--space-3); gap: var(--space-2) var(--space-3); }
+  .item.with-switches.checkable { grid-template-columns: minmax(0, 1fr) 36px; column-gap: var(--space-3); }
   .item.with-switches.radio .check { justify-self: center; }
   .with-switches .label { gap: 9px; }
   .with-switches .glyph { margin-right: 0; }
   /* The name leads, its line under it reads as a note: a size and a weight apart, never one block of text. */
   .with-switches .label { font-weight: 500; }
-  /* Its box trimmed to the words: the half line `.ui-label` pulls back would swallow the gap under the name. */
-  .with-switches .hint { margin-block: 0; padding-block: 0; font-size: var(--text-xs); line-height: 1.35; }
+  .with-switches .hint { line-height: 1.35; }
   /* Under the words, past the 14 px icon and its 9 px gap; a row with no icon starts its hint under its name. */
   .with-switches.iconed > .hint { padding-left: 23px; }
   /* The shared switch (app.css), a little smaller in a menu row. */
@@ -114,8 +112,7 @@
   .status-dot[data-tone='neutral'] { background: var(--color-muted-foreground); }
   /* A machine out of reach: the offline ring, as on its list line (MachineOffline). */
   .status-dot[data-tone='offline'] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--color-muted-foreground); }
-  /* A one-line item is as tall as a context menu row; a hint below grows it.
-     Labels are trimmed to their capitals, so the gap keeps descenders off the hint. */
+  /* A one-line item is as tall as a context menu row; a hint below grows it. */
   .separator, .section, .item { flex: none; }
 
   .item {
@@ -123,7 +120,7 @@
     flex-direction: column;
     align-items: flex-start;
     justify-content: center;
-    gap: var(--space-1);
+    gap: 2px var(--space-1);
     height: auto;
     min-height: var(--overlay-row);
     padding: var(--space-1) var(--overlay-row-pad);
@@ -134,10 +131,6 @@
     text-align: left;
     white-space: normal;
   }
-
-  /* A row with a line under its name is a block of two: more air around it than inside it, so the
-     hint reads as its own row's and never as a title over the next one. */
-  .item:has(> .hint):not(.inline-hint) { padding-block: var(--space-2); }
 
   /* Hover fills only where a pointer hovers: under a finger the last row
      touched kept its fill after the sheet opened or the press ended. Keyboard

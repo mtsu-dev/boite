@@ -104,11 +104,11 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   },
   // The projects' icons, file lists and changes, and the composer's skill menu (the list itself is threads.read's).
   'projects.read': {
-    methods: ['projects.icon', 'projects.files', 'brain.commands'],
-    events: ['project.added', 'project.removed', 'project.updated'],
+    methods: ['projects.icon', 'projects.files', 'brain.commands', 'projects.categories'],
+    events: ['project.added', 'project.removed', 'project.updated', 'project.categories'],
   },
-  // Adds a folder as a project, renames or archives one.
-  'projects.write': { methods: ['projects.add', 'projects.archive', 'projects.rename', 'projects.drafts'], events: [] },
+  // Adds a folder as a project, renames or archives one, and groups projects in categories.
+  'projects.write': { methods: ['projects.add', 'projects.archive', 'projects.rename', 'projects.drafts', 'projects.addCategory', 'projects.renameCategory', 'projects.removeCategory', 'projects.orderCategories', 'projects.setCategory'], events: [] },
   'todos.read': { methods: ['todos.list'], events: ['todos.updated'] },
   // Adds, edits, moves and removes cards, a done one included, as the owner would.
   'todos.write': { methods: ['todos.add', 'todos.update', 'todos.remove'], events: [] },
@@ -135,8 +135,8 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
     methods: ['browser.remoteFrame', 'browser.remoteStream', 'browser.remoteSelection', 'browser.remoteStatus', 'devices.list', 'devices.sessions', 'devices.frame', 'devices.screenshot', 'devices.stream', 'windows.list', 'windows.frame'],
     events: ['browser.remoteChanged', 'devices.changed', 'windows.changed'],
   },
-  // Taps, types and opens there, reads the emulator's clipboard, closes what is shown.
-  'screens.write': { methods: ['browser.remoteInput', 'devices.input', 'devices.open', 'devices.close', 'devices.clipboard', 'windows.close'], events: [] },
+  // Taps, types and opens there, refuses a page's passkey request, reads the emulator's clipboard, closes what is shown.
+  'screens.write': { methods: ['browser.remoteInput', 'browser.remotePasskeyCancel', 'devices.input', 'devices.open', 'devices.close', 'devices.clipboard', 'windows.close'], events: [] },
   // This machine's load and usage, the quota readings, the agents installed, settings and shortcuts, read only.
   'status.read': {
     methods: ['resources.usage', 'resources.machine', 'scheduler.get', 'usage.get', 'usage.history', 'quotas.list', 'subscriptionProxy.quotas', 'providers.list', 'settings.get', 'keybindings.get'],

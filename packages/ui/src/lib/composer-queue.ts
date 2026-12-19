@@ -1,6 +1,6 @@
 import { type Attachment, type Message, type MessageId, type PreviewReference } from '@boite/contracts';
 import { readExperiments } from './experiments';
-import { promptText } from './message-display';
+import { promptText } from './answer-text';
 import { secureId } from './secure-id';
 import { runCommandOf, userRunOf } from './user-run';
 import type { Store } from './store.svelte';
@@ -22,6 +22,16 @@ export function emptyBox(state: ComposerState): void {
   state.attachments = [];
   state.previewReferences = [];
   state.paused = false;
+}
+
+/**
+ * A queue drain still shows the batch it is sending. When that send comes back
+ * as one entry at the head of the queue, the batch leaves first, so no saved
+ * snapshot holds both and a reload cannot send the prompts twice.
+ */
+export function takeOutgoing(state: Pick<ComposerState, 'queued' | 'outgoing'>): void {
+  if (state.outgoing) state.queued.splice(0, state.outgoing);
+  state.outgoing = 0;
 }
 
 /**

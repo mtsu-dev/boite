@@ -336,3 +336,20 @@ test('notify-corner pauses its 300 ms poll while hidden and re-places immediatel
     vi.useRealTimers();
   }
 });
+
+test('a phone keeps arriving cards out of a decision when the keyboard takes the timeline', () => {
+  window.innerWidth = 390;
+  const timeline = box('timeline', { top: 60, bottom: 100, width: 390, height: 40 });
+  const composer = box('composer', { top: 100, bottom: 470, width: 390, height: 370 });
+  const card = document.createElement('div');
+  Object.defineProperty(card, 'offsetHeight', { value: 100 });
+  const corner = notifyCorner(card);
+  try {
+    expect(card.dataset.held).toBe('');
+    expect(timeline.dataset.cornerRoom).toBeUndefined();
+    composer.getBoundingClientRect = () => ({ top: 400 } as DOMRect);
+    timeline.getBoundingClientRect = () => ({ top: 60, bottom: 400, height: 340, width: 390, left: 0 } as DOMRect);
+    window.dispatchEvent(new Event('resize'));
+    expect(card.dataset.held).toBeUndefined();
+  } finally { corner.destroy(); }
+});

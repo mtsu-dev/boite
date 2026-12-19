@@ -1,6 +1,6 @@
 import { RpcErrorCode, PREVIEW_REFERENCES_PER_TURN, DESIGN_PIN_REFERENCES_PER_TURN, isDesignPinReference, previewReferencesError, threadActive, type PreviewReference, type RpcParams } from '@boite/contracts';
 import type { Attachment, ExperimentId, Message, MessageId, MessagePart, SentFrom, ThreadId, ThreadSummary, Turn, TurnInFlightData } from '@boite/contracts';
-import { SENDING_PREFIX, sentPrompt } from '../composer-queue';
+import { SENDING_PREFIX, sentPrompt, takeOutgoing } from '../composer-queue';
 import { checkpoint } from '../composer-history';
 import { restorePreviewMentions } from '../preview-mentions';
 import { composerActivity, isComposerActivity } from '@boite/contracts';
@@ -62,16 +62,6 @@ function turnInFlight(error: unknown): TurnInFlightData | null {
   if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.Refused) return null;
   const data = error.data as Partial<TurnInFlightData> | null | undefined;
   return data?.reason === 'turn-in-flight' && data.thread ? data as TurnInFlightData : null;
-}
-
-/**
- * A queue drain still shows the batch it is sending. When that send comes back
- * as one entry at the head of the queue, the batch leaves first, so no saved
- * snapshot holds both and a reload cannot send the prompts twice.
- */
-function takeOutgoing(state: { queued: QueuedPrompt[]; outgoing?: number }): void {
-  if (state.outgoing) state.queued.splice(0, state.outgoing);
-  state.outgoing = 0;
 }
 
 /** The unsent prompt of each thread, and the send path that turns one into a turn. */
@@ -167,6 +157,7 @@ export class Composer {
         clientRequestId: request.id, expectedSelectionVersion: selectionVersion });
       if (!result.accepted && !this.ctx.currentClient(client, clientGeneration)) return null;
       if (this.ctx.currentClient(client, clientGeneration) && result.accepted) {
+        s.recovered('steer:' + request.id);
         this.steerRequests.delete(threadId);
         this.promptFocus = { threadId, turnId, after };
       }
@@ -175,7 +166,7 @@ export class Composer {
       if (!this.ctx.currentClient(client, clientGeneration)) return null;
       // An older core keeps the original end-of-turn queue. An uncertain submission stays paused.
       if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return false;
-      this.ctx.fail(error);
+      this.ctx.fail(error, request ? 'steer:' + request.id : undefined);
       return null;
     }
   }
@@ -326,14 +317,18 @@ export class Composer {
     draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
   }
 
-  /** Add reviewed context to this machine's unsent draft without queuing a turn. */
+  /**
+   * Adds `text` as a paragraph of this machine's unsent draft, caret after it,
+   * without queuing a turn: the draft is kept as a typed one is.
+   */
   appendComposerText(threadId: string, text: string): void {
     if (!text.trim()) return;
-    this.composerStates[threadId] ??= {
-      text: '', attachments: [], queued: [], sending: false, paused: false
-    };
+    const before = this.composerStates[threadId]?.text.trimEnd() ?? '';
+    const value = before ? `${before}\n\n${text}` : text;
+    this.editComposerText(threadId, value);
     const draft = this.composerStates[threadId]!;
-    draft.text = draft.text ? `${draft.text}\n\n${text}` : text;
+    draft.selection = { start: value.length, end: value.length };
+    draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
   }
 
   /**
@@ -462,9 +457,9 @@ export class Composer {
       if (!prepared || !owner() || (s.draft === draft && !this.currentDraftSelection(draft, selection, current))) return null;
       choice = prepared;
     }
-    // A first message no account of its agent can run makes no empty conversation: the draft keeps it, as the core
-    // would refuse the turn (`usableAccountOf`), and the chip beside it offers the sign-in.
-    if (draft && s.accountsOf(choice.providerId).length > 0 && !s.usableAccountOf(choice.providerId, choice.accountId)) {
+    // A first message on a signed-out account makes no empty conversation: the draft keeps it, as the core refuses
+    // the turn rather than run it on another login of the agent, and the chip beside it offers the sign-in.
+    if (draft && s.accountOf(choice.accountId)?.status === 'unauthenticated') {
       const name = s.providerOf(choice.providerId)?.name ?? choice.providerId;
       this.ctx.fail(new LocalizedError(() => fill(strings.errors.signedOut, { name })));
       return null;
@@ -747,6 +742,7 @@ export class Composer {
       const accepted = await this.retryUnanswered(start, client, clientGeneration, threadId, ask, request);
       if (this.ctx.currentClient(client, clientGeneration)) {
         this.ctx.draftStartup.uploads.forget(attachments);
+        s.recovered('send:' + ask.id);
         if (!request) { this.pendingSends.delete(threadId); this.accepted(threadId, accepted); }
         this.promptFocus = { threadId, turnId: accepted.id, after: null };
       }
@@ -859,7 +855,7 @@ export class Composer {
       delete this.staged[threadId];
       return 'sent';
     }
-    this.ctx.fail(error);
+    this.ctx.fail(error, sent ? 'send:' + sent.id : undefined);
     return { failed: this.ctx.reason(error) };
   }
 

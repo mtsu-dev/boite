@@ -165,6 +165,9 @@ describe('server', () => {
     harness.core.activity.tasks(threadId, [{ id: 'done', text: 'Completed task', status: 'completed' }]);
     const activity = harness.core.activity.get(threadId);
     harness.core.threads.deferred.pendingWakes.set(threadId, 'Retain background output');
+    // Let the goal's start and completion reach this socket before observing the rejected prompt.
+    const before = await client.call('threads.get', { threadId });
+    expect(before?.activityControls).toBeNull();
     const seen: string[] = [];
     client.on('message.started', event => { if (event.threadId === threadId) seen.push('message.started'); });
     client.on('message.completed', event => { if (event.threadId === threadId) seen.push('message.completed'); });

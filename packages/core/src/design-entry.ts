@@ -7,7 +7,7 @@ import { Usage } from './cli-args.ts';
 import type { Core } from './core.ts';
 import type { DesignStore } from './design/store.ts';
 import { refused } from './errors.ts';
-import { CORE_VERSION } from './version.ts';
+import { runVersion } from './version.ts';
 
 const DESIGN_METHODS = [
   'design.list', 'design.get', 'design.create', 'design.save',
@@ -42,8 +42,8 @@ export function registerDesignMethods(core: Core): void {
 
 /** `boite design` (`design/cli.ts`), loaded when the command runs. */
 export async function designCli(): Promise<typeof import('./design/cli.ts')> {
-  if ((typeof __BOITE_HAS_DESIGN__ === 'undefined' || __BOITE_HAS_DESIGN__) && featureRuns('design', CORE_VERSION)) {
+  if ((typeof __BOITE_HAS_DESIGN__ === 'undefined' || __BOITE_HAS_DESIGN__) && featureRuns('design', runVersion())) {
     return import('./design/cli.ts');
   }
-  throw new Usage(`boite design: ${experimentRefusal('design', CORE_VERSION) ?? 'Design is not in this build'}`);
+  throw new Usage(`boite design: ${experimentRefusal('design', runVersion()) ?? 'Design is not in this build'}`);
 }

@@ -140,7 +140,7 @@ test('one event per row: a sub-agent shares its parent\'s row only for the same 
   ]);
 });
 
-test('filing finished threads leaves failures and decisions; a read failure stays off the feed', () => {
+test('filing finished threads and failures leaves decisions; a read failure stays off the feed', () => {
   const questions = [{ id: 'q', threadId: 'asks', text: 'Which port?', options: [], createdAt: NOW - 5_000 }] as unknown as QuestionRequest[];
   const permissions = [{ id: 'p', threadId: 'push', toolName: 'Bash', input: { command: 'git push' }, description: null, createdAt: NOW - 5_000 }] as unknown as PermissionRequest[];
   const threads = [
@@ -155,13 +155,13 @@ test('filing finished threads leaves failures and decisions; a read failure stay
   const machine = { id: 'local', store: { pendingQuestions: questions, pendingPermissions: permissions, subagents: () => null } };
   const feed = activityFeed(threads.map(t => ({ machine, thread: t, project: undefined })));
   expect(feed.map(row => row.thread.id).sort()).toEqual(['asks', 'done', 'failed', 'push']);
-  expect(readableThreads(feed)).toEqual(new Map([[machine, [{ threadId: 'done' }]]]));
+  expect(readableThreads(feed)).toEqual(new Map([[machine, [{ threadId: 'failed' }, { threadId: 'done' }]]]));
   // Once read, only the decisions are left.
   const after = activityFeed(threads.map(t => ({ machine, thread: { ...t, unread: false }, project: undefined })));
   expect(after.map(row => [row.thread.id, row.kind]).sort()).toEqual([['asks', 'question'], ['push', 'permission']]);
 });
 
-test('Move to Done leaves a parent listed for its failed sub-agent unread', () => {
+test('Move to Done clears a failed sub-agent and leaves its parent unread', () => {
   const threads = [
     thread('parent', { unread: true, updatedAt: NOW - 1_000 }),
     thread('child', { status: 'error', unread: true, parentThreadId: 'parent' as ThreadSummary['parentThreadId'] })
@@ -169,7 +169,7 @@ test('Move to Done leaves a parent listed for its failed sub-agent unread', () =
   const machine = { id: 'local', store: { pendingQuestions: [], pendingPermissions: [], subagents: () => null } };
   const feed = activityFeed(threads.map(t => ({ machine, thread: t, project: undefined })));
   expect(feed.map(row => [row.thread.id, row.kind, row.section])).toEqual([['parent', null, 'needs'], ['child', 'failed', 'needs']]);
-  expect(readableThreads(feed)).toEqual(new Map());
+  expect(readableThreads(feed)).toEqual(new Map([[machine, [{ threadId: 'child' }]]]));
   expect(stateInbox(threads, [], [], () => null).map(row => [row.threadId, row.kind])).toEqual([['parent', 'failed'], ['child', 'failed']]);
 });
 

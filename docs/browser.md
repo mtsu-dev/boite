@@ -62,8 +62,8 @@ Engine is Chrome.
 
 ## Watch the agent's pages
 
-For the conversation you're viewing, Boite browser in the background
-appears above the conversation list while the agent has tabs open. Select it
+While the agent has tabs open, its name and the active site's hostname
+appear above the message box in that conversation. Select **Open page**
 to see the active tab. The agent can also show a tab when it has something
 to share or needs you to act on the page.
 
@@ -136,10 +136,17 @@ When an agent meets a sign-in page, it may ask you in the chat. The question
 card's Open the page button shows the agent's tab already on that page, or
 opens the page in a new tab of the conversation's browser when there is none.
 
-The agent's browser has no passkey or security key. A site that asks for one,
-such as Microsoft after the email, is refused at once as if you had cancelled:
-choose its other way to sign in, a password or a code. Tabs that run in the
-desktop app's own browser (the App window engine on Windows) are not changed.
+The agent's browser shows no passkey dialog. When a site asks for a passkey,
+its page waits and the panel shows a card over the agent's tab, such as
+"example.com asks to sign in with a passkey" or "example.com wants to make a
+passkey", with the seconds left; a key marks that tab in the tab bar. The
+agent can ask you, then sign in with a passkey you keep in your password
+manager, or let the site make one and keep it there. Cancel refuses the
+request as closing the browser's dialog would: the site then offers its other
+ways to sign in, a password or a code. A request nobody answers is refused
+after 2 minutes, or sooner when the site gives it less time. A request from a frame inside the page, or a sign-in field
+that only suggests passkeys, is refused at once. Tabs that run in the desktop
+app's own browser (the App window engine on Windows) are not changed.
 
 Settings, Browser, Browser profiles lists the profiles:
 

@@ -42,7 +42,7 @@ export const strings = {
       /** The rail's limits button, in its name card under the sentence (LimitsButton.svelte): how long until the first account serves again. */
       limitsBack: 'back in {time}',
       /** Activity's name card: a middle click on the button sends the threads done by their agent to Done without opening it. */
-      middleClickFinished: 'middle-click to send Done by their agent to Done',
+      middleClickFinished: 'middle-click to send Done by their agent to Done and clear the failures',
     }
   }
 } as const;

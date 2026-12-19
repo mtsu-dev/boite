@@ -157,6 +157,8 @@ export interface HarnessUpdate {
    * unpaused, and they resume once it is done. Absent or zero once the updater runs.
    */
   waitingFor?: number;
+  /** Conversations still holding the update on this machine. Absent on older cores. */
+  waitingThreadIds?: string[];
 }
 
 export interface OsProfile {
@@ -250,9 +252,8 @@ export interface ProviderLogin {
 /** How this provider's accounts are kept apart, whatever the OS profile does. */
 export interface ProviderIsolation {
   /**
-   * Every account of this provider gets a directory of its own, the default one
-   * included, so nothing ever reaches the user's own login. Antigravity is the
-   * case: its IDE credentials are never Boite's to use.
+   * Every managed account gets a directory of its own, including the default.
+   * Antigravity only uses a local CLI login when the owner explicitly attaches it.
    */
   alwaysIsolated: boolean;
 }
@@ -498,7 +499,7 @@ export interface ProviderSummary {
   login: false | { kind: 'command' | 'acp' | 'terminal' | 'device' };
   /** Steering implemented by this ACP variant. Availability still depends on its turn. */
   acpSteering?: boolean;
-  /** True when the provider cannot use its default login location. */
+  /** True when managed accounts cannot use the default login location. */
   alwaysIsolated: boolean;
   /**
    * The descriptor's `auth.optional`: the agent runs some models with no

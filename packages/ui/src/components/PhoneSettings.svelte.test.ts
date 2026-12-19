@@ -121,3 +121,15 @@ test('the card reads its own pairings once the connection is ready', async ({ st
   expect(store.connection).toBe('ready');
   expect(read).toHaveBeenCalled();
 });
+
+test('a web phone without an installer only offers alerts it can receive', async ({ store }) => {
+  const enabled = store.notifications;
+  store.notifications = true;
+  const match = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
+  try {
+    component = mount(PhoneSettings, { target: document.body, props: { store, showServerSettings: false } });
+    flushSync();
+    expect(document.querySelector('[data-testid=setting-notification-kind-direct]')).not.toBeNull();
+    expect(document.querySelector('[data-testid=setting-notification-kind-updates]')).toBeNull();
+  } finally { match.mockRestore(); store.notifications = enabled; }
+});

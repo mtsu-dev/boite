@@ -1018,7 +1018,8 @@ The Claude driver loads the SDK's `/core` entry on demand for queries, quota
 reads and protected tools. This entry shares installed dependencies and leaves
 the SDK's unused session helpers out of the core bundle.
 
-Antigravity requires a managed install and always-isolated accounts. Its
+Antigravity uses a managed install for personal sign-in and an explicit
+[CLI account](#gemini-enterprise) for an existing login. Its
 descriptor uses additional fields available to other providers:
 
 - `env`, on an OS profile, is environment every process of the provider gets,
@@ -1307,6 +1308,26 @@ processes and removes the file; when the reload after it fails, the file
 comes back and the provider stays. Accounts and threads stay, and come back when
 the same name is added again. Both methods are the owner's; there is no edit,
 only remove and add.
+
+### Gemini Enterprise
+
+The Antigravity row calls `accounts.add` with `providerId: "antigravity"`
+and `antigravityCli` set to `agy` or its absolute path. After PATH, Boite
+checks `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows and `~/.local/bin/agy` on
+Linux and macOS. An absolute path has no fallback.
+
+The owner may attach one CLI account. Its resolved path is stored with the
+account in the journal and cleared on removal. For interactive sign-in,
+`accounts.loginTerminal` starts the linked executable without arguments in
+the home directory. Linking an existing session skips this step. The status
+reports executable availability only. Probes and turns use
+`agy acp` with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and the CLI's own
+environment. The managed server keeps its isolated settings. Both accounts
+share one provider switch and policy. The CLI alone makes Antigravity
+available, even before a managed install. Only managed accounts use the
+Antigravity quota reader. Enabling the Antigravity gateway blocks the CLI
+account's probes and turns until the gateway is off. A missing CLI or an
+active gateway never redirects the CLI account to the managed server.
 
 ## Turning a provider off
 
@@ -2029,6 +2050,30 @@ summary is written (67 s and 71 s on a large session, measured on
 2026-12-14). While that status says `compacting`, the deadline is held, and
 it starts again in full when the status clears, so a long summary is not
 taken for a CLI that never started.
+
+## Stopping a Claude turn
+
+Stop sends the CLI an interrupt. CLI 2.1.352 answers it within 200 ms while
+it streams, runs a tool, runs a `UserPromptSubmit` or `Stop` hook, or
+compacts, and the turn ends stopped on the result it writes (measured on
+2026-12-18). While a `SessionStart` hook runs, it answers no control request
+until the hook ends: an interrupt sent 2 s into a 6 s hook was answered at
+6.5 s.
+
+The session counts the `hook_started` frames of `SessionStart` hooks that
+have no `hook_response` yet. It stops the CLI through `procs.stopChild` at
+once when a stop lands during one, when the first one starts after a stop
+sent while the CLI booted, or before the query opened (an exact compaction
+threshold is checked through a control request that waits on the same
+hooks). No prompt has run then, and such a CLI wrote no transcript, so the
+session takes its ID only from `init` on: the next turn starts a new session
+instead of resuming a missing one.
+
+A CLI that has not answered the interrupt within 1 s for any other reason is
+stopped the same way, and one that answered but wrote no result is stopped
+after 3 s. The session stops it itself: the SDK's own `close()` waits 2 s
+before `SIGTERM` and, on Windows, 7 s before it kills. A stop in an 8 s
+`SessionStart` hook went from 5.1 s to 0.3 s on Linux with this.
 
 ## Claude's MCP servers on demand
 

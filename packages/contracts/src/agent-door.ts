@@ -60,6 +60,28 @@ export interface AgentProject {
   drafts: boolean;
   /** The calling thread's own project. */
   current: boolean;
+  /** The name of the project's category (`agent.projectCategories`), absent when it has none. */
+  category?: string;
+}
+
+/**
+ * What `agent.projectCategories` does: `list` reads the categories; the others
+ * change them as the owner does in the sidebar. Categories and projects are
+ * named by id or by name, without case.
+ */
+export type AgentCategoryAction =
+  | { kind: 'list' }
+  | { kind: 'add'; name: string }
+  | { kind: 'rename'; category: string; name: string }
+  | { kind: 'remove'; category: string }
+  | { kind: 'order'; categories: string[] }
+  | { kind: 'set'; project: string; category: string | null };
+
+/** A category as an agent reads it: its projects by name, in no particular order. */
+export interface AgentCategory {
+  id: string;
+  name: string;
+  projects: string[];
 }
 
 /** The answer of `agent.addProject`: the project, and whether this call registered it. */
@@ -181,13 +203,26 @@ export interface AgentDoorRpcMethods {
    * user wrote again, background work still runs) is a system message on the
    * thread, which stays open. Refused for a sub-thread, a bot's thread and an
    * archived one. A core restart before the turn ends drops the request.
+   * `now`: the user asked the agent to close the thread, so Done does not wait
+   * for the user to read the last answer (never `read`); it still waits for
+   * the turn's end and goes through the same refusals.
    */
-  'agent.done': { params: { threadId: ThreadId }; result: AgentDone };
+  'agent.done': { params: { threadId: ThreadId; now?: boolean }; result: AgentDone };
   /**
    * The unarchived projects the owner added, the caller's own marked
    * `current`: the names `delegation.spawn` and `agent.move` accept.
    */
   'agent.projects': { params: { threadId: ThreadId }; result: AgentProject[] };
+  /**
+   * The project categories of the sidebar's custom order, read or changed as
+   * the owner does it (`projects.addCategory` and the others): the answer is
+   * the list after the change. `order` names some categories; the others
+   * follow in their order. `add` with a name already used changes nothing.
+   * A mochi puts only the projects entrusted to it. Refused for a delegated
+   * child and in a build without the `project-categories` experiment, except
+   * `list`.
+   */
+  'agent.projectCategories': { params: { threadId: ThreadId; action: AgentCategoryAction }; result: AgentCategory[] };
   /**
    * The settings an agent may ask about (`REQUESTABLE_SETTINGS`, then the
    * experiments of the app the user last used), each with its value, the page

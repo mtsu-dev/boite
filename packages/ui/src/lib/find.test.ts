@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
 import { findExcerpt, findHits, findRanges } from './find';
+import { shownText } from './timeline-rows';
 
 const message = (id: string, role: Message['role'], parts: Message['parts']) =>
   ({ id, threadId: 't-1', turnId: 'u-1', role, parts, createdAt: 0 }) as Message;
@@ -67,4 +68,20 @@ test('the drawn ranges follow reading order across elements, one per occurrence'
 test('a council card is searched by its title, as the page draws it', () => {
   const messages = [message('m-1', 'assistant', [{ type: 'text', text: 'Asked.' }, { type: 'council', councilId: 'cnl_1', topic: 'Review the idempotency plan' }])];
   expect(findHits(messages, 'idempotency')).toEqual([{ messageId: 'm-1', nth: 0, part: 1, at: 'Council · Review the '.length }]);
+});
+
+test('a settled answer is searched as drawn: its choices fence leaves the text and its note reads after it', () => {
+  const text = '```decisions\nKept the CSV export | Drop CSV\n```\n\nExport streams rows.';
+  const answer = message('m-1', 'assistant', [{ type: 'text', text }]);
+  const hits = (query: string) => findHits([answer], query);
+  // Offsets are those of the text the rows cut, so a hit opens the row that draws it.
+  const shown = shownText(answer, answer.parts[0] as Extract<Message['parts'][number], { type: 'text' }>);
+  expect(hits('streams')).toEqual([{ messageId: 'm-1', nth: 0, part: 0, at: shown.indexOf('streams') }]);
+  // The fence's own syntax is nowhere on the page, and the note's words are, after the answer.
+  expect(hits('```')).toEqual([]);
+  expect(hits('drop csv').map(hit => [hit.part, hit.at])).toEqual([[1, "1 choice you didn't ask for\nKept the CSV export\n".length]]);
+  // Its excerpt is its own, even when the message ends on a command's proof.
+  const proved = message('m-2', 'assistant', [{ type: 'text', text }, { type: 'text', proof: true, text: '```\nbun test\n3 passed\n```' }]);
+  const [hit] = findHits([proved], 'drop csv');
+  expect(findExcerpt(proved, hit!, 'drop csv').match).toBe('Drop CSV');
 });

@@ -22,14 +22,10 @@ test('the job that may have hit its time limit is the first one cancelled', () =
   expect(stoppedFirst([check('Lint', 'success', '2026-12-17T17:10:00Z')])).toBeUndefined();
 });
 
-test('the queue freezes under 80 % of enough verdicts', () => {
-  const verdicts = (passed: number, failed: number): Verdict[] => [...Array<Verdict>(passed).fill('passed'), ...Array<Verdict>(failed).fill('failed')];
-  expect(health(verdicts(2, 8))).toEqual({ passed: 2, failed: 8, rate: 0.2, frozen: true });
-  expect(health(verdicts(7, 3)).frozen).toBe(true);
-  expect(health(verdicts(8, 2))).toMatchObject({ rate: 0.8, frozen: false });
-  // A quiet queue has no rate and stays open, even after failures.
-  expect(health(verdicts(0, MINIMUM - 1))).toMatchObject({ rate: undefined, frozen: false });
-  expect(health(verdicts(0, MINIMUM)).frozen).toBe(true);
+test('queue health reports counts and a rate without deciding admission', () => {
+  expect(health(Array<Verdict>(MINIMUM).fill('failed'))).toEqual({ passed: 0, failed: MINIMUM, rate: 0 });
+  expect(health(['passed', 'passed', 'failed', 'failed', 'failed'])).toEqual({ passed: 2, failed: 3, rate: 0.4 });
+  expect(health(Array<Verdict>(MINIMUM - 1).fill('failed'))).toEqual({ passed: 0, failed: MINIMUM - 1, rate: undefined });
 });
 
 test('flaky warnings count per test, whichever runner retried it', () => {

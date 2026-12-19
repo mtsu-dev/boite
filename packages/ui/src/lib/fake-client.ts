@@ -86,6 +86,7 @@ import { threadMoveMethods } from './fake-client/thread-move';
 import { fakeMachineMoveMethods } from './fake-client/thread-machine-move';
 import { folderRecoveryMethods, seedFolderGoneDemo } from './fake-client/folder-recovery';
 import { threadSnoozeMethods } from './fake-client/thread-snooze';
+import { projectCategoryMethods } from './fake-client/project-categories';
 import { spawnMethods } from './fake-client/spawn';
 import { todoMethods } from './fake-client/todos';
 import { designMethods } from './fake-client/design';
@@ -232,6 +233,8 @@ export class FakeClient implements ObservableClient {
       peer.#ctx.threads.set(id, options.principal === 'agent' && options.agentThreadId === id ? thread : structuredClone(thread));
     }
     peer.#ctx.projects.splice(0, peer.#ctx.projects.length, ...structuredClone(this.#ctx.projects));
+    // One core keeps one set of project categories, whichever connection changes them.
+    peer.#ctx.projectCategories = this.#ctx.projectCategories;
     peer.#ctx.seq = Math.max(peer.#ctx.seq, this.#ctx.seq);
     return peer;
   }
@@ -744,6 +747,7 @@ export class FakeClient implements ObservableClient {
       ...fakeMachineMoveMethods(ctx, threads),
       ...folderRecoveryMethods(ctx),
       ...threadSnoozeMethods(ctx),
+      ...projectCategoryMethods(ctx),
       ...spawnMethods(ctx, threads['threads.create'], projects['projects.add']),
       ...activityMethods(ctx),
       ...requestMethods(ctx, checkSurface),

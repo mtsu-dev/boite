@@ -62,9 +62,9 @@
         {/if}
       </div>
     {:else if project}
-      <div class="card project" class:armed={projectDrag.over !== null}>
+      <div class="card project" class:armed={projectDrag.over !== null || projectDrag.category !== null}>
         <span class="logo grip"><GripVertical size={12} /></span>
-        <ProjectTile project={project.project} store={project.store} />
+        {#if project.project && project.store}<ProjectTile project={project.project} store={project.store} />{/if}
         <span class="title ui-label">{project.name}</span>
       </div>
     {/if}

@@ -44,6 +44,7 @@ function scripted(...outcomes: Outcome[]): TurnContext[] {
   return seen;
 }
 
+const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const done: TurnResult = { status: 'done', sessionId: 'native', usage: null };
 const failed = (error = 'API Error: 503 upstream connect error'): TurnResult => ({ status: 'error', sessionId: 'native', usage: null, error });
 
@@ -66,7 +67,6 @@ function openingOf(h: TestCore, threadId: string, turnId: string): { text: strin
 test.each(['native', 'cold', 'lost'] as const)('a turn that ends on an API error resumes with the error and its attachments (%s session)', async session => {
   const h = await startTestCore();
   const fail = Promise.withResolvers<TurnResult>();
-  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
   const original = Buffer.from(await new Bun.Image(pixel).resize(2000, 1125, { fit: 'fill' }).png().bytes());
   const image: ImageAttachment = { kind: 'image', mimeType: 'image/png', data: original.toString('base64'), name: 'target.png' };
   const asked = scripted(() => fail.promise, ...(session === 'lost' ? [{
@@ -280,12 +280,52 @@ test('an archive that rolls back keeps the planned resume, which still fires', a
   } finally { await h.stop(); }
 });
 
+test('a code fence across answer parts keeps the example private and publishes the following image', async () => {
+  const h = await startTestCore();
+  scripted(ctx => {
+    say(ctx, { type: 'text', text: '![](first.png)' });
+    say(ctx, { type: 'text', text: '~~~md' }, { type: 'text', text: '![](example.png)' },
+      { type: 'text', text: '~~~' }, { type: 'text', text: '![](answer.png)' },
+      { type: 'text', text: '``' }, { type: 'text', text: '`md\n![](fragment.png)\n```' },
+      { type: 'text', text: '~~~' }, { type: 'text', text: '~~~\n![](hidden.png)\n~~~' });
+    return done;
+  });
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    for (const name of ['first.png', 'example.png', 'answer.png', 'fragment.png', 'hidden.png']) writeFileSync(join(h.dataDir, name), pixel);
+    const turn = await client.call('turns.start', { threadId, prompt: 'Show the example and the result.' });
+    await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'done');
+    const parts = h.core.threads.get(threadId).messages.flatMap(m => m.parts);
+    expect(parts.filter(p => p.type === 'artifact').map(p => p.source)).toEqual(['first.png', 'answer.png']);
+  } finally { await h.stop(); }
+});
+
+test.each([
+  ['a marker continuing an unfinished line', ['```md\nexample', '```\n', '![](continued.png)\n```\n']],
+  ['partial markers before a standalone opener', ['Intro ', '~', '~~', '~~~\n', '![](continued.png)\n~~~']],
+] as const)('%s keeps the example private', async (_, parts) => {
+  const h = await startTestCore();
+  scripted(ctx => {
+    say(ctx, ...parts.map(text => ({ type: 'text' as const, text })));
+    return done;
+  });
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    writeFileSync(join(h.dataDir, 'continued.png'), pixel);
+    const turn = await client.call('turns.start', { threadId, prompt: 'Show the Markdown syntax.' });
+    await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'done');
+    expect(h.core.threads.get(threadId).messages.flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
+  } finally { await h.stop(); }
+});
+
 test('a turn that ends right after a compaction, with no answer after it, resumes', async () => {
   const h = await startTestCore();
   const compact = Promise.withResolvers<void>();
   const asked = scripted(async ctx => {
     await compact.promise;
-    say(ctx, { type: 'text', text: 'Reading the renderer.' }, { type: 'compaction', trigger: 'auto', preTokens: 190_000, postTokens: 30_000 });
+    say(ctx, { type: 'text', text: 'Reading the renderer.\n\n![](progress.png)' }, { type: 'compaction', trigger: 'auto', preTokens: 190_000, postTokens: 30_000 });
     return done;
   }, ctx => {
     say(ctx, { type: 'compaction', trigger: 'auto', preTokens: 190_000, postTokens: 30_000 }, { type: 'text', text: 'Renderer ported.' });
@@ -294,6 +334,7 @@ test('a turn that ends right after a compaction, with no answer after it, resume
   try {
     const client = await h.connect();
     const { threadId } = await echoThread(h, client);
+    writeFileSync(join(h.dataDir, 'progress.png'), pixel);
     // This long prompt exercises compaction recovery without starting a goal.
     await client.call('settings.set', { autoGoals: false });
     const first = await client.call('turns.start', {
@@ -306,6 +347,8 @@ test('a turn that ends right after a compaction, with no answer after it, resume
       { id: 'button', text: 'Use a green button', status: 'pending' },
     ] });
     compact.resolve();
+    await waitFor(() => h.core.journal.getTurn(first.id)?.status === 'done');
+    expect(h.core.threads.get(threadId).messages.flatMap(m => m.parts).some(p => p.type === 'artifact')).toBe(false);
     await waitFor(() => turns(h, threadId).length === 2 && turns(h, threadId)[1]!.status === 'done');
     expect(asked[1]!.prompt).toContain('compacted');
     expect(asked[1]!.prompt).toMatch(/Port the renderer[\s\S]*Preserve transparent shadows[\s\S]*Keep the blue button[\s\S]*Correction: use a green button/);

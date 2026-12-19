@@ -587,6 +587,15 @@
           <!-- The total with the turns it stands on: a turn that reported nothing is left out, never counted as zero. -->
           <span class="total-line">
             <strong data-testid="usage-total">{valueOf(view.total)}</strong>
+            {#if metric === 'tokens'}
+              <InfoTip topic={strings.usage.today} text="" testid="usage-day">
+                {#snippet extra()}
+                  {#await import('./DayUsage.svelte') then part}
+                    <part.default stores={sources.map(machine => machine.store)} {provider} projectId={project?.projectId} />
+                  {:catch}<span>{strings.usage.noUsage}</span>{/await}
+                {/snippet}
+              </InfoTip>
+            {/if}
             {#if metric !== 'turns' && measuredOf(view.total) > 0}
               {@const missing = view.total.turns - measuredOf(view.total)}
               <span class="measured" class:partial={missing > 0} data-testid="usage-measured" data-partial={missing > 0 || undefined}>

@@ -35,6 +35,7 @@
   import MessageActions from './MessageActions.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import { hasTurnAnswer, isSteeringMessage, lastAnswerTurn, lastLined, newConversationOf, turnAnswer } from '../lib/message-display';
+  import { copiedText } from '../lib/decisions-fence';
   import { HistoryPrepare, RowEstimates, SliceWarmth, isSlice, layOut, sliceBox } from '../lib/row-cost';
   import { focusComposer } from '../lib/focus';
   import { isSending } from '../lib/composer-queue';
@@ -73,12 +74,12 @@
     if (store.findOpen && !FindBar) void lazyFindBar.load().catch(() => { store.findOpen = false; });
   });
   const mail = $derived(agentMailFor(store, threadId));
-  /** The thread's account is signed out and no other of its agent can take the next turn: an error carries the way back in. */
+  /** The thread's account is signed out, and no other takes the next turn unasked: an error carries the way back in. */
   const signedOut = $derived.by(() => {
     const thread = store.openThread;
     if (!thread || thread.id !== threadId) return null;
     const account = store.accountOf(thread.accountId);
-    return account?.status === 'unauthenticated' && store.usableAccountOf(account.providerId, account.id) === null ? account : null;
+    return account?.status === 'unauthenticated' ? account : null;
   });
   /** Launches, workflow runs and contact requests, each a card where it happened, live or ended (`timelineCards`). */
   const cards = $derived(timelineCards(store, threadId, messages));
@@ -776,7 +777,7 @@
               {...marks} changes={merged ? onLine : undefined}>
               {#snippet actions()}
                 <MessageActions
-                  text={hasTurnAnswer(messages, turn.id) ? () => turnAnswer(messages, turn.id) : ''}
+                  text={hasTurnAnswer(messages, turn.id, copiedText) ? () => turnAnswer(messages, turn.id, copiedText) : ''}
                   retry={atRest && !carded && store.openThread?.turns.at(-1)?.id === turn.id && messages.some(current => current.turnId === turn.id && current.role === 'user') ? () => void retry(turn.id) : undefined}
                   fork={!narrow.current && forkable && !store.openThread?.incognito && source && source.state !== 'streaming' ? (worktree) => void store.fork(source.id, { worktree }) : undefined}
                   plugin={store === workspace.primary && source ? { threadId, messageId: source.id, role: 'assistant' } : undefined}

@@ -17,7 +17,9 @@
 import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, win32 } from 'node:path';
-import type { OsProfile, ProviderDescriptor, ProviderModelSource } from '@boite/contracts';
+import type { Core } from '../core.ts';
+import { accountProvider } from './antigravity-cli.ts';
+import type { Account, OsProfile, ProviderDescriptor, ProviderModelSource } from '@boite/contracts';
 import { museLaunchFiles } from '../drivers/muse/launcher.ts';
 import { codexBehindLauncher } from './codex-launcher.ts';
 import { agentEnv as piLaunchEnv, configuredAgentDir, piPathFollowsCwd } from '../drivers/pi/mapping.ts';
@@ -140,4 +142,10 @@ export function catalogIdentity(provider: ProviderDescriptor, accountEnv: Record
     ...modelSourceFiles(provider, accountEnv, isolated).map(fileStamp),
   ];
   return createHash('sha256').update(JSON.stringify(stamps)).digest('base64url');
+}
+
+/** Probes and turns must stamp the program this account actually launches. */
+export function accountCatalogIdentity(core: Core, provider: ProviderDescriptor, account: Account): string {
+  const runtime = accountProvider(core, provider, account);
+  return catalogIdentity(runtime, core.accounts.profileEnv(account, runtime), account.isolationDir !== null);
 }
