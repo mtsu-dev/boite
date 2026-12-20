@@ -311,7 +311,7 @@ export function threadActive(status: ThreadStatus): boolean {
 
 /** A quiet answer is exactly one line with a reason. Only the core can decide a wake was quiet. */
 export function quietWakeReason(text: string): string | null {
-  const reason = /^\[quiet\][ \t]+(.+)$/i.exec(text.trim())?.[1]?.trim();
+  const reason = /^\[quiet\][ \t](.+)$/i.exec(text.trim())?.[1]?.trim();
   return reason && !/\[(?:spotted|quiet)\]/i.test(reason) ? reason : null;
 }
 

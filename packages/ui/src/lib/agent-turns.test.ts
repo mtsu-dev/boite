@@ -18,6 +18,9 @@ test('a quiet wake needs the core mark and one strict [quiet] line as its final 
   const answer = (value: string) => [message('a', 'r', 'assistant', [call('x'), text(value)])];
   const quiet = routine('r', { quiet: true });
   expect(quietReason(quiet, answer('[quiet] 4 issues, nothing new'))).toBe('4 issues, nothing new');
+  const padded = '[quiet]' + '\t'.repeat(100_000);
+  expect(quietReason(quiet, answer(padded + 'CI green'))).toBe('CI green');
+  expect(quietReason(quiet, answer(padded + '\nRelease blocked.'))).toBeNull();
   const failedRoutine = { ...quiet, execution: { ...quiet.execution!, checkFailed: true as const } };
   expect(quietReason(failedRoutine, answer('[quiet] no changes'))).toBeNull();
   const image = message('i', 'r', 'assistant', [{ type: 'artifact', id: 'a', name: 'shot.png', bytes: 42, mimeType: 'image/png' }]);
