@@ -28,7 +28,7 @@ export interface AgentModelResult extends Picked {
    * already, or (`running`) once the target's stopped turn has ended.
    */
   when: 'current' | 'unchanged' | 'turn-end' | 'now';
-  /** What the target's current turn runs on until the change applies; set while one runs. */
+  /** What the target's current turn runs on until a requested change applies; set while one runs. */
   running?: Picked;
   /** The owner was asked to approve the change in the source conversation. */
   asked?: boolean;
@@ -131,7 +131,7 @@ export class AgentModelRequests {
     const running = to.turn?.status === 'running' && !to.stopping ? { running: { model: t.model, effort: t.effort, speed: t.speed ?? null } } : {};
     if (model === undefined && effort === undefined) {
       if (now) throw this.host.refused('now: name the model or effort to switch to');
-      return { ...current, ...running, when: 'current' };
+      return { ...current, when: 'current' };
     }
     if (now && (source === target || !direct)) throw this.host.refused('now: expected a direct delegate of this thread as the target; for this thread or another, the change waits for the turns to end');
     if (from.turn?.status !== 'running') throw this.host.refused('threadId: request a model during a running turn');
