@@ -107,7 +107,7 @@ export function hiddenPanels(): { label: string; hint: string }[] {
  * `coordination`. The panel showing is checked; a kind
  * this device cannot show stays listed, greyed with why.
  */
-export function panelChoices(store: Store, thread: ThreadSummary | null, options: { phone?: boolean; available?: (kind: SurfaceKind) => boolean; showing?: SurfaceKind; used?: readonly string[]; plugins?: readonly MenuItem[] } = {}): MenuItem[] {
+export function panelChoices(store: Store, thread: ThreadSummary | null, options: { phone?: boolean; available?: (kind: SurfaceKind) => boolean; showing?: SurfaceKind; used?: readonly string[]; plugins?: readonly MenuItem[]; apps?: readonly MenuItem[] } = {}): MenuItem[] {
   const inShell = typeof window !== 'undefined' && desktopShell();
   const can = options.available ?? ((kind: SurfaceKind) => availableTo(kind, inShell, store.owner));
   const showing = 'showing' in options ? options.showing : store.panelOpen ? store.panel.active?.kind : undefined;
@@ -150,6 +150,7 @@ export function panelChoices(store: Store, thread: ThreadSummary | null, options
   const outside = OUTSIDE.filter((id) => rows.has(id));
   return [
     ...groups.filter((group) => group.ids.length > 0).flatMap((group) => [{ ...separator(`sep-${group.ids[0]}`), label: group.name }, ...group.ids.map((id) => rows.get(id)!)]),
+    ...(options.apps?.length ? [{ ...separator('sep-apps'), label: strings.rightPanel.apps.heading }, ...options.apps] : []),
     ...(outside.length ? [separator('sep-outside'), ...outside.map((id) => rows.get(id)!)] : []),
     // The tabs plugin interfaces add, after the panels and before the way to customize.
     ...(options.plugins?.length ? [separator('sep-plugins'), ...options.plugins] : []),

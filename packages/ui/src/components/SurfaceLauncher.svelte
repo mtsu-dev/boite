@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { PanelAppSummary } from '@boite/contracts';
+  import { Pin } from '@lucide/svelte';
   import type { SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import { offeredCards, kindName } from '../lib/surface-labels';
@@ -7,11 +9,15 @@
   /** The empty panel: one card per kind of surface, each with the letter that opens it. */
   let {
     available,
+    apps,
+    onapp,
     onlaunch,
     onmenu,
     oncustomize
   }: {
     available: (kind: SurfaceKind) => boolean;
+    apps: PanelAppSummary[];
+    onapp?: (id: string) => void;
     onlaunch: (kind: SurfaceKind) => void;
     /** A card's right click, which offers to put it away. */
     onmenu: (event: MouseEvent, kind: SurfaceKind) => void;
@@ -24,7 +30,7 @@
 
 <div class="launcher" data-testid="panel-launcher">
   <p class="section-label">{strings.rightPanel.launcher}</p>
-  {#if cards.length === 0}
+  {#if cards.length === 0 && !apps.length}
     <div class="none" data-testid="launcher-none">
       <p>{strings.controls.allHidden}</p>
       <button type="button" data-testid="launcher-customize" onclick={oncustomize}><span class="ui-label">{strings.controls.customize}</span></button>
@@ -46,6 +52,18 @@
       </button>
     {/each}
   </div>
+  {#if apps.length}
+    <p class="section-label">{strings.rightPanel.apps.heading}</p>
+    <div class="cards">
+      {#each apps as app (app.id)}
+        <button type="button" class="card" title={app.mission} data-testid="launch-app" data-app-id={app.id} onclick={() => onapp?.(app.id)}>
+          <SurfaceIcon kind="app" size={22} />
+          <span class="card-name ui-label">{app.name}</span>
+          {#if app.pinned}<span class="pin" title={strings.rightPanel.apps.pinned}><Pin size={13} /></span>{/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -116,8 +134,10 @@
     font-weight: 600;
   }
 
+  [data-app-id] .card-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   /* The letter that opens it, quiet in the corner until the tile is pointed at. */
-  .card .kbd {
+  .card .kbd, .pin {
     position: absolute;
     top: 6px;
     right: 6px;

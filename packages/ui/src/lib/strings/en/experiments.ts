@@ -42,6 +42,10 @@ export const strings = {
       title: 'Dexter pointer',
       hint: 'Lets agents ask a Dexter-1 server you run to move the mouse on the private Linux desktop of boite desktop, for a target the accessibility tree does not reach. Frames of that desktop go to the server. Applies to this machine. Not ready for everyday use'
     },
+    'panel-apps': {
+      title: 'Panel apps',
+      hint: 'Agents can create and update HTML apps in tabs in the right panel. Each app keeps its state. You approve each data source in the panel. Applies to this machine. Not ready for everyday use'
+    },
     incidents: {
       title: 'Incidents',
       hint: 'A private list of incidents per project, which you and your agents report, take, resolve with an explanation and reopen. Write !12 in a message to point at one. Applies to this machine. Not ready for everyday use'

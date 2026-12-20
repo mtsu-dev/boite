@@ -31,8 +31,11 @@
   let trigger = $state<HTMLButtonElement>();
   let field = $state<HTMLInputElement>();
   let query = $state('');
-  /** The list as it opened: read once per open, so a pick's own effects do not reshuffle it under the pointer. */
+  /** Follow pins and removals while open. Freeze on close so a pick cannot reshuffle the exiting list. */
   let items = $state.raw<MenuItem[]>([]);
+  $effect.pre(() => {
+    if (popover.open) items = panelSwitch.items();
+  });
 
   const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
   /** The rows that match, each under its section; a section left empty goes with its rows. */
@@ -64,7 +67,6 @@
   });
 
   function open(): void {
-    items = panelSwitch.items();
     query = '';
     popover.show();
     void popover.focusOnOpen(() => root?.querySelector<HTMLElement>('.launcher') ?? undefined, () => field);
