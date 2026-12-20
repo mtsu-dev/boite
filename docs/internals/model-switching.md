@@ -85,8 +85,24 @@ A restart drops requests and grants.
 
 At settlement and again at approval, the core checks reach, account,
 selection revision, latest turn and last user message on both sides.
-A later conversation turn (including compaction), a correction within the
-same turn or a stop cancels the request. A cache keepalive leaves the
+A later conversation turn (including compaction) or a correction within the
+same turn cancels the request. A direct delegate that stops or fails after
+the request keeps it: the change then applies at once after any approval,
+before `delegate resume` continues the delegate (`AgentModelRequests.resuming`
+holds that continuation until the card is answered). A delegate whose turn is
+stopping accepts a request; a source whose own turn is stopping is refused.
+
+`now: true` (`boite thread model --thread <child> --now`) is only for a direct
+delegate. It does not wait for the source's turn: approval comes first, then
+the delegate's running or queued turn is stopped (`ModelSwitches` in
+`packages/core/src/delegation/model-switch.ts`). That stop is no result for the
+parent. Once the turn ends the change applies, and the parent sends the
+delegate a continuation note naming the model it now runs on. A refused or
+dropped change still sends the note, naming the unchanged model. A Stop by the
+owner or the parent stays final: the delegate gets no note. An idle delegate
+switches at once.
+
+A cache keepalive leaves the
 conversation snapshot intact. An approval during a ping waits for settlement
 and goes through the checks again. A failed or stopped ping, including one
 interrupted to deliver a result, cancels the pending change before settlement.

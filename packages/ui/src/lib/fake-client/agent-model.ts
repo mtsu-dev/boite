@@ -4,6 +4,7 @@ import { canReachLocal } from './coordination';
 import { modelsOf } from './provider-catalog';
 import { drawAsync } from './requests';
 import { refusal } from './shared';
+import { stopTurn } from './turns';
 
 export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
   return new AgentModelRequests({
@@ -14,9 +15,9 @@ export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
       const latest = thread.turns.at(-1);
       const pinging = latest?.execution?.operation === 'keepalive' && (latest.status === 'running' || latest.status === 'queued');
       const turn = thread.turns.findLast(t => t.execution?.operation !== 'keepalive') ?? null;
-      if (ctx.inFlight.get(id)?.cancelled) throw refusal('threadId: wait for a regular turn');
+      const stopping = ctx.inFlight.get(id)?.cancelled === true;
       const user = thread.messages.findLast(m => m.turnId === turn?.id && m.role === 'user')?.id ?? null;
-      return { thread, turn, pinging, user };
+      return { thread, turn, pinging, user, stopping };
     },
     reachable: (source, target) => canReachLocal(ctx, source, target),
     catalog(thread) {
@@ -45,5 +46,8 @@ export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
       pending?.resolve(null);
     },
     dropped: () => {},
+    // The core's stop is no result for the parent and a note continues the child; the fake only stops it.
+    interrupt: target => void stopTurn(ctx, target),
+    carryOn: () => {},
   });
 }

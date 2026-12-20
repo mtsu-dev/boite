@@ -223,7 +223,7 @@ export function parse(argv: string[]): Parsed {
     else if (arg === '--output' && parsed.positional[0] === 'device' && parsed.positional[1] === 'screenshot') parsed.positional.push(arg, next());
     else if (arg === '--platform' && parsed.positional[0] === 'device' && parsed.positional[1] === 'open') parsed.positional.push(arg, next());
     else if (arg === '--shutdown' && parsed.positional[0] === 'device' && parsed.positional[1] === 'close') parsed.positional.push(arg);
-    else if (arg === '--now' && parsed.positional[0] === 'thread' && parsed.positional[1] === 'done') parsed.now = true;
+    else if (arg === '--now' && parsed.positional[0] === 'thread' && (parsed.positional[1] === 'done' || parsed.positional[1] === 'model')) parsed.now = true;
     else if (arg === '--yes' && parsed.positional[0] === 'server' && parsed.positional[1] === 'channel') parsed.positional.push(arg);
     else if (arg === '--details' && ((parsed.positional[0] === 'workflow' && (parsed.positional[1] === 'show' || parsed.positional[1] === 'status'))
       || (parsed.positional[0] === 'delegate' && ['list', 'status'].includes(parsed.positional[1] ?? '')))) parsed.positional.push(arg);

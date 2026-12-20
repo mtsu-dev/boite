@@ -17,7 +17,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { AGENT_ENV } from '../../contracts/src/agent-door.ts';
 import { AGENT_SETTING_KEYS } from '../../contracts/src/agent-setting-requests.ts';
 import { SETTINGS_PAGES } from '../../contracts/src/setting-requests.ts';
-import type { AgentTask, AgentTaskChange, DecisionReview, GitChange, PanelSurface, RpcParams, ServerUpdateStatus, SettingsReading, Todo } from '@boite/contracts';
+import type { AgentModelResult, AgentTask, AgentTaskChange, DecisionReview, GitChange, PanelSurface, RpcParams, ServerUpdateStatus, SettingsReading, Todo } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import { CORE_VERSION } from './version.ts';
 import { resolveDataDir } from './paths.ts';
@@ -160,6 +160,21 @@ function decisionReview(cwd: string, spec: string): DecisionReview {
   if (/^https?:\/\//i.test(spec)) return { kind: 'browser', url: spec };
   const { path, line } = splitLine(spec);
   return { kind: 'file', path: absolute(cwd, path), ...(line === undefined ? {} : { line }) };
+}
+
+/** When a `thread model` request applies, and what the target's running turn runs on until then. */
+function modelWhen(result: AgentModelResult, source: string): string {
+  const { when, running } = result;
+  if (when !== 'turn-end' && when !== 'now') return when;
+  const self = result.threadId === source;
+  const old = running ? `${result.providerId}/${running.model ?? 'default'} (${running.effort ?? 'default'} effort)` : null;
+  if (when === 'now') {
+    if (!result.asked && !running) return 'Switched now: its next turn runs on the new model.';
+    const stop = running ? `its running turn stops (it runs on ${old} until then) and it continues on the new model with a note` : 'it switches';
+    return `${result.asked ? `Waiting for the owner's approval in this conversation; then ${stop}` : stop[0]!.toUpperCase() + stop.slice(1)}. Do not wait or retry.`;
+  }
+  if (self) return `Applies from your next turn, once this turn ends successfully and after any owner approval; this turn keeps running on ${old ?? 'the current model'}. Do not wait or retry.`;
+  return `Applies once this turn${running ? ` and ${result.threadId}'s running turn (on ${old} until then)` : ''} end successfully, after any owner approval. If ${result.threadId} is your subagent and stops or fails first, it switches before boite delegate resume continues it; --now stops its turn to switch at once. Do not wait or retry.`;
 }
 
 function taskRow(task: AgentTask): string {
@@ -404,15 +419,12 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     thread: async () => {
       const action = want(0, 'model, move, propose-move or new');
       if (action === 'model') {
-        if (rest.length > 2 || parsed.speed || parsed.model || parsed.machine) throw new Usage('thread model [provider/model] [--effort <level>] [--thread <local-id>]');
+        if (rest.length > 2 || parsed.speed || parsed.model || parsed.machine) throw new Usage('thread model [provider/model] [--effort <level>] [--thread <local-id>] [--now]');
         const result = await client.call('agent.model', {
           threadId, ...(parsed.thread ? { target: parsed.thread } : {}),
-          ...(rest[1] === undefined ? {} : { model: rest[1] }), ...(parsed.effort ? { effort: parsed.effort } : {}),
+          ...(rest[1] === undefined ? {} : { model: rest[1] }), ...(parsed.effort ? { effort: parsed.effort } : {}), ...(parsed.now ? { now: true } : {}),
         });
-        print([
-          `${result.threadId} ${result.providerId}/${result.model ?? 'default'} effort=${result.effort ?? 'default'} speed=${result.speed ?? 'standard'}`,
-          result.when === 'turn-end' ? 'Requested for future turns after successful completion and any required owner approval. Do not wait or retry.' : result.when,
-        ], result);
+        print([`${result.threadId} ${result.providerId}/${result.model ?? 'default'} effort=${result.effort ?? 'default'} speed=${result.speed ?? 'standard'}`, modelWhen(result, threadId)], result);
         return;
       }
       if (action === 'propose-move') {

@@ -10,13 +10,28 @@ export interface AgentModelRequest {
   /** Exact provider/model from the target account's catalog. */
   model?: string;
   effort?: string;
+  /**
+   * A direct delegate switches without waiting for the turns to end: its
+   * running turn stops and the same conversation goes on with a note on the
+   * new model. An idle delegate switches at once.
+   */
+  now?: boolean;
 }
 
 interface Picked { model: string | null; effort: string | null; speed: string | null }
 export interface AgentModelResult extends Picked {
   threadId: string;
   providerId: string;
-  when: 'current' | 'unchanged' | 'turn-end';
+  /**
+   * `turn-end`: once the source's turn and any running target turn succeed,
+   * or when `delegate resume` continues a stopped delegate. `now`: applied
+   * already, or (`running`) once the target's stopped turn has ended.
+   */
+  when: 'current' | 'unchanged' | 'turn-end' | 'now';
+  /** What the target's current turn runs on until the change applies; set while one runs. */
+  running?: Picked;
+  /** The owner was asked to approve the change in the source conversation. */
+  asked?: boolean;
 }
 
 interface Snapshot {
@@ -24,6 +39,8 @@ interface Snapshot {
   turn: Turn | null;
   user: string | null;
   pinging: boolean;
+  /** Its running turn was asked to stop. */
+  stopping?: boolean;
 }
 interface ModelHost {
   read(id: string): Snapshot;
@@ -35,6 +52,10 @@ interface ModelHost {
   withdraw(source: string, id: string): void;
   refused(message: string): Error;
   dropped(source: string, error: unknown): void;
+  /** Stops a delegate's running turn for a `now` change; its end calls `finished`. */
+  interrupt(target: string): void;
+  /** Continues a delegate whose turn a `now` change stopped, on what it runs on now. */
+  carryOn(source: string, target: string, switched: boolean): void;
 }
 
 interface Change {
@@ -45,6 +66,12 @@ interface Change {
   targetVersion: number;
   pick: Picked;
   card?: { id: string; warned: boolean; reusable: boolean; choice?: 'once' | 'allow' };
+  /** The target's task turn when asked: a stop that ends it keeps the change for a resume. */
+  targetTurn?: string;
+  /** `now`: applies without waiting for the source; `interrupted` once the target's turn was asked to stop. */
+  now?: { interrupted: boolean };
+  /** A `delegate resume` held for this change: sent once it applies or is dropped. */
+  resume?: () => void;
 }
 
 // A steering message can join the same turn without moving the selection revision.
@@ -52,6 +79,15 @@ function stamp({ thread, turn, user }: Snapshot): unknown[] {
   // Only a successful completion preserves a running turn's stamp. An earlier failure may already be idle.
   const status = turn?.status === 'running' ? 'done' : turn?.status;
   return [thread.id, thread.projectId, thread.parentThreadId, thread.accountId, thread.selectionVersion ?? 0, turn?.id, status, user];
+}
+
+/** What applying a change needs: `ask` when the owner must approve it first. */
+interface Approval {
+  before: { accountId: string; protocol: Protocol } & Picked;
+  warm: boolean;
+  losesSpeed: boolean;
+  sources: Map<string, number>;
+  ask: boolean;
 }
 
 function label(provider: string, pick: Picked): string {
@@ -70,25 +106,33 @@ export class AgentModelRequests {
     const to = source === target ? from : this.host.read(target);
     const direct = source === target || to.thread.parentThreadId === source;
     if (!direct && !this.host.reachable(source, target)) throw this.host.refused('target: expected a reachable local thread');
-    return { from, to, direct, stamp: JSON.stringify([stamp(from), stamp(to)]) };
+    const sourceStamp = JSON.stringify([stamp(from)]).slice(0, -1);
+    return { from, to, direct, sourceStamp, stamp: JSON.stringify([stamp(from), stamp(to)]) };
   }
 
   request(params: AgentModelRequest): AgentModelResult {
-    const { threadId: source, target = source, model, effort } = params;
+    const { threadId: source, target = source, model, effort, now = false } = params;
     for (const [field, value] of Object.entries(params)) {
+      if (field === 'now' && typeof value === 'boolean') continue;
       if (!['threadId', 'target', 'model', 'effort'].includes(field) || typeof value !== 'string' || !value || value.length > 512 || /\s/.test(value)) {
         throw this.host.refused(`${field}: expected a thread, target, provider/model or effort id`);
       }
     }
-    const { from, to, stamp } = this.#read(source, target);
+    const { from, to, direct, stamp } = this.#read(source, target);
     const t = to.thread;
     const current = { threadId: target, providerId: t.providerId, model: t.model, effort: t.effort, speed: t.speed ?? null };
-    if (model === undefined && effort === undefined) return { ...current, when: 'current' };
+    const running = to.turn?.status === 'running' && !to.stopping ? { running: { model: t.model, effort: t.effort, speed: t.speed ?? null } } : {};
+    if (model === undefined && effort === undefined) {
+      if (now) throw this.host.refused('now: name the model or effort to switch to');
+      return { ...current, ...running, when: 'current' };
+    }
+    if (now && (source === target || !direct)) throw this.host.refused('now: expected a direct delegate of this thread as the target; for this thread or another, the change waits for the turns to end');
     if (from.turn?.status !== 'running') throw this.host.refused('threadId: request a model during a running turn');
+    if (from.stopping) throw this.host.refused('threadId: this turn is stopping; ask again in the next one');
     for (const { thread, turn, pinging } of [from, to]) {
-      if (pinging || turn?.status === 'queued' || (turn?.status === 'running' && turn.execution?.operation === 'compact')) {
-        throw this.host.refused('threadId: wait for a regular turn');
-      }
+      const busy = pinging ? 'a cache keepalive ping is running' : turn?.status === 'queued' ? 'a turn is queued'
+        : turn?.status === 'running' && turn.execution?.operation === 'compact' ? 'a compaction is running' : null;
+      if (busy) throw this.host.refused(`threadId: wait for a regular turn (${thread.id}: ${busy}); ask again once it ends`);
       if (turn?.status === 'running' && turn.execution?.selectionVersion !== (thread.selectionVersion ?? 0)) {
         throw this.host.refused('threadId: wait for a successful turn on the current selection');
       }
@@ -104,19 +148,52 @@ export class AgentModelRequests {
     // Only a valid replacement can displace our earlier request. Re-selecting the current pick withdraws it.
     if (held) this.#drop(held);
     if (pick.model === t.model && pick.effort === t.effort) return { ...current, when: 'unchanged' };
-    this.#pending.set(target, { source, target, stamp, pick, sourceVersion: from.thread.selectionVersion ?? 0, targetVersion: t.selectionVersion ?? 0 });
-    return { ...current, ...pick, when: 'turn-end' };
+    const change: Change = {
+      source, target, stamp, pick, sourceVersion: from.thread.selectionVersion ?? 0, targetVersion: t.selectionVersion ?? 0,
+      ...(to.turn ? { targetTurn: to.turn.id } : {}), ...(now ? { now: { interrupted: false } } : {}),
+    };
+    this.#pending.set(target, change);
+    if (!now) return { ...current, ...running, ...pick, when: 'turn-end' };
+    this.#settle(change);
+    const after = this.host.read(target).thread;
+    const applied = after.model === pick.model && after.effort === pick.effort;
+    return { ...current, ...pick, when: 'now', ...(applied ? {} : running), ...(change.card && this.#pending.get(target) === change ? { asked: true } : {}) };
   }
 
-  #drop(change: Change): void {
-    this.#pending.delete(change.target);
-    if (change.card) this.host.withdraw(change.source, change.card.id);
+  /** `deliver`: a held resume or a stopped `now` turn still goes on, on what the target runs on then. */
+  #drop(change: Change, deliver = true): void {
+    if (this.#pending.get(change.target) === change) this.#pending.delete(change.target);
+    if (change.card && !change.card.choice) this.host.withdraw(change.source, change.card.id);
+    if (deliver) this.#release(change, false);
+  }
+
+  #release(change: Change, switched: boolean): void {
+    const { resume, now } = change;
+    change.resume = undefined;
+    change.now = undefined;
+    try {
+      resume?.();
+      if (now?.interrupted) this.host.carryOn(change.source, change.target, switched);
+    } catch (error) { this.host.dropped(change.source, error); }
+  }
+
+  /**
+   * `delegate resume` is about to continue a stopped delegate: a change waiting
+   * for it applies first, and `send` goes once it is applied, declined or
+   * dropped. False when no change waits, and the caller sends at once.
+   */
+  resuming(target: string, send: () => void): boolean {
+    const change = this.#pending.get(target);
+    if (!change) return false;
+    change.resume = send;
+    this.#settle(change);
+    return true;
   }
 
   updated(thread: ThreadSummary): void {
     const { id, selectionVersion = 0 } = thread;
     if (thread.archived) return this.forget(id);
-    for (const change of this.#pending.values()) {
+    for (const change of [...this.#pending.values()]) {
       if ((change.source === id && change.sourceVersion !== selectionVersion)
         || (change.target === id && change.targetVersion !== selectionVersion)) this.#drop(change);
     }
@@ -128,23 +205,30 @@ export class AgentModelRequests {
       grant.sources.delete(id);
       if (!grant.sources.size) this.#grants.delete(target);
     }
-    this.#cancel(id);
+    for (const change of [...this.#pending.values()]) if (change.source === id || change.target === id) this.#drop(change, false);
   }
 
   observeTurn(event: 'turn.started' | 'turn.finished', turn: Turn): void {
     // A ping is absent from the conversation stamp. Only its successful completion preserves a request.
     if (turn.execution?.operation === 'keepalive') {
       if (event === 'turn.finished' && turn.status !== 'done') this.#cancel(turn.threadId);
-    } else if (event === 'turn.started') this.#cancel(turn.threadId);
+    } else if (event === 'turn.started') this.#cancel(turn.threadId, true);
   }
 
-  #cancel(id: string): void {
-    for (const change of this.#pending.values()) if (change.source === id || change.target === id) this.#drop(change);
+  /**
+   * A `now` change or one kept for a resume outlives its source's next turn,
+   * and a turn its target starts otherwise goes on without it.
+   */
+  #cancel(id: string, started = false): void {
+    for (const change of [...this.#pending.values()]) {
+      if (change.target === id) this.#drop(change, !started);
+      else if (change.source === id && !(started && change.now)) this.#drop(change);
+    }
   }
 
   finished(id: string): boolean {
     const targeted = this.#pending.has(id);
-    for (const change of this.#pending.values()) {
+    for (const change of [...this.#pending.values()]) {
       if (change.source === id || change.target === id) this.#advance(change);
     }
     return targeted;
@@ -156,57 +240,129 @@ export class AgentModelRequests {
       if (choice === 'once' || (choice === 'allow' && change.card.reusable)) {
         change.card.choice = choice;
         this.#advance(change);
-      } else this.#pending.delete(change.target);
+      } else {
+        this.#pending.delete(change.target);
+        this.#release(change, false);
+      }
       return;
     }
   }
 
-  #advance(change: Change): void {
-    const { source, target, pick, card } = change;
-    const choice = card?.choice;
-    if (card && !choice) return;
+  /** The approval a change needs before it applies, or null when it may apply. */
+  #approval(change: Change, direct: boolean, t: ThreadSummary, protocol: Protocol): Approval {
+    const { source, target, pick } = change;
+    const before = { accountId: t.accountId, protocol, model: t.model, effort: t.effort, speed: t.speed ?? null };
+    const warm = switchResetsCache(t, before, { ...before, ...pick });
+    const losesSpeed = !!t.speed && !pick.speed;
+    const grant = this.#grants.get(target);
+    const sources = grant?.targetVersion === change.targetVersion ? grant.sources : new Map<string, number>();
+    const trusted = direct && sources.get(source) === change.sourceVersion;
+    const ask = !change.card?.choice && (!trusted || warm || losesSpeed);
+    return { before, warm, losesSpeed, sources, ask };
+  }
+
+  #ask(change: Change, direct: boolean, t: ThreadSummary, entry: ModelInfo, approval: Approval): void {
+    if (change.card) return;
+    const { source, target, pick } = change;
+    const { before, warm, losesSpeed } = approval;
+    const reusable = direct && !warm && !losesSpeed;
+    const options: QuestionOption[] = [{ id: 'refuse', label: 'Keep current settings' }, { id: 'once', label: 'Approve once' }];
+    if (reusable) options.push({ id: 'allow', label: 'Allow future model and effort changes', description: 'Only for this agent and target, until you pick again or Boite restarts.' });
+    const where = source === target ? 'this conversation' : t.title ? `“${t.title}” (${target})` : target;
+    const when = change.now?.interrupted === false && this.host.read(target).turn?.status === 'running' ? 'now, stopping its running turn and continuing it on the new model'
+      : change.now || change.resume ? 'now' : 'from the next turn';
+    const oldEffort = t.effort ?? entry.effort?.default ?? 'default';
+    const effortChange = t.effort === null && entry.effort?.default === pick.effort
+      ? `Set effort to ${pick.effort} instead of following the model default in ${where} ${when}?`
+      : `Change effort from ${oldEffort} to ${pick.effort ?? 'default'} in ${where} ${when}?`;
+    const text = [
+      t.model === pick.model ? effortChange
+        : `Switch ${where} from ${label(t.providerId, before)} to ${label(t.providerId, pick)} ${when}?`,
+      warm ? 'The next turn may resend the entire conversation without its prompt cache.' : '',
+      losesSpeed ? 'This model cannot keep the current speed.' : '',
+    ].filter(Boolean).join(' ');
+    change.card = { id: this.host.ask(source, text, options), warned: warm, reusable };
+  }
+
+  #apply(change: Change, t: ThreadSummary, approval: Approval): void {
+    const { source, target, pick } = change;
+    const choice = change.card?.choice;
+    if (this.#pending.get(target) === change) this.#pending.delete(target);
+    const version = (t.selectionVersion ?? 0) + 1;
+    this.host.apply(t, pick);
+    // An agent change preserves both approvals for this target. A manual selection breaks the version match.
+    const { sources } = approval;
+    if (choice === 'allow') sources.set(source, change.sourceVersion);
+    if (sources.has(target)) sources.set(target, version);
+    if (sources.size) this.#grants.set(target, { targetVersion: version, sources });
+  }
+
+  /** The pick as the target's catalog lists it now, or null when it no longer fits. */
+  #entry(change: Change, t: ThreadSummary): { entry: ModelInfo; protocol: Protocol } | null {
+    const { protocol, models } = this.host.catalog(t);
+    const { pick } = change;
+    const entry = models.find(m => m.id === pick.model && !m.legacy);
+    if (!entry || tierOf(entry.speeds, t.speed) !== pick.speed
+      || (pick.effort !== null && !entry.effort?.levels.some(level => level.id === pick.effort))) return null;
+    return { entry, protocol };
+  }
+
+  /**
+   * A change that does not wait for the source: a `now` change, one whose
+   * delegate stopped after the request, or one a resume waits for. Approval
+   * comes first, then a running delegate's turn is stopped, and the change
+   * applies once the delegate is idle.
+   */
+  #settle(change: Change): void {
     try {
-      const { from, to, direct, stamp } = this.#read(source, target);
-      if (stamp !== change.stamp) return this.#drop(change);
-      if (from.pinging || to.pinging || from.turn?.status === 'running' || to.turn?.status === 'running') return;
+      const { to, direct } = this.#read(change.source, change.target);
       const t = to.thread;
-      const { protocol, models } = this.host.catalog(t);
-      const entry = models.find(m => m.id === pick.model && !m.legacy);
-      if (!entry || tierOf(entry.speeds, t.speed) !== pick.speed
-        || (pick.effort !== null && !entry.effort?.levels.some(level => level.id === pick.effort))) return this.#drop(change);
-      this.host.validate(t, pick);
-      const before = { accountId: t.accountId, protocol, model: t.model, effort: t.effort, speed: t.speed ?? null };
-      const warm = switchResetsCache(t, before, { ...before, ...pick });
-      const losesSpeed = !!t.speed && !pick.speed;
-      const grant = this.#grants.get(target);
-      const sources = grant?.targetVersion === change.targetVersion ? grant.sources : new Map<string, number>();
-      const trusted = direct && sources.get(source) === change.sourceVersion;
-      if (!choice && (!trusted || warm || losesSpeed)) {
-        const reusable = direct && !warm && !losesSpeed;
-        const options: QuestionOption[] = [{ id: 'refuse', label: 'Keep current settings' }, { id: 'once', label: 'Approve once' }];
-        if (reusable) options.push({ id: 'allow', label: 'Allow future model and effort changes', description: 'Only for this agent and target, until you pick again or Boite restarts.' });
-        const where = source === target ? 'this conversation' : t.title ? `“${t.title}” (${target})` : target;
-        const oldEffort = t.effort ?? entry.effort?.default ?? 'default';
-        const effortChange = t.effort === null && entry.effort?.default === pick.effort
-          ? `Set effort to ${pick.effort} instead of following the model default in ${where} from the next turn?`
-          : `Change effort from ${oldEffort} to ${pick.effort ?? 'default'} in ${where} from the next turn?`;
-        const text = [
-          t.model === pick.model ? effortChange
-            : `Switch ${where} from ${label(t.providerId, before)} to ${label(t.providerId, pick)} from the next turn?`,
-          warm ? 'The next turn may resend the entire conversation without its prompt cache.' : '',
-          losesSpeed ? 'This model cannot keep the current speed.' : '',
-        ].filter(Boolean).join(' ');
-        change.card = { id: this.host.ask(source, text, options), warned: warm, reusable };
+      if (to.pinging) return;
+      const found = this.#entry(change, t);
+      if (!found) return this.#drop(change);
+      this.host.validate(t, change.pick);
+      const approval = this.#approval(change, direct, t, found.protocol);
+      if (approval.ask) return this.#ask(change, direct, t, found.entry, approval);
+      if (to.turn?.status === 'running' || to.turn?.status === 'queued') {
+        if (change.now && !change.now.interrupted) {
+          change.now.interrupted = true;
+          this.host.interrupt(change.target);
+        }
         return;
       }
-      if (warm && !change.card?.warned) return this.#drop(change);
-      this.#pending.delete(target);
-      const version = (t.selectionVersion ?? 0) + 1;
-      this.host.apply(t, pick);
-      // An agent change preserves both approvals for this target. A manual selection breaks the version match.
-      if (choice === 'allow') sources.set(source, change.sourceVersion);
-      if (sources.has(target)) sources.set(target, version);
-      if (sources.size) this.#grants.set(target, { targetVersion: version, sources });
+      if (approval.warm && !change.card?.warned) return this.#drop(change);
+      this.#apply(change, t, approval);
+      this.#release(change, true);
+    } catch (error) {
+      this.#drop(change);
+      this.host.dropped(change.source, error);
+    }
+  }
+
+  #advance(change: Change): void {
+    if (change.now || change.resume) return this.#settle(change);
+    const { source, target, pick } = change;
+    const choice = change.card?.choice;
+    if (change.card && !choice) return;
+    try {
+      const { from, to, direct, stamp, sourceStamp } = this.#read(source, target);
+      if (stamp !== change.stamp) {
+        // A delegate stopped or failed after the request: the change waits for its resume instead of the next turn.
+        const stopped = direct && source !== target && to.turn?.id === change.targetTurn && (to.turn?.status === 'stopped' || to.turn?.status === 'error');
+        if (!stopped || sourceStamp !== change.stamp.slice(0, sourceStamp.length)) return this.#drop(change);
+        change.stamp = stamp;
+        change.now = { interrupted: false };
+        return this.#settle(change);
+      }
+      if (from.pinging || to.pinging || from.turn?.status === 'running' || to.turn?.status === 'running') return;
+      const t = to.thread;
+      const found = this.#entry(change, t);
+      if (!found) return this.#drop(change);
+      this.host.validate(t, pick);
+      const approval = this.#approval(change, direct, t, found.protocol);
+      if (!choice && approval.ask) return this.#ask(change, direct, t, found.entry, approval);
+      if (approval.warm && !change.card?.warned) return this.#drop(change);
+      this.#apply(change, t, approval);
     } catch (error) {
       this.#drop(change);
       this.host.dropped(source, error);

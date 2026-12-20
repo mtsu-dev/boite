@@ -20,13 +20,12 @@ export function agentModelRequests(core: Core): AgentModelRequests {
       const ping = latest?.execution?.operation === 'keepalive';
       const pinging = ping && (latest.status === 'running' || latest.status === 'queued');
       const turn = ping ? core.journal.lastTurn(id, true) : latest;
-      if (turn?.status === 'running' && core.journal.stopRequested(turn.id)) {
-        throw refused('threadId: wait for a regular turn');
-      }
+      // A turn asked to stop ends stopped: a delegate's change then waits for its resume (`AgentModelRequests`).
+      const stopping = turn?.status === 'running' && core.journal.stopRequested(turn.id);
       const user = turn && core.journal.db.query<{ id: string }, [string, string]>(
         "SELECT id FROM messages WHERE thread_id = ? AND turn_id = ? AND role = 'user' ORDER BY rowid DESC LIMIT 1",
       ).get(id, turn.id)?.id;
-      return { thread, turn, pinging, user: user ?? null };
+      return { thread, turn, pinging, user: user ?? null, stopping };
     },
     reachable: (source, target) => core.coordination.localReach(source).some(contact => contact.threadId === target),
     catalog(thread) {
@@ -48,6 +47,11 @@ export function agentModelRequests(core: Core): AgentModelRequests {
     }).questionId,
     withdraw: (source, id) => core.threads.cards.withdrawQuestion(source, id),
     dropped: (id, error) => core.log('info', `Model request dropped: ${messageOf(error)}`, { source: 'threads', threadId: id }),
+    interrupt: target => core.delegation.modelSwitches.interrupt(target),
+    carryOn(source, target, switched) {
+      const next = core.delegation.modelSwitches.continuation(target, switched, core.delegation.childStopped(target));
+      if (next) core.delegation.send({ threadId: source, toThreadId: target, ...next }, 'agent', { carriesOn: true });
+    },
   });
   core.bus.onCommitted((name, payload) => {
     if (name === 'thread.updated') requests.updated(payload as RpcEvents['thread.updated']);

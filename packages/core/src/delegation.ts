@@ -20,6 +20,7 @@ import { checkConfig, createChild, readConfig, type ChildRequest } from './deleg
 import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
 import { continuation } from './delegation/resume.ts';
+import { ModelSwitches } from './delegation/model-switch.ts';
 import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
 import { RemoteDelegation } from './delegation/remote.ts';
@@ -57,11 +58,12 @@ export class Delegation {
   readonly #permissionWakes = new Map<RequestId, { threadId: string; at: number }>();
   readonly #off: () => void;
   readonly #timer = new DeadlineTimer(() => this.#tick());
-
+  /** `boite thread model --now` on a running delegate ([model-switch](./delegation/model-switch.ts)). */
+  readonly modelSwitches: ModelSwitches;
   readonly #core: Core;
-
   constructor(core: Core) {
     this.#core = core;
+    this.modelSwitches = new ModelSwitches(core);
     this.worktrees = new ChildWorktrees(core, threadId => {
       const thread = this.#core.journal.getThread(threadId);
       if (thread?.parentThreadId) this.#changed(thread.parentThreadId);
@@ -152,9 +154,7 @@ export class Delegation {
     // The tick remains for expiry and a steer a driver was not ready for; arm it only when work is pending.
     if (pendingMail(core.journal.db).length > 0) this.#schedule();
   }
-
   #schedule(): void { if (!this.#closed) this.#timer.schedule(1000); }
-
   #track(job: Promise<void>): void {
     this.#jobs.add(job);
     void job.finally(() => this.#jobs.delete(job));
@@ -174,7 +174,6 @@ export class Delegation {
   #live(): boolean {
     return !this.#closed && !this.#core.journal.isClosed();
   }
-
   #root(threadId: string): ThreadSummary {
     const thread = this.#core.threads.require(threadId);
     return thread.parentThreadId ? this.#core.threads.require(thread.parentThreadId) : thread;
@@ -550,7 +549,8 @@ export class Delegation {
    */
   #finished(turn: Turn, followUp = false): void {
     const end = childEnd(this.#core, turn);
-    if (end.kind === 'maintenance') return;
+    // A `--now` model switch stopped it to continue it on the new model: no result yet.
+    if (end.kind === 'maintenance' || this.modelSwitches.absorbs(turn)) return;
     const thread = this.#core.journal.getThread(turn.threadId);
     if (!thread) return;
     const link = thread.parentThreadId ? undefined : this.remote.parentOf(thread.id);
@@ -806,7 +806,9 @@ export class Delegation {
       if (agentId !== undefined && row.thread_id !== agentId) continue;
       const next = continuation(this.#core, root.id, row.thread_id);
       if (!next) continue;
-      this.send({ threadId: root.id, toThreadId: row.thread_id, ...next }, principal === 'agent' ? 'agent' : 'user', carriesOn ? { carriesOn } : {});
+      // A model change waiting for this resume applies first (`AgentModelRequests.resuming`).
+      const deliver = () => void this.send({ threadId: root.id, toThreadId: row.thread_id, ...next }, principal === 'agent' ? 'agent' : 'user', carriesOn ? { carriesOn } : {});
+      if (!this.#core.threads.agentState.models.resuming(row.thread_id, deliver)) deliver();
       agents.push(row.thread_id);
     }
     const runs = agentId === undefined ? this.#core.workflows.resumePaused(root.id, principal) : [];

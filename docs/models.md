@@ -11,6 +11,12 @@ on the same account. The current turn and any turn running in the other
 conversation must finish successfully. You can also approve a change in
 a conversation that already stopped or failed. Approval starts no new work.
 
+For its own subagent, the parent agent can also ask for the change now. The
+card then says the subagent's running turn will stop: after **Approve once**,
+the subagent stops, switches and continues the same task on the new model. If
+a subagent stops or fails while a request for it waits, the change applies
+before the subagent is resumed.
+
 - **Keep current settings** declines the request.
 - **Approve once** changes the selection until you or the agent change it again.
 - **Allow future model and effort changes** lets this agent make further changes
