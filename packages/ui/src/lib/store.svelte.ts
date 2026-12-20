@@ -9,6 +9,7 @@ import { followDesktopOf } from './experiments';
 import { modelFavorites } from './model-favorites.svelte';
 import { readLayout, readPrefs } from './prefs';
 import { watchIncognito } from './store/incognito.svelte';
+import { watchPanelApps } from './panel-apps.svelte';
 import { watchIdlePreloads } from './store/thread-preload-watch.svelte';
 import { markRead as markThreadsRead } from './store/mark-read';
 import type { Accounts } from './store/accounts.svelte';
@@ -162,6 +163,7 @@ export class Store {
     ctx.off.push(ctx.sync.watch());
     ctx.off.push(ctx.draftStartup.watch());
     ctx.off.push(watchIncognito(ctx));
+    if (typeof __BOITE_HAS_PANEL_APPS__ === 'undefined' || __BOITE_HAS_PANEL_APPS__) ctx.off.push(watchPanelApps(this, client));
     ctx.off.push(watchIdlePreloads(ctx));
     ctx.off.push(ctx.threads.readingWeights.watch());
     // Each machine hears about this window's own failures. Unit tests drive

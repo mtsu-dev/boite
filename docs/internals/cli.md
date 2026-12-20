@@ -604,6 +604,7 @@ boite view <file.html>            draw the page where a line ![title](file.html)
 boite view check <file.html>      check without publishing; save PNGs at desktop/phone widths (--script checks.js, --scheme dark|light)
 boite view help                   the rules of a page: layout, the app's look, theme, motion, checks
 boite view example                a complete page in the app's look, to start from
+boite app help                    publish and maintain a panel app (Nightly and Dev)
 boite preview <file.html>          open a local HTML artifact and its neighbouring assets
 boite preview-close <file.html>    stop serving that preview
 boite show <file>[:line]         open the file in the panel, at that line
@@ -1327,6 +1328,33 @@ and the results come back as one message when the run ends. `workflow show`
 or `--details` to print the full run. `delegate list` also keeps results out
 of its summary. Use `delegate result` for a bounded page or `--details` on
 the list for the result previews.
+
+## Panel apps
+
+With the machine experiment on, run these from the maintaining conversation.
+The file may be `-` for standard input. Add `--json` for structured output.
+
+```sh
+boite app create Journal journal.html --mission "Keep reading progress" --state '{"chapter":0}'
+boite app list
+boite app read "$id"
+boite app update "$id" journal.html --version 1
+boite app save "$id" --version 2 --state-version 1 --state '{"chapter":1}'
+boite app restore "$id" 1 --version 2
+boite app pin "$id"
+boite app open "$id"
+boite app request "$id" file books.json
+boite app request "$id" thread
+boite app request "$id" https https://example.org/books.json
+boite app revoke "$id" "$sourceId"
+boite app unpin "$id"
+boite app remove "$id" --version 3
+```
+
+Read first and use the returned `version` and `stateVersion`. If a write
+conflicts, read again and reconcile. An update accepts `--name` and
+`--mission`. Restoring copies just the earlier HTML to a new version.
+Only the owner can allow a source in [the panel](panel.md#panel-apps).
 
 ## Design canvas
 

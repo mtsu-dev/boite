@@ -1,9 +1,10 @@
 import { AGENT_PICTURE_MAX_BYTES, AGENT_SETTING_KEYS } from '../../contracts/src/agent-setting-requests.ts';
+import { featureRuns } from '../../contracts/src/experiments.ts';
 import { SETTINGS_PAGES } from '../../contracts/src/setting-requests.ts';
 import { ShortUsage, Usage } from './cli-args.ts';
 import { BUILTIN_COMMANDS, BOT_HELP, GUESSED_COMMANDS, CONTROL_HELP, PLUGIN_HELP } from './cli-commands.ts';
 import type { CliIo } from './cli.ts';
-import { CORE_VERSION } from './version.ts';
+import { CORE_VERSION, runVersion } from './version.ts';
 
 const families = () => import('./cli-families.ts');
 
@@ -51,17 +52,16 @@ ${CONTROL_HELP}
   pr watch [<url|number>]        wake on checks, reviews, comments, conflicts
                                  or queue removal without merge. End the turn.
   pr unwatch [<url|number>]      stop one watch, or all of this thread's
-  view <file.html>               draw an HTML page in your answer, where a
-                                 line ![title](file.html) places it
-                                 (--title <text>); view help has the rules
-                                 and the app's look, view example a full page
+  view <file.html>               draw HTML at ![title](file.html) in your answer
+                                 (--title <text>). See view help for rules and
+                                 style, view example for a full page
   view check <file.html>         check at desktop and phone widths without
                                  publishing; save PNGs in the cwd
                                  (--script <checks.js>, --scheme dark|light)
   preview <file.html>             open local HTML and its assets
   preview-close <file.html>       stop the local preview
   open trace|tasks|changes|files|workflow|design [dir|run-id|slug]
-  design help                    edit artboards
+  design help                    edit artboards${featureRuns('panel-apps', runVersion()) ? '\n  app help                       HTML tabs in the panel (Nightly and Dev)' : ''}
   status                         git status in this folder
   server check|update|cancel      check or update this server, or cancel the
                                  pending update; no thread needed as owner
@@ -217,7 +217,7 @@ ${BOT_HELP}
                                  drive a thread from outside it, as the owner
   --                             ends Boite's flags: the words after it are the command's`;
 
-export const DEFAULT_HELP = new Set(['bot', 'contacts', 'design', 'secret', 'view', 'window', 'workflow']);
+export const DEFAULT_HELP = new Set(['app', 'bot', 'contacts', 'design', 'secret', 'view', 'window', 'workflow']);
 const FAMILY_HELP = {
   browser: 'BROWSER_HELP', contacts: 'CONTACTS_HELP', logs: 'LOGS_HELP',
   transcripts: 'TRANSCRIPTS_HELP',
@@ -251,6 +251,7 @@ export async function cliHelp([command, action]: string[], version = CORE_VERSIO
   if (command === 'report' || command === 'incidents') return (await import('./incidents-cli.ts')).INCIDENTS_HELP;
   if (command === 'desktop') return (await import('./desktop-cli.ts')).DESKTOP_HELP;
   if (command === 'design') return (await (await families()).designCli()).DESIGN_HELP;
+  if (command === 'app') return (await (await families()).panelAppsCli()).APP_HELP;
   const name = commandName(command);
   if (name === 'mochi' && action === 'mail') return (await families()).MAIL_HELP;
   const entries = usageEntries(name, commandName(action) || undefined);

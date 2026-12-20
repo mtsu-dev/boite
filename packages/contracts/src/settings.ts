@@ -308,6 +308,8 @@ export interface Settings {
    * (`incidents`). Missing reads as off.
    */
   incidents?: boolean;
+  /** HTML apps maintained by a conversation in right panel tabs. Off unless enabled on this machine. */
+  panelApps?: boolean;
   /**
    * The desktop app of this computer shows "Playing Boite" in the chat apps
    * listening here, Discord and the clients that read its socket

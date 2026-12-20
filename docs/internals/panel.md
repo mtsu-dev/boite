@@ -30,6 +30,58 @@ resize cursor on the whole page, turns off text selection and stops iframes
 from taking the pointer. Arrow keys step 16 px, Home and a double click restore
 the default, Escape cancels a drag. The size is saved once, when the drag ends.
 
+## Panel apps
+
+`panel-apps` is a Nightly machine experiment, off by default. A tab stores
+an app id and project id in the machine and conversation layout. The owning
+Store asks for summaries and loads code only for the selected app. The core
+emits `panelApps.changed` with ids and a change kind. An open targets the
+viewing conversation. Pinned apps share state within a project. Agent tokens
+reach only apps of the conversation on their token, including after pinning.
+Paired devices can open, read and save state. Only owners approve sources.
+
+The [CLI](cli.md#panel-apps) and UI use the same journal. The `panel-apps`
+index has names, missions and version numbers. Each HTML revision, the latest
+JSON state and the list of sources with snapshots occupy separate rows.
+HTML is limited to 1,048,576 characters and state to 512 KiB. State writes
+check both versions. App deletion and permanent conversation erasure delete
+those rows. The guide receipt covers names, ids and missions. A resume,
+compaction or new session brings back the reminder and a read command.
+
+`PanelAppFrame.svelte` loads a fixed wrapper through a temporary view ticket.
+The wrapper receives the app document over a one-use port and starts it in
+a second opaque sandbox. The ticket contains no app code, state or data.
+The enclosing policy blocks child navigation to network URLs. The app has
+inline script and style, embedded media and the theme tokens of a view.
+It receives a dedicated message port. Only a JSON state save for that app
+and code revision can cross back to the Store. Inline chat views have no port.
+
+```html
+<button id="next">Next chapter</button>
+<output id="chapter"></output>
+<script>
+  const app = window.boiteApp;
+  const draw = () => document.querySelector('#chapter').textContent = app.state.chapter;
+  draw();
+  app.subscribe(draw);
+  document.querySelector('#next').onclick = async () => {
+    await app.save({ chapter: app.state.chapter + 1 });
+  };
+</script>
+```
+
+Await each save and handle a rejection before retrying. `app.sources` maps
+approved source ids to their current values. Subscribe to redraw on changes.
+An app can have twelve sources, including pending requests. Only approved
+sources refresh without a model or open client. Data events skip the launcher.
+A read with a matching `knownVersion` reuses the client's HTML and returns
+an empty HTML field. File reads use the project root every five seconds,
+returning JSON for a .json file and text otherwise. The thread source follows
+status and timestamps. Public HTTPS JSON uses a fresh connection to a checked
+public address every minute, subject to [admin policy](enterprise.md).
+File and HTTPS responses are limited to 128 KiB. Revoke removes a grant and
+its snapshot. Switching off or shutting down cancels outstanding reads.
+
 ## Browser tools
 
 On Windows, the browser's screen menu selects phone, tablet and desktop
