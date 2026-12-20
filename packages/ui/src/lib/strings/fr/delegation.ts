@@ -25,7 +25,7 @@ export const fr: Translation = {
     profiles: 'Modèles suggérés',
     profilesHint: "L'agent les voit par leur nom. Ajoutez-en un pour suggérer un modèle et un niveau de réflexion pour un type de tâche.",
     defaultModel: 'Modèle par défaut des sous-agents',
-    defaultModelHint: "Pour toutes les conversations et tous les mochis : les sous-agents et les étapes de workflow l'utilisent quand l'agent ne nomme aucun modèle. Sans lui, ils utilisent le modèle de leur conversation.",
+    defaultModelHint: "Pour toutes les conversations et tous les mochis : les sous-agents et les étapes de workflow l'utilisent quand l'agent ne nomme ni modèle ni profil, ceux d'un mochi seulement si ses réglages de sous-agents autorisent ce modèle. Sinon, ils utilisent le modèle de leur conversation.",
     defaultModelUnset: 'Le modèle de chaque conversation',
     defaultModelChoose: 'Choisir un modèle',
     defaultModelClear: 'Effacer',

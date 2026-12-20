@@ -6,6 +6,7 @@ import { RpcFailure } from '../client';
 import { addUsage, emptyUsage, toSummary } from './shared';
 import { agentListsModels } from '../agent-listed';
 import { modelsOf, probe } from './provider-catalog';
+import { checkEffort, checkModel } from './checks';
 import type { FakeContext, FakeMethods } from './context';
 import { delegationProject } from './delegation-project';
 import { accountFor, memberModels, modelChoices } from './thread-models';
@@ -42,10 +43,25 @@ function pickSpeed(ctx: FakeContext, route: ChildRoute, wanted: string | undefin
 }
 
 /** A named profile, else the conversation's own route under its built-in id. */
+/** As the core's `unnamedRoute`: the owner's default while its provider and account remain and a mochi parent may use it. */
+export function unnamedRoute(ctx: FakeContext, parent: Thread): ChildRoute | null {
+  const saved = ctx.delegationDefaultRoute;
+  if (!saved || !ctx.providers.some(entry => entry.id === saved.providerId) || !ctx.accounts.some(entry => entry.id === saved.accountId && entry.providerId === saved.providerId)) return null;
+  // As the core's `resident.allowed(..., true)`: a mochi's child takes its listed subagent routes, or any of a granted account when none is listed.
+  const owner = ctx.agents.ownerOf(parent.id);
+  if (owner) {
+    const { subagents } = ctx.agents.configOf(owner);
+    if (!ctx.agents.accountAllowed(owner, saved.accountId)) return null;
+    if (subagents.profiles.length ? !subagents.profiles.some(p => p.providerId === saved.providerId && p.accountId === saved.accountId && p.model === saved.model) : subagents.anyModel === false) return null;
+  }
+  return { id: OWNER_DEFAULT_PROFILE_ID, name: saved.model, ...saved };
+}
+
 function namedRoute(ctx: FakeContext, parent: Thread, config: DelegationConfig, profileId: string | undefined): ChildRoute | undefined {
-  // As the core: a spawn naming no profile runs on the owner's default, while its provider and account remain.
-  const saved = profileId == null ? ctx.delegationDefaultRoute : null;
-  if (saved && ctx.providers.some(entry => entry.id === saved.providerId) && ctx.accounts.some(entry => entry.id === saved.accountId)) return { id: OWNER_DEFAULT_PROFILE_ID, name: saved.model, ...saved };
+  if (profileId == null) {
+    const route = unnamedRoute(ctx, parent);
+    if (route) return route;
+  }
   const id = profileId ?? CONVERSATION_PROFILE_ID;
   return config.profiles.find(entry => entry.id === id)
     ?? (id === CONVERSATION_PROFILE_ID ? { id: CONVERSATION_PROFILE_ID, name: parent.model ?? parent.providerId, providerId: parent.providerId, accountId: parent.accountId, model: parent.model, effort: parent.effort ?? null } : undefined);
@@ -142,6 +158,7 @@ function delegationView(ctx: FakeContext, rootId: ThreadId, callerId = rootId): 
     settlement: agents.some(agent => (agent.lastTurn !== null && ['queued', 'running'].includes(agent.lastTurn.status)) || agent.thread.backgroundWait?.state === 'waiting') ? 'waiting_for_children' : 'settled',
     config: delegationConfig(ctx, rootId),
     defaultRoute: ctx.delegationDefaultRoute,
+    defaultApplies: unnamedRoute(ctx, ctx.thread(rootId)) !== null,
     agents,
     nativeAgents: [...collectNativeAgents(ctx.thread(callerId).messages.flatMap(message => message.role === 'assistant' ? message.parts.map(part => ({ part, at: message.createdAt, turnId: message.turnId, turnStatus: ctx.thread(callerId).turns.find(turn => turn.id === message.turnId)?.status })) : []), ctx.thread(callerId).background), ...collectProcessAgents(ctx.processes.filter(record => record.threadId === callerId), ctx.processes.filter(record => record.threadId === callerId && record.exitedAt === null))],
     messages: structuredClone((ctx.delegationLetters.get(rootId) ?? []).filter(letter => callerId === rootId || letter.from.threadId === callerId || letter.to.threadId === callerId)),
@@ -471,12 +488,24 @@ export function delegationMethods(ctx: FakeContext) {
     'delegation.defaultRoute.set': async ({ route }) => {
       if (route === null) {
         ctx.delegationDefaultRoute = null;
+        ctx.emit('delegation.defaultRoute.changed', { route: null });
         return { route: null };
       }
-      const provider = ctx.providers.find(entry => entry.id === route?.providerId);
-      const account = ctx.accounts.find(entry => entry.id === route?.accountId);
-      if (!provider || !account || account.providerId !== provider.id || !route.model) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'route: expected an installed provider, one of its accounts and a model' });
-      ctx.delegationDefaultRoute = { providerId: provider.id, accountId: account.id, model: route.model, effort: route.effort ?? null };
+      // As the core: the same checks as a profile, against this account's catalog.
+      const { providerId, accountId, model, effort } = route ?? {};
+      if (typeof providerId !== 'string' || typeof accountId !== 'string' || typeof model !== 'string' || !model.trim() || model.length > 256 || (effort !== null && (typeof effort !== 'string' || effort.length > 32))) {
+        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'route: expected providerId, accountId, model and effort, or null' });
+      }
+      const provider = ctx.providers.find(entry => entry.id === providerId);
+      const account = ctx.accounts.find(entry => entry.id === accountId);
+      if (!provider || !account || account.providerId !== provider.id) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'route.accountId must belong to route.providerId' });
+      const models = modelsOf(ctx, provider.id, account.id);
+      const kept = ctx.delegationDefaultRoute;
+      const same = kept?.providerId === provider.id && kept.accountId === account.id && kept.model === model;
+      const checked = same ? model : checkModel(provider, account.id, models, model, ctx.modelCatalogs.has(provider.id + '::' + account.id)) ?? model;
+      if (!same || kept.effort !== effort) checkEffort(provider, models, checked, effort);
+      ctx.delegationDefaultRoute = { providerId: provider.id, accountId: account.id, model: checked, effort };
+      ctx.emit('delegation.defaultRoute.changed', { route: structuredClone(ctx.delegationDefaultRoute) });
       return { route: structuredClone(ctx.delegationDefaultRoute) };
     },
     'delegation.configure': async ({ threadId, config: value }) => {
@@ -487,6 +516,7 @@ export function delegationMethods(ctx: FakeContext) {
       const profiles = value.profiles.map(profile => {
         const provider = ctx.providers.find(entry => entry.id === profile.providerId);
         const account = ctx.accounts.find(entry => entry.id === profile.accountId);
+        if (profile.id === OWNER_DEFAULT_PROFILE_ID) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `profile.id: ${OWNER_DEFAULT_PROFILE_ID} names the owner's default subagent model; expected another id` });
         if (!profile.id || !profile.name.trim() || !provider || !account || account.providerId !== provider.id || !profile.model) {
           throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'each profile needs a unique id, name, provider, account and model' });
         }

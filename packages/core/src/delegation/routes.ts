@@ -265,6 +265,7 @@ export function savedDefaultRoute(core: Core): DelegationDefaultRoute | null {
 export function setDefaultRoute(core: Core, value: DelegationDefaultRoute | null): DelegationDefaultRoute | null {
   if (value === null) {
     core.journal.deleteSetting(DEFAULT_ROUTE_SETTING);
+    core.bus.emit('delegation.defaultRoute.changed', { route: null });
     return null;
   }
   if (!value || typeof value !== 'object') throw invalidParams('route: expected providerId, accountId, model and effort, or null');
@@ -283,6 +284,7 @@ export function setDefaultRoute(core: Core, value: DelegationDefaultRoute | null
   const selected = selectionFor(provider, account.id, model, value.effort);
   const route: DelegationDefaultRoute = { providerId: provider.id, accountId: account.id, model: selected?.model.id ?? model, effort: selected?.effort ?? value.effort };
   core.journal.setSetting(DEFAULT_ROUTE_SETTING, route);
+  core.bus.emit('delegation.defaultRoute.changed', { route });
   return route;
 }
 
@@ -292,7 +294,7 @@ export function setDefaultRoute(core: Core, value: DelegationDefaultRoute | null
  */
 function ownerDefaultRoute(core: Core): ChildRoute | null {
   const saved = savedDefaultRoute(core);
-  if (!saved || !core.providers.get(saved.providerId) || !core.accounts.list().some(account => account.id === saved.accountId)) return null;
+  if (!saved || !core.providers.get(saved.providerId) || !core.accounts.list().some(account => account.id === saved.accountId && account.providerId === saved.providerId)) return null;
   return { id: OWNER_DEFAULT_PROFILE_ID, name: saved.model, providerId: saved.providerId, accountId: saved.accountId, model: saved.model, effort: saved.effort };
 }
 

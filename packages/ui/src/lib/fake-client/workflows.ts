@@ -52,6 +52,8 @@ type Handlers = { [M in WorkflowMethod]: (params: RpcParams<M>) => RpcResult<M> 
 export interface WorkflowHost {
   thread(threadId: ThreadId): Thread;
   config(rootId: ThreadId): DelegationConfig;
+  /** The owner's default subagent route for a step naming no profile, or null for the parent's own model (`delegation.ts`). */
+  unnamedRoute(root: Thread): ChildRoute | null;
   /** Unpauses the delegation team, what an owner resume does in the core. */
   resumeTeam(rootId: ThreadId): void;
   /** A child thread of the root on that profile, its task as the first message. */
@@ -513,7 +515,7 @@ export class FakeWorkflows {
   }
 
   #route(root: Thread, config: DelegationConfig, profileId: string | null): ChildRoute | undefined {
-    return config.profiles.find(p => p.id === profileId)
+    return (profileId === null ? this.host.unnamedRoute(root) ?? undefined : config.profiles.find(p => p.id === profileId))
       ?? (profileId === null || profileId === CONVERSATION_PROFILE_ID ? { id: CONVERSATION_PROFILE_ID, name: root.model ?? root.providerId, providerId: root.providerId, accountId: root.accountId, model: root.model, effort: root.effort ?? null } : undefined);
   }
 

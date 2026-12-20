@@ -65,6 +65,9 @@ test('fake spawns naming no model follow the owner default subagent route until 
   await client.call('delegation.configure', { threadId: 't-trace', config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
   const route = { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null };
   expect(await client.call('delegation.defaultRoute.set', { route })).toEqual({ route });
+  expect(await client.call('delegation.get', { threadId: 't-trace' })).toMatchObject({ defaultRoute: route, defaultApplies: true });
+  // As the core: a level the model lacks is refused and keeps the saved route.
+  await expect(client.call('delegation.defaultRoute.set', { route: { ...route, effort: 'nonexistent' } })).rejects.toThrow();
   expect((await client.call('delegation.get', { threadId: 't-trace' })).defaultRoute).toEqual(route);
   const child = await client.call('delegation.spawn', { threadId: 't-trace', task: 'Inspect source', requestId: 'default-route' });
   expect(child).toMatchObject({ profileId: 'owner-default', thread: { providerId: 'echo', model: 'echo-1' } });

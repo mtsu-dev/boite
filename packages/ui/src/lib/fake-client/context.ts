@@ -93,7 +93,7 @@ import { activityMethods, finishActivityTurn } from './activity';
 import { FakeBus } from './bus';
 import { FAKE_TREE } from './files';
 import { seedHooks } from './hooks';
-import { delegationConfig, watchSubagentParents, workflowAnswer, workflowAgain, workflowChild } from './delegation';
+import { delegationConfig, unnamedRoute, watchSubagentParents, workflowAnswer, workflowAgain, workflowChild } from './delegation';
 import { FakePlugins } from './plugins';
 import { initialHarnessUpdates } from './provider-installs';
 import { DATA_DIR, T0, toSummary } from './shared';
@@ -615,6 +615,7 @@ export class FakeContext {
     this.workflows = new FakeWorkflows({
       thread: threadId => this.thread(threadId),
       config: rootId => delegationConfig(this, rootId),
+      unnamedRoute: root => unnamedRoute(this, root),
       resumeTeam: rootId => {
         this.delegationConfigs.set(rootId, { ...delegationConfig(this, rootId), paused: false });
         this.emit('delegation.changed', { threadId: rootId });

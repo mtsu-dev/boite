@@ -342,7 +342,7 @@
           <div class="profiles-head" data-testid="delegation-default-route">
             <span><strong class="ui-label">{strings.delegation.defaultModel}</strong><small>{strings.delegation.defaultModelHint}</small></span>
             {#if !defaultRoute}
-              <button type="button" class="quiet small" data-testid="delegation-default-choose" disabled={store.delegationSaving} onclick={chooseDefault}><Plus size={14} /><span class="ui-label">{strings.delegation.defaultModelChoose}</span></button>
+              <button type="button" class="quiet small" data-testid="delegation-default-choose" disabled={store.delegationSaving || !store.defaultChoice()?.model} onclick={chooseDefault}><Plus size={14} /><span class="ui-label">{strings.delegation.defaultModelChoose}</span></button>
             {/if}
           </div>
           {#if defaultRoute && defaultChoice}

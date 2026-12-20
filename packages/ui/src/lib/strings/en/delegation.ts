@@ -24,7 +24,7 @@ export const strings = {
     profilesHint: 'The agent sees these by name. Add one to suggest a model and reasoning level for a kind of task.',
     /** The owner's one route for every conversation and mochi, when a spawn or a workflow step names no model. */
     defaultModel: 'Default subagent model',
-    defaultModelHint: 'For every conversation and mochi: subagents and workflow steps run on it when the agent names no model. Unset, they run on their conversation\'s own model.',
+    defaultModelHint: 'For every conversation and mochi: subagents and workflow steps run on it when the agent names neither a model nor a profile, a mochi\'s only if its subagent settings allow this model. Otherwise they run on their conversation\'s own model.',
     defaultModelUnset: 'Each conversation\'s own model',
     defaultModelChoose: 'Choose a model',
     defaultModelClear: 'Clear',

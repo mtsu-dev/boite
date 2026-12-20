@@ -172,7 +172,7 @@ export async function delegateCommand(client: CoreClient, threadId: string, rest
       print([
         `subagents: ${delegationState(view.config, options.owner)}`,
         `any model: ${view.config.anyModel === false ? 'no, only these profiles' : 'yes, see boite delegate models'}`,
-        `without --model or --profile: ${view.defaultRoute ? `${view.defaultRoute.providerId}/${view.defaultRoute.model} effort=${view.defaultRoute.effort ?? 'default'} (owner default)` : "this conversation's model"}`,
+        `without --model or --profile: ${view.defaultRoute && view.defaultApplies !== false ? `${view.defaultRoute.providerId}/${view.defaultRoute.model} effort=${view.defaultRoute.effort ?? 'default'} (owner default)` : "this conversation's model"}`,
         ...(view.config.profiles.some(p => p.id === CONVERSATION_PROFILE_ID) ? [] : [`${CONVERSATION_PROFILE_ID} "This conversation's model"`]),
         ...view.config.profiles.map(p => `${p.id} ${JSON.stringify(p.name)} ${p.providerId}/${p.model} effort=${p.effort ?? 'default'}`),
       ], view);

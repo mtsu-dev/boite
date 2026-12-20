@@ -218,7 +218,7 @@ export class Delegation {
       ? this.#core.journal.db.query('SELECT data FROM delegation_messages WHERE root_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100').all(root.id)
       : this.#core.journal.db.query('SELECT data FROM delegation_messages WHERE root_id = ? AND (sender_id = ? OR recipient_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT 100').all(root.id, threadId, threadId)) as LetterRow[];
     const waiting = this.remote.busy(root.id) || agents.some(agent => awaitingChildResult(this.#core, agent));
-    return { rootThreadId: root.id, settlement: waiting ? 'waiting_for_children' : 'settled', config: this.config(root.id), defaultRoute: savedDefaultRoute(this.#core), agents, nativeAgents: nativeAgents(this.#core.journal, threadId, this.#core.threads.agentState.background.get(threadId), this.#core.procs.liveOf(threadId)), messages: letters.reverse().map(row => JSON.parse(row.data) as AgentLetter), turnsUsed: this.#used(root.id), usage };
+    return { rootThreadId: root.id, settlement: waiting ? 'waiting_for_children' : 'settled', config: this.config(root.id), defaultRoute: savedDefaultRoute(this.#core), defaultApplies: this.unnamedRoute(root) !== null, agents, nativeAgents: nativeAgents(this.#core.journal, threadId, this.#core.threads.agentState.background.get(threadId), this.#core.procs.liveOf(threadId)), messages: letters.reverse().map(row => JSON.parse(row.data) as AgentLetter), turnsUsed: this.#used(root.id), usage };
   }
   resultPage(params: RpcParams<'delegation.result'>) { return delegatedResultPage(this.#core, params); }
   wait(params: RpcParams<'delegation.wait'>, connection?: Connection) { return this.waits.wait(params, connection); }

@@ -205,6 +205,12 @@ export interface DelegationView {
   config: DelegationConfig;
   /** The owner's default subagent route, null when unset. Missing on older cores. */
   defaultRoute?: DelegationDefaultRoute | null;
+  /**
+   * Whether this thread's spawns naming neither a model nor a profile run on
+   * `defaultRoute`: false when it is unset, names a provider or account no
+   * longer installed, or this thread is a mochi's that may not use it.
+   */
+  defaultApplies?: boolean;
   agents: DelegatedAgent[];
   /** Provider children and traced CLI agents, including earlier message pages and process history. */
   nativeAgents: NativeAgent[];
@@ -261,8 +267,8 @@ export interface DelegationRpcMethods {
    * member of the group while its owner keeps `groupThreads` on, in its
    * `project` or else its project named like the parent's. The model is
    * matched against that machine's list; left out, the child runs on the
-   * parent's model there or is refused, never another model. Refused for a
-   * bot's thread.
+   * owner's default subagent model, else the parent's, there or is refused,
+   * never another model. Refused for a bot's thread.
    */
   'delegation.spawn': { params: { threadId: ThreadId; project?: string; profileId?: string; model?: string; effort?: string; speed?: string; context?: ContextRequest | ContextPreset; task: string; title?: string; worktree?: boolean; machine?: string; requestId: string }; result: DelegatedAgent };
   /**
@@ -295,4 +301,6 @@ export interface DelegationRpcMethods {
 
 export interface DelegationRpcEvents {
   'delegation.changed': { threadId: ThreadId };
+  /** The owner's default subagent route was set or cleared (`delegation.defaultRoute.set`); owner connections only. */
+  'delegation.defaultRoute.changed': { route: DelegationDefaultRoute | null };
 }

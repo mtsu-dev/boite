@@ -273,7 +273,7 @@ export class Delegation {
     this.delegationError = null;
     try {
       const saved = await client.call('delegation.defaultRoute.set', { route });
-      if (client === this.ctx.client && this.delegation) this.delegation = { ...this.delegation, defaultRoute: saved.route };
+      if (client === this.ctx.client && epoch === this.delegationConfigureEpoch && this.delegation) this.delegation = { ...this.delegation, defaultRoute: saved.route };
     } catch (error) {
       if (client === this.ctx.client && epoch === this.delegationConfigureEpoch) this.delegationError = this.ctx.reason(error);
     } finally {
