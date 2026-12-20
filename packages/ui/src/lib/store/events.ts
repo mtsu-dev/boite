@@ -185,10 +185,8 @@ export function listen(ctx: StoreContext, client: Client): void {
     if (s.openThread?.id === threadId) void s.loadCoordination(threadId, false);
   });
   on('workflows.changed', event => ctx.workflows.changed(event));
-  // Another window set the owner's default subagent model: one setting, so the view takes it without a reload.
-  on('delegation.defaultRoute.changed', ({ route }) => {
-    if (s.delegation) s.delegation = { ...s.delegation, defaultRoute: route };
-  });
+  // The owner's default subagent model changed here or in another window: whether it applies to this thread is the core's to say.
+  on('delegation.defaultRoute.changed', ({ route }) => s.defaultRouteChanged(route));
   on('delegation.changed', ({ threadId }) => {
     const open = s.openThread;
     const view = s.delegation;

@@ -263,6 +263,17 @@ export class Delegation {
     }
   }
 
+  /**
+   * Shows a new default route at once, then rereads the open thread's view:
+   * whether it applies there (`defaultApplies`) depends on that thread, and the
+   * read also replaces any read that started before the change.
+   */
+  defaultRouteChanged(route: DelegationDefaultRoute | null): void {
+    if (!this.delegation) return;
+    this.delegation = { ...this.delegation, defaultRoute: route, ...(route ? {} : { defaultApplies: false }) };
+    void this.loadDelegation();
+  }
+
   /** The owner's default subagent route, for every conversation and mochi; null clears it. */
   async setDefaultSubagentRoute(route: DelegationDefaultRoute | null): Promise<void> {
     const s = this.ctx.store;
@@ -273,7 +284,7 @@ export class Delegation {
     this.delegationError = null;
     try {
       const saved = await client.call('delegation.defaultRoute.set', { route });
-      if (client === this.ctx.client && epoch === this.delegationConfigureEpoch && this.delegation) this.delegation = { ...this.delegation, defaultRoute: saved.route };
+      if (client === this.ctx.client && epoch === this.delegationConfigureEpoch) this.defaultRouteChanged(saved.route);
     } catch (error) {
       if (client === this.ctx.client && epoch === this.delegationConfigureEpoch) this.delegationError = this.ctx.reason(error);
     } finally {

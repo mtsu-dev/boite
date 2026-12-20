@@ -208,7 +208,9 @@ export interface DelegationView {
   /**
    * Whether this thread's spawns naming neither a model nor a profile run on
    * `defaultRoute`: false when it is unset, names a provider or account no
-   * longer installed, or this thread is a mochi's that may not use it.
+   * longer installed, or this thread is a mochi's that may not use it. True
+   * says installed and permitted, not runnable: a disabled provider or a
+   * signed-out account fails the spawn with its reason instead of falling back.
    */
   defaultApplies?: boolean;
   agents: DelegatedAgent[];

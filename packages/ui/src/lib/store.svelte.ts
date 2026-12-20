@@ -791,6 +791,7 @@ export class Store {
   loadCoordination(...args: Parameters<Delegation['loadCoordination']>) { return this.#ctx.delegation.loadCoordination(...args); }
   configureCoordination(...args: Parameters<Delegation['configureCoordination']>) { return this.#ctx.delegation.configureCoordination(...args); }
   loadDelegation(...args: Parameters<Delegation['loadDelegation']>) { return this.#ctx.delegation.loadDelegation(...args); }
+  defaultRouteChanged(...args: Parameters<Delegation['defaultRouteChanged']>) { return this.#ctx.delegation.defaultRouteChanged(...args); }
   configureDelegation(...args: Parameters<Delegation['configureDelegation']>) { return this.#ctx.delegation.configureDelegation(...args); }
   setDefaultSubagentRoute(...args: Parameters<Delegation['setDefaultSubagentRoute']>) { return this.#ctx.delegation.setDefaultSubagentRoute(...args); }
   selectDelegatedAgent(...args: Parameters<Delegation['selectDelegatedAgent']>) { return this.#ctx.delegation.selectDelegatedAgent(...args); }

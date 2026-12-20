@@ -493,12 +493,15 @@ export function delegationMethods(ctx: FakeContext) {
       }
       // As the core: the same checks as a profile, against this account's catalog.
       const { providerId, accountId, model, effort } = route ?? {};
-      if (typeof providerId !== 'string' || typeof accountId !== 'string' || typeof model !== 'string' || !model.trim() || model.length > 256 || (effort !== null && (typeof effort !== 'string' || effort.length > 32))) {
-        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'route: expected providerId, accountId, model and effort, or null' });
+      for (const [name, value, max] of [['providerId', providerId, 128], ['accountId', accountId, 128], ['model', model, 256]] as const) {
+        if (typeof value !== 'string' || !value.trim() || value.length > max) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `route.${name}: expected 1 to ${max} characters` });
       }
+      if (effort !== null && (typeof effort !== 'string' || effort.length > 32)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'route.effort: expected a level of the model or null' });
       const provider = ctx.providers.find(entry => entry.id === providerId);
+      if (!provider) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `unknown provider ${providerId}` });
       const account = ctx.accounts.find(entry => entry.id === accountId);
-      if (!provider || !account || account.providerId !== provider.id) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'route.accountId must belong to route.providerId' });
+      if (!account) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `unknown account ${accountId}` });
+      if (account.providerId !== provider.id) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'route.accountId must belong to route.providerId' });
       const models = modelsOf(ctx, provider.id, account.id);
       const kept = ctx.delegationDefaultRoute;
       const same = kept?.providerId === provider.id && kept.accountId === account.id && kept.model === model;

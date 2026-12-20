@@ -338,7 +338,8 @@
             {/each}
           </div>
 
-          <!-- One route for the whole machine, not this conversation's: it sits apart, under its own head. -->
+          <!-- One route for the whole machine, not this conversation's: it sits apart, under its own head. An older core has none. -->
+          {#if view.defaultRoute !== undefined}
           <div class="profiles-head" data-testid="delegation-default-route">
             <span><strong class="ui-label">{strings.delegation.defaultModel}</strong><small>{strings.delegation.defaultModelHint}</small></span>
             {#if !defaultRoute}
@@ -358,6 +359,7 @@
             </div>
           {:else}
             <p class="unset" data-testid="delegation-default-unset">{strings.delegation.defaultModelUnset}</p>
+          {/if}
           {/if}
 
           {#if config.enabled}
