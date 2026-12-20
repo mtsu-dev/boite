@@ -194,7 +194,7 @@
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
   {#if board.failed.length}
     <p class="notice" role="status">{global ? strings.incidents.incomplete : strings.incidents.failed}
-      <button type="button" class="ghost" onclick={() => { for (const feed of board.failed) feed.list.reload++; }}>{strings.incidents.retry}</button>
+      <button type="button" class="ghost" onclick={() => { for (const feed of board.failed) feed.list.retry?.(); }}>{strings.incidents.retry}</button>
     </p>
   {/if}
   {#if selected && !open && !board.loading && !board.failed.length}<p class="notice" role="status">{strings.incidents.missing}</p>{/if}
@@ -403,6 +403,7 @@
   }
   @container register (max-width: 460px) {
     .heading { flex-wrap: wrap; }
+    .meta.line:has(.origin) { flex-wrap: wrap; row-gap: 2px; }
     .new span { display: none; }
     .new { width: var(--control-touch); justify-content: center; padding: 0; }
   }

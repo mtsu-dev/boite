@@ -19,7 +19,8 @@ export type IncidentRow = Incident & { source: IncidentSource };
 
 /** Project numbers are local. Keep the owner with each row through filtering, sorting and actions. */
 export class IncidentBoard {
-  feeds = $state.raw<Feed[]>([]);
+  private machines = $state.raw<Feed[]>([]);
+  feeds = $derived(this.machines.filter(feed => feed.list.enabled));
   sources = $derived(this.feeds.flatMap(feed => this.projects(feed)));
   rows = $derived.by(() => {
     const sources = new Map(this.sources.map(source => [source.id, source]));
@@ -35,25 +36,22 @@ export class IncidentBoard {
   loading = $derived(this.feeds.some(feed => feed.list.phase === 'loading'));
   failed = $derived(this.feeds.filter(feed => feed.list.phase === 'failed'));
 
-  constructor(store: Store, private projectId: string | null) {
+  constructor(store: Store, projectId: string | null) {
     $effect(() => {
-      const machines = workspace.machinesOr(store).filter(({ store: owner }) =>
-        projectId === null ? owner.connection === 'ready' && owner.settings?.incidents === true : owner === store
-      );
-      this.feeds = machines.map(machine => ({ machine, list: new IncidentList(machine.store, projectId) }));
+      this.machines = workspace.machinesOr(store)
+        .filter(machine => projectId === null || machine.store === store)
+        .map(machine => ({ machine, list: new IncidentList(machine.store, projectId) }));
     });
   }
 
   private projects(feed: Feed): IncidentSource[] {
     const { machine } = feed;
-    return machine.store.projects
-      .filter(project => this.projectId === null || project.id === this.projectId)
-      .map(project => ({
-        ...feed,
-        id: sourceId(machine, project.id),
-        projectId: project.id,
-        name: this.feeds.length > 1 ? `${projectName(project)} (${machine.label})` : projectName(project)
-      }));
+    return feed.list.projects.map(project => ({
+      ...feed,
+      id: sourceId(machine, project.id),
+      projectId: project.id,
+      name: this.feeds.length > 1 ? `${projectName(project)} (${machine.label})` : projectName(project)
+    }));
   }
 }
 

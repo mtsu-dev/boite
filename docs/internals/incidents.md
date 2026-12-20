@@ -68,11 +68,11 @@ conversation. The CLI passes it with `--project <id>` on `boite report` and
 
 ## All projects
 
-The Incidents page reads the projects each connected Store can see when
-that machine has Incidents enabled. The page uses the existing paginated
+The Incidents page skips archived projects and the drafts folder. Each
+connected Store reads its own projects if Incidents is enabled. The page uses the existing paginated
 `incidents.list` call with at most four concurrent reads per machine and one
 `incidents.changed` listener per machine. The listener starts before the first
-read. A failed read leaves the other projects visible and offers a retry.
+read. A failed read leaves the other projects visible. Retry reads only the projects that failed.
 
 The page keeps the machine, project and incident number together. Updates
 and links to a conversation go to the Store that supplied the row. A new

@@ -117,3 +117,51 @@ test('same project and incident ids on two machines route actions to the selecte
     other.close();
   }
 });
+
+test('replacing unrelated settings keeps an open report in place and preserves its form', async () => {
+  await connect();
+  store.showIncidents();
+  app = mount(IncidentsPage, { target: document.body, props: { store, projectId: null, onopenthread() {} } });
+  await rendered('[data-project="p-notes"]');
+  document.querySelector<HTMLButtonElement>('[data-project="p-notes"]')!.click();
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=incident-resolve]')!.click();
+  flushSync();
+  const field = document.querySelector<HTMLTextAreaElement>('[data-testid=incident-ask] textarea')!;
+  field.focus();
+  const rpc = vi.spyOn(client, 'call');
+  store.settings = { ...store.settings! };
+  flushSync();
+  expect(rpc.mock.calls.filter(([method]) => method === 'incidents.list')).toHaveLength(0);
+  expect(document.activeElement).toBe(field);
+});
+
+test('the global page skips archived projects and the drafts folder', async () => {
+  await connect();
+  store.projects = [
+    ...store.projects.map(project => project.id === 'p-notes' ? { ...project, archived: true } : project),
+    { ...store.projects[0]!, id: 'drafts', kind: 'drafts' }
+  ];
+  const rpc = vi.spyOn(client, 'call');
+  store.showIncidents();
+  app = mount(IncidentsPage, { target: document.body, props: { store, projectId: null, onopenthread() {} } });
+  await rendered('[data-project="p-boite"]');
+  expect(rpc.mock.calls.filter(([method]) => method === 'incidents.list').map(([, query]) => query))
+    .toEqual([{ projectId: 'p-boite', beforeId: 0 }]);
+  expect(ids('incident-row')).toEqual(['1', '2', '3']);
+});
+
+test('retry only reads failed projects and leaves the other reports visible', async () => {
+  await connect();
+  const rpc = vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('Unavailable project'));
+  store.showIncidents();
+  app = mount(IncidentsPage, { target: document.body, props: { store, projectId: null, onopenthread() {} } });
+  await rendered('.notice button');
+  expect(ids('incident-row')).toEqual(['1']);
+  rpc.mockClear();
+  document.querySelector<HTMLButtonElement>('.notice button')!.click();
+  flushSync();
+  expect(ids('incident-row')).toContain('1');
+  await vi.waitFor(() => expect(ids('incident-row')).toHaveLength(4));
+  expect(rpc.mock.calls.filter(([method]) => method === 'incidents.list')).toHaveLength(1);
+});

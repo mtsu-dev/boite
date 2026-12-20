@@ -5,21 +5,31 @@ import { participation, upsertIncident, type Incident } from './incidents';
 export class IncidentList {
   items = $state.raw<Incident[]>([]);
   phase = $state<'loading' | 'ready' | 'failed'>('loading');
-  reload = $state(0);
+  retry?: () => void;
 
-  constructor(store: Store, projectId: string | null, agentThread?: string) {
-    // Activity changes the project objects frequently. Only a change of membership needs new reads.
+  get enabled(): boolean {
+    return this.projectId !== null || (this.store.connection === 'ready' && this.store.settings?.incidents === true);
+  }
+
+  get projects() {
+    return this.store.projects.filter(project => this.projectId === null
+      ? !project.archived && project.kind !== 'drafts'
+      : project.id === this.projectId);
+  }
+
+  constructor(private store: Store, private projectId: string | null, agentThread?: string) {
+    // Replacing unrelated settings or refreshing activity must not restart the subscription.
+    const enabled = $derived(this.enabled);
     const membership = $derived(projectId === null
-      ? JSON.stringify(store.projects.map(project => project.id).sort())
+      ? JSON.stringify(this.projects.map(project => project.id).sort())
       : JSON.stringify([projectId]));
 
     $effect(() => {
-      void this.reload;
-      const client = store.client;
-      const projects: string[] = JSON.parse(membership);
+      const client = enabled ? store.client : null;
       this.items = [];
       this.phase = 'loading';
       if (!client) return;
+      const projects: string[] = JSON.parse(membership);
       let disposed = false;
       const reachable = new Set(projects);
       const accepts = (row: Incident) => !agentThread || participation(row, agentThread) !== null;
@@ -45,25 +55,31 @@ export class IncidentList {
       };
 
       // Bound the concurrent reads per connection. A failed project must not hide its neighbours.
-      let failed = false;
-      const pending = projects.values();
-      const worker = async () => {
-        while (!disposed) {
-          const next = pending.next();
-          if (next.done) return;
-          try {
-            await read(next.value);
-          } catch (error) {
-            if (disposed) return;
-            if (!failed) store.reportError(error);
-            failed = true;
+      const load = async (ids: string[]) => {
+        this.retry = undefined;
+        this.phase = 'loading';
+        const failed: string[] = [];
+        const pending = ids.values();
+        const worker = async () => {
+          while (!disposed) {
+            const next = pending.next();
+            if (next.done) return;
+            try {
+              await read(next.value);
+            } catch (error) {
+              if (disposed) return;
+              if (!failed.length) store.reportError(error);
+              failed.push(next.value);
+            }
           }
-        }
+        };
+        await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
+        if (disposed) return;
+        if (failed.length) this.retry = () => { void load(failed); };
+        this.phase = failed.length ? 'failed' : 'ready';
       };
-      void Promise.all(Array.from({ length: Math.min(4, projects.length) }, worker)).then(() => {
-        if (!disposed) this.phase = failed ? 'failed' : 'ready';
-      });
-      return () => { disposed = true; off(); };
+      void load(projects);
+      return () => { disposed = true; this.retry = undefined; off(); };
     });
   }
 

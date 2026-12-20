@@ -73,7 +73,7 @@ Turn on Incidents in Settings, Experiments on each machine you want to
 include. Choose Incidents below Mochis or press Ctrl+K and search for
 Incidents. On a phone, choose Incidents at the top of Conversations.
 
-All projects brings together the reports from connected machines. Each
+All projects lists reports from unarchived projects on connected machines. Each
 row names its project. Two projects can both have an incident !1. Use the
 project filter to focus on one, or open Incidents from a project's menu.
 
