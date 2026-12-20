@@ -631,7 +631,9 @@ export function delegationMethods(ctx: FakeContext) {
         ctx.emit('delegation.changed', { threadId: root });
       }
       // A model change a stopped child holds applies before it goes on, as in the core.
-      for (const row of ctx.delegationAgents.get(root) ?? []) ctx.agentModels.resuming(row.threadId, () => {});
+      for (const row of ctx.delegationAgents.get(root) ?? []) {
+        if (row.machine === undefined && (params.agentId === undefined || row.threadId === params.agentId)) ctx.agentModels.resuming(row.threadId, () => {});
+      }
       return { unpaused, agents: [], runs: [] };
     },
   } satisfies Partial<FakeMethods>;

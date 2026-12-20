@@ -17,10 +17,10 @@ export class ModelSwitches {
 
   constructor(private readonly core: Core) {}
 
-  /** Stops the delegate's running or queued turn for a switch. A turn someone else is stopping stays theirs. */
+  /** Stops the delegate's running turn for a switch. A turn someone else is stopping stays theirs; a queued one runs. */
   interrupt(childId: string): void {
     const turnId = this.core.scheduler.stopTarget(childId);
-    if (turnId === undefined || this.core.journal.stopRequested(turnId)) return;
+    if (turnId === undefined || this.core.journal.getTurn(turnId)?.status !== 'running' || this.core.journal.stopRequested(turnId)) return;
     this.#cut.set(childId, turnId);
     this.#ending.add(turnId);
     if (this.core.scheduler.stop(childId)) return;

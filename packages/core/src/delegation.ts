@@ -423,7 +423,8 @@ export class Delegation {
     if (sender.archived || (recipient.archived && (sender.parentThreadId || !this.retirements.revivable(recipient)))) throw refused('delegation messages require unarchived threads');
     const fromCore = origin === 'result' || origin === 'question';
     const count = this.#core.journal.db.query('SELECT count(*) AS n FROM delegation_messages WHERE root_id = ? AND created_at > ?').get(root.id, Date.now() - 3_600_000) as { n: number };
-    if (!fromCore && count.n >= 100) throw refused('delegation hourly message limit reached');
+    const switched = marks.carriesOn === true && requestId.startsWith('model:'); // stands in for the result a switch's stop withheld
+    if (!fromCore && !switched && count.n >= 100) throw refused('delegation hourly message limit reached');
     // A parent writing to a child that waits on a question answers that question: a waiting child takes no mail.
     const reply = sender.parentThreadId ? null : delegationReply(this.#core.threads.listQuestions(recipient.id), body);
     if (typeof reply === 'string') throw refused(reply, { field: 'text', toThreadId: recipient.id });
@@ -771,6 +772,7 @@ export class Delegation {
     // A child at rest on its own background work is at work too: stopping it ends that work.
     const waiting = withLoad(this.#core, this.#core.threads.require(id)).backgroundWait?.state === 'waiting';
     this.#stopped.add(id);
+    this.#core.threads.agentState.models.stopped(id);
     this.#core.pullRequestWatches.endThread(id);
     this.#core.activity.pauseAll(id);
     this.#core.coordination.pause(id);

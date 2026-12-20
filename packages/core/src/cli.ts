@@ -164,17 +164,18 @@ function decisionReview(cwd: string, spec: string): DecisionReview {
 
 /** When a `thread model` request applies, and what the target's running turn runs on until then. */
 function modelWhen(result: AgentModelResult, source: string): string {
-  const { when, running } = result;
+  const { when, running, stopping } = result;
   if (when !== 'turn-end' && when !== 'now') return when;
   const self = result.threadId === source;
   const old = running ? `${result.providerId}/${running.model ?? 'default'} (${running.effort ?? 'default'} effort)` : null;
   if (when === 'now') {
+    if (stopping) return `${result.asked ? "Waiting for the owner's approval in this conversation. " : ''}Its turn is already stopping: the change applies once it ends, and it goes on only when boite delegate resume continues it. Do not wait or retry.`;
     if (!result.asked && !running) return 'Switched now: its next turn runs on the new model.';
     const stop = running ? `its running turn stops (it runs on ${old} until then) and it continues on the new model with a note` : 'it switches';
     return `${result.asked ? `Waiting for the owner's approval in this conversation; then ${stop}` : stop[0]!.toUpperCase() + stop.slice(1)}. Do not wait or retry.`;
   }
   if (self) return `Applies from your next turn, once this turn ends successfully and after any owner approval; this turn keeps running on ${old ?? 'the current model'}. Do not wait or retry.`;
-  return `Applies once this turn${running ? ` and ${result.threadId}'s running turn (on ${old} until then)` : ''} end successfully, after any owner approval. If ${result.threadId} is your subagent and stops or fails first, it switches before boite delegate resume continues it; --now stops its turn to switch at once. Do not wait or retry.`;
+  return `Applies once this turn${running ? ` and ${result.threadId}'s running turn (on ${old} until then) end` : ' ends'} successfully, after any owner approval. If ${result.threadId} is your subagent and stops or fails first, it switches before boite delegate resume continues it; --now stops its turn to switch at once. Do not wait or retry.`;
 }
 
 function taskRow(task: AgentTask): string {

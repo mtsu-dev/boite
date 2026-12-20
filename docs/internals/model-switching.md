@@ -89,18 +89,23 @@ A later conversation turn (including compaction) or a correction within the
 same turn cancels the request. A direct delegate that stops or fails after
 the request keeps it: the change then applies at once after any approval,
 before `delegate resume` continues the delegate (`AgentModelRequests.resuming`
-holds that continuation until the card is answered). A delegate whose turn is
-stopping accepts a request; a source whose own turn is stopping is refused.
+holds that continuation until the card is answered; a Stop of the delegate
+meanwhile cancels that held continuation). A delegate whose turn is stopping
+accepts a request; a source whose own turn is stopping is refused.
 
 `now: true` (`boite thread model --thread <child> --now`) is only for a direct
 delegate. It does not wait for the source's turn: approval comes first, then
-the delegate's running or queued turn is stopped (`ModelSwitches` in
-`packages/core/src/delegation/model-switch.ts`). That stop is no result for the
+the delegate's running turn is stopped (`ModelSwitches` in
+`packages/core/src/delegation/model-switch.ts`). A queued turn carries someone's
+input: it runs, and the change waits for it. That stop is no result for the
 parent. Once the turn ends the change applies, and the parent sends the
-delegate a continuation note naming the model it now runs on. A refused or
-dropped change still sends the note, naming the unchanged model. A Stop by the
-owner or the parent stays final: the delegate gets no note. An idle delegate
-switches at once.
+delegate a continuation note naming the model it now runs on; the note does not
+count toward the hourly message limit. A refused or dropped change still sends
+the note once the stopped turn has ended, naming the unchanged model. A Stop by
+the owner or the parent stays final: the delegate gets no note, and a request
+on a turn already stopping waits for that turn to end (the answer carries
+`stopping`). An idle delegate switches at once. A switch that could not apply
+is refused with the reason.
 
 A cache keepalive leaves the
 conversation snapshot intact. An approval during a ping waits for settlement

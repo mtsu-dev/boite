@@ -32,6 +32,11 @@ export interface AgentModelResult extends Picked {
   running?: Picked;
   /** The owner was asked to approve the change in the source conversation. */
   asked?: boolean;
+  /**
+   * `now` on a target whose turn someone else asked to stop: the change waits
+   * for that turn to end, and the stop stays final until `delegate resume`.
+   */
+  stopping?: boolean;
 }
 
 interface Snapshot {
@@ -52,7 +57,7 @@ interface ModelHost {
   withdraw(source: string, id: string): void;
   refused(message: string): Error;
   dropped(source: string, error: unknown): void;
-  /** Stops a delegate's running turn for a `now` change; its end calls `finished`. */
+  /** Stops a delegate's running turn for a `now` change; its end calls `finished`. A queued turn is left alone. */
   interrupt(target: string): void;
   /** Continues a delegate whose turn a `now` change stopped, on what it runs on now. */
   carryOn(source: string, target: string, switched: boolean): void;
@@ -98,6 +103,8 @@ function label(provider: string, pick: Picked): string {
 export class AgentModelRequests {
   readonly #pending = new Map<string, Change>();
   readonly #grants = new Map<string, { targetVersion: number; sources: Map<string, number> }>();
+  /** Dropped `now` changes whose stopped turn has not ended yet: their continuation goes when it does. */
+  readonly #orphans = new Map<string, Change>();
 
   constructor(private readonly host: ModelHost) {}
 
@@ -154,17 +161,34 @@ export class AgentModelRequests {
     };
     this.#pending.set(target, change);
     if (!now) return { ...current, ...running, ...pick, when: 'turn-end' };
+    // A turn an earlier dropped switch is still stopping: this change continues it instead.
+    if (this.#orphans.delete(target)) change.now = { interrupted: true };
     this.#settle(change);
-    const after = this.host.read(target).thread;
-    const applied = after.model === pick.model && after.effort === pick.effort;
-    return { ...current, ...pick, when: 'now', ...(applied ? {} : running), ...(change.card && this.#pending.get(target) === change ? { asked: true } : {}) };
+    const after = this.host.read(target);
+    const applied = after.thread.model === pick.model && after.thread.effort === pick.effort;
+    const waiting = this.#pending.get(target) === change;
+    if (!applied && !waiting) throw this.host.refused('model: the switch could not apply; boite thread model --thread <id> shows the current model');
+    return {
+      ...current, ...pick, when: 'now', ...(applied ? {} : running), ...(change.card && waiting ? { asked: true } : {}),
+      ...(!applied && after.stopping && !change.now?.interrupted ? { stopping: true } : {}),
+    };
   }
 
   /** `deliver`: a held resume or a stopped `now` turn still goes on, on what the target runs on then. */
   #drop(change: Change, deliver = true): void {
     if (this.#pending.get(change.target) === change) this.#pending.delete(change.target);
     if (change.card && !change.card.choice) this.host.withdraw(change.source, change.card.id);
-    if (deliver) this.#release(change, false);
+    if (!deliver) return;
+    // The turn this change stopped still ends: its continuation waits for `finished`.
+    if (change.now?.interrupted && this.#running(change.target)) {
+      this.#orphans.set(change.target, change);
+      return;
+    }
+    this.#release(change, false);
+  }
+
+  #running(target: string): boolean {
+    try { return this.host.read(target).turn?.status === 'running'; } catch { return false; }
   }
 
   #release(change: Change, switched: boolean): void {
@@ -182,6 +206,12 @@ export class AgentModelRequests {
    * for it applies first, and `send` goes once it is applied, declined or
    * dropped. False when no change waits, and the caller sends at once.
    */
+  /** An owner's or parent's Stop of the target: a `delegate resume` held for its change no longer goes. */
+  stopped(target: string): void {
+    const change = this.#pending.get(target);
+    if (change) change.resume = undefined;
+  }
+
   resuming(target: string, send: () => void): boolean {
     const change = this.#pending.get(target);
     if (!change) return false;
@@ -201,6 +231,7 @@ export class AgentModelRequests {
 
   forget(id: string): void {
     this.#grants.delete(id);
+    for (const [target, change] of this.#orphans) if (change.source === id || target === id) this.#orphans.delete(target);
     for (const [target, grant] of this.#grants) {
       grant.sources.delete(id);
       if (!grant.sources.size) this.#grants.delete(target);
@@ -230,6 +261,11 @@ export class AgentModelRequests {
     const targeted = this.#pending.has(id);
     for (const change of [...this.#pending.values()]) {
       if (change.source === id || change.target === id) this.#advance(change);
+    }
+    const orphan = this.#orphans.get(id);
+    if (orphan) {
+      this.#orphans.delete(id);
+      this.#release(orphan, false);
     }
     return targeted;
   }
@@ -269,8 +305,12 @@ export class AgentModelRequests {
     const options: QuestionOption[] = [{ id: 'refuse', label: 'Keep current settings' }, { id: 'once', label: 'Approve once' }];
     if (reusable) options.push({ id: 'allow', label: 'Allow future model and effort changes', description: 'Only for this agent and target, until you pick again or Boite restarts.' });
     const where = source === target ? 'this conversation' : t.title ? `“${t.title}” (${target})` : target;
-    const when = change.now?.interrupted === false && this.host.read(target).turn?.status === 'running' ? 'now, stopping its running turn and continuing it on the new model'
-      : change.now || change.resume ? 'now' : 'from the next turn';
+    const live = this.host.read(target);
+    const running = live.turn?.status === 'running';
+    const when = change.now?.interrupted === false && running && !live.stopping ? 'now, stopping its running turn and continuing it on the new model'
+      : (change.now || change.resume) && running && live.stopping ? 'once its stopping turn ends'
+        : change.now || change.resume ? 'now' : 'from the next turn';
+    const held = change.now?.interrupted && !live.stopping ? 'Its turn already stopped for this switch and goes on once you answer.' : '';
     const oldEffort = t.effort ?? entry.effort?.default ?? 'default';
     const effortChange = t.effort === null && entry.effort?.default === pick.effort
       ? `Set effort to ${pick.effort} instead of following the model default in ${where} ${when}?`
@@ -278,6 +318,7 @@ export class AgentModelRequests {
     const text = [
       t.model === pick.model ? effortChange
         : `Switch ${where} from ${label(t.providerId, before)} to ${label(t.providerId, pick)} ${when}?`,
+      held,
       warm ? 'The next turn may resend the entire conversation without its prompt cache.' : '',
       losesSpeed ? 'This model cannot keep the current speed.' : '',
     ].filter(Boolean).join(' ');
@@ -323,8 +364,11 @@ export class AgentModelRequests {
       this.host.validate(t, change.pick);
       const approval = this.#approval(change, direct, t, found.protocol);
       if (approval.ask) return this.#ask(change, direct, t, found.entry, approval);
-      if (to.turn?.status === 'running' || to.turn?.status === 'queued') {
-        if (change.now && !change.now.interrupted) {
+      // A queued turn carries someone's input: it runs, and the change waits for it.
+      if (to.turn?.status === 'queued') return;
+      if (to.turn?.status === 'running') {
+        // A turn someone else is stopping stays theirs: the change waits for its end.
+        if (change.now && !change.now.interrupted && !to.stopping) {
           change.now.interrupted = true;
           this.host.interrupt(change.target);
         }

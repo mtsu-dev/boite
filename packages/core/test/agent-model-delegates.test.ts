@@ -15,6 +15,8 @@ const card = () => h.core.threads.listQuestions(threadId).find(q => q.modelSwitc
 const answer = (choice: string) => owner.call('questions.answer', { threadId, questionId: card()!.id, optionIds: [choice] });
 const letters = (to: string) => h.core.delegation.get(threadId).messages.filter(letter => letter.to.threadId === to);
 const running = (id: string) => held.has(id) && h.core.threads.runner.handles.has(id);
+/** Turns whose Stop the driver has not honored yet: the test ends them. */
+let slowStop = false;
 
 async function startParent() {
   await owner.call('turns.start', { threadId, prompt: 'Review' });
@@ -56,7 +58,7 @@ beforeEach(async () => {
         held.delete(id);
         resolve({ status, sessionId: 'native', usage: null });
       }));
-      return { done, stop: () => held.get(id)?.('stopped'), steer: async () => true };
+      return { done, stop: () => { if (!slowStop) held.get(id)?.('stopped'); }, steer: async () => true };
     },
   });
 });
@@ -66,6 +68,7 @@ afterEach(async () => {
   for (const resolve of held.values()) resolve('stopped');
   held.clear();
   prompts.clear();
+  slowStop = false;
   await h.stop();
   restore();
 });
@@ -116,6 +119,7 @@ test('a delegate stopping or stopped after a request keeps it, and delegate resu
   h.core.journal.requestStop(cut.id);
   const requested = await cli(['thread', 'model', 'echo/vendor/next', '--effort', 'high', '--thread', child]);
   expect(requested.code).toBe(0);
+  expect(requested.output).toContain('Applies once this turn ends successfully');
   expect(requested.output).toContain('switches before boite delegate resume continues it');
   await agent.call('delegation.stop', { threadId, agentId: child });
   await waitFor(() => h.core.journal.getTurn(cut.id)?.status === 'stopped');
@@ -131,4 +135,41 @@ test('a delegate stopping or stopped after a request keeps it, and delegate resu
   expect(read(child).model).toBe('vendor/next');
   expect(h.core.journal.lastTurn(child)?.switched?.to.model).toBe('vendor/next');
   expect(prompts.get(child)).toContain('Continue your task from where your last turn stopped');
+});
+
+test('a --now switch dropped while its stop is under way still continues the delegate on the model it keeps', async () => {
+  const child = await spawn();
+  await startParent();
+  const cut = h.core.journal.lastTurn(child)!;
+  slowStop = true;
+  await cli(['thread', 'model', 'echo/vendor/next', '--effort', 'high', '--thread', child, '--now']);
+  await answer('once');
+  await waitFor(() => h.core.threads.runner.handles.get(child) !== undefined && h.core.journal.getTurn(cut.id)?.status === 'running');
+  // The owner picks another model for the delegate before its stopped turn ends: the switch is dropped.
+  await owner.call('threads.update', { threadId: child, expectedSelectionVersion: read(child).selectionVersion ?? 0, model: 'vendor/next', effort: 'high' });
+  held.get(child)!('stopped');
+  await waitFor(() => running(child) && h.core.journal.lastTurn(child)?.id !== cut.id);
+  expect(prompts.get(child)).toContain('the switch did not happen: you still run on echo/vendor/next (high effort)');
+  expect(letters(threadId).filter(letter => letter.origin === 'result')).toHaveLength(0);
+});
+
+test('--now on a delegate whose turn is stopping waits for that stop, and a Stop after delegate resume stays final', async () => {
+  const child = await spawn();
+  await startParent();
+  const cut = h.core.journal.lastTurn(child)!;
+  h.core.journal.requestStop(cut.id);
+  const asked = await cli(['thread', 'model', 'echo/vendor/next', '--effort', 'high', '--thread', child, '--now']);
+  expect(asked.output).toContain('Its turn is already stopping: the change applies once it ends');
+  expect(card()?.text).toContain('once its stopping turn ends');
+  await agent.call('delegation.stop', { threadId, agentId: child });
+  await waitFor(() => h.core.journal.getTurn(cut.id)?.status === 'stopped');
+  await agent.call('delegation.resume', { threadId, agentId: child });
+  // Stopped again while the resume waits for the owner's answer: approving the model does not restart it.
+  await owner.call('delegation.stop', { threadId, agentId: child });
+  const before = letters(child).length;
+  await answer('once');
+  await waitFor(() => read(child).model === 'vendor/next');
+  expect(letters(child)).toHaveLength(before);
+  expect(running(child)).toBe(false);
+  expect(h.core.delegation.childStopped(child)).toBe(true);
 });
