@@ -35,6 +35,14 @@ export function zoomAround(view: View, scale: number, focus: Point): View {
   return { scale, x: focus.x - (focus.x - view.x) * ratio, y: focus.y - (focus.y - view.y) * ratio };
 }
 
+/** A wheel notch is about 100 pixels or three lines. A trackpad pinch
+ * reports much smaller deltas with Ctrl held. Keep both reversible. */
+export function wheelScale(scale: number, event: WheelEvent): number {
+  const unit = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? 100 : 1;
+  const delta = event.deltaY * unit / (event.ctrlKey ? 100 : 450);
+  return clamp(scale * Math.exp(-delta), 1, MAX_SCALE);
+}
+
 /** A double tap zooms in where it landed, or back to fitted when already zoomed. */
 export function toggledZoom(view: View, focus: Point): View {
   return view.scale > 1 ? FITTED : zoomAround(view, TAP_SCALE, focus);

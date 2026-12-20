@@ -264,8 +264,11 @@ test('a file and a view of the other member come through the relay with their he
   expect(part.status).toBe(206);
   expect(await part.text()).toBe('carried');
   // A picture of a message is held bytes, cached for good on the phone that asked through the relay.
-  const held = await fetch(`${base}/file/${b.core.fileTickets.mintBytes('picture', () => ({ data: new Uint8Array([1, 2, 3]), mime: 'image/webp' }))}`);
+  const picture = b.core.fileTickets.mintBytes('picture', () => ({ data: new Uint8Array([1, 2, 3]), mime: 'image/webp' }));
+  const held = await fetch(`${base}/file/${picture}`, { headers: { origin: 'https://tauri.localhost' } });
   expect(held.status).toBe(200);
+  expect(held.headers.get('access-control-allow-origin')).toBe('https://tauri.localhost');
+  expect(held.headers.get('vary')).toContain('Origin');
   expect(held.headers.get('cache-control')).toContain('immutable');
   expect(new Uint8Array(await held.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
   // An incognito conversation's picture is kept by no cache, the relay's answer included.

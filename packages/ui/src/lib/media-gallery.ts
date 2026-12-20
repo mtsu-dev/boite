@@ -94,6 +94,34 @@ export async function mediaFile(item: MediaItem): Promise<File> {
   return new File([blob], shareName(item), { type: item.mimeType || blob.type });
 }
 
+/** Clipboard images are PNGs. Read the original, including a renewed ticket
+ * when needed, so neither the zoom nor a preview's resolution enters the copy. */
+async function clipboardPng(item: MediaItem): Promise<Blob> {
+  // Use the shell's image policy. Its connection policy does not allow fetch
+  // on file tickets, and a displayed cross-origin image would taint a canvas.
+  const image = new Image();
+  image.crossOrigin = 'anonymous';
+  image.src = item.load ? await item.load() : item.src;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Canvas unavailable');
+  context.drawImage(image, 0, 0);
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG encoding failed')), 'image/png');
+  });
+}
+
+/** Start the write in the user gesture, before fetching or converting the image. */
+export async function copyMediaImage(item: MediaItem): Promise<void> {
+  const png = clipboardPng(item);
+  // A clipboard that refuses the write may never consume the pending bytes.
+  void png.catch(() => {});
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+}
+
 /** Does this browser hand files to the system share sheet? iOS Safari and Android Chrome do. */
 export function canShareFiles(): boolean {
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false;

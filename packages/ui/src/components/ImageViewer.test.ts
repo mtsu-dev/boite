@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Message } from '@boite/contracts';
 import ImageViewer from './ImageViewer.svelte';
+import ContextMenu from './ContextMenu.svelte';
+import { contextMenu } from '../lib/context-menu.svelte';
 import ChatFile from './ChatFile.svelte';
 import UserMessage from './UserMessage.svelte';
 import type { MediaItem } from '../lib/media-gallery';
@@ -21,6 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  contextMenu.close();
   for (const one of mounted.splice(0)) unmount(one, { outro: false });
   document.body.innerHTML = '';
   URL.createObjectURL = createObjectURL;
@@ -61,6 +64,52 @@ function drag(target: Element, from: [number, number], to: [number, number], poi
 
 const zoomLabel = () => query('button[aria-label="Fit image"]').textContent?.trim();
 const position = () => query('[data-testid=image-viewer-position]').textContent;
+
+test('a plain wheel zooms the image and the reverse step fits it again', () => {
+  open([item('shot.png')]);
+  const image = query('[data-testid=image-viewer] img');
+  const wheel = (deltaY: number) => {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY });
+    image.dispatchEvent(event);
+    flushSync();
+    expect(event.defaultPrevented).toBe(true);
+  };
+  wheel(-100);
+  expect(zoomLabel()).toBe('125%');
+  wheel(100);
+  expect(zoomLabel()).toBe('100%');
+  wheel(-10000);
+  expect(zoomLabel()).toBe('400%');
+  query<HTMLButtonElement>('button[aria-label="Fit image"]').click();
+  flushSync();
+  expect(zoomLabel()).toBe('100%');
+});
+
+test('a menu keeps the gallery still, returns focus on Escape and saves the active video', async () => {
+  mounted.push(mount(ContextMenu, { target: document.body }));
+  const save = vi.fn();
+  const close = open([item('a.png'), item('clip.mp4', 'video', 'blob:clip', save)]);
+  const key = (key: string) => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    flushSync();
+  };
+  const more = query<HTMLButtonElement>('[data-testid=image-viewer-actions]');
+  more.click(); flushSync();
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-value')).toBeTruthy());
+  key('ArrowRight');
+  expect(position()).toBe('1 of 2');
+  key('Escape');
+  expect(close).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(more);
+  key('ArrowRight');
+  const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 214, clientY: 165 });
+  query('video').dispatchEvent(menu); flushSync();
+  expect(menu.defaultPrevented).toBe(true);
+  expect(contextMenu.current).toMatchObject({ x: 214, y: 165 });
+  expect(document.querySelector('[data-value=copy-image]')).toBeNull();
+  query<HTMLButtonElement>('[data-value=download]').click();
+  expect(save).toHaveBeenCalledWith('blob:clip');
+});
 
 test('the arrows, the keys and the counter walk the gallery, a video plays in place', () => {
   open([item('first.png'), item('second.png'), item('clip.mp4', 'video', 'blob:clip')], 1);

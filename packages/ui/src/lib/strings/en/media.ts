@@ -4,6 +4,10 @@ export const strings = {
   media: {
     sourceTooLarge: '{name} weighs {size}: Boite shrinks images of {max} at most, so it was left out.',
     viewer: 'Media viewer',
+    actions: 'Media actions',
+    copyImage: 'Copy image',
+    copyName: 'Copy file name',
+    copyFailed: 'Could not copy to the clipboard. Try downloading the file.',
     previous: 'Previous',
     next: 'Next',
     position: '{index} of {total}',

@@ -5,6 +5,10 @@ export const fr: Translation = {
   media: {
     sourceTooLarge: '{name} pèse {size} : Boite réduit les images de {max} au plus, elle a donc été laissée de côté.',
     viewer: 'Visionneuse',
+    actions: 'Actions sur le média',
+    copyImage: 'Copier l’image',
+    copyName: 'Copier le nom du fichier',
+    copyFailed: 'Impossible de copier dans le presse-papiers. Essayez de télécharger le fichier.',
     previous: 'Précédente',
     next: 'Suivante',
     position: '{index} sur {total}',

@@ -18,7 +18,7 @@ import { tailnetAddress } from './group/addresses.ts';
 import { encryptedLink, hostName, isLoopbackAddress, isLoopbackHost, localHealthProbe, RELAYED_LINK_HEADER } from './server/peer.ts';
 import { parseRelayPath, RelayHub, type RelaySocketData } from './group/relay.ts';
 import { browserStreamMessage, browserStreamOpened, browserStreamRequest, type StreamSocketData } from './server/browser-stream.ts';
-import { isAllowedOrigin, SHELL_ORIGINS } from './server/origin.ts';
+import { isAllowedOrigin, readableImage, SHELL_ORIGINS } from './server/origin.ts';
 import type { Connection } from './router.ts';
 import type { EventFrames, SocketData } from './server/connection.ts';
 import { OUTBOUND_MAX_BUFFERED_BYTES, ServerConnection } from './server/connection.ts';
@@ -544,9 +544,16 @@ export function startServer(options: ServerOptions): RunningServer {
         return core.lazyMcp.http(request, url.pathname.slice(LAZY_MCP_ROUTE.length), () => self.timeout(request, 0));
       }
 
+      // What this machine trusts of its own accord: itself, the shell, and the addresses its owner gave it.
+      const ownOrigin = (origin: string | null): boolean => isAllowedOrigin(origin, self.port ?? 0, hostname)
+        || (origin !== null && (core.settings.get().browserOrigins?.includes(origin) === true || origin === core.settings.get().publicUrl));
+      // A page served by one machine of the group opens its socket on the others.
+      const allowedOrigin = (origin: string | null): boolean => ownOrigin(origin) || (origin !== null && core.group.allowsOrigin(origin));
+
       if (url.pathname.startsWith(`${FILE_ROUTE}/`)) {
         if (request.method !== 'GET') return new Response('method not allowed', { status: 405 });
-        return ticketedFile(core, url.pathname.slice(FILE_ROUTE.length + 1), request.headers.get('range'));
+        return ticketedFile(core, url.pathname.slice(FILE_ROUTE.length + 1), request.headers.get('range'))
+          .then(response => readableImage(response, request, allowedOrigin));
       }
 
       if (url.pathname.startsWith(`${VIEW_ROUTE}/`)) {
@@ -554,17 +561,11 @@ export function startServer(options: ServerOptions): RunningServer {
         return viewPage(core, url.pathname.slice(VIEW_ROUTE.length + 1), acceptedEncodings(request.headers.get('accept-encoding')).includes('gzip'));
       }
 
-      // What this machine trusts of its own accord: itself, the shell, and the addresses its owner gave it.
-      const ownOrigin = (origin: string | null): boolean => isAllowedOrigin(origin, self.port ?? 0, hostname)
-        || (origin !== null && (core.settings.get().browserOrigins?.includes(origin) === true || origin === core.settings.get().publicUrl));
-      // A page served by one machine of the group opens its socket on the others.
-      const allowedOrigin = (origin: string | null): boolean => ownOrigin(origin) || (origin !== null && core.group.allowsOrigin(origin));
-
       const relayed = parseRelayPath(url.pathname);
       if (relayed !== null) {
         if (core.stopping) return new Response('core stopping', { status: 503 });
         return relays.http(request, relayed).then((answer) => {
-          if (answer !== null) return answer;
+          if (answer !== null) return relayed.rest.startsWith(`${FILE_ROUTE}/`) ? readableImage(answer, request, allowedOrigin) : answer;
           const origin = request.headers.get('origin');
           if (!allowedOrigin(origin)) {
             core.log('warn', `refused a relayed websocket from origin ${origin === null ? '(none)' : clientField(origin, 100)}`, { source: 'connections', event: 'connection.origin-refused' });

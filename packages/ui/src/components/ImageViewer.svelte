@@ -1,10 +1,8 @@
 <script lang="ts">
-  import { desktopShell } from '../lib/shell-platform';
-  import Notice from './Notice.svelte';
   /**
    * Pictures and videos over the whole window, one at a time, with the others
    * of the thread a swipe or an arrow away (`lib/media-gallery.ts`). A picture
-   * zooms with a pinch, a double tap, the toolbar or `+ - 0`, and pans once
+   * zooms under the pointer or fingers, with the controls or `+ - 0`, and pans once
    * zoomed; dragged down on a phone, the viewer fades and closes. Share hands
    * the file to the system sheet where the browser can (Save Image on an
    * iPhone), and downloads it elsewhere. A click on the backdrop, Escape, the
@@ -12,14 +10,20 @@
    * what held it. The node moves under `<body>` so no scrolling list clips it.
    */
   import { onMount } from 'svelte';
-  import { ChevronLeft, ChevronRight, Download, Maximize2, Minus, Plus, Share, X, Info } from '@lucide/svelte';
-  import { focusedElement, isTab, restoreFocus } from '../lib/focus';
+  import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus, X, Info } from '@lucide/svelte';
+  import Notice from './Notice.svelte';
+  import ViewerActions from './ViewerActions.svelte';
+  import { Closing } from '../lib/closing.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
+  import { focusedElement, isTab, restoreFocus, wrapTab } from '../lib/focus';
   import { chatCovers } from '../lib/keep-screen-on.svelte';
+  import { longPress } from '../lib/long-press';
   import { mobileOverlay } from '../lib/mobile-history';
-  import { canShareFiles, mediaFile, saveMedia, type MediaItem } from '../lib/media-gallery';
+  import { glides } from '../lib/motion';
+  import type { MediaItem } from '../lib/media-gallery';
   import { fill, strings } from '../lib/strings';
   import {
-    FITTED, MAX_SCALE, SLOP, bounded, dragAxis, dragFade, isDoubleTap, released, toggledZoom, zoomAround,
+    FITTED, MAX_SCALE, SLOP, bounded, dragAxis, dragFade, isDoubleTap, released, toggledZoom, wheelScale, zoomAround,
     type Point, type Tap, type View
   } from '../lib/viewer-gestures';
 
@@ -29,6 +33,7 @@
   const item = $derived(items[index]!);
   const isImage = $derived(item.kind === 'image');
   let close = $state<HTMLButtonElement | undefined>(undefined);
+  let actions: ReturnType<typeof ViewerActions>;
   let dialog: HTMLDivElement;
   let stage: HTMLDivElement;
   let view = $state<View>(FITTED);
@@ -53,9 +58,6 @@
     });
     return () => { active = false; loadedOriginal = null; };
   });
-  const shareable = canShareFiles() && !desktopShell();
-  /** Files fetched for the share sheet, by URL: iOS opens the sheet only when it is asked straight from the tap. */
-  const files = new Map<string, File>();
 
   // A bitmap is never enlarged past its pixels; a drawing (a diagram's Enlarge) fills the screen, sharp at any size.
   const fit = $derived(natural.width && viewport.width > 32 && viewport.height > 32
@@ -71,12 +73,27 @@
 
   function portal(node: HTMLElement) {
     document.body.append(node);
-    return { destroy: () => node.remove() };
+    document.body.classList.add('viewing-media');
+    return { destroy() {
+      node.remove();
+      if (!document.body.querySelector(':scope > .viewer')) document.body.classList.remove('viewing-media');
+    } };
+  }
+
+  const overlay = new Closing();
+  overlay.show();
+  $effect(() => { if (!overlay.shown) onclose(); });
+
+  function dismiss(): void {
+    if (!glides() || !dialog.getAnimations) onclose();
+    else overlay.hide();
   }
 
   function show(next: number): void {
     if (next < 0 || next >= items.length || next === index) return;
     index = next;
+    settling = false;
+    lastTap = null;
     natural = { width: 0, height: 0 };
     view = FITTED;
     pull = { x: 0, y: 0 };
@@ -85,7 +102,7 @@
 
   function zoomTo(scale: number, focus: Point = { x: 0, y: 0 }): void {
     settling = true;
-    view = bounded(scale <= 1 ? FITTED : zoomAround(view, scale, focus), fitted, viewport);
+    view = bounded(scale <= 1 ? FITTED : zoomAround(view, Math.min(MAX_SCALE, scale), focus), fitted, viewport);
   }
 
   /** A point of the page, from the stage's centre. */
@@ -130,7 +147,13 @@
   }
 
   function pointerdown(event: PointerEvent): void {
+    if (contextMenu.current) { swallowClick = true; return; }
     if (event.button !== 0 || (event.target as Element).closest('video, .nav')) return;
+    // Start dragging from the frame on screen, even during a wheel transition.
+    if (settling && isImage && fitted.width && !pointers.size) {
+      const box = stage.querySelector('img')?.getBoundingClientRect();
+      if (box?.width) view = bounded({ ...fromCentre(box.left + box.width / 2, box.top + box.height / 2), scale: box.width / fitted.width }, fitted, viewport);
+    }
     swallowClick = false;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     begin();
@@ -196,13 +219,14 @@
       lastTap = null;
       if (ended.kind === 'drag' && ended.axis !== null && event.type === 'pointerup') {
         const outcome = released(ended.axis, point.x - ended.from.x, point.y - ended.from.y, performance.now() - ended.at, viewport);
-        if (outcome === 'close') { onclose(); return; }
+        if (outcome === 'close') { dismiss(); return; }
         if (outcome === 'next') show(index + 1);
         if (outcome === 'previous') show(index - 1);
       }
       pull = { x: 0, y: 0 };
       return;
     }
+    if (contextMenu.current || event.type === 'pointercancel') { lastTap = null; return; }
     // A tap. Two in a row on the picture zoom in there, or back out.
     const tap = { x: point.x, y: point.y, at: performance.now() };
     const onPicture = (event.target as Element).closest?.('img') !== null;
@@ -217,70 +241,42 @@
 
   function backdrop(): void {
     if (swallowClick) { swallowClick = false; return; }
-    onclose();
+    dismiss();
   }
 
-  /** A trackpad pinch arrives as a wheel with Ctrl; a plain wheel pans a zoomed picture. */
   function wheel(event: WheelEvent): void {
     if (!isImage) return;
+    event.preventDefault();
+    if (pointers.size || contextMenu.current) return;
+    const focus = fromCentre(event.clientX, event.clientY);
+    // A trackpad pinch already supplies intermediate frames. Ease discrete
+    // wheel steps, and keep two-axis scrolling available for panning.
     if (event.ctrlKey) {
-      event.preventDefault();
       settling = false;
-      view = bounded(zoomAround(view, Math.min(MAX_SCALE, Math.max(1, view.scale * Math.exp(-event.deltaY / 100))), fromCentre(event.clientX, event.clientY)), fitted, viewport);
-    } else if (view.scale > 1) {
-      event.preventDefault();
+      view = bounded(zoomAround(view, wheelScale(view.scale, event), focus), fitted, viewport);
+    } else if (event.deltaX || event.shiftKey) {
       settling = false;
       view = bounded({ ...view, x: view.x - event.deltaX, y: view.y - event.deltaY }, fitted, viewport);
+    } else {
+      zoomTo(wheelScale(view.scale, event), focus);
     }
   }
 
-  async function download(current: MediaItem): Promise<void> {
-    notice = '';
-    try { await saveMedia(current); }
-    catch { if (ready?.src === current.src) notice = strings.artifacts.mediaFailed; }
+  function menu(event: MouseEvent): void {
+    if (!(event.target as Element).closest('img, video')) return;
+    if (pointers.size > 1 || gesture?.moved) { event.preventDefault(); return; }
+    lastTap = null;
+    actions.openMenu(event);
   }
-
-  /**
-   * Hands the file to the share sheet. iOS opens the sheet only when it is
-   * called straight from the tap, so a file already fetched is shared at once;
-   * one fetched now may come too late for that, and is then ready for the next
-   * tap. Without a share sheet, or for a file it refuses, the file downloads.
-   */
-  async function share(): Promise<void> {
-    const current = ready;
-    if (!current) return;
-    notice = '';
-    if (!shareable) { await download(current); return; }
-    let file = files.get(current.src);
-    try {
-      if (!file) {
-        file = await mediaFile(current.load ? { ...current, src: await current.load() } : current);
-        files.set(current.src, file);
-      }
-      if (!navigator.canShare({ files: [file] })) { await download(current); return; }
-      await navigator.share({ files: [file], title: current.name });
-    } catch (error) {
-      const name = error instanceof DOMException ? error.name : '';
-      if (name === 'AbortError') return;
-      if (name === 'NotAllowedError' && file) { notice = fill(strings.media.shareReady, { name: current.name }); return; }
-      if (!file) { notice = fill(strings.media.shareFailed, { name: current.name }); return; }
-      await download(current);
-    }
-  }
-
-  // A file already in memory (an attachment, a pasted picture) is read ahead,
-  // so Share can open the sheet from the tap itself.
-  $effect(() => {
-    const current = ready;
-    if (!current || !shareable || files.has(current.src) || !/^(blob|data):/.test(current.src)) return;
-    void mediaFile(current).then((file) => files.set(current.src, file), () => {});
-  });
 
   onMount(() => {
     const previous = focusedElement();
     close?.focus({ preventScroll: true });
-    const leave = mobileOverlay(onclose);
-    const measure = () => viewport = { width: stage.clientWidth, height: stage.clientHeight };
+    const leave = mobileOverlay(dismiss);
+    const measure = () => {
+      viewport = { width: stage.clientWidth, height: stage.clientHeight };
+      view = bounded(view, fitted, viewport);
+    };
     measure();
     const observer = new ResizeObserver(measure); observer.observe(stage);
     stage.addEventListener('wheel', wheel, { passive: false });
@@ -300,13 +296,18 @@
   });
 
   function onkeydown(event: KeyboardEvent): void {
-    if (isTab(event)) {
-      const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), video')];
-      const at = controls.indexOf(document.activeElement as HTMLElement);
-      event.preventDefault();
-      controls[(at + (event.shiftKey ? -1 : 1) + controls.length) % controls.length]?.focus();
+    if (event.defaultPrevented) return;
+    if (contextMenu.current) {
+      if (isTab(event)) { event.preventDefault(); contextMenu.close(); }
       return;
     }
+    if (isTab(event)) { wrapTab(event, dialog); return; }
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      event.preventDefault(); event.stopPropagation();
+      actions.openMenu();
+      return;
+    }
+    actions.shortcut(event);
     if (isImage && ['+', '=', '-', '0'].includes(event.key)) {
       event.preventDefault(); event.stopPropagation();
       zoomTo(event.key === '0' ? 1 : view.scale + (event.key === '-' ? -0.5 : 0.5));
@@ -321,28 +322,29 @@
     if (event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
-    onclose();
+    dismiss();
   }
 </script>
 
 <svelte:window onkeydowncapture={onkeydown} />
 
-<div class="viewer" class:shareable bind:this={dialog} use:portal role="dialog" aria-modal="true" aria-label={item.name || strings.media.viewer} data-testid="image-viewer">
+<div class="viewer" class:closing={overlay.closing} bind:this={dialog} use:portal use:overlay.attach onanimationend={overlay.end}
+  role="dialog" aria-modal="true" aria-label={item.name || strings.media.viewer} data-testid="image-viewer">
   <div class="shade" style:opacity={1 - fade}></div>
   <div class="toolbar" style:opacity={1 - fade}>
-    <span class="name ui-label" title={item.name}>{item.name}</span>
-    {#if items.length > 1}<span class="position" data-testid="image-viewer-position">{fill(strings.media.position, { index: String(index + 1), total: String(items.length) })}</span>{/if}
-    {#if isImage}
-      <button type="button" class="ghost icon zoom" onclick={() => zoomTo(view.scale - 0.5)} disabled={view.scale <= 1} aria-label={strings.artifacts.zoomOut} title={strings.artifacts.zoomOut}><Minus size={17} /></button>
-      <button type="button" class="ghost small fit zoom" onclick={() => zoomTo(1)} aria-label={strings.artifacts.fitImage} title={strings.artifacts.fitImage}><Maximize2 size={16} /><span class="ui-label">{Math.round(view.scale * 100)}%</span></button>
-      <button type="button" class="ghost icon zoom" onclick={() => zoomTo(view.scale + 0.5)} disabled={view.scale >= MAX_SCALE} aria-label={strings.artifacts.zoomIn} title={strings.artifacts.zoomIn}><Plus size={17} /></button>
-    {/if}
-    {#if shareable}<button type="button" class="ghost icon" disabled={!ready} onclick={share} aria-label={strings.media.share} title={strings.media.share} data-testid="image-viewer-share"><Share size={17} /></button>{/if}
-    <button type="button" class="ghost icon download" disabled={!ready} onclick={() => ready && download(ready)} aria-label={strings.artifacts.download} title={strings.artifacts.download} data-testid="image-viewer-download"><Download size={17} /></button>
-    <button type="button" class="ghost icon" bind:this={close} aria-label={strings.artifacts.closeImage} title={strings.artifacts.closeImage} onclick={onclose} data-testid="image-viewer-close"><X size={18} /></button>
+    <div class="caption surface">
+      <span class="name ui-label" title={item.name}>{item.name}</span>
+      {#if natural.width}<span class="size">{natural.width} × {natural.height}</span>{/if}
+      {#if items.length > 1}<span class="position" data-testid="image-viewer-position">{fill(strings.media.position, { index: String(index + 1), total: String(items.length) })}</span>{/if}
+    </div>
+    <div class="tools surface">
+      <ViewerActions bind:this={actions} {ready} bind:notice />
+      <button type="button" class="ghost icon" bind:this={close} aria-label={strings.common.close} title={strings.common.close} onclick={dismiss} data-testid="image-viewer-close"><X size={18} /></button>
+    </div>
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="stage" class:video={!isImage} bind:this={stage} onpointerdown={pointerdown} data-testid="image-viewer-stage" data-wheel-zoom={isImage ? '' : undefined}>
+  <div class="stage" class:video={!isImage} bind:this={stage} onpointerdown={pointerdown} oncontextmenu={menu}
+    use:longPress={target => !!target.closest('img, video')} data-testid="image-viewer-stage" data-wheel-zoom={isImage ? '' : undefined}>
     <button type="button" class="backdrop" tabindex="-1" aria-label={strings.artifacts.closeImage} onclick={backdrop}></button>
     {#key index}
       {#if isImage && source}
@@ -359,50 +361,81 @@
       <button type="button" class="nav next" onclick={() => show(index + 1)} disabled={index === items.length - 1} aria-label={strings.media.next} title={strings.media.next} data-testid="image-viewer-next"><ChevronRight size={22} /></button>
     {/if}
   </div>
+  {#if isImage}
+    <div class="zoom surface" style:opacity={1 - fade}>
+      <button type="button" class="ghost icon" onclick={() => zoomTo(view.scale - 0.5)} disabled={view.scale <= 1} aria-label={strings.artifacts.zoomOut} title={strings.artifacts.zoomOut}><Minus size={17} /></button>
+      <button type="button" class="ghost fit" onclick={() => zoomTo(1)} aria-label={strings.artifacts.fitImage} title={strings.artifacts.fitImage}><Maximize2 size={16} /><span class="ui-label">{Math.round(view.scale * 100)}%</span></button>
+      <button type="button" class="ghost icon" onclick={() => zoomTo(view.scale + 0.5)} disabled={view.scale >= MAX_SCALE} aria-label={strings.artifacts.zoomIn} title={strings.artifacts.zoomIn}><Plus size={17} /></button>
+    </div>
+  {/if}
   {#if notice}<div class="notice"><Notice icon={Info} floating testid="image-viewer-notice" detail={notice} /></div>{/if}
 </div>
 
 <style>
+  /* Blur the workspace itself. The viewer lives beside it, so zooming or
+     opening the shared context menu never filters the picture or the menu. */
+  :global(body.viewing-media #app > .app) { filter: blur(9px); }
   .viewer {
+    --edge: 16px;
+    --tool: var(--control);
     position: fixed;
     inset: 0;
     z-index: 55;
     display: flex;
     flex-direction: column;
+    padding: max(var(--edge), env(safe-area-inset-top)) 0 max(var(--edge), env(safe-area-inset-bottom));
     animation: appear var(--dur-2) ease-out;
   }
-  /* Opaque, not a blur: a window-wide blur is redrawn on every frame something
-     moves under it (docs/internals/performance.md, "What a frame costs"), and a
-     see-through shade left the conversation readable around the picture. */
-  .shade { position: absolute; inset: 0; background: var(--color-background); }
-  .toolbar { position: relative; flex: none; display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
-  .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 12px; font-size: var(--text-sm); }
-  .position { flex: none; margin-right: 8px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  .fit { font-variant-numeric: tabular-nums; }
-  .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
-  .backdrop { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: none; cursor: zoom-out; }
-  .backdrop:hover:not(:disabled) { background: none; }
-  img, video { position: relative; grid-area: 1 / 1; max-width: calc(100% - 32px); max-height: calc(100% - 32px); object-fit: contain; border-radius: var(--radius-sm); box-shadow: var(--shadow-e2); transform-origin: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  /* Once its size is known the picture is sized to fit, and a zoom may take it past the stage. */
-  img.sized { max-width: none; max-height: none; }
-  img.zoomed { cursor: grab; }
-  .settling { transition: transform var(--dur-3) var(--ease-out-quint); }
-  .nav { position: absolute; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: var(--control-touch); height: var(--control-touch); padding: 0; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-e1); }
-  .nav:disabled { opacity: 0; pointer-events: none; }
-  .previous { left: 12px; }
-  .next { right: 12px; }
-  .notice { position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); translate: -50% 0; max-width: calc(100% - 32px); }
-  @keyframes appear { from { opacity: 0; } }
-  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
-    .toolbar { flex-wrap: wrap; padding: 8px; padding-top: max(8px, env(safe-area-inset-top)); }
-    .name { flex-basis: 100%; margin: 0 0 4px; }
-    .toolbar button { min-height: var(--control-touch); min-width: var(--control-touch); }
-    /* A finger pinches and double-taps; the zoom buttons would only crowd the bar. */
-    .zoom { display: none; }
-    /* The share sheet saves too (Save Image, Save to Files): one button is enough. */
-    .shareable .download { display: none; }
-    .position { margin-right: auto; }
+  .viewer.closing { animation: disappear var(--dur-2) ease-in forwards; }
+  .shade { position: absolute; inset: 0; background: var(--sheet-scrim); }
+  .toolbar {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 max(var(--edge), env(safe-area-inset-right)) 0 max(var(--edge), env(safe-area-inset-left));
+    pointer-events: none;
   }
-  /* A phone swipes between pictures; a press on a video goes to its controls, so it keeps the arrows. */
+  .surface, .nav {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-full);
+    background: var(--overlay-surface);
+    box-shadow: var(--shadow-e2);
+  }
+  .surface { display: flex; align-items: center; gap: 2px; padding: 4px; pointer-events: auto; }
+  .surface :global(button) { min-width: var(--tool); min-height: var(--tool); border-radius: var(--radius-full); }
+  .caption { min-width: 0; gap: 10px; padding-inline: 16px; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .size, .position { flex: none; font-size: var(--text-xs); color: var(--color-muted-foreground); }
+  .position { padding-left: 10px; border-left: 1px solid var(--color-border); }
+  .zoom { position: relative; align-self: center; }
+  .fit { font-variant-numeric: tabular-nums; width: 82px; font-size: var(--text-sm); }
+  .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; overscroll-behavior: contain; }
+  .backdrop { position: fixed; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: none; cursor: zoom-out; }
+  .backdrop:hover:not(:disabled) { background: none; }
+  img, video { position: relative; grid-area: 1 / 1; max-width: calc(100% - 32px); max-height: calc(100% - 32px); object-fit: contain; border-radius: var(--radius-md); box-shadow: var(--shadow-e3); transform-origin: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  /* Once its size is known the picture is sized to fit, and a zoom may take it past the stage. */
+  img.sized { max-width: none; max-height: none; animation: reveal var(--dur-3) var(--ease-out-quint); }
+  img.zoomed { cursor: grab; }
+  img.zoomed:active { cursor: grabbing; }
+  .settling { transition: transform var(--dur-2) var(--ease-out-quint); }
+  .nav { position: absolute; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: var(--control-touch); height: var(--control-touch); padding: 0; }
+  .nav:disabled { opacity: 0; pointer-events: none; }
+  .previous { left: var(--edge); }
+  .next { right: var(--edge); }
+  .notice { position: absolute; left: 50%; bottom: calc(max(var(--edge), env(safe-area-inset-bottom)) + var(--tool) + 24px); translate: -50% 0; max-width: calc(100% - 32px); }
+  @keyframes appear { from { opacity: 0; } }
+  @keyframes disappear { to { opacity: 0; } }
+  @keyframes reveal { from { scale: 0.97; opacity: 0; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .viewer { --edge: 10px; --tool: var(--control-touch); }
+    .caption { gap: 2px; padding-inline: 14px; flex-direction: column; justify-content: center; align-items: start; border-radius: var(--radius-xl); }
+    .name { max-width: 100%; }
+    .position { padding-left: 0; border-left: none; }
+    .size { display: none; }
+  }
+  @media (max-height: 500px) and (pointer: coarse) { .zoom { display: none; } }
+  /* A phone swipes between pictures. A press on a video goes to its controls, so it keeps the arrows. */
   @media (hover: none) and (max-width: 720px), (hover: none) and (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .stage:not(.video) .nav { display: none; } }
 </style>

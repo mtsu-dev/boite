@@ -96,7 +96,7 @@ export function wheelSteps(): (event: Pick<WheelEvent, 'deltaY' | 'deltaMode' | 
  *
  * A view that zooms its own content with the wheel, a picture, says so with
  * `data-wheel-zoom` and keeps every wheel, whatever the chord: the image
- * viewer zooms on Ctrl and pans on the rest, a file's picture zooms on any.
+ * viewer and the file panel both zoom around the pointer.
  *
  * The listener can cancel a scroll only once the chord's modifiers are down:
  * a cancellable wheel listener makes every scroll wait for the main thread
