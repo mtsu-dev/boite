@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs the Boite desktop app on Linux or macOS from a GitHub release of mtsu-dev/boite.
 #
-#   curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh -s -- --nightly --dry-run
+#   curl -fsSL https://mtsu.dev/boite/install.sh | sh
+#   curl -fsSL https://mtsu.dev/boite/install.sh | sh -s -- --nightly --dry-run
 #
 # Options: --nightly (or BOITE_CHANNEL=nightly) takes the newest nightly instead of the latest stable release;
 # --appimage installs the Linux AppImage in your home even where apt could install the .deb;
