@@ -15,7 +15,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `session-import`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`) |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `session-import`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`), `panel-apps` ([Panel apps](panel.md#panel-apps), setting `panelApps`) |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -71,7 +71,7 @@ Some experiments are switched by a machine setting the core stores, not by
 the list an app reports (`EXPERIMENT_SETTINGS`): `contacts` by `contacts`,
 `device-stream` by `deviceStream`,
 `codex-computer-use` by `codexComputerUse`, `decisions-note` by
-`decisionsNote`, `incidents` by `incidents` and `dexter-pointer` by
+`decisionsNote`, `incidents` by `incidents`, `panel-apps` by `panelApps` and `dexter-pointer` by
 `dexterPointer`. The core reads
 them itself, so a restart or an app that has not connected yet changes
 nothing. In a build below their tag:
@@ -192,7 +192,9 @@ The [Discord rich presence](presence.md) went this way on
 ## Out of the build
 
 `FEATURE_CUTS` names the cuts in Release bundles. The UI loses
-the new thread background, Work details, Contacts screens and the Design canvas. The core loses the Design store, importers and CLI. The
+the new thread background, Work details, Contacts screens, the Design canvas and
+the panel app surface. The core loses the panel app store, sources and CLI,
+and the Design store, importers and CLI. The
 Contacts core, session import, device stream and the
 `decisions-note` instruction are gated at run time. The Whip, the Council, Mochis and the Discord rich presence ship in every
 build.
@@ -201,7 +203,7 @@ A packaged build knows its kind when it is compiled. `featureDefines(version)`
 turns the stamped version into `__BOITE_BUILD_KIND__` and one boolean per
 feature tagged `nightly` or `dev`, derived from `EXPERIMENT_STAGES`. The cuts
 use `__BOITE_HAS_WORK_DETAILS__`, `__BOITE_HAS_DRAFT_BACKDROP__`, `__BOITE_HAS_CONTACTS__`,
-and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
+`__BOITE_HAS_PANEL_APPS__` and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
 
 - the UI, through Vite's `define` (`packages/ui/vite.config.ts`), from the
   root `package.json`;

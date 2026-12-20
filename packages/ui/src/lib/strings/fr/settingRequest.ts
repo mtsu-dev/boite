@@ -88,6 +88,7 @@ export const fr: Translation = {
       muteAgents: 'Couper le son des agents',
       coordinationReach: "Jusqu'où une conversation atteint les autres",
       incidents: 'Incidents',
+      panelApps: 'Applications du panneau',
       agentBotCreation: 'Les agents créent des mochis sans demander',
       contacts: 'Contacts',
       agentCpuCapPercent: 'Plafond CPU de tous les agents',

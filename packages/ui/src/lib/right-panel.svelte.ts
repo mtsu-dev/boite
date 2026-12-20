@@ -10,7 +10,7 @@ import { secureId } from './secure-id';
 import type { PanelSurface } from '@boite/contracts';
 import { untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
-import { DEFAULT_BROWSER_PROFILE } from '@boite/contracts';
+import { DEFAULT_BROWSER_PROFILE, featureCompiled } from '@boite/contracts';
 import { browserBridge, type BrowserEvent } from './browser-bridge';
 import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
@@ -30,7 +30,7 @@ import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from
  * (`docs/internals/council.md`), opened from its card. `plugin` is a tab a plugin's
  * interface script draws (`lib/plugin-ui.svelte.ts`), one per plugin tab.
  */
-export type SurfaceKind = 'design' | 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin' | 'incidents';
+export type SurfaceKind = 'design' | 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin' | 'incidents' | 'app';
 
 /** Every kind a stored layout may name, and what `parse` checks a blob against. */
 const SURFACE_KINDS: readonly SurfaceKind[] = [
@@ -49,12 +49,13 @@ const SURFACE_KINDS: readonly SurfaceKind[] = [
   'window',
   'council',
   'plugin',
+  'app',
   'incidents'
 ];
 
 /**
  * The kinds that get one tab and no more: asking for them again brings the tab
- * that exists forward. A browser page and a file are the two that multiply.
+ * that exists forward. Pages, files, plugin tabs and apps can multiply.
  */
 const SINGLETON_KINDS: readonly SurfaceKind[] = ['design', 'desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'window', 'council', 'incidents'];
 
@@ -91,6 +92,9 @@ export interface Surface {
   councilId?: string;
   /** A plugin tab's `<plugin>/<tab>`: what draws it. */
   tab?: string;
+  /** An app reference only. The core owns its document, state and permissions. */
+  appId?: string;
+  projectId?: string;
 }
 
 /** What the tab menu, the close button and the close key ask for. */
@@ -130,6 +134,7 @@ function surfaceId(kind: SurfaceKind, path?: string): string {
   if (SINGLETON_KINDS.includes(kind)) return kind;
   if (kind === 'file') return `file:${path ?? ''}`;
   if (kind === 'plugin') return `plugin:${path ?? ''}`;
+  if (kind === 'app') return `app:${path ?? ''}`;
   return `browser:${secureId()}`;
 }
 
@@ -172,6 +177,10 @@ function parse(raw: string): Record<string, PanelState> {
       if (kind === 'council' && typeof councilId !== 'string') continue;
       // Nor is a plugin tab that names no plugin tab.
       if (kind === 'plugin' && (typeof tab !== 'string' || id !== `plugin:${tab}`)) continue;
+      const { appId, projectId } = surface;
+      // The machine setting is known only after connection. Its Store checks it then.
+      if (kind === 'app' && (!featureCompiled('panel-apps') || typeof appId !== 'string' || !appId ||
+          typeof projectId !== 'string' || !projectId || id !== surfaceId('app', appId))) continue;
       if (surfaces.some((kept) => kept.id === id)) continue;
       // A zoom that is not one of the ladder's rungs is dropped, not clamped:
       // the ladder is the whole vocabulary here.
@@ -193,6 +202,7 @@ function parse(raw: string): Record<string, PanelState> {
         ...(typeof peer === 'string' && typeof letterId === 'string' ? { letterId } : {}),
         ...(kind === 'council' && typeof councilId === 'string' ? { councilId } : {}),
         ...(kind === 'plugin' && typeof tab === 'string' ? { tab } : {}),
+        ...(kind === 'app' ? { appId, projectId } : {}),
       });
     }
     const stored = (value as PanelState).activeSurfaceId;
@@ -626,15 +636,22 @@ export class BoundPanel {
 
   /** One tab per plugin tab, `<plugin>/<tab>`, titled as its script named it. */
   openPluginTab(tab: string, title: string): Surface {
+    return this.#openTab({ id: surfaceId('plugin', tab), kind: 'plugin', tab, title });
+  }
+
+  openApp(appId: string, projectId: string, title?: string): Surface {
+    return this.#openTab({ id: surfaceId('app', appId), kind: 'app', appId, projectId, ...(title ? { title } : {}) });
+  }
+
+  #openTab(surface: Surface): Surface {
     const current = this.state;
-    const id = surfaceId('plugin', tab);
+    const { id } = surface;
     const existing = current.surfaces.find((surface) => surface.id === id);
     if (existing) {
-      const named = { ...existing, title };
+      const named = { ...existing, ...surface };
       this.#write({ ...current, isOpen: true, activeSurfaceId: id, surfaces: current.surfaces.map((surface) => (surface.id === id ? named : surface)) });
       return named;
     }
-    const surface: Surface = { id, kind: 'plugin', tab, title };
     this.#write({ isOpen: true, activeSurfaceId: id, surfaces: [...current.surfaces, surface] });
     return surface;
   }
