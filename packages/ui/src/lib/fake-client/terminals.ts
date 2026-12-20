@@ -2,6 +2,7 @@
 import { MAX_THREAD_RUNS, MAX_THREAD_TERMINALS, RpcErrorCode, TERMINAL_RUN_COMMAND_MAX, THREAD_TERMINAL_KEY, isThreadTerminal, threadTerminalId, type Message, type MessageId, type ThreadId, type UserRun } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
+import { announceSignIn } from './accounts';
 import { refusal } from './shared';
 
 /** The shell goes; a sign-in one leaves its account signed in, as the real CLI would. */
@@ -15,7 +16,7 @@ export function closeTerminal(ctx: FakeContext, id: string): void {
   // store when it started, which names no one.
   account.status = 'ok';
   if (account.providerId !== 'pi' && account.providerId !== 'antigravity') account.identity = 'you@example.com';
-  ctx.emit('accounts.updated', structuredClone(account));
+  announceSignIn(ctx, account);
 }
 
 /** Every shell of the thread goes, as the core's `closeThread` does on archive; its composer's commands stop unrecorded. */

@@ -10,7 +10,7 @@ import { stripAnsi } from './ansi.ts';
 import { invalidParams, messageOf, notFound, refused } from './errors.ts';
 import { runAcpLogin, type AcpLoginRun } from './drivers/acp/login.ts';
 import { antigravityCertificates } from './drivers/antigravity.ts';
-import { loginCommand, loginFolders, publishLoginCatalog, pumpLoginLines } from './account-login.ts';
+import { loginCommand, loginFolders, publishLoginCatalog, pumpLoginLines, readSignedInModels } from './account-login.ts';
 import { AccountOperations } from './account-operations.ts';
 import { IdentityReads, readsIdentity } from './account-identity.ts';
 import { openCodeBackgroundCompaction } from './providers/opencode.ts';
@@ -21,6 +21,7 @@ import { accountSessionStatus } from './account-session-status.ts';
 import { browserNoopPath, browserNoopScript, currentOs, homePath } from './paths.ts';
 import { shareKeys, shareProfile, unshareProfile, type ShareProblem } from './profile-share.ts';
 import type { SpawnedPipedProcess } from './procs.ts';
+import type { ProviderProbe } from './providers/probe.ts';
 import { logAccountStatus, logLoginState } from './account-log.ts';
 import { announceAccount, dropLoginRevision, noteLogin, noteSignIn, shownAccount } from './account-login-revision.ts';
 import { announcedCallback, loopbackCallback } from './login-callback.ts';
@@ -98,8 +99,15 @@ export class AccountStore {
   /** Checks, discovery, quota reads and resets: what removal stops and waits for. */
   readonly operations: AccountOperations;
 
+  #probe: ProviderProbe | null = null;
+
   constructor(core: Core) {
     this.#core = core; this.operations = new AccountOperations(core); this.identities = new IdentityReads(core); }
+
+  /** How a finished sign-in reads the account's models again (`readSignedInModels`). */
+  useProbe(probe: ProviderProbe): void { this.#probe = probe; }
+
+  #readSignedInModels(account: Account): void { readSignedInModels(this.#core, this.#probe, account); }
 
   list(): Account[] {
     return this.#core.journal.listAccounts();
@@ -588,7 +596,9 @@ export class AccountStore {
           this.#core.providers.installs.release(provider.id);
           if (this.#core.journal.isClosed()) return;
           // A usable account after the login shell is a login: it may be another one.
-          try { this.check(accountId, true, true); } catch { /* the account was removed while its terminal ran */ }
+          let checked: Account;
+          try { checked = this.check(accountId, true, true); } catch { return; /* the account was removed while its terminal ran */ }
+          this.#readSignedInModels(checked);
         },
       });
     } catch (error) {
@@ -728,9 +738,16 @@ export class AccountStore {
         if (!run.cancelled && provider.protocol === 'codex-appserver') {
           const checked = await this.verify(accountId, failure === null);
           if (failure === null && checked.status !== 'ok') failure = 'Codex finished signing in but the account is not connected. Retry the connection.';
+          if (failure === null) this.#readSignedInModels(checked);
         } else {
           const checked = this.check(accountId, true, !run.cancelled && failure === null);
-          if (!run.cancelled && failure === null && checked.status === 'ok' && catalog !== null) void publishLoginCatalog(this.#core, checked, provider, catalog, loginThreadId(accountId));
+          if (!run.cancelled && failure === null && checked.status === 'ok') {
+            if (catalog === null) this.#readSignedInModels(checked);
+            else void publishLoginCatalog(this.#core, checked, provider, catalog, loginThreadId(accountId)).then((published) => {
+              const current = published ? null : this.#core.journal.getAccount(accountId);
+              if (current !== null) this.#readSignedInModels(current);
+            });
+          }
         }
       }); } catch (error) { failure ??= messageOf(error); }
     }
@@ -848,10 +865,15 @@ export class AccountStore {
     // Chosen once no reload runs or waits: a removal still waiting on its reload may yet fail.
     try { await this.#core.providers.betweenReloads(async () => {
       const provider = this.#core.providers.require(this.require(accountId).providerId);
-      if (!run.cancelled && exitCode === 0 && provider.protocol === 'claude-sdk') {
+      const signedIn = !run.cancelled && exitCode === 0;
+      if (signedIn && provider.protocol === 'claude-sdk') {
         const checked = await this.verify(accountId, failure === null);
         if (failure === null && checked.status !== 'ok') failure = 'The sign-in finished but the account is not connected. Retry the connection.';
-      } else this.check(accountId, true, !run.cancelled && exitCode === 0);
+        if (failure === null) this.#readSignedInModels(checked);
+      } else {
+        const checked = this.check(accountId, true, signedIn);
+        if (signedIn) this.#readSignedInModels(checked);
+      }
     }); } catch (error) { failure ??= messageOf(error); }
     this.#logins.delete(accountId);
     if (run.cancelled) failure = 'Sign-in cancelled';

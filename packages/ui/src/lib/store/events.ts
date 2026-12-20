@@ -382,6 +382,11 @@ export function listen(ctx: StoreContext, client: Client): void {
     // A write held under the old row goes now, before a list answered under the new one can join it.
     models.flushModels();
     ctx.accountReads.change(account.id, account);
+    // Another login behind the row: the list read after it moves the composer to the default model.
+    const before = s.accounts.find((a) => a.id === account.id);
+    if (account.status === 'ok' && account.loginRevision !== undefined && account.loginRevision !== before?.loginRevision) {
+      ctx.signIns.note(account.providerId, account.id);
+    }
     s.accounts = s.accounts.some((a) => a.id === account.id)
       ? s.accounts.map((a) => (a.id === account.id ? account : a))
       : [...s.accounts, account];
@@ -480,6 +485,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     models.confirmed.add(probeKey(providerId, accountId));
     models.probeTimes.set(probeKey(providerId, accountId), Date.now());
     models.saveModels();
+    ctx.signIns.read(providerId, accountId);
   });
   on('project.added', (project) => ctx.projects.upsertProject(project));
   // Archived or restored anywhere, or its count of archived threads moved.

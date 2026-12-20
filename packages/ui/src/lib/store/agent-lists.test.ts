@@ -17,7 +17,7 @@ function machine() {
     accountOf: (id: string) => store.accounts.find(account => account.id === id) };
   const startup = { changed: () => undefined, proxyIn: () => undefined, holdsCopyAgents: () => false, holdsCopyProviders: () => false, holdsCopyAccounts: () => false, isCopyAccount: () => false };
   const accountsState = { rejectedProviders: [] as unknown[], loginChanges: new Map(), loginRevision: 0, takeProviders: (loaded: typeof providers) => { store.providers = loaded; }, proxyQuotas: null, readProxyQuotas: async () => undefined };
-  const ctx = { client: {}, store, accounts: accountsState, accountReads: { change: () => undefined }, connection: { startup }, metadataRevision: { providers: 0, settings: 0 }, off: [], clientGeneration: 0, currentClient: () => true } as unknown as StoreContext & { connection: { agents: AgentLists } };
+  const ctx = { client: {}, store, accounts: accountsState, accountReads: { change: () => undefined }, signIns: { note: () => undefined, read: () => undefined }, connection: { startup }, metadataRevision: { providers: 0, settings: 0 }, off: [], clientGeneration: 0, currentClient: () => true } as unknown as StoreContext & { connection: { agents: AgentLists } };
   const models = new Models(ctx);
   Object.assign(ctx, { models });
   const lists = new AgentLists(ctx);

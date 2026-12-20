@@ -73,6 +73,13 @@ to approve two requests, approve the other conversation first.
   itself when you reopen the picker after five minutes, and the next time you
   open it after the agent was updated or its settings file edited outside
   Boite: the picker shows the old list at once, then the new one.
+- Signing in to an account, or signing in again with another plan or key,
+  reads its list at once. A new message on that account then starts on the
+  agent's default model, chosen from what the new sign-in offers.
+- If an agent lists no models at all, Boite still asks it for the chosen
+  model for a few seconds while the list loads. When it still refuses, the
+  message says the agent's model list did not load: check its configuration,
+  or reinstall it from Settings, Providers.
 - On a phone, the agent logos form a strip above the models instead of a
   column, and the search field waits for a tap.
 

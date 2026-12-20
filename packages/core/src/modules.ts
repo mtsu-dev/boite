@@ -135,6 +135,7 @@ export function registerModules(core: Core): void {
   registerProviderMethods(core);
   const probe = registerProbeMethods(core);
   core.activity.useProbe(probe);
+  core.accounts.useProbe(probe);
   core.threads.spawns.useProbe(probe);
   core.delegation.remote.useProbe(probe);
   core.workforce.builtins.useProbe(probe);

@@ -2573,6 +2573,32 @@ test('connecting a second account moves the composer to that account, not the fi
   expect(store.prefs.accountId).toBe('a-claude-main');
 });
 
+test('a sign-in reads the account\'s models and moves the composer on it to the provider\'s default model', async () => {
+  const store = new Store();
+  const client = new FakeClient({ delayMs: 0 });
+  store.attach(client);
+  await store.connect();
+  const provider = store.providerOf('opencode')!;
+  const accountId = 'a-opencode';
+  // A model the previous login listed, which the new one may not.
+  const stale = { providerId: 'opencode', accountId, permissionMode: 'default' as const, model: 'fireworks-ai/old-model', effort: null, speed: null };
+  store.remember(stale);
+  const reads: string[] = [];
+  client.on('providers.probed', (event) => { if (event.accountId === accountId) reads.push(event.accountId); });
+  await client.call('accounts.loginTerminal', { accountId, cols: 80, rows: 24 });
+  await client.call('terminals.close', { id: `login:${accountId}` });
+  // No picker asked: the sign-in itself read the list.
+  await vi.waitFor(() => expect(reads).toEqual([accountId]));
+  expect(store.prefs.model).toBe(store.defaultModelOf(provider, accountId));
+  expect(store.prefs.model).not.toBe(stale.model);
+  // A list read again with no sign-in before it leaves the pick alone.
+  const picked = store.modelsOf('opencode', accountId).find((model) => model.id !== store.prefs.model)!.id;
+  store.remember({ ...stale, model: picked });
+  await client.call('providers.probe', { providerId: 'opencode', accountId });
+  await vi.waitFor(() => expect(reads).toHaveLength(2));
+  expect(store.prefs.model).toBe(picked);
+});
+
 test('a machine that refuses the hello of the device key in no group is taken at its word, until that key opens it again', async () => {
   // A device that signed a hello holds its signing code already.
   await deviceKeys.loadSigner();
