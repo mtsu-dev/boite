@@ -34,16 +34,18 @@ async function setup(count = 1) {
   return { h, client, projects, agent, threadId, parent: h.core.threads.require(threadId), spawn, grant };
 }
 
-test('a mochi delegates into its sole entrusted project and keeps route ownership and result delivery', async () => {
+test('a mochi with one entrusted project delegates there only when named and keeps route ownership and result delivery', async () => {
   const s = await setup();
   const seen = new Map<string, string>();
   const driver = scripted(ctx => { seen.set(ctx.thread.id, ctx.thread.cwd); return { text: 'Project inspected' }; });
   restores.push(driver.restore);
-  const child = await s.spawn('sole');
+  // Unnamed, the child stays in the mochi's own workspace even with a sole entrusted project.
+  expect((await s.spawn('unnamed')).thread).toMatchObject({ projectId: null, cwd: s.parent.cwd, parentThreadId: s.threadId });
+  const child = await s.spawn('sole', s.projects[0]!.id);
   expect(child.thread).toMatchObject({ projectId: s.projects[0]!.id, cwd: s.projects[0]!.path, branch: null, parentThreadId: s.threadId });
   expect(child.thread.agentSessionId).toBeUndefined();
   expect(s.h.core.workforce.resident.ownerOf(child.thread.id)).toBe(s.agent.id);
-  await waitFor(() => s.h.core.delegation.get(s.threadId).messages.some(letter => letter.origin === 'result'));
+  await waitFor(() => seen.has(child.thread.id) && s.h.core.delegation.get(s.threadId).messages.filter(letter => letter.origin === 'result').length === 2);
   expect(seen.get(child.thread.id)).toBe(s.projects[0]!.path);
   expect(driver.prompts.get(s.threadId)?.join('\n')).toContain('Project inspected');
   await s.client.call('agents.accounts.set', { grants: [{ accountId: s.agent.selection.accountId, agentIds: [] }] });
@@ -63,7 +65,7 @@ test('a mochi with several projects selects an entrusted project by id, name or 
   await s.client.call('projects.archive', { projectId: target.id, archived: true });
   expect(await thrown(s.spawn('archived', target.id))).toThrow('entrusted');
   const child = await s.spawn('remaining');
-  expect(child.thread.projectId).toBe(s.projects[0]!.id);
+  expect(child.thread).toMatchObject({ projectId: null, cwd: s.parent.cwd });
 });
 
 test('mochi retries keep their original project and explicit project participates in idempotency', async () => {
@@ -72,7 +74,7 @@ test('mochi retries keep their original project and explicit project participate
   expect(personal.thread).toMatchObject({ projectId: null, cwd: s.parent.cwd });
   await s.grant([s.projects[0]!.id]);
   expect((await s.spawn('old-default')).thread.id).toBe(personal.thread.id);
-  expect((await s.spawn('new-default')).thread.projectId).toBe(s.projects[0]!.id);
+  expect((await s.spawn('new-default')).thread).toMatchObject({ projectId: null, cwd: s.parent.cwd });
   const explicit = await s.spawn('explicit', s.projects[0]!.id);
   await s.grant([s.projects[1]!.id]);
   expect((await s.spawn('explicit', s.projects[0]!.id)).thread.id).toBe(explicit.thread.id);
@@ -98,11 +100,13 @@ test('ordinary delegation preserves the parent checkout and refuses an explicit 
   expect(await thrown(s.client.call('delegation.spawn', { threadId, project: s.projects[0]!.id, task: 'Inspect checkout', requestId: 'cross-project' }))).toThrow('project');
 });
 
-test('workflow children use the sole mochi project while fixed memory children stay personal', async () => {
+test('workflow children of a mochi with one project stay in its workspace unless named, like fixed memory children', async () => {
   const s = await setup();
   const route = s.h.core.delegation.resolve(s.threadId, { profileId: 'worker' });
   const workflowId = s.h.core.delegation.createChild(s.parent, route, 'Workflow', () => {});
-  expect(s.h.core.threads.require(workflowId)).toMatchObject({ projectId: s.projects[0]!.id, cwd: s.projects[0]!.path, branch: null, parentThreadId: s.threadId });
+  expect(s.h.core.threads.require(workflowId)).toMatchObject({ projectId: null, cwd: s.parent.cwd, parentThreadId: s.threadId });
+  const namedId = s.h.core.delegation.createChild(s.parent, route, 'Workflow', () => {}, undefined, false, undefined, s.projects[0]!.id);
+  expect(s.h.core.threads.require(namedId)).toMatchObject({ projectId: s.projects[0]!.id, cwd: s.projects[0]!.path, branch: null, parentThreadId: s.threadId });
   const memoryId = s.h.core.delegation.createChild(s.parent, route, 'Memory', () => {}, undefined, false, {
     contextMode: { ...resolveContext({ preset: 'neutral' })!, tools: [] }, permissionMode: 'plan',
   });
@@ -111,7 +115,7 @@ test('workflow children use the sole mochi project while fixed memory children s
 
 test('archived mochi project children count in their project while ordinary subagents stay out', async () => {
   const s = await setup();
-  const child = await s.spawn('archive-bot');
+  const child = await s.spawn('archive-bot', s.projects[0]!.id);
   await waitFor(() => s.h.core.threads.require(child.thread.id).archived);
   await s.client.call('threads.archive', { threadId: child.thread.id, archived: false });
   const updates: { archivedThreads?: number; doneThreads?: number }[] = [];

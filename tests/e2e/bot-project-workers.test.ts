@@ -26,7 +26,7 @@ real('a mochi project worker appears live in the project and opens as a conversa
   page = await BrowserPage.launch({ url: `${harness.url}/?token=${harness.token}`, windowSize: { width: 1440, height: 900 } });
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'ready'`, 30_000);
-  const worker = await owner.call('delegation.spawn', { threadId: bot.threadId, title: 'Verify project build', task: 'Verify the project build and report the result.', requestId: 'visible-worker' });
+  const worker = await owner.call('delegation.spawn', { threadId: bot.threadId, project: project.id, title: 'Verify project build', task: 'Verify the project build and report the result.', requestId: 'visible-worker' });
   expect(worker.thread).toMatchObject({ projectId: project.id, cwd: project.path, parentThreadId: bot.threadId });
   const row = `[data-testid="thread-row"][data-thread-id="${worker.thread.id}"]`;
   await page.waitFor(`document.querySelector(${JSON.stringify(row)})?.dataset.status === 'running'`);

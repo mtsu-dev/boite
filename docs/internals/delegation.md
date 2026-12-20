@@ -33,8 +33,8 @@ phone's bottom navigation, in every build. Each mochi opens its ordinary convers
 the right panel ([mochis](mochis.md)).
 
 A mochi delegates project work with `boite delegate spawn "<brief>" --project <project>`.
-The project must be entrusted to that mochi. With one entrusted project, delegation
-uses it automatically; with several or none, an unnamed child stays personal.
+The project must be entrusted to that mochi. Without `--project` a child stays in
+the mochi's own workspace, however many projects it has.
 Project workers run in the project's folder and appear in its thread list,
 including Done and Archived, while the mochi keeps steering them from Subagents.
 Ordinary conversations keep their helpers under their parent. Memory passes

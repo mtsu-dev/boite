@@ -413,6 +413,22 @@ describe('usage', () => {
         expect(JSON.parse(results[0]!.out).help).toContain('boite incidents resolve <n> --why <text>');
       }
     }
+    // A lone help where a brief goes asks for the help: it never starts a child or a thread working on "help".
+    const offline = { [AGENT_ENV.threadId]: '', [AGENT_ENV.coreUrl]: '', [AGENT_ENV.token]: '' };
+    const helpOf = async (args: string[]): Promise<string> => {
+      const result = await boite([...args, '--json', '--core', 'http://127.0.0.1:1'], offline);
+      expect([result.code, result.err], args.join(' ')).toEqual([0, '']);
+      return JSON.parse(result.out).help as string;
+    };
+    const delegateHelp = await helpOf(['delegate', 'help']);
+    for (const args of [['delegate', 'spawn', 'help'], ['delegate', 'spawn', '-h'], ['delegate', 'spawn', '--help'], ['delegate', 'spawn']]) {
+      expect(await helpOf(args), args.join(' ')).toBe(delegateHelp);
+    }
+    const threadHelp = await helpOf(['thread', 'help']);
+    for (const args of [['thread', 'new', 'help'], ['thread', 'new', 'boite', 'help']]) expect(await helpOf(args), args.join(' ')).toBe(threadHelp);
+    expect(await helpOf(['workflow', 'run', 'help'])).toBe(await helpOf(['workflow', 'help']));
+    expect(await helpOf(['delegate', 'council', 'help'])).toBe(await helpOf(['delegate', 'council', '--help']));
+    expect(parse(['delegate', 'spawn', '--', 'help']).help).toBeUndefined();
     const client = await harness.connect();
     const finished = client.next('turn.finished', turn => turn.threadId === threadId);
     await client.call('turns.start', { threadId, prompt: 'hello' });
