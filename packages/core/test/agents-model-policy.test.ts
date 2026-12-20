@@ -122,3 +122,14 @@ test("a pick outside a mochi's routes is refused by name, and a turn on one says
     checkpoints.begin = begin;
   }
 });
+
+test("a mochi's child naming no model runs on the owner's default subagent model only when the mochi may use it", async () => {
+  const provider = h.core.providers.require('echo');
+  provider.models = [...approvedModels, { id: 'outside', name: 'Outside' }];
+  const threadId = h.core.workforce.sessionOf(agent.id)!.threadId;
+  const accountId = agent.selection.accountId;
+  await client.call('delegation.defaultRoute.set', { route: { providerId: 'echo', accountId, model: 'outside', effort: null } });
+  expect(h.core.delegation.resolve(threadId, { profileId: null })).toMatchObject({ id: 'conversation', model: 'echo' });
+  await client.call('delegation.defaultRoute.set', { route: { providerId: 'echo', accountId, model: 'old-helper', effort: null } });
+  expect(h.core.delegation.resolve(threadId, { profileId: null })).toMatchObject({ id: 'owner-default', model: 'old-helper' });
+});

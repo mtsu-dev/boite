@@ -109,6 +109,24 @@ export interface DelegationModels {
 }
 /** The profile every conversation has without configuring one: its own harness, account, model and effort. */
 export const CONVERSATION_PROFILE_ID = 'conversation';
+/**
+ * The owner's default route for a child whose spawn or workflow step names
+ * neither a model nor a profile, in every conversation and mochi of this core.
+ * Unset, such a child runs on its conversation's own route.
+ */
+export type DelegationDefaultRoute = Pick<DelegationProfile, 'providerId' | 'accountId' | 'model' | 'effort'>;
+/** The `profileId` of a child that runs on the owner's default route. */
+export const OWNER_DEFAULT_PROFILE_ID = 'owner-default';
+/**
+ * Where a child's route came from, read from its `profileId`: the owner's
+ * default, the conversation's own route, a `--model` the agent named
+ * (`provider/model`) or one of the owner's profiles.
+ */
+export function routeSource(profileId: string): 'owner default' | 'this conversation' | '--model' | `profile ${string}` {
+  if (profileId === OWNER_DEFAULT_PROFILE_ID) return 'owner default';
+  if (profileId === CONVERSATION_PROFILE_ID) return 'this conversation';
+  return profileId.includes('/') ? '--model' : `profile ${profileId}`;
+}
 export interface DelegationResultRef { agentId: ThreadId; turnId: TurnId }
 /** `needs_input`: a child waits on a question or a permission request; its `needsInput` says which. */
 export type DelegationSettlement = 'result_available' | 'waiting_for_children' | 'needs_input' | 'settled';
@@ -185,6 +203,8 @@ export interface DelegationView {
   /** This parent's direct children only. Native tasks have separate lifecycle. */
   settlement?: 'waiting_for_children' | 'settled';
   config: DelegationConfig;
+  /** The owner's default subagent route, null when unset. Missing on older cores. */
+  defaultRoute?: DelegationDefaultRoute | null;
   agents: DelegatedAgent[];
   /** Provider children and traced CLI agents, including earlier message pages and process history. */
   nativeAgents: NativeAgent[];
@@ -215,8 +235,15 @@ export interface DelegationRpcMethods {
   'delegation.get': { params: { threadId: ThreadId }; result: DelegationView };
   'delegation.configure': { params: { threadId: ThreadId; config: DelegationConfig }; result: DelegationView };
   /**
+   * The owner's default subagent route for every conversation and mochi: a
+   * spawn or a workflow step that names neither a model nor a profile runs on
+   * it. `null` clears it, and such a child runs on its conversation's route.
+   * A mochi that may not use that route keeps its own.
+   */
+  'delegation.defaultRoute.set': { params: { route: DelegationDefaultRoute | null }; result: { route: DelegationDefaultRoute | null } };
+  /**
    * `model` is `provider/model` or a model id `delegation.models` lists; it
-   * wins over `profileId`. Neither: this conversation's own model. `speed` is
+   * wins over `profileId`. Neither: the owner's default route, else this conversation's own model. `speed` is
    * a tier of the model the child runs on, by id, by label or as listed
    * (`Fast (priority)`), case-insensitively, and is refused otherwise. Left
    * out: no tier, never the parent's. `context` starts the child without

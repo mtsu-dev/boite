@@ -792,6 +792,7 @@ export class Store {
   configureCoordination(...args: Parameters<Delegation['configureCoordination']>) { return this.#ctx.delegation.configureCoordination(...args); }
   loadDelegation(...args: Parameters<Delegation['loadDelegation']>) { return this.#ctx.delegation.loadDelegation(...args); }
   configureDelegation(...args: Parameters<Delegation['configureDelegation']>) { return this.#ctx.delegation.configureDelegation(...args); }
+  setDefaultSubagentRoute(...args: Parameters<Delegation['setDefaultSubagentRoute']>) { return this.#ctx.delegation.setDefaultSubagentRoute(...args); }
   selectDelegatedAgent(...args: Parameters<Delegation['selectDelegatedAgent']>) { return this.#ctx.delegation.selectDelegatedAgent(...args); }
   /** The agents tab on the whole team: no agent picked, and no workflow graph left open over it. */
   showTeam(): void {

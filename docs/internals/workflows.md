@@ -41,7 +41,9 @@ native subagents or plain work when that fits better.
 }
 ```
 
-Every step above runs on the conversation's model. A step that should run on
+Every step above runs on the owner's default subagent model when one is set
+([delegation](delegation.md#default-subagent-model)), else on the
+conversation's model. A step that should run on
 another one names it, as `boite delegate spawn --model` does:
 `{ "id": "review", "model": "codex/gpt-6.3-astra", "effort": "high", ... }`, or a
 profile: `{ "id": "review", "profile": "reviewer", ... }`. `boite delegate
@@ -55,7 +57,7 @@ and the step fails only if the model is still missing.
 | `id` | Letters, digits, `_` and `-`, starting with a letter |
 | `model` | Optional. `provider/model`, a model id or a unique part of one, matched like `delegate spawn --model`. Refused when the owner turned off "Let the agent choose the model" and it is not a suggested one |
 | `effort` | Optional. One of the model's reasoning levels. Left out: the parent's level on the same model, else the model's default |
-| `profile` | Optional. A delegation profile id of this thread. Left out with no `model`, the step runs on the conversation's model |
+| `profile` | Optional. A delegation profile id of this thread. Left out with no `model`, the step runs on the owner's default subagent model, else on the conversation's model |
 | `context` | Optional. A [context mode](context-modes.md): `"light"`, `"neutral"` or `{ "preset", "keep", "drop", "tools", "rules" }`. Checked against the step's provider before anything starts |
 | `task` | The brief. `{{step}}`, `{{step.field}}`, `{{item}}` and `{{index}}` are filled in when the step starts |
 | `after` | Steps that must end first. A step named in `forEach`, `when` or the task is added automatically |

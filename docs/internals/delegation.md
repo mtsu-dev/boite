@@ -16,6 +16,17 @@ children to the conversation's model and the suggested models. Suggested
 models are named profiles the owner adds with the same picker the composer
 uses; the agent sees them by name, for example `reviewer`.
 
+### Default subagent model
+
+"Default subagent model", in the same settings, is one route for every
+conversation and mochi of the core (`delegation.defaultRoute.set`, owner only,
+kept in the `delegation-default-route` journal setting). A spawn or a workflow
+step that names neither a model nor a profile runs on it; unset, it runs on the
+conversation's own route, as before. A mochi whose subagent routes do not allow
+it keeps its own route. `delegate spawn` prints where the route came from on its
+`model:` line: `owner default`, `this conversation`, `--model` or
+`profile <id>`. `delegation.get` returns the saved route as `defaultRoute`.
+
 Boite picks the child's account: the parent's own when the model belongs to the
 parent's provider, else that provider's logged-in default login. A provider
 whose model list was never read is probed once, at most 30 seconds, when the

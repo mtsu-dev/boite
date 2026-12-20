@@ -32,6 +32,7 @@ import {
   type CoreInfo,
   type CoreLogRecord,
   type DelegationConfig,
+  type DelegationDefaultRoute,
   type DelegationWorktree,
   type HarnessUpdate,
   type HooksStatus,
@@ -325,6 +326,8 @@ export class FakeContext {
   readonly delegationAgents = new Map<ThreadId, DelegationRow[]>();
   readonly delegationLetters = new Map<ThreadId, AgentLetter[]>();
   readonly delegationTurns = new Map<ThreadId, number>();
+  /** The owner's `delegation.defaultRoute.set`, for every conversation. */
+  delegationDefaultRoute: DelegationDefaultRoute | null = null;
   /** `coreId` names the member a child on another machine runs on. */
   readonly delegationRequests = new Map<string, { fingerprint: string; threadId: ThreadId; coreId?: string }>();
   /** A child's own worktree, as `delegation.spawn` with `worktree` records it. */
