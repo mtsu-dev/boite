@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Project } from '@boite/contracts';
 import { Store } from '../lib/store.svelte';
+import { recentPreferences } from '../lib/recent.svelte';
 import ProjectThreadCounters from './ProjectThreadCounters.svelte';
 import countersSource from './ProjectThreadCounters.svelte?raw';
 
@@ -91,4 +92,23 @@ test('a phone\'s list writes Done and Archived beside their marks, where no poin
     expect([done, archived]).toEqual(worded ? ['Done1', 'Archived1'] : ['1', '1']);
     unmount(mounted, { outro: false }); mounted = undefined;
   }
+});
+
+test('the working count keeps its place in the head when a thread starts to need the user', () => {
+  const project = { id: 'p1', name: 'orbit', path: '/src/orbit' } as Project;
+  const entry = { machine: { id: 'local', label: 'Local', store: new Store() }, project } as never;
+  const previous = recentPreferences.groupWorking;
+  recentPreferences.groupWorking = true;
+  try {
+    for (const place of ['head', 'archived'] as const) {
+      mounted = mount(ProjectThreadCounters, { target: document.body, props: { entry, working: 1, waiting: 1, listed: 1, controls: 'c', place } });
+      flushSync();
+      const toggles = [...document.querySelectorAll<HTMLElement>('[data-testid=project-working-toggle]')];
+      // The head draws Working beside Needs you; the card's own row (a narrow sidebar's) has an id of its own.
+      expect(toggles.map(toggle => toggle.closest('.counters') !== null)).toEqual(place === 'head' ? [true] : []);
+      expect(document.querySelectorAll('[data-testid=project-working-fold-toggle]').length).toBe(0);
+      if (place === 'head') expect(document.querySelector('.counters')!.firstElementChild?.getAttribute('data-testid')).toBe('project-waiting-count');
+      unmount(mounted, { outro: false }); mounted = undefined; document.body.innerHTML = '';
+    }
+  } finally { recentPreferences.groupWorking = previous; }
 });

@@ -565,10 +565,9 @@
             {#snippet row(entry)}{@render threadRow(entry, true)}{/snippet}
           </WindowList>
           {#if fold.folded.length}<div class="fold-more"><FoldMore count={fold.folded.length} open={foldOpen} ontoggle={() => toggleProjectGroup(group, 'quiet')} /></div>{/if}
-          <ProjectThreadCounters entry={group} working={workingRows.length} waiting={waitingHere} {controls} searching={!!query} away={group.machine.store.connection !== 'ready'} place="fold" />
           <div id="{controls}-working" hidden={!workingOpen || !!query || workingRows.length === 0} data-testid="project-working">
             {#if workingOpen && !query && workingRows.length > 0}
-              {#if waitingHere === 0}<GroupLabel kind="working" count={workingRows.length} />{/if}
+              <GroupLabel kind="working" count={workingRows.length} />
               <WindowList items={workingRows} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} active={!folded} estimate={66} measurements={measurements(`${projectKey(group)}:working`)}>
                 {#snippet row(entry)}{@render threadRow(entry, true)}{/snippet}
               </WindowList>

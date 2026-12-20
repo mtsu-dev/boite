@@ -311,7 +311,7 @@ for (const width of [1280, 390]) {
         // The phone shares the desktop's fold: folded there, it is folded here, and its header unfolds it onto the lists it had open.
         await page.evaluate(`globalThis.__boiteTest.workspace.machines[0].store.toggleProject('p-boite')`);
         await page.waitFor(`document.querySelector('${first} ${id('mobile-project-toggle')}').getAttribute('aria-expanded') === 'false'`);
-        // Folded, the card says what it holds: a thread needs the user, so its count stands in the head and the working fold's toggle stays in the card.
+        // Folded, the card says what it holds: a thread needs the user, so its count stands alone in the head.
         expect(await page.evaluate(`!!document.querySelector('${head(first)} ${id('project-waiting-count')}') && !document.querySelector('${head(first)} ${id('project-working-toggle')}')`)).toBe(true);
         await click(`${first} ${id('mobile-project-toggle')}`);
         await page.waitFor(`document.querySelector('${first} ${id('mobile-project-toggle')}').getAttribute('aria-expanded') === 'true'`);
@@ -464,6 +464,18 @@ for (const width of [1280, 390]) {
         await shot('narrow-archived');
         await click(`${card} ${id('project-archived-fold-toggle')}`);
         await page.waitFor(`!document.querySelector('${card} ${id('project-archived')} ${id('done-thread')}')`);
+        // Beside Needs you, Working leaves the head the same way, for a row over its fold; wide, it stays in the head.
+        const shown = (selector: string) => `(node => !!node && getComputedStyle(node).display !== 'none')(${selector})`;
+        const sharing = `[...document.querySelectorAll('${root} ${id('project')}')].filter(card => card.querySelector('.head ${id('project-waiting-count')}') && card.querySelector('.head ${id('project-working-toggle')}'))`;
+        expect(await page.evaluate(`${sharing}.length`)).toBeGreaterThan(0);
+        expect(await page.evaluate(`${sharing}.every(card => !${shown(`card.querySelector('.head ${id('project-working-toggle')}')`)} && ${shown(`card.querySelector('${id('project-working-fold-toggle')}')`)})`)).toBe(true);
+        await page.evaluate('globalThis.__boiteTest.workspace.active.setSidebarWidth(345)');
+        await page.waitFor(`${sharing}.every(card => ${shown(`card.querySelector('.head ${id('project-working-toggle')}')`)} && !${shown(`card.querySelector('${id('project-working-fold-toggle')}')`)})`);
+        await page.settleAnimations();
+        // Four counts in the head still leave the name its 50 px.
+        expect(await page.evaluate(`${sharing}.every(card => (name => name.getBoundingClientRect().width >= Math.min(50, name.scrollWidth - 1))(card.querySelector('.head .name')))`)).toBe(true);
+        await shot('wide-working');
+        await page.evaluate('globalThis.__boiteTest.workspace.active.setSidebarWidth(208)');
       }
       expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
       // A name keeps 50 px, or its whole width when shorter: the row's counters and buttons never crush it.
