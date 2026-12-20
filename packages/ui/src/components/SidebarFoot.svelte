@@ -1,7 +1,7 @@
 <script lang="ts">
   import { flushSync, type Snippet } from 'svelte';
   import PrivateText from './PrivateText.svelte';
-  import { Bot, Inbox, Settings, UsersRound } from '@lucide/svelte';
+  import { Bot, Inbox, LoaderCircle, Settings, UsersRound } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { count, projectName } from '../lib/format';
@@ -16,6 +16,7 @@
   import { workCountLabel, workRows } from '../lib/work-counts';
   import type { MenuItem } from '../lib/menu';
   import Menu from './Menu.svelte';
+  import PopoverFrame from './PopoverFrame.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import MachineStatus from './MachineStatus.svelte';
   import { whipEntry } from '../lib/whip-entry.svelte';
@@ -59,6 +60,14 @@
     const subagents = under === 0 ? null : under === 1 ? strings.app.rail.subagentsOne : fill(strings.app.rail.subagentsMany, { count: count(under) });
     return { id: workKey(machine, thread.id), label: thread.title, hint: [place, subagents].filter(Boolean).join(' · ') || undefined, clip: true };
   }) : [{ id: 'none', label: strings.app.rail.atWorkNone, disabled: true }]);
+
+  /** The tokens burned today under the list, on the machines that answer; the others are named, never counted as zero. */
+  const usageMachines = $derived(machines.filter(machine => machine.store.client !== null && machine.store.connection === 'ready'));
+  const usageMissing = $derived(machines.filter(machine => !usageMachines.includes(machine)).map(machineName));
+  function openUsage(close: () => void) {
+    close();
+    store.showSettings('usage');
+  }
 
   function openWork(id: string) {
     const row = workList.find(each => workKey(each.machine, each.thread.id) === id);
@@ -216,7 +225,21 @@
     {#if busyLabel}
       <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. A click lists them. -->
       <div class="slot work-slot" data-slot="work" data-tip={tipOf('work')}>
-        <Menu items={workItems} onpick={openWork} label={busyLabel} variant="ghost" testid="foot-work" titled={false} heading={strings.app.rail.atWork} cap={420}>
+        <Menu items={workItems} onpick={openWork} label={busyLabel} variant="ghost" testid="foot-work" titled={false} heading={strings.app.rail.atWork} panelLabel={strings.app.rail.atWork} anchored>
+          {#snippet panel(close, rows)}
+            <PopoverFrame testid="foot-work-panel" actionLabel={strings.usage.heading} actionTestid="foot-work-usage-page" onaction={() => openUsage(close)} {close}>
+              {#snippet heading()}<LoaderCircle size={16} /><span>{strings.app.rail.atWork}</span>{/snippet}
+              <div class="work-rows">{@render rows()}</div>
+              <div class="work-usage" data-testid="foot-work-usage">
+                {#if usageMachines.length}
+                  {#await import('./DayUsage.svelte') then part}
+                    <part.default stores={usageMachines.map(machine => machine.store)} />
+                  {:catch}<small>{strings.usage.noUsage}</small>{/await}
+                {:else}<small>{strings.usage.offline}</small>{/if}
+                {#if usageMachines.length && usageMissing.length}<small data-testid="foot-work-usage-missing">{fill(strings.usage.machinesOffline, { machines: usageMissing.join(', ') })}</small>{/if}
+              </div>
+            </PopoverFrame>
+          {/snippet}
           {#if working}<span class="part"><span class="work-ring" aria-hidden="true"></span><span data-testid="foot-work-threads">{tally(working)}</span></span>{/if}{#if helpers}<span class="part helpers"><Bot size={14} strokeWidth={2} aria-hidden="true" /><span data-testid="foot-work-subagents">{tally(helpers)}</span></span>{/if}
         </Menu>
         {@render railName(busyLabel)}
@@ -250,6 +273,11 @@
 </nav>
 
 <style>
+  /* The work list, then the day's tokens under a rule, both inside the frame's scrolling body. */
+  .work-rows { display: flex; flex-direction: column; gap: 1px; width: min(320px, calc(100vw - 48px)); padding-block: var(--space-1); }
+  .work-usage { display: grid; gap: var(--space-1); width: min(320px, calc(100vw - 48px)); padding: var(--space-2) var(--space-1) var(--space-1); border-top: 1px solid var(--color-border); }
+  .work-usage small { font-size: var(--text-meta); color: var(--color-muted-foreground); }
+  .work-usage :global(.daily) { width: 100%; }
   .sidebar-foot {
     display: flex;
     align-items: center;

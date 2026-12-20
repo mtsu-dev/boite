@@ -206,7 +206,9 @@ counts them. On a desktop, the sidebar's foot shows them after Contacts: a ring
 for the conversations at work, mochis at work included, then a bot for their
 subagents. They show only while something runs; point at them to read them in
 words, or click them to see those conversations with their project, their machine and
-their subagents, and open one. When the sidebar is too narrow for them, the
+their subagents, and open one. Under that list, the tokens used today on your
+connected machines are compared with yesterday, with a chart by local hour and
+the models that used the most. Usage opens the full page. When the sidebar is too narrow for them, the
 foot drops the limits' time left first, then the subagents' number; both stay
 in the cards you see on hover. At its narrowest, it hides the figures of the
 work at hand altogether. The foot shows one card at a time: the button you last
