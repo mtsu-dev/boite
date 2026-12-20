@@ -1,11 +1,11 @@
 <script lang="ts">
   import { flushSync, type Snippet } from 'svelte';
   import PrivateText from './PrivateText.svelte';
-  import { Bot, Inbox, LoaderCircle, Settings, UsersRound } from '@lucide/svelte';
+  import { Bot, ChartSpline, Inbox, Settings, UsersRound } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { count, projectName } from '../lib/format';
-  import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
+  import { count } from '../lib/format';
+  import { machineName, workspace } from '../lib/workspace.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { contactsShown } from '../lib/contacts-rail.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
@@ -14,8 +14,7 @@
   import { feedThread, inbox } from '../lib/inbox.svelte';
   import { activityFeed, readableThreads } from '../lib/activity-feed';
   import { workCountLabel, workRows } from '../lib/work-counts';
-  import type { MenuItem } from '../lib/menu';
-  import Menu from './Menu.svelte';
+    import Menu from './Menu.svelte';
   import PopoverFrame from './PopoverFrame.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import MachineStatus from './MachineStatus.svelte';
@@ -26,7 +25,7 @@
 
   /**
    * The sidebar's compact desktop foot: Activity and Contacts on the left, then
-   * what runs on every machine (the conversations and mochis, then their subagents; a click lists them), then machines, updates, limits and Settings on the right. The mochis are
+   * what runs on every machine (the conversations and mochis, then their subagents; a click shows today's tokens), then machines, updates, limits and Settings on the right. The mochis are
    * at the list's head (SidebarMochis.svelte). Every button opens its own tooltip card above
    * it so nothing clips past the window's left edge, and every popover opens
    * beside the sidebar column. One card at a time (`tip`): the last gesture, a pointer over a button or the
@@ -52,28 +51,12 @@
   const busyLabel = $derived(workCountLabel(working, helpers, mochisOn ? 'mochis' : 'threads'));
   const tally = (value: number) => value > 99 ? '99+' : count(value);
 
-  /** The work count's list: each conversation with its project, its machine when there are several, and its subagents. */
-  const workKey = (machine: Machine, threadId: string) => `${machines.indexOf(machine)}:${threadId}`;
-  const workItems = $derived<MenuItem[]>(workList.length ? workList.map(({ machine, thread, helpers: under }) => {
-    const project = projectName(machine.store.projects.find(each => each.id === thread.projectId));
-    const place = machines.length > 1 ? [project, machineName(machine)].filter(Boolean).join(' · ') : project;
-    const subagents = under === 0 ? null : under === 1 ? strings.app.rail.subagentsOne : fill(strings.app.rail.subagentsMany, { count: count(under) });
-    return { id: workKey(machine, thread.id), label: thread.title, hint: [place, subagents].filter(Boolean).join(' · ') || undefined, clip: true };
-  }) : [{ id: 'none', label: strings.app.rail.atWorkNone, disabled: true }]);
-
-  /** The tokens burned today under the list, on the machines that answer; the others are named, never counted as zero. */
+  /** The work count opens today's tokens, on the machines that answer; the others are named, never counted as zero. */
   const usageMachines = $derived(machines.filter(machine => machine.store.client !== null && machine.store.connection === 'ready'));
   const usageMissing = $derived(machines.filter(machine => !usageMachines.includes(machine)).map(machineName));
   function openUsage(close: () => void) {
     close();
     store.showSettings('usage');
-  }
-
-  function openWork(id: string) {
-    const row = workList.find(each => workKey(each.machine, each.thread.id) === id);
-    if (!row) return;
-    inbox.open = false;
-    void workspace.select(row.machine.store, row.thread.id);
   }
 
   /**
@@ -223,16 +206,15 @@
       </div>
     {/if}
     {#if busyLabel}
-      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. A click lists them. -->
+      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. A click shows today's tokens. -->
       <div class="slot work-slot" data-slot="work" data-tip={tipOf('work')}>
-        <Menu items={workItems} onpick={openWork} label={busyLabel} variant="ghost" testid="foot-work" titled={false} heading={strings.app.rail.atWork} panelLabel={strings.app.rail.atWork} anchored>
-          {#snippet panel(close, rows)}
+        <Menu label={busyLabel} variant="ghost" testid="foot-work" titled={false} panelLabel={strings.usage.today} anchored>
+          {#snippet panel(close)}
             <PopoverFrame testid="foot-work-panel" actionLabel={strings.usage.heading} actionTestid="foot-work-usage-page" onaction={() => openUsage(close)} {close}>
-              {#snippet heading()}<LoaderCircle size={16} /><span>{strings.app.rail.atWork}</span>{/snippet}
-              <div class="work-rows">{@render rows()}</div>
+              {#snippet heading()}<ChartSpline size={16} /><span>{strings.usage.today}</span>{/snippet}
               <div class="work-usage" data-testid="foot-work-usage">
                 {#if usageMachines.length}
-                  {#await import('./DayUsage.svelte') then part}
+                  {#await import('./TodayTokens.svelte') then part}
                     <part.default stores={usageMachines.map(machine => machine.store)} />
                   {:catch}<small>{strings.usage.noUsage}</small>{/await}
                 {:else}<small>{strings.usage.offline}</small>{/if}
@@ -273,11 +255,9 @@
 </nav>
 
 <style>
-  /* The work list, then the day's tokens under a rule, both inside the frame's scrolling body. */
-  .work-rows { display: flex; flex-direction: column; gap: 1px; width: min(320px, calc(100vw - 48px)); padding-block: var(--space-1); }
-  .work-usage { display: grid; gap: var(--space-1); width: min(320px, calc(100vw - 48px)); padding: var(--space-2) var(--space-1) var(--space-1); border-top: 1px solid var(--color-border); }
+  /* Today's tokens, alone in the frame's body. */
+  .work-usage { display: grid; gap: var(--space-2); width: min(300px, calc(100vw - 48px)); padding: var(--space-1); }
   .work-usage small { font-size: var(--text-meta); color: var(--color-muted-foreground); }
-  .work-usage :global(.daily) { width: 100%; }
   .sidebar-foot {
     display: flex;
     align-items: center;

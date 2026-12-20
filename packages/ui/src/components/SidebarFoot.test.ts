@@ -170,7 +170,7 @@ test("the list foot counts the conversations and mochis at work on every machine
   expect(chip()).toBeNull();
 });
 
-test("a click on the list foot's work count lists the conversations behind it on every machine and opens the one picked", async () => {
+test("the list foot's work count reads a subagent another machine runs, and its click shows the day's tokens, not a list", async () => {
   const [local, remote] = [await machine('local'), await machine('home')];
   const rest = { status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false };
   local.threads = local.threads.map(thread => ({ ...thread, ...rest }));
@@ -190,33 +190,35 @@ test("a click on the list foot's work count lists the conversations behind it on
   expect(document.querySelector('[data-testid=foot-work-subagents]')?.textContent).toBe('1');
   const button = document.querySelector<HTMLButtonElement>('[data-testid=foot-work]')!;
   expect(button.getAttribute('aria-label')).toBe('1 conversation or mochi at work, 1 subagent');
-  // Its list names the conversation with its project, its machine and its subagent, and opens it on that machine.
-  const select = vi.spyOn(workspace, 'select').mockResolvedValue();
-  inbox.open = true;
   button.click();
   await settle();
-  const row = [...document.querySelectorAll<HTMLElement>('[data-testid=foot-work-menu] [data-row]')].find(each => each.textContent?.includes(strings.app.rail.subagentsOne));
-  expect(row?.textContent).toContain('Workstation');
-  row!.click();
-  await settle();
-  expect(select).toHaveBeenCalledWith(remote, 't-trace');
-  expect(inbox.open).toBe(false);
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=foot-work-panel] [data-testid=today-tokens]')).not.toBeNull());
+  expect(document.querySelector('[data-testid=foot-work-menu] [data-row]')).toBeNull();
 });
 
-test("the work count's list adds today's tokens on every connected machine, names the ones not counted, and opens Usage", async () => {
-  const [local, remote] = [await machine('local'), await machine('home')];
-  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+test("the work count shows today's tokens on every connected machine, by hour and provider, names the ones not counted, and opens Usage", async () => {
+  const [local, remote, third] = [await machine('local'), await machine('home'), await machine('lab')];
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }, { id: 'lab', label: 'Lab', store: third }];
   workspace.active = local;
   local.threads = local.threads.map(thread => thread.id === 't-trace' ? { ...thread, status: 'running' as const } : thread);
+  // Yesterday's bucket stays out; today's hours add up across machines, by provider.
+  const usage = (tokens: number) => ({ inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+  const row = (bucket: number, providerId: string, tokens: number) => ({ bucket, providerId, model: null, turns: 1, reported: 1, priced: 0, usage: usage(tokens) });
+  const answer = (rows: ReturnType<typeof row>[]) => (method: string, params: unknown) =>
+    method === 'usage.history' ? Promise.resolve({ edges: (params as { edges: number[] }).edges, rows, threads: [] }) : Promise.reject(new Error(method));
+  vi.spyOn(local.client!, 'call').mockImplementation(answer([row(0, 'claude', 9_000_000), row(1, 'claude', 1_000_000), row(4, 'codex', 500_000)]) as never);
+  vi.spyOn(third.client!, 'call').mockImplementation(answer([row(4, 'claude', 1_500_000)]) as never);
   const read = vi.spyOn(remote.client!, 'call');
   remote.connection = 'closed';
   mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
   await settle();
   document.querySelector<HTMLButtonElement>('[data-testid=foot-work]')!.click();
   await settle();
-  await vi.waitFor(() => expect(document.querySelector('[data-testid=foot-work-usage] [data-testid=daily-usage]')?.textContent).toContain(strings.usage.today));
-  // The list stays above the tokens, and the machine that does not answer is named rather than read as zero.
-  expect(document.querySelector('[data-testid=foot-work-menu] [data-row]')?.textContent).toBeTruthy();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=today-total]')?.textContent).toBe('3M'));
+  expect(document.querySelector('[data-testid=today-curve] path')?.getAttribute('d')).toMatch(/^M0,/);
+  const providers = [...document.querySelectorAll('[data-testid=today-providers] li')].map(each => each.textContent?.replace(/\s+/g, ' ').trim());
+  expect(providers).toEqual([expect.stringMatching(/^Claude .*83%.*2\.5M$/), expect.stringMatching(/^Codex .*17%.*500K$/)]);
+  // The machine that does not answer is named rather than read as zero.
   expect(document.querySelector('[data-testid=foot-work-usage-missing]')?.textContent).toContain('Workstation');
   expect(read.mock.calls.some(([method]) => method === 'usage.history')).toBe(false);
   const settings = vi.spyOn(local, 'showSettings');
