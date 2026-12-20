@@ -9,7 +9,7 @@
   import PrivateText from './PrivateText.svelte';
 
   /**
-   * The rail's machines button and its menu; the limits are the ring under it
+   * The rail's machines button and its menu; the limits are the gauge beside it
    * (LimitsButton.svelte). One
    * machine that is connected says nothing, so nothing is drawn; a second
    * machine, a filter or a connection in trouble brings back one icon, the

@@ -17,7 +17,7 @@
 
   let reader = $derived(quotaReader(store.endpointUrl ?? 'here', store.core));
   let rows = $derived(reader.rows === null ? null : shownQuotas(reader.rows, store.accounts, store.providers));
-  let current = $derived(currentQuotaAccount(rows, store.openThread));
+  let current = $derived(currentQuotaAccount(rows, store)?.accountId ?? null);
   /** A paired device reads what the core holds: forcing the providers is the owner's. */
   function read(refresh = false) {
     if (store.client) void reader.read(store.client, refresh && store.owner).catch(() => {});

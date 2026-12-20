@@ -110,6 +110,7 @@ test('no choice or no matching provider summary selects nothing', () => {
 test('a provider default without a model uses its gateway subscription', () => {
   expect(pinnedQuotaRows(rows, { providerId: 'claude', model: null }, claude, proxy)).toEqual(gatewayClaude);
   expect(pinnedQuotaRows(rows, { providerId: 'codex', model: null }, codex, proxy)).toEqual([gatewayCodex]);
+  expect(pinnedQuotaRows(rows, { providerId: 'antigravity', model: null }, { id: 'antigravity', protocol: 'acp' }, proxy)).toEqual([gatewayGemini]);
 });
 
 test('an ACP provider outside the proxy contract keeps its local quotas', () => {

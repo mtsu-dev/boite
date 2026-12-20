@@ -46,7 +46,7 @@
   const busyLabel = $derived(workCountLabel(working, helpers));
   const tally = (value: number) => value > 99 ? '99+' : value;
 
-  /** The limits' state, as the rail foot's gauge reads it (LimitsButton.svelte): a dot once an account runs low or out. */
+  /** A dot once an account runs low or out. */
   const quotas = $derived(quotaReader(store.endpointUrl ?? 'here', store.core));
   const meter = $derived(limitsNotice(shownQuotas(quotas.rows ?? [], store.accounts, store.providers), minuteClock.now));
   $effect(() => {

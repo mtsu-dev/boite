@@ -70,7 +70,7 @@ test('Limits marks the only gateway account serving the open conversation', asyn
   await onPhone();
   await store.saveSettings({ subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/' } });
   await store.open(store.threads[0]!.id);
-  store.openThread = { ...store.openThread!, providerId: 'codex', accountId: 'a-codex' };
+  store.openThread = { ...store.openThread!, providerId: 'codex', accountId: 'a-codex', model: 'codex/gpt-6.1' };
   mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'limits' } });
   const account = '[data-testid=quota-provider][data-account-id="proxy:codex:codex-1"]';
   await vi.waitFor(async () => { await settle(); expect(document.querySelector(account)).not.toBeNull(); });

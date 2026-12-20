@@ -115,12 +115,13 @@ signed-in accounts, such as 5 hours and Weekly, with their reset times.
   limits in a small popup. Look for the blue Meta logo to find a Muse Code
   subscription connected through Douane. Drag a row's handle to reorder
   accounts. The account the open conversation runs on is highlighted and tagged
-  This conversation; behind Douane, only when one Douane account serves that provider.
-- The gauge stays grey while every account has room. When the best account
-  runs low, it becomes a ring of what is left. When every account is out, the
-  ring turns red, fills as the first reset comes near and shows the time left
-  beside it. A red dot on the gauge or the ring means an account behind Douane was
-  used outside it; hover the gauge to see which.
+  This conversation when Boite can identify a single account.
+- The sidebar gauge shows the percentage left for that account, using the
+  same period as the main figure in the popup. Hover to see the account and
+  period. If the reading is unavailable or several subscriptions could serve
+  the conversation, the gauge appears without a percentage.
+- A dot on the gauge means an account was used outside Douane. Hover to
+  see which one.
 - A paired device reads the same bars, without the refresh button, the
   switches or the reset.
 

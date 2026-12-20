@@ -489,7 +489,7 @@ export class FakeContext {
   readonly markdown: boolean;
   readonly reasoning: boolean;
   readonly quotaExtras: boolean;
-  /** `?quotaLimit=out|low`: every Claude account spent, or low, on its 5-hour window, for the rail's limits ring. */
+  /** `?quotaLimit=out|low`: every Claude account spent, or low, on its 5-hour window, for limits views. */
   readonly quotaLimit: 'out' | 'low' | null;
   readonly plainLink: boolean;
   brainLinkPermission: boolean;

@@ -60,12 +60,13 @@
   }
 
   /**
-   * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' countdown
-   * (the ring's fill stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
+   * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' percentage
+   * (the gauge stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
    * glyph's shoulder; 5, the work at hand goes altogether. Steps 1 to 4 stay in their name cards and labels. Measured,
    * since which buttons show varies by machine.
    */
   let tight = $state(0);
+  let percentage = $state('');
   let foot = $state<HTMLElement>();
   const TIGHTEST = 5;
   const whipOn = $derived(featureOn('whip') && !!whipEntry.feature);
@@ -89,7 +90,7 @@
   // A figure already given up has no width to change, so a count that moves measures again on its own.
   $effect(() => {
     const nav = foot;
-    void [working, helpers, waiting];
+    void [working, helpers, waiting, percentage];
     if (!nav || typeof requestAnimationFrame === 'undefined') return;
     const frame = requestAnimationFrame(() => fit(nav));
     return () => cancelAnimationFrame(frame);
@@ -242,7 +243,7 @@
       {@const WhipButton = whipEntry.feature.WhipButton}
       <div class="slot extra" data-slot="whip" data-tip={tipOf('whip')}><WhipButton name={statusName} /></div>
     {/if}
-    <div class="slot extra limits-slot" data-slot="limits" data-tip={tipOf('limits')}><LimitsButton {store} name={limitsName} /></div>
+    <div class="slot extra limits-slot" data-slot="limits" data-tip={tipOf('limits')}><LimitsButton {store} name={limitsName} onpercentage={text => { percentage = text; }} /></div>
     <div class="slot" class:selected={store.page === 'settings'} data-slot="settings" data-tip={tipOf('settings')}>
       <button type="button" class="ghost icon foot-btn" class:on={store.page === 'settings'} aria-current={store.page === 'settings' ? 'page' : undefined}
         aria-label={strings.sidebar.settings} aria-describedby={settingsKey ? 'rail-settings-key' : undefined}
@@ -297,8 +298,6 @@
   .slot[data-slot="whip"] :global(svg path) { transform: translateY(-1.5px); }
   .sidebar-foot :global(.machines .trigger) { width: var(--foot-btn); height: var(--foot-btn); }
   .sidebar-foot :global(.machines .trigger svg) { width: 17px; height: 17px; }
-  .sidebar-foot :global(.limits .trigger svg:not(.ring)) { width: 17px; height: 17px; }
-  .sidebar-foot :global(.limits .ring) { width: 19px; height: 19px; }
   .sidebar-foot :global(.machines:not(:has(.trigger))) { display: none; }
   .status:not(:has(:global(.trigger))) { display: none; }
   .extra:not(:has(:global(button))) { display: none; }
@@ -311,7 +310,7 @@
   .sidebar-foot :global(.machines .name) { display: none; }
 
   /* Every number in the foot sits beside its glyph on the glyph's centre line, in one face and size: Activity's
-     waiting count, the work at hand and the limits' countdown (LimitsButton.svelte) read as one row. */
+     waiting count, the work at hand and the limits' percentage (LimitsButton.svelte) read as one row. */
   .sidebar-foot { --foot-figure: var(--text-xs); }
   .sidebar-foot .foot-btn.counted { width: auto; gap: 5px; padding: 0 7px 0 6px; }
   .count, .work-slot :global(button.trigger) {
@@ -382,7 +381,7 @@
     .sidebar-foot { --foot-btn: 28px; margin-inline: 6px; }
   }
   /* Too little room (`tight`): the narrowest list keeps 32 px buttons (controls.css). */
-  .t1 :global(.limits .countdown) { display: none; }
+  .t1 :global(.limits .percentage) { display: none; }
   .t1 :global(.limits.counting .trigger) { width: var(--foot-btn); padding: 0; }
   .t2 .part.helpers:not(:only-child) { display: none; }
   .t3 .foot-btn.counted { gap: 4px; padding: 0 4px 0 3px; }
