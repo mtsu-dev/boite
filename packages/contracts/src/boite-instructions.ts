@@ -44,7 +44,7 @@ export const SHORT_ANSWERS = 'Answer style: brief updates. Lead with the result.
  * The four plain-line fences cost a few tokens where a view of the same list
  * costs its HTML and CSS (`packages/ui/src/lib/native-blocks.ts`).
  */
-export const CHAT_VISUALS = 'Visuals need no command: chat draws a ```mermaid fence (flowchart, sequenceDiagram, xychart-beta with "quoted" labels, pie, gantt, timeline, quadrantChart, sankey-beta, mindmap), TeX in `$$` or backslash-parens, never single `$`, and a ```view fence of HTML, SVG, CSS and script for an interactive or animated piece, drawn offline in the app\'s theme: write no fixed color. Plain lines draw too: ```steps and ```options (`title | detail`), ```bars and ```stats (`label | value | note`), a leading `* ` highlights one; prefer them to a view. Use them when asked for a visual or when a picture explains better than text.';
+export const CHAT_VISUALS = 'Visuals need no command. Use them when asked for a visual or when a picture explains better than text. ```mermaid (flowchart, sequenceDiagram, xychart-beta with "quoted" labels, pie, gantt, timeline, quadrantChart, sankey-beta, mindmap). TeX (`$$` or backslash-parens, never single `$`). An interactive or animated ```view fence of HTML, SVG, CSS and script (offline, app theme, no fixed color). Lists (prefer them to a view) use ```steps, ```options (`title | detail`), ```bars, ```stats (`label | value | note`). A leading `* ` highlights one.';
 
 /**
  * The choices an agent made that the user did not ask for, said at the end of
@@ -147,7 +147,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops. Delete scratch folders you created once done.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },
   { id: 'agent.done', group: 'agent', editable: true, text: OWN_DONE },
-  { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. Outside paths do not display. Copy your external screenshots into an ignored folder inside this checkout. Run `boite attach <file>` (512 MB), then use the printed `![caption](file)` alone on a line and remove temporary copies after success. `boite proof <output-line> <unchecked> [capture]` shares the newest command whose output holds that line.' },
+  { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. Copy external screenshots to a gitignored checkout folder. `boite attach <file>` (512 MB), then remove the copy. Paste its `![caption](file)` line alone. `boite proof <output-line> <unchecked> [capture]` shares the last command with that line.' },
   { id: 'agent.web', group: 'agent', editable: true, text: '`boite browser help`, `boite device help` (emulators). Boite browser actions print the page they leave. Batch with `&&` or `boite browser run -`.' },
   { id: 'agent.windows', group: 'agent', editable: true, text: '`boite window help`: check that the returned file exists before use. ~w×h/750 tokens. Use `--max`/`--crop`.' },
   // Only Linux has a virtual desktop (docs/internals/desktop.md): elsewhere the line would point at a refusal.
