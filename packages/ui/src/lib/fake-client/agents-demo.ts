@@ -43,7 +43,7 @@ export function seedAgentsDemo(ctx: FakeContext): void {
   const miraThread = ctx.thread(mira.threadId);
   const evening = 'Check the new issues and pull requests of the projects I look after and tell me what needs me.';
   const earlier = exchange(ctx, miraThread, { at: now - 50 * 60 * MINUTE, operation: 'routine', label: 'Routine · Evening review', prompt: evening,
-    answer: 'Read 2 new issues. Nothing needs you tonight.\n\n[quiet] 2 issues, nothing new',
+    answer: '[quiet] 2 issues, nothing new',
     steps: [{ tool: 'Bash', input: { command: 'gh issue list --state open --limit 20', description: 'List the open issues' }, output: '#57 Typo on the welcome screen\n#56 Logo blurry on 4K' }] });
   earlier.quiet = true;
   ctx.agents.seedQuiet(earlier.id);
@@ -51,7 +51,7 @@ export function seedAgentsDemo(ctx: FakeContext): void {
   exchange(ctx, miraThread, { at: now - 26 * 60 * MINUTE, prompt: 'Can you look at the new welcome screen and tell me how it reads?',
     answer: 'It reads well: the title is clear and the button stands out. On a phone the subtitle wraps to three lines, so I would cut it to one sentence. Here is how it looks now.', picture: true });
   const quiet = exchange(ctx, miraThread, { at: now - 20 * 60 * MINUTE, operation: 'routine', label: 'Routine · Evening review', prompt: evening,
-    answer: 'Read 4 new issues and 2 pull requests. Nothing needs you tonight.\n\n[quiet] 4 issues, 2 pull requests, nothing new',
+    answer: '[quiet] 4 issues, 2 pull requests, nothing new',
     steps: [
       { tool: 'Bash', input: { command: 'gh issue list --state open --limit 20', description: 'List the open issues' }, output: '#61 Settings page scrolls twice\n#60 Dark mode flashes on start\n#58 Export as PDF\n#57 Typo on the welcome screen' },
       { tool: 'Bash', input: { command: 'gh pr list --state open', description: 'List the open pull requests' }, output: '#482 Fix login redirect loop\n#479 Release notes 2.0.4' },
@@ -59,6 +59,13 @@ export function seedAgentsDemo(ctx: FakeContext): void {
   quiet.quiet = true;
   ctx.agents.seedQuiet(quiet.id);
   autoCompaction(ctx, miraThread, now - 20 * 60 * MINUTE + 3 * MINUTE, 48_900, 11_200);
+  for (const minutes of [200, 170, 140, 110]) {
+    const check = exchange(ctx, miraThread, { at: now - minutes * MINUTE, operation: 'routine', label: 'Routine · Check CI', prompt: 'Check the release builds.',
+      answer: '[quiet] Release builds green',
+      steps: [{ tool: 'Bash', input: { command: 'gh run list --limit 3', description: 'Check release builds' }, output: 'Linux: passed\nWindows: passed\nmacOS: passed' }] });
+    check.quiet = true;
+    ctx.agents.seedQuiet(check.id);
+  }
   exchange(ctx, miraThread, { at: now - 95 * MINUTE, prompt: 'Remember that the welcome screen must fit in three lines on a phone.', answer: 'Noted in my memory: the welcome screen stays under three lines on a phone. I will check it in tonight\'s review.' });
   const routine = ctx.agents.seedRoutine({ agentId: mira.agent.id, name: 'Evening review', prompt: evening, schedule: { kind: 'daily', time: '20:00', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
   void routine;

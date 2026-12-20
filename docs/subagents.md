@@ -140,8 +140,9 @@ worktree.
 - One level only: a child cannot start subagents of its own.
 - A brief is limited to 12,000 characters. The parent's conversation is not
   copied into the child.
-- A child's answer returns capped at 4,000 characters; the rest stays readable
-  by the agent. Tool output stays in the child's conversation.
+- A child is asked to lead with the result and anything unfinished or
+  unchecked. The parent receives up to 4,000 characters and can read the
+  rest. Tool output stays in the child's conversation.
 - No limit on the number of children. Each conversation runs one turn at a
   time.
 - A finished child is archived as done. It comes back when you or its parent

@@ -8,7 +8,9 @@
  * (`agents/open-items.ts`) and the in-memory client, so both write the same
  * file and refuse the same way:
  *
- *   - [k3f9] waits user: Confirm the sidebar mockup | opened 2026-12-03 | changed 2026-12-04 | blocked by: their answer | see: PR #1320 | stale
+ *   - [k3f9] waits user: Confirm the sidebar mockup | opened 2026-12-03 | changed 2026-12-04 | due 2026-12-10 | blocked by: their answer | see: PR #1320 | stale
+ *
+ * `due` is optional, a calendar day; a line without it reads as before.
  *
  * A line that is no item (the heading, a note the user wrote) is kept where it
  * is; a field the format does not know stays in the item's text.
@@ -41,6 +43,8 @@ export interface AgentOpenItem {
   /** YYYY-MM-DD, '' on a line written by hand without it. */
   opened: string;
   changed: string;
+  /** YYYY-MM-DD, a real calendar day: when it should be settled. Absent when none. */
+  due?: string;
   blockedBy?: string;
   /** Where it is followed: a thread, a pull request, a file or a URL. */
   see?: string;
@@ -79,6 +83,17 @@ export interface AgentTidyNote {
 const ITEM = /^- \[([a-z0-9]{3,12})\] (doing|waits user|waits other): (.*)$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Whether `value` is a calendar day as YYYY-MM-DD: 2026-02-30 is not. */
+export function isOpenDay(value: string): boolean {
+  if (!DAY.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number) as [number, number, number];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** The refusal of a due that is no calendar day. */
+export const AGENT_OPEN_DUE_REFUSAL = 'due: expected a calendar day YYYY-MM-DD, such as 2026-12-24';
+
 /** A field as one line: no line break, and no `|`, which separates the fields. */
 export function openField(value: string): string {
   return value.replace(/\s+/g, ' ').replace(/\|/g, '/').trim();
@@ -95,7 +110,9 @@ export function parseOpenItem(line: string): AgentOpenItem | null {
   for (const field of fields) {
     const value = field.trim();
     const dated = /^(opened|changed) (\S+)$/.exec(value);
+    const due = /^due (\S+)$/.exec(value);
     if (dated && DAY.test(dated[2]!)) item[dated[1] as 'opened' | 'changed'] = dated[2]!;
+    else if (due && isOpenDay(due[1]!) && item.due === undefined) item.due = due[1]!;
     else if (value.startsWith('blocked by: ')) item.blockedBy = value.slice('blocked by: '.length).trim();
     else if (value.startsWith('see: ')) item.see = value.slice('see: '.length).trim();
     else if (value === 'stale') item.stale = true;
@@ -110,6 +127,7 @@ export function openItemLine(item: AgentOpenItem): string {
     `- [${item.id}] ${item.state}: ${openField(item.text)}`,
     ...(item.opened ? [`opened ${item.opened}`] : []),
     ...(item.changed ? [`changed ${item.changed}`] : []),
+    ...(item.due ? [`due ${item.due}`] : []),
     ...(item.blockedBy ? [`blocked by: ${openField(item.blockedBy)}`] : []),
     ...(item.see ? [`see: ${openField(item.see)}`] : []),
     ...(item.stale ? ['stale'] : []),
@@ -141,15 +159,15 @@ export function openFullMessage(path: string, items: readonly AgentOpenItem[], c
 }
 
 export type AgentOpenChange =
-  | { kind: 'add'; id: string; state: AgentOpenState; text: string; blockedBy?: string; see?: string }
-  /** A field left out stays; `null` clears `blockedBy` or `see`. */
-  | { kind: 'update'; id: string; state?: AgentOpenState; text?: string; blockedBy?: string | null; see?: string | null }
+  | { kind: 'add'; id: string; state: AgentOpenState; text: string; due?: string; blockedBy?: string; see?: string }
+  /** A field left out stays; `null` clears `due`, `blockedBy` or `see`. */
+  | { kind: 'update'; id: string; state?: AgentOpenState; text?: string; due?: string | null; blockedBy?: string | null; see?: string | null }
   | { kind: 'close'; id: string; reason?: string }
   | { kind: 'stale'; id: string };
 
 export type AgentOpenChanged =
   | { file: string; item: AgentOpenItem; archived?: string }
-  | { refused: string; field: 'id' | 'text' };
+  | { refused: string; field: 'id' | 'text' | 'due' };
 
 /**
  * OPEN.md after one change, `file` being its text ('' when there is none):
@@ -166,6 +184,9 @@ export function changeOpenItems(file: string, change: AgentOpenChange, today: st
   if (change.kind !== 'add' && at < 0) {
     return { refused: `no item ${change.id} in ${path}; boite mochi open lists them${items.length ? `: ${items.map(item => item.id).join(', ')}` : ''}`, field: 'id' };
   }
+  if ((change.kind === 'add' || change.kind === 'update') && typeof change.due === 'string' && !isOpenDay(change.due)) {
+    return { refused: AGENT_OPEN_DUE_REFUSAL, field: 'due' };
+  }
   const fields = (item: AgentOpenItem): AgentOpenItem => {
     const cut = (value: string, max: number) => openField(value).slice(0, max);
     return {
@@ -179,7 +200,7 @@ export function changeOpenItems(file: string, change: AgentOpenChange, today: st
   if (change.kind === 'add') {
     if (at >= 0) return { refused: `${path} already holds an item ${change.id}`, field: 'id' };
     if (!openField(change.text)) return { refused: 'text: the item needs a text', field: 'text' };
-    item = fields({ id: change.id, state: change.state, text: change.text, opened: today, changed: today, ...(change.blockedBy ? { blockedBy: change.blockedBy } : {}), ...(change.see ? { see: change.see } : {}) });
+    item = fields({ id: change.id, state: change.state, text: change.text, opened: today, changed: today, ...(change.due ? { due: change.due } : {}), ...(change.blockedBy ? { blockedBy: change.blockedBy } : {}), ...(change.see ? { see: change.see } : {}) });
     const last = lines.reduce((found, line, index) => parseOpenItem(line) ? index : found, -1);
     lines.splice(last < 0 ? lines.length : last + 1, 0, openItemLine(item));
   } else {
@@ -195,12 +216,13 @@ export function changeOpenItems(file: string, change: AgentOpenChange, today: st
       item = { ...current, stale: true };
       lines[at] = openItemLine(item);
     } else {
-      const { blockedBy, see, stale: _stale, ...rest } = current;
+      const { due, blockedBy, see, stale: _stale, ...rest } = current;
+      const nextDue = change.due === undefined ? due : change.due ?? undefined;
       const nextBlocked = change.blockedBy === undefined ? blockedBy : change.blockedBy ?? undefined;
       const nextSee = change.see === undefined ? see : change.see ?? undefined;
       if (change.text !== undefined && !openField(change.text)) return { refused: 'text: the item needs a text', field: 'text' };
       // Any change counts as news: the stale mark goes with it.
-      item = fields({ ...rest, ...(change.state ? { state: change.state } : {}), ...(change.text === undefined ? {} : { text: change.text }), changed: today, ...(nextBlocked ? { blockedBy: nextBlocked } : {}), ...(nextSee ? { see: nextSee } : {}) });
+      item = fields({ ...rest, ...(change.state ? { state: change.state } : {}), ...(change.text === undefined ? {} : { text: change.text }), changed: today, ...(nextDue ? { due: nextDue } : {}), ...(nextBlocked ? { blockedBy: nextBlocked } : {}), ...(nextSee ? { see: nextSee } : {}) });
       lines[at] = openItemLine(item);
     }
   }

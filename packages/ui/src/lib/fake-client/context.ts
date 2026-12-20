@@ -523,7 +523,7 @@ export class FakeContext {
       wake: (threadId, prompt, operation, label) => this.startTurn(threadId, prompt, [], operation, undefined, undefined, [], false, label),
       thread: threadId => this.threads.get(threadId),
       project: projectId => this.projects.some(project => project.id === projectId && !project.archived),
-      settle: threadId => { const thread = this.threads.get(threadId); if (thread?.unread) { thread.unread = false; delete thread.firstUnreadMessageId; this.touch(thread); } },
+
       waiting: threadId => [...this.pendingQuestions.values()].some(q => q.request.threadId === threadId) || [...this.pendingPermissions.values()].some(p => p.request.threadId === threadId),
       question: threadId => {
         const ask = [...this.pendingQuestions.values()].find(q => q.request.threadId === threadId)?.request;
@@ -757,6 +757,7 @@ export class FakeContext {
       this.agentModels.updated(thread);
       if (thread.archived) cancelSecretCards(this, thread.id);
     }
+    if (event === 'turn.started') this.agents.started(payload as Turn);
     if (event === 'turn.started' || event === 'turn.finished') this.agentModels.observeTurn(event, payload as Turn);
     if (event === 'turn.finished') {
       const turn = payload as RpcEvents['turn.finished'];
@@ -780,9 +781,7 @@ export class FakeContext {
       const turn = payload as Turn;
       const agentThread = this.threads.get(turn.threadId);
       const answer = () => agentThread?.messages.filter(m => m.turnId === turn.id && m.role === 'assistant').flatMap(m => m.parts.flatMap(p => p.type === 'text' ? [p.text] : [])).join('\n') ?? '';
-      // The final text block, as the core reads it for `[quiet]`.
-      const finalText = () => agentThread?.messages.filter(m => m.turnId === turn.id && m.role === 'assistant').flatMap(m => m.parts.flatMap(p => p.type === 'text' && p.text.trim() ? [p.text] : [])).at(-1) ?? '';
-      if (agentThread?.agentSessionId) this.agents.finished(turn, finalText());
+      if (agentThread?.agentSessionId) this.agents.finished(turn);
       const goal = agentThread?.activity?.goal?.status;
       finishActivityTurn(this, turn);
       this.agents.goalEnded(turn, goal, answer);

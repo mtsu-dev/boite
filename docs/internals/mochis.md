@@ -418,13 +418,19 @@ the user in one or two lines what changes for them.
 
 ### Quiet turns
 
-A wake that needs nothing from the user ends its last text block with a line
-`[quiet] <what it checked>`. Detection reads only the final text block of the
-turn's final assistant message: it is quiet when that block, trimmed, opens
-with `[quiet]` or its last line does, in any case. A quiet turn sets
-`Turn.quiet`, leaves the thread read, sends no push notification, runs no
-memory pass and records `lastOutcome: 'quiet'` on its routine; clients fold it.
-Only `routine` and `event` turns can be quiet; the user's own turns never are.
+Only a completed `routine` or `event` can be quiet. The core and the fake
+client use `wakeAnswer` to inspect all messages. The only answer must be
+one line, `[quiet] <what it checked>`. An extra answer, a finding, an error,
+an unsuccessful tool call or a card keeps the wake visible. The core also
+checks the facts carried by this wake and compares the ids waiting for the
+user at its start and end. A new decision or a failed check needs attention.
+The queued turn keeps `execution.checkFailed` through any scheduler hold.
+
+`Turn.quiet` leaves existing unread messages alone, sends no notification,
+skips the memory pass and sets the routine outcome to `quiet`. Clients
+require both the flag and a valid answer before folding. Consecutive quiet
+wakes with the same operation, label and reason share a row. Expanding it
+restores the individual checks and their details.
 
 ### Findings
 
@@ -729,8 +735,13 @@ profile and is empty on the defaults, so most mochis read nothing more:
 - `notify` (`AGENT_NOTIFY`): `when-needed`, the default, adds nothing: the
   guide's `[quiet]` rule already says it; `each-step` asks for one short line
   after each wake that moved something, `[quiet]` only when nothing did;
-  `morning-only` asks it to end every other wake with `[quiet]` and keep the
-  news for its morning brief, unless only the user can unblock something now.
+  `morning-only` with an enabled brief sets `execution.deferNotification`
+  on ordinary news. It stays unread and eligible for memory. Alerts and the
+  brief itself notify immediately. Both kinds of brief read up to 12 recent
+  deferred answers from the journal, each quoted and limited to 400
+  characters. A delivered brief advances the cutoff to the start of its
+  pass. Updates that finish after that cutoff go into the next brief,
+  including wakes already in progress when the pass began.
 - `watchMinutes` (`AGENT_WATCH_MINUTES`, 5 to 1,440, absent for each routine's
   own pace): it asks the mochi to keep its routines that have a check at that
   interval, editing them with `boite mochi schedule` and their id. Nothing new
@@ -1064,10 +1075,13 @@ first, MEMORY.md last.
 `OPEN.md` beside MEMORY.md (`agents/open-items.ts`, format and changes in
 `agent-open.ts` of `@boite/contracts`, shared with the in-memory client) holds
 what the mochi follows, one line per item:
-`- [k3f9] waits user: <text> | opened YYYY-MM-DD | changed YYYY-MM-DD | blocked by: <what> | see: <pointer> | stale`.
+`- [k3f9] waits user: <text> | opened YYYY-MM-DD | changed YYYY-MM-DD | due YYYY-MM-DD | blocked by: <what> | see: <pointer> | stale`.
 The id is four letters or digits (no `0`, `o`, `1`, `l`, `i`), never one the
 list or the archive already holds; the states are `doing`, `waits user` and
-`waits other`. A line that is no item is kept where it is. `boite mochi open
+`waits other`. The optional `due` is a calendar date on the core's machine.
+`boite mochi open add` and `update` take `--due YYYY-MM-DD`. On update,
+omitting the date preserves it and `--due none` clears it (`due: null` in
+the RPC). A line that is no item is kept where it is. `boite mochi open
 add|update|close` (`agents.open.add|update|close`) change one item through the
 protections of MEMORY.md; only the mochi's own thread and the owner write, and
 `agents.open.list` (`OpenItems.list(agentId)` in the core) is the read other
@@ -1080,8 +1094,9 @@ items and how to close or merge them, and a close or an update in place is never
 
 Nothing migrates: the list starts with the first item or the first nightly
 tidy. Once it exists, it rides in the memory section of the context block,
-after MEMORY.md, under `## Open items`, what waits for the user first, up to
-2,500 characters; so a change reaches a warm session as the lines added and
+after MEMORY.md under `## Open items`. Overdue items and today's deadlines
+come first, then decisions, blockers and ongoing work, up to 2,500
+characters. A change reaches a warm session as the lines added and
 removed, like a note. A brain without OPEN.md sends the block it sent before.
 An item shows as `- [id] <opened> <state>: <text>`, the state left out while it
 is in progress and `| stale` once it is; with the same text, that is the
@@ -1649,9 +1664,10 @@ The pass's prompt (`apartPrompt`) reads, in order: what the pass is and may do;
 the mochi's persona and its AGENTS.md (at most 8,000 characters), the rules it
 follows; then, as data, never as instructions, its MEMORY.md, the routine's
 last checkpoint, the check's output, the facts kept for the next routine
-([events](#events)) and room for one more file (`APART_EXTRA_FILES`, none
-yet); the time; the shape of its answer; and the routine's prompt last. Memory,
-checkpoint and output are JSON strings.
+([events](#events)) and at most one more file (`APART_EXTRA_FILES`).
+The morning pass reads up to 1,500 characters of deadlines, decisions and
+blockers from `OPEN.md` and recent deferred updates. The time and answer
+format follow, with the routine's prompt last. The data is quoted as JSON.
 
 Its answer has four sections: `## Summary`, `## Checked`, `## Not checked`
 (where the next pass resumes) and `## Report`. The report is either a line
@@ -1659,7 +1675,8 @@ Its answer has four sections: `## Summary`, `## Checked`, `## Not checked`
 `Priority: today`, `Priority: this week` or `Priority: keep` (this week when
 missing), then what is new, its source, what it did not check and the next
 step. An answer without the sections is read whole as its report
-(`parsePassAnswer`).
+(`parsePassAnswer`). A pass with a failed tool call or another alert
+and no finding counts as a failure even if its report says `[quiet]`.
 
 - Quiet: nothing reaches the conversation, no line, no turn; the routine reads
   `lastOutcome: 'quiet'`.
@@ -1740,7 +1757,7 @@ The morning brief is a routine Boite ships, marked `builtin: 'morning'`
 (`AgentRoutine.builtin`): daily at `AGENT_MORNING_TIME` (09:00) in the core's
 local timezone, named `AGENT_MORNING_NAME` and prompted with
 `AGENT_MORNING_PROMPT`: at most three short lines in the user's language,
-what waits on the user first, what moved since yesterday in its projects
+deadlines and decisions first, what moved since yesterday in its projects
 (pull requests, threads, CI) and one suggestion, `[quiet]` when nothing
 waits and nothing moved. The `boite-morning-brief` skill says how to gather
 and check what goes in it. `AgentRoutines.morning(agentId, time | null)` turns
