@@ -74,6 +74,7 @@
    * since which buttons show varies by machine.
    */
   let tight = $state(0);
+  let percentage = $state('');
   let foot = $state<HTMLElement>();
   const TIGHTEST = 5;
   const whipOn = $derived(featureOn('whip') && !!whipEntry.feature);
@@ -97,7 +98,7 @@
   // A figure already given up has no width to change, so a count that moves measures again on its own.
   $effect(() => {
     const nav = foot;
-    void [working, helpers, waiting];
+    void [working, helpers, waiting, percentage];
     if (!nav || typeof requestAnimationFrame === 'undefined') return;
     const frame = requestAnimationFrame(() => fit(nav));
     return () => cancelAnimationFrame(frame);
@@ -237,7 +238,7 @@
       {@const WhipButton = whipEntry.feature.WhipButton}
       <div class="slot extra" data-slot="whip" data-tip={tipOf('whip')}><WhipButton name={statusName} /></div>
     {/if}
-    <div class="slot extra limits-slot" data-slot="limits" data-tip={tipOf('limits')}><LimitsButton {store} name={limitsName} /></div>
+    <div class="slot extra limits-slot" data-slot="limits" data-tip={tipOf('limits')}><LimitsButton {store} name={limitsName} onpercentage={text => { percentage = text; }} /></div>
     <div class="slot" class:selected={store.page === 'settings'} data-slot="settings" data-tip={tipOf('settings')}>
       <button type="button" class="ghost icon foot-btn" class:on={store.page === 'settings'} aria-current={store.page === 'settings' ? 'page' : undefined}
         aria-label={strings.sidebar.settings} aria-describedby={settingsKey ? 'rail-settings-key' : undefined}

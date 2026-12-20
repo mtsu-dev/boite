@@ -13,7 +13,11 @@
   import { parts } from '../lib/deferred-parts';
   import Menu from './Menu.svelte';
 
-  let { store, name }: { store: Store; name?: Snippet<[string, string[]]> } = $props();
+  let { store, name, onpercentage }: {
+    store: Store;
+    name?: Snippet<[string, string[]]>;
+    onpercentage?: (text: string) => void;
+  } = $props();
 
   const shown = $derived(work.shows('sidebar.limits'));
   /** The reading every limits view shares: kept from the last run, read once when none is, kept current. */
@@ -30,6 +34,8 @@
       provider: account.providerName, account: quotaAccountName(account),
     };
   });
+  const percentage = $derived(reading ? fill(strings.quotas.percentage, reading) : '');
+  $effect(() => onpercentage?.(percentage));
   const leak = $derived(shown ? outsideNotice(rows, now) : null);
   const leakText = $derived(leak ? fill(strings.quotas.outsideNotice, { percent: tenth(leak.percent), account: leak.account, provider: leak.provider }) : null);
   $effect(() => {
@@ -89,7 +95,7 @@
       <Gauge size={19} strokeWidth={1.75} aria-hidden="true" />
       {#if leak}<span class="dot" aria-hidden="true" data-testid="limits-leak"></span>{/if}
     </span>
-    {#if reading}<span class="percentage" aria-hidden="true" data-testid="limits-percentage">{fill(strings.quotas.percentage, reading)}</span>{/if}
+    {#if reading}<span class="percentage" aria-hidden="true" data-testid="limits-percentage">{percentage}</span>{/if}
   </Menu>
   </div>
   {@render name?.(title, lines)}
