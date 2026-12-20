@@ -263,7 +263,7 @@ export class TurnAttempts {
     }
 
     // Keep consumed input so a retry on a fresh session sends it too.
-    const carried: CarriedInput = {};
+    const carried: CarriedInput = { reminders: {} };
     const interrupted: { received?: TurnId } = {};
     let retriedLostSession = false;
     let resumed = false;
@@ -309,7 +309,7 @@ export class TurnAttempts {
       if (exiting) { if (state.quota) state.quota.waited = true; await abortable(exiting, signal); }
       const prepared = this.threads.contexts.prepareContext(
         state.thread, provider, this.#core.accounts.require(accountId), state.running,
-        resume !== undefined || continuing ? { memory: '', deferred: '', letters: '' } : carried,
+        resume !== undefined || continuing ? { reminders: carried.reminders, memory: '', deferred: '', letters: '' } : carried,
         resume, signal, { deferInterruptedInput: !continuing && (!resumed || beforeDispatch), interrupted },
       );
       // History images are prepared first: a quota resume is still queued while they are.

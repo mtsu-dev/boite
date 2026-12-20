@@ -244,6 +244,8 @@ export interface TurnContext {
    * questions, for a driver with no steer.
    */
   coordination?(): string | null;
+  /** One correction before the driver accepts a final answer with an unreachable screenshot. */
+  outsideAnswerImage?(answer: string): boolean;
   /**
    * A step boundary: the tool results of the last model request are in, the
    * next request has not gone, and no tool runs. A driver that declares

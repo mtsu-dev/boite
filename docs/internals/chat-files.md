@@ -45,6 +45,13 @@ council members do not publish automatically. Missing or
 rejected images stay links.
 Use `boite attach` for other formats or larger files.
 
+On a user turn, the Claude Code Stop hook checks standalone image paths
+against the thread's folder and files already published in the turn. For
+an unmatched outside path it can ask Claude once to attach its own capture.
+The check never opens the path or quotes it in the prompt. It skips plan
+mode, automatic and delegated work, councils, mochis, archived, shared and incognito threads, and
+sessions with hooks or guides off or a custom panel instruction.
+
 The answer decides where a published file goes. The part keeps the path it
 was published from (`source`, relative to the working directory), and the
 command prints the line that places it:
