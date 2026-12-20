@@ -422,17 +422,21 @@
     if (!alive || !following || zoom || !usable || !frame || areaWidth <= 0 || areaHeight <= 0) return;
     const size = panelSize();
     if (followed && followed.width === size.width && (followed.height === size.height || (!desk && followed.screen !== screenHeight()))) return;
-    followed = seen(size);
     if (frame.width !== size.width || frame.height !== size.height) resize(size.width, size.height, 'follow');
+    else followed = seen(size);
   }
   /** `pin`: a size chosen here, which stays. `fit`: Fit this screen. `follow`: this panel's new size, as `follow` finds it. */
-  function resize(width: number, height: number, how: 'pin' | 'fit' | 'follow' = 'pin') {
+  async function resize(width: number, height: number, how: 'pin' | 'fit' | 'follow' = 'pin') {
     const size = { width: pageSide(width), height: pageSide(height) };
-    if (how === 'follow') return void input({ kind: 'viewport', ...size, fit: true, follow: true }, frame, false);
-    if (how === 'fit') followed = seen(size);
-    viewportWidth = size.width; viewportHeight = size.height;
-    zoom = 0;
-    void input({ kind: 'viewport', ...size, ...(how === 'fit' ? { fit: true as const } : {}) });
+    if (how !== 'follow') {
+      viewportWidth = size.width; viewportHeight = size.height;
+      zoom = 0;
+    }
+    if (how === 'pin') return void input({ kind: 'viewport', ...size });
+    const previous = followed, sent = seen(size);
+    followed = sent;
+    const accepted = await input({ kind: 'viewport', ...size, fit: true, ...(how === 'follow' ? { follow: true as const } : {}) }, frame, how === 'fit');
+    if (!accepted && followed === sent) followed = previous;
   }
   /** What a point on the canvas is measured against: the picture it shows, which covers the page whole. */
   const drawnOf = (current: RemoteBrowserFrame) => picture && picture.width > 0 && picture.height > 0 ? { width: picture.width, height: picture.height } : current;

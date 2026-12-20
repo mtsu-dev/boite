@@ -159,6 +159,24 @@ test('a size someone chose stays: the agent’s, then the viewer’s, until Fit 
   expect(await page(tabId)).toEqual({ width: 800, height: 500, sizing: 'fit' });
 });
 
+test('a refused fit does not take the page back when another viewer fits it', async () => {
+  const tabId = await agentTab();
+  await client.call('browser.command', { threadId: 't-trace', tabId, action: { kind: 'resize', width: 768, height: 1024 } });
+  vi.useFakeTimers();
+  open('desk', tabId, { width: 700, height: 900 });
+  open('phone', tabId, { width: 390, height: 700 }, false);
+  await wait(400);
+  display('desk').click(); await settle();
+  calls.mockRejectedValueOnce(new Error('fit refused'));
+  option('desk', 0, 0).click(); await wait(400);
+  expect(await page(tabId)).toMatchObject({ sizing: 'pinned' });
+  await resizePanel('desk', { width: 1200, height: 600 });
+  display('phone').click(); await settle();
+  option('phone', 0, 0).click(); await wait(1000);
+  expect(await page(tabId)).toEqual({ width: 390, height: 700, sizing: 'fit' });
+  expect(sent()).toHaveLength(2);
+});
+
 test('two views of one page: the last that acts keeps it, and neither answers the other', async () => {
   const tabId = await agentTab();
   vi.useFakeTimers();

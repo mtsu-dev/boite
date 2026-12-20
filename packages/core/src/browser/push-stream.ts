@@ -58,6 +58,7 @@ type Capture = <T>(run: () => Promise<T>) => Promise<T>;
 
 /** One viewer's screencast of one tab: T3 Code's `attachViewer`. */
 export class PushStream {
+  readonly #renderScale = renderScale();
   #session: string | null = null;
   #off: (() => void) | null = null;
   // Chromium may drop the final frame during a burst; a still is sent when it settles.
@@ -233,8 +234,8 @@ export class PushStream {
     const shot = await this.capture(() => this.cdp.send<{ data?: string }>('Page.captureScreenshot', { format: 'jpeg', quality }, session, 10_000)).catch(() => null);
     if (typeof shot?.data !== 'string') return;
     let jpeg: Uint8Array = Buffer.from(shot.data, 'base64');
-    const raw = jpegSize(jpeg), scale = renderScale();
-    const surface = raw ? { width: raw.width / scale, height: raw.height / scale } : undefined;
+    const raw = jpegSize(jpeg);
+    const surface = raw ? { width: raw.width / this.#renderScale, height: raw.height / this.#renderScale } : undefined;
     if (raw && raw.width > maxWidth) {
       const shrunk = await shrunkJpeg((method, params) => this.cdp.send(method, params, session, 10_000), shot.data, maxWidth, quality).catch(() => null);
       if (this.closed) return;

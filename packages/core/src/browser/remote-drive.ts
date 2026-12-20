@@ -410,9 +410,10 @@ export class RemoteDrive {
       }
       if (stream.closed) throw refused('that browser tab is closed');
       if (next && wrongSurface(tab, next.surface)) {
-        stream.forget();
         await this.#repair(tab);
-        await configure(true);
+        // Only now expect a fresh paint. The stream's catch-up restarts it
+        // once for all waiting viewers if Chromium skips that paint.
+        stream.forget();
         next = await stream.next(-1, FIRST_FRAME_WAIT_MS);
       }
       const page = next ? await stream.info(next) : null;
