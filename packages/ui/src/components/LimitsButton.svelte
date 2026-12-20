@@ -92,7 +92,7 @@
       <Deferred part={parts.LimitsGlance}>{#snippet children(Glance)}<Glance {store} {close} {open} />{/snippet}</Deferred>
     {/snippet}
     <span class="glyph">
-      <Gauge size={19} strokeWidth={1.75} aria-hidden="true" />
+      <Gauge size={17} strokeWidth={1.75} aria-hidden="true" />
       {#if leak}<span class="dot" aria-hidden="true" data-testid="limits-leak"></span>{/if}
     </span>
     {#if reading}<span class="percentage" aria-hidden="true" data-testid="limits-percentage">{percentage}</span>{/if}

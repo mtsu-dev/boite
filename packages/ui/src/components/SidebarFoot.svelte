@@ -290,7 +290,6 @@
   .slot[data-slot="whip"] :global(svg path) { transform: translateY(-1.5px); }
   .sidebar-foot :global(.machines .trigger) { width: var(--foot-btn); height: var(--foot-btn); }
   .sidebar-foot :global(.machines .trigger svg) { width: 17px; height: 17px; }
-  .sidebar-foot :global(.limits .trigger svg) { width: 17px; height: 17px; }
   .sidebar-foot :global(.machines:not(:has(.trigger))) { display: none; }
   .status:not(:has(:global(.trigger))) { display: none; }
   .extra:not(:has(:global(button))) { display: none; }
