@@ -226,6 +226,33 @@ test('identical quiet wakes in a row fold to one line with their count and the t
     .toEqual([`${FOLD_PREFIX}1`, 'w2', 'a2', `${FOLD_PREFIX}3`]);
 });
 
+test('a series spanning midnight belongs to the last check when folded and restores both days when expanded', () => {
+  const midnight = new Date(2026, 11, 20).getTime();
+  const timeline = [midnight - 1000, midnight + 1000].map((at, i) => message(`a${i}`, String(i), 'assistant', [text('[quiet] CI')], at));
+  const turns = timeline.map(m => routine(m.turnId, { quiet: true }));
+  const folds = new TurnFolds();
+  expect(folds.build(timeline, turns, new Set()).map(m => m.createdAt)).toEqual([midnight + 1000]);
+  expect(folds.build(timeline, turns, new Set([SERIES_PREFIX + '0'])).map(m => m.createdAt))
+    .toEqual([midnight - 1000, midnight - 1000, midnight + 1000]);
+});
+
+test('an expanded series survives loading older checks and dropping its first visible check', () => {
+  const timeline = ['a', 'b', 'c', 'd'].map((id, i) => message(id, id, 'assistant', [text('[quiet] CI')], i));
+  const turns = timeline.map(m => routine(m.turnId, { quiet: true }));
+  const shaped = new AgentTimeline();
+  const page = (first: number) => shaped.build(timeline.slice(first), turns.slice(first), null);
+  const series = page(1).folds.get(FOLD_PREFIX + SERIES_PREFIX + 'b')!;
+  toggleTurn(series.turnId, series.series);
+  try {
+    expect(page(0).timeline).toHaveLength(5);
+    expect(page(2).timeline).toHaveLength(3);
+  } finally {
+    const remaining = page(2).folds.get(FOLD_PREFIX + SERIES_PREFIX + 'c')!;
+    toggleTurn(remaining.turnId, remaining.series);
+  }
+  expect(page(0).timeline).toHaveLength(1);
+});
+
 test('a folded series of quiet wakes carries their compactions on its line', () => {
   const quiet = (id: string, at: number) => [message(`w${id}`, id, 'user', [text('Check.')], at), message(`a${id}`, id, 'assistant', [{ type: 'compaction', trigger: 'auto', preTokens: 9, postTokens: 3 }, text('[quiet] same')], at + 1)];
   const shaped = new AgentTimeline().build([...quiet('1', 10), ...quiet('2', 20)], [routine('1', { quiet: true }), routine('2', { quiet: true })], null);

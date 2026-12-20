@@ -2,6 +2,7 @@
   import { ChevronRight, CircleCheck, FoldVertical, Sparkles } from '@lucide/svelte';
   import { compactionMark, compactionText, type CompactionPart } from '../lib/tool-groups';
   import { foldText, toggleTurn, type TurnFold } from '../lib/agent-turns';
+  import { dayDate } from '../lib/day-breaks';
   import { clockTime, fullTime } from '../lib/format';
   import { strings } from '../lib/strings';
 
@@ -17,10 +18,11 @@
   const t = $derived(strings.chat.fold);
   const quiet = $derived(fold.kind === 'quiet');
   const hint = $derived(fold.series ? (fold.open ? t.hideSeries : t.showSeries) : quiet ? (fold.open ? t.hideTurn : t.showTurn) : (fold.open ? t.hideSteps : t.showSteps));
-  /** A series shows when the last of its wakes ran. */
+  /** Across midnight, the expanded list shows the latest time under its own day. */
   const time = $derived(fold.series?.lastAt ?? at);
+  const showTime = $derived(quiet && (!fold.series || !fold.open || dayDate(at) === dayDate(time)));
 
-  const toggle = () => toggleTurn(fold.turnId);
+  const toggle = () => toggleTurn(fold.turnId, fold.series);
 </script>
 
 <div class="turn-fold" data-kind={fold.kind} data-open={fold.open} data-series={fold.series?.turnIds.length} data-testid="turn-fold">
@@ -39,7 +41,7 @@
         {#each compactions as part, index (index)}<span class="compacted ui-label" data-testid="turn-fold-compaction" title={compactionText(part)}><FoldVertical size={12} strokeWidth={1.75} aria-hidden="true" />{compactionMark(part)}</span>{/each}
       </span>
     {/if}
-    {#if quiet}<time datetime={new Date(time).toISOString()} title={fullTime(time)}>{clockTime(time)}</time>{/if}
+    {#if showTime}<time datetime={new Date(time).toISOString()} title={fullTime(time)}>{clockTime(time)}</time>{/if}
     <span class="fold-caret" class:open={fold.open} aria-hidden="true"><ChevronRight size={12} /></span>
   </button>
   <span class="rule"></span>

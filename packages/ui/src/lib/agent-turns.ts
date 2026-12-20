@@ -1,4 +1,4 @@
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import { continuesRequest, queueOrder, wakeAnswer, type AgentStatus, type Message, type MessagePart, type Turn } from '@boite/contracts';
 import { runSummary, type CompactionPart, type ToolPart } from './tool-groups';
 import { userRunOf } from './user-run';
@@ -41,8 +41,9 @@ export interface TurnFold {
 /** The key a series of identical quiet wakes opens under, from its first turn. */
 export const SERIES_PREFIX = 'quiet-series:';
 
-/** The folded turns the user opened, for as long as the app runs: turn ids are unique across threads. */
-const openedTurns = new SvelteSet<string>();
+/** Remember all members of an expanded series together. Paging can drop either end. */
+const openedTurns = new SvelteMap<string, readonly string[]>();
+type Opened = Pick<ReadonlySet<string>, 'has'>;
 
 /** How long a turn worked, in the one duration style (`40s`, `3m 00s`, `1h 05m`), never under a second. */
 export function workedTime(ms: number): string {
@@ -96,7 +97,7 @@ export class TurnFolds {
    * quiet wake down to one row alone. The turns in `opened` keep every
    * message. The same array comes back when nothing folds.
    */
-  build(timeline: readonly Message[], turns: readonly Turn[], opened: ReadonlySet<string>, foldable: (turn: Turn) => boolean = () => true): Message[] {
+  build(timeline: readonly Message[], turns: readonly Turn[], opened: Opened, foldable: (turn: Turn) => boolean = () => true): Message[] {
     const folds = new Map<string, TurnFold>();
     const byTurn = new Map<string, Message[]>();
     for (const message of timeline) {
@@ -163,7 +164,9 @@ export class TurnFolds {
     const key = `${fold.kind}|${fold.words}|${fold.ms}|${fold.reason}|${fold.open}|${at.createdAt}|${fold.series?.turnIds.join(',') ?? ''}|${fold.series?.lastAt ?? ''}`;
     const known = this.#rows.get(id);
     if (known?.key === key) return known.message;
-    const message: Message = { id, threadId: at.threadId, turnId: fold.turnId, role: 'system', parts: [], state: 'complete', createdAt: at.createdAt };
+    // The folded row shows the last check's time. Expanded, restore the original day dividers.
+    const createdAt = fold.series && !fold.open ? fold.series.lastAt : at.createdAt;
+    const message: Message = { id, threadId: at.threadId, turnId: fold.turnId, role: 'system', parts: [], state: 'complete', createdAt };
     this.#rows.set(id, { key, message });
     return message;
   }
@@ -191,7 +194,7 @@ export class TurnFolds {
  * added to `folds`; by member turn. Any message of another turn between
  * them, a command the user ran, or a change of reason or kind ends the run.
  */
-function quietSeries(timeline: readonly Message[], turns: readonly Turn[], folds: Map<string, TurnFold>, opened: ReadonlySet<string>): Map<string, TurnFold> {
+function quietSeries(timeline: readonly Message[], turns: readonly Turn[], folds: Map<string, TurnFold>, opened: Opened): Map<string, TurnFold> {
   const operation = new Map(turns.map(turn => [turn.id, turn.execution?.operation]));
   const startedAt = new Map<string, number>();
   type Run = { turnIds: string[]; reason: string; steps: number; key: string };
@@ -213,7 +216,7 @@ function quietSeries(timeline: readonly Message[], turns: readonly Turn[], folds
   for (const { turnIds, reason, steps } of runs) {
     if (turnIds.length < 2) continue;
     const turnId = SERIES_PREFIX + turnIds[0]!;
-    const series: TurnFold = { turnId, kind: 'quiet', steps, words: '', ms: null, reason, open: opened.has(turnId), series: { turnIds, lastAt: startedAt.get(turnIds.at(-1)!)! } };
+    const series: TurnFold = { turnId, kind: 'quiet', steps, words: '', ms: null, reason, open: turnIds.some(id => opened.has(SERIES_PREFIX + id)), series: { turnIds, lastAt: startedAt.get(turnIds.at(-1)!)! } };
     folds.set(FOLD_PREFIX + turnId, series);
     for (const member of turnIds) byMember.set(member, series);
   }
@@ -340,9 +343,16 @@ export interface ShapedTimeline {
 }
 
 /** Opens a folded turn again, or folds it, for the app session. */
-export function toggleTurn(turnId: string): void {
-  if (openedTurns.has(turnId)) openedTurns.delete(turnId);
-  else openedTurns.add(turnId);
+export function toggleTurn(turnId: string, series?: TurnFold['series']): void {
+  const keys = series ? series.turnIds.map(id => SERIES_PREFIX + id) : [turnId];
+  let closed = false;
+  for (const key of keys) {
+    const group = openedTurns.get(key);
+    if (!group) continue;
+    for (const member of group) openedTurns.delete(member);
+    closed = true;
+  }
+  if (!closed) for (const key of keys) openedTurns.set(key, keys);
 }
 
 /** What a turn's summary line carries: its folded steps, opened from the line, the compactions that followed it, and in an agent's thread the mark of the memory pass that followed it. */
