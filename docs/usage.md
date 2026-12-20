@@ -4,6 +4,10 @@ Open Settings, Usage to compare work by provider, project or time period.
 Open Settings, Limits to see how much of a subscription remains. API estimate
 uses public rates and can differ from your bill.
 
+On a desktop, click the count of conversations at work in the sidebar's foot to
+see today's tokens across your connected machines, a curve by local hour and
+the share of each provider.
+
 Point at a turn's token count or open its details on a phone to compare
 today with yesterday on the machine that ran it. The chart uses local hours.
 It counts finished turns with usage reports and lists missing reports separately.

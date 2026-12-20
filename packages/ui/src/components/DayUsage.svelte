@@ -1,25 +1,7 @@
 <script lang="ts" module>
   import type { UsageHistory } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
-  import type { Client } from '../lib/client';
-  import { dayEdges, topThreads, totalTokens } from '../lib/usage';
-
-  // One short-lived reading per connection, shared by successive turn tips.
-  const readings = new WeakMap<Client, { key: string; at: number; result: Promise<UsageHistory> }>();
-  function read(client: Client, edges: number[], providerId: string | null, projectId?: string | null) {
-    const params = { edges, ...(providerId === null ? {} : { providerId }), ...(projectId === undefined ? {} : { projectId }) };
-    const key = JSON.stringify(params);
-    const cached = readings.get(client);
-    if (cached?.key === key && Date.now() - cached.at < 30_000) return cached.result;
-    const result = client.call('usage.history', params).then(history => {
-      if (projectId !== undefined && (!history.projects || history.threads.some(thread => thread.projectId !== projectId))) throw new Error('projectId');
-      if (providerId !== null && (history.rows.some(row => row.providerId !== providerId) || history.threads.some(row => row.providerId !== providerId))) throw new Error('providerId');
-      return history;
-    });
-    readings.set(client, { key, at: Date.now(), result });
-    void result.catch(() => { if (readings.get(client)?.result === result) readings.delete(client); });
-    return result;
-  }
+  import { hourEdges, readHistory, topThreads, totalTokens } from '../lib/usage';
 
   function summarize(histories: UsageHistory[], edges: number[], stores: Store[]) {
     const hours = edges.slice(1, -1).map(() => 0);
@@ -59,15 +41,11 @@
   const machine = $derived(showMachine && workspace.machines.find(entry => entry.store === stores[0]));
   const scope = $derived(machine ? machineName(machine) : stores[0]?.core?.hostname ?? strings.machines.local);
 
-  // Local days can be 23 or 25 hours. Bucket zero covers all of yesterday.
-  const [yesterday, today, tomorrow] = dayEdges(2);
-  const edges = [yesterday!];
-  for (let hour = today!; hour < tomorrow!; hour += 3600000) edges.push(hour);
-  edges.push(tomorrow!);
+  const edges = hourEdges();
   const reading = $derived.by(() => {
     const clients = stores.map(store => store.connection === 'ready' ? store.client : null);
     if (!clients.length || clients.some(client => !client)) return null;
-    return Promise.all(clients.map(client => read(client!, edges, provider, projectId))).then(results => summarize(results, edges, stores));
+    return Promise.all(clients.map(client => readHistory(client!, edges, provider, projectId))).then(results => summarize(results, edges, stores));
   });
 </script>
 

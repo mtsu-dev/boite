@@ -604,7 +604,7 @@ test('a permission card keeps Deny, Always allow and Allow once whole inside it,
   await page.waitFor(`!document.querySelector('${card}')`, 30_000);
 }, 60_000);
 
-test('a long project list leaves even room for its separator, footer and work menu labels', async () => {
+test('a long project list leaves even room for its separator and footer, and the work count opens a whole card', async () => {
   await page.navigate(`${base}&working=9&agents=1`);
   await page.waitFor(`document.querySelector('${id('foot-work')}')`);
   await page.waitFor(`document.querySelector('${id('sidebar-mochis-category')} .mochi-entry:last-child') && document.querySelector('${id('project')}')`);
@@ -626,15 +626,13 @@ test('a long project list leaves even room for its separator, footer and work me
   expect(rail.top).toBeGreaterThan(0);
   expect(rail.top).toBeCloseTo(rail.bottom, 0);
   expect(Math.abs(rail.offset)).toBeLessThan(1);
+  // The work count opens today's tokens, whole inside the window above the foot.
   await page.click(id('foot-work'));
-  const rows = `${id('foot-work-menu')} [role=menuitem]:has(.hint)`;
-  await page.waitFor(`document.querySelector('${rows}')`);
+  await page.waitFor(`document.querySelector('${id('today-curve')}')`);
   await page.settleAnimations();
-  const gaps = await page.evaluate<number[]>(`[...document.querySelectorAll('${rows}')].map(row => {
-    const name = row.querySelector('.label .ui-label').getBoundingClientRect();
-    const project = row.querySelector('.hint').getBoundingClientRect();
-    return project.top - name.bottom;
-  })`);
-  expect(gaps.length).toBeGreaterThan(1);
-  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
+  const card = await page.evaluate<{ top: number; bottom: number; right: number }>(`(() => {
+    const box = document.querySelector('${id('foot-work-panel')}').getBoundingClientRect();
+    return { top: box.top, bottom: innerHeight - box.bottom, right: innerWidth - box.right };
+  })()`);
+  expect(Math.min(card.top, card.bottom, card.right)).toBeGreaterThanOrEqual(0);
 }, 30_000);
