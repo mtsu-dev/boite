@@ -71,8 +71,9 @@ export function finishTurn(core: Core, finished: Turn, cause: TurnClose, patch?:
 
 /** Commit a provider result and its linked deliveries in the caller's transaction. */
 export function finishProviderTurn(core: Core, finished: Turn, cause: 'settled' | 'handed-over', patch?: (current: ThreadSummary) => ThreadSummary): Finished {
-  // Recompute after a rollback in case an explicit Stop superseded the answer.
-  const report = core.agentRuntime.report(finished);
+  // A handoff settles before the agent runtime starts, without the wake's initial state.
+  // For a live turn, recompute on every retry in case Stop superseded the answer.
+  const report = cause === 'handed-over' ? 'notify' : core.agentRuntime.report(finished);
   finished.quiet = report === 'quiet' || undefined;
   if (finished.execution && (report === 'defer' || finished.execution.deferNotification)) {
     finished.execution = { ...finished.execution, deferNotification: report === 'defer' || undefined };
