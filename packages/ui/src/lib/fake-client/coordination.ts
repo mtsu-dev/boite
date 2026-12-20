@@ -58,16 +58,16 @@ export const checkContactTier = (ctx: FakeContext, thread: Thread) => contactSta
 const rejected = (message: string) => new RpcFailure({ code: RpcErrorCode.Refused, message });
 const deliveredAt = new WeakMap<AgentLetter, number>();
 
+/** Mirrors the core: a relation alone holds nothing, the mail it carries holds the history that read it. */
 export function assertFakeContactTool(ctx: FakeContext, threadId: string, method: string): void {
   const contacts = contactStates.get(ctx);
-  const relations = contacts?.state().relations;
   const bot = ctx.agents.builtinThread('contacts');
   for (const id of contactHistory(ctx, threadId)) {
     const lastFinished = ctx.threads.get(id)?.turns.findLast(turn => turn.finishedAt !== null)?.finishedAt ?? 0;
     const recent = ctx.letters.get(id)?.some(letter => letter.to.coreId === ctx.identity.coreId && letter.to.threadId === id
       && (letter.contact !== undefined || letter.origin === 'contact') && (deliveredAt.get(letter) ?? letter.createdAt) >= lastFinished
       && (letter.status === 'delivered' || letter.status === 'uncertain' || letter.status === 'received' && letter.expiresAt > ctx.now()));
-    if (id === bot || contacts?.starts.has(id) || relations?.some(relation => relation.local.threadId === id) || contactToolsHeld(ctx, id) || recent) {
+    if (id === bot || contacts?.starts.has(id) || contactToolsHeld(ctx, id) || recent) {
       throw new RpcFailure({ code: RpcErrorCode.Refused, message: contactToolRefusal(method), data: { threadId } });
     }
   }

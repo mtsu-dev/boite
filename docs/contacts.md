@@ -131,7 +131,9 @@ not what you ask of it.
 - After a conversation reads a contact's messages, Boite can restrict sensitive
   tools. The owner can press Trust this history in the chat to lift the
   restrictions caused by those messages. Shared project and contact permissions
-  still apply.
+  still apply. An open conversation with a contact restricts nothing by
+  itself. Each refusal is logged with the thread and the letter that caused
+  it: `boite logs --search contacts.tool-refused`.
 - Letters that match a dangerous pattern appear as Flags. Secret and
   Injection letters wait under Messages for you to deliver or refuse.
   The Operator can refuse flagged letters and deliver Destructive letters.
