@@ -649,7 +649,13 @@ which passes it on to the asking member, a refusal the contact's core made
 itself (a model tier, a full queue) included. An ask the holder has not
 taken when the contact moves to the Mochis host is sent from there at once,
 whether the holder answers or not. When the holder refuses, left, or joined
-the group again, the ask is refused with the reason. A contact
+the group again, the ask is refused with the reason. A holder whose roster
+still names another Mochis host (`route.held`, a roster changed while it was
+away) is the one exception while the asking core reads itself as the host:
+that core keeps the ask, offers its roster to the holder at the next group
+round, and refuses the ask only if the holder still refuses it 10 minutes
+after its first refusal. A core that is not the host in its own roster takes
+the refusal at once. A contact
 that moves to the Mochis host while the holder still had to send an ask brings
 the holder's copy of it: the host's record takes what the copy knows, still
 to send or the contact's answer. An ask whose holder stays

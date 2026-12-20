@@ -61,7 +61,8 @@ async function heldSetup() {
 
 test('the member that holds the contact refuses the Mochis host\'s ask (route.held): the asking thread reads why without the owner, on the host and on the member', async () => {
   const { a, x, aClient, xClient, xId, cId, xThread, aThread, name } = await heldSetup();
-  // A reads another Mochis host in its roster than X, which asks through it.
+  // A reads another Mochis host in its roster than X, which asks through it, and X waits no group round for A's roster.
+  x.core.contacts.hostAsks.rosterWaitMs = 0;
   const hostAsks = a.core.contacts.hostAsks, sendFor = hostAsks.sendFor.bind(hostAsks);
   hostAsks.sendFor = (peer, payload) => {
     const roleOf = a.core.group.roleOf;

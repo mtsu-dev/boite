@@ -195,7 +195,11 @@ its owner removes it too. A Tailscale share stays until you remove it in the
 Tailscale admin console.
 
 Once your group has a Mochis machine ([machines](machines.md)), contacts see
-your group as one Boite, named after the group.
+your group as one Boite, named after the group. A request to a contact that
+another of your machines still holds goes through that machine. If that
+machine has not heard yet which machine is the Mochis machine, for example
+because it was off when you changed it, the request waits up to 10 minutes
+for it instead of failing at once.
 
 ## Limits
 
