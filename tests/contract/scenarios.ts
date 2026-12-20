@@ -29,6 +29,7 @@ import { MERGE_SCENARIOS } from './merge.ts';
 import { DOMAIN_SCENARIOS } from './domains.ts';
 import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
 import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
+import { DEFAULT_SUBAGENT_ROUTE_SCENARIOS } from './default-subagent-route.ts';
 import { PROJECT_CATEGORY_SCENARIOS } from './project-categories.ts';
 import { INCIDENT_SCENARIOS } from './incidents.ts';
 import { PANEL_APP_SCENARIOS } from './panel-apps.ts';
@@ -385,6 +386,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...DOMAIN_SCENARIOS,
   ...MOVE_PREVIEW_SCENARIOS,
   ...THREAD_SNOOZE_SCENARIOS,
+  ...DEFAULT_SUBAGENT_ROUTE_SCENARIOS,
   ...PROJECT_CATEGORY_SCENARIOS,
   ...INCIDENT_SCENARIOS,
   ...PANEL_APP_SCENARIOS,
