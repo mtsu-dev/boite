@@ -18,5 +18,7 @@
 <style>
   button { width: 100%; justify-content: flex-start; gap: var(--space-2); min-height: var(--row); padding-inline: var(--space-3); margin-bottom: var(--space-2); }
   button[aria-current] { background: var(--color-accent-soft); color: var(--color-foreground); }
-  @media (max-width: 720px) { button { min-height: var(--control-touch); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    button { min-height: var(--control-touch); }
+  }
 </style>
