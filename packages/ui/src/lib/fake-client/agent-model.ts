@@ -47,7 +47,10 @@ export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
     },
     dropped: () => {},
     // The core's stop is no result for the parent and a note continues the child; the fake only stops it.
-    interrupt: target => void stopTurn(ctx, target),
+    interrupt: target => {
+      void stopTurn(ctx, target);
+      return true;
+    },
     carryOn: () => {},
   });
 }

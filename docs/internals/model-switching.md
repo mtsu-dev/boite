@@ -101,7 +101,9 @@ input: it runs, and the change waits for it. That stop is no result for the
 parent. Once the turn ends the change applies, and the parent sends the
 delegate a continuation note naming the model it now runs on; the note does not
 count toward the hourly message limit. A refused or dropped change still sends
-the note once the stopped turn has ended, naming the unchanged model. A Stop by
+the note once the stopped turn has ended, naming the unchanged model; a request
+the parent files meanwhile takes that note over and applies first. A stop the
+scheduler cannot send yet is tried again when the change next settles. A Stop by
 the owner or the parent stays final: the delegate gets no note, and a request
 on a turn already stopping waits for that turn to end (the answer carries
 `stopping`). An idle delegate switches at once. A switch that could not apply

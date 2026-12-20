@@ -45,6 +45,7 @@ beforeEach(async () => {
   provider.models = [
     { id: 'echo', name: 'Echo' },
     { id: 'vendor/next', name: 'Next', effort: { levels: [{ id: 'high', label: 'High' }] } },
+    { id: 'vendor/other', name: 'Other' },
   ];
   threadId = (await echoThread(h, owner)).threadId;
   await owner.call('delegation.configure', { threadId, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
@@ -172,4 +173,60 @@ test('--now on a delegate whose turn is stopping waits for that stop, and a Stop
   expect(letters(child)).toHaveLength(before);
   expect(running(child)).toBe(false);
   expect(h.core.delegation.childStopped(child)).toBe(true);
+});
+
+/** A delegate the owner lets its parent switch freely, whose `--now` switch to echo/echo is stopping its turn. */
+async function stopping(): Promise<{ child: string; cut: string }> {
+  const child = await spawn();
+  await startParent();
+  await cli(['thread', 'model', 'echo/vendor/next', '--effort', 'high', '--thread', child, '--now']);
+  await answer('allow');
+  await waitFor(() => running(child) && read(child).model === 'vendor/next');
+  const cut = h.core.journal.lastTurn(child)!.id;
+  slowStop = true;
+  const asked = await cli(['thread', 'model', 'echo/echo', '--thread', child, '--now']);
+  expect(asked.code).toBe(0);
+  expect(card()).toBeUndefined();
+  return { child, cut };
+}
+
+test('refusing a --now switch asked again while its stop is ending still continues the delegate', async () => {
+  const { child, cut } = await stopping();
+  // The cache grew meanwhile: when the parent's turn ends, the switch asks the owner again.
+  h.core.journal.putThread({ ...read(child), context: { tokens: 110_000, window: 200_000, at: Date.now() } });
+  held.get(threadId)!('done');
+  await waitFor(() => card() !== undefined);
+  await answer('refuse');
+  held.get(child)!('stopped');
+  await waitFor(() => running(child) && h.core.journal.lastTurn(child)?.id !== cut);
+  expect(prompts.get(child)).toContain('the switch did not happen: you still run on echo/vendor/next (high effort)');
+  expect(letters(threadId).filter(letter => letter.origin === 'result')).toHaveLength(0);
+});
+
+test('a request replacing a --now switch whose stop is ending applies before the delegate goes on', async () => {
+  const { child, cut } = await stopping();
+  const replaced = await cli(['thread', 'model', 'echo/vendor/other', '--thread', child]);
+  expect(replaced.code).toBe(0);
+  held.get(child)!('stopped');
+  await waitFor(() => running(child) && h.core.journal.lastTurn(child)?.id !== cut);
+  expect(read(child).model).toBe('vendor/other');
+  expect(prompts.get(child)).toContain('Your parent switched your model to echo/vendor/other');
+  expect(letters(child).filter(letter => letter.text.includes('your model'))).toHaveLength(2);
+});
+
+test('a --now stop that could not go yet is tried again instead of being reported as sent', async () => {
+  const child = await spawn();
+  await startParent();
+  const cut = h.core.journal.lastTurn(child)!;
+  const stop = h.core.scheduler.stop.bind(h.core.scheduler);
+  h.core.scheduler.stop = () => false;
+  await cli(['thread', 'model', 'echo/vendor/next', '--effort', 'high', '--thread', child, '--now']);
+  await answer('once');
+  expect(h.core.journal.getTurn(cut.id)?.status).toBe('running');
+  h.core.scheduler.stop = stop;
+  // The parent's turn ends: the switch settles again and now stops the delegate.
+  held.get(threadId)!('done');
+  await waitFor(() => running(child) && h.core.journal.lastTurn(child)?.id !== cut.id);
+  expect(h.core.journal.getTurn(cut.id)?.status).toBe('stopped');
+  expect(prompts.get(child)).toContain('Your parent switched your model to echo/vendor/next (high effort)');
 });

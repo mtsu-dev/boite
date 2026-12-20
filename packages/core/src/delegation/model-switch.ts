@@ -18,15 +18,16 @@ export class ModelSwitches {
   constructor(private readonly core: Core) {}
 
   /** Stops the delegate's running turn for a switch. A turn someone else is stopping stays theirs; a queued one runs. */
-  interrupt(childId: string): void {
+  interrupt(childId: string): boolean {
     const turnId = this.core.scheduler.stopTarget(childId);
-    if (turnId === undefined || this.core.journal.getTurn(turnId)?.status !== 'running' || this.core.journal.stopRequested(turnId)) return;
+    if (turnId === undefined || this.core.journal.getTurn(turnId)?.status !== 'running' || this.core.journal.stopRequested(turnId)) return false;
     this.#cut.set(childId, turnId);
     this.#ending.add(turnId);
-    if (this.core.scheduler.stop(childId)) return;
-    // No handle to stop yet: the turn runs on and the change applies when it ends.
+    if (this.core.scheduler.stop(childId)) return true;
+    // No handle to stop yet: the turn runs on, and the next settle tries again or the change applies when it ends.
     this.#cut.delete(childId);
     this.#ending.delete(turnId);
+    return false;
   }
 
   /** True when this end is a switch's own stop: its parent gets no result, the delegate goes on. */

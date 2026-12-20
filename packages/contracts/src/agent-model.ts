@@ -57,8 +57,8 @@ interface ModelHost {
   withdraw(source: string, id: string): void;
   refused(message: string): Error;
   dropped(source: string, error: unknown): void;
-  /** Stops a delegate's running turn for a `now` change; its end calls `finished`. A queued turn is left alone. */
-  interrupt(target: string): void;
+  /** Stops a delegate's running turn for a `now` change; its end calls `finished`. False when no stop went: a queued turn is left alone. */
+  interrupt(target: string): boolean;
   /** Continues a delegate whose turn a `now` change stopped, on what it runs on now. */
   carryOn(source: string, target: string, switched: boolean): void;
 }
@@ -210,6 +210,7 @@ export class AgentModelRequests {
   stopped(target: string): void {
     const change = this.#pending.get(target);
     if (change) change.resume = undefined;
+    this.#orphans.delete(target);
   }
 
   resuming(target: string, send: () => void): boolean {
@@ -259,13 +260,20 @@ export class AgentModelRequests {
 
   finished(id: string): boolean {
     const targeted = this.#pending.has(id);
+    const orphan = this.#orphans.get(id);
+    const own = this.#pending.get(id);
+    // A request filed while a dropped switch's stop was ending owns that delegate's continuation.
+    if (orphan && own?.source === orphan.source) {
+      this.#orphans.delete(id);
+      own.now = { interrupted: true };
+    }
     for (const change of [...this.#pending.values()]) {
       if (change.source === id || change.target === id) this.#advance(change);
     }
-    const orphan = this.#orphans.get(id);
-    if (orphan) {
+    const left = this.#orphans.get(id);
+    if (left) {
       this.#orphans.delete(id);
-      this.#release(orphan, false);
+      this.#release(left, false);
     }
     return targeted;
   }
@@ -277,8 +285,9 @@ export class AgentModelRequests {
         change.card.choice = choice;
         this.#advance(change);
       } else {
-        this.#pending.delete(change.target);
-        this.#release(change, false);
+        // Answered: nothing to withdraw. A turn its switch stopped still goes on once it ends.
+        change.card = undefined;
+        this.#drop(change);
       }
       return;
     }
@@ -369,8 +378,7 @@ export class AgentModelRequests {
       if (to.turn?.status === 'running') {
         // A turn someone else is stopping stays theirs: the change waits for its end.
         if (change.now && !change.now.interrupted && !to.stopping) {
-          change.now.interrupted = true;
-          this.host.interrupt(change.target);
+          change.now.interrupted = this.host.interrupt(change.target);
         }
         return;
       }
