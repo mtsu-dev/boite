@@ -411,8 +411,11 @@
       if (now === before) return;
       // Given back: this view fits it. Opened on a page a view fits: this one too. Fitted by a view since: by this one's panel too.
       if (now === 'free') { followed = null; followSoon(); }
+      else if (now === 'pinned') followed = null;
       else if (now === 'fit' && before === undefined) followSoon();
-      else if (now === 'fit') followed = seen(panelSize());
+      // Our fit may arrive after the panel changed again. Keep the size we actually sent
+      // so the pending follow still sees that change. Without a local fit, accept another view's.
+      else if (now === 'fit' && !followed) followed = seen(panelSize());
     });
   });
   function follow() {

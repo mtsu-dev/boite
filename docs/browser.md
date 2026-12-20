@@ -94,7 +94,8 @@ conversation and leaves the tabs open.
   while + and the cookies pill stay in place. The left and right arrows,
   Home and End move between tabs.
 - The page takes the size of the panel that shows it and follows it when you
-  resize the panel. Use Display to give the shared page a size of its own:
+  resize the panel or the app window. After you switch tabs, the page still
+  fits the panel. Use Display to give the shared page a size of its own:
   Phone, Tablet, PC or your own dimensions, from 240 to 3840 pixels on each
   side. That size stays until you press Fit this screen. The agent sees that
   page size too. Escape or a click outside closes Display. While the view is
