@@ -23,21 +23,17 @@ command, or download it as in step 1:
 
 ```sh
 # Linux and macOS
-curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh
+curl -fsSL https://mtsu.dev/boite/install.sh | sh
 ```
 
 ```powershell
 # Windows
-irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1 | iex
+irm https://mtsu.dev/boite/install.ps1 | iex
 ```
-
-> [!WARNING]
-> Nightly prereleases are unstable and may contain bugs or unfinished changes.
-> Back up your Boite data before installing or switching channels.
 
 1. [Download the latest stable release](https://github.com/mtsu-dev/boite/releases/latest)
    for Windows, macOS or Linux. The [install guide](docs/install.md) lists
-   the packages by processor and explains when to choose Nightly.
+   the packages by processor.
 2. Open Settings, Providers. Choose a [supported agent](docs/supported-agents.md)
    such as Claude Code or Codex. Boite installs it when it can. Use an
    existing command-line login or [sign in](docs/accounts.md) from Boite.
