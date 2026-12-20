@@ -8,6 +8,10 @@
 import type { ExperimentId } from '../../packages/contracts/src/experiments.ts';
 
 export const FEATURE_MODULES: Partial<Record<ExperimentId, { ui: string[]; core: string[] }>> = {
+  'panel-apps': {
+    ui: ['packages/ui/src/components/PanelAppSurface.svelte', 'packages/ui/src/components/PanelAppFrame.svelte', 'packages/ui/src/lib/panel-app-document.ts'],
+    core: ['packages/core/src/panel-app-store.ts', 'packages/core/src/panel-sources.ts', 'packages/core/src/panel-apps-cli.ts'],
+  },
   contacts: {
     ui: [
       'packages/ui/src/components/home/AddContact.svelte',

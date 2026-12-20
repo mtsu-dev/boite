@@ -43,6 +43,10 @@ export const fr: Translation = {
       title: 'Pointeur Dexter',
       hint: 'Permet aux agents de demander à un serveur Dexter-1 que vous faites tourner de bouger la souris sur le bureau Linux privé de boite desktop, pour une cible que l’arbre d’accessibilité n’atteint pas. Les images de ce bureau partent vers le serveur. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
     },
+    'panel-apps': {
+      title: 'Applications du panneau',
+      hint: 'Les agents peuvent créer et mettre à jour des applications HTML dans les onglets du panneau de droite. Chaque application conserve son état. Vous autorisez chaque source de données dans le panneau. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
     incidents: {
       title: 'Incidents',
       hint: 'Une liste privée d’incidents par projet, que vous et vos agents signalez, prenez en charge, résolvez avec une explication et rouvrez. Écrivez !12 dans un message pour en désigner un. S’applique à cette machine. Pas encore prêt pour un usage quotidien'

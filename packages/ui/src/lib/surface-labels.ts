@@ -57,6 +57,7 @@ export function kindName(kind: SurfaceKind): string {
   if (kind === 'incidents') return strings.rightPanel.incidents;
   if (kind === 'council') return strings.council.salon;
   if (kind === 'plugin') return strings.pluginUi.tab;
+  if (kind === 'app') return strings.rightPanel.apps.tab;
   return strings.rightPanel.trace;
 }
 
@@ -84,6 +85,7 @@ export function label(surface: Surface): string {
   if (surface.kind === 'file') return surface.path ? baseName(surface.path) : strings.rightPanel.file;
   // A plugin tab reads as its script titled it, stored so it still reads so before the script loads.
   if (surface.kind === 'plugin') return surface.title ?? strings.pluginUi.tab;
+  if (surface.kind === 'app') return surface.title ?? kindName('app');
   // A salon reads as the request of the council it shows: one tab serves every council of the thread.
   if (surface.kind === 'council') return surface.title ?? kindName('council');
   if (surface.kind !== 'browser') return kindName(surface.kind);

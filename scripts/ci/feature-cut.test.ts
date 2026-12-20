@@ -88,6 +88,7 @@ test('every feature declared cut has one lazy entry that writes its flag in full
     'draft-backdrop': { ui: 'packages/ui/src/lib/backdrop-entry.svelte.ts' },
     contacts: { ui: 'packages/ui/src/lib/contacts-entry.ts' },
     design: { ui: 'packages/ui/src/lib/design-entry.ts', core: 'packages/core/src/design-entry.ts' },
+    'panel-apps': { ui: 'packages/ui/src/lib/panel-app-entry.ts', core: 'packages/core/src/panel-apps.ts' },
   };
   expect(Object.keys(entries).sort()).toEqual(Object.keys(FEATURE_CUTS).sort());
   for (const [id, cut] of Object.entries(FEATURE_CUTS) as [ExperimentId, { ui: boolean; core: boolean }][]) {
