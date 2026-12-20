@@ -14,6 +14,9 @@
  * `ACP_FAKE_LATE_MODEL=<n>` makes it refuse a `gateway/` model n times before
  * taking it: the model of a provider injected into its configuration, which it
  * never lists.
+ * `ACP_FAKE_EMPTY_MODELS=<n>` makes it list no model at all, as OpenCode 2 does
+ * when its model list did not load, and refuse every model n times before its
+ * list loads and it takes the one asked for.
  * `ACP_FAKE_REFUSE_SMART=<n>` makes it refuse the listed `fake-smart` model n
  * times before taking it, like an agent whose route to that model is down.
  * `ACP_FAKE_HANG_SMART=1` never answers a switch to `fake-smart`.
@@ -246,6 +249,12 @@ let lateModelCalls = 0;
 const smartRefusals = Number(process.env['ACP_FAKE_REFUSE_SMART'] ?? '0');
 let smartCalls = 0;
 const hangSmart = process.env['ACP_FAKE_HANG_SMART'] === '1';
+/** How many model switches an agent listing no model refuses before its list loads; unset lists them from the start. */
+const emptyModelRefusals = process.env['ACP_FAKE_EMPTY_MODELS'] === undefined ? null : Number(process.env['ACP_FAKE_EMPTY_MODELS']);
+let emptyModelCalls = 0;
+const listedModels = configOptions.find((option) => option.id === 'model');
+const modelChoices = listedModels?.type === 'select' ? listedModels.options : [];
+if (emptyModelRefusals !== null && listedModels?.type === 'select') listedModels.options = [];
 
 /** An agent with no modes at all, so the driver's warning path has a subject. */
 const noModes = process.env['ACP_FAKE_NO_MODES'] === '1' || modeOption;
@@ -397,6 +406,16 @@ const app = agent({ name: 'acp-fake' })
         if (option.id === params.configId) option.currentValue = String(params.value);
         else if (params.configId === 'model' && option.id === 'thought_level') option.currentValue = 'default';
       }
+      return { configOptions };
+    }
+    // A list that did not load yet: every model is unknown, until the list loads.
+    if (params.configId === 'model' && emptyModelRefusals !== null && listedModels?.type === 'select' && listedModels.options.length === 0) {
+      emptyModelCalls += 1;
+      if (emptyModelCalls <= emptyModelRefusals) {
+        throw RequestError.invalidParams({ modelId: params.value }, `model not found: ${String(params.value)}`);
+      }
+      listedModels.options = modelChoices;
+      listedModels.currentValue = String(params.value);
       return { configOptions };
     }
     // A model of a provider the client injected: not listed, unknown for the first calls, then taken.
