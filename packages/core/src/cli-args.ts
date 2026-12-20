@@ -237,12 +237,35 @@ export function parse(argv: string[]): Parsed {
   }
   parsed.positional = canonicalCommand(parsed.positional);
   const [command, action, last] = parsed.positional;
+  const textHelp = freeTextHelp(parsed.positional, literalFrom);
   if (command === 'help' && literalFrom > 0) parsed.help = canonicalCommand(parsed.positional.slice(1, literalFrom));
-  else if (helpFlag) parsed.help = parsed.positional.slice(0, literalFrom);
+  else if (textHelp) parsed.help = textHelp;
+  else if (helpFlag) parsed.help = command === 'delegate' && action === 'spawn' ? ['delegate'] : parsed.positional.slice(0, literalFrom);
   else if (action === 'help' && parsed.positional.length === 2 && literalFrom > 1 && !isPluginCommandWord(command)) parsed.help = parsed.positional.slice(0, 1);
   else if (command === 'settings' && action === 'bot' && last === 'help' && parsed.positional.length === 3 && literalFrom > 2) parsed.help = ['settings', 'bot'];
   else if (command !== undefined && MOCHI_WORDS.has(command) && action === 'mail' && last === 'help' && parsed.positional.length === 3 && literalFrom > 2) parsed.help = [command, 'mail'];
   return parsed;
+}
+
+/** The actions of `workflow` whose next words are a plan, a template or steps. */
+const WORKFLOW_TEXT: ReadonlySet<string> = new Set(['run', 'check', 'start', 'extend']);
+
+/**
+ * The help a command that takes free text gets when that text is a lone
+ * `help`, or is missing from `delegate spawn`: a brief of "help" would start a
+ * child or a thread working on the word. `--` keeps it literal
+ * (`delegate spawn -- help`).
+ */
+function freeTextHelp(positional: string[], literalFrom: number): string[] | undefined {
+  const [command, action, ...words] = positional;
+  if (literalFrom <= 2) return undefined;
+  const lone = (from: number) => words.length === from + 1 && words[from] === 'help' && literalFrom > from + 2;
+  if (command === 'delegate' && action === 'spawn') return words.length === 0 || lone(0) ? ['delegate'] : undefined;
+  if (command === 'delegate' && action === 'council') return lone(0) ? ['delegate', 'council'] : undefined;
+  // `thread new help` and `thread new <project> help`.
+  if (command === 'thread' && action === 'new') return lone(0) || lone(1) ? ['thread'] : undefined;
+  if (command === 'workflow' && action !== undefined && WORKFLOW_TEXT.has(action)) return lone(0) ? ['workflow'] : undefined;
+  return undefined;
 }
 
 /** The words a mochi's commands answer to: `mochi`, the one help shows, and the older `bot` and `agent`. */
