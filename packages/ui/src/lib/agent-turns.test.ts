@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Message, MessagePart, Turn } from '@boite/contracts';
-import { AgentTimeline, FOLD_PREFIX, TurnFolds, foldText, memoryTurn, quietReason, toggleTurn, wakeFolds } from './agent-turns';
+import { AgentTimeline, FOLD_PREFIX, SERIES_PREFIX, TurnFolds, foldText, memoryTurn, toggleTurn, wakeFolds } from './agent-turns';
 
 const turn = (id: string, extra: Partial<Turn> = {}): Turn => ({ id, threadId: 't', status: 'done', queuedAt: 0, startedAt: 0, finishedAt: 180_000, usage: null, error: null, ...extra });
 const message = (id: string, turnId: string, role: Message['role'], parts: MessagePart[], createdAt = 0): Message => ({ id, threadId: 't', turnId, role, state: 'complete', createdAt, parts });
@@ -8,23 +8,45 @@ const text = (value: string): MessagePart => ({ type: 'text', text: value });
 const call = (id: string): MessagePart => ({ type: 'tool', toolId: id, name: 'Bash', input: { command: 'ls' }, output: '', status: 'done' });
 const routine = (id: string, extra: Partial<Turn> = {}) => turn(id, { execution: { operation: 'routine' } as Turn['execution'], ...extra });
 
-test('a quiet wake reads its reason from a [quiet] line opening or closing its final text block, and only a settled routine or event turn can be quiet', () => {
-  const answer = (value: string) => [message('a', 'r', 'assistant', [call('x'), text('Checked.'), text(value)])];
-  expect(quietReason(routine('r'), answer('All good.\n\n[quiet] 4 issues, nothing new'))).toBe('4 issues, nothing new');
-  expect(quietReason(routine('r'), answer('[QUIET] inbox empty\nNothing to do.'))).toBe('inbox empty');
+test('a quiet wake needs the core mark and one strict [quiet] line as its final text block; only a settled routine or event turn can be quiet', () => {
+  function quietReason(turn: Turn, messages: Message[]) {
+    const folds = new TurnFolds();
+    folds.build(messages, [turn], new Set());
+    const fold = folds.folds.get(FOLD_PREFIX + turn.id);
+    return fold?.kind === 'quiet' ? fold.reason : null;
+  }
+  const answer = (value: string) => [message('a', 'r', 'assistant', [call('x'), text(value)])];
+  const quiet = routine('r', { quiet: true });
+  expect(quietReason(quiet, answer('[quiet] 4 issues, nothing new'))).toBe('4 issues, nothing new');
+  const failedRoutine = { ...quiet, execution: { ...quiet.execution!, checkFailed: true as const } };
+  expect(quietReason(failedRoutine, answer('[quiet] no changes'))).toBeNull();
   const image = message('i', 'r', 'assistant', [{ type: 'artifact', id: 'a', name: 'shot.png', bytes: 42, mimeType: 'image/png' }]);
-  expect(quietReason(routine('r'), [...answer('[quiet] no changes'), image])).toBe('no changes');
+  expect(quietReason(quiet, [...answer('[quiet] no changes'), image])).toBeNull();
+  const failedCheck = message('f', 'r', 'assistant', [{ ...call('f'), status: 'error' } as MessagePart, text('[quiet] nothing new')]);
+  for (const wake of [quiet, routine('r')]) {
+    const alert = [message('a', 'r', 'assistant', [text('Release blocked.'), call('x'), text('[quiet] nothing new')])];
+    expect(new TurnFolds().build(alert, [wake], new Set())).toBe(alert);
+    const failed = [failedCheck];
+    expect(new TurnFolds().build(failed, [wake], new Set())).toBe(failed);
+  }
+  // The text alone never folds: the core refused the silence, the answer stays in view.
+  expect(quietReason(routine('r'), answer('[quiet] no changes'))).toBeNull();
+  // An older turn the core marked quiet whose answer says more than the line keeps it.
+  expect(quietReason(quiet, answer('All good.\n\n[quiet] 4 issues, nothing new'))).toBeNull();
+  expect(quietReason(quiet, answer('[quiet] inbox empty\nNothing to do.'))).toBeNull();
+  expect(quietReason(quiet, answer('Done.'))).toBeNull();
   // The marker counts only in the final text block of the final answer.
-  expect(quietReason(routine('r'), [message('a', 'r', 'assistant', [text('[quiet] early'), call('x'), text('Here is what needs you.')])])).toBeNull();
-  // The core may have marked it without a reason the client can read.
-  expect(quietReason(routine('r', { quiet: true }), answer('Done.'))).toBe('');
-  expect(quietReason(turn('u'), answer('[quiet] a user turn is never quiet'))).toBeNull();
-  expect(quietReason(routine('r', { status: 'running', finishedAt: null }), answer('[quiet] not yet'))).toBeNull();
+  expect(quietReason(quiet, [message('a', 'r', 'assistant', [text('[quiet] early'), call('x'), text('Here is what needs you.')])])).toBeNull();
+  expect(quietReason(turn('u', { quiet: true }), answer('[quiet] a user turn is never quiet'))).toBeNull();
+  expect(quietReason(routine('r', { quiet: true, status: 'running', finishedAt: null }), answer('[quiet] not yet'))).toBeNull();
   // A wake that failed or was stopped after writing its marker is not folded as checked: its error stays in view.
   const failed = [message('a', 'r', 'assistant', [text('[quiet] checked'), { type: 'error', message: 'provider failed' }])];
-  expect(quietReason(routine('r', { status: 'error' }), failed)).toBeNull();
-  expect(quietReason(routine('r', { status: 'stopped' }), failed)).toBeNull();
+  expect(quietReason(routine('r', { quiet: true, status: 'error' }), failed)).toBeNull();
+  expect(quietReason(routine('r', { quiet: true, status: 'stopped' }), failed)).toBeNull();
   expect(new TurnFolds().build(failed, [routine('r', { status: 'error' })], new Set())).toBe(failed);
+  // Refused silence: nothing of the answer is lost.
+  const refused = [message('w', 'r', 'user', [text('Check.')]), message('a', 'r', 'assistant', [text('[quiet] no changes')])];
+  expect(new TurnFolds().build(refused, [routine('r')], new Set())).toBe(refused);
 });
 
 test('a finished agent turn folds its calls and narration away, counted for the line under its answer; a running turn and an opened one keep every step', () => {
@@ -78,7 +100,7 @@ test('an answer stamped in the same millisecond as the last call still shows und
 test('a quiet wake folds whole, its opening line included, to one "Checked" row that opens the turn again', () => {
   const folds = new TurnFolds();
   const wake = message('w1', 'r', 'user', [{ type: 'text', text: 'Check the issues.', displayText: 'Routine · Evening review' }], 1);
-  const answer = message('a1', 'r', 'assistant', [call('c1'), call('c2'), text('Nothing new.\n\n[quiet] 4 issues, 2 pull requests')], 2);
+  const answer = message('a1', 'r', 'assistant', [call('c1'), call('c2'), text('[quiet] 4 issues, 2 pull requests')], 2);
   const after = message('u2', 'n', 'user', [text('Thanks')], 3);
   const timeline = [wake, answer, after];
 
@@ -165,4 +187,47 @@ test("in an ordinary thread a settled wake folds its steps and narration, the us
   expect(opened.compactions.has('pr')).toBe(false);
   toggleTurn('pr');
   expect(shaped.timeline.find(m => m.id === 'al')!.parts).toHaveLength(2);
+});
+
+test('identical quiet wakes in a row fold to one line with their count and the time of the last; it opens to each wake', () => {
+  const wake = (id: string, reason: string, at: number, extra: Partial<Turn> = {}) => ({
+    turn: routine(id, { quiet: true, ...extra }),
+    messages: [message(`w${id}`, id, 'user', [text('Check.')], at), message(`a${id}`, id, 'assistant', [call(`c${id}`), text(`[quiet] ${reason}`)], at + 1)],
+  });
+  const wakes = [wake('1', 'inbox empty', 10), wake('2', 'inbox empty', 20), wake('3', 'inbox empty', 30)];
+  const timeline = wakes.flatMap(w => w.messages);
+  const turns = wakes.map(w => w.turn);
+  const folds = new TurnFolds();
+
+  const folded = folds.build(timeline, turns, new Set());
+  const id = `${FOLD_PREFIX}${SERIES_PREFIX}1`;
+  expect(folded.map(m => m.id)).toEqual([id]);
+  const series = folds.folds.get(id)!;
+  expect(series.series).toEqual({ turnIds: ['1', '2', '3'], lastAt: 30 });
+  expect(foldText(series)).toBe('Checked 3 times: inbox empty');
+
+  // Opened, each wake has its own row again, and each opens to the whole turn.
+  const opened = folds.build(timeline, turns, new Set([`${SERIES_PREFIX}1`, '2']));
+  expect(opened.map(m => m.id)).toEqual([id, `${FOLD_PREFIX}1`, `${FOLD_PREFIX}2`, 'w2', 'a2', `${FOLD_PREFIX}3`]);
+
+  // A different reason, another kind of wake, or anything between them ends the run.
+  const changed = [wake('1', 'inbox empty', 10), wake('2', 'inbox empty', 20), wake('3', '1 new mail', 30), wake('4', 'inbox empty', 40)];
+  expect(folds.build(changed.flatMap(w => w.messages), changed.map(w => w.turn), new Set()).map(m => m.id)).toEqual([`${FOLD_PREFIX}${SERIES_PREFIX}1`, `${FOLD_PREFIX}3`, `${FOLD_PREFIX}4`]);
+  const other = wake('2', 'inbox empty', 20);
+  other.messages[0]!.parts = [{ type: 'text', text: 'Check.', displayText: 'Routine · Other inbox' }];
+  expect(folds.build([...wakes[0]!.messages, ...other.messages], [wakes[0]!.turn, other.turn], new Set()).map(m => m.id)).toEqual([`${FOLD_PREFIX}1`, `${FOLD_PREFIX}2`]);
+  const event = wake('2', 'inbox empty', 20, { execution: { operation: 'event' } as Turn['execution'] });
+  expect(folds.build([...wakes[0]!.messages, ...event.messages], [wakes[0]!.turn, event.turn], new Set()).map(m => m.id)).toEqual([`${FOLD_PREFIX}1`, `${FOLD_PREFIX}2`]);
+  const said = message('u', 'u', 'user', [text('Anything?')], 15);
+  expect(folds.build([...wakes[0]!.messages, said, ...wakes[1]!.messages], [...turns.slice(0, 2), turn('u')], new Set()).map(m => m.id)).toEqual([`${FOLD_PREFIX}1`, 'u', `${FOLD_PREFIX}2`]);
+  // A wake whose silence the core refused breaks the run and stays in view.
+  const refused = wake('2', 'inbox empty', 20, { quiet: undefined });
+  expect(folds.build([...wakes[0]!.messages, ...refused.messages, ...wakes[2]!.messages], [wakes[0]!.turn, refused.turn, wakes[2]!.turn], new Set()).map(m => m.id))
+    .toEqual([`${FOLD_PREFIX}1`, 'w2', 'a2', `${FOLD_PREFIX}3`]);
+});
+
+test('a folded series of quiet wakes carries their compactions on its line', () => {
+  const quiet = (id: string, at: number) => [message(`w${id}`, id, 'user', [text('Check.')], at), message(`a${id}`, id, 'assistant', [{ type: 'compaction', trigger: 'auto', preTokens: 9, postTokens: 3 }, text('[quiet] same')], at + 1)];
+  const shaped = new AgentTimeline().build([...quiet('1', 10), ...quiet('2', 20)], [routine('1', { quiet: true }), routine('2', { quiet: true })], null);
+  expect(shaped.compactions.get(`${SERIES_PREFIX}1`)).toHaveLength(2);
 });

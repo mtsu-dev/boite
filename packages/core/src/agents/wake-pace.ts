@@ -95,8 +95,13 @@ export class WakePace<F extends CarriedFact> {
   carried(agentId: string, turnId: string, facts: readonly F[]): void {
     if (facts.length === 0) return;
     const record = this.#read(agentId);
-    record.wakes[turnId] = { facts: [...facts], at: Date.now() };
+    // An event batch can also carry facts set aside for the next wake.
+    record.wakes[turnId] = { facts: [...(record.wakes[turnId]?.facts ?? []), ...facts], at: Date.now() };
     this.#write(agentId, record);
+  }
+
+  facts(agentId: string, turnId: string): readonly F[] {
+    return this.#read(agentId).wakes[turnId]?.facts ?? [];
   }
 
   /**

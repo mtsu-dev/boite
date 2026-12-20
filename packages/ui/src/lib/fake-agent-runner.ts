@@ -10,8 +10,6 @@ export interface AgentRunner {
   /** Starts a wake on the agent's thread: a turn the core opens by itself, labelled in the conversation. */
   wake: (threadId: string, prompt: string, operation: 'routine' | 'event', label: string) => Turn;
   thread?: (threadId: string) => Thread | undefined;
-  /** A quiet wake leaves nothing unread in its thread. */
-  settle?: (threadId: string) => void;
   /** A question or a permission waits on the user in that thread. */
   waiting?: (threadId: string) => boolean;
   /** The oldest question waiting in that thread, as a desk card answers it. */

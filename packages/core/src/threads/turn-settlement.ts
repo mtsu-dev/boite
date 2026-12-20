@@ -8,7 +8,6 @@ import { closeTurnWait } from '../journal/turn-rows.ts';
 import { restingStatus } from './lifecycle.ts';
 import { brainContextEnded } from './brain-context.ts';
 import { coordinationGuideEnded } from './coordination-context.ts';
-import { quietTurn } from '../agents/runtime.ts';
 import type { SummaryOutcome } from './summary-compact.ts';
 
 interface Settlement {
@@ -73,7 +72,11 @@ export function finishTurn(core: Core, finished: Turn, cause: TurnClose, patch?:
 /** Commit a provider result and its linked deliveries in the caller's transaction. */
 export function finishProviderTurn(core: Core, finished: Turn, cause: 'settled' | 'handed-over', patch?: (current: ThreadSummary) => ThreadSummary): Finished {
   // Recompute after a rollback in case an explicit Stop superseded the answer.
-  finished.quiet = quietTurn(core, finished) || undefined;
+  const report = core.agentRuntime.report(finished);
+  finished.quiet = report === 'quiet' || undefined;
+  if (finished.execution && (report === 'defer' || finished.execution.deferNotification)) {
+    finished.execution = { ...finished.execution, deferNotification: report === 'defer' || undefined };
+  }
   const done = finishTurn(core, finished, cause, current => ({
     ...(patch ? patch(current) : current),
     ...(!current.unread && turnIsNews(finished) && !core.subscribers.hasSubscribers(finished.threadId)

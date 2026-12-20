@@ -64,7 +64,8 @@ test('a pass answer is read for its sections, its quiet line or its finding and 
   expect(parsePassAnswer(RED)).toMatchObject({ priority: 'today', finding: 'The build of main is red since run 812. Source: CI run 812. Not checked: the cause. Next: look at the last merge.' });
   // An answer that skipped the shape is its own report.
   expect(parsePassAnswer('Two new issues: #4 and #5.')).toMatchObject({ finding: 'Two new issues: #4 and #5.', priority: 'this week', quiet: null });
-  expect(parsePassAnswer('Nothing new.\n[quiet] issues')).toMatchObject({ finding: null, quiet: '[quiet] issues' });
+  expect(parsePassAnswer('Build failed.\n[quiet] issues')).toMatchObject({ finding: 'Build failed.\n[quiet] issues', quiet: null });
+  expect(parsePassAnswer('## Report\n[quiet] issues\nBuild failed.')).toMatchObject({ finding: '[quiet] issues\nBuild failed.', quiet: null });
 });
 
 test('the pass reads the mochi\'s rules, then everything else as data, the routine\'s prompt last', () => {
@@ -84,6 +85,24 @@ test('the pass reads the mochi\'s rules, then everything else as data, the routi
   expect(prompt).toContain(JSON.stringify('run 812 failed'));
   expect(prompt).toContain('[ask:1]) go to it with your report');
   expect(prompt).toEndWith('The task:\nLook at the CI of main.');
+});
+
+test('a failed tool in a pass cannot be hidden by a quiet report', async () => {
+  const driver = scripted(ctx => {
+    if (!ctx.prompt.includes(PASS)) return { text: 'Ready.' };
+    const id = ctx.emit.startMessage('assistant');
+    ctx.emit.part(id, 0, { type: 'tool', toolId: 'ci', name: 'ci', input: {}, output: 'failed', status: 'error' });
+    ctx.emit.complete(id, 'complete');
+    return { text: QUIET };
+  });
+  restores.push(driver.restore);
+  const { agent } = await makeAgent(h, client);
+  const facts = factsTo(agent.id);
+  const saved = await routine(agent.id);
+  due(saved.id);
+  await waitFor(() => read(saved.id).lastOutcome != null);
+  expect(read(saved.id).lastOutcome).toBe('error');
+  expect(facts[0]?.needs).toBe(true);
 });
 
 test('a quiet pass starts no turn and leaves no line in the mochi\'s conversation; its checkpoint is written and read by the next pass', async () => {
@@ -330,6 +349,67 @@ test('a check gates the pass: nothing new starts none, news reaches the pass as 
   expect(facts.map(f => f.key)).toEqual([expect.stringMatching(new RegExp(`^apart-check:${saved.id}:`))]);
   expect(facts[0]!.text).toContain('which runs apart, failed, so no pass ran');
   expect(turnsOf(h, threadId).filter(t => t.execution?.operation === 'routine')).toEqual([]);
+});
+
+test('a morning pass reads deferred news without a memory pass, even after a failed brief, then spends it once', async () => {
+  const prompts: string[] = [];
+  const driver = scripted(ctx => {
+    if (ctx.prompt.includes(PASS)) {
+      prompts.push(ctx.prompt);
+      if (prompts.length === 1) return { status: 'error' };
+      return { text: prompts.length === 2 ? RED : QUIET };
+    }
+    return { text: ctx.prompt.includes('Check deployment') ? 'Deployed "Atlas" to staging.' : 'Brief delivered.' };
+  });
+  restores.push(driver.restore);
+  const { agent, threadId } = await makeAgent(h, client, { notify: 'morning-only' });
+  const morning = h.core.workforce.routines.morning(agent.id, '08:00')!;
+  h.core.workforce.memory.open.add(agent.id, { agentId: agent.id, text: 'Renew domain', due: '2000-12-01' });
+  const turn = h.core.agentRuntime.wake(agent.id, { kind: 'event', label: 'Deploy', prompt: 'Check deployment' })!;
+  await waitFor(() => settled(h, threadId));
+  expect(h.core.journal.getTurn(turn.id)?.execution?.deferNotification).toBe(true);
+  const runtime = h.core.agentRuntime;
+  const fact = runtime.fact.bind(runtime);
+  runtime.fact = (id, value) => fact(id, { ...value, delay: 0 });
+  for (const outcome of ['error', 'done', 'quiet']) {
+    const count = turnsOf(h, threadId).length;
+    due(morning.id);
+    await waitFor(() => read(morning.id).lastOutcome === outcome && (outcome === 'quiet' || turnsOf(h, threadId).length > count) && settled(h, threadId));
+    expect(turnsOf(h, threadId).at(-1)?.execution?.deferNotification).toBeUndefined();
+  }
+  expect(prompts[0]).toContain('Renew domain | due 2000-12-01, overdue');
+  for (const prompt of prompts.slice(0, 2)) expect(prompt).toContain(JSON.stringify('Deployed "Atlas" to staging.'));
+  expect(prompts[2]).not.toContain('Deployed');
+});
+
+test('news that finishes during a morning pass reaches the next brief', async () => {
+  const prompts: string[] = [];
+  const driver = scripted(ctx => {
+    if (ctx.prompt.includes(PASS)) {
+      prompts.push(ctx.prompt);
+      return { text: prompts.length === 1 ? RED : QUIET };
+    }
+    if (ctx.prompt.includes('Check staging')) return { text: 'Staging deployed.', hold: true };
+    return { text: 'Brief delivered.' };
+  });
+  restores.push(driver.restore);
+  const { agent, threadId } = await makeAgent(h, client, { notify: 'morning-only' });
+  const morning = h.core.workforce.routines.morning(agent.id, '08:00')!;
+  const runtime = h.core.agentRuntime;
+  const fact = runtime.fact.bind(runtime);
+  runtime.fact = (id, value) => fact(id, { ...value, delay: 0 });
+  const turn = runtime.wake(agent.id, { kind: 'event', label: 'Deploy', prompt: 'Check staging' })!;
+  await waitFor(() => driver.held.length === 1);
+  due(morning.id);
+  await waitFor(() => read(morning.id).lastOutcome === 'done');
+  const count = turnsOf(h, threadId).length;
+  driver.release();
+  await waitFor(() => turnsOf(h, threadId).length > count && settled(h, threadId));
+  expect(h.core.journal.getTurn(turn.id)?.execution?.deferNotification).toBe(true);
+  due(morning.id);
+  await waitFor(() => read(morning.id).lastOutcome === 'quiet');
+  expect(prompts[0]).not.toContain('Staging deployed.');
+  expect(prompts[1]).toContain('Staging deployed.');
 });
 
 test('a new morning brief runs apart and the mochi writes the brief its pass drafted; a save that leaves apart out keeps it, an explicit false turns it off', async () => {

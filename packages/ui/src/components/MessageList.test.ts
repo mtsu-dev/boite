@@ -436,12 +436,25 @@ test('an agent thread folds a finished turn\'s steps behind the count on its sum
   const quiet = folds().find(fold => fold.dataset.kind === 'quiet' && fold.textContent?.includes('4 issues'))!;
   expect(quiet.textContent).toContain('Checked: 4 issues, 2 pull requests, nothing new · Ran 2 commands');
   // The automatic compaction after each is a mark on its line, not a row of its own.
-  expect(folds().filter(fold => fold.dataset.kind === 'quiet').map(fold => fold.querySelector('[data-testid="turn-fold-compaction"]')?.textContent)).toEqual(['summarized 51.1K → 10.8K', 'summarized 48.9K → 11.2K']);
+  expect(folds().filter(fold => fold.dataset.kind === 'quiet' && !fold.dataset.series).map(fold => fold.querySelector('[data-testid="turn-fold-compaction"]')?.textContent)).toEqual(['summarized 51.1K → 10.8K', 'summarized 48.9K → 11.2K']);
   expect(document.querySelector('[data-testid="compaction-part"]')).toBeNull();
   expect(timeline()).not.toContain('Automatic compaction');
   expect(document.querySelector('[data-testid="wake-marker"]')).toBeNull();
-  expect(timeline()).not.toContain('Nothing needs you tonight');
+  expect(timeline()).not.toContain('[quiet] 4 issues');
   expect(document.querySelectorAll('[data-testid="tool-group"], [data-testid="tool-card"]')).toHaveLength(0);
+  const checks = folds().find(fold => fold.dataset.series === '4')!;
+  expect(checks.textContent).toContain('Checked 4 times: Release builds green');
+  checks.querySelector('button')!.click();
+  flushSync();
+  const members = folds().filter(fold => !fold.dataset.series && fold.textContent?.includes('Release builds green'));
+  expect(members).toHaveLength(4);
+  members[1]!.querySelector('button')!.click();
+  flushSync();
+  expect(timeline()).toContain('Routine · Check CI');
+  members[1]!.querySelector('button')!.click();
+  checks.querySelector('button')!.click();
+  flushSync();
+  expect(timeline()).not.toContain('Routine · Check CI');
   // Its last memory pass is a mark on the summary line of the answer it followed, its summary in the tooltip.
   const pass = document.querySelector<HTMLElement>('[data-testid="memory-pass"]')!;
   expect(pass.title).toBe('Memory updated · Noted that the welcome screen fits in three lines on a phone.');
@@ -449,7 +462,7 @@ test('an agent thread folds a finished turn\'s steps behind the count on its sum
   quiet.querySelector('button')!.click();
   flushSync();
   expect(document.querySelector('[data-testid="wake-marker"]')?.textContent).toContain('Routine · Evening review');
-  expect(timeline()).toContain('Nothing needs you tonight');
+  expect(timeline()).toContain('[quiet] 4 issues');
   expect(document.querySelectorAll('[data-testid="tool-group"], [data-testid="tool-card"]').length).toBeGreaterThan(0);
   quiet.querySelector('button')!.click();
   flushSync();

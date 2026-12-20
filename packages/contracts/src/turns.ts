@@ -1,5 +1,5 @@
 import type { ThreadId, Timestamp, TurnId } from './ids';
-import type { Attachment, PreviewReference } from './messages';
+import type { Attachment, Message, PreviewReference } from './messages';
 import type { ThreadStatus, ThreadSummary } from './threads';
 import type { AgentTotals, Usage } from './usage';
 
@@ -87,6 +87,10 @@ export type TurnExecution = Pick<ThreadSummary,
    * or in its projects, it was just created, or its instructions changed.
    */
   operation?: 'compact' | 'coordination' | 'delegation' | 'background' | 'resume' | 'pull-request' | 'keepalive' | 'routine' | 'event';
+  /** The command that triggered this routine failed, even if the wake itself succeeds. */
+  checkFailed?: true;
+  /** This wake left news in the conversation, but its notification waits for the morning brief. */
+  deferNotification?: true;
   /** A workflow summary committed with its delivery record. Its unsent turn survives a restart. */
   workflowSummary?: true;
   /** A `compact` the core opened by the `autoCompact` setting, or a `keepalive`: not one the user asked for. */
@@ -202,8 +206,8 @@ export interface Turn {
   agentTotals?: AgentTotals | null;
   /**
    * A persistent agent's `routine` or `event` turn that had nothing for the
-   * user: the final text block of its last answer opened, or ended, with a line
-   * `[quiet] <what it checked>`. It leaves the thread read, sends no
+   * user: one line `[quiet] <what it checked>`, with no finding, failure or
+   * decision needing attention. It leaves the thread read, sends no
    * notification and starts no memory pass; clients fold it to one line.
    */
   quiet?: true;
@@ -305,6 +309,50 @@ export function threadActive(status: ThreadStatus): boolean {
   return ACTIVE_THREAD_STATUSES.includes(status);
 }
 
+/** A quiet answer is exactly one line with a reason. Only the core can decide a wake was quiet. */
+export function quietWakeReason(text: string): string | null {
+  const reason = /^\[quiet\][ \t]+(.+)$/i.exec(text.trim())?.[1]?.trim();
+  return reason && !/\[(?:spotted|quiet)\]/i.test(reason) ? reason : null;
+}
+
+/** Both a wake and a routine running apart must surface failures, findings and cards. */
+export function wakeAlert(message: Message): boolean {
+  return message.state === 'error' || message.parts.some(part => {
+    switch (part.type) {
+      case 'text':
+        return !!part.backgroundLost || part.proofSource?.status === 'error'
+          || (message.role === 'assistant' && /\[spotted\]/i.test(part.text));
+      case 'tool':
+        return part.status !== 'done' || !!part.exitCode || !!part.userRun;
+      case 'thinking':
+      case 'compaction':
+        return false;
+      default:
+        return true;
+    }
+  });
+}
+
+/** A quiet marker cannot retract an earlier answer or alert. */
+export function wakeAnswer(messages: Iterable<Message>): { kind: 'attention' | 'news' | 'empty' } | { kind: 'quiet'; reason: string } {
+  let answer = '';
+  let multiple = false;
+  let marked = false;
+  for (const message of messages) {
+    if (wakeAlert(message)) return { kind: 'attention' };
+    if (message.role !== 'assistant') continue;
+    for (const part of message.parts) {
+      if (part.type !== 'text' || !part.text.trim()) continue;
+      if (/\[quiet\]/i.test(part.text)) marked = true;
+      if (answer) multiple = true;
+      answer = part.text.trim();
+    }
+  }
+  const reason = multiple ? null : quietWakeReason(answer);
+  if (reason) return { kind: 'quiet', reason };
+  return { kind: marked ? 'attention' : answer ? 'news' : 'empty' };
+}
+
 /**
  * Whether a settled turn left something to read: an answer or a failure. A
  * stop is the user's own doing or the core's restart, compacting the context
@@ -332,7 +380,7 @@ export function notifiesOnFinish(
   activeChildren: number,
 ): boolean {
   if (!turnIsNews(turn) || thread.parentThreadId) return false;
-  return turn.status === 'error' || activeChildren === 0;
+  return turn.status === 'error' || (!turn.execution?.deferNotification && activeChildren === 0);
 }
 
 export interface TurnsRpcMethods {

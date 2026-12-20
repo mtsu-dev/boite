@@ -488,6 +488,7 @@ function finishTurn(ctx: FakeContext, thread: Thread, turn: Turn, message: Messa
   ctx.inFlight.delete(thread.id);
   thread.status = 'idle';
   thread.progress = null;
+  if (thread.agentSessionId) ctx.agents.report(thread, turn);
   // As the core's settlement: a compaction or a stop leaves the thread as read as it was.
   if (!thread.unread && turnIsNews(turn) && !ctx.bus.subscribed.has(thread.id)) {
     thread.unread = true;

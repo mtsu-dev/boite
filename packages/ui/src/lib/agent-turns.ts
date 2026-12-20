@@ -1,5 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
-import { continuesRequest, queueOrder, type AgentStatus, type Message, type MessagePart, type Turn } from '@boite/contracts';
+import { continuesRequest, queueOrder, wakeAnswer, type AgentStatus, type Message, type MessagePart, type Turn } from '@boite/contracts';
 import { runSummary, type CompactionPart, type ToolPart } from './tool-groups';
 import { userRunOf } from './user-run';
 import { fill, strings } from './strings';
@@ -12,8 +12,10 @@ import type { Store } from './store.svelte';
  * shows its answer, its steps (the calls, the reasoning and the narration
  * between them) folded away, the count on the quiet line under the answer
  * ("2 min · 4 steps"), and a wake that had nothing for the user folds whole
- * to one "Checked: <what it checked>" line. A running turn stays open and live. A
- * click on the count or the line opens the turn as it ran.
+ * to one "Checked: <what it checked>" line. Quiet wakes that follow one another
+ * with nothing between them and the same reason fold to one line with their
+ * count. A running turn stays open and live. A click on the count or the line
+ * opens the turn as it ran, or the series to one line per wake.
  */
 
 /** The id a fold row takes in the timeline: the prefix, then its turn. */
@@ -32,7 +34,12 @@ export interface TurnFold {
   /** What a quiet wake says it checked, after `[quiet]`; empty when it said nothing. */
   reason: string;
   open: boolean;
+  /** Identical quiet wakes in a row folded to this one line: their turns in order. Its `turnId` is the series key, not a turn. */
+  series?: { turnIds: string[]; lastAt: number };
 }
+
+/** The key a series of identical quiet wakes opens under, from its first turn. */
+export const SERIES_PREFIX = 'quiet-series:';
 
 /** The folded turns the user opened, for as long as the app runs: turn ids are unique across threads. */
 const openedTurns = new SvelteSet<string>();
@@ -46,41 +53,29 @@ export function workedTime(ms: number): string {
 export function foldText(fold: TurnFold): string {
   const t = strings.chat.fold;
   const steps = fold.words ? [fold.words] : [];
+  if (fold.series) {
+    const count = String(fold.series.turnIds.length);
+    return fold.reason ? fill(t.quietSeriesWith, { count, reason: fold.reason }) : fill(t.quietSeries, { count });
+  }
   if (fold.kind === 'quiet') return [fold.reason ? fill(t.quietWith, { reason: fold.reason }) : t.quiet, ...steps].join(' · ');
   return [fold.ms === null ? t.workedBare : fill(t.worked, { time: workedTime(fold.ms) }), ...steps].join(' · ');
 }
 
-const QUIET = /^\[quiet\]\s*(.*)$/i;
 const settled = (turn: Pick<Turn, 'status'>) => turn.status === 'done' || turn.status === 'stopped' || turn.status === 'error';
 const isStep = (part: MessagePart) => part.type === 'tool' || part.type === 'thinking';
 /** Narration is a plain text part; one that carries a notice (a move, a thread started) is not. */
 const narration = (part: MessagePart) => part.type === 'text' && !part.moved && !part.newConversation && !part.started && !part.startedBy && !part.activity;
 
-/** The final non-empty assistant text block of a turn, as the core reads it for `[quiet]`. */
-export function finalText(messages: readonly Message[]): string | null {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]!;
-    if (message.role !== 'assistant') continue;
-    const part = message.parts.findLast(part => part.type === 'text' && part.text.trim());
-    if (part?.type === 'text') return part.text;
-  }
-  return null;
-}
-
-/**
- * What a quiet wake checked, or null when the turn is not one: a routine or
- * event turn, done, that the core marked quiet or whose final text block
- * opens or ends with a `[quiet] <what it checked>` line. A wake that failed or
- * was stopped after writing its marker is not quiet, as in the core: its
- * failure stays in view.
- */
-export function quietReason(turn: Pick<Turn, 'status' | 'execution' | 'quiet'>, messages: readonly Message[]): string | null {
+/** Older cores could mark a turn quiet even when it also contained news.
+ * Keep alerts and rejected markers in full, including text before a tool. */
+function wakeFold(turn: Turn, messages: readonly Message[]): string | null | false {
   const operation = turn.execution?.operation;
-  if ((operation !== 'routine' && operation !== 'event') || turn.status !== 'done') return null;
-  const lines = (finalText(messages) ?? '').split('\n').map(line => line.trim()).filter(Boolean);
-  const line = [lines[0], lines.at(-1)].find(line => line !== undefined && QUIET.test(line));
-  if (line) return QUIET.exec(line)![1]!.trim();
-  return turn.quiet ? '' : null;
+  if (operation !== 'routine' && operation !== 'event') return null;
+  if (turn.execution?.checkFailed) return false;
+  const answer = wakeAnswer(messages);
+  if (answer.kind === 'quiet' && turn.quiet && turn.status === 'done') return answer.reason;
+  if (turn.quiet || answer.kind === 'quiet' || answer.kind === 'attention') return false;
+  return null;
 }
 
 /** A turn's last step: the message holding it, the part, and the message's index in the timeline. */
@@ -113,11 +108,13 @@ export class TurnFolds {
       if (!messages || !settled(turn) || !foldable(turn)) continue;
       const calls = messages.flatMap(message => message.role === 'assistant' ? message.parts.filter((part): part is ToolPart => part.type === 'tool') : []);
       const steps = calls.length;
-      const reason = quietReason(turn, messages);
-      if (reason === null && steps === 0) continue;
+      const reason = wakeFold(turn, messages);
+      if (reason === false || (reason === null && steps === 0)) continue;
       const ms = turn.startedAt !== null && turn.finishedAt !== null ? Math.max(0, turn.finishedAt - turn.startedAt) : null;
       folds.set(FOLD_PREFIX + turn.id, { turnId: turn.id, kind: reason === null ? 'worked' : 'quiet', steps, words: runSummary(calls), ms, reason: reason ?? '', open: opened.has(turn.id) });
     }
+    const seriesOf = folds.size > 1 && Array.from(folds.values()).some(fold => fold.kind === 'quiet')
+      ? quietSeries(timeline, turns, folds, opened) : null;
     this.folds = folds;
     const hidden = new Map<string, CompactionPart[]>();
     this.compactions = hidden;
@@ -140,6 +137,13 @@ export class TurnFolds {
       const fold = folds.get(FOLD_PREFIX + message.turnId);
       // A command the user ran is theirs, not one of the turn's steps: no fold hides it.
       if (!fold || userRunOf(message)) { out.push(message); continue; }
+      const series = seriesOf?.get(fold.turnId);
+      if (series) {
+        const seriesId = FOLD_PREFIX + series.turnId;
+        if (!placed.has(seriesId)) { placed.add(seriesId); out.push(this.#row(seriesId, series, message)); }
+        // A folded series hides its wakes whole; opened, each reads as its own row again.
+        if (!series.open) { if (message.role === 'assistant') hide(fold.turnId, message.parts); continue; }
+      }
       const id = FOLD_PREFIX + fold.turnId;
       // A quiet wake's row comes before its opening line; a worked turn gets no row, its count sits under the answer.
       if (fold.kind === 'quiet' && !placed.has(id)) { placed.add(id); out.push(this.#row(id, fold, message)); }
@@ -156,7 +160,7 @@ export class TurnFolds {
   }
 
   #row(id: string, fold: TurnFold, at: Message): Message {
-    const key = `${fold.kind}|${fold.words}|${fold.ms}|${fold.reason}|${fold.open}|${at.createdAt}`;
+    const key = `${fold.kind}|${fold.words}|${fold.ms}|${fold.reason}|${fold.open}|${at.createdAt}|${fold.series?.turnIds.join(',') ?? ''}|${fold.series?.lastAt ?? ''}`;
     const known = this.#rows.get(id);
     if (known?.key === key) return known.message;
     const message: Message = { id, threadId: at.threadId, turnId: fold.turnId, role: 'system', parts: [], state: 'complete', createdAt: at.createdAt };
@@ -179,6 +183,41 @@ export class TurnFolds {
     this.#trimmed.set(message, { key, message: trimmed });
     return trimmed;
   }
+}
+
+/**
+ * Quiet wakes that follow one another in the timeline with the same kind of
+ * wake and the same reason, each run of two or more folded to one series row
+ * added to `folds`; by member turn. Any message of another turn between
+ * them, a command the user ran, or a change of reason or kind ends the run.
+ */
+function quietSeries(timeline: readonly Message[], turns: readonly Turn[], folds: Map<string, TurnFold>, opened: ReadonlySet<string>): Map<string, TurnFold> {
+  const operation = new Map(turns.map(turn => [turn.id, turn.execution?.operation]));
+  const startedAt = new Map<string, number>();
+  type Run = { turnIds: string[]; reason: string; steps: number; key: string };
+  const runs: Run[] = [];
+  let run: Run | null = null;
+  for (const message of timeline) {
+    const fold = folds.get(FOLD_PREFIX + message.turnId);
+    if (fold?.kind !== 'quiet' || userRunOf(message)) { run = null; continue; }
+    if (run?.turnIds.at(-1) === fold.turnId) continue;
+    if (startedAt.has(fold.turnId)) { run = null; continue; }
+    startedAt.set(fold.turnId, message.createdAt);
+    const opening = message.role === 'assistant' ? undefined : message.parts.find(part => part.type === 'text');
+    const key: string = JSON.stringify([operation.get(fold.turnId), opening?.displayText, fold.reason]);
+    if (!run || run.key !== key) { run = { turnIds: [], reason: fold.reason, steps: 0, key }; runs.push(run); }
+    run.turnIds.push(fold.turnId);
+    run.steps += fold.steps;
+  }
+  const byMember = new Map<string, TurnFold>();
+  for (const { turnIds, reason, steps } of runs) {
+    if (turnIds.length < 2) continue;
+    const turnId = SERIES_PREFIX + turnIds[0]!;
+    const series: TurnFold = { turnId, kind: 'quiet', steps, words: '', ms: null, reason, open: opened.has(turnId), series: { turnIds, lastAt: startedAt.get(turnIds.at(-1)!)! } };
+    folds.set(FOLD_PREFIX + turnId, series);
+    for (const member of turnIds) byMember.set(member, series);
+  }
+  return byMember;
 }
 
 /** An agent's last memory pass, as its status reports it. */
@@ -264,9 +303,22 @@ export class AgentTimeline {
   build(timeline: Message[], turns: readonly Turn[], pass: MemoryPass | null | undefined): ShapedTimeline {
     const { timeline: kept, compactions: after } = foldCompactions(timeline, turns);
     const shaped = pass === undefined ? this.#folds.build(kept, turns, openedTurns, wakeFolds) : this.#folds.build(kept, turns, openedTurns);
-    const compactions = joinCompactions(this.#folds.compactions, after);
+    const compactions = seriesCompactions(joinCompactions(this.#folds.compactions, after), this.#folds.folds);
     return { timeline: shaped, folds: this.#folds.folds, compactions, memoryTurnId: pass ? memoryTurn(turns, pass) : null, pass: pass ?? null };
   }
+}
+
+/** A series row carries the compactions of its wakes, in order. */
+function seriesCompactions(compactions: ReadonlyMap<string, CompactionPart[]>, folds: ReadonlyMap<string, TurnFold>): ReadonlyMap<string, CompactionPart[]> {
+  let joined: Map<string, CompactionPart[]> | null = null;
+  for (const fold of folds.values()) {
+    if (!fold.series || fold.open) continue;
+    const parts = fold.series.turnIds.flatMap(turnId => compactions.get(turnId) ?? []);
+    if (parts.length === 0) continue;
+    joined ??= new Map(compactions);
+    joined.set(fold.turnId, parts);
+  }
+  return joined ?? compactions;
 }
 
 /** A turn's own folded compactions, then the automatic ones that followed it. */

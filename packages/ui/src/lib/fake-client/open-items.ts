@@ -4,7 +4,7 @@
  * refusals, shared through `changeOpenItems`. The fake keeps OPEN.md and the
  * archive's lines in memory; it runs no tidy, so its notes stay empty.
  */
-import { changeOpenItems, parseOpenItems, type AgentOpenChange, type AgentOpenState, type RpcParams, type RpcResult } from '@boite/contracts';
+import { AGENT_OPEN_DUE_REFUSAL, changeOpenItems, parseOpenItems, type AgentOpenChange, type AgentOpenState, type RpcParams, type RpcResult } from '@boite/contracts';
 
 const ID_LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
 const today = (): string => new Date().toISOString().slice(0, 10);
@@ -81,6 +81,12 @@ export class FakeOpenItems {
     return this.#refuse('waits: expected user or other');
   }
 
+  /** A due day as the core takes it: a string it checks is a calendar day, or `null` clearing it on an update. */
+  #due(due: unknown, clears: boolean): string | null {
+    if (due === null && clears) return null;
+    return typeof due === 'string' ? due.trim() : this.#refuse(AGENT_OPEN_DUE_REFUSAL);
+  }
+
   list(agentId: string, waiting = false): RpcResult<'agents.open.list'> {
     const file = this.#files.get(agentId);
     const items = parseOpenItems(file ?? '');
@@ -91,17 +97,19 @@ export class FakeOpenItems {
   add(agentId: string, params: RpcParams<'agents.open.add'>): RpcResult<'agents.open.add'> {
     const changed = this.#change(agentId, {
       kind: 'add', id: this.#newId(agentId), state: this.#state(params.waits) ?? 'doing', text: params.text,
+      ...(params.due === undefined ? {} : { due: this.#due(params.due, false)! }),
       ...(params.blockedBy === undefined ? {} : { blockedBy: params.blockedBy }), ...(params.see === undefined ? {} : { see: params.see }),
     });
     return { item: changed.item, path: this.#path(agentId), count: parseOpenItems(changed.file).length };
   }
 
   update(agentId: string, params: RpcParams<'agents.open.update'>): RpcResult<'agents.open.update'> {
-    if (params.text === undefined && params.waits === undefined && params.blockedBy === undefined && params.see === undefined) this.#refuse('agents.open.update: give the new text, waits, blockedBy or see');
+    if (params.text === undefined && params.waits === undefined && params.due === undefined && params.blockedBy === undefined && params.see === undefined) this.#refuse('agents.open.update: give the new text, waits, due, blockedBy or see');
     const changed = this.#change(agentId, {
       kind: 'update', id: params.id,
       ...(params.text === undefined ? {} : { text: params.text }),
       ...(params.waits === undefined ? {} : { state: this.#state(params.waits) ?? 'doing' }),
+      ...(params.due === undefined ? {} : { due: this.#due(params.due, true) }),
       ...(params.blockedBy === undefined ? {} : { blockedBy: params.blockedBy }),
       ...(params.see === undefined ? {} : { see: params.see }),
     });

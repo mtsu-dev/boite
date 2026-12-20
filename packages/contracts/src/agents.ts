@@ -18,7 +18,7 @@ import type { IncidentAction, IncidentPriority, IncidentStatus } from './inciden
  * is a persona, a brain folder (AGENTS.md, MEMORY.md, skills/), a clock
  * (routines), a desk of the threads it runs or watches, and wakes: turns the
  * core starts on its thread when a routine is due or something happens in its
- * projects. A wake that needs nothing from the user ends its answer with a line
+ * projects. A wake with nothing new answers with a single line
  * `[quiet] <what it checked>`; clients fold that turn and nothing is unread.
  */
 export interface AgentRuntimeConfig {
@@ -164,9 +164,9 @@ export interface AgentCheckpoint {
 export const AGENT_MORNING_TIME = '09:00';
 /** The name and prompt of the morning brief Boite gives a new mochi (`AgentRoutine.builtin`). */
 export const AGENT_MORNING_NAME = 'Morning brief';
-export const AGENT_MORNING_PROMPT = 'Morning brief: at most three short lines, in the user\'s language. "For you": what waits on the user first (a decision, a merge, an answer it needs). '
+export const AGENT_MORNING_PROMPT = 'Morning brief: at most three short lines, in the user\'s language. "For you": start with overdue items, deadlines today, decisions and blockers. '
   + '"Moved": what changed since yesterday in your projects (pull requests, threads, CI), from `boite threads` and your desk. "I suggest": one action. '
-  + 'Check what you name. If nothing waits and nothing moved, end with `[quiet] <what you checked>` and send nothing else.';
+  + 'Check what you name. If nothing waits and nothing moved, reply with only `[quiet] <what you checked>`.';
 /**
  * How a mochi marks something useful it found by itself, unasked: the first
  * line of its message opens with this, then what it found. The core reads it
@@ -787,11 +787,12 @@ export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
   /**
    * `boite mochi open add`: one item, with a new id, starting OPEN.md when
    * there is none. `waits` says who it waits for; left out, it is in
-   * progress. Only the mochi (its own thread) and the owner write the list.
+   * progress. `due`: a calendar day, YYYY-MM-DD. Only the mochi (its own
+   * thread) and the owner write the list.
    */
-  'agents.open.add': { params: { threadId?: string; agentId?: string; text: string; waits?: 'user' | 'other'; blockedBy?: string; see?: string }; result: { item: AgentOpenItem; path: string; count: number } };
-  /** `boite mochi open update <id>`: what it gives replaces; `waits: null` puts it back in progress, `null` clears `blockedBy` or `see`. */
-  'agents.open.update': { params: { threadId?: string; agentId?: string; id: string; text?: string; waits?: 'user' | 'other' | null; blockedBy?: string | null; see?: string | null }; result: { item: AgentOpenItem; path: string } };
+  'agents.open.add': { params: { threadId?: string; agentId?: string; text: string; waits?: 'user' | 'other'; due?: string; blockedBy?: string; see?: string }; result: { item: AgentOpenItem; path: string; count: number } };
+  /** `boite mochi open update <id>`: what it gives replaces; `waits: null` puts it back in progress, `null` clears `due`, `blockedBy` or `see`. */
+  'agents.open.update': { params: { threadId?: string; agentId?: string; id: string; text?: string; waits?: 'user' | 'other' | null; due?: string | null; blockedBy?: string | null; see?: string | null }; result: { item: AgentOpenItem; path: string } };
   /** `boite mochi open close <id>`: the item leaves the list for `memories-archive.md`, dated, where `agents.memory.recall` finds it. */
   'agents.open.close': { params: { threadId?: string; agentId?: string; id: string; reason?: string }; result: { item: AgentOpenItem; archive: string; count: number } };
   /** The notes of the mochi's last nightly tidies, newest first, and whether the tidy is on. From its own thread, a paired device or the owner. */
