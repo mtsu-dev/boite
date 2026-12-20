@@ -12,7 +12,7 @@ Look at the machine name before changing a setting for its agents.
 | [Session import](conversations.md#import-a-claude-code-or-codex-session) opens an existing Claude Code or Codex session. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
 | [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
 | [Design canvas](design.md) opens artboards in the panel. | [Choices you didn't ask for](#choices-you-didnt-ask-for) puts a note under an answer when the agent picked something for you. |
-| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Incidents](panel.md#incidents) lets you and your agents track problems by project. |
+| [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Incidents](panel.md#incidents) shows problems across projects and the reports each agent created or resolved. |
 | [Project categories](#project-categories) sorts your projects into folds you name, in the custom order. | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 
 ## Where they exist

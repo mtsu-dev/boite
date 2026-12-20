@@ -66,6 +66,19 @@ so a thread of project B never reaches project A. The actor stays the mochi's
 conversation. The CLI passes it with `--project <id>` on `boite report` and
 `boite incidents`.
 
+## All projects
+
+The Incidents page reads the projects each connected Store can see when
+that machine has Incidents enabled. The page uses the existing paginated
+`incidents.list` call with at most four concurrent reads per machine and one
+`incidents.changed` listener per machine. The listener starts before the first
+read. A failed read leaves the other projects visible and offers a retry.
+
+The page keeps the machine, project and incident number together. Updates
+and links to a conversation go to the Store that supplied the row. A new
+report needs a destination project. The right panel still requests only
+the current agent's participation.
+
 ## Mentions
 
 `!123` in a message names incident 123 of the conversation's project

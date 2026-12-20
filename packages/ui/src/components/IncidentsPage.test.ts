@@ -1,14 +1,25 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { followDesktopOf } from '../lib/experiments';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { workspace } from '../lib/workspace.svelte';
+import IncidentsEntry from './IncidentsEntry.svelte';
 import IncidentsSurface from './IncidentsSurface.svelte';
 import IncidentsPage from './IncidentsPage.svelte';
 
 let app: ReturnType<typeof mount> | undefined;
-const store = new Store();
-const client = new FakeClient({ delayMs: 0, incidentsDemo: true });
+let store: Store;
+let client: FakeClient;
+
+async function connect() {
+  store = new Store();
+  client = new FakeClient({ delayMs: 0, incidentsDemo: true });
+  followDesktopOf(store);
+  store.attach(client);
+  await store.connect();
+}
+
 const ids = (testId: string) => Array.from(document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`), node => node.dataset.id);
 const rendered = (selector: string) => new Promise<void>(resolve => {
   const observer = new MutationObserver(check);
@@ -24,6 +35,7 @@ const rendered = (selector: string) => new Promise<void>(resolve => {
 
 afterEach(async () => {
   if (app) await unmount(app);
+  vi.restoreAllMocks();
   store.detach();
   client.close();
   followDesktopOf(null);
@@ -31,9 +43,7 @@ afterEach(async () => {
 });
 
 test('the agent panel opens a resolved incident on the full project page', async () => {
-  followDesktopOf(store);
-  store.attach(client);
-  await store.connect();
+  await connect();
   await store.open('t-trace');
   app = mount(IncidentsSurface, { target: document.body, props: { store } });
   await rendered('[data-testid=agent-incident]');
@@ -53,4 +63,57 @@ test('the agent panel opens a resolved incident on the full project page', async
   flushSync();
   expect(document.querySelector('[data-testid=incident-ask]')).toBeNull();
   expect(document.querySelector('[data-testid=incident-resolve]')).not.toBeNull();
+});
+
+test('the top-level entry opens all projects without an open conversation and keeps numbers local', async () => {
+  await connect();
+  app = mount(IncidentsEntry, { target: document.body, props: { store } });
+  document.querySelector<HTMLButtonElement>('[data-testid=global-incidents]')!.click();
+  expect(store.page).toBe('incidents');
+  expect(store.incidentPage?.projectId).toBeNull();
+  await unmount(app);
+  app = mount(IncidentsPage, { target: document.body, props: { store, projectId: null, onopenthread() {} } });
+  await vi.waitFor(() => expect(ids('incident-row')).toHaveLength(4));
+  expect(ids('incident-row')).toEqual(['1', '1', '2', '3']);
+  const notes = document.querySelector<HTMLButtonElement>('[data-testid=incident-row][data-project="p-notes"]')!;
+  notes.click();
+  flushSync();
+  expect(document.querySelector('[data-testid=incident-fiche] h3')?.textContent).toContain('edited notes');
+  expect(document.querySelectorAll('[data-testid=incident-row][aria-current]')).toHaveLength(1);
+  document.querySelector<HTMLButtonElement>('[data-testid=incident-claim]')!.click();
+  await rendered('[data-project="p-notes"][data-status="in_progress"]');
+  expect(document.querySelector('[data-project="p-boite"][data-id="1"]')?.getAttribute('data-status')).toBe('open');
+  await client.call('incidents.create', { projectId: 'p-notes', title: 'Preview stuck', priority: 'P0' });
+  await rendered('[data-project="p-notes"][data-id="2"]');
+  expect(ids('incident-row')).toHaveLength(5);
+});
+
+test('same project and incident ids on two machines route actions to the selected owner', async () => {
+  await connect();
+  const remote = new Store();
+  const other = new FakeClient({ delayMs: 0, incidentsDemo: true });
+  remote.attach(other);
+  await remote.connect();
+  try {
+    vi.spyOn(workspace, 'machinesOr').mockReturnValue([
+      { id: 'home', label: 'Home', store },
+      { id: 'away', label: 'Away', store: remote }
+    ]);
+    store.showIncidents();
+    app = mount(IncidentsPage, { target: document.body, props: { store, projectId: null, onopenthread() {} } });
+    await vi.waitFor(() => expect(ids('incident-row')).toHaveLength(8));
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('[data-project="p-notes"]')];
+    rows.find(row => row.textContent?.includes('Away'))!.click();
+    flushSync();
+    document.querySelector<HTMLButtonElement>('[data-testid=incident-claim]')!.click();
+    await rendered('[data-project="p-notes"][data-status="in_progress"]');
+    expect((await other.call('incidents.list', { projectId: 'p-notes' })).incidents[0]?.status).toBe('in_progress');
+    expect((await client.call('incidents.list', { projectId: 'p-notes' })).incidents[0]?.status).toBe('open');
+    remote.settings = { ...remote.settings!, incidents: false };
+    await vi.waitFor(() => expect(ids('incident-row')).toHaveLength(4));
+    expect(document.querySelector('[data-testid=incident-fiche]')).toBeNull();
+  } finally {
+    remote.detach();
+    other.close();
+  }
 });

@@ -9,7 +9,7 @@ export function settingsOrigin(active: () => Store, mobile: () => boolean) {
     const store = active();
     const target = store.incidentPage;
     if (from === 'agents') store.showAgents();
-    else if (from === 'incidents' && target && experimentOn('incidents')) store.showIncidents(target.projectId, target.incidentId);
+    else if (from === 'incidents' && target && experimentOn('incidents')) store.showIncidents(target.projectId, target.incidentId, target);
     else if (from === 'home') store.showHome();
     else store.showChat();
   }

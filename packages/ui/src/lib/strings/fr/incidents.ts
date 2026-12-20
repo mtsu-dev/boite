@@ -3,6 +3,10 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   incidents: {
+    allProjects: 'Tous les projets',
+    chooseProject: 'Choisir un projet',
+    unavailable: 'Aucune machine connectée ne peut afficher ces incidents.',
+    incomplete: 'Certains projets n’ont pas pu être chargés',
     projectPage: 'Incidents du projet',
     thisAgent: 'Cet agent',
     noneHere: 'Cet agent n’a encore créé ni résolu d’incident.',

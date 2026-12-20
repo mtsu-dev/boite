@@ -2,7 +2,9 @@
   import { ArrowLeft, Circle, CircleCheck, CircleDot, MessageSquare, Plus, Search, X } from '@lucide/svelte';
   import type { IncidentAction, IncidentPriority } from '@boite/contracts';
   import { untrack } from 'svelte';
-  import { IncidentList } from '../lib/incident-list.svelte';
+  import { IncidentBoard, type IncidentRow } from '../lib/incident-board.svelte';
+  import { workspace } from '../lib/workspace.svelte';
+  import ChoiceSelect from './ChoiceSelect.svelte';
   import { ago } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -16,16 +18,19 @@
     matchesFilter,
     parseTags,
     sortIncidents,
-    upsertIncident,
     type Incident,
     type IncidentFilter
   } from '../lib/incidents';
 
-  let { store, projectId, onopenthread }: { store: Store; projectId: string; onopenthread: () => void } = $props();
-  const projectName = $derived(store.projects.find(project => project.id === projectId)?.name);
-  const list = untrack(() => new IncidentList(store, projectId));
-  const incidents = $derived(list.items);
-  const phase = $derived(list.phase);
+  let { store, projectId, onopenthread }: { store: Store; projectId: string | null; onopenthread: () => void } = $props();
+  const board = untrack(() => new IncidentBoard(store, projectId));
+  const global = $derived(projectId === null);
+  const projects = $derived(board.sources.map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
+  const projectFilter = $derived(store.incidentPage?.filter ?? '');
+  const incidents = $derived(projectFilter ? board.rows.filter(row => row.source.id === projectFilter) : board.rows);
+  const selectedSource = $derived(store.incidentPage?.source);
+  let destination = $state('');
+  const target = $derived(board.sources.find(source => source.id === destination));
   const selected = $derived(store.incidentPage?.incidentId);
   let filter = $state<IncidentFilter>(untrack(() => ({ ...DEFAULT_FILTER, state: selected ? 'all' : 'active' })));
   let cursor = $state(0);
@@ -41,7 +46,8 @@
   const counts = $derived(countIncidents(incidents, filter));
   const tags = $derived(incidentTags(incidents));
   const shown = $derived(sortIncidents(incidents.filter((incident) => matchesFilter(incident, filter))));
-  const open = $derived(selected === undefined ? null : (incidents.find((incident) => incident.id === selected) ?? null));
+  const open = $derived(selected === undefined ? null : (board.rows.find(row =>
+    row.id === selected && (!global || row.source.id === selectedSource)) ?? null));
   const filtered = $derived(filter.priority !== null || filter.tag !== null || filter.reporter !== null || filter.query.trim() !== '');
   const headParts = $derived([
     ...(counts.urgent ? [{ text: counts.urgent === 1 ? strings.incidents.headUrgentOne : fill(strings.incidents.headUrgent, { count: String(counts.urgent) }), urgent: true }] : []),
@@ -55,14 +61,22 @@
   // Back and Forward can also change the selection without calling show().
   $effect(() => {
     void selected;
+    void selectedSource;
     asking = null;
   });
 
-  function show(id: number | undefined): void {
+  function show(row?: IncidentRow, scope = projectFilter): void {
     asking = null;
     notice = null;
     composing = false;
-    store.showIncidents(projectId, id);
+    store.showIncidents(projectId, row?.id, global ? { source: row?.source.id, filter: scope || undefined } : undefined);
+  }
+
+  function newIncident(): void {
+    const next = !composing;
+    show();
+    if (next) destination = projectFilter || (projects.length === 1 ? projects[0]!.id : '');
+    composing = next;
   }
 
   function priorityName(priority: IncidentPriority): string {
@@ -74,28 +88,29 @@
     return fill(strings.incidents.actions[action], { name, to: label });
   }
 
-  async function update(incident: Incident, patch: { status?: Incident['status']; assign?: 'self' | null; resolution?: string; note?: string }): Promise<void> {
-    const client = store.client;
+  async function update(incident: IncidentRow, patch: { status?: Incident['status']; assign?: 'self' | null; resolution?: string; note?: string }): Promise<void> {
+    const { machine, list, projectId } = incident.source;
+    const client = machine.store.client;
     if (!client || busy) return;
     busy = true;
     try {
       const next = await client.call('incidents.update', { projectId, incidentId: incident.id, ...patch });
-      list.items = upsertIncident(incidents, next);
-      if (selected === incident.id) asking = null;
+      list.put(next);
+      if (open?.source.id === incident.source.id && selected === incident.id) asking = null;
     } catch (error) {
-      store.reportError(error);
+      machine.store.reportError(error);
     } finally {
       busy = false;
     }
   }
 
-  function act(incident: Incident, action: 'claim' | 'release' | 'resolve' | 'reopen'): void {
+  function act(incident: IncidentRow, action: 'claim' | 'release' | 'resolve' | 'reopen'): void {
     if (action === 'claim') void update(incident, { assign: 'self' });
     else if (action === 'release') void update(incident, { assign: null });
     else asking = { kind: action, text: '' };
   }
 
-  function confirm(incident: Incident): void {
+  function confirm(incident: IncidentRow): void {
     if (!asking) return;
     const text = asking.text.trim();
     if (asking.kind === 'resolve') {
@@ -105,20 +120,22 @@
   }
 
   async function create(): Promise<void> {
-    const client = store.client;
+    if (!target) return;
+    const source = target;
+    const client = source.machine.store.client;
     const title = draft.title.trim();
     if (!client || !title || busy) return;
     busy = true;
     try {
-      const answer = await client.call('incidents.create', { projectId, title, body: draft.body.trim() || undefined, priority: draft.priority, tags: parseTags(draft.tags) });
-      list.items = upsertIncident(incidents, answer.incident);
+      const answer = await client.call('incidents.create', { projectId: source.projectId, title, body: draft.body.trim() || undefined, priority: draft.priority, tags: parseTags(draft.tags) });
+      source.list.put(answer.incident);
       notice = answer.duplicate ? fill(strings.incidents.duplicate, { id: String(answer.incident.id) }) : null;
       draft = { title: '', body: '', priority: 'P2', tags: '' };
       composing = false;
       filter = { ...DEFAULT_FILTER };
-      store.showIncidents(projectId, answer.incident.id);
+      store.showIncidents(projectId, answer.incident.id, global ? { source: source.id, filter: projectFilter ? source.id : undefined } : undefined);
     } catch (error) {
-      store.reportError(error);
+      source.machine.store.reportError(error);
     } finally {
       busy = false;
     }
@@ -127,6 +144,7 @@
   /** j and k or the arrows move, Enter opens, / searches, Escape steps back. Typing in a field is left alone. */
   function keys(event: KeyboardEvent): void {
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+    if (event.defaultPrevented || (event.target instanceof Element && event.target.closest('[role="menu"]'))) return;
     if (event.key === 'Escape') {
       if (asking) asking = null;
       else if (composing) composing = false;
@@ -141,7 +159,7 @@
     if (open || !shown.length) return;
     if (event.key === 'j' || event.key === 'ArrowDown') cursor = Math.min(shown.length - 1, cursor + 1);
     else if (event.key === 'k' || event.key === 'ArrowUp') cursor = Math.max(0, cursor - 1);
-    else if (event.key === 'Enter' && shown[cursor]) show(shown[cursor]!.id);
+    else if (event.key === 'Enter' && shown[cursor]) show(shown[cursor]);
     else return;
     event.preventDefault();
     root?.focus({ preventScroll: true });
@@ -155,21 +173,40 @@
     <button class="ghost icon-button leave" type="button" aria-label={strings.common.close} onclick={() => store.showChat()} data-testid="incidents-close"><ArrowLeft size={17} /></button>
     <div class="heading">
       <h1>{strings.rightPanel.incidents}</h1>
-      <span class="project">{projectName}</span>
+      {#if global}
+        <div class="scope">
+          <ChoiceSelect label={strings.incidents.chooseProject} testid="incidents-project-filter" optionTestid={() => 'incidents-project-option'}
+            options={[{ id: '', name: strings.incidents.allProjects }, ...projects]} value={projectFilter}
+            onpick={id => { show(undefined, id); cursor = 0; }} />
+        </div>
+      {:else}
+        <span class="project">{projects[0]?.name}</span>
+        <button type="button" class="ghost all-projects" onclick={() => store.showIncidents()}>{strings.incidents.allProjects}</button>
+      {/if}
     </div>
     <span class="head-line" data-testid="incidents-head">
       {#each headParts as part (part.text)}<span class:urgent={part.urgent}>{part.text}</span>{/each}
     </span>
-    <button type="button" class="primary new" aria-label={strings.incidents.new} aria-expanded={composing} data-testid="incidents-new" onclick={() => { const next = !composing; show(undefined); composing = next; }}>
+    <button type="button" class="primary new" aria-label={strings.incidents.new} aria-expanded={composing} data-testid="incidents-new" disabled={!projects.length} onclick={newIncident}>
       <Plus size={15} strokeWidth={1.75} /><span>{strings.incidents.new}</span>
     </button>
   </header>
   {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-  {#if selected && !open && phase === 'ready'}<p class="notice" role="status">{strings.incidents.missing}</p>{/if}
+  {#if board.failed.length}
+    <p class="notice" role="status">{global ? strings.incidents.incomplete : strings.incidents.failed}
+      <button type="button" class="ghost" onclick={() => { for (const feed of board.failed) feed.list.reload++; }}>{strings.incidents.retry}</button>
+    </p>
+  {/if}
+  {#if selected && !open && !board.loading && !board.failed.length}<p class="notice" role="status">{strings.incidents.missing}</p>{/if}
   <div class="columns" class:detail={!!open}>
     <div class="incidents">
     {#if composing}
       <form class="compose" onsubmit={(event) => { event.preventDefault(); void create(); }} data-testid="incident-form">
+        {#if global}
+          <ChoiceSelect label={strings.incidents.chooseProject} testid="incident-destination" optionTestid={() => 'incident-destination-option'}
+            options={[{ id: '', name: strings.incidents.chooseProject, disabled: true }, ...projects]} value={target?.id ?? ''}
+            onpick={id => destination = id} />
+        {/if}
         <!-- svelte-ignore a11y_autofocus -->
         <input type="text" placeholder={strings.incidents.titleLabel} aria-label={strings.incidents.titleLabel} maxlength="200" autofocus bind:value={draft.title} data-testid="incident-title" />
         <textarea rows="2" placeholder={strings.incidents.bodyLabel} aria-label={strings.incidents.bodyLabel} bind:value={draft.body}></textarea>
@@ -183,7 +220,7 @@
         </div>
         <div class="ask-row">
           <button type="button" class="ghost" onclick={() => (composing = false)}>{strings.incidents.cancel}</button>
-          <button type="submit" class="primary" disabled={busy || !draft.title.trim()} data-testid="incident-create">{strings.incidents.create}</button>
+          <button type="submit" class="primary" disabled={busy || !target || !draft.title.trim()} data-testid="incident-create">{strings.incidents.create}</button>
         </div>
       </form>
     {/if}
@@ -218,23 +255,25 @@
       {/if}
     </div>
 
-    {#if phase === 'loading' && incidents.length === 0}
-      <p class="empty">{strings.incidents.loading}</p>
-    {:else if phase === 'failed'}
-      <p class="empty">{strings.incidents.failed} <button type="button" class="ghost" onclick={() => list.reload++}>{strings.incidents.retry}</button></p>
-    {:else if shown.length === 0}
+    {#if board.loading}<p class="loading" role="status">{strings.incidents.loading}</p>{/if}
+    {#if !board.loading && (projectFilter && !projects.some(option => option.id === projectFilter) || !board.feeds.length)}
+      <p class="empty">{strings.incidents.unavailable}
+        {#if projectFilter}<button type="button" class="ghost" onclick={() => show(undefined, '')}>{strings.incidents.allProjects}</button>{/if}
+      </p>
+    {:else if shown.length === 0 && !board.loading && !board.failed.length}
       <p class="empty" data-testid="incidents-empty">{filtered ? strings.incidents.emptyFiltered : filter.state === 'resolved' ? strings.incidents.emptyResolved : strings.incidents.emptyActive}</p>
     {:else}
       <ul class="rows">
-        {#each shown as incident, index (incident.id)}
+        {#each shown as incident, index (JSON.stringify([incident.source.id, incident.id]))}
           <li>
-            <button type="button" class="row" class:cursor={index === cursor} aria-current={incident.id === selected ? 'true' : undefined} data-id={incident.id} data-row={index} data-status={incident.status} data-testid="incident-row" onclick={() => show(incident.id)} onfocus={() => (cursor = index)}>
+            <button type="button" class="row" class:cursor={index === cursor} aria-current={incident === open ? 'true' : undefined} data-project={incident.projectId} data-id={incident.id} data-row={index} data-status={incident.status} data-testid="incident-row" onclick={() => show(incident)} onfocus={() => (cursor = index)}>
               <span class="ring" data-status={incident.status} title={strings.incidents.status[incident.status]}>
                 {#if incident.status === 'resolved'}<CircleCheck size={14} strokeWidth={1.75} />{:else if incident.status === 'in_progress'}<CircleDot size={14} strokeWidth={1.75} />{:else}<Circle size={14} strokeWidth={1.75} />{/if}
               </span>
               <span class="main">
                 <span class="line"><span class="number">!{incident.id}</span><span class="title">{incident.title}</span></span>
                 <span class="meta line">
+                  {#if global}<span class="origin">{incident.source.name}</span>{/if}
                   {#each incident.tags.slice(0, 3) as tag (tag)}<span class="tag">{tag}</span>{/each}
                   <span class="who">{incident.resolution?.by.label ?? incident.assignee?.label ?? incident.reporter.label}</span>
                   {#if incident.machine}<span class="machine">{incident.machine}</span>{/if}
@@ -254,7 +293,7 @@
     </div>
     {#if open}
       {@const incident = open}
-      {#key incident.id}
+      {#key JSON.stringify([incident.source.id, incident.id])}
     <article class="fiche" data-testid="incident-fiche" data-status={incident.status}>
       <button type="button" class="ghost back" onclick={() => show(undefined)} data-testid="incident-back">
         <ArrowLeft size={14} strokeWidth={1.75} /><span>{strings.incidents.back}</span>
@@ -273,10 +312,10 @@
           {#if incident.assignee && incident.status !== 'resolved'}<span>{fill(strings.incidents.takenBy, { name: incident.assignee.label })}</span>{/if}
           {#if incident.machine}<span>{fill(strings.incidents.onMachine, { machine: incident.machine })}</span>{/if}
           {#if incident.reports > 1}<span>{fill(strings.incidents.reports, { count: String(incident.reports) })}</span>{/if}
-          {#if projectName}<span>{fill(strings.incidents.project, { name: projectName })}</span>{/if}
+          <span>{fill(strings.incidents.project, { name: incident.source.name })}</span>
         </p>
         {#if incident.threadId}
-          <button type="button" class="ghost thread-link" onclick={() => { onopenthread(); void store.open(incident.threadId!); }} data-testid="incident-thread">
+          <button type="button" class="ghost thread-link" onclick={() => { onopenthread(); void workspace.select(incident.source.machine.store, incident.threadId!); }} data-testid="incident-thread">
             <MessageSquare size={13} strokeWidth={1.75} /><span>{strings.incidents.openThread}</span>
           </button>
         {/if}
@@ -340,8 +379,12 @@
   .page-head, .columns { width: 100%; max-width: 1160px; margin-inline: auto; }
   .page-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-5) var(--space-5) var(--space-4); }
   .heading, .new { display: flex; align-items: center; gap: var(--space-2); }
-  .heading { flex: 1; min-width: 0; align-items: baseline; }
+  .heading { flex: 1; min-width: 0; align-items: center; }
   h1 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
+  .scope { min-width: 0; max-width: 100%; }
+  .origin { flex: none; max-width: 45%; text-overflow: ellipsis; overflow: hidden; color: var(--color-foreground); }
+  .loading, .all-projects { font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  .loading { margin: 0; padding: var(--space-2); }
   .project { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .new, .leave { flex: none; }
   .head-line { gap: var(--space-3); }
@@ -359,6 +402,7 @@
     .page-head { padding: var(--space-3); gap: var(--space-2); }
   }
   @container register (max-width: 460px) {
+    .heading { flex-wrap: wrap; }
     .new span { display: none; }
     .new { width: var(--control-touch); justify-content: center; padding: 0; }
   }

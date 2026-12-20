@@ -55,7 +55,7 @@ export function matchesFilter(incident: Incident, filter: IncidentFilter): boole
 }
 
 /** Active ones first, the most urgent first, then the newest; resolved ones by when they were resolved. */
-export function sortIncidents(incidents: readonly Incident[]): Incident[] {
+export function sortIncidents<T extends Incident>(incidents: readonly T[]): T[] {
   const rank = (incident: Incident) => (incident.status === 'resolved' ? 1 : 0);
   return [...incidents].sort(
     (a, b) =>

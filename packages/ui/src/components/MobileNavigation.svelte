@@ -2,6 +2,7 @@
   import { appMark } from '../lib/app-update.svelte';
   import { needsYou, rowAsks } from '../lib/status-order';
   import { tick, untrack } from 'svelte';
+  import IncidentsEntry from './IncidentsEntry.svelte';
   import WindowList from './WindowList.svelte';
   import ListDay from './ListDay.svelte';
   import { dayDate } from '../lib/day-breaks';
@@ -275,7 +276,7 @@
   });
   function leaveIncidents() {
     const page = store.incidentPage;
-    if (page?.incidentId) store.showIncidents(page.projectId);
+    if (page?.incidentId) store.showIncidents(page.projectId, undefined, { filter: page.filter });
     else store.showChat();
   }
   $effect(() => {
@@ -508,6 +509,7 @@
       <!-- Only on screen: kept under a page, its pairing would answer the page's own (Machines) and leave it. -->
       {#if listShown}<MobileConnect {store} onpaired={() => show('threads')} />{/if}
     {:else}
+    {#if listScreen === 'threads' && !searching}<IncidentsEntry {store} />{/if}
     <!-- Recent's filters are the display menu's, counted on its button: the list starts with its rows. -->
     {#snippet threadRow(row: typeof rows[number], grouped = false, helpers: typeof rows = [])}
       <!-- Activity: the row's verb is its own, else the first asking sub-agent's, which opens that sub-agent (ActivityRow.svelte). -->
