@@ -68,8 +68,8 @@
   }
 
   /**
-   * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' countdown
-   * (the ring's fill stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
+   * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' percentage
+   * (the gauge stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
    * glyph's shoulder; 5, the work at hand goes altogether. Steps 1 to 4 stay in their name cards and labels. Measured,
    * since which buttons show varies by machine.
    */
@@ -289,8 +289,7 @@
   .slot[data-slot="whip"] :global(svg path) { transform: translateY(-1.5px); }
   .sidebar-foot :global(.machines .trigger) { width: var(--foot-btn); height: var(--foot-btn); }
   .sidebar-foot :global(.machines .trigger svg) { width: 17px; height: 17px; }
-  .sidebar-foot :global(.limits .trigger svg:not(.ring)) { width: 17px; height: 17px; }
-  .sidebar-foot :global(.limits .ring) { width: 19px; height: 19px; }
+  .sidebar-foot :global(.limits .trigger svg) { width: 17px; height: 17px; }
   .sidebar-foot :global(.machines:not(:has(.trigger))) { display: none; }
   .status:not(:has(:global(.trigger))) { display: none; }
   .extra:not(:has(:global(button))) { display: none; }
@@ -303,7 +302,7 @@
   .sidebar-foot :global(.machines .name) { display: none; }
 
   /* Every number in the foot sits beside its glyph on the glyph's centre line, in one face and size: Activity's
-     waiting count, the work at hand and the limits' countdown (LimitsButton.svelte) read as one row. */
+     waiting count, the work at hand and the limits' percentage (LimitsButton.svelte) read as one row. */
   .sidebar-foot { --foot-figure: var(--text-xs); }
   .sidebar-foot .foot-btn.counted { width: auto; gap: 5px; padding: 0 7px 0 6px; }
   .count, .work-slot :global(button.trigger) {
@@ -374,7 +373,7 @@
     .sidebar-foot { --foot-btn: 28px; margin-inline: 6px; }
   }
   /* Too little room (`tight`): the narrowest list keeps 32 px buttons (controls.css). */
-  .t1 :global(.limits .countdown) { display: none; }
+  .t1 :global(.limits .percentage) { display: none; }
   .t1 :global(.limits.counting .trigger) { width: var(--foot-btn); padding: 0; }
   .t2 .part.helpers:not(:only-child) { display: none; }
   .t3 .foot-btn.counted { gap: 4px; padding: 0 4px 0 3px; }

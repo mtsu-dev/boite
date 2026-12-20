@@ -8,7 +8,7 @@
   import QuotaWindow from './QuotaWindow.svelte';
   import { fill, strings } from '../lib/strings';
   import { creditBalance, exactTime, quotaResetTime, quotaWindowName, tenth } from '../lib/format';
-  import { quotaAccountName, quotaCredits, quotaTone, remainingPercent } from '../lib/quota-reader.svelte';
+  import { headlineCredits, quotaAccountName, quotaTone, remainingPercent } from '../lib/quota-reader.svelte';
   import { shownWindows } from '../lib/quota-display';
   import { QuotaReorder } from '../lib/quota-reorder.svelte';
 
@@ -52,11 +52,9 @@
     {@const shown = shownWindows(row)}
     {@const windows = shown.primary ? [shown.primary, ...shown.others] : []}
     {@const used = shown.primary?.usedPercent ?? null}
-    {@const drained = row.windows.some((limit) => quotaTone(limit.usedPercent) === 'out')}
     {@const stale = windows.length > 0 && (row.status === 'unavailable' || row.error !== null)}
     {@const reset = shown.primary?.resetsAt ?? null}
-    {@const credits = quotaCredits(row)}
-    {@const paid = credits !== null && drained}
+    {@const credits = headlineCredits(row)}
     {@const outsideMost = mostOutside(windows)}
     {@const percent = credits?.kind === 'budget' ? Math.max(0, Math.min(100, credits.remaining! / credits.limit! * 100)) : null}
     <article data-testid="quota-provider" data-provider={row.providerId} data-account-id={row.accountId} class:current={row.accountId === current} class:expanded={expanded === row.accountId} class:dragging={reorder.dragging === row.accountId}>
@@ -71,10 +69,10 @@
             <span class="headline">
               <span class="name ui-label" title={name}><PrivateText text={name} /></span>
               {#if row.accountId === current}<span class="here" data-testid="quota-current">{strings.quotas.thisThread}</span>{/if}
-              {#if !paid}<span class="amount ui-label" class:low={used !== null && quotaTone(used) !== 'ok'} title={shown.primary ? quotaWindowName(shown.primary.label) : undefined} data-testid="quota-headline">{used === null ? strings.quotas.noReading : left(used)}</span>{/if}
+              {#if !credits}<span class="amount ui-label" class:low={used !== null && quotaTone(used) !== 'ok'} title={shown.primary ? quotaWindowName(shown.primary.label) : undefined} data-testid="quota-headline">{used === null ? strings.quotas.noReading : left(used)}</span>{/if}
               {#if windows.length}<ChevronDown size={12} />{/if}
             </span>
-            {#if paid && credits}
+            {#if credits}
               <span class="paid" data-testid="quota-credits">
                 <span class="paid-label ui-label">{credits.enabled === true ? strings.quotas.usingCredits : strings.quotas.creditRemaining}</span>
                 <strong class="paid-amount ui-label">{credits.kind === 'balance' ? fill(strings.quotas.creditBalance, { count: creditBalance(credits.remaining!) }) : percent! < 0.1 ? `<${tenth(0.1)}%` : `${tenth(percent!)}%`}</strong>
@@ -99,7 +97,7 @@
       </div>
       {#if outsideMost && expanded !== row.accountId}{@render outsideLine(outsideMost)}{/if}
       {#if row.source === 'observation' && row.checkedAt !== null}<p class="caption">{fill(strings.quotas.observed, { time: exactTime(row.checkedAt) })}</p>{/if}
-      {#if !paid}<div class="extras"><QuotaExtras {row} compact /></div>{/if}
+      {#if !credits}<div class="extras"><QuotaExtras {row} compact /></div>{/if}
       {#if row.error}<p class="error" role="status">{row.error}</p>{/if}
       {#if expanded === row.accountId}
         <div class="details" id={`usage-${row.accountId}`}>

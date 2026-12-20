@@ -81,12 +81,8 @@ export const strings = {
     glance: 'Account limits',
     /** The glance's tag on the account the open thread runs on. */
     thisThread: 'This conversation',
-    /** The list column's limits line: whose limit it reads, the account named where its provider has several. */
-    lineLeft: '{percent}% of {provider}\'s {window} limit left',
+    percentage: '{percent}%',
     lineLeftAccount: '{percent}% of {provider}\'s {window} limit left on {account}',
-    /** Nothing left on any account that could serve: whose limit. The rail's card adds the wait under it (app.rail.limitsBack). */
-    lineOut: '{provider}\'s {window} limit is used up',
-    lineOutAll: 'Every {provider} account is out',
     /** The popover's way to the Limits page in Settings. */
     allLimits: 'Limits page',
     /** A read of the limits failed; the core's reason follows. */
