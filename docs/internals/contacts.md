@@ -1327,6 +1327,24 @@ human mail (7 days from a contact whose group has a Mochis host,
 [Group to group](#group-to-group)), 6 hours for a request answer. A tool-free thread (echo in default
 mode) reads it at once and takes the hold below.
 
+The asking thread's own core can end an ask before any contact decided: the
+Mochis host stayed unreachable for 7 days, no machine of the group hosts the
+Contacts mochi, the member that holds the contact refused it, left or joined
+the group again, the ask failed the core's own checks, or it stayed undelivered
+for 7 days. That notice, "Your request <id> was not sent: <reason>" (or
+"<name>'s Boite refused your request: <reason>" when a machine of the group
+relays it), holds only the words of Boite and of the owner's own machines. It
+carries no `contact`, so its thread reads it at once like any notice: it is
+never held mail, lists nowhere for the owner and holds no tool. The core
+decides this from its own request record only: `ownEnd`, set where `host-asks.ts`
+`#refuse` or `requests.ts` `expire` ended the ask, or taken from the sealed
+`contact.hand` answer of the group machine that ended it, for a refusal with no
+decider. A letter from another core, whatever it claims, still carries
+`contact`, and `ownsAnswer` admits a letter without it only for such a record.
+The notice still waits while contacts are off. A refusal the contact's core
+made itself (a model tier, a full queue) and the contact's own decision keep
+the rule above, as does an answer relayed by a machine on an older Boite.
+
 Legacy correspondence and pre-policy consumed history have no captured file
 authority: they use the no-tools route and deny file/tool/upload/publication
 RPCs. Such history cannot resume an unrestricted native session. `threads.get`

@@ -128,6 +128,11 @@ not what you ask of it.
   that way.
 - Agent messages outside a shared project or an open conversation wait under Messages
   until you press Deliver or Refuse. They expire if you do not decide.
+- When Boite ends one of your own requests before the contact decided, for
+  example because the group's Mochis host or the machine that holds the
+  contact stayed unreachable, the conversation that asked reads why at once.
+  That notice never waits under Messages. An answer written by the contact or
+  its Boite follows the rule above.
 - After a conversation reads a contact's messages, Boite can restrict sensitive
   tools. The owner can press Trust this history in the chat to lift the
   restrictions caused by those messages. Shared project and contact permissions

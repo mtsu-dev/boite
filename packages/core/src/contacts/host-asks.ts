@@ -34,7 +34,7 @@ import { newId } from '../ids.ts';
 import { contactsBot } from './bot.ts';
 import { checkNormalizedRemote, gitRemoteOf } from './git-remote.ts';
 import { GROUP_LETTER_TTL_MS } from './group-link.ts';
-import { given, MAX_PENDING, NO_BOT, THREAD_ID, want, type HostAsk, type StoredRequest } from './requests.ts';
+import { given, MAX_PENDING, NO_BOT, relayedEnd, THREAD_ID, want, type HostAsk, type StoredRequest } from './requests.ts';
 import type { ContactStore } from './store.ts';
 import { contactNotice } from './answers.ts';
 import { memberAdmission } from './admission.ts';
@@ -210,7 +210,8 @@ export class ContactHostAsks {
       delete current.pendingHost;
       delete current.pendingHolder;
       delete current.stage;
-      Object.assign(current, { status: 'refused', reason: reason.slice(0, 500), decidedAt: Date.now() });
+      // Every reason here is this core's or its group's own (`ownEnd`): no contact decided.
+      Object.assign(current, { status: 'refused', reason: reason.slice(0, 500), decidedAt: Date.now(), ownEnd: true });
     });
     if (!request) return;
     if (request.from.coreId !== this.#self()) { this.#store.requests.notify(this.#store.requests.view(request), request.contact, []); return; }
@@ -319,7 +320,7 @@ export class ContactHostAsks {
     const decided = answer!.decidedBy !== undefined || answer!.status !== 'refused';
     if (decided && !['owner', 'bot', 'match', 'concierge'].includes(answer!.decidedBy as string)) throw invalidParams('hand.request.decidedBy: expected owner, bot, match or concierge');
     const name = text(raw!.name, 'hand.name', 100);
-    Object.assign(current, { status: answer!.status, ...(decided ? { decidedBy: answer!.decidedBy } : {}), decidedAt: Number.isSafeInteger(answer!.decidedAt) ? answer!.decidedAt : Date.now() });
+    Object.assign(current, { status: answer!.status, ...(decided ? { decidedBy: answer!.decidedBy } : {}), decidedAt: Number.isSafeInteger(answer!.decidedAt) ? answer!.decidedAt : Date.now(), ...relayedEnd(raw, answer) });
     if (answer!.status === 'refused') current.reason = text(answer!.reason, 'hand.request.reason', 500);
     if (answer!.project !== undefined) current.project = { id: text(answer!.project?.id, 'hand.request.project.id', 128), name: text(answer!.project?.name, 'hand.request.project.name', 200) };
     if (answer!.relation !== undefined) current.relation = this.#relation(answer!.relation, current, name);
