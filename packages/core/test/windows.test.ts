@@ -183,10 +183,16 @@ describe('window capture', () => {
   });
 
   test('a turn a contact wrote into, another thread and the owner-only methods are refused to the agent', async () => {
+    // A relation the owner's agent asked for carries no instructions by itself: the tools stay the owner's.
+    harness.core.contacts.relations.add({ coreId: 'core_friend', contact: 'Friend', requestId: 'creq_owner', local: { threadId, title: 'owner thread' }, remote: { coreId: 'core_friend', threadId: 'thr_friend', title: 'friend thread' } as never });
+    expect(await agent.call('windows.list', { threadId })).toMatchObject({ support: { available: true } });
     harness.core.journal.db.query('INSERT INTO coordination_letters (id, thread_id, direction, status, created_at, request_id, fingerprint, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run('letter_contact', threadId, 'in', 'delivered', Date.now() + 1, null, 'fp', JSON.stringify({ id: 'letter_contact', contact: { coreId: 'core_friend', name: 'Friend' } }));
     expect(await thrown(agent.call('windows.screenshot', { threadId, target: { id: '101' } }))).toThrow('this conversation is handling contact instructions');
     expect(await thrown(agent.call('devices.sessions', { threadId }))).toThrow('this conversation is handling contact instructions');
+    // The refusal names the letter that holds the tools, so `boite logs` explains it.
+    const logged = await harness.core.logs.select(record => record.event === 'contacts.tool-refused', 10);
+    expect(logged.find(record => record.message.startsWith('devices.sessions'))).toMatchObject({ level: 'warn', threadId, message: `devices.sessions refused: this thread received contact letter letter_contact since its last turn`, data: { method: 'devices.sessions', reason: 'recent-letter', letterId: 'letter_contact' } });
     const finish = harness.core.journal.lastTurn(threadId)!.finishedAt!;
     harness.core.journal.db.query('UPDATE coordination_letters SET created_at = ? WHERE id = ?').run(finish - 1, 'letter_contact');
     expect(await agent.call('windows.list', { threadId })).toMatchObject({ support: { available: true } });

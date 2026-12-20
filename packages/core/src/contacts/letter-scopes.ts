@@ -57,15 +57,29 @@ function history(core: Core, threadId: string): string[] {
   return ids;
 }
 
-/** Contact instructions do not confer authority to operate the owner's tools. */
+/**
+ * Contact instructions do not confer authority to operate the owner's tools.
+ * A thread holds them when it is the Contacts mochi, was started for a
+ * contact, consumed contact mail the owner has not trusted since, or received
+ * contact mail since its last turn. A relation alone holds nothing: the mail
+ * it carries holds the history that reads it, and the owner's trust lifts that.
+ */
 export function assertContactTool(core: Core, threadId: string, method: string): void {
-  const ids = history(core, threadId);
-  const relations = core.contacts.relations.list();
+  const hold = contactToolHold(core, threadId);
+  if (!hold) return;
+  core.logs.warn(`${method} refused: ${hold.reason}`, {source: 'contacts', event: 'contacts.tool-refused', threadId, data: {method, holder: hold.threadId, reason: hold.kind, ...(hold.letterId ? {letterId: hold.letterId} : {})}});
+  throw refused(contactToolRefusal(method), {threadId});
+}
+
+type ToolHold = {threadId: string; kind: 'contacts-mochi' | 'started-for-contact' | 'history' | 'recent-letter'; reason: string; letterId?: string};
+
+/** Why this thread's history may not use the owner's tools, or null. */
+function contactToolHold(core: Core, threadId: string): ToolHold | null {
   const bot = core.workforce.builtinThread('contacts');
   // A letter held for review can reach the agent well after its receipt.
   const recent = core.journal.db.query(`WITH last_turn AS (
       SELECT coalesce(max(finished_at),0) AS at FROM turns WHERE thread_id=?1
-    ) SELECT 1 FROM coordination_letters, last_turn
+    ) SELECT id FROM coordination_letters, last_turn
     WHERE thread_id=?1 AND direction='in' AND status IN ('received','delivered','uncertain')
       AND (json_type(data,'$.contact')='object' OR json_extract(data,'$.origin')='contact')
       AND (status <> 'received' OR json_extract(data,'$.expiresAt') > ?2)
@@ -73,10 +87,15 @@ export function assertContactTool(core: Core, threadId: string, method: string):
         WHERE thread_id=?1 AND ts >= last_turn.at AND type='coordination.status'
           AND json_extract(payload,'$.id')=coordination_letters.id
           AND json_extract(payload,'$.status') IN ('delivered','uncertain'))) LIMIT 1`);
-  if (ids.some(id => id === bot || relations.some(relation => relation.local.threadId === id)
-    || core.threads.spawns.startedForContact(id) || contactToolsHeld(core, id) || recent.get(id, Date.now()) !== null)) {
-    throw refused(contactToolRefusal(method), { threadId });
+  for (const id of history(core, threadId)) {
+    const at = id === threadId ? 'this thread' : `its parent ${id}`;
+    if (id === bot) return {threadId: id, kind: 'contacts-mochi', reason: `${at} is the Contacts mochi`};
+    if (core.threads.spawns.startedForContact(id)) return {threadId: id, kind: 'started-for-contact', reason: `${at} was started for a contact`};
+    if (contactToolsHeld(core, id)) return {threadId: id, kind: 'history', reason: `${at} read contact mail the owner has not trusted since`};
+    const letter = recent.get(id, Date.now()) as {id: string} | null;
+    if (letter) return {threadId: id, kind: 'recent-letter', reason: `${at} received contact letter ${letter.id} since its last turn`, letterId: letter.id};
   }
+  return null;
 }
 
 /** Read old scopes and upgrade when a letter is newly admitted or the owner trusts the history. */
