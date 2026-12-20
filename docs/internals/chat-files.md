@@ -47,7 +47,8 @@ Use `boite attach` for other formats or larger files.
 
 On a user turn, the Claude Code Stop hook checks standalone image paths
 against the thread's folder and files already published in the turn. For
-an unmatched outside path it can ask Claude once to attach its own capture.
+an unmatched outside path or local file URI it can ask Claude once to
+attach its own capture. It ignores network shares and web URLs.
 The check never opens the path or quotes it in the prompt. It skips plan
 mode, automatic and delegated work, councils, mochis, archived, shared and incognito threads, and
 sessions with hooks or guides off or a custom panel instruction.

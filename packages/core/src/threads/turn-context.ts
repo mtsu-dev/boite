@@ -29,7 +29,6 @@ import type { ThreadStore } from '../threads.ts';
 import { backgroundSetting, contextBefore, compactionTail } from './background-compact.ts';
 import { noteOpenCodeDatabase } from './native-sessions.ts';
 import { nativeCommandPrompt } from './operations.ts';
-import { outsideAnswerImage } from '../answer-images.ts';
 import { lastUserInput } from './inputs.ts';
 import { stoppedInput } from './stopped-input.ts';
 import { brainContextFor, forgetBrainContext } from './brain-context.ts';
@@ -50,8 +49,6 @@ export interface CarriedInput {
   memory?: string;
   deferred?: string;
   letters?: string;
-  /** Shared even when a continuation no longer needs the original prompt. */
-  reminders?: { image?: boolean };
 }
 
 /** The text and journal boundary of an in-place continuation, including a retry on a fresh session. */
@@ -650,8 +647,6 @@ export class TurnContexts {
           prompt = value;
         },
         backgroundLossSent: () => backgroundLoss?.ids ?? [],
-        outsideAnswerImage: answer => !noGuides && !protectedExecution && mode?.hooks !== false
-          && outsideAnswerImage(this.#core, turn, answer, carried.reminders ??= {}),
         prepareSessionPrompt,
         systemGuide,
         mochi,

@@ -14,6 +14,7 @@ import { forgetBrainContext } from './brain-context.ts';
 import { coordinationGuideUnsent } from './coordination-context.ts';
 import type { CarriedInput, TurnContinuation } from './turn-context.ts';
 import { TurnSteering } from './steering.ts';
+import { outsideAnswerImage } from '../answer-images.ts';
 import { abortable } from '../abortable.ts';
 import { messageOf } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
@@ -51,10 +52,7 @@ export interface TurnAttemptTarget {
 export const STOP_DEADLINE = { ms: 10_000, forceMs: 2_000 };
 export const STOP_DEADLINE_ERROR = 'The agent did not stop in time; its processes were ended.';
 
-/**
- * How long a turn the provider refused at capacity waits before each new try:
- * three tries, after 30 s, 2 min and 5 min. Mutable so a test can shorten it.
- */
+/** Delays before each retry at capacity. Mutable so a test can shorten them. */
 export const CAPACITY_RETRY = { delaysMs: [30_000, 120_000, 300_000] };
 /** What a try after capacity sends when the attempt before it had already written something. */
 export const CAPACITY_CONTINUE_PROMPT = RESUME_TEXT.capacity.prompt;
@@ -263,7 +261,8 @@ export class TurnAttempts {
     }
 
     // Keep consumed input so a retry on a fresh session sends it too.
-    const carried: CarriedInput = { reminders: {} };
+    const carried: CarriedInput = {};
+    const reminders = {};
     const interrupted: { received?: TurnId } = {};
     let retriedLostSession = false;
     let resumed = false;
@@ -309,7 +308,7 @@ export class TurnAttempts {
       if (exiting) { if (state.quota) state.quota.waited = true; await abortable(exiting, signal); }
       const prepared = this.threads.contexts.prepareContext(
         state.thread, provider, this.#core.accounts.require(accountId), state.running,
-        resume !== undefined || continuing ? { reminders: carried.reminders, memory: '', deferred: '', letters: '' } : carried,
+        resume !== undefined || continuing ? { memory: '', deferred: '', letters: '' } : carried,
         resume, signal, { deferInterruptedInput: !continuing && (!resumed || beforeDispatch), interrupted },
       );
       // History images are prepared first: a quota resume is still queued while they are.
@@ -334,11 +333,10 @@ export class TurnAttempts {
       // Whether this attempt writes anything but an error: the agent's session then holds work a new try must not repeat.
       let wrote = false;
       const sink = context.emit;
-      // Closed once the core stops awaiting this attempt (its result, the stop
-      // deadline's forced one, or its failure): output a wedged driver writes
-      // after that belongs to no turn the journal still holds open, so it
-      // reaches no message.
+      // Ignore late output and hooks from a driver past its stop deadline.
       let listening = true;
+      context.outsideAnswerImage = answer => listening && !signal.aborted && !context.protectedExecution
+        && outsideAnswerImage(this.#core, state.running, answer, reminders);
       let attemptDispatched = false;
       const inputReady = context.inputReady;
       context.inputReady = () => {

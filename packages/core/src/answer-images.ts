@@ -58,15 +58,18 @@ export function outsideAnswerImage(core: Core, turn: Turn, answer: string, remin
   const { threadId } = turn;
   const thread = core.journal.getThread(threadId);
   if (!thread || thread.archived || thread.incognito || thread.parentThreadId || thread.councilId || thread.agentSessionId
+    || thread.contextMode?.hooks === false || thread.contextMode?.guides === false
     || thread.permissionMode === 'plan' || core.sharedAccess.bound(threadId) || core.delegation.remote.parentOf(threadId)
     || core.journal.stopRequested(turn.id) || !sameTurnExecution(core.journal.getTurn(turn.id), turn)) return false;
   let published: Message[] | undefined;
   let attempts = 0;
   for (const raw of imageLines([answer])) {
     if (++attempts > MAX_PATHS) break;
-    const [path] = wantedPaths(raw);
+    // A local file URI cannot place a card. Leave network shares and web URLs alone.
+    const localUri = /^file:\/\/\/[^/\\]/i.test(raw);
+    const path = localUri ? raw : wantedPaths(raw)[0];
     if (!path || !CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) continue;
-    if (!path.startsWith('~/') && imageSource(thread.cwd, path) !== null) continue;
+    if (!localUri && !path.startsWith('~/') && imageSource(thread.cwd, path) !== null) continue;
     if (!published) {
       published = [];
       for (const message of core.journal.walkTurnMessages(threadId, turn.id, { blobs: false })) {

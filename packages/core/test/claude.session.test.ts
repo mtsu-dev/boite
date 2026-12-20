@@ -654,18 +654,23 @@ describe('claude driver', () => {
     return callback({ hook_event_name: 'Stop', session_id: sessionId, transcript_path: '', cwd: harness.dataDir, stop_hook_active: active, last_assistant_message: answer,
       background_tasks: [], session_crons: crons } as never, undefined, { signal: new AbortController().signal });
   };
-  test('an outside screenshot gets one chance to be attached before Claude finishes', async () => {
+  test.each(['path', 'file URI'])('an outside screenshot (%s) gets one chance to be attached before Claude finishes', async format => {
     harness.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
     const { client, threadId } = await openClaudeThread();
     const session = 'sess-screens';
+    await client.call('threads.update', { threadId, model: 'claude-opus-5', effort: 'low' });
     scripted(fake => fake.emit(init(session)));
     const { finished } = await startTurn(client, threadId, 'Show the screenshots');
     await waitFor(() => calls[0]?.prompts.length === 1);
     const fake = queries[0]!;
     const stop = (text: string, active = false) => stopHook(fake, session, [], text, active);
-    const outside = join(harness.dataDir, '..', 'scratch', 'desktop-208.png');
+    fake.emit(assistant(session, [{ type: 'text', text: 'Preparing the screenshots.' }]));
+    await waitFor(() => harness.core.threads.require(threadId).sessionId === session);
+    const updated = await client.call('threads.update', { threadId, effort: 'high' });
+    await waitFor(() => harness.core.journal.lastTurn(threadId)?.execution?.selectionVersion === updated.selectionVersion);
+    const outside = format === 'path' ? join(harness.dataDir, '..', 'scratch', 'desktop-208.png') : 'file:///tmp/desktop-208.png';
     const line = `![Desktop](${outside})`;
-    const valid = [`![Panel](${join(harness.dataDir, 'panel.png')})`, '![](https://example.org/a.png)', '```md', line, '```'].join('\n');
+    const valid = [`![Panel](${join(harness.dataDir, 'panel.png')})`, '![](https://example.org/a.png)', '![](//server/share/a.png)', '```md', line, '```'].join('\n');
     expect(await stop(valid)).toEqual({});
     writeFileSync(join(harness.dataDir, 'attached.png'), 'sent');
     await client.call('artifacts.publish', { threadId, path: 'attached.png' });
