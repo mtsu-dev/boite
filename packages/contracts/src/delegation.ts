@@ -227,7 +227,7 @@ export interface DelegationRpcMethods {
    * project's for a bot) instead of the shared checkout; refused outside a
    * git repository. Uncommitted edits are not copied.
    * A bot can name an entrusted `project` by id, name or path. Without it,
-   * its sole entrusted project is used; otherwise the child stays personal.
+   * the child stays in the bot's own workspace.
    * Project children of bots appear in that project's conversation list.
    *
    * `machine` (a member's name or core id prefix) starts the child on that

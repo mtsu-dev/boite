@@ -75,7 +75,7 @@ export function createChild(core: Core, worktrees: ChildWorktrees, { parent, pro
   const selected = selectionFor(provider, route.accountId, route.model, route.effort);
   if (selected) Object.assign(route, { model: selected.model.id, effort: selected.effort });
   const contextMode = fixed ? fixed.contextMode && { ...fixed.contextMode, tools: fixed.contextMode.tools === null ? null : [...fixed.contextMode.tools] } : checkContext(provider, context);
-  // Fixed memory passes keep the bot's personal workspace, even with one entrusted project.
+  // Fixed memory passes keep the bot's personal workspace, even with a named project.
   const workspace = fixed ? parent : childProject(core, parent, project);
   const planned = worktree ? worktrees.plan(workspace, id) : null;
   core.journal.db.transaction(() => {

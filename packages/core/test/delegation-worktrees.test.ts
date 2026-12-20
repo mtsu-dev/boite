@@ -338,7 +338,7 @@ test('a mochi child worktree branches from its entrusted project HEAD, including
   const results = () => s.h.core.delegation.get(threadId).messages.filter(letter => letter.origin === 'result');
   git(s.repo, 'commit', '-q', '--allow-empty', '-m', 'project work');
   const head = git(s.repo, 'rev-parse', 'HEAD');
-  const child = await s.client.call('delegation.spawn', { threadId, task: 'Inspect the project', worktree: true, requestId: 'bot-reader' });
+  const child = await s.client.call('delegation.spawn', { threadId, task: 'Inspect the project', project: projectId, worktree: true, requestId: 'bot-reader' });
   expect(child.thread).toMatchObject({ projectId, parentThreadId: threadId, cwd: child.worktree!.path, branch: child.worktree!.branch });
   await waitFor(() => results().length === 1, SLOW_GIT_MS);
   expect(results()[0]!.text).toContain(`worked in ${child.worktree!.path}`);
