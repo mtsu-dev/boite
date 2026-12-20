@@ -109,7 +109,8 @@ test('a routine run is a routine turn on the agent\'s thread, and a quiet answer
   const agent = await client.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
   const { threadId } = await client.call('agents.open', { agentId: agent.id });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).status).toBe('idle'));
-  const routine = await client.call('agents.routine.save', { value: { agentId: agent.id, name: 'Night check', prompt: 'Check the builds.\n\n[quiet] builds green', schedule: { kind: 'daily', time: '20:00', timezone: 'UTC' }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
+  await client.call('threads.markRead', { threadId });
+  const routine = await client.call('agents.routine.save', { value: { agentId: agent.id, name: 'Night check', prompt: '[quiet] builds green', schedule: { kind: 'daily', time: '20:00', timezone: 'UTC' }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
   const { turnId } = await client.call('agents.routine.run', { routineId: routine.id, requestId: 'run-night-check-1' });
   await vi.waitFor(async () => expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === routine.id)!.lastOutcome).toBe('quiet'));
   const thread = await client.call('threads.get', { threadId });
@@ -123,19 +124,19 @@ test('a routine run is a routine turn on the agent\'s thread, and a quiet answer
   expect((await client.call('agents.snapshot', {})).routines.map(r => r.builtin)).toEqual(['morning']);
 });
 
-test('a routine whose final text block opens with [quiet] is quiet in the fake as in the core, whatever follows the marker', async ({ ready }) => {
+test('news following a quiet marker stays visible and unread', async ({ ready }) => {
   const { client } = await ready({ delayMs: 0 });
   const agent = await client.call('agents.profile.save', { value: { name: 'Scout', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
   const { threadId } = await client.call('agents.open', { agentId: agent.id });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).status).toBe('idle'));
-  const routine = await client.call('agents.routine.save', { value: { agentId: agent.id, name: 'Inbox', prompt: '[quiet] inbox empty\nNothing needs attention.', schedule: { kind: 'daily', time: '20:00', timezone: 'UTC' }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
+  const routine = await client.call('agents.routine.save', { value: { agentId: agent.id, name: 'Inbox', prompt: '[quiet] inbox empty\nRelease blocked.', schedule: { kind: 'daily', time: '20:00', timezone: 'UTC' }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
   const { turnId } = await client.call('agents.routine.run', { routineId: routine.id, requestId: 'run-inbox-1' });
   await vi.waitFor(async () => expect((await client.call('threads.get', { threadId })).turns.find(t => t.id === turnId)?.status).toBe('done'));
   await vi.waitFor(async () => expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === routine.id)!.lastTurnId).toBe(turnId));
-  expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === routine.id)!.lastOutcome).toBe('quiet');
+  expect((await client.call('agents.snapshot', {})).routines.find(r => r.id === routine.id)!.lastOutcome).toBe('done');
   const thread = await client.call('threads.get', { threadId });
-  expect(thread.turns.find(t => t.id === turnId)?.quiet).toBe(true);
-  expect(thread.unread).toBe(false);
+  expect(thread.turns.find(t => t.id === turnId)?.quiet).toBeUndefined();
+  expect(thread.unread).toBe(true);
 });
 
 test('remember appends a dated line to MEMORY.md, and a desk keeps the threads put on it with their own state', async ({ ready }) => {

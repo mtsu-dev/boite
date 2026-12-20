@@ -18,7 +18,7 @@ import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { AUTO_CONTINUE } from '../src/threads/auto-continue.ts';
 import { COORDINATION_SENT_PREFIX } from '../src/threads/coordination-context.ts';
 import { costing, makeAgent, scripted, settled, turnsOf } from './agent-fixture.ts';
-import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
 let h: TestCore;
@@ -56,7 +56,7 @@ test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s proj
     expect(thread).toContain(projectBound);
     expect(bot).not.toContain(projectBound);
   }
-  for (const own of ['[quiet]', 'boite mochi remember', 'boite mochi schedule', 'boite mochi watch|unwatch', 'boite mochi new-session','boite settings mochi request', '--open <url>', 'boite send <id> <text>', 'boite answer <id> <ask-id> <option-or-text>']) expect(BOT_GUIDE).toContain(own);
+  for (const own of ['[quiet]', 'use a workflow for dependent steps', 'If in doubt', '--see <thread>', '--due YYYY-MM-DD', 'boite mochi remember', 'boite mochi schedule', 'boite mochi watch|unwatch', 'boite mochi new-session','boite settings mochi request', '--open <url>', 'boite send <id> <text>', 'boite answer <id> <ask-id> <option-or-text>']) expect(BOT_GUIDE).toContain(own);
   // The guide-off block leaves out what the Boite guide switch is about: Boite's tools.
   expect(bot).toContain('## Boite tools');
   expect(BOT_GUIDE).not.toContain('## Boite tools');
@@ -330,7 +330,11 @@ test('a failed occurrence never blocks the next; a running one skips the next an
 });
 
 test('a quiet event leaves the thread read, notifies nobody and skips the memory pass; one with news does not', async () => {
-  const driver = scripted(ctx => ({ text: ctx.prompt.includes('nothing new') ? 'Checked the two PRs.\n[quiet] both green' : ctx.prompt.includes('You keep the long-term memory') ? 'SUMMARY: no change' : 'PR 12 failed its checks.' }));
+  const driver = scripted(ctx => {
+    if (ctx.prompt.includes('You keep the long-term memory')) return { text: 'SUMMARY: no change' };
+    if (ctx.prompt.includes('nothing new on the desk')) return { text: '[quiet] both green' };
+    return { text: ctx.prompt.includes('a PR failed') ? 'PR 12 failed its checks.\n[quiet] CI' : 'Ready.' };
+  });
   restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client, {}, false);
   // No memory pass of the introduction is left running.
@@ -360,7 +364,74 @@ test('a quiet event leaves the thread read, notifies nobody and skips the memory
   expect(h.core.threads.require(threadId).unread).toBe(true);
   expect(notifiesOnFinish(h.core.threads.require(threadId), told, 0)).toBe(true);
   await waitFor(() => passes() === before + 1);
-  expect((await client.call('agents.snapshot', {})).status[0]).toMatchObject({ unread: 1, last: { text: 'PR 12 failed its checks.' } });
+  expect((await client.call('agents.snapshot', {})).status[0]).toMatchObject({ unread: 1, last: { text: expect.stringContaining('PR 12 failed its checks.') } });
+});
+
+test('a quiet marker cannot bury news, a failed command, a question or a new decision on the open list', async () => {
+  let mode = '';
+  const driver = scripted(ctx => {
+    if (mode === 'decision') h.core.workforce.memory.open.add(agent.id, { agentId: agent.id, text: 'Confirm the release', waits: 'user' });
+    if (mode === 'failed' || mode === 'finding' || mode === 'question') {
+      const id = ctx.emit.startMessage('assistant');
+      if (mode === 'finding') ctx.emit.part(id, 0, { type: 'text', text: '[spotted] A build failed' });
+      if (mode === 'failed') ctx.emit.part(id, 0, { type: 'tool', toolId: 'build', name: 'build', input: {}, output: 'failed', status: 'error' });
+      if (mode === 'question') ctx.emit.part(id, 0, { type: 'question', questionId: 'q1', text: 'Proceed?', options: [], allowText: true, multiple: false, answer: null });
+      ctx.emit.complete(id, 'complete');
+    }
+    return { text: mode.startsWith('[') ? mode : '[quiet] CI' };
+  });
+  restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client);
+  for (mode of ['[quiet] CI\nRelease blocked', '[quiet]CI', '[quiet]', 'failed', 'finding', 'question', 'decision', 'unchanged']) {
+    const wake = h.core.agentRuntime.wake(agent.id, { kind: 'event', label: 'Check', prompt: 'Check CI' })!;
+    await waitFor(() => settled(h, threadId));
+    const done = h.core.journal.getTurn(wake.id)!;
+    expect(done.status).toBe('done');
+    expect([mode, !!done.quiet]).toEqual([mode, mode === 'unchanged']);
+  }
+});
+
+test('a failed scheduled check stays visible even when the mochi answers with a quiet line', async () => {
+  const driver = scripted(() => ({ text: '[quiet] No new releases' }));
+  restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client, { notify: 'morning-only' });
+  h.core.workforce.routines.morning(agent.id, '08:00');
+  for (const queued of [false, true]) {
+    const saved = await routine(agent.id, { check: 'exit 3' });
+    const resume = queued ? holdAccountTurns(h) : null;
+    due(saved.id);
+    if (resume) {
+      await waitFor(() => turnsOf(h, threadId).some(t => t.status === 'queued'));
+      resume();
+    }
+    await waitFor(() => read(saved.id).lastOutcome != null && settled(h, threadId));
+    const result = h.core.journal.getTurn(read(saved.id).lastTurnId!)!;
+    expect(read(saved.id).lastOutcome).toBe('done');
+    expect(notifiesOnFinish(h.core.threads.require(threadId), result, 0)).toBe(true);
+  }
+});
+
+test('morning-only keeps routine news for memory and defers the toast, except when the user is needed', async () => {
+  let ask = false;
+  const driver = scripted(ctx => {
+    if (ctx.prompt.includes('You keep the long-term memory')) return { text: 'SUMMARY: no change' };
+    if (ask) h.core.workforce.memory.open.add(agent.id, { agentId: agent.id, text: 'Confirm the release', waits: 'user' });
+    return { text: ask ? 'Confirm the release?' : 'CI passed.' };
+  });
+  restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client, { notify: 'morning-only' }, false);
+  const passes = () => h.core.journal.listThreads().filter(t => t.parentThreadId === threadId).length;
+  await waitFor(() => !h.core.workforce.memory.busy());
+  const before = passes();
+  for (ask of [false, true]) {
+    const wake = h.core.agentRuntime.wake(agent.id, { kind: 'event', label: 'Check', prompt: 'Check CI' })!;
+    await waitFor(() => settled(h, threadId));
+    const done = h.core.journal.getTurn(wake.id)!;
+    expect(done.status).toBe('done');
+    expect(done.quiet).toBeUndefined();
+    expect(notifiesOnFinish(h.core.threads.require(threadId), done, 0)).toBe(ask);
+    await waitFor(() => passes() > before && !h.core.workforce.memory.busy());
+  }
 });
 
 test('past its daily budget a wake is skipped with one line, and the user\'s messages still run', async () => {

@@ -112,6 +112,23 @@ test('the page follows its panel once the size holds, not at every pixel of a dr
   expect(await page(tabId)).toEqual({ width: 800, height: 640, sizing: 'fit' });
 });
 
+test('a window resized while the first fit is being painted gets its final size', async () => {
+  const tabId = await agentTab();
+  vi.useFakeTimers();
+  open('desk', tabId, { width: 700, height: 900 });
+  await wait(200);
+  let finish!: () => void;
+  const paint = new Promise<void>(resolve => { finish = resolve; });
+  vi.stubGlobal('createImageBitmap', async () => { await paint; return { width: 700, height: 900, close() {} }; });
+  await wait(200);
+  expect(sent()).toHaveLength(1);
+  await resizePanel('desk', { width: 1200, height: 600 });
+  finish();
+  await wait(1000);
+  expect(await page(tabId)).toEqual({ width: 1200, height: 600, sizing: 'fit' });
+  expect(sent()).toHaveLength(2);
+});
+
 test('a size someone chose stays: the agent’s, then the viewer’s, until Fit this screen', async () => {
   const tabId = await agentTab();
   // The agent tests a phone layout before anyone watches.
@@ -140,6 +157,24 @@ test('a size someone chose stays: the agent’s, then the viewer’s, until Fit 
   await wait(400);
   expect(sent().at(-1)).toEqual({ kind: 'viewport', width: 800, height: 500, fit: true, follow: true });
   expect(await page(tabId)).toEqual({ width: 800, height: 500, sizing: 'fit' });
+});
+
+test('a refused fit does not take the page back when another viewer fits it', async () => {
+  const tabId = await agentTab();
+  await client.call('browser.command', { threadId: 't-trace', tabId, action: { kind: 'resize', width: 768, height: 1024 } });
+  vi.useFakeTimers();
+  open('desk', tabId, { width: 700, height: 900 });
+  open('phone', tabId, { width: 390, height: 700 }, false);
+  await wait(400);
+  display('desk').click(); await settle();
+  calls.mockRejectedValueOnce(new Error('fit refused'));
+  option('desk', 0, 0).click(); await wait(400);
+  expect(await page(tabId)).toMatchObject({ sizing: 'pinned' });
+  await resizePanel('desk', { width: 1200, height: 600 });
+  display('phone').click(); await settle();
+  option('phone', 0, 0).click(); await wait(1000);
+  expect(await page(tabId)).toEqual({ width: 390, height: 700, sizing: 'fit' });
+  expect(sent()).toHaveLength(2);
 });
 
 test('two views of one page: the last that acts keeps it, and neither answers the other', async () => {

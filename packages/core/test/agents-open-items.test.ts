@@ -5,6 +5,7 @@ import { AGENT_OPEN_ITEMS_MAX, parseOpenItems } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { botCommand } from '../src/agents/cli.ts';
 import { agentContext } from '../src/agents/context.ts';
+import { openBrief } from '../src/agents/open-items.ts';
 import { checkUserWords, saidBy } from '../src/agents/user-words.ts';
 import { makeAgent, scripted, settled } from './agent-fixture.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -224,4 +225,44 @@ test('the quote check: words of the user that day, right after the message that 
   const checked = checkUserWords(`${old}\n- user said “Oui vas-y” (2026-12-03) to « the sidebar mockup »`, old, said);
   expect(checked.text).toBe(`${old}\n- waits for the user's answer to "the sidebar mockup"`);
   expect(checked.demoted).toHaveLength(1);
+});
+
+test('due: an optional calendar day on an item, set by add, changed and cleared by update; what is overdue or due today leads the block, older lines stay as they were', async () => {
+  const { h, client } = await core();
+  const { agent, threadId } = await makeAgent(h, client);
+  const brain = h.core.workforce.resident.brain(agent.id);
+  const file = join(brain.path, 'OPEN.md');
+  // A list written before due existed, with a note of the user's: left byte for byte when another item changes.
+  const old = '- [old1] waits other: Hear back from the printer | opened 2026-11-02 | changed 2026-11-03 | see: mail';
+  writeFileSync(file, `# Open items\n\nA note of mine.\n\n${old}\n- [usr1] waits user: Pick the venue | opened 2026-11-04 | changed 2026-11-04\n`);
+  const added = await botCommand(client, threadId, ['open', 'add', 'Renew', 'the', 'domain', '--due', '2999-12-31']) as { added: string; item: string };
+  expect(added.item).toBe(`- [${added.added}] doing: Renew the domain | opened ${today()} | changed ${today()} | due 2999-12-31`);
+  expect(parseOpenItems(readFileSync(file, 'utf8')).find(item => item.id === added.added)?.due).toBe('2999-12-31');
+  expect(readFileSync(file, 'utf8')).toContain(`A note of mine.\n\n${old}\n`);
+  // Not a calendar day: refused naming the field, nothing written.
+  for (const bad of ['2026-02-30', '2026-13-01', 'tomorrow', '26-12-01']) {
+    expect(await thrown(botCommand(client, threadId, ['open', 'add', 'x', '--due', bad]))).toThrow('due: expected a calendar day YYYY-MM-DD');
+  }
+  expect(await thrown(client.call('agents.open.update', { threadId, id: added.added, due: '2026-02-29' }))).toThrow('due: expected a calendar day YYYY-MM-DD');
+  // Moved to a past day by update: overdue, first in the block, before what waits for the user.
+  expect(await botCommand(client, threadId, ['open', 'update', added.added, '--due', '2000-01-03'])).toEqual({ updated: added.added, item: `- [${added.added}] doing: Renew the domain | opened ${today()} | changed ${today()} | due 2000-01-03` });
+  const block = agentContext(h.core, agent).text;
+  expect(block).toContain(`## Open items\n- [${added.added}] ${today()} Renew the domain | due 2000-01-03, overdue\n- [usr1] 2026-11-04 waits user: Pick the venue\n- [old1] 2026-11-02 waits other: Hear back from the printer | see: mail`);
+  // Cleared by none: the line drops it, the block orders it as before.
+  expect(await botCommand(client, threadId, ['open', 'update', added.added, '--due', 'none'])).toEqual({ updated: added.added, item: `- [${added.added}] doing: Renew the domain | opened ${today()} | changed ${today()}` });
+  expect(agentContext(h.core, agent).text).toContain(`## Open items\n- [usr1] 2026-11-04 waits user: Pick the venue\n`);
+  expect(readFileSync(file, 'utf8')).toContain(`A note of mine.\n\n${old}\n`);
+});
+
+test('the morning brief reads what is overdue, due today or blocked, earliest day first', () => {
+  const items = parseOpenItems([
+    '- [aaa1] doing: Later | opened 2026-12-01 | changed 2026-12-01 | due 2026-12-30',
+    '- [aaa2] waits other: Late | opened 2026-12-01 | changed 2026-12-01 | due 2026-12-18',
+    '- [aaa3] waits user: Pick the venue | opened 2026-12-02 | changed 2026-12-02',
+    '- [aaa6] doing: Ship | opened 2026-12-01 | changed 2026-12-01 | blocked by: packaging',
+    '- [aaa4] doing: Today | opened 2026-12-01 | changed 2026-12-01 | due 2026-12-20',
+    '- [aaa5] doing: Plain | opened 2026-12-01 | changed 2026-12-01',
+  ].join('\n'));
+  expect(openBrief(items, '2026-12-20')).toBe('- [aaa2] 2026-12-01 waits other: Late | due 2026-12-18, overdue\n- [aaa4] 2026-12-01 Today | due 2026-12-20, today\n- [aaa3] 2026-12-02 waits user: Pick the venue\n- [aaa6] 2026-12-01 Ship | blocked by: packaging');
+  expect(openBrief(items.filter(item => item.id === 'aaa5'), '2026-12-20')).toBe('');
 });

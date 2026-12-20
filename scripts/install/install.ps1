@@ -1,7 +1,7 @@
 # Installs the Boite desktop app on Windows from a GitHub release of mtsu-dev/boite.
 #
-#   irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1 | iex
-#   iex "& { $(irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1) } -Nightly -DryRun"
+#   irm https://mtsu.dev/boite/install.ps1 | iex
+#   iex "& { $(irm https://mtsu.dev/boite/install.ps1) } -Nightly -DryRun"
 #
 # -Nightly (or BOITE_CHANNEL=nightly) takes the newest nightly instead of the latest stable release;
 # -Silent runs the installer without its pages (the NSIS /S flag);

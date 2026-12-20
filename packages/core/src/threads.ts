@@ -684,6 +684,7 @@ export class ThreadStore {
         sessionGeneration: thread.sessionGeneration ?? 0, selectionVersion: thread.selectionVersion ?? 0,
         ...(executionChoice ? { frozenSelection: true as const } : {}),
         ...(operation ? { operation } : {}), ...(automatic ? { automatic: true as const } : {}),
+        ...(origin.kind === 'routine' && origin.checkFailed ? { checkFailed: true as const } : {}),
         ...(origin.kind === 'resume' && origin.reason === 'background-loss' ? { backgroundRecovery: true as const } : {}),
         ...(resumeSourceTurnId === undefined ? {} : { resumeSourceTurnId }),
         ...(requestTurnId === undefined ? {} : { requestTurnId }),

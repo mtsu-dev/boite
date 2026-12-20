@@ -1,4 +1,4 @@
-import { savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture } from '@boite/contracts';
+import { wakeAnswer, savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED, builtinName } from './fake-client/builtin-bots';
 import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
 import { FakeDomains } from './fake-client/domains';
@@ -24,9 +24,6 @@ const DEFAULT_OBJECTIVE = 'Take over this work where it stands and carry it to a
 const DEFAULT_BRAIN_ROOT = '/agent-workspaces';
 /** The core's cap on an event wake and on an outside event's text (`EVENT_PROMPT_MAX` in its runtime). */
 const EVENT_PROMPT_MAX = 16_000;
-/** The last line of a wake that needed nothing from the user, as the core reads it. */
-const QUIET = /^\[quiet\]/i;
-
 /**
  * Agent setting cards live with the threads' questions, and a thread creating a
  * bot resolves its route like a subagent's, and a new conversation drops the session of a
@@ -80,7 +77,7 @@ export class FakeAgents {
   private grants: AgentAccountGrant[] = [];
   private entrusted: AgentEntrustment[] = [];
   private limits: AgentsSnapshot['limits'] = { paused: false };
-  /** Turns whose answer ended with `[quiet]`: folded, never unread. */
+  private waitingAtStart = new Map<string, Set<string>>();
   private quiet = new Set<string>();
   /** Turns the owner started (`ownerWake`). */
   private owned = new Set<string>();
@@ -177,28 +174,33 @@ export class FakeAgents {
   close(): void {}
   open(): void {}
 
-  /**
-   * A turn ended somewhere: on an agent's thread, a done routine or event turn
-   * whose final text block opens or ends with a `[quiet]` line folds and
-   * leaves nothing unread, as the core's `quietText`, and a routine's last
-   * occurrence takes the outcome.
-   */
-  finished(turn: Turn, finalText: string): void {
+  started(turn: Turn): void {
+    if (turn.execution?.operation !== 'routine' && turn.execution?.operation !== 'event') return;
+    const id = this.ownerOf(turn.threadId);
+    if (id) this.waitingAtStart.set(turn.id, new Set(this.openItems.list(id, true).items.map(item => item.id)));
+  }
+
+  /** Decide before setting unread, so a quiet check cannot erase earlier news. */
+  report(thread: Thread, turn: Turn): void {
+    const before = this.waitingAtStart.get(turn.id);
+    const id = this.ownerOf(thread.id);
+    if (!before || !id || turn.status !== 'done' || !turn.execution || turn.execution.checkFailed) return;
+    if (this.openItems.list(id, true).items.some(item => !before.has(item.id))) return;
+    const answer = wakeAnswer(thread.messages.filter(message => message.turnId === turn.id)).kind;
+    if (answer === 'quiet') turn.quiet = true;
+    if (answer !== 'news' || this.profiles.get(id)?.notify !== 'morning-only') return;
+    const brief = agentMorningRoutine(this.routines.values(), id);
+    if (brief?.enabled && brief.lastTurnId !== turn.id) turn.execution.deferNotification = true;
+  }
+
+  finished(turn: Turn): void {
+    this.waitingAtStart.delete(turn.id);
     const agentId = this.ownerOf(turn.threadId);
     if (!agentId) return;
-    const operation = turn.execution?.operation;
-    const text = finalText.trim();
-    const quiet = (operation === 'routine' || operation === 'event') && turn.status === 'done' && (QUIET.test(text) || QUIET.test(text.split('\n').at(-1)?.trim() ?? ''));
-    if (quiet) {
-      this.quiet.add(turn.id);
-      // As the core's turn settlement: the turn says it was quiet, and it leaves nothing unread.
-      const held = this.runner?.thread?.(turn.threadId)?.turns.find(t => t.id === turn.id);
-      if (held) held.quiet = true;
-      this.runner?.settle?.(turn.threadId);
-    }
+    if (turn.quiet) this.quiet.add(turn.id);
     for (const routine of this.routines.values()) {
       if (routine.lastTurnId !== turn.id) continue;
-      routine.lastOutcome = quiet ? 'quiet' : turn.status === 'error' ? 'error' : turn.status === 'stopped' ? 'stopped' : 'done';
+      routine.lastOutcome = turn.quiet ? 'quiet' : turn.status === 'error' ? 'error' : turn.status === 'stopped' ? 'stopped' : 'done';
       routine.revision++;
     }
     this.leaveIfIdle(agentId);

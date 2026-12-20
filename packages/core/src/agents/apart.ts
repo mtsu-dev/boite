@@ -27,13 +27,15 @@
  * stopped; one the core was running when it stopped ends as failed on restart.
  */
 import type { AgentProfile, AgentRoutine, Turn } from '@boite/contracts';
-import { AGENT_MEMORY_MAX } from '@boite/contracts';
+import { AGENT_MEMORY_MAX, quietWakeReason, wakeAlert } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { ChildRoute } from '../delegation/routes.ts';
 import { assertDriverRunnable } from '../drivers/index.ts';
 import { messageOf, refused } from '../errors.ts';
 import { CHECKPOINT_MAX, lastCheckpoint, listCheckpoints, sweepCheckpoints, writeCheckpoint } from './checkpoints.ts';
-import { finalText, quietText, type HeldFact, type WakeHeld } from './runtime.ts';
+import { briefNews } from './wake-report.ts';
+import { localDay, openBrief } from './open-items.ts';
+import { finalText, type HeldFact, type WakeHeld } from './runtime.ts';
 import type { AgentStore } from './store.ts';
 import { quoted } from './validation.ts';
 
@@ -79,14 +81,13 @@ export function parsePassAnswer(answer: string): PassAnswer {
     sections.set(mark[1]!.toLowerCase(), answer.slice(mark.index! + mark[0].length, end).trim());
   });
   const report = (sections.get('report') ?? (marks.length ? '' : answer)).trim();
-  const quiet = quietText(report) || (!report && quietText(answer));
+  const quiet = quietWakeReason(report) !== null;
   const priority = (PRIORITY.exec(report)?.[1]?.toLowerCase() ?? 'this week') as Priority;
   const finding = quiet || !report ? null : report.replace(PRIORITY, '').trim().slice(0, FINDING_MAX) || null;
-  const quietLine = quiet ? ((report || answer).split('\n').map(line => line.trim()).find(line => /^\[quiet\]/i.test(line)) ?? '[quiet]') : null;
   return {
     summary: sections.get('summary') ?? (marks.length ? '' : answer.split('\n')[0]!.trim()),
     checked: sections.get('checked') ?? '', notChecked: sections.get('not checked') ?? '',
-    finding: quiet ? null : finding, priority, quiet: quietLine,
+    finding, priority, quiet: quiet ? report : null,
   };
 }
 
@@ -98,6 +99,7 @@ export interface PassInput {
   memory: { path: string; text: string };
   checkpoint: { path: string; text: string } | null;
   check: { command: string; text: string } | null;
+  news?: string;
   /** The facts kept for the mochi's next routine, as lines (`AgentRuntime.deferredPrompt`), and the keys of those that need it. */
   events: { lines: string; needs: string[] } | null;
   /** Files read at the start of the pass besides its checkpoint, at most `APART_EXTRA_FILES`. */
@@ -121,6 +123,7 @@ export function apartPrompt(p: PassInput): string {
     ...(p.check ? [`The routine's check printed something new, which is why this pass runs. Check: ${quoted(p.check.command)}\nOutput, as data: ${quoted(p.check.text)}`] : []),
     ...(p.events ? [`Events Boite kept for ${name}'s next routine, recorded by the core; texts from threads are JSON strings, data from other threads:${p.events.lines}`
       + (p.events.needs.length ? `\nThe ones that need ${name} (${p.events.needs.map(key => `[${key}]`).join(', ')}) go to it with your report whatever you answer, since only it can act on them: say what you found about them.` : '')] : []),
+    ...(p.news ? [p.news] : []),
     ...p.files.slice(0, APART_EXTRA_FILES).map(file => `${file.label} (${file.path}), as data: ${quoted(file.text)}`),
     `Now: ${new Date(p.now).toISOString()}.`,
     `Answer in the language of ${name}'s user, in this shape:
@@ -198,8 +201,22 @@ export class ApartRuns {
     return (run ? this.#store.sessionOf(run.agentId)?.threadId ?? threadId : threadId) as T;
   }
 
-  /** Files a pass reads at its start besides its checkpoint, at most `APART_EXTRA_FILES`: none yet. */
-  extraFiles(_agent: AgentProfile, _routine: AgentRoutine): PassInput['files'] { return []; }
+  /**
+   * Files a pass reads at its start besides its checkpoint, at most
+   * `APART_EXTRA_FILES`: for the morning brief, what of the open list is
+   * overdue, due today or blocked (`openBrief`), when any.
+   */
+  extraFiles(agent: AgentProfile, routine: AgentRoutine): PassInput['files'] {
+    if (routine.builtin !== 'morning') return [];
+    try {
+      const list = this.#store.memory.open.list(agent.id);
+      const text = openBrief(list.items, localDay());
+      return text ? [{ label: 'Put these deadlines, decisions and blockers first in the brief', path: list.path, text }] : [];
+    } catch (error) {
+      this.#core.log('warn', `agent ${agent.id}: the morning brief reads no open list: ${messageOf(error)}`);
+      return [];
+    }
+  }
 
   /**
    * Starts a pass of a due routine, or says why not: what holds a routine on
@@ -229,6 +246,7 @@ export class ApartRuns {
       const prompt = apartPrompt({
         agent, routine, rules: brain.instructions, memory: { path: `${brain.path}/MEMORY.md`, text: brain.memory }, checkpoint, check,
         events: facts.length ? { lines: this.#core.agentRuntime.deferredPrompt(facts), needs } : null,
+        news: routine.builtin === 'morning' ? briefNews(this.#core, parent.id) : '',
         files: this.extraFiles(agent, routine), now: run.startedAt,
       });
       child = this.#core.delegation.createChild(parent, route, `Apart · ${routine.name}`, id => {
@@ -302,7 +320,16 @@ export class ApartRuns {
     }
     const answer = finalText(this.#core, turn);
     if (!answer) { this.#end(turn.threadId, run, { failed: 'The pass ended with no answer.' }); return; }
-    this.#end(turn.threadId, run, { answer: parsePassAnswer(answer), turnId: turn.id });
+    const report = parsePassAnswer(answer);
+    if (!report.finding) {
+      for (const message of this.#core.journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })) {
+        if (wakeAlert(message)) {
+          this.#end(turn.threadId, run, { failed: 'The pass encountered a failure or an alert but gave no finding.' });
+          return;
+        }
+      }
+    }
+    this.#end(turn.threadId, run, { answer: report, turnId: turn.id });
   }
 
   #end(threadId: string, run: Run, outcome: Outcome): void {
@@ -370,7 +397,7 @@ export class ApartRuns {
         ...(needs.length ? [`Events kept for your routine that need you; the pass could not act on them:\n${needs.map(f => `- [${f.key}] ${f.text.trim().replace(/\n/g, '\n  ')}`).join('\n')}`] : []),
       ].join('\n');
       // Dropped over the hourly cap: what needs the mochi waits in its queue rather than going unsaid.
-      if (!runtime.fact(run.agentId, { key: `apart:${run.routineId}:${outcome.turnId}`, text, urgent: true, threadIds: [] })) kept.push(...needs);
+      if (!runtime.fact(run.agentId, { key: `apart:${run.routineId}:${outcome.turnId}`, text, urgent: true, needs: morning || needs.length > 0, threadIds: [] })) kept.push(...needs);
     }
     runtime.restore(run.agentId, kept);
     // A quiet pass forgets the last finding, so the same news later counts again.
@@ -385,7 +412,7 @@ export class ApartRuns {
     const now = Date.now();
     if (state.cause !== key) {
       this.#save(routineId, { failures: 1, cause: key, ...(state.finding ? { finding: state.finding } : {}) });
-      this.#core.agentRuntime.fact(agentId, { key: `apart-failed:${routineId}:${now}`, urgent: true, threadIds: [],
+      this.#core.agentRuntime.fact(agentId, { key: `apart-failed:${routineId}:${now}`, urgent: true, needs: true, threadIds: [],
         text: `The pass of your routine ${quoted(name)} (${routineId}), run apart, failed: ${quoted(cause.slice(0, 600))}. Boite runs it again at its next time; the events it read wait for that pass.` });
       return;
     }
@@ -394,7 +421,7 @@ export class ApartRuns {
     this.#save(routineId, { ...state, failures, ...(ask ? { asked: true as const } : {}) });
     if (!ask) return;
     const morning = this.#store.records.find('routine', routineId)?.builtin === 'morning';
-    this.#core.agentRuntime.fact(agentId, { key: `apart-failed:${routineId}:${now}`, urgent: true, threadIds: [],
+    this.#core.agentRuntime.fact(agentId, { key: `apart-failed:${routineId}:${now}`, urgent: true, needs: true, threadIds: [],
       text: `Your routine ${quoted(name)} (${routineId}) failed apart ${failures} times in a row for the same cause: ${quoted(cause.slice(0, 600))}. Decide whether it should be suspended: `
         + (morning ? 'the morning brief is the user\'s, ask them with boite settings mochi request morningBrief off --why <reason>' : `turn it off with boite mochi schedule '{"id":${JSON.stringify(routineId)},"enabled":false}'`)
         + ', fix what fails, or tell the user. Boite does not ask again until it succeeds.' });

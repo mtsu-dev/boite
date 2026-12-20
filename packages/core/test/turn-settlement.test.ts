@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import type { Message, MessagePart, Turn } from '@boite/contracts';
 import { getDriver } from '../src/drivers/index.ts';
 import { closeTools } from '../src/threads/turn-settlement.ts';
+import { makeAgent, scripted } from './agent-fixture.ts';
 import { echoThread, holdAccountTurns, startTestCore, waitFor } from './harness.ts';
 
 test('terminal persistence recovers twice without replaying the provider or publishing twice', async () => {
@@ -45,24 +46,26 @@ test('terminal persistence recovers twice without replaying the provider or publ
 
 test('a Stop during persistence backoff clears the quiet flag from the failed attempt', async () => {
   const h = await startTestCore();
+  const driver = scripted(() => ({ text: '[quiet] no news' }));
   const putTurn = h.core.journal.putTurn.bind(h.core.journal);
-  const failed = Promise.withResolvers<void>();
+  const failed = Promise.withResolvers<Turn>();
   try {
     const client = await h.connect();
-    const { threadId } = await echoThread(h, client);
-    const turn = h.core.threads.startTurn(threadId, '[quiet] no news', { kind: 'event' });
+    const { agent, threadId } = await makeAgent(h, client);
+    const turn = h.core.agentRuntime.wake(agent.id, { kind: 'event', label: 'CI', prompt: 'Check CI' })!;
+    expect(turn).not.toBeNull();
     h.core.journal.putTurn = next => {
-      if (next.id === turn.id && next.status === 'done' && next.quiet) {
-        failed.resolve();
+      if (next.id === turn.id && next.status === 'done') {
+        failed.resolve(next);
         throw new Error('injected terminal write failure');
       }
       putTurn(next);
     };
-    await failed.promise;
+    expect((await failed.promise).quiet).toBe(true);
     expect(h.core.threads.stopTurn(threadId)).toBe(true);
     await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'stopped');
     expect(h.core.journal.getTurn(turn.id)?.quiet).toBeUndefined();
-  } finally { h.core.journal.putTurn = putTurn; await h.stop(); }
+  } finally { h.core.journal.putTurn = putTurn; driver.restore(); await h.stop(); }
 });
 
 test.each(['stopped', 'queued', 'running', 'newer-running'] as const)('settlement does not overwrite a turn replaced with %s during backoff', async replacementKind => {
