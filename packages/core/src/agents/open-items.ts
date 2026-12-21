@@ -17,7 +17,7 @@ import { randomBytes } from 'node:crypto';
 import { lstatSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AGENT_OPEN_FIELD_MAX, AGENT_OPEN_FILE, AGENT_OPEN_MAX, AGENT_OPEN_TEXT_MAX, changeOpenItems, parseOpenItems,
+  AGENT_OPEN_DUE_REFUSAL, AGENT_OPEN_FIELD_MAX, AGENT_OPEN_FILE, AGENT_OPEN_MAX, AGENT_OPEN_TEXT_MAX, changeOpenItems, isOpenDay, parseOpenItems,
   type AgentOpenChange, type AgentOpenItem, type AgentOpenList, type AgentOpenState, type RpcParams, type RpcResult,
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -37,10 +37,12 @@ export const OPEN_CONTEXT_MAX = 2_500;
 const READ_MAX = 4 * AGENT_OPEN_MAX;
 /** Letters an id is drawn from: no 0/o, 1/l/i to misread. */
 const ID_LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
-/** The order the block lists items in: what waits for the user first. */
-const ORDER: Record<AgentOpenState, number> = { 'waits user': 0, doing: 1, 'waits other': 2 };
-
 export const today = (): string => new Date().toISOString().slice(0, 10);
+/** This machine's calendar day, which a due date is compared with. */
+export function localDay(at = Date.now()): string {
+  const d = new Date(at);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 export class OpenItems {
   readonly #store: AgentStore;
@@ -130,6 +132,7 @@ export class OpenItems {
     const state = stateOf(params.waits, 'waits');
     const change: AgentOpenChange = {
       kind: 'add', id: this.newId(brainPath), state: state ?? 'doing', text: text(params.text, 'text', AGENT_OPEN_TEXT_MAX),
+      ...(params.due === undefined ? {} : { due: dueOf(params.due, false)! }),
       ...(params.blockedBy === undefined ? {} : { blockedBy: text(params.blockedBy, 'blockedBy', AGENT_OPEN_FIELD_MAX) }),
       ...(params.see === undefined ? {} : { see: text(params.see, 'see', AGENT_OPEN_FIELD_MAX) }),
     };
@@ -146,10 +149,11 @@ export class OpenItems {
       kind: 'update', id: text(params.id, 'id', 40),
       ...(params.text === undefined ? {} : { text: text(params.text, 'text', AGENT_OPEN_TEXT_MAX) }),
       ...(params.waits === undefined ? {} : { state: stateOf(params.waits, 'waits') ?? 'doing' }),
+      ...(params.due === undefined ? {} : { due: dueOf(params.due, true) }),
       ...(params.blockedBy === undefined ? {} : { blockedBy: field(params.blockedBy, 'blockedBy') }),
       ...(params.see === undefined ? {} : { see: field(params.see, 'see') }),
     };
-    if (Object.keys(change).length === 2) throw refused('agents.open.update: give the new text, waits, blockedBy or see', { field: 'text' });
+    if (Object.keys(change).length === 2) throw refused('agents.open.update: give the new text, waits, due, blockedBy or see', { field: 'text' });
     const { item } = this.change(brainPath, change);
     this.#store.changed();
     return { item, path: this.path(brainPath) };
@@ -165,6 +169,13 @@ export class OpenItems {
   }
 }
 
+/** A due day as given: a calendar day, or `null` to clear it on an update. */
+function dueOf(due: unknown, clears: boolean): string | null {
+  if (due === null && clears) return null;
+  if (typeof due !== 'string' || !isOpenDay(due.trim())) throw refused(AGENT_OPEN_DUE_REFUSAL, { field: 'due' });
+  return due.trim();
+}
+
 function stateOf(waits: unknown, field: string): AgentOpenState | null {
   if (waits === undefined || waits === null) return null;
   if (waits === 'user') return 'waits user';
@@ -177,17 +188,48 @@ function stateOf(waits: unknown, field: string): AgentOpenState | null {
  * replaces in MEMORY.md: its id, its opening date, its state unless it is in
  * progress, and the stale mark the guide tells the mochi to ask about.
  */
-function contextLine(item: AgentOpenItem): string {
+function contextLine(item: AgentOpenItem, day: string): string {
   const state = item.state === 'doing' ? '' : `${item.state}: `;
+  const due = item.due ? ` | due ${item.due}${item.due < day ? ', overdue' : item.due === day ? ', today' : ''}` : '';
   const blocked = item.blockedBy ? ` | blocked by: ${item.blockedBy}` : '';
-  return `- [${item.id}] ${item.opened ? `${item.opened} ` : ''}${state}${item.text}${blocked}${item.see ? ` | see: ${item.see}` : ''}${item.stale ? ' | stale' : ''}`;
+  return `- [${item.id}] ${item.opened ? `${item.opened} ` : ''}${state}${item.text}${due}${blocked}${item.see ? ` | see: ${item.see}` : ''}${item.stale ? ' | stale' : ''}`;
+}
+
+function priority(item: AgentOpenItem, day: string): number {
+  if (item.due && item.due <= day) return 0;
+  if (item.state === 'waits user') return 1;
+  if (item.blockedBy || item.state === 'waits other') return 2;
+  return 3;
+}
+
+/** Oldest due date first, then decisions and blockers, preserving file order within each group. */
+function openLines(items: readonly AgentOpenItem[], day: string, limit: number, brief: boolean): string {
+  const ordered = items.filter(item => !brief || priority(item, day) < 3)
+    .sort((a, b) => priority(a, day) - priority(b, day)
+      || (priority(a, day) === 0 ? a.due!.localeCompare(b.due!) : 0));
+  const lines: string[] = [];
+  let size = 0;
+  for (const item of ordered) {
+    const line = contextLine(item, day);
+    if (size + line.length + 1 > limit) break;
+    lines.push(line);
+    size += line.length + 1;
+  }
+  const more = ordered.length - lines.length;
+  if (more) lines.push(`${more} more: boite mochi open`);
+  return lines.join('\n');
+}
+
+/** The morning pass needs just the deadlines, decisions and blockers. */
+export function openBrief(items: readonly AgentOpenItem[], day: string): string {
+  return openLines(items, day, 1_500, true);
 }
 
 /**
  * What the open list adds to the memory section of the context block, after MEMORY.md: ''
  * while the brain has no item, so a brain without a list sends the block it
- * sent before. Items that wait for the user come first, then what is in
- * progress, then what waits on something else, up to `OPEN_CONTEXT_MAX`
+ * sent before. What is overdue or due today comes first, then what waits
+ * for the user, then blockers and work in progress, up to `OPEN_CONTEXT_MAX`
  * characters; the rest is counted. It rides with MEMORY.md, so a change goes
  * as the lines added and removed (`memory-change.ts`), not the list again.
  */
@@ -195,17 +237,7 @@ export function openContext(core: Core, brainPath: string): string {
   let list: AgentOpenList;
   try { list = core.workforce.memory.open.listOf(brainPath); } catch (error) { return `## Open items\nYour open list cannot be read: ${messageOf(error)}`; }
   if (!list.items.length) return '';
-  const ordered = list.items.map((item, index) => ({ item, index })).sort((a, b) => ORDER[a.item.state] - ORDER[b.item.state] || a.index - b.index).map(({ item }) => item);
-  const lines: string[] = [];
-  let size = 0;
-  for (const item of ordered) {
-    const line = contextLine(item);
-    if (size + line.length + 1 > OPEN_CONTEXT_MAX) break;
-    lines.push(line);
-    size += line.length + 1;
-  }
-  const more = ordered.length - lines.length;
-  return `## Open items\n${lines.join('\n')}${more ? `\n${more} more: boite mochi open` : ''}`;
+  return `## Open items\n${openLines(list.items, localDay(), OPEN_CONTEXT_MAX, false)}`;
 }
 
 export function registerOpenMethods(core: Core): void {

@@ -116,7 +116,9 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
                                  conversations and desk answers (--limit <n>)
   mochi open [--waiting]         its open list: what it follows or waits for
   mochi open add|update|close    add <text> [--waits user|other], update <id>
-                                 [text], close <id> [how]; --blocked, --see
+                                 [text], close <id> [how]. Add and update take
+                                 --due YYYY-MM-DD, --blocked and --see.
+                                 Clear a deadline with update <id> --due none
   mochi tidy [undo [<id>]]       its nightly tidy's notes, or undo one
   mochi routines|triggers        list routines or event triggers
   mochi trigger <json>           create a trigger (name, prompt, source, enabled,

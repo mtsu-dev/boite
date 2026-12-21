@@ -87,6 +87,7 @@ in view:
 | Let this conversation start subagents | Turn it off to stop delegation in this conversation |
 | Let the agent choose the model | On by default. Off, children use this conversation's model or the suggested models |
 | Suggested models | Press Add a model to give a model and reasoning level a name, such as `reviewer`. The agent sees them by that name |
+| Default subagent model | For every conversation and mochi: the model a subagent or a workflow step runs on when the agent names neither a model nor a profile. A mochi's subagents use it only if its subagent settings allow that model. Choose a model sets it, Clear goes back to each conversation's own model |
 | Pause subagents | Stops the children at work and holds the team. Resume subagents lifts the pause and continues the children that stopped or failed |
 
 Stop subagents, in the tab's header as on the line over the message box, pauses
@@ -140,8 +141,9 @@ worktree.
 - One level only: a child cannot start subagents of its own.
 - A brief is limited to 12,000 characters. The parent's conversation is not
   copied into the child.
-- A child's answer returns capped at 4,000 characters; the rest stays readable
-  by the agent. Tool output stays in the child's conversation.
+- A child is asked to lead with the result and anything unfinished or
+  unchecked. The parent receives up to 4,000 characters and can read the
+  rest. Tool output stays in the child's conversation.
 - No limit on the number of children. Each conversation runs one turn at a
   time.
 - A finished child is archived as done. It comes back when you or its parent

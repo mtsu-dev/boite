@@ -8,8 +8,9 @@
  * full still once the page rests; and one picture on the wire at a time, with
  * only the newest waiting behind it.
  */
-import type { StreamCdp } from './frames.ts';
-import { jpegWidth, shrunkJpeg } from './shrink.ts';
+import { screencastSurface, type StreamCdp, type Surface } from './frames.ts';
+import { renderScale } from './chromium.ts';
+import { jpegSize, shrunkJpeg } from './shrink.ts';
 
 /** Chromium is acknowledged a picture no sooner than this after it came. It keeps two unacknowledged, so it draws some twenty pictures a second. */
 export const SCREENCAST_ACK_PACE_MS = 100;
@@ -48,7 +49,7 @@ export const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const REFRESH_MS = 300;
 
 /** One JPEG for a viewer. `ack` lets Chromium draw the next: called once the viewer has it, or when it is dropped. */
-export interface Picture { jpeg: Uint8Array; ack(): void }
+export interface Picture { surface?: Surface; jpeg: Uint8Array; ack(): void }
 
 export interface PushOptions { maxWidth: number; quality: number }
 
@@ -57,6 +58,7 @@ type Capture = <T>(run: () => Promise<T>) => Promise<T>;
 
 /** One viewer's screencast of one tab: T3 Code's `attachViewer`. */
 export class PushStream {
+  readonly #renderScale = renderScale();
   #session: string | null = null;
   #off: (() => void) | null = null;
   // Chromium may drop the final frame during a burst; a still is sent when it settles.
@@ -168,6 +170,7 @@ export class PushStream {
     (this.#settle as { unref?: () => void }).unref?.();
     let acked = false;
     this.#push({
+      surface: screencastSurface(frame),
       jpeg: Buffer.from(frame.data, 'base64'),
       ack: () => {
         if (acked) return;
@@ -231,12 +234,14 @@ export class PushStream {
     const shot = await this.capture(() => this.cdp.send<{ data?: string }>('Page.captureScreenshot', { format: 'jpeg', quality }, session, 10_000)).catch(() => null);
     if (typeof shot?.data !== 'string') return;
     let jpeg: Uint8Array = Buffer.from(shot.data, 'base64');
-    if ((jpegWidth(jpeg) ?? 0) > maxWidth) {
+    const raw = jpegSize(jpeg);
+    const surface = raw ? { width: raw.width / this.#renderScale, height: raw.height / this.#renderScale } : undefined;
+    if (raw && raw.width > maxWidth) {
       const shrunk = await shrunkJpeg((method, params) => this.cdp.send(method, params, session, 10_000), shot.data, maxWidth, quality).catch(() => null);
       if (this.closed) return;
       if (shrunk) jpeg = Buffer.from(shrunk, 'base64');
     }
-    this.#push({ jpeg, ack: () => {} });
+    this.#push({ surface, jpeg, ack: () => {} });
   }
 
   /** The page moved to another document or size, which a screencast may not draw: a still follows once it stops changing. */

@@ -1135,12 +1135,23 @@ a view that had not yet heard of the agent's or another viewer's chosen size
 does not undo it. It never answers a change of
 the page: when the page becomes `fit` through another viewer, it counts its own
 panel as followed, so two viewers do not resize the page back and forth and
-the last that acts keeps it. A panel not laid out yet sends nothing; an
+the last that acts keeps it. When a view receives its own fit, it remembers
+the panel size it sent so a resize during delivery still takes effect.
+A panel not laid out yet sends nothing. An
 enlarged preview (`zoom > 0`) suspends following until **Fit** comes back. On
 a touch screen the keyboard and a folding address bar change the screen's
 height (`visualViewport`): a panel whose height alone changes with it is not
 followed, while a turn (a new width) or the app's own layout on an unchanged
 screen is. A closing view leaves the page at its size.
+
+When Chromium activates a tab, the capture surface can revert to the window
+size while the page still reports the fitted or pinned dimensions. The core
+checks the screencast surface against the tab's viewport before delivering
+a picture. For stills it uses the JPEG dimensions before shrinking, divided
+by the rendering scale. Viewers drop mismatches and share a screen turn to
+reapply the current viewport. A pull asks for a fresh frame. A push requests
+a still and reconnects if no matching picture arrives within the first-frame
+timeout.
 
 A size, an address, history or a reload sent from a view retires on the
 agent's machine every frame of the tab that came before; the page comes again

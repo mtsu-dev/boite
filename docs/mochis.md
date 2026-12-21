@@ -105,16 +105,17 @@ General, and Restore there brings the mochi back to the sidebar.
 ## Routines and wakes
 
 - A new mochi writes you a morning brief at 9:00, in the time zone of the
-  machine that runs it: three lines at
-  most, what waits for you, what moved since yesterday in its projects (pull
-  requests, conversations, CI) and one suggestion. With nothing to say it sends
+  machine that runs it. In up to three lines it puts overdue items, today's
+  deadlines and decisions first, then project news and one suggestion. With nothing to say it sends
   nothing. It is listed with its routines as Morning brief. A mochi without
   one may propose one to you, once, on a card.
 - In the mochi's settings, When it writes to you sets:
   - Notify me: When needed (it writes when something needs you), At each step
     (a short line each time a wake moved something) or Only in the morning
-    brief (it keeps the rest for its brief, unless only you can unblock
-    something).
+    brief. In that last mode you can still read updates in the conversation.
+    Notifications wait for the brief. Failures, findings and requests for your
+    input still reach you right away. If you turn the brief off, notifications
+    resume as usual.
   - Watch: how often its routines that only look for news (those with
     "Only when there is news") check. Each routine's own pace keeps theirs;
     another pace applies to all of them from the mochi's next turn.
@@ -146,7 +147,14 @@ General, and Restore there brings the mochi back to the sidebar.
 - A routine brings what waited for it: the latest news of each conversation, and
   how many more conversations moved when they do not all fit.
 - A wake with nothing to report folds to one "Checked" line and sends no
-  notification.
+  notification. Consecutive checks with the same result share a line with
+  the count and the last check time. Open the line to see each check, then
+  open a check to see its steps. A different result starts a new line.
+
+  ![Four release checks expanded to show the time of each run](images/mochi-checks.png)
+
+  [See the same checks folded on a phone](images/mochi-checks-phone.png).
+
 - A routine can wake the mochi only when there is news. Under More options,
   "Only when there is news" takes a command, for example
   `gh pr list --json number,title`. When the routine is due, Boite runs it in
@@ -256,6 +264,14 @@ a webhook's secret reaches only you, and a Mail trigger or a mailbox always
 takes your card. Triggers belong to their machine and are removed when a mochi
 moves to another one.
 
+## Delegating work
+
+When you allow subagents, the mochi can hand off independent tasks and use
+a [workflow](workflows.md) when one step depends on another. It keeps the
+conversation with you and links ongoing work to the relevant conversation
+in its open list. It compares each result with your request and follows up
+with the same agent if something is missing or unclear.
+
 ## The info panel
 
 Three buttons at the right of the conversation's head open the mochi's panel
@@ -309,9 +325,10 @@ notebooks under its memory and ways of working: open one to read it.
 
 What the mochi follows or waits for, a promise it made, an answer it waits
 from you, a review it waits on, goes in its open list, `OPEN.md` in the brain
-folder: one line per item with a short id, its state and its dates. The mochi
-adds, updates and closes items itself; a closed item moves to its older notes,
-dated, where it can still find it. The list starts with the first item, or with
+folder. Each entry has a short id, a state and an optional deadline. Tell
+the mochi when something is due or when a date changes. After a conversation
+is summarized, the mochi sees overdue items, today's deadlines, decisions
+and blockers first. It moves closed items to its older notes. The list starts with the first item, or with
 the first nightly tidy, which moves the follow-ups out of `MEMORY.md`.
 
 At night, around 3 a.m., after a day you spoke with it and while it is not

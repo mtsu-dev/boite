@@ -241,3 +241,23 @@ test('progress for a new child turn reaches the team row when its read completes
     expect(store.delegation!.agents.find(agent => agent.thread.id === threadId)!.thread.progress).toEqual(progress);
   } finally { spy.mockRestore(); fixture.close(); }
 });
+
+test('the default subagent model shows where it applies once set or cleared, even over a read in flight', async () => {
+  const fixture = await team();
+  const { store, client } = fixture;
+  try {
+    expect(store.delegation).toMatchObject({ defaultRoute: null, defaultApplies: false });
+    await client.call('providers.probe', { providerId: 'claude', accountId: 'a-claude-main' });
+    // A read that started before the change answers with the old view after it.
+    const gate = hold(client, 'delegation.get');
+    void store.loadDelegation();
+    await store.setDefaultSubagentRoute({ providerId: 'claude', accountId: 'a-claude-main', model: 'claude-opus-5-5', effort: 'high' });
+    for (const release of gate.releases.splice(0)) await release();
+    await vi.waitFor(() => expect(gate.count()).toBe(2));
+    gate.spy.mockRestore();
+    for (const release of gate.releases.splice(0)) await release();
+    await vi.waitFor(() => expect(store.delegation).toMatchObject({ defaultRoute: { model: 'claude-opus-5-5' }, defaultApplies: true }));
+    await store.setDefaultSubagentRoute(null);
+    expect(store.delegation).toMatchObject({ defaultRoute: null, defaultApplies: false });
+  } finally { fixture.close(); }
+});

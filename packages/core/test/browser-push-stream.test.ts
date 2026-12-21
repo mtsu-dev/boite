@@ -3,7 +3,7 @@ import type { StreamCdp } from '../src/browser/frames.ts';
 import {
   motionScale, PushStream, SCREENCAST_ACK_PACE_MS, SCREENCAST_DRIVEN_MS, SCREENCAST_DRIVEN_PACE_MS, SCREENCAST_MOTION_MIN_WIDTH, SCREENCAST_SETTLE_MS, StreamWire, VIEWER_OUTPUT_LIMIT, type Picture,
 } from '../src/browser/push-stream.ts';
-import { jpegWidth } from '../src/browser/shrink.ts';
+import { jpegSize } from '../src/browser/shrink.ts';
 import { thrown } from './settle.ts';
 
 const JPEG = Buffer.from('picture').toString('base64');
@@ -171,8 +171,8 @@ test('two viewers of one tab take a still each once a burst ends, then none for 
 test('a still wider than the viewer shows is shrunk by the page, and goes as taken when the page cannot', async () => {
   // A JPEG's first bytes: start of image, then a frame of 1300 by 2400.
   const wide = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x05, 0x14, 0x09, 0x60, 0x03, 0x01, 0x22, 0x00]);
-  expect(jpegWidth(wide)).toBe(2400);
-  expect(jpegWidth(Buffer.from('still'))).toBeNull();
+  expect(jpegSize(wide)).toEqual({ width: 2400, height: 1300 });
+  expect(jpegSize(Buffer.from('still'))).toBeNull();
   const chromium = fakeCdp(), taken: Picture[] = [];
   let page: 'shrinks' | 'throws' = 'shrinks';
   const send = chromium.cdp.send;

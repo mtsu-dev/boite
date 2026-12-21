@@ -142,6 +142,26 @@
     return { providerId: profile.providerId, accountId: profile.accountId, model: profile.model, effort: profile.effort, permissionMode: 'default', speed: null };
   }
 
+  /** The owner's one route for every conversation and mochi, when the agent names no model: unset, each conversation's own. */
+  let defaultRoute = $derived(view?.defaultRoute ?? null);
+  let defaultChoice = $derived<Choice | null>(defaultRoute ? { ...defaultRoute, permissionMode: 'default', speed: null } : null);
+
+  function chooseDefault(): void {
+    const choice = store.defaultChoice();
+    if (!choice?.model) return;
+    void store.setDefaultSubagentRoute({ providerId: choice.providerId, accountId: choice.accountId, model: choice.model, effort: choice.effort });
+  }
+
+  function pickDefault(patch: PickPatch): void {
+    if (!defaultRoute) return;
+    const providerId = patch.providerId ?? defaultRoute.providerId;
+    const accountId = patch.accountId ?? defaultRoute.accountId;
+    const provider = store.providerOf(providerId);
+    const model = patch.model ?? (providerId === defaultRoute.providerId ? defaultRoute.model : provider ? store.defaultModelOf(provider, accountId) : defaultRoute.model);
+    if (!model) return;
+    void store.setDefaultSubagentRoute({ providerId, accountId, model, effort: patch.effort ?? store.defaultEffortOf(providerId, accountId, model) });
+  }
+
   function pickProfile(profile: DelegationProfile, patch: PickPatch): void {
     const providerId = patch.providerId ?? profile.providerId;
     const accountId = patch.accountId ?? profile.accountId;
@@ -318,6 +338,30 @@
             {/each}
           </div>
 
+          <!-- One route for the whole machine, not this conversation's: it sits apart, under its own head. An older core has none. -->
+          {#if view.defaultRoute !== undefined}
+          <div class="profiles-head" data-testid="delegation-default-route">
+            <span><strong class="ui-label">{strings.delegation.defaultModel}</strong><small>{strings.delegation.defaultModelHint}</small></span>
+            {#if !defaultRoute}
+              <button type="button" class="quiet small" data-testid="delegation-default-choose" disabled={store.delegationSaving || !store.defaultChoice()?.model} onclick={chooseDefault}><Plus size={14} /><span class="ui-label">{strings.delegation.defaultModelChoose}</span></button>
+            {/if}
+          </div>
+          {#if defaultRoute && defaultChoice}
+            {@const model = store.modelOf(defaultChoice)}
+            <div class="profiles">
+              <div class="profile default-route" data-testid="delegation-default-picked">
+                <ModelPicker {store} choice={defaultChoice} onpick={pickDefault} disabled={store.delegationSaving} />
+                {#if model?.effort?.levels.length}
+                  <EffortSlider levels={model.effort.levels} active={defaultRoute.effort ?? model.effort.default ?? null} onpick={(effort) => void store.setDefaultSubagentRoute({ ...defaultRoute, effort })} />
+                {:else}<span></span>{/if}
+                <button type="button" class="quiet small" data-testid="delegation-default-clear" disabled={store.delegationSaving} onclick={() => void store.setDefaultSubagentRoute(null)}><span class="ui-label">{strings.delegation.defaultModelClear}</span></button>
+              </div>
+            </div>
+          {:else}
+            <p class="unset" data-testid="delegation-default-unset">{strings.delegation.defaultModelUnset}</p>
+          {/if}
+          {/if}
+
           {#if config.enabled}
             <button type="button" class="quiet pause" data-testid="delegation-pause" disabled={store.delegationSaving} onclick={() => config.paused ? void store.resumeDelegation() : save({ paused: true })}>
               {#if config.paused}<Play size={14} /><span class="ui-label">{strings.delegation.resume}</span>{:else}<Pause size={14} /><span class="ui-label">{strings.delegation.pause}</span>{/if}
@@ -397,6 +441,8 @@
   .profiles { margin-top: 7px; display: grid; gap: 5px; }
   .profile { display: grid; grid-template-columns: minmax(90px, .8fr) minmax(140px, 1fr) auto var(--control-sm); gap: 6px; align-items: center; }
   .profile > input { min-width: 0; }
+  .profile.default-route { grid-template-columns: minmax(140px, 1fr) auto auto; }
+  .unset { margin: 6px 0 0; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .pause { margin-top: 10px; }
   .team { flex: none; display: grid; grid-template-columns: 1fr; }
   .members { min-height: 0; padding: 4px 8px 10px; overflow-x: hidden; overflow-y: auto; }
@@ -432,5 +478,6 @@
   @container (max-width: 520px) {
     .profile { grid-template-columns: minmax(0, 1fr) auto; }
     .profile > :global(.picker) { grid-column: 1 / -1; }
+    .profile.default-route { grid-template-columns: minmax(0, 1fr) auto; }
   }
 </style>

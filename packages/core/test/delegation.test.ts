@@ -186,7 +186,7 @@ test('a conversation without a team is offered workflows when the request names 
   await owner.call('turns.start', { threadId, prompt: 'Run a dynamic workflow' });
   await waitFor(() => runs.has(threadId));
   const prompt = runs.get(threadId)!.ctx.prompt;
-  for (const part of ['boite workflow help', 'boite workflow run', "this conversation's model"]) expect(prompt).toContain(part);
+  for (const part of ['boite workflow help', 'boite workflow run', "the owner's default model, else yours"]) expect(prompt).toContain(part);
   for (const part of ['disabled', 'owner must', 'Do not substitute', 'Team settings']) expect(prompt).not.toContain(part);
   expect(h.core.delegation.instructions(threadId, 'Fix the parser', false)).toBe('');
   runs.get(threadId)!.finish();
@@ -350,9 +350,11 @@ test('the parent learns dynamic workflows and coordination within a compact prom
   // omitted for mochis and read-only council members; 5938 measured on Linux 2026-12-13).
   // Then 47 for "Delete scratch folders you created once done.": nothing else removes an agent's scratch until it ages
   // out of a configured scratch folder (5977 measured on Linux 2026-12-17, with main's rewritten projects and coordination lines).
+  // Then 13 for "the owner's default model, else yours" in the spawn and workflow lines: a parent told its children
+  // always run on its own model reads an owner default route as a wrong model (5991 measured on Linux 2026-12-20).
   expect(prompt).toContain(OWN_DONE);
   expect(prompt).toContain('boite-design: ');
-  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5978 : 5952);
+  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5992 : 5966);
   runs.get(threadId)!.finish();
   await waitFor(() => h.core.threads.require(threadId).status === 'idle');
   await owner.call('turns.start', { threadId, prompt: 'Continue' });
@@ -670,7 +672,7 @@ test('archiving the parent stops its children and restart preserves the team whi
 });
 
 test('CLI exposes approved profiles, launches one agent and sends/stops under the parent token', async () => {
-  scripted(); const { h, threadId } = await setup();
+  scripted(); const { h, owner, threadId } = await setup();
   const call = async (args: string[]) => {
     let out = '', err = '';
     const code = await runCli(args, { out: s => { out += s; }, err: s => { err += s; }, env: { BOITE_THREAD_ID: threadId, BOITE_CORE_URL: h.url, BOITE_AGENT_TOKEN: h.core.agents.tokenFor(threadId) }, cwd: h.dataDir });
@@ -683,12 +685,29 @@ test('CLI exposes approved profiles, launches one agent and sends/stops under th
   // The current form: the brief alone, with a model and a level by flag.
   expect(await call(['delegate', 'models'])).toContain('echo/echo "Echo" effort=low|high (default high) [this conversation]');
   const free = await call(['delegate', 'spawn', 'Read', 'the', 'parser', '--model', 'echo/echo', '--effort', 'low', '--title', 'Parser read']);
-  expect(free).toMatch(/^agent: thr_\S+\nmodel: echo\/echo effort=low\nstatus: \w+\n/);
+  expect(free).toMatch(/^agent: thr_\S+\nmodel: echo\/echo effort=low \(--model\)\nstatus: \w+\n/);
   const list = await call(['delegate', 'list']);
   expect(list.split('\n')[0]).toBe('subagents: on; 2 running, 0 waiting, 0 done, 0 failed, 0 stopped');
   expect(list).toMatch(/thr_\S+ running \d+s echo\/echo effort=low "Parser read"/);
   expect(list).toContain('Results arrive as messages');
-  expect(await call(['delegate', 'stop'])).toContain('stopped: 2');
+  // A spawn naming neither a model nor a profile runs on the owner's default subagent model, never silently on the parent's.
+  await twinProvider(h, owner, [{ id: 'light', name: 'Light', effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' } }]);
+  const twinAccount = h.core.accounts.list().find(account => account.providerId === 'twin')!.id;
+  const agent = await connect(h.url, h.core.agents.tokenFor(threadId));
+  try {
+    expect(await thrown(agent.call('delegation.defaultRoute.set', { route: { providerId: 'twin', accountId: twinAccount, model: 'light', effort: 'low' } }))).toThrow();
+  } finally { agent.close(); }
+  expect(await owner.call('delegation.defaultRoute.set', { route: { providerId: 'twin', accountId: twinAccount, model: 'light', effort: 'low' } })).toEqual({ route: { providerId: 'twin', accountId: twinAccount, model: 'light', effort: 'low' } });
+  expect(await call(['delegate', 'profiles'])).toContain('without --model or --profile: twin/light effort=low (owner default)');
+  expect(await call(['delegate', 'spawn', 'Read the lexer'])).toMatch(/\nmodel: twin\/light effort=low \(owner default\)\n/);
+  expect(await call(['delegate', 'spawn', 'Read the docs', '--profile', 'conversation'])).toMatch(/\nmodel: echo\/echo( effort=\S+)? \(this conversation\)\n/);
+  expect(await call(['delegate', 'spawn', 'Read the tests', '--profile', 'worker'])).toMatch(/\nmodel: echo\/echo( effort=\S+)? \(profile worker\)\n/);
+  // A workflow step without a model resolves the same way.
+  expect(h.core.delegation.resolve(threadId, { profileId: null })).toMatchObject({ id: 'owner-default', providerId: 'twin', model: 'light', effort: 'low' });
+  // Cleared, an unnamed child runs on the conversation's model again.
+  expect(await owner.call('delegation.defaultRoute.set', { route: null })).toEqual({ route: null });
+  expect(await call(['delegate', 'spawn', 'Read the parser again'])).toMatch(/\nmodel: echo\/echo( effort=\S+)? \(this conversation\)\n/);
+  expect(await call(['delegate', 'stop'])).toContain('stopped: 6');
 });
 
 /** The parent's `boite delegate …`, as its agent runs it. */
@@ -1280,7 +1299,7 @@ test('a child runs on a speed tier only when the spawn names one, by id or by la
   expect(listed).toContain('twin/unread "Unread" (no reasoning levels)\n');
   expect(listed).toContain('echo/echo "Echo" effort=low|high (default high) speed=fast [this conversation]');
   const spawned = await ok(['delegate', 'spawn', 'Play the build', '--model', 'twin/luna', '--effort', 'max', '--speed', ' fast ', '--title', 'Playtest']);
-  expect(spawned).toMatch(/^agent: thr_\S+\nmodel: twin\/luna effort=max speed=priority\nstatus: \w+\n/);
+  expect(spawned).toMatch(/^agent: thr_\S+\nmodel: twin\/luna effort=max speed=priority \(--model\)\nstatus: \w+\n/);
   const list = await ok(['delegate', 'list']);
   expect(list).toMatch(/thr_\S+ running \d+s twin\/luna effort=max speed=priority "Playtest"/);
   expect(list).toMatch(/thr_\S+ running \d+s twin\/luna effort=low "Play none"/);

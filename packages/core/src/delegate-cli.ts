@@ -3,7 +3,7 @@
  * few lines a model reads back cheaply: one row per child or run, its state,
  * its model and reasoning, its time, then the one next step that makes sense.
  */
-import { threadActive, CONVERSATION_PROFILE_ID, speedName } from '@boite/contracts';
+import { threadActive, CONVERSATION_PROFILE_ID, routeSource, speedName } from '@boite/contracts';
 import type { AgentLetter, Council, DelegatedAgent, DelegationModelChoice, DelegationView, PauseOrigin, RpcParams, WorkflowRun } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import { INTERRUPTION_TEXT } from './delegation/interruption.ts';
@@ -172,6 +172,7 @@ export async function delegateCommand(client: CoreClient, threadId: string, rest
       print([
         `subagents: ${delegationState(view.config, options.owner)}`,
         `any model: ${view.config.anyModel === false ? 'no, only these profiles' : 'yes, see boite delegate models'}`,
+        `without --model or --profile: ${view.defaultRoute && view.defaultApplies !== false ? `${view.defaultRoute.providerId}/${view.defaultRoute.model} effort=${view.defaultRoute.effort ?? 'default'} (owner default)` : "this conversation's model"}`,
         ...(view.config.profiles.some(p => p.id === CONVERSATION_PROFILE_ID) ? [] : [`${CONVERSATION_PROFILE_ID} "This conversation's model"`]),
         ...view.config.profiles.map(p => `${p.id} ${JSON.stringify(p.name)} ${p.providerId}/${p.model} effort=${p.effort ?? 'default'}`),
       ], view);
@@ -239,7 +240,7 @@ export async function delegateCommand(client: CoreClient, threadId: string, rest
       print([
         `agent: ${agent.thread.id}`,
         ...(agent.machine ? [`machine: ${agent.machine.name}`] : []),
-        `model: ${routeOf(agent)}`,
+        `model: ${routeOf(agent)} (${routeSource(agent.profileId)})`,
         `status: ${agent.thread.status}`,
         ...(agent.thread.projectId === null ? [] : [`project: ${agent.thread.projectId}`, `cwd: ${agent.thread.cwd}`]),
         ...(agent.worktree ? [`worktree: ${agent.worktree.path} on branch ${agent.worktree.branch}, made from the source checkout's HEAD when it starts; uncommitted edits are not in it`] : []),

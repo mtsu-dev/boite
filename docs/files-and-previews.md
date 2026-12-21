@@ -71,6 +71,10 @@ outside the folder or a web address stays a link. Examples in fenced blocks and 
 stay as code. Boite skips automatic copies in incognito conversations,
 shared threads, councils and subagent replies.
 
+If Claude points to a screenshot outside the folder, Boite can ask it once
+to attach a copy before finishing. This can use another model request.
+Boite itself never reads the outside file to make the preview.
+
 Relative paths start at the thread's folder. If the agent works in a
 subfolder, include that folder in the path or use an absolute path.
 

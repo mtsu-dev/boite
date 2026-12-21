@@ -6,11 +6,12 @@ import {
 } from '@boite/contracts';
 import type { Connection } from '../router.ts';
 import { refused } from '../errors.ts';
-import { captureFrame, frameUrl, ViewerStream, type PageInfo, type StreamOptions } from './frames.ts';
+import { captureFrame, frameUrl, ViewerStream, type PageInfo, type Surface, type StreamOptions } from './frames.ts';
 import { DEFAULT_MAX_WIDTH, DEFAULT_QUALITY, MAX_SOCKET_BUFFER_BYTES, PushStream, StreamWire, type Picture, type PushOptions } from './push-stream.ts';
 import { chooseScript, EDITABLE_SCRIPT, KEY_CODES, PAGE_INFO_SCRIPT, selectionScript, tapPickerScript } from './scripts.ts';
 import { press } from './automation.ts';
 import { readsConsole } from './page-runtime.ts';
+import { setViewport } from './view-settings.ts';
 import type { Tab } from './types.ts';
 
 const FRAME_REUSE_MS = 150;
@@ -47,7 +48,12 @@ export interface StreamHandle { message(text: string): void; closed(): void }
 
 interface Ticket { key: string; connection: Connection; threadId: ThreadId; tabId: string; options: PushOptions; expires: number }
 /** A viewer whose frames are pushed. Its last `frames` entry is the page its pictures show now: input may name it for as long as the stream lasts. */
-interface PushViewer { key: string; connection: Connection; threadId: ThreadId; tab: Tab; stream: PushStream; wire: StreamWire; peer: StreamPeer; frames: Saved[]; closed: boolean }
+interface PushViewer { key: string; connection: Connection; threadId: ThreadId; tab: Tab; stream: PushStream; wire: StreamWire; peer: StreamPeer; frames: Saved[]; closed: boolean; repair?: { timer?: ReturnType<typeof setTimeout> } }
+
+function wrongSurface(tab: Tab, surface?: Surface): boolean {
+  const size = tab.viewport;
+  return !!size && !!surface && (surface.width !== size.width || surface.height !== size.height);
+}
 
 const streamKey = (tab: Tab, options: StreamOptions) => `${tab.id}:${tab.targetId}:${options.maxWidth ?? 0}:${options.quality}`;
 
@@ -67,6 +73,7 @@ interface RemoteDriveContext {
 
 export class RemoteDrive {
   #viewers = new Map<string, Viewer>();
+  #repairs = new WeakMap<Tab, Promise<void>>();
   /**
    * Per tab of the core's own browser and per size and quality its viewers
    * asked, the screencast they are shown (`ViewerStream`), and when it stops:
@@ -293,6 +300,22 @@ export class RemoteDrive {
   }
 
   /**
+   * Activating a tab can restore Chromium's window-sized surface while the page
+   * still reports the fitted or pinned size. Share one repair across viewers.
+   * Read the viewport in the screen turn so a queued resize or reset wins.
+   */
+  #repair(tab: Tab): Promise<void> {
+    let repair = this.#repairs.get(tab);
+    if (!repair) {
+      repair = this.#context.screen(tab, async () => {
+        if (tab.viewport) await setViewport(tab, tab.viewport, tab.sizing);
+      }, true).finally(() => this.#repairs.delete(tab));
+      this.#repairs.set(tab, repair);
+    }
+    return repair;
+  }
+
+  /**
    * One picture on its way to a viewer, after the page it shows: a `page`
    * message first whenever that page is not the one the last picture showed,
    * so the viewer's input always names what it sees.
@@ -305,6 +328,20 @@ export class RemoteDrive {
     try { this.#viewer(viewer.threadId, viewer.connection); } catch { this.#endPush(viewer, BrowserStreamClose.Refused, 'not subscribed'); return; }
     // Between two documents the page answers nothing yet: this picture is dropped, and a still follows.
     if (!page) { viewer.wire.acked(); viewer.stream.refresh(); return; }
+    if (wrongSurface(viewer.tab, picture.surface)) {
+      viewer.wire.acked();
+      if (viewer.repair) return;
+      const pending: NonNullable<PushViewer['repair']> = {};
+      viewer.repair = pending;
+      try { await this.#repair(viewer.tab); }
+      catch { this.#endPush(viewer, BrowserStreamClose.Reconnect, 'reconnect'); return; }
+      if (viewer.closed || viewer.repair !== pending) return;
+      viewer.stream.refresh();
+      pending.timer = setTimeout(() => this.#endPush(viewer, BrowserStreamClose.Reconnect, 'reconnect'), FIRST_FRAME_WAIT_MS);
+      return;
+    }
+    clearTimeout(viewer.repair?.timer);
+    viewer.repair = undefined;
     const title = String(page.title ?? '').slice(0, 200), url = frameUrl(page.href, viewer.tab.url);
     const current = viewer.frames.at(-1);
     try {
@@ -329,6 +366,7 @@ export class RemoteDrive {
   #endPush(viewer: PushViewer, code: number, reason: string): void {
     if (viewer.closed) return;
     viewer.closed = true;
+    clearTimeout(viewer.repair?.timer);
     if (this.#pushes.get(viewer.key) === viewer) this.#pushes.delete(viewer.key);
     viewer.wire.close();
     viewer.stream.close();
@@ -371,12 +409,19 @@ export class RemoteDrive {
         next = await stream.next(-1, FIRST_FRAME_WAIT_MS);
       }
       if (stream.closed) throw refused('that browser tab is closed');
+      if (next && wrongSurface(tab, next.surface)) {
+        await this.#repair(tab);
+        // Only now expect a fresh paint. The stream's catch-up restarts it
+        // once for all waiting viewers if Chromium skips that paint.
+        stream.forget();
+        next = await stream.next(-1, FIRST_FRAME_WAIT_MS);
+      }
       const page = next ? await stream.info(next) : null;
       if (stream.closed) throw refused('that browser tab is closed');
       // Looked at, even unusable: Chrome draws the next one.
       if (next) stream.take();
       // Between two documents the page answers nothing yet.
-      if (!next || !page) throw refused('the page is loading; ask for the next frame');
+      if (!next || !page || wrongSurface(tab, next.surface)) throw refused('the page is loading; ask for the next frame');
       const frame: RemoteBrowserFrame = {
         id: crypto.randomUUID(), tabId: tab.id, title: String(page.title ?? '').slice(0, 200), width: page.width, height: page.height,
         base64: next.data, at: Date.now(), url: frameUrl(page.href, tab.url), waitedMs: Date.now() - started, sizing: tab.sizing,

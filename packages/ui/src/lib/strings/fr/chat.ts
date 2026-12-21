@@ -182,6 +182,8 @@ export const fr: Translation = {
     fold: {
       worked: 'A travaillé {time}', workedBare: 'A travaillé',
       quiet: 'Vérifié, rien à signaler', quietWith: 'Vérifié : {reason}',
+      quietSeries: 'Vérifié {count} fois, rien à signaler', quietSeriesWith: 'Vérifié {count} fois : {reason}',
+      showSeries: 'Afficher chaque vérification', hideSeries: 'Replier ces vérifications',
       showSteps: 'Voir les étapes', hideSteps: 'Masquer les étapes',
       showTurn: 'Voir tout le tour', hideTurn: 'Replier ce tour',
       memory: { running: 'Met à jour sa mémoire', done: 'Mémoire mise à jour', unchanged: 'Mémoire relue, rien à changer', error: 'Échec de la mise à jour de la mémoire' },

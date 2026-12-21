@@ -49,7 +49,7 @@ function placeThere(ctx: FakeContext, parent: Thread, config: DelegationConfig, 
   const there = fakeCore(machine.coreId)!;
   const labels = choices.map(choice => `${choice.providerId}/${choice.model}`);
   const chosen = params.model !== undefined || params.effort !== undefined || params.speed !== undefined;
-  const pick = chosen ? chooseModel(choices, parent, { model: params.model, effort: params.effort, speed: params.speed }, `boite delegate models --machine ${machineArg(ctx, machine)}`) : null;
+  const pick = chosen ? chooseModel(choices, { providerId: base.providerId, model: base.model, effort: base.effort ?? null, speed: null }, { model: params.model, effort: params.effort, speed: params.speed }, `boite delegate models --machine ${machineArg(ctx, machine)}`) : null;
   if (pick !== null && params.model !== undefined && config.anyModel === false && !(pick.providerId === parent.providerId && pick.model === parent.model) && !config.profiles.some(p => p.providerId === pick.providerId && p.model === pick.model)) {
     throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the owner limited subagents to this conversation\'s model and the profiles; leave --model out or name one of them' });
   }
