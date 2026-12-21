@@ -117,6 +117,12 @@ test('a copy comes as a file route address at the machine it was asked of, by si
   }
 });
 
+test('an original picture without data or a ticket is unavailable', async () => {
+  const call = vi.fn(async () => ({ data: '' }));
+  const images = new DisplayImages({ client: { call } } as unknown as StoreContext);
+  await expect(images.original('t', 'm', 0, 'image/png')).rejects.toThrow();
+});
+
 test('artifact preview reads are cached per preview size and re-fetched after forgetArtifactPreview', async () => {
   let ticket = 0;
   const call = vi.fn(async () => ({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: `/file/t-${++ticket}` }));

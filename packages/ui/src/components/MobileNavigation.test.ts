@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { ListFlip } from '../lib/list-flip';
 import { projectName } from '../lib/format';
 import type { ThreadSummary } from '@boite/contracts';
 import { flushSync, mount, unmount } from 'svelte';
@@ -735,7 +736,7 @@ test('a phone\'s Recent heads its rows by day as the sidebar does; a project car
   const listed = store.threads.filter(t => !t.parentThreadId && !t.archived && t.projectId !== null);
   store.threads = store.threads.map(t => {
     const index = listed.indexOf(t);
-    return index < 0 ? t : { ...t, pinned: false, lastUserMessageAt: today.getTime() + (index % 2 ? -6 : 6) * 3_600_000 - index * 1000 };
+    return index < 0 ? t : { ...t, projectId: listed[0]!.projectId, pinned: false, lastUserMessageAt: today.getTime() + (index % 2 ? -6 : 6) * 3_600_000 - index * 1000 };
   });
   workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
   workspace.view = 'recent';
@@ -743,6 +744,17 @@ test('a phone\'s Recent heads its rows by day as the sidebar does; a project car
   await settle();
   const heads = () => [...document.querySelectorAll('.mobile-list [data-testid=list-day]')].map(head => head.textContent?.trim());
   expect(heads()).toEqual(['Today', 'Yesterday']);
+  const measure = vi.spyOn(ListFlip.prototype, 'measure');
+  const latest = listed[0]!, older = listed[1]!;
+  const bump = async (id: string, offset: number) => {
+    store.threads = store.threads.map(t => t.id === id ? { ...t, lastUserMessageAt: today.getTime() + offset } : t);
+    await settle();
+  };
+  await bump(latest.id, 7 * 3_600_000);
+  expect(measure).not.toHaveBeenCalled();
+  await bump(older.id, 8 * 3_600_000);
+  expect(document.querySelector<HTMLElement>('[data-testid=mobile-row]')?.dataset.threadId).toBe(older.id);
+  expect(measure).toHaveBeenCalled();
   workspace.view = 'projects';
   await settle();
   expect(heads()).toEqual([]);

@@ -202,7 +202,7 @@
   // agent behind a fresh one.
   // Nothing is asked of a provider whose executable is not on the machine.
   $effect(() => {
-    if (!popover.open || favoritesOpen || !shown || needsInstall) return;
+    if (!popover.open || favoritesOpen || !shown || needsInstall || store.connection !== 'ready') return;
     if (!agentListsModels(shown.protocol)) return;
     const accountId = shownAccountId;
     if (accountId === null) return;
@@ -216,7 +216,7 @@
   // The favorites span several agents: each one the core already listed is
   // checked the same way, once per opening of the view.
   $effect(() => {
-    if (!popover.open || !favoritesOpen) return;
+    if (!popover.open || !favoritesOpen || store.connection !== 'ready') return;
     untrack(() => {
       const seen = new Set<string>();
       for (const entry of favorites) {

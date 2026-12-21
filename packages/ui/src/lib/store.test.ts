@@ -1723,6 +1723,42 @@ describe('Store', () => {
     clock.mockRestore();
   });
 
+  test('a manual refresh waits for a fresh read even while a stale picker is revalidating', async ({ store, client }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    await store.probeModels(...key);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const calls = vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
+      const manual = (params as { refresh?: boolean }).refresh;
+      if (!manual) await gate;
+      const id = manual ? 'new' : 'old';
+      return { models: [{ id, name: id }], probedAt: Date.now() } as never;
+    });
+    try {
+      const look = store.probeModels(...key, false, { look: true });
+      const manual = store.probeModels(...key, true);
+      expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: key[0], accountId: key[1], refresh: true });
+      await manual;
+      release();
+      await look;
+      expect(store.modelsOf(...key)[0]?.id).toBe('new');
+    } finally { release(); clock.mockRestore(); }
+  });
+
+  test('a disconnect releases the pending model spinner and a picker waits for hello', async ({ store, client }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    const calls = vi.spyOn(client, 'call');
+    const read = store.probeModels(...key);
+    expect(store.isProbing(...key)).toBe(true);
+    client.drop();
+    await read;
+    expect(store.isProbing(...key)).toBe(false);
+    await store.probeModels('codex', 'a-codex', false, { look: true });
+    expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(1);
+    await client.restore();
+  });
+
   test('failed probes wait for manual retry instead of looping', async ({ store, client }) => {
     const calls = vi.spyOn(client, 'call').mockRejectedValue(new Error('agent offline'));
     const models = store.modelsOf('opencode', 'a-opencode');
@@ -1803,6 +1839,18 @@ describe('Store', () => {
     expect(probed.slice(0, 3)).toEqual(['default', 'anthropic/claude-sonnet-5', 'openai/gpt-5-codex']);
     // A provider that is not ACP keeps the descriptor's list either way.
     expect(store.modelsOf('echo', 'a-echo').map((m) => m.id)).toEqual(['echo-1']);
+  });
+
+  test('a history gap does not send its automatic retries over a disconnected socket', async ({ createStore }) => {
+    const { client, store } = createStore({ delayMs: 0, long: true });
+    store.attach(client);
+    await store.connect();
+    await store.open('t-long');
+    client.drop();
+    const calls = vi.spyOn(client, 'call');
+    expect(await store.loadRange(0, 120)).toBe(0);
+    expect(calls.mock.calls.filter(([method]) => method === 'messages.list')).toHaveLength(0);
+    expect(store.error).toBeNull();
   });
 
   test('a long thread is placed whole on open, and any stretch of it fills by position', async ({ createStore }) => {

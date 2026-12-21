@@ -54,6 +54,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           ctx.workflows.disconnected();
           ctx.draftStartup.reset();
           models.probeRequests.clear();
+          models.probingModels = [];
         }
         s.connection = state;
         ctx.connection.watchLocalCore(client, state);

@@ -55,7 +55,7 @@
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
-  import { compareEntries, compareRecent, lastActivity } from '../lib/thread-order';
+  import { compareEntries, compareRecent } from '../lib/thread-order';
   import { recentDays } from '../lib/recent-days';
   import { rowPlaces, type RowPlace } from '../lib/row-place';
   import { feedWhere } from '../lib/feed-row';
@@ -178,14 +178,6 @@
   let sections = $derived(grouped
     ? { working: [], open: categorizedOrder(grouped), paused: [], idle: [] }
     : projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
-  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search or hidden/leaving list excepted. */
-  const flipActive = $derived(listShown && !leaving && !query);
-  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
-    projectKey(group), group.machine.store.threadsOf(group.project.id).map(thread => thread.id)
-  ]))]));
-  const flip = new ListFlip();
-  $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
-  $effect(() => { void layout; const active = flipActive; untrack(() => flip.play(active ? scrollRoot : undefined)); });
   let shelved = $derived(allProjects.filter(({ project }) => project.archived === true));
   let selected = $derived(projectView.selected(groups));
   let draftOwner = $derived(listScreen === 'threads' && workspace.view === 'recent' && selected ? selected.machine.store : store);
@@ -205,6 +197,15 @@
     : entries.filter(e => matches(e) && !e.thread.parentThreadId && !e.project?.archived && (workspace.view !== 'recent' || !selected || (e.machine.id === selected.machine.id && e.thread.projectId === selected.project.id)))
       // Recent is a flat history, newest first under the pins, as on the desktop; the cards rank by status.
       .sort(listScreen === 'threads' && workspace.view === 'recent' ? compareRecent : compareEntries));
+  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search or hidden/leaving list excepted. */
+  const flipActive = $derived(listShown && !leaving && !query);
+  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view,
+    [sections.working, sections.open, sections.paused].map(list => list.map(projectKey)),
+    rows.map(({ machine, thread }) => [machine.id, thread.projectId, thread.id])
+  ]));
+  const flip = new ListFlip();
+  $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
+  $effect(() => { void layout; const active = flipActive; untrack(() => flip.play(active ? scrollRoot : undefined)); });
   const inRecent = $derived(listScreen === 'threads' && workspace.view === 'recent');
   const rowsByProject = $derived.by(() => {
     const machines = new Map<string, Map<string, typeof rows>>();

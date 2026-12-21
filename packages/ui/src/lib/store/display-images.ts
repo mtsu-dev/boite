@@ -143,7 +143,7 @@ export class DisplayImages {
     const ticket = !(desktopShell() && endpoint !== null && parseGroupRelayUrl(endpoint) !== null);
     const { data, mimeType: type, url } = await client.call('messages.attachment', { ...params, ...(ticket ? { ticket } : {}) });
     if (url === undefined) {
-      if (!data && params.previewMax !== undefined) throw new Error(strings.chat.imageUnavailable);
+      if (!data) throw new Error(strings.chat.imageUnavailable);
       return `data:${type ?? mimeType};base64,${data}`;
     }
     return url.startsWith('/') && endpoint !== null ? coreHref(endpoint, url) : url;

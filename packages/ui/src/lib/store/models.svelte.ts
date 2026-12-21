@@ -61,7 +61,7 @@ function droppedBy(scope: string, key: string): boolean {
 /** A model read in flight, with the drops it was asked under (`epochOf`). */
 /** A scale drawn over a list that names none (`Models.#lent`), and whether the copy showed it. */
 interface LentScale { effort: NonNullable<ModelInfo['effort']>; kept: boolean }
-interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown }
+interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown; mayReturnCache?: boolean }
 export class Models {
   prefs = $state<ComposerPrefs>(defaultPrefs());
   modelDefaults = $state<ModelDefaults>({});
@@ -571,8 +571,8 @@ export class Models {
     const key = probeKey(providerId, accountId);
     // A request the core dropped this list under is refused there: a look since asks again rather than join it.
     const existing = this.probeRequests.get(key);
-    if (existing && existing.epoch === this.epochOf(providerId, accountId)) {
-      // A refresh can join automatic discovery while its agent is still answering.
+    // A manual refresh can join cold discovery, but a warm look may answer before the agent does.
+    if (existing && existing.epoch === this.epochOf(providerId, accountId) && !(refresh && existing.mayReturnCache)) {
       if (refresh) existing.reportFailure = true;
       return options.validate ? existing.request.then(() => { if (existing.error !== undefined) throw existing.error; }) : existing.request;
     }
@@ -581,7 +581,7 @@ export class Models {
     if (!client) return Promise.resolve();
     // Discovery from a composer drawn before hello (the saved copy's agents) would only fail: the connection asks
     // nothing until it is ready, and the composer asks again when hello brings the machine's own providers.
-    if (!refresh && !options.validate && !options.look && client.state !== 'ready') return Promise.resolve();
+    if (!refresh && !options.validate && client.state !== 'ready') return Promise.resolve();
     if (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key))) {
       if (options.look) this.lookModels(providerId, accountId);
       return Promise.resolve();
@@ -593,14 +593,18 @@ export class Models {
     const revalidate = stale && !options.validate && !refresh;
     const epoch = this.epochOf(providerId, accountId);
     if (!this.probingModels.includes(key)) this.probingModels = [...this.probingModels, key];
-    const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: refresh, epoch };
+    const pending: ProbeRequest = {
+      request: Promise.resolve(), reportFailure: refresh, epoch,
+      mayReturnCache: !refresh && (revalidate || this.probedModels[key] !== undefined)
+    };
     pending.request = (async () => {
       try {
         const { models } = await client.call('providers.probe', {
           providerId, accountId, ...(refresh ? { refresh } : {}), ...(revalidate ? { revalidate } : {}),
           ...(options.model ? { model: options.model } : {})
         });
-        if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
+        // A manual refresh or disconnect can supersede this request before its cached reply arrives.
+        if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId) || this.probeRequests.get(key) !== pending) return;
         this.takeProbed(key, models, options.model);
         this.confirmed.add(key);
         this.saveModels();
@@ -639,7 +643,7 @@ export class Models {
   lookModels(providerId: ProviderId, accountId: string): void {
     const client = this.ctx.client;
     const key = probeKey(providerId, accountId);
-    if (!client || !this.confirmed.has(key) || this.probeRequests.has(key)) return;
+    if (client?.state !== 'ready' || !this.confirmed.has(key) || this.probeRequests.has(key)) return;
     // As for a probe, an account signed out or failing starts no agent.
     const status = this.ctx.store.accountOf(accountId)?.status;
     if (status === 'unauthenticated' || status === 'error') return;

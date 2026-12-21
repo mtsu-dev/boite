@@ -100,7 +100,7 @@ export class MessagePositions {
   async loadRange(from: number, limit: number, landing?: () => void, below?: MessageId): Promise<number> {
     const client = this.ctx.client;
     const open = this.ctx.threads.openThread;
-    if (!client || !open || this.loading) return 0;
+    if (client?.state !== 'ready' || !open || this.loading) return 0;
     // A window replaced meanwhile (the latest page, a reload) is not the one this page was read for.
     const window = open.messages;
     const generation = ++this.#generation;
