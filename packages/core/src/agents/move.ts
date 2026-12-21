@@ -476,9 +476,10 @@ export class BotMoves {
   }
 
   /** The facts waiting for the bot, as a move carries them. */
-  #facts(agentId: string): BotMovePayload['facts'] {
-    const facts = this.#core.agentRuntime.facts(agentId);
-    // The source forgets every one of them once the bot leaves: none may stay behind.
+  #facts(agent: AgentProfile): BotMovePayload['facts'] {
+    // Chat notices refer to local inbox sequences. Leave them queued until this move succeeds.
+    const pending = this.#core.agentRuntime.facts(agent.id);
+    const facts = agent.builtin === 'contacts' ? pending.filter(f => !f.key.startsWith('contact-chat-')) : pending;
     if (facts.length > MOVE_FACTS_MAX) throw refused(`agents.move: ${facts.length} facts wait for the mochi, more than the ${MOVE_FACTS_MAX} a move carries; let it run once first`, { field: 'agentId', count: facts.length, max: MOVE_FACTS_MAX });
     return facts.map(fact => ({ key: fact.key, text: fact.text, written: fact.written ?? fact.at }));
   }
@@ -556,7 +557,7 @@ export class BotMoves {
       },
       settings, brain, ...(tree === undefined ? {} : { tree }), routines,
       history,
-      facts: this.#facts(agent.id),
+      facts: this.#facts(agent),
     };
     const blobs = read?.blobs ?? new Map<string, Buffer>();
     // The text a bot carries must fit; its picture rides along only in the room left, since the sealed body has one bound
@@ -586,6 +587,9 @@ export class BotMoves {
 
   /** The target holds the bot: this machine keeps its thread, archived with a line, and nothing else of it. */
   #leave(agent: AgentProfile, thread: ThreadSummary | null, peer: CoordinationPeer): void {
+    if (agent.builtin === 'contacts') {
+      for (const contact of this.#core.contacts.list()) this.#core.contacts.messages.deferQueued(contact);
+    }
     if (thread !== null) {
       this.#core.agentRuntime.line(agent.id, `Moved to ${peer.name}`);
       if (!thread.archived) this.#core.threads.archive(thread.id, true);

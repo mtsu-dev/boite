@@ -64,9 +64,11 @@ export function recordDecision(ctx: FakeContext, agentId: string, questionId: st
   bookOf(ctx, agentId).decisions.push({ id: questionId, lines: decision.lines, notDone: decision.notDone, answer: null, answeredAt: null });
 }
 
+export const ownerCards = new WeakSet<QuestionRequest>();
+
 /** As the core's `#ownerAnswers`: a decision card is the owner's to answer, from the app or a paired phone. */
 export function ownerAnswers(request: QuestionRequest, principal: Principal): void {
-  if (request.modelSwitch && principal !== 'owner' && principal !== 'session') throw refused('only the owner answers this card', { questionId: request.id });
+  if ((request.modelSwitch || ownerCards.has(request)) && principal !== 'owner' && principal !== 'session') throw refused('only the owner answers this card', { questionId: request.id });
   if (request.decision !== undefined && principal !== 'owner' && principal !== 'session') throw refused(`only the owner answers a decision card; the ${principal} cannot`, { questionId: request.id });
   if (request.mailAccess !== undefined && principal !== 'owner' && principal !== 'session') throw refused(`only the owner answers a mailbox access card; the ${principal} cannot`, { questionId: request.id });
 }

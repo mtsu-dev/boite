@@ -70,7 +70,7 @@ export class ThreadSpawns {
 
   useProbe(probe: ProviderProbe): void { this.#probe = probe; }
 
-  async spawn(params: RpcParams<'agent.spawn'>, fromContact?: true): Promise<AgentSpawn> {
+  async spawn(params: RpcParams<'agent.spawn'>, fromContact?: true, beforeStart?: () => void): Promise<AgentSpawn> {
     const caller = this.#threads.require(params.threadId);
     const threadId = caller.id;
     if (caller.parentThreadId || this.#core.delegation.remote.parentOf(caller.id)) {
@@ -109,8 +109,8 @@ export class ThreadSpawns {
     }
     const result = Promise.resolve().then(async () => {
       if (this.#threads.require(threadId).archived) throw refused('an archived thread cannot start threads', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
-      // Remote starts use the other machine’s current group policy and lease.
-      const away = bot === null ? null : await this.#core.workforce.group.away(bot, params.project, machine);
+      // Remote starts use the other machine’s current group policy and lease. Contact chat work stays on this machine.
+      const away = bot === null || beforeStart ? null : await this.#core.workforce.group.away(bot, params.project, machine);
       if (away !== null) {
         this.#firstGeneration(threadId, 'start another');
         return this.#forBot(caller, away, { project: away.projectId, prompt, title, worktree, requestId, fingerprint, ...(params.context === undefined ? {} : { context: params.context }) }, choice);
@@ -150,6 +150,7 @@ export class ThreadSpawns {
         if (this.#threads.require(threadId).archived) throw refused('an archived thread cannot start threads', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
         checkProject();
         if (fromContact) assertContacts(this.#core);
+        beforeStart?.();
       });
       this.#record(threadId, { at: now, requestId, fingerprint, threadId: created.id, turnId: turn.id });
       // Its turns report back to the agent that started it.

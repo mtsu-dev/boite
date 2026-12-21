@@ -136,6 +136,8 @@ export * from './files';
 export * from './pairing';
 export * from './speech';
 export * from './coordination';
+/** Maximum number of pending delivery states in one incremental history request. */
+export const CONTACT_PENDING_BATCH = 2000;
 export * from './group';
 export * from './delegation';
 export * from './brain';
