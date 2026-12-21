@@ -416,12 +416,13 @@ test('a snapshot from an older core learns its portrait size for later mounts', 
   expect(query<HTMLElement>('[data-testid=artifact-open-original]').style.aspectRatio).toBe('160 / 480');
 });
 
-test('a phone card intersecting before layout limits its preview to the available width', () => {
+test.each([[330, 704], [660, 1536]])('a phone card intersecting before layout uses its %ipx parent', (available, expected) => {
   const readArtifact = vi.fn(() => new Promise(() => {}));
-  const ratio = window.devicePixelRatio;
+  const { devicePixelRatio, innerWidth } = window;
   Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: available + 60 });
   const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
-    return this.classList.contains('preview') ? 330 : 0;
+    return this.classList.contains('preview') ? available : 0;
   });
   try {
     running = mount(ChatFile, { target: document.body, props: {
@@ -429,10 +430,11 @@ test('a phone card intersecting before layout limits its preview to the availabl
       store: { readArtifact } as unknown as Store, threadId: 't-1', messageId: 'm-1', partIndex: 0
     } });
     flushSync();
-    expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', 'wide', undefined, false, 704);
+    expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', 'wide', undefined, false, expected);
   } finally {
     width.mockRestore();
-    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: ratio });
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: devicePixelRatio });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth });
   }
 });
 

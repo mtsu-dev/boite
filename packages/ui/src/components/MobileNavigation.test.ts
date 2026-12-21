@@ -736,7 +736,7 @@ test('a phone\'s Recent heads its rows by day as the sidebar does; a project car
   const listed = store.threads.filter(t => !t.parentThreadId && !t.archived && t.projectId !== null);
   store.threads = store.threads.map(t => {
     const index = listed.indexOf(t);
-    return index < 0 ? t : { ...t, projectId: listed[0]!.projectId, pinned: false, lastUserMessageAt: today.getTime() + (index % 2 ? -6 : 6) * 3_600_000 - index * 1000 };
+    return index < 0 ? t : { ...t, pinned: false, lastUserMessageAt: today.getTime() + (index % 2 ? -6 : 6) * 3_600_000 - index * 1000 };
   });
   workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
   workspace.view = 'recent';
@@ -744,6 +744,13 @@ test('a phone\'s Recent heads its rows by day as the sidebar does; a project car
   await settle();
   const heads = () => [...document.querySelectorAll('.mobile-list [data-testid=list-day]')].map(head => head.textContent?.trim());
   expect(heads()).toEqual(['Today', 'Yesterday']);
+  workspace.view = 'projects';
+  await settle();
+  expect(heads()).toEqual([]);
+  // Isolate a reorder inside one project from a change in the order of the projects.
+  workspace.view = 'recent';
+  store.threads = store.threads.map(t => t.projectId === null ? t : { ...t, projectId: listed[0]!.projectId });
+  await settle();
   const measure = vi.spyOn(ListFlip.prototype, 'measure');
   const latest = listed[0]!, older = listed[1]!;
   const bump = async (id: string, offset: number) => {
@@ -755,9 +762,6 @@ test('a phone\'s Recent heads its rows by day as the sidebar does; a project car
   await bump(older.id, 8 * 3_600_000);
   expect(document.querySelector<HTMLElement>('[data-testid=mobile-row]')?.dataset.threadId).toBe(older.id);
   expect(measure).toHaveBeenCalled();
-  workspace.view = 'projects';
-  await settle();
-  expect(heads()).toEqual([]);
 });
 
 test('on a phone a thread hidden until later leaves Recent and Activity for the Recent fold, until it is shown again', async () => {

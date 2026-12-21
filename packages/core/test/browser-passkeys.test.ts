@@ -25,19 +25,13 @@ window.early = navigator.credentials.get({ publicKey: { challenge: new Uint8Arra
   allowCredentials: [{ type: 'public-key', id: new Uint8Array(16), transports: ['internal', 'hybrid'] }] } }).then(() => 'resolved', error => error.name);
 </script>`;
 
-/** A page that wraps `get` before the core could take its channel, and drops the core's key on the way. */
-const WRAPPED = `<!doctype html><title>Wrapped</title><script>
-const own = CredentialsContainer.prototype.get;
-CredentialsContainer.prototype.get = function (options) { return own.call(this, options); };
-</script>`;
-
 let site: ReturnType<typeof Bun.serve>;
 beforeAll(() => {
   site = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async request => {
     const path = new URL(request.url).pathname;
     // A site's sign-in fetches its options first: the request comes once they arrive.
     if (path === '/options') { await Bun.sleep(300); return Response.json({}); }
-    const page = path === '/' ? SIGN_IN : path === '/popup' ? POPUP : path === '/wrapped' ? WRAPPED : path === '/frame' ? '<!doctype html><title>Frame</title>' : null;
+    const page = path === '/' ? SIGN_IN : path === '/popup' ? POPUP : path === '/wrapped' ? '<!doctype html><title>Wrapped</title>' : path === '/frame' ? '<!doctype html><title>Frame</title>' : null;
     return page === null ? new Response('missing', { status: 404 }) : new Response(page, { headers: { 'content-type': 'text/html' } });
   } });
 });
@@ -273,7 +267,22 @@ real('an action that leads to a passkey request ends with it waiting, a wait sto
 real('a page whose channel the core never took sees its requests refused by Chrome, as before', async () => {
   const { agent, threadId, evaluate } = browserFixture;
   const command = (action: Record<string, unknown>, tabId?: string) => agent.call('browser.command', { threadId, ...(tabId ? { tabId } : {}), action: action as never });
-  const tabId = (await command({ kind: 'open', url: at('localhost', '/wrapped') })).tabId!;
+  // An inline script can lose the race with the core's channel claim on frameNavigated.
+  // Install the page's wrapper at document start, after the core's script, on both loads.
+  const url = at('localhost', '/wrapped');
+  const send = Cdp.prototype.send;
+  Cdp.prototype.send = async function (this: Cdp, method: string, params?: Record<string, unknown>, sessionId?: string, timeoutMs?: number) {
+    if (method === 'Page.navigate' && params?.url === url) {
+      await send.call(this, 'Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+        const own = CredentialsContainer.prototype.get;
+        CredentialsContainer.prototype.get = function (options) { return own.call(this, options); };
+      })()` }, sessionId);
+    }
+    return send.call(this, method, params, sessionId, timeoutMs);
+  } as typeof send;
+  let tabId: string;
+  try { tabId = (await command({ kind: 'open', url })).tabId!; }
+  finally { Cdp.prototype.send = send; }
   for (let run = 0; run < 2; run++) {
     if (run) await command({ kind: 'history', direction: 'reload' }, tabId);
     await evaluate(HELPERS, tabId);

@@ -207,9 +207,9 @@ metadata as desktop clients, without access to provider or account configuration
 Reopening the picker after five minutes asks the core to revalidate that
 account's catalog in the background. After a reload, the core can confirm
 a list from its own cache while the picker shows the local copy. A manual
-refresh waits for discovery, even when it joins a lookup that returns a
-cached list. A late lookup cannot replace a newer catalog. A saved list alone
-cannot confirm the effort scale for a resumed turn. These reads update the
+refresh waits for discovery. A draft validating a saved choice follows that
+refresh if it supersedes the lookup. A late lookup cannot replace a newer
+catalog. A saved list alone cannot confirm the effort scale for a resumed turn. These reads update the
 displayed models and their legacy flags without changing per-provider defaults.
 Before creating a thread with a named model, the composer awaits the owning
 core's catalog even when the client already has cached rows. A restarted remote
@@ -220,9 +220,11 @@ changing its model, effort or speed, so a client need not open the picker first.
 Renaming a stored thread or changing its permission mode preserves its already
 validated selection without discovery. Its next turn keeps the stored effort
 and speed when the core has not read their scales since restarting.
-The refresh button forces a new probe; concurrent requests share one
-operation. A failed read keeps the visible list and backs off for five minutes;
-the refresh button can retry immediately.
+Concurrent manual refreshes share one probe. If only the client has a saved
+list, a refresh during the first lookup can queue a second read. The client
+cannot tell whether the pending lookup will return a cached answer.
+A failed read keeps the visible list and backs off for five minutes.
+The refresh button can retry immediately.
 Each provider column has a compact search field matching names and ids. Search
 includes legacy models directly in the main results, without opening a submenu.
 Long lists retain prefix groups and a bounded first page; search reaches every

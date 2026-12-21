@@ -156,6 +156,8 @@ test('ClientEvents coalesces adjacent message.delta and thread.load frames witho
     events.emit('message.delta', next);
     unsubscribe();
     events.on('message.delta', late);
+    // As with the fake client, registering the same callback twice keeps one listener.
+    events.on('message.delta', late);
     events.emit('message.delta', next);
     events.flush();
     expect(late).toHaveBeenCalledExactlyOnceWith(next);

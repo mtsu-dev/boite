@@ -5,6 +5,7 @@
   import { Check, Download, FileText, FolderOpen, Image, Film, Music2, Maximize2, RefreshCw } from '@lucide/svelte';
   import { ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_TICKET_TTL_MS, chatPreviewSize, decodedBytes, imageSize, type ChatPreviewSize, type MessagePart } from '@boite/contracts';
   import { onView } from '../lib/on-view';
+  import { phoneLayout } from '../lib/viewport';
   import ImageSkeleton from './ImageSkeleton.svelte';
   import type { Store } from '../lib/store.svelte';
   import { featureOn } from '../lib/features.svelte';
@@ -113,7 +114,8 @@
     // An early intersection can precede layout. Fall back to the card's long edge.
     let edge = Math.max(shot.clientWidth, shot.clientHeight);
     if (!edge) {
-      const width = Math.min(560, shot.parentElement?.clientWidth || window.innerWidth || 560);
+      const available = shot.parentElement?.clientWidth || window.innerWidth || 560;
+      const width = frame && phoneLayout() ? available : Math.min(560, available);
       const height = Math.min(480, window.innerHeight * 0.65 || 480);
       edge = frame ? Math.max(frame.width, frame.height) * Math.min(1, width / frame.width, height / frame.height) : width;
     }

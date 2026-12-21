@@ -36,6 +36,9 @@ type Sample =
   | { method: 'message.delta'; payload: RpcEvents['message.delta'] }
   | { method: 'thread.load'; payload: RpcEvents['thread.load'] };
 
+type Handler = (payload: unknown) => void;
+type Listeners = Map<Handler, { handler: Handler }>;
+
 /**
  * Each socket message gets its own browser task. During a burst that meant sorting and
  * rendering the sidebar or timeline between every two frames. Deliver adjacent row, load,
@@ -44,7 +47,7 @@ type Sample =
  * another event must see all preceding changes, even when it arrives before the timer runs.
  */
 export class ClientEvents {
-  #handlers = new Map<string, Set<(payload: unknown) => void>>();
+  #handlers = new Map<string, Listeners>();
   #rows: (() => void)[] = [];
   #tail: Sample | undefined;
   #frames = 0;
@@ -52,14 +55,20 @@ export class ClientEvents {
   #visibility = () => { if (pageHidden()) this.flush(); };
 
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void {
-    let set = this.#handlers.get(event);
-    if (!set) this.#handlers.set(event, set = new Set());
-    // The same callback can unsubscribe and subscribe again before a queued delivery.
-    const erased = (payload: unknown) => handler(payload as RpcEvents[E]);
-    // A listener joining mid-burst must only see the frames that follow its subscription.
-    this.#tail = undefined;
-    set.add(erased);
-    return () => { this.#tail = undefined; set.delete(erased); };
+    let listeners = this.#handlers.get(event);
+    if (!listeners) this.#handlers.set(event, listeners = new Map());
+    // One entry per callback, with a new identity only after it unsubscribes.
+    const key = handler as Handler;
+    const entry = listeners.get(key) ?? { handler: key };
+    if (!listeners.has(key)) {
+      this.#tail = undefined;
+      listeners.set(key, entry);
+    }
+    return () => {
+      if (listeners.get(key) !== entry) return;
+      this.#tail = undefined;
+      listeners.delete(key);
+    };
   }
 
   emit(method: string, payload: unknown): void {
@@ -103,14 +112,14 @@ export class ClientEvents {
       }
     }
     this.flush();
-    for (const handler of [...set]) handler(payload);
+    for (const handler of [...set.keys()]) handler(payload);
   }
 
-  #enqueue(set: Set<(payload: unknown) => void>, readPayload: () => unknown): void {
-    const listeners = [...set];
+  #enqueue(set: Listeners, readPayload: () => unknown): void {
+    const listeners = [...set.values()];
     this.#rows.push(() => {
       const value = readPayload();
-      for (const listener of listeners) if (set.has(listener)) listener(value);
+      for (const listener of listeners) if (set.get(listener.handler) === listener) listener.handler(value);
     });
     if (this.#timer === undefined) {
       // The tab can go into the background before the timer gets its turn.
