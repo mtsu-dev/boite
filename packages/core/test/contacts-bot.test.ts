@@ -133,6 +133,11 @@ test('settled chat work follows incoming mentions to a new inbox with different 
   source.recordWork(yes!.seq, { project: 'p-old', brief: 'Check', threadId: 'old-thread' });
   const move = target.beginMove('member', hostId, guest.core.contacts.find(hostId)!.addedAt);
   const peer = host.core.contacts.peers().find(p => p.coreId === guestId)!;
+  // The spare Operator has this notice in its queue but has not read it yet.
+  spies[0]!.mockRestore();
+  source.receive(guestId, { id: 'queued', text: 'Can you check?', chat: 'mention' }, true);
+  const queued = () => host.core.agentRuntime.facts(hostBot.agentId).filter(f => f.key.startsWith('contact-chat-'));
+  expect(queued()).toHaveLength(1);
   const before = hostFacts.length;
   spies.push(spyOn(host.core.group, 'roleOf').mockReturnValue(guestId));
   spies.push(spyOn(host.core.coordination, 'request').mockImplementation(async (_peer, method, params) => {
@@ -147,10 +152,12 @@ test('settled chat work follows incoming mentions to a new inbox with different 
   }));
   await source.transfer(host.core.contacts.find(guestId)!, peer, move);
   const moved = target.shared(hostId).messages;
-  expect(moved).toHaveLength(3);
+  expect(moved).toHaveLength(4);
+  expect(queued()).toHaveLength(0);
   expect(hostFacts).toHaveLength(before);
   target.retryWakes();
   expect(guestFacts.filter(f => f.key.startsWith('contact-chat-'))).toHaveLength(1);
+  expect(guestFacts.find(f => f.key.startsWith('contact-chat-'))?.key).toEndWith(':' + moved[2]!.seq);
   expect(moved[0]!.seq).not.toBe(no!.seq);
   const retried = target.reply({ coreId: hostId, threadId: guestBot.threadId, mention: moved[0]!.seq, text: 'Not today' });
   expect(retried.id).toBe(reply.id);

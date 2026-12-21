@@ -14,6 +14,7 @@ type HandoffRow = ContactMessage & { unread: number; work?: 'declined' | 'starte
 /** Leave room in the Operator's hourly event budget for other contacts and owner requests. */
 const WAKES_PER_CONTACT = 15;
 const FIELDS = 'seq, id, direction, text, at, status, chat';
+const wakePrefix = (contact: Pick<Contact, 'coreId' | 'addedAt'>) => `contact-chat-${contact.coreId}:${contact.addedAt}:`;
 
 function messageRow(row: ContactMessage): ContactMessage {
   if (row.chat === null) delete row.chat;
@@ -205,16 +206,32 @@ export class ContactMessages {
     return !!sending && sending.host === this.#core.group.roleOf('botsHome');
   }
 
+  /** A queued notice uses local sequence numbers. Move its mentions with the inbox instead. */
+  deferQueued(contact: Pick<Contact, 'coreId' | 'addedAt'>) {
+    const bot = contactsBot(this.#core);
+    if (!bot) return;
+    const prefix = wakePrefix(contact);
+    this.#db.transaction(() => {
+      this.#core.agentRuntime.filterFacts(bot.agentId, fact => {
+        if (!fact.key.startsWith(prefix)) return true;
+        this.#db.query(`INSERT OR IGNORE INTO contact_chat_wakes(seq)
+          SELECT seq FROM contact_messages WHERE peer=? AND seq>=? AND direction='in' AND chat='mention'
+          AND seq NOT IN (SELECT seq FROM contact_chat_work)`).run(contact.coreId, Number(fact.key.slice(prefix.length)));
+        return false;
+      });
+    })();
+  }
+
   #wake(coreId: string) {
     if (this.handingOff(coreId)) return;
     const contact = this.#contact(coreId);
     const bot = contactsBot(this.#core);
-    if (!bot) return;
+    if (!bot || this.#core.workforce.moves.moving(bot.agentId)) return;
     const { oldest, seq } = this.#db.query(`SELECT min(seq) oldest, max(seq) seq FROM contact_chat_wakes
       JOIN contact_messages USING(seq) WHERE peer=?`).get(coreId) as { oldest: number; seq: number };
     // Keep the first sequence in the key across replacements and restarts. A burst
     // takes one slot, and the Operator can page back to every mention in the range.
-    const prefix = `contact-chat-${coreId}:${contact.addedAt}:`;
+    const prefix = wakePrefix(contact);
     const waiting = this.#core.agentRuntime.facts(bot.agentId).find(f => f.key.startsWith(prefix));
     const first = waiting ? Math.min(oldest, Number(waiting.key.slice(prefix.length))) : oldest;
     const now = Date.now();
@@ -364,6 +381,7 @@ export class ContactMessages {
     const sent = this.#sent.get(contact.coreId);
     const sending = inbox && sent && sent.host === host.coreId && sent.inbox === inbox && sent.addedAt === contact.addedAt
       ? sent : { host: host.coreId, inbox, addedAt: contact.addedAt, after: 0, changed: Infinity };
+    this.deferQueued(contact);
     this.#sent.set(contact.coreId, sending);
     while (!this.#core.contacts.isClosed && this.#core.contacts.find(contact.coreId)?.addedAt === contact.addedAt && this.#core.group.roleOf('botsHome') === host.coreId) {
       sending.after = Math.min(sending.after, sending.changed - 1);
