@@ -20,6 +20,7 @@ import { desktopHeard, heardBuild, heardDesktop } from '../experiments';
 import { lightPage } from './reading-pages.svelte';
 import type { StoreContext } from './context';
 import { probeKey } from './models.svelte';
+import { openOnDefaultModel } from './sign-in-default';
 import { sameProcess } from './workbench.svelte';
 import { linkRecovered, networkChanged } from '../network-change';
 import { appendText } from '../text-revisions';
@@ -53,7 +54,6 @@ export function listen(ctx: StoreContext, client: Client): void {
           ctx.workflows.disconnected();
           ctx.draftStartup.reset();
           models.probeRequests.clear();
-          ctx.signIns.clear();
         }
         s.connection = state;
         ctx.connection.watchLocalCore(client, state);
@@ -383,11 +383,6 @@ export function listen(ctx: StoreContext, client: Client): void {
     // A write held under the old row goes now, before a list answered under the new one can join it.
     models.flushModels();
     ctx.accountReads.change(account.id, account);
-    // Another login behind the row: the list read after it moves the composer to the default model.
-    const before = s.accounts.find((a) => a.id === account.id);
-    if (before !== undefined && account.status === 'ok' && account.loginRevision !== undefined && account.loginRevision !== before.loginRevision) {
-      ctx.signIns.note(account.providerId, account.id);
-    }
     s.accounts = s.accounts.some((a) => a.id === account.id)
       ? s.accounts.map((a) => (a.id === account.id ? account : a))
       : [...s.accounts, account];
@@ -480,13 +475,13 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('providers.catalogsDropped', ({ providerIds }) => {
     models.dropProviderProbes(providerIds);
   });
-  on('providers.probed', ({ providerId, accountId, models: probed }) => {
+  on('providers.probed', ({ providerId, accountId, models: probed, signIn }) => {
     models.takeProbed(probeKey(providerId, accountId), probed);
     models.probeAttempts.add(probeKey(providerId, accountId));
     models.confirmed.add(probeKey(providerId, accountId));
     models.probeTimes.set(probeKey(providerId, accountId), Date.now());
     models.saveModels();
-    ctx.signIns.read(providerId, accountId);
+    if (signIn) openOnDefaultModel(ctx, providerId, accountId);
   });
   on('project.added', (project) => ctx.projects.upsertProject(project));
   // Archived or restored anywhere, or its count of archived threads moved.

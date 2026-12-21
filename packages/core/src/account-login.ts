@@ -13,7 +13,7 @@ import { launchTemp } from './drivers/launch-temp.ts';
 import { messageOf } from './errors.ts';
 import { removeDir } from './fs-retry.ts';
 import { profileFor, resolveLaunch } from './providers/resolve.ts';
-import type { ProviderProbe } from './providers/probe.ts';
+import { markSignInRead, type ProviderProbe } from './providers/probe.ts';
 import { activeSubscriptionProxy } from './subscription-proxy.ts';
 
 /**
@@ -113,7 +113,7 @@ export async function publishLoginCatalog(
       forgetProbes({ providerId: provider.id, accountId: account.id });
       return false;
     }
-    core.bus.emit('providers.probed', { providerId: provider.id, accountId: account.id, models, probedAt: Date.now() });
+    core.bus.emit('providers.probed', { providerId: provider.id, accountId: account.id, models, probedAt: Date.now(), signIn: true });
     core.logs.record('info', `The ${provider.name} sign-in listed ${models.length} models`, { ...context, data: { models: models.length } });
     return true;
   } catch (error) {
@@ -126,7 +126,7 @@ export async function publishLoginCatalog(
  * A sign-in that left the account usable reads its models at once, so every
  * picker shows what the new login offers without being opened first. The
  * check that ended it dropped the old list; the read answers as
- * `providers.probed`. An ACP sign-in whose own session listed the models
+ * `providers.probed` with `signIn`. An ACP sign-in whose own session listed the models
  * publishes that list instead (`publishLoginCatalog`) and starts nothing.
  * While a subscription proxy serves the provider, its models are the proxy's,
  * which no sign-in changes: nothing is read.
@@ -135,7 +135,9 @@ export function readSignedInModels(core: Core, probe: ProviderProbe | null, acco
   if (probe === null || account.status !== 'ok' || core.journal.isClosed()) return;
   const provider = core.providers.get(account.providerId);
   if (provider === undefined || activeSubscriptionProxy(core, provider) !== null) return;
-  probe({ providerId: account.providerId, accountId: account.id }).catch((error: unknown) => {
+  // A refresh reads the agent, whatever list was saved before, and says it answers the sign-in.
+  const unmark = markSignInRead(core, account.providerId, account.id);
+  probe({ providerId: account.providerId, accountId: account.id, refresh: true }).catch((error: unknown) => {
     core.logs.record('warn', `Reading the models after the sign-in failed: ${messageOf(error)}`, { source: account.providerId, event: 'provider.loginCatalog' });
-  });
+  }).finally(unmark);
 }

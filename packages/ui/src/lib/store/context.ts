@@ -12,7 +12,6 @@ import { Delegation } from './delegation.svelte';
 import { Imports } from './imports.svelte';
 import { Layout } from './layout.svelte';
 import { Models } from './models.svelte';
-import { SignInDefaults } from './sign-in-default';
 import { Pairing } from './pairing.svelte';
 import { Projects } from './projects.svelte';
 import { Requests } from './requests.svelte';
@@ -56,7 +55,6 @@ export class StoreContext {
   readonly settings: CoreSettings;
   readonly terminals: Terminals;
   readonly models: Models;
-  readonly signIns: SignInDefaults;
   readonly accounts: Accounts;
   readonly projects: Projects;
   readonly threads: Threads;
@@ -82,7 +80,6 @@ export class StoreContext {
     this.settings = new CoreSettings(this);
     this.terminals = new Terminals(this);
     this.models = new Models(this);
-    this.signIns = new SignInDefaults(this);
     this.accounts = new Accounts(this);
     this.projects = new Projects(this);
     this.threads = new Threads(this);

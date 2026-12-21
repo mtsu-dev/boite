@@ -81,9 +81,10 @@ export async function discoverSelection(ctx: FakeContext, providerId: string, ac
 
 /**
  * ACP, Codex and pi probe their own catalogs. Demo models are explicitly
- * named as such; only OpenCode uses the large catalog fixture.
+ * named as such; only OpenCode uses the large catalog fixture. `signIn`: the
+ * read a sign-in asked for, which `providers.probed` names as the core does.
  */
-export async function probe(ctx: FakeContext, providerId: string, accountId: string): Promise<RpcResult<'providers.probe'>> {
+export async function probe(ctx: FakeContext, providerId: string, accountId: string, signIn = false): Promise<RpcResult<'providers.probe'>> {
   const provider = ctx.providers.find((p) => p.id === providerId);
   if (!provider) {
     throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `unknown provider ${providerId}` });
@@ -123,7 +124,7 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
   }
   ctx.modelCatalogs.set(providerId + '::' + accountId, models);
   const probedAt = ctx.now();
-  ctx.emit('providers.probed', { providerId, accountId, models: structuredClone(models), probedAt });
+  ctx.emit('providers.probed', { providerId, accountId, models: structuredClone(models), probedAt, ...(signIn ? { signIn } : {}) });
   return { models, probedAt };
 }
 

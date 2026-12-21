@@ -207,7 +207,7 @@ export function announceSignIn(ctx: FakeContext, account: Account): void {
   ctx.emit('accounts.updated', structuredClone(account));
   // While the gateway serves the provider, its models are the gateway's, which no sign-in changes.
   if (gatewayServes(ctx, ctx.providers.find((p) => p.id === account.providerId))) return;
-  void probe(ctx, account.providerId, account.id).catch(() => undefined);
+  void probe(ctx, account.providerId, account.id, true).catch(() => undefined);
 }
 
 export function accountMethods(ctx: FakeContext) {

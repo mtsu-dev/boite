@@ -1422,9 +1422,17 @@ a Job Object and in the trace like any other, then asks the protocol's own quest
   the draft's process starts, and that answer is as fresh as a probe's.
 - ACP after a sign-in: the login process, already running and signed in,
   opens one `session/new` in an empty folder and its answer becomes the
-  account's catalog, told to clients as `providers.probed`. No probe process
-  starts for an account that just signed in. A sign-in whose session did not
-  open within 30 seconds is still signed in; the next look at the models probes.
+  account's catalog, told to clients as `providers.probed` with `signIn`. No
+  probe process starts for it. A sign-in whose session did not open within 30
+  seconds, or listed nothing, is still signed in, and its models are read as
+  after any other sign-in.
+- Every other sign-in that leaves the account usable (a terminal login, a
+  Codex or Claude login, an ACP one without a list) reads the account's models
+  at once with a `refresh` probe (`readSignedInModels` in `account-login.ts`).
+  That read's `providers.probed` carries `signIn: true`, and a client moves a
+  composer on that account to the provider's default model. Other reads, a
+  cancelled login (`accounts.loginCancel`) and a provider a subscription proxy
+  serves read nothing for the sign-in and move no composer.
 - Under the `antigravity` quirk a probe waits 90 seconds instead of 20. The
   agent is a PyInstaller one-file program that unpacks itself before its
   server reads a line: 45 to 54 seconds on an 8 GB laptop with 600 MB free

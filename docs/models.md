@@ -75,7 +75,8 @@ to approve two requests, approve the other conversation first.
   Boite: the picker shows the old list at once, then the new one.
 - Signing in to an account, or signing in again with another plan or key,
   reads its list at once. A new message on that account then starts on the
-  agent's default model, chosen from what the new sign-in offers.
+  agent's default model, chosen from what the new sign-in offers. A cancelled
+  sign-in changes neither.
 - If an agent lists no models at all, Boite still asks it for the chosen
   model for a few seconds while the list loads. When it still refuses, the
   message says the agent's model list did not load: check its configuration,

@@ -696,5 +696,11 @@ export interface ProvidersRpcEvents {
     accountId: AccountId;
     models: ModelInfo[];
     probedAt: Timestamp;
+    /**
+     * The list a sign-in on this account asked for, read under its new login:
+     * a composer on the account opens on the provider's default model. Absent
+     * on any other read, and while a subscription proxy serves the provider.
+     */
+    signIn?: true;
   };
 }

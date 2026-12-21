@@ -87,6 +87,8 @@ export class AccountStore {
   readonly #checks = new Map<AccountId, Promise<Account>>();
   readonly #logins = new Map<AccountId, LoginRun>();
   readonly #removing = new Set<AccountId>();
+  /** Login terminals `loginCancel` closed: their exit signs nobody in. */
+  readonly #cancelledTerminals = new Set<AccountId>();
   /** Sign-in refusals recorded by this core, per account (`refusalsRecorded`). */
   readonly #refusals = new Map<AccountId, number>();
   /** The share problems last logged per account, so a spawn repeats a warning only when it changed. */
@@ -584,7 +586,7 @@ export class AccountStore {
     const [first, ...args] = argv.map(place);
     if (first === undefined) throw refused('the login command is empty', { accountId, field: 'login.command' });
     const starting = !this.#core.terminals.has(id);
-    if (starting) this.#core.providers.installs.acquire(provider.id);
+    if (starting) { this.#core.providers.installs.acquire(provider.id); this.#cancelledTerminals.delete(accountId); }
     try {
       return this.#core.terminals.open(id, {
         cwd: isolationDir ?? homePath(),
@@ -595,10 +597,11 @@ export class AccountStore {
         onExit: () => {
           this.#core.providers.installs.release(provider.id);
           if (this.#core.journal.isClosed()) return;
-          // A usable account after the login shell is a login: it may be another one.
+          // A usable account after the login shell is a login, unless it was cancelled: it may be another one.
+          const signedIn = !this.#cancelledTerminals.delete(accountId);
           let checked: Account;
-          try { checked = this.check(accountId, true, true); } catch { return; /* the account was removed while its terminal ran */ }
-          this.#readSignedInModels(checked);
+          try { checked = this.check(accountId, true, signedIn); } catch { return; /* the account was removed while its terminal ran */ }
+          if (signedIn) this.#readSignedInModels(checked);
         },
       });
     } catch (error) {
@@ -701,6 +704,7 @@ export class AccountStore {
 
   /** Stop login and its final check, including while removal locks the account against new work. */
   async #cancelLoginRun(accountId: AccountId): Promise<{ ok: true }> {
+    if (this.#core.terminals.has(loginThreadId(accountId))) this.#cancelledTerminals.add(accountId);
     await this.#core.terminals.close(loginThreadId(accountId));
     const run = this.#logins.get(accountId);
     if (run !== undefined) {
