@@ -237,10 +237,15 @@ test('the Contacts mochi hears and steers the threads it started, and no other t
   const { questionId } = await hostClient.call('questions.ask', { threadId: worker, text: 'Fix the title too?', options: ['Yes', 'No'] });
   expect(facts().map(f => f.key)).toContain(`ask:${questionId}`);
   // The notice sends it to `boite thread show`, which lists the ask there; a thread it did not start shows as a contact.
-  const show = async (id: string) => {
+  const cli = async (...words: string[]) => {
     let out = '';
     const env = { BOITE_THREAD_ID: hostBot.threadId, BOITE_CORE_URL: host.url, BOITE_AGENT_TOKEN: host.core.agents.tokenFor(hostBot.threadId) };
-    expect(await runCli(['thread', 'show', id, '--json'], { out: s => { out += s; }, err: s => { out += s; }, env, cwd: host.dataDir })).toBe(0);
+    const code = await runCli([...words, '--json'], { out: s => { out += s; }, err: s => { out += s; }, env, cwd: host.dataDir });
+    return { code, out };
+  };
+  const show = async (id: string) => {
+    const { code, out } = await cli('thread', 'show', id);
+    expect(code).toBe(0);
     return JSON.parse(out);
   };
   expect((await show(worker)).questions).toMatchObject([{ id: questionId, threadId: worker }]);
@@ -259,6 +264,16 @@ test('the Contacts mochi hears and steers the threads it started, and no other t
     expect(await thrown(own.call('resident.thread', { threadId: hostBot.threadId, target: hostThread }))).toThrow('is not an accessible project conversation');
     expect(await thrown(own.call('resident.threads', { threadId: hostBot.threadId }))).toThrow('expected a personal mochi conversation');
   } finally { own.close(); }
+
+  // What it puts away it can reopen, and only that.
+  await waitFor(() => !['running', 'queued'].includes(host.core.threads.require(worker).status));
+  expect((await cli('thread', 'done', worker)).code).toBe(0);
+  expect(host.core.threads.require(worker).archived).toBe(true);
+  expect(await cli('thread', 'unarchive', worker)).toMatchObject({ code: 0 });
+  expect(host.core.threads.require(worker).archived).toBe(false);
+  host.core.threads.archive(hostThread, true);
+  expect((await cli('thread', 'unarchive', hostThread)).code).toBe(1);
+  expect(host.core.threads.require(hostThread).archived).toBe(true);
 }, 60000);
 
 test('an ask wakes the mochi, which forwards it; an untrusted contact waits for the owner\'s Yes; connect puts both threads in touch, in a project opened to the contact, and the relation outlives the grant; cut ends both sides', async () => {

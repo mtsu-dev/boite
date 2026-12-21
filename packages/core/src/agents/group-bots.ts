@@ -10,7 +10,7 @@
  * sent.
  */
 import { createHash } from 'node:crypto';
-import { firmerWatch, type AgentProfile, type AgentSpawn, type AgentWatch, type CoordinationPeer, type ProjectThreadDetail, type ProjectThreadRow, type ResidentView, type RpcParams, type ThreadId } from '@boite/contracts';
+import { firmerWatch, watchOrigin, type AgentProfile, type AgentSpawn, type AgentWatch, type CoordinationPeer, type ProjectThreadDetail, type ProjectThreadRow, type ResidentView, type RpcParams, type ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { PeerGone, PeerRefusal, type BotOperation } from '../coordination-wire.ts';
 import { invalidParams, messageOf, refused, RpcFailure, unavailable } from '../errors.ts';
@@ -246,16 +246,14 @@ export class GroupBots {
     if (!agent || !this.reaches(agent, peer.coreId)) return;
     const dropped = this.#dropped(agentId);
     if (dropped.includes(key)) this.#writeDropped(agentId, dropped.filter(entry => entry !== key));
-    // The first origin stays, except that a watch turns a `touched` follow into `followed`.
-    const was = previous?.origin;
     // A late receipt can promote a touch to a watch, but cannot refresh a newer snapshot.
     const current = revision !== undefined && previous?.revision !== undefined && previous.revision >= revision
       ? previous
       : { ...deskRow(row, machineArg(this.#core, peer), previous), revision: revision ?? previous?.revision, at: previous?.at ?? Date.now() };
-    follows[key] = { ...current, origin: was === undefined || (was === 'touched' && origin === 'followed') ? origin : was };
+    follows[key] = { ...current, origin: watchOrigin(previous?.origin, origin) };
     this.#writeFollows(agentId, follows);
     // A recent touch also moves this thread into the latest lease's limited window.
-    if (fresh || was === 'touched') this.#schedule(peer.coreId, SYNC_MS);
+    if (fresh || previous.origin === 'touched') this.#schedule(peer.coreId, SYNC_MS);
   }
   unfollow(agentId: string, coreId: string, threadId: ThreadId): boolean {
     for (const pending of this.#pendingFollows) {

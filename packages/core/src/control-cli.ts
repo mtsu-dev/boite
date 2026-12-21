@@ -457,8 +457,12 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
         if (action === 'remove') ownerOnly('deleting a thread');
         if (action === 'unarchive' && (await client.call('resident.view', { threadId })).agentId === null) {
           if (machine !== undefined) throw new Usage('thread unarchive needs a local id from boite threads --archived');
-          const result = await client.call('collaboration.unarchive', { threadId, target: threadArgument(target) });
-          print([`unarchived: ${result.id}`], result);
+          // As in `thread show`: the Contacts mochi reopens a thread it started, and any other conversation the ones it reaches.
+          const started = await client.call('resident.act', { threadId, target, action }).catch(() => null);
+          if (started === null) {
+            const result = await client.call('collaboration.unarchive', { threadId, target: threadArgument(target) });
+            print([`unarchived: ${result.id}`], result);
+          } else print([threadLine(started.thread)], started);
           return;
         }
         const result = await client.call('resident.act', { threadId, target, action: action as Exclude<typeof action, 'remove'>, ...remote });

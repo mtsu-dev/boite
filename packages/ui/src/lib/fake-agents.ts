@@ -811,10 +811,11 @@ export class FakeAgents {
     const peer = p.machine === undefined ? undefined : this.runner?.member?.(p.machine, 'agents.watch');
     const runner = p.machine === undefined ? this.runner : peer?.agents?.runner;
     if (p.watched && p.machine !== undefined && !runner?.thread) this.refuse(`agents.watch.machine: ${peer?.name ?? p.machine} is unavailable`);
-    const watch = p.watched ? followedWatch(runner, agentId, p.watchThreadId, peer) : null;
-    if (p.watched && !watch) this.refuse(`watchThreadId: unknown thread ${p.watchThreadId}`);
     const sameMachine = (w: AgentWatch) => peer ? w.coreId === peer.coreId : p.machine === undefined ? w.coreId === undefined : w.machine === p.machine || w.coreId === p.machine;
-    this.watches = this.watches.filter(w => !(w.agentId === agentId && sameMachine(w) && w.threadId === p.watchThreadId));
+    const held = this.watches.find(w => w.agentId === agentId && sameMachine(w) && w.threadId === p.watchThreadId);
+    const watch = p.watched ? followedWatch(runner, agentId, p.watchThreadId, p.threadId === undefined, held, peer) : null;
+    if (p.watched && !watch) this.refuse(`watchThreadId: unknown thread ${p.watchThreadId}`);
+    this.watches = this.watches.filter(w => w !== held);
     if (watch) this.watches.push(watch);
     this.bump();
     return watch && structuredClone(watch);

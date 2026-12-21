@@ -2,6 +2,7 @@ import { expect, vi } from 'vitest';
 import { RpcErrorCode, type AgentProfile } from '@boite/contracts';
 import { test } from '../../test/fake-client';
 import type { FakeClient } from '../fake-client';
+import { FAKE_DRAFTS_PATH } from './shared';
 
 const selection = { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null, permissionMode: 'default' } as const;
 
@@ -55,6 +56,8 @@ test('fake agent.addProject: a mochi is told that a known project is archived or
   expect(await add('C:\\src\\notes')).toMatchObject({ id: 'p-notes', added: false });
   await client.call('projects.archive', { projectId: 'p-notes' });
   await expect(add('C:\\src\\notes')).rejects.toThrow('is archived: a mochi starts threads there once the owner restores it');
+  // Its folder can exist before the first draft registers it.
+  await expect(add(FAKE_DRAFTS_PATH)).rejects.toThrow('is the Drafts folder: a mochi starts no thread there');
   await expect(add((await client.call('projects.drafts', {})).path)).rejects.toThrow('is the Drafts folder: a mochi starts no thread there');
 });
 

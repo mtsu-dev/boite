@@ -1,4 +1,4 @@
-import type { AgentBrain, AgentDomainsFile, AgentProfile, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentWatch, Thread, Turn } from '@boite/contracts';
+import { watchOrigin, type AgentBrain, type AgentDomainsFile, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSelection, type AgentWatch, type Thread, type Turn } from '@boite/contracts';
 import type { FakeAgents } from './fake-agents';
 
 /** A runtime config without the retired `eventWakes`: a mochi wakes only for the threads it started, was entrusted or watches. */
@@ -66,11 +66,11 @@ export function fakeWatch(runner: AgentRunner | undefined, watch: AgentWatch): A
   return { ...structuredClone(watch), title: thread.title, projectId: thread.projectId, createdAt: thread.createdAt, state, question, stalledSince, lastActivityAt: thread.updatedAt ?? watch.lastActivityAt };
 }
 
-/** Take the initial report from the owning runner before marking a remote watch as a snapshot. */
-export function followedWatch(runner: AgentRunner | undefined, agentId: string, threadId: string, peer?: FakeMember): AgentWatch | null {
+/** Take the initial report from the owning runner before marking a remote watch as a snapshot. `held` is the same thread already on the desk. */
+export function followedWatch(runner: AgentRunner | undefined, agentId: string, threadId: string, owner: boolean, held?: AgentWatch, peer?: FakeMember): AgentWatch | null {
   if (!runner?.thread) return null;
   const since = Date.now();
-  const report = fakeWatch(runner, { agentId, threadId, title: '', projectId: null, origin: 'followed', since, state: 'idle', stalledSince: null, lastActivityAt: since, pullRequest: null, question: null });
+  const report = fakeWatch(runner, { agentId, threadId, title: '', projectId: null, origin: watchOrigin(held?.origin, 'followed', owner), since, state: 'idle', stalledSince: held?.stalledSince ?? null, lastActivityAt: since, pullRequest: held?.pullRequest ?? null, question: null });
   return report && peer ? { ...report, coreId: peer.coreId, machine: peer.name } : report;
 }
 

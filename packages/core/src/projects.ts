@@ -148,7 +148,7 @@ export class ProjectStore {
   }
 
   /** Compared the way `add` dedupes: the drafts folder registered in another case is still the drafts. */
-  isDrafts(project: Project): boolean {
+  isDrafts(project: Pick<Project, 'path'>): boolean {
     return pathKey(project.path) === pathKey(this.draftsPath());
   }
 

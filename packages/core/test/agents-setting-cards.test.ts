@@ -92,9 +92,17 @@ test('a mochi that adds the folder of an archived project or of Drafts is told w
   expect(archived.err).toContain('the project Website is archived: a mochi starts threads there once the owner restores it');
   expect(h.core.projects.registered(site)?.archived).toBe(true);
 
-  const drafts = await run(['projects', 'add', h.core.projects.drafts().path], self);
-  expect(drafts.code).toBe(1);
-  expect(drafts.err).toContain('is the Drafts folder: a mochi starts no thread there');
+  // Its folder can exist before the first draft registers it.
+  const folder = h.core.projects.draftsPath();
+  mkdirSync(folder, { recursive: true });
+  expect(h.core.projects.registered(folder)).toBeNull();
+  for (const known of [false, true]) {
+    if (known) h.core.projects.drafts();
+    const drafts = await run(['projects', 'add', folder, '--name', 'Notes'], self);
+    expect(drafts.code).toBe(1);
+    expect(drafts.err).toContain('is the Drafts folder: a mochi starts no thread there');
+  }
+  expect(h.core.projects.registered(folder)?.name).toBe('Drafts');
 });
 
 test('a built-in mochi never adds a project: no card asks for it and the refusal suggests none', async () => {

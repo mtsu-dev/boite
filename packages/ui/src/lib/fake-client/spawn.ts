@@ -5,7 +5,7 @@ import { missingFolder, pathKey } from './checks';
 import { coordinationConfig, fakeCore } from './coordination';
 import { addFakeProject, folderToAdd } from './projects';
 import { fakeMember } from './requests';
-import { toSummary } from './shared';
+import { FAKE_DRAFTS_PATH, toSummary } from './shared';
 import { chooseHere, chooseModel, machineArg, memberModels, type ModelRequest } from './thread-models';
 import { resolveProject } from './thread-move';
 import type { FakeContext, FakeMethods } from './context';
@@ -84,11 +84,11 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
       if (!path || !/^([A-Za-z]:[\\/]|[\\/])/.test(path)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `${method}.path: expected an absolute folder, got ${path}` });
       const answer = (p: { id: string; name: string; path: string; repository?: boolean; kind?: string }, added: boolean): AgentProjectAdded => (
         { id: p.id, name: p.name, path: p.path, repository: p.repository === true, drafts: p.kind === 'drafts', current: p.id === caller.projectId, added });
+      // As the core: a mochi starts no thread in Drafts or in an archived project, so it is told rather than left to try.
+      if (bot !== null && pathKey(path) === pathKey(FAKE_DRAFTS_PATH)) throw refuse(`${path} is the Drafts folder: a mochi starts no thread there`, { threadId: caller.id, field: 'path', expected: 'a folder other than Drafts' });
       const known = ctx.projects.find(p => pathKey(p.path) === pathKey(path));
       if (known) {
-        // As the core: a mochi starts no thread in an archived project or in Drafts, so it is told rather than left to try.
         if (bot !== null && known.archived) throw refuse(`the project ${known.name} is archived: a mochi starts threads there once the owner restores it`, { threadId: caller.id, field: 'path', projectId: known.id, expected: 'a project that is not archived' });
-        if (bot !== null && known.kind === 'drafts') throw refuse(`${known.path} is the Drafts folder: a mochi starts no thread there`, { threadId: caller.id, field: 'path', projectId: known.id, expected: 'a folder other than Drafts' });
         return answer(known, false);
       }
       gate();

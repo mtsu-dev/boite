@@ -43,6 +43,9 @@ test('fake desk: a thread a mochi starts joins it, a merge keeps the firmest fol
   const desk = async (agentId: string) => Object.fromEntries((await client.call('agents.snapshot', { desk: agentId })).watches!.map(watch => [watch.threadId, watch.origin]));
   const started = (await client.call('agent.spawn', { threadId, requestId: 'first', project: 'notes', prompt: 'Check the notes' })).thread.id;
   expect(await desk(two.id)).toEqual({ [started]: 'started' });
+  // Watching a thread it started keeps the firmer origin, as on the core.
+  await client.call('agents.watch', { agentId: two.id, watchThreadId: started, watched: true });
+  expect(await desk(two.id)).toEqual({ [started]: 'started' });
   await client.call('agents.watch', { agentId: one.id, watchThreadId: started, watched: true });
   const lent = (await client.call('threads.create', { projectId: 'p-notes', providerId: 'echo', accountId: 'a-echo', title: 'Lent' })).id;
   await client.call('agents.entrust', { threadId: lent, agentId: two.id });
