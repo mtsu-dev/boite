@@ -90,6 +90,17 @@ test('a mochi cannot start a conversation in an inactive project or bring it bac
   expect(await thrown(spawn(h.core.projects.drafts().id))).toThrow('open project');
 });
 
+test('a thread the mochi started locally only reports from an active project', async () => {
+  const { h, owner, agent, worker, project } = await setup([]);
+  const projects = h.core.workforce.projects;
+  projects.follow(agent().id, worker, 'started');
+  expect(projects.urgent(agent().id, worker)).toBe(true);
+  await owner.call('threads.move', { threadId: worker, projectId: h.core.projects.drafts().id });
+  expect(projects.mayHear(agent(), worker)).toBe(false);
+  await owner.call('threads.move', { threadId: worker, projectId: project });
+  expect(projects.urgent(agent().id, worker)).toBe(true);
+});
+
 test('stale assignments do not block profile edits or direct thread access and never subscribe to unrelated failures', async () => {
   answering();
   const { h, owner, agent, outside, self, worker, facts } = await setup(['test']);

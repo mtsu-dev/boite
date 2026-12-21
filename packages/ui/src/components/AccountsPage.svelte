@@ -439,9 +439,7 @@
   {/if}
 {/snippet}
 
-<!-- Everything behind the chevron for one descriptor: its accounts, the model
-     new threads start on, and where the agent runs from. Limits live on the
-     Limits page, not here. -->
+<!-- The chevron reveals this provider's accounts and where the agent runs. -->
 {#snippet memberBody(provider: ProviderSummary)}
   {@const accounts = store.accountsOf(provider.id)}
   {@const gateway = store.gatewayOf(provider.id)}

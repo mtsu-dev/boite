@@ -271,8 +271,8 @@ export class AgentProjects {
    * Other local watches are limited to live projects.
    */
   #allowed(agentId: string, follow: Follow, thread: ThreadSummary, projects?: readonly ProjectId[]): boolean {
-    // Owner watches and the threads the mochi started have their own lifetime.
-    if (follow.owner === true || follow.origin === 'entrusted' || follow.origin === 'started') return true;
+    // Only the owner's watch or entrustment is independent of the project.
+    if (follow.owner === true || follow.origin === 'entrusted') return true;
     if (thread.projectId === null) return false;
     if (projects) return projects.includes(thread.projectId);
     const agent = this.#store.records.find('profile', agentId);

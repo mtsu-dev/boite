@@ -141,6 +141,49 @@ test('a remote question survives a move between open projects but leaves the des
   } finally { asker.close(); }
 }, 30_000);
 
+test('a remote mochi cannot inspect, stop or answer for a delegated thread by id', async () => {
+  const { desk, pc, deskId, pcId, ledger, self, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true, groupThreads: true });
+  const group = desk.core.workforce.group;
+  await group.sync(pcId);
+  const target = 'child';
+  pc.core.journal.putThread({ ...pc.core.threads.require(ledger), id: target, parentThreadId: ledger });
+  const params = { threadId: self, machine, target };
+  expect(pc.core.workforce.groupHost.covers(deskId, self, target)).toBe(false);
+  expect(await thrown(group.detail(params))).toThrow('bot.thread.target');
+  expect(await thrown(group.act({ ...params, action: 'stop' }))).toThrow('bot.act.target');
+  expect(await thrown(group.answer({ ...params, questionId: 'question', optionIds: [] }))).toThrow('bot.answer.target');
+}, 30_000);
+
+test('the host checks each lease against the threads it subscribes to', async () => {
+  const { pc, deskId, ledger, notes, self, agent } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const peer = pc.core.group.peers().find(p => p.coreId === deskId)!;
+  const v = Date.now() * 10;
+  const personal = { agentId: agent().id, name: agent().name, threadId: self, projectIds: [], watched: [], all: true, v };
+  const legacy = { name: 'Other', agentId: 'agt_other', threadId: 'thr_other', projectIds: [notes.id], watched: [ledger], v };
+  const answer = await pc.core.workforce.groupHost.handle(peer, 'bot.lease', { v, leases: [personal, legacy] });
+  expect(answer).toMatchObject({ rows: [] });
+}, 30_000);
+
+test('a project archive hides its remote follow until restored, unlike an explicit unwatch', async () => {
+  const { desk, pc, pcOwner, pcId, ledger, accounts, machine, agent } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  const held = () => group.desk(agent()).some(entry => entry.threadId === ledger);
+  await group.watch(agent(), machine, ledger, true);
+  await group.sync(pcId);
+  expect(held()).toBe(true);
+  await pcOwner.call('projects.archive', { projectId: accounts.id, archived: true });
+  await waitFor(() => !held(), 3_000);
+  await group.sync(pcId);
+  await pcOwner.call('projects.archive', { projectId: accounts.id, archived: false });
+  await waitFor(held, 3_000);
+  await group.watch(agent(), machine, ledger, false);
+  await group.sync(pcId);
+  expect(held()).toBe(false);
+}, 30_000);
+
 test('a touched lease survives a concurrent sync until the sender acknowledges or drops it', async () => {
   const { desk, pc, deskId, ledger, self, agent, machine } = await setup();
   await pc.core.settings.set({ groupBots: true });

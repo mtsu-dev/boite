@@ -125,7 +125,8 @@ export class GroupBots {
   profileChanged(previous: AgentProfile | null, saved: AgentProfile): void {
     const changed = !previous || previous.status !== saved.status || previous.builtin !== saved.builtin || previous.name !== saved.name;
     const follows = this.#follows(saved.id);
-    const kept = Object.fromEntries(Object.entries(follows).filter(([key, follow]) => this.#holds(saved, key, follow)));
+    const kept = Object.fromEntries(Object.entries(follows).filter(([key, follow]) => this.#holds(saved, key, follow)
+      || (follow.row.projectId === null && this.reaches(saved, key.split('/')[0]!))));
     if (Object.keys(kept).length !== Object.keys(follows).length) this.#writeFollows(saved.id, kept);
     if (changed) this.refreshLeases();
     this.#store.roster.changed(previous, saved);
@@ -185,13 +186,17 @@ export class GroupBots {
     if (follows[key] === undefined) return false;
     const { [key]: _gone, ...rest } = follows;
     this.#writeFollows(agentId, rest);
+    this.#forgetFacts(agentId, coreId, threadId);
+    this.#schedule(coreId, SYNC_MS);
+    return true;
+  }
+
+  #forgetFacts(agentId: string, coreId: string, threadId: ThreadId): void {
     const runtime = this.#core.agentRuntime;
     runtime.filterFacts(agentId, fact => !runtime.factThreads(fact).some(ref => {
       const [machine, , thread] = ref.split('/');
       return machine === coreId && thread === threadId;
     }));
-    this.#schedule(coreId, SYNC_MS);
-    return true;
   }
 
   /** A row that machine sent: every desk that holds the thread takes it. */
@@ -199,12 +204,13 @@ export class GroupBots {
     const key = `${coreId}/${row.id}`;
     for (const agent of this.#store.records.list('profile')) {
       const follows = this.#follows(agent.id);
-      if (follows[key] && row.projectId === null) {
-        this.unfollow(agent.id, coreId, row.id);
-        continue;
-      }
-      if (follows[key] !== undefined && JSON.stringify(follows[key].row) !== JSON.stringify({ ...row, machine: follows[key].row.machine })) {
-        this.#writeFollows(agent.id, { ...follows, [key]: { ...follows[key], row: { ...row, machine: follows[key].row.machine }, seenAt: Date.now() } });
+      const follow = follows[key];
+      if (!follow) continue;
+      const next = { ...row, machine: follow.row.machine };
+      if (JSON.stringify(follow.row) !== JSON.stringify(next)) {
+        // A withdrawal suspends the follow. Only an explicit unwatch drops it.
+        this.#writeFollows(agent.id, { ...follows, [key]: { ...follow, row: next, seenAt: Date.now() } });
+        if (row.projectId === null) this.#forgetFacts(agent.id, coreId, row.id);
       }
     }
   }
