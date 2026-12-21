@@ -3,6 +3,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { Contact, ContactMessage } from '@boite/contracts';
 import { test } from '../../test/fake-client';
 import { ContactDraft, contactsOf } from '../../lib/contacts.svelte';
+import { keptChat } from '../../lib/contact-chat-cache';
 import type { FakeClient, FakeClientOptions } from '../../lib/fake-client';
 import type { Store } from '../../lib/store.svelte';
 import { strings } from '../../lib/strings';
@@ -174,6 +175,18 @@ test('an older core that ignores the cursor keeps its latest-page reload', async
   expect(stamps()[2]).toContain(strings.contacts.chat.status.delivered);
   // The ignored cursor's answer is the latest page, then one page ending at the waiting row.
   expect(reads).toEqual([{ after: 45, pending: [3] }, { before: 4 }]);
+});
+
+test('removing a contact clears its cached messages even with the chat closed', async ({ ready }) => {
+  const { client, store, view, contact, open, close } = await opened(ready);
+  inboxOf(client, [note(1)]);
+  open();
+  await vi.waitFor(() => { flushSync(); expect(texts()).toEqual(['Note 1']); });
+  await close();
+  expect(keptChat(store, contact)?.rows).toHaveLength(1);
+  await view.remove(contact.coreId);
+  expect(view.state!.contacts.some(c => c.coreId === contact.coreId)).toBe(false);
+  expect(keptChat(store, contact)).toBeUndefined();
 });
 
 test('a kept chat stays with its machine and its contact; removing the contact forgets it', async ({ ready }) => {

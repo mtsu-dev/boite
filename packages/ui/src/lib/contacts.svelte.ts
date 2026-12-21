@@ -8,6 +8,7 @@
 import { markFeature, RpcErrorCode } from '@boite/contracts';
 import type { Contact, ContactInvite, ContactRequest, ContactSettings, ContactsState, ContactTailscale, ProjectId, ThreadId } from '@boite/contracts';
 import { untrack } from 'svelte';
+import { pruneChats } from './contact-chat-cache';
 import { errorText, LocalizedError } from './errors';
 import { RpcFailure } from './rpc-error';
 import { strings } from './strings';
@@ -100,6 +101,7 @@ export class ContactsView {
       // An older read that lands after a newer one must not put back what changed since.
       if (read !== this.#reading || client !== this.store.client) return;
       this.state = state;
+      pruneChats(this.store, state.contacts);
       this.loadError = '';
     } catch (error) {
       if (read === this.#reading && !this.state) this.loadError = errorText(error);
@@ -168,7 +170,10 @@ export class ContactsView {
 
   async remove(coreId: string): Promise<void> {
     const done = await this.#run(`remove:${coreId}`, () => this.#connected().call('contacts.remove', { coreId }));
-    if (done && this.state) this.state.contacts = this.state.contacts.filter(entry => entry.coreId !== coreId);
+    if (done && this.state) {
+      this.state.contacts = this.state.contacts.filter(entry => entry.coreId !== coreId);
+      pruneChats(this.store, this.state.contacts);
+    }
   }
 
   /** Accept without a project only on a request the bot settles (`settledByBot`): the bot may then act on it. */

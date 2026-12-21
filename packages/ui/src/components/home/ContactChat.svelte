@@ -14,7 +14,7 @@
   import { onDestroy, tick, untrack } from 'svelte';
   import type { ContactDraft, ContactsView } from '../../lib/contacts.svelte';
   import { confirm } from '../../lib/confirm.svelte';
-  import { keepChat, keepScroll, keptChat, pruneChats, readAfter } from '../../lib/contact-chat-cache';
+  import { keepChat, keepScroll, keptChat, readAfter } from '../../lib/contact-chat-cache';
   import { errorText } from '../../lib/errors';
   import { RpcFailure } from '../../lib/rpc-error';
   import { clockTime } from '../../lib/format';
@@ -69,8 +69,6 @@
   let synced = !!cached;
   let placed = !cached;
   onDestroy(() => { closed = true; version++; });
-  // Removing a contact forgets its chat on this machine.
-  $effect(() => { if (view.state) pruneChats(view.store, view.state.contacts); });
   $effect(() => {
     const element = log;
     if (!element || relation) return;
