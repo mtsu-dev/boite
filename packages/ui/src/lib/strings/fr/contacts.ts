@@ -53,7 +53,6 @@ export const fr: Translation = {
       requestsWaiting: '{count} en attente de votre réponse',
       status: {
         pending: 'En attente de connexion',
-        operatorBusy: 'En attente de son standardiste',
         inboxFull: 'Sa boîte est pleine',
         sending: 'Envoi en cours',
         delivered: 'Remis',

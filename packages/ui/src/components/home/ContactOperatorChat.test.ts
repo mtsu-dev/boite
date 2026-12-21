@@ -59,6 +59,9 @@ test('@operator and @standardiste call the Operator in either language, as a wor
   expect(mentions('(@OPERATOR)')).toBe(true);
   expect(mentions('mail me at a@operator.dev')).toBe(false);
   expect(mentions('@operators')).toBe(false);
+  expect(mentions('@operator-support')).toBe(false);
+  expect(mentions('@standardiste.example')).toBe(false);
+  expect(mentions('Ask @Operator.')).toBe(true);
   expect(mentions('the operator')).toBe(false);
   expect(withoutMentions('@Operator can you look?')).toBe('can you look?');
   expect(withoutMentions('Hey @standardiste, une question')).toBe('Hey , une question');
@@ -169,6 +172,28 @@ test('a retry keeps its request id while the text and the call stay the same, an
   expect(sent(calls)[2]!['requestId']).not.toBe(sent(calls)[0]!['requestId']);
   await settle();
   expect(editor().value).toBe('');
+});
+
+test('a lost private receipt stays private on retry after an upgrade', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact: Contact = { ...view.state!.contacts[0]!, link: 'connected', capabilities: { ...SHARED, operatorChat: undefined } };
+  const draft = new ContactDraft();
+  const calls = inboxOf(client, [], { next: true });
+  component = mount(ContactChat, { target: document.body, props: { view, contact, now: at, draft } });
+  await settle();
+  type('@operator are you there?');
+  submit().click();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelector('[role="alert"]')?.textContent).toBe('Link dropped'); });
+  await unmount(component, { outro: false });
+  component = mount(ContactChat, { target: document.body, props: { view, contact: { ...contact, capabilities: SHARED }, now: at, draft } });
+  await settle();
+  submit().click();
+  await vi.waitFor(() => expect(sent(calls)).toHaveLength(2));
+  expect(sent(calls)[1]).toEqual(sent(calls)[0]);
+  expect(sent(calls)[1]).not.toHaveProperty('chat');
 });
 
 test('a contact whose core has no shared chat keeps private messages: no note, no @ button, nothing marked, no chat field sent', async ({ ready }) => {

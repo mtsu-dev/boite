@@ -82,8 +82,9 @@ older Boite. Neither Operator can retrieve them through chat.
 
 If your contact is offline, Boite keeps the message on your machine, even across a restart.
 Cancel sending is available until delivery starts. Delivered means the
-other Boite stored the message. Mentions wait and retry when the Operator
-is busy. Delivery unconfirmed means Boite will
+other Boite stored the message. If the Operator is busy, the other Boite
+keeps the mention for it while you keep chatting.
+Delivery unconfirmed means Boite will
 check again when the connection returns. It may already have arrived.
 The number beside Contacts counts unread direct messages. If the latest
 page shows only your own messages, choose Earlier messages to read

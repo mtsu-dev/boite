@@ -225,14 +225,17 @@ mochi can send an Operator reply, against a specific incoming mention.
 Pending mentions from one contact share a wake with recent context and a
 cursor command for earlier pages. Each contact may trigger 15 new wakes
 per rolling hour. When the Operator is unavailable or its queue is full,
-the sender retries in order using the existing busy receipt. Reading the delivered shared chat never clears
+the receiver stores the mention and its pending wake together. The
+contact timer retries the wake without delaying later messages. Reading the delivered shared chat never clears
 the owner's unread count. Neither ordinary chat nor a reply wakes a mochi.
 
 `contacts.bot.work` checks the incoming mention, the local project grant
 and trust on the receiving side. Without trust, the owner sees the project
 and brief on an approval card. A worker reports back to the Operator.
 The receiver records refusals and started threads by mention sequence, so
-retries cannot reopen a declined card or start another thread.
+retries cannot reopen a declined card or start another thread. Handover
+copies the decision and any pending wake by message id. Thread ids and
+briefs stay on the machine that started the work.
 No relation to another thread is created. The Operator decides what to
 send back with `contacts.bot.reply`.
 

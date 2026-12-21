@@ -52,7 +52,6 @@ export const strings = {
       requestsWaiting: '{count} waiting for your answer',
       status: {
         pending: 'Waiting for connection',
-        operatorBusy: 'Waiting for their Operator',
         inboxFull: 'Their inbox is full',
         sending: 'Sending',
         delivered: 'Delivered',

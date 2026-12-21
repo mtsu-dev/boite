@@ -28,7 +28,7 @@ export class ContactDraft {
   busy = $state(false);
   /** The owner picked @Operator or replies to the contact's Operator: the next message wakes it. */
   mention = $state(false);
-  attempt?: { requestId: string; text: string; chat?: 'human' | 'mention' };
+  attempt = $state.raw<{ explicit: boolean; message: { requestId: string; text: string; chat?: 'human' | 'mention' } }>();
 }
 
 export class ContactsView {

@@ -2,7 +2,7 @@
 import { CONTACT_PENDING_BATCH, CONTACT_UNREAD_LIMIT, RpcErrorCode, type Contact, type ContactMessage } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
-import { drawAsync } from './requests';
+import { drawAsync, holdAnswer } from './requests';
 import { createFakeThread, publishFakeThread } from './create-thread';
 import { fakeCore, recordFakeContactStart } from './coordination';
 
@@ -185,8 +185,14 @@ export function chatMethods(ctx: FakeContext, host: ChatHost) {
         text: `${contact.name} asked in chat:\n${row.text}\n\nStart a thread in ${found.name} with this brief?\n${task}`,
         options: [{ id: 'accept', label: 'Start thread' }, { id: 'refuse', label: 'Refuse' }], allowText: false, multiple: false,
       }, answer => {
-        if (answer?.optionIds[0] === 'accept') void launch(true);
-        else jobs.set(mention, 'declined');
+        const report = (result: string) => holdAnswer(ctx, operator, `Chat work for ${coreId} mention ${mention}: ${result}`);
+        if (answer?.optionIds[0] === 'accept') {
+          void launch(true).then(started => report(`started thread ${started.threadId}`), error => report(String(error)));
+        } else {
+          if (answer?.optionIds[0] === 'refuse') jobs.set(mention, 'declined');
+          else jobs.delete(mention);
+          report('the owner did not approve');
+        }
       });
       jobs.set(mention, { project: found.id, task, result: Promise.resolve({ questionId }) });
       return { questionId };

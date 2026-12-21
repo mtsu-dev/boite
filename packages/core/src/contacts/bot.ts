@@ -454,7 +454,7 @@ export class ContactsBotMethods {
     const picked = answer?.optionIds[0] ?? null;
     if (card.kind === 'chat') {
       const { work } = card;
-      if (picked !== 'accept') this.#core.contacts.messages.recordWork(work.mention);
+      if (picked === 'refuse') this.#core.contacts.messages.recordWork(work.mention);
       const report = (outcome: string) => tellBot(this.#core, `chat-work-${questionId}`,
         `Chat work for ${work.coreId} mention ${work.mention}: ${outcome}. Reply with boite contacts reply ${work.coreId} ${work.mention} <text>.`);
       if (picked === 'accept') void this.chatWork(work, true).then(result => report(`started thread ${'threadId' in result ? result.threadId : ''}`), error => report(messageOf(error)));

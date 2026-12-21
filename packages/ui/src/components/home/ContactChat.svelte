@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** The words that call the contact's Operator, whatever language either owner reads. */
-  const MENTION = /(^|[\s([{"'«])@(?:operator|standardiste)(?![\p{L}\p{N}_])/iu;
+  const MENTION = /(^|[\s([{"'«])@(?:operator|standardiste)(?![\p{L}\p{M}\p{N}_-]|\.[\p{L}\p{N}_])/iu;
   const MENTIONS = new RegExp(MENTION.source, 'giu');
   export function mentions(text: string): boolean { return MENTION.test(text); }
   export function withoutMentions(text: string): string { return text.replace(MENTIONS, '$1').replace(/[ \t]{2,}/g, ' ').trim(); }
@@ -209,16 +209,16 @@
     if (!client || current.busy || !text || !supported || owner?.store.connection !== 'ready' || (calling && !contact.bot)) return;
     current.busy = true;
     error = '';
-    // A shared chat says who it calls; a contact's older core never hears of it.
-    const chat = shared ? (current.mention || mentions(text) ? 'mention' : 'human') : undefined;
-    if (current.attempt?.text !== text || current.attempt.chat !== chat) current.attempt = { requestId: secureId(), text, ...(chat ? { chat } : {}) };
+    const chat = shared ? (calling ? 'mention' : 'human') : undefined;
+    const message = retry ?? { requestId: secureId(), text, ...(chat ? { chat } : {}) };
+    current.attempt = { explicit: current.mention, message };
     const coreId = contact.coreId;
     try {
       if (relation) {
         if (!owner.threadId) return;
-        await client.call('contacts.sendHuman', { requestId: current.attempt.requestId, text: current.attempt.text, threadId: owner.threadId, to: { coreId, threadId: relation.remote.threadId } });
+        await client.call('contacts.sendHuman', { requestId: message.requestId, text: message.text, threadId: owner.threadId, to: { coreId, threadId: relation.remote.threadId } });
       } else {
-        await client.call('contacts.message', { ...current.attempt, coreId });
+        await client.call('contacts.message', { ...message, coreId });
       }
       current.attempt = undefined;
       current.text = '';
@@ -255,7 +255,11 @@
   const shared = $derived(!relation && contact.capabilities?.operatorChat === 1);
   const sharedHistory = $derived(shared || (!relation && rows.some(row => row.chat)));
   /** The message calls the contact's Operator: the button, a reply to it, or @Operator typed in either language. */
-  const calling = $derived(shared && (draft.mention || mentions(draft.text)));
+  // A lost receipt may hide a successful send. A capability change must never
+  // turn a retry into a new message or share text first sent privately.
+  const retry = $derived(draft.attempt?.message.text === draft.text.trim() && draft.attempt.explicit === draft.mention
+    ? draft.attempt.message : undefined);
+  const calling = $derived(retry ? retry.chat === 'mention' : shared && (draft.mention || mentions(draft.text)));
   const operatorName = $derived(fill(labels.operator.theirs, { name: contact.name }));
   const prompt = $derived(calling ? fill(labels.operator.ask, { name: contact.name }) : target);
 
@@ -324,7 +328,7 @@
             <time datetime={new Date(row.at).toISOString()}>{clockTime(row.at, now)}</time>
             {#if row.direction === 'out'}
               {#if status === 'delivered'}<CheckCheck size={14} />{:else if failed}<CircleAlert size={13} />{:else if status !== 'cancelled'}<Clock size={12} />{/if}
-              {row.inboxFull ? (row.chat === 'mention' ? labels.status.operatorBusy : labels.status.inboxFull) : labels.status[status]}
+              {row.inboxFull ? labels.status.inboxFull : labels.status[status]}
               {#if row.status === 'pending'}<button class="ghost" type="button" onclick={() => void cancel(row.id)}>{labels.stop}</button>{/if}
             {:else if operator && supported && shared && contact.bot}
               <button class="ghost reply" type="button" title={fill(labels.operator.replyTip, { name: contact.name })} onclick={replyToOperator} data-testid="contact-operator-reply"><Reply size={13} aria-hidden="true" />{labels.operator.reply}</button>

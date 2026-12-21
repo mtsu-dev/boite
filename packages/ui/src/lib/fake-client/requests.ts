@@ -313,7 +313,7 @@ function countOpenQuestions(ctx: FakeContext, thread: Thread): void {
 }
 
 /** As the core's deferred answers: the ones given while a turn runs start one turn together after it. */
-function holdAnswer(ctx: FakeContext, thread: Thread, prompt: string): void {
+export function holdAnswer(ctx: FakeContext, thread: Thread, prompt: string): void {
   const held = ctx.heldAnswers.get(thread.id);
   if (held) {
     held.push(prompt);

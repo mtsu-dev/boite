@@ -94,15 +94,16 @@ test('only a fresh mention wakes the other Operator, with shared context, and re
   expect(guest.core.contacts.messages.preview(hostId)?.unread).toBe(2);
 }, 60000);
 
-test('a busy Operator leaves a mention retryable and batches long mentions without losing the first one', async () => {
+test('a busy Operator defers only the wake and batches long mentions without blocking human messages', async () => {
   const { host, guestId, hostBot } = await linked();
   const messages = host.core.contacts.messages;
   const receive = (id: string) => messages.receive(guestId, { id, text: 'Question ' + id + '"'.repeat(3900), chat: 'mention' }, true);
   spies[0]!.mockRestore();
   const busy = spyOn(host.core.workforce, 'fact').mockReturnValueOnce(false);
   spies.push(busy);
-  expect(receive('one')).toEqual({ busy: true });
-  expect(messages.shared(guestId).messages).toHaveLength(0);
+  expect(receive('one')).toEqual({ id: 'one' });
+  expect(messages.receive(guestId, { id: 'human', text: 'Still here', chat: 'human' }, true)).toEqual({ id: 'human' });
+  expect(messages.shared(guestId).messages.map(row => row.id)).toEqual(['one', 'human']);
   expect(receive('one')).toEqual({ id: 'one' });
   expect(receive('two')).toEqual({ id: 'two' });
   const rows = messages.shared(guestId).messages;
@@ -112,9 +113,30 @@ test('a busy Operator leaves a mention retryable and batches long mentions witho
   expect(notices[0]!.text).toContain(String(rows[0]!.seq));
   expect(notices[0]!.text.length).toBeLessThan(1600);
   expect(host.core.workforce.fact(hostBot.agentId, { key: 'other-contact', urgent: true, text: 'x'.repeat(14900) })).toBe(true);
-  expect(receive('three')).toEqual({ busy: true });
+  expect(receive('three')).toEqual({ id: 'three' });
   expect(host.core.agentRuntime.facts(hostBot.agentId).some(f => f.key === 'other-contact')).toBe(true);
-  expect(messages.shared(guestId).messages).toHaveLength(2);
+  expect(messages.shared(guestId).messages).toHaveLength(4);
+  expect(host.core.workforce.fact(hostBot.agentId, { key: 'other-contact', urgent: true, replace: true, text: 'done' })).toBe(true);
+  messages.retryWakes();
+  expect(host.core.agentRuntime.facts(hostBot.agentId).find(f => f.key.startsWith('contact-chat-'))?.text).toContain('Question three');
+}, 60000);
+
+test('settled chat work follows incoming mentions to a new inbox with different sequence numbers', async () => {
+  const { host, guest, hostId, guestId } = await linked();
+  const source = host.core.contacts.messages, target = guest.core.contacts.messages;
+  target.receive(hostId, { id: 'prefix', text: 'Earlier local row' });
+  for (const id of ['no', 'yes']) source.receive(guestId, { id, text: 'Work?', chat: 'mention' }, true);
+  const [no, yes] = source.shared(guestId).messages;
+  source.recordWork(no!.seq);
+  source.recordWork(yes!.seq, { project: 'p-old', brief: 'Check', threadId: 'old-thread' });
+  const move = target.beginMove('member', hostId, guest.core.contacts.find(hostId)!.addedAt);
+  const rows = source.batch(guestId, 0);
+  target.adopt('member', hostId, move, rows);
+  target.adopt('member', hostId, move, rows);
+  const moved = target.shared(hostId).messages;
+  expect(moved).toHaveLength(2);
+  expect(() => target.workResult(moved[0]!.seq, 'new', 'Check')).toThrow('declined');
+  expect(() => target.workResult(moved[1]!.seq, 'new', 'Check')).toThrow('already started');
 }, 60000);
 
 test('chat work needs a current grant and an owner decision unless the receiving owner trusts the sender', async () => {
