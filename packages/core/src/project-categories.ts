@@ -156,7 +156,7 @@ export class ProjectCategories {
 
   /**
    * An agent's `boite projects category`: the same changes, naming categories
-   * and projects by id or name. A mochi puts only its entrusted projects.
+   * and projects by id or name. Personal mochis may place active projects.
    */
   agent(threadId: ThreadId, action: AgentCategoryAction): AgentCategory[] {
     const method = 'agent.projectCategories';
@@ -167,11 +167,10 @@ export class ProjectCategories {
       }
       this.#guard(method);
     }
-    // A mochi's own thread: it places, and frees by deleting a category, only the projects entrusted to it.
-    const bot = caller.agentSessionId || caller.projectId === null ? this.#core.workforce.projects.botOf(threadId) : null;
-    const entrusted = (projectId: ProjectId, name: string): void => {
-      if (bot !== null && !(bot.projectIds ?? []).includes(projectId)) {
-        throw refused(`${bot.name} may move only the projects entrusted to it between categories; ${name} is not one of them`, { threadId, field: 'project', expected: 'a project entrusted to this mochi' });
+    const reachable = caller.agentSessionId ? new Set(this.#core.workforce.projects.residentOf(threadId)?.projectIds) : null;
+    const available = (projectId: ProjectId, name: string): void => {
+      if (reachable && !reachable.has(projectId)) {
+        throw refused(`${name} is unavailable to this mochi`, { threadId, field: 'project', expected: 'an active project outside drafts' });
       }
     };
     const category = (named: unknown): ProjectCategory => {
@@ -187,7 +186,7 @@ export class ProjectCategories {
       case 'remove': {
         const id = category(action.category).id;
         const placed = this.#layout().placed;
-        for (const project of this.#core.projects.list()) if (placed[project.id] === id) entrusted(project.id, project.name);
+        for (const project of this.#core.projects.list()) if (placed[project.id] === id) available(project.id, project.name);
         this.remove(id);
         break;
       }
@@ -199,7 +198,7 @@ export class ProjectCategories {
       }
       case 'set': {
         const project = this.#core.projects.find(action.project, method, 'project');
-        entrusted(project.id, project.name);
+        available(project.id, project.name);
         this.set(project.id, action.category === null ? null : category(action.category).id);
         break;
       }

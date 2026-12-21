@@ -270,7 +270,7 @@ export interface ProjectThreadDetail {
 /** `recover`: a `threads.recoverFolder` action (`recovery`) on a thread whose folder is gone; `folder` names one of the mochi's projects in `project`. */
 export type ResidentThreadAction = 'archive' | 'done' | 'unarchive' | 'stop' | 'rename' | 'move' | 'recover';
 /**
- * The calling agent and the projects the owner entrusted to it. Empty when
+ * The calling agent and the active projects available to it. Empty when
  * this thread is not such an agent's. A project of another machine of the
  * group has `machine` set, an id of `<core-id>/<project-id>`, a name of
  * `<machine>/<name>` and no path.
@@ -691,9 +691,9 @@ export interface CoordinationRpcMethods {
    */
   'collaboration.wait': { params: { threadId: ThreadId; from?: AgentAddress; timeoutMs: number }; result: { letters: AgentLetter[] } };
   /**
-   * The calling persistent agent and the projects entrusted to it. The
+   * The calling persistent agent and the active projects available to it. The
    * `resident.*` methods name the agent's own direct conversation as
-   * `threadId`; the core holds them to the projects of its profile.
+   * `threadId`; the core checks current project availability.
    * `machine` names another machine of the group (name or core id prefix):
    * the call goes there over the group's sealed link, and that machine
    * answers only while its own `groupBots` setting is on. One that does not
@@ -706,7 +706,7 @@ export interface CoordinationRpcMethods {
   'resident.thread': { params: { threadId: ThreadId; target: ThreadId; machine?: string }; result: ProjectThreadDetail };
   /**
    * Act on a thread of its projects: `rename` takes `title`, `move` takes
-   * `project` (another project entrusted to it). Every action leaves a system
+   * `project` (another active project). Every action leaves a system
    * line in the target's timeline naming the agent.
    */
   'resident.act': { params: { threadId: ThreadId; target: ThreadId; action: ResidentThreadAction; title?: string; project?: string; recovery?: ThreadFolderAction; machine?: string }; result: { thread: ProjectThreadRow } };

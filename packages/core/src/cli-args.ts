@@ -29,6 +29,7 @@ export interface Parsed {
   review?: string;
   name?: string;
   model?: string;
+  account?: string;
   effort?: string;
   speed?: string;
   profile?: string;
@@ -82,7 +83,7 @@ const TEXT_OPTIONS = {
   '--project': 'project', '--why': 'why', '--domain': 'domain',
   '--instructions-file': 'instructionsFile', '--picture': 'picture', '--core': 'core',
   '--machine': 'machine', '--entry': 'entry', '--thread': 'thread', '--data-dir': 'dataDir',
-  '--model': 'model', '--effort': 'effort', '--speed': 'speed', '--profile': 'profile',
+  '--model': 'model', '--effort': 'effort', '--account': 'account', '--speed': 'speed', '--profile': 'profile',
   // The older spellings still address a mochi.
   '--mochi': 'bot', '--bot': 'bot', '--agent': 'bot',
 } as const;

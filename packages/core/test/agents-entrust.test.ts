@@ -33,9 +33,9 @@ const facts = () => h.core.agentRuntime.facts(agent.id);
 beforeEach(async () => {
   // The persona joins turns with the rest of Boite's own guide text.
   h = await startTestCore({ boiteGuide: true }); client = await h.connect();
-  ({ agent, threadId: agentThread } = await makeAgent(h, client, { domain: 'Builds', instructions: 'Always run the tests before answering.' }));
-  // Facts stay waiting where the test reads them.
+  // Facts stay waiting where the test reads them; the agent's first turn waits too, rather than echo the whole guide.
   h.core.workforce.setLimits({ paused: true });
+  ({ agent, threadId: agentThread } = await makeAgent(h, client, { domain: 'Builds', instructions: 'Always run the tests before answering.' }));
 });
 afterEach(async () => { restore?.(); restore = undefined; await h.stop(); });
 
@@ -92,7 +92,7 @@ test('a blocker keeps the entrustment and wakes the agent; taking it back remove
   expect(h.core.workforce.entrusted.list()).toEqual([]);
 });
 
-test('taking a thread back takes the grant: the watch goes unless the mochi reaches the thread another way', async () => {
+test('taking a thread back takes the grant: the watch goes unless the mochi follows the thread another way, and a legacy project grant keeps none', async () => {
   script('Working.');
   const desk = async (threadId: string) => (await client.call('agents.snapshot', {})).watches.find(w => w.agentId === agent.id && w.threadId === threadId)?.origin ?? null;
   const entrustAndTakeBack = async (threadId: string) => {
@@ -117,13 +117,15 @@ test('taking a thread back takes the grant: the watch goes unless the mochi reac
   h.core.workforce.projects.follow(agent.id, started, 'started');
   await entrustAndTakeBack(started);
   expect(await desk(started)).toBe('started');
-  // A thread of a project entrusted to it stays, as a thread it follows there.
+  // A thread of a live project it may still read: no follow is left behind, so its turns wake nothing.
   const { threadId: inProject } = await echoThread(h, client);
   const current = h.core.workforce.records.get('profile', agent.id);
   await client.call('agents.profile.save', { id: agent.id, expectedRevision: current.revision, value: { ...current, projectIds: [h.core.threads.require(inProject).projectId!] } });
   await entrustAndTakeBack(inProject);
-  expect(await desk(inProject)).toBe('followed');
-  expect(h.core.workforce.projects.follows(agent.id, inProject)).toBe(true);
+  expect(h.core.workforce.projects.projectsOf(agent)).toContain(h.core.threads.require(inProject).projectId!);
+  expect(await desk(inProject)).toBeNull();
+  expect(h.core.workforce.projects.follows(agent.id, inProject)).toBe(false);
+  expect(h.core.workforce.projects.urgent(agent.id, inProject)).toBe(false);
 });
 
 test('an entrustment that ends any way gives the grant back, and a watch the mochi had before survives it', async () => {

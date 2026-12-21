@@ -67,9 +67,20 @@ account of a thread holds at most one ([switching back](#switching-back)). When 
 
 ## Agent requests
 
-`agent.model` changes the next selection on the same account. A request
-uses the current model catalog, keeps a compatible speed and defaults to
-the new model's own effort. The caller can name itself, a direct delegate
+`agent.model` changes the next selection. A model of the target's current
+provider stays on its account. Another provider's model runs on one of that
+provider's connected accounts (not `unauthenticated` or `error`) on which the
+target's mochi routes and account grants allow it: the only one, or the one
+`account` names. Several candidates without `account`, none, or an `account`
+outside them are refused with the candidate ids; nothing is picked silently.
+Such a change always asks the owner (approve once or keep, never a reusable
+grant), names the account, and says when it is billed per token (`auth.kind:
+'api-key'`). It applies through the owner's account switch (`threads.update`
+with `accountId`): a fresh session with context from the journal, the session
+left kept. At settlement the account must still be connected and the target
+still on the account it was asked on. A request uses the target account's
+model catalog, keeps a compatible speed and defaults to the new model's own
+effort. The caller can name itself, a direct delegate
 or another thread in its local coordination directory. A mochi's allowed
 routes still apply. The general picker method stays closed to agents.
 
@@ -119,15 +130,13 @@ The synchronous write uses the thread store without automatic quota resume.
 The card answer never enters the prompt queue. The next turn records the
 ordinary switch divider.
 
-## Provider defaults
+## Starting a conversation
 
-Settings > Providers stores a default model and effort per provider on this
-device. New threads use those defaults; Ctrl+Enter preserves an explicit choice.
-Existing threads keep their selection. A first send probes when needed and
-refuses a preset unavailable on that account by name. Presets live in client
-configuration; descriptor lists and native probes own availability.
+The composer remembers the last selection on the same account. Existing
+threads keep their selection. A first send probes the account when needed.
+The retired per-provider overrides have no effect on a new draft.
 
-Without a configured preset, Claude starts on Opus 5.5 at high effort, Codex
+Before the first choice, Claude starts on Opus 5.5 at high effort, Codex
 on GPT 6.3 Astra at medium and Grok on Grok 4.7 at high (`BUILT_IN_MODELS` in
 `packages/ui/src/lib/model-defaults.ts`). Each built-in entry carries the
 effort scale its agent reported, so the composer offers reasoning levels

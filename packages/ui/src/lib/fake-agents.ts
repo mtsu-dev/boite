@@ -12,7 +12,7 @@ import { FakeAgentMailboxes } from './fake-agent-mail';
 import { FakeAgentMerges } from './fake-agent-merge';
 import { fakeMovePreview, fakeOlderTargetRefusal, FakeWorkFolders } from './fake-agent-move';
 import { FakeAgentPictures } from './fake-agent-pictures';
-import { fakeWatch, followedWatch, type AgentRunner, type BotParcel } from './fake-agent-runner';
+import { fakeWatch, followedWatch, withoutWakes, type AgentRunner, type BotParcel } from './fake-agent-runner';
 import { routineFields, routineRoom } from './fake-agent-routines';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
 
@@ -118,8 +118,8 @@ export class FakeAgents {
   private runtime(id: string): AgentRuntimeConfig {
     const agent = this.profile(id), saved = this.configs.get(id);
     // As on the core, the profile owns the default route: a profile save is what the runtime reads next.
-    if (saved) return structuredClone({ ...saved, nightlyTidy: saved.nightlyTidy !== false, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, defaultRoute: agent.selection });
-    return structuredClone({ defaultRoute: agent.selection, allowedRoutes: [{ ...agent.selection, model: agent.selection.model ?? 'default', id: 'default', name: 'Default' }], subagents: { enabled: true, paused: false, profiles: [], anyModel: true }, autoMemory: true, nightlyTidy: true, eventWakes: false, addProjects: false, dailyBudgetUsd: null });
+    if (saved) return structuredClone({ ...withoutWakes(saved), nightlyTidy: saved.nightlyTidy !== false, addProjects: saved.addProjects !== false, defaultRoute: agent.selection });
+    return structuredClone({ defaultRoute: agent.selection, allowedRoutes: [{ ...agent.selection, model: agent.selection.model ?? 'default', id: 'default', name: 'Default' }], subagents: { enabled: true, paused: false, profiles: [], anyModel: true }, autoMemory: true, nightlyTidy: true, addProjects: true, dailyBudgetUsd: null });
   }
   private threadOf(agentId: string): string | null { return [...this.sessions.values()].find(s => s.agentId === agentId)?.threadId ?? null; }
 
@@ -166,10 +166,10 @@ export class FakeAgents {
     this.refuse(`model: ${this.profile(owner).name} runs only on the models its settings allow; change its model in its settings`);
   }
   /** An applied agent setting card, written as the agent's settings would. */
-  writeSetting(agentId: string, change: { profile?: Partial<Pick<AgentProfile, 'name' | 'domain' | 'instructions' | 'avatar' | 'status' | 'notify' | 'watchMinutes' | 'rights'>>; selection?: AgentSelection; projectIds?: string[]; config?: AgentRuntimeConfig }): AgentProfile {
+  writeSetting(agentId: string, change: { profile?: Partial<Pick<AgentProfile, 'name' | 'domain' | 'instructions' | 'avatar' | 'status' | 'notify' | 'watchMinutes' | 'rights'>>; selection?: AgentSelection; config?: AgentRuntimeConfig }): AgentProfile {
     const agent = this.profile(agentId);
     if (change.config) this.configs.set(agentId, structuredClone(change.config));
-    return this.saveProfile({ id: agent.id, expectedRevision: agent.revision, value: { ...agent, ...change.profile, ...(change.selection ? { selection: change.selection } : {}), ...(change.projectIds ? { projectIds: change.projectIds } : {}) } }, false);
+    return this.saveProfile({ id: agent.id, expectedRevision: agent.revision, value: { ...agent, ...change.profile, ...(change.selection ? { selection: change.selection } : {}) } }, false);
   }
   close(): void {}
   open(): void {}
@@ -245,7 +245,9 @@ export class FakeAgents {
 
   /** An agent and its thread, dated `at`, without the intro turn a created agent gets. */
   seedAgent(value: Omit<AgentProfile, keyof AgentRecord>, at: number): { agent: AgentProfile; threadId: string } {
-    const agent = { ...this.stamp(value, undefined, 'agent'), createdAt: at, updatedAt: at };
+    // As the core: a profile holds no projects, and a historical list is read as none.
+    const { projectIds: _projects, ...kept } = value;
+    const agent = { ...this.stamp({ ...kept, projectIds: [] }, undefined, 'agent'), createdAt: at, updatedAt: at };
     this.profiles.set(agent.id, agent);
     const threadId = this.makeThread(agent);
     return { agent: structuredClone(agent), threadId };
@@ -513,7 +515,7 @@ export class FakeAgents {
     if (isAgentPicture(avatar) && !this.pictures.has(avatar.trim())) {
       try { avatar = parcel.picture === undefined ? '' : this.pictures.put(parcel.picture).avatar; } catch { avatar = ''; }
     }
-    const agent: AgentProfile = { ...moved, avatar, selection, projectIds: [], revision: moved.revision + 1, updatedAt: Date.now() };
+    const agent: AgentProfile = { ...moved, avatar, selection, revision: moved.revision + 1, updatedAt: Date.now() };
     this.profiles.set(agent.id, agent);
     if (parcel.brain) this.brains.set(agent.id, parcel.brain);
     // Its whole brain folder, as a machine with `features.botMoveBrain` takes it.
@@ -544,7 +546,7 @@ export class FakeAgents {
     if (typeof p.value.avatar === 'string' && isAgentPicture(p.value.avatar) && p.value.avatar !== previous?.avatar && !this.pictures.has(p.value.avatar.trim())) {
       this.refuse(`avatar: ${p.value.avatar} is no picture this machine holds; import it with agents.picture.put first`);
     }
-    const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, notify: sentNotify, watchMinutes: sentWatch, rights: sentRights, ...rest } = p.value as AgentProfile;
+    const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, notify: sentNotify, watchMinutes: sentWatch, rights: sentRights, projectIds: _projects, ...rest } = p.value as AgentProfile;
     if (sentPin !== undefined && typeof sentPin !== 'boolean') this.refuse('pinned: expected a boolean');
     // As the core's `writingFields`: an omitted field keeps its value, a default leaves the record.
     const notify = sentNotify === undefined ? previous?.notify : sentNotify;
@@ -552,7 +554,7 @@ export class FakeAgents {
     if (notify !== undefined && !AGENT_NOTIFY.includes(notify)) this.refuse(`notify: expected ${AGENT_NOTIFY.join(', ')}`);
     if (watch != null && (!Number.isSafeInteger(watch) || watch < AGENT_WATCH_MINUTES.min || watch > AGENT_WATCH_MINUTES.max)) this.refuse(`watchMinutes: expected an integer from ${AGENT_WATCH_MINUTES.min} to ${AGENT_WATCH_MINUTES.max}`);
     const rights = savedRights(sentRights, previous ?? null, !morning); if (!rights.ok) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: rights.message });
-    const written = { ...rest, ...(notify === undefined || notify === AGENT_NOTIFY[0] ? {} : { notify }), ...(watch == null ? {} : { watchMinutes: watch }), ...(rights.value === null ? {} : { rights: rights.value }) };
+    const written = { ...rest, projectIds: [] as string[], ...(notify === undefined || notify === AGENT_NOTIFY[0] ? {} : { notify }), ...(watch == null ? {} : { watchMinutes: watch }), ...(rights.value === null ? {} : { rights: rights.value }) };
     // As the core: a save that omits the pin keeps it; only a pinned bot carries the field.
     const value = (sentPin ?? previous?.pinned) === true ? { ...written, pinned: true } : written;
     // A save never makes or unmakes a built-in bot, and a built-in keeps Boite's domain and instructions.
@@ -578,7 +580,7 @@ export class FakeAgents {
       // As the core: its thread at once, its morning brief unless it is a built-in, and a first turn where it introduces itself and proposes routines.
       this.makeThread(agent);
       if (morning) this.morning(agent.id, AGENT_MORNING_TIME);
-      if (wakes) this.ownerWake(agent.id, `You were just created. Introduce yourself in two sentences, read your instructions, create the routines they call for, then look at your projects and propose one to three routines without creating them, and say what you will do and when.\n\nYour instructions:\n${agent.instructions || '(none yet)'}`, 'event', 'Just created');
+      if (wakes) this.ownerWake(agent.id, `You were just created. Introduce yourself in two sentences, read your instructions, create the routines they call for, then review only projects named in your instructions, brain or the user’s request and propose one to three routines without creating them, and say what you will do and when.\n\nYour instructions:\n${agent.instructions || '(none yet)'}`, 'event', 'Just created');
     } else if (wakes && previous.instructions !== agent.instructions && agent.status !== 'archived') {
       this.ownerWake(agent.id, `Your instructions changed. Check your routines still match them and tell the user in one or two lines what changed.\n\nYour instructions:\n${agent.instructions}`, 'event', 'Instructions changed');
     }
@@ -602,7 +604,7 @@ export class FakeAgents {
       return structuredClone(agent);
     }
     const selection = this.builtinRoute(p.selection);
-    const created = this.saveProfile({ value: { name, domain: shipped.domain, instructions: shipped.instructions, avatar: '', status: 'active', projectIds: [], selection } }, true, false);
+    const created = this.saveProfile({ value: { name, domain: shipped.domain, instructions: shipped.instructions, avatar: '', status: 'active', selection } }, true, false);
     // `saveProfile` never makes a built-in from a client's value: the core marks it here.
     const agent = { ...this.profile(created.id), builtin: p.kind };
     this.profiles.set(agent.id, agent);
@@ -661,14 +663,13 @@ export class FakeAgents {
     for (const route of [...p.config.allowedRoutes, ...p.config.subagents.profiles]) { const grant = this.grants.find(g => g.accountId === route.accountId); if (grant?.agentIds && !grant.agentIds.includes(agent.id)) this.refuse('account is not granted to this agent'); }
     const invalid = (message: string): never => { throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message }); };
     for (const route of p.config.allowedRoutes) if (typeof route.name !== 'string' || !route.name.trim() || route.name.length > 100) invalid('route.name: expected 1 to 100 characters');
-    if (p.config.eventWakes !== undefined && typeof p.config.eventWakes !== 'boolean') invalid('eventWakes: expected true or false');
     if (p.config.addProjects !== undefined && typeof p.config.addProjects !== 'boolean') invalid('addProjects: expected true or false');
     const budget = p.config.dailyBudgetUsd;
     if (budget !== undefined && budget !== null && (typeof budget !== 'number' || !Number.isFinite(budget) || budget <= 0)) invalid('dailyBudgetUsd: expected a positive number of dollars, or null for no cap');
     // The core reads a bot's problem from its route: a new account or provider is a new start.
     if (p.config.defaultRoute.accountId !== agent.selection.accountId || p.config.defaultRoute.providerId !== agent.selection.providerId) this.problems.delete(agent.id);
     const saved = this.saveProfile({ id: agent.id, expectedRevision: p.expectedRevision, value: { ...agent, selection: p.config.defaultRoute } }, false);
-    this.configs.set(agent.id, structuredClone({ ...p.config, eventWakes: p.config.eventWakes ?? previous.eventWakes ?? false, addProjects: p.config.addProjects ?? previous.addProjects ?? false, nightlyTidy: p.config.nightlyTidy ?? previous.nightlyTidy ?? true, allowedRoutes: p.config.allowedRoutes.map(route => ({ ...route, name: route.name.trim() })) }));
+    this.configs.set(agent.id, structuredClone({ ...withoutWakes(p.config), addProjects: p.config.addProjects ?? previous.addProjects ?? true, nightlyTidy: p.config.nightlyTidy ?? previous.nightlyTidy ?? true, allowedRoutes: p.config.allowedRoutes.map(route => ({ ...route, name: route.name.trim() })) }));
     return saved;
   }
   private setAccounts(p: RpcParams<'agents.accounts.set'>): RpcResult<'agents.accounts.set'> {
@@ -888,12 +889,9 @@ export class FakeAgents {
 
   /**
    * An entrustment ended: the grant goes. A watch the bot had before stays as it
-   * was; the one the entrustment made stays only where its project is the bot's.
+   * was; the one the entrustment made goes with it.
    */
   private release(agentId: string, threadId: string): void {
-    const projectId = this.runner?.thread?.(threadId)?.projectId ?? null;
-    const reaches = projectId !== null && (this.profiles.get(agentId)?.projectIds ?? []).includes(projectId);
-    this.watches = this.watches.flatMap(w => w.agentId !== agentId || w.coreId !== undefined || w.threadId !== threadId || w.origin !== 'entrusted' ? [w]
-      : reaches ? [{ ...w, origin: 'followed' as const }] : []);
+    this.watches = this.watches.filter(w => w.agentId !== agentId || w.coreId !== undefined || w.threadId !== threadId || w.origin !== 'entrusted');
   }
 }

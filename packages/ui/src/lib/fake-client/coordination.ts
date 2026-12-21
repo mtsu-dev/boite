@@ -258,13 +258,14 @@ function starterOf(thread: Thread): ThreadId | undefined {
   return undefined;
 }
 
-/** Whether `peer` is the session of an active bot the owner entrusted `self`'s project to. */
+/** Whether `peer` is the session of a personal mochi and `self` a top-level thread of an active project outside drafts (the core's `over`). */
 function residentOver(ctx: FakeContext, peer: Thread, self: Thread): boolean {
-  if (!peer.agentSessionId || self.agentSessionId || self.projectId === null) return false;
+  if (!peer.agentSessionId || peer.archived || peer.parentThreadId || self.agentSessionId || self.parentThreadId || self.projectId === null) return false;
+  if (!ctx.projects.some(project => project.id === self.projectId && !project.archived && project.kind !== 'drafts')) return false;
   const snapshot = ctx.agents.snapshot();
   const agentId = snapshot.sessions.find(session => session.id === peer.agentSessionId)?.agentId;
   const agent = snapshot.profiles.find(profile => profile.id === agentId);
-  return agent?.status === 'active' && (agent.projectIds ?? []).includes(self.projectId);
+  return agent !== undefined && agent.status !== 'archived' && !agent.builtin;
 }
 
 /** How `other` relates to `threadId`, worked out the way the real core's `Coordination.relation` does. */

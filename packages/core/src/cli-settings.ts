@@ -17,19 +17,12 @@ export function settingValue(raw: string): unknown {
 
 /**
  * A bot setting as typed: the text keys take the words as they are, so a
- * name such as `007` stays text; `projects` takes `+name -name` edits or a
- * list (`a,b`, `a b` or JSON), the other keys a value as `settingValue` reads it.
+ * name such as `007` stays text.
  */
 export function agentSettingArg(key: string, tokens: string[]): unknown {
   const raw = tokens.join(' ').trim();
   if (['name', 'domain', 'instructions', 'avatar', 'status', 'alone'].includes(key)) return raw;
-  if (key !== 'projects') return settingValue(raw);
-  if (raw.startsWith('[') || raw.startsWith('{')) return settingValue(raw);
-  const items = raw.split(/[\s,]+/).filter(item => item.length > 0);
-  const edits = items.filter(item => /^[+-]./.test(item));
-  if (edits.length === 0) return items;
-  if (edits.length !== items.length) throw new Usage('settings mochi request projects takes +name -name edits or a list, not both');
-  return { add: edits.filter(item => item.startsWith('+')).map(item => item.slice(1)), remove: edits.filter(item => item.startsWith('-')).map(item => item.slice(1)) };
+  return settingValue(raw);
 }
 
 /**

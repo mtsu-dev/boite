@@ -20,19 +20,29 @@ export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
       return { thread, turn, pinging, user, stopping };
     },
     reachable: (source, target) => canReachLocal(ctx, source, target),
-    catalog(thread) {
-      const provider = ctx.providers.find(p => p.id === thread.providerId);
+    providers: () => ctx.providers.map(p => p.id),
+    accounts(thread, providerId, model) {
+      return ctx.accounts.filter(a => a.providerId === providerId && a.status !== 'unauthenticated' && a.status !== 'error').filter(a => {
+        try { ctx.agents.assertPick(thread.id, { providerId, accountId: a.id, model }); return true; } catch { return false; }
+      }).map(({ id, label }) => ({ id, label }));
+    },
+    catalog({ providerId, accountId }) {
+      const provider = ctx.providers.find(p => p.id === providerId);
       if (!provider) throw refusal('providerId: provider is unavailable');
-      return { protocol: provider.protocol, models: modelsOf(ctx, thread.providerId, thread.accountId) };
+      return { protocol: provider.protocol, models: modelsOf(ctx, providerId, accountId), perToken: false };
     },
-    validate(thread, pick) {
-      if (!ctx.accounts.some(a => a.id === thread.accountId && a.providerId === thread.providerId)) throw refusal('accountId: the selected provider changed');
+    validate(thread, pick, route) {
+      const account = ctx.accounts.find(a => a.id === route.accountId && a.providerId === route.providerId);
+      if (!account) throw refusal('accountId: the selected provider changed');
+      if (route.accountId !== thread.accountId && (account.status === 'unauthenticated' || account.status === 'error')) throw refusal(`account: ${account.id} is no longer connected`);
       if (ctx.inFlight.get(thread.id)?.steered?.length || ctx.composer.records.get(JSON.stringify(['inputs', thread.id]))?.value?.input.queued.length) throw refusal('threadId: the user has input waiting');
-      ctx.agents.assertPick(thread.id, { providerId: thread.providerId, accountId: thread.accountId, model: pick.model });
+      ctx.agents.assertPick(thread.id, { providerId: route.providerId, accountId: route.accountId, model: pick.model });
     },
-    apply({ id }, pick) {
+    apply({ id }, pick, route) {
       const thread = ctx.thread(id);
-      if (thread.model !== pick.model && thread.context) thread.context = { ...thread.context, window: null };
+      // As the core's account switch: another account starts a fresh session.
+      if (route.accountId !== thread.accountId) Object.assign(thread, { ...route, sessionId: null, context: null });
+      else if (thread.model !== pick.model && thread.context) thread.context = { ...thread.context, window: null };
       Object.assign(thread, pick, { selectionVersion: (thread.selectionVersion ?? 0) + 1 });
       ctx.touch(thread);
     },

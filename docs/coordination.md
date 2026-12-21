@@ -24,8 +24,8 @@ setting.
 - The setting belongs to one machine and only its owner changes it. An agent
   that needs more asks with a card you approve or refuse.
 - It never cuts a conversation from the subagents it started, a workflow from
-  its steps, a team from its members, a mochi from the projects you entrusted to
-  it, or a project shared with a contact from that contact.
+  its steps, a team from its members, a personal mochi from active projects
+  outside drafts, or a project shared with a contact from that contact.
 - A conversation's own Linked conversations settings narrow it further, never widen
   it.
 - It bounds what the agents of this machine reach. A message another machine
@@ -63,9 +63,8 @@ to write one to three short lines, and to keep to messages tied to work.
 4. Two checkmarks mark an outgoing letter that arrived. An Unconfirmed, Expired or
    Failed letter shows that state; tap it for the reason.
 
-The tag says who started whom: Started this conversation, Started from here, Parent,
-Subagent, or Looks after the project for the [mochi](mochis.md) you entrusted the
-project to. On a phone or a narrow panel, the list and the open discussion
+The tag identifies a parent, subagent, starter, started conversation or
+personal [mochi](mochis.md). On a phone or a narrow panel, the list and the open discussion
 swap, with a back arrow.
 
 ## Turn it off or limit it
@@ -90,7 +89,7 @@ Open the side panel's menu and choose Linked conversations.
   An agent allowed to reach it can still read it.
 - Only the owner changes these settings. A paired device can look at them.
 - A mochi's conversation starts with coordination on like any other. Its letters to
-  the conversations of its projects still go when those conversations are Off, paused or
+  conversations in active projects still go when those conversations are Off, paused or
   limited to their project; a Pause on the mochi's own conversation stops them.
 
 ## Other machines
@@ -107,7 +106,7 @@ connections stay open.
   updates, lets agents of the other machines start conversations there. It is
   off by default.
 - Mochis from other machines lets a mochi of another machine look after the
-  projects of this one that you entrusted to it. It is off by default and
+  active projects of this one, except drafts. It is off by default and
   cuts them off at once when you turn it off.
 - An offline machine keeps outgoing messages queued until it is back or they
   expire.
@@ -126,8 +125,8 @@ connections stay open.
 ## Limits
 
 - A message holds up to 4,000 characters. Messages arrive in batches of up to
-  four and expire after 15 minutes of waiting. A mochi's messages to the
-  conversations of its projects wait six hours, and some messages to a contact wait
+  four and expire after 15 minutes of waiting. A personal mochi's messages to
+  ordinary conversations wait six hours, and some messages to a contact wait
   seven days.
 - There is no hourly cap on messages, wake turns or new conversations.
 - Coordination is advice, not a lock: Boite does not stop a command an agent

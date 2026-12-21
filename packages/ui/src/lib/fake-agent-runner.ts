@@ -1,6 +1,12 @@
 import type { AgentBrain, AgentDomainsFile, AgentProfile, AgentRoutine, AgentRuntimeConfig, AgentSelection, AgentWatch, Thread, Turn } from '@boite/contracts';
 import type { FakeAgents } from './fake-agents';
 
+/** A runtime config without the retired `eventWakes`: a mochi wakes only for the threads it started, was entrusted or watches. */
+export function withoutWakes(config: AgentRuntimeConfig): AgentRuntimeConfig {
+  const { eventWakes: _wakes, ...rest } = config as AgentRuntimeConfig & { eventWakes?: boolean };
+  return rest;
+}
+
 /** What the fake core around the agents does for them: their threads and the turns started there. */
 export interface AgentRunner {
   /** Whether this core may start or reset a Contacts mochi. */
@@ -39,6 +45,7 @@ export interface AgentRunner {
   spare?: (agent: AgentProfile) => string | null;
   /** Why the agent's route cannot run on this core (its provider is turned off), as the core's status says it; null when it can. */
   problem?: (agent: AgentProfile, thread: Thread | undefined) => string | null;
+  /** Whether the project is active here: present, not archived, not drafts. */
   project?: (projectId: string) => boolean;
 }
 

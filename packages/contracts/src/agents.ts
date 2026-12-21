@@ -22,6 +22,7 @@ import type { IncidentAction, IncidentPriority, IncidentStatus } from './inciden
  * `[quiet] <what it checked>`; clients fold that turn and nothing is unread.
  */
 export interface AgentRuntimeConfig {
+  /** The current model of this mochi. The field name stays compatible with older clients. */
   defaultRoute: AgentSelection;
   allowedRoutes: DelegationProfile[];
   subagents: DelegationConfig;
@@ -38,17 +39,9 @@ export interface AgentRuntimeConfig {
    * on too. On unless the owner turns it off.
    */
   nightlyTidy?: boolean;
-  /**
-   * Every project and desk fact wakes this bot. Default false: then only facts
-   * about threads it started, was entrusted or watches (`boite mochi watch`), and
-   * outside events (`agents.event`), wake it; the rest wait for its next routine.
-   */
+  /** Legacy input. Only explicit thread follows can wake a mochi for thread activity. */
   eventWakes?: boolean;
-  /**
-   * The bot may register a folder of its machine as a project (`boite projects
-   * add`), which is entrusted to it at once. Default false: the owner turns it
-   * on, and a bot asks for it with a card like any of its settings.
-   */
+  /** Register local folders as projects. Off for built-ins and when explicitly disabled. */
   addProjects?: boolean;
   /**
    * What the agent may spend in a day in API-equivalent dollars, counted from
@@ -58,6 +51,12 @@ export interface AgentRuntimeConfig {
    * user's own messages still run. Null or missing: no cap.
    */
   dailyBudgetUsd?: number | null;
+}
+
+/** The sending core checks a mochi's models. Account ids belong to the receiving core. */
+export function remoteMochiModelAllowed(team: DelegationConfig, route: Pick<AgentSelection, 'providerId' | 'model'>): boolean {
+  if (team.profiles.length === 0) return team.anyModel !== false;
+  return team.profiles.some(profile => profile.providerId === route.providerId && profile.model === route.model);
 }
 export interface AgentAccountGrant { accountId: string; agentIds: string[] | null }
 export interface AgentBrain {
@@ -165,7 +164,7 @@ export const AGENT_MORNING_TIME = '09:00';
 /** The name and prompt of the morning brief Boite gives a new mochi (`AgentRoutine.builtin`). */
 export const AGENT_MORNING_NAME = 'Morning brief';
 export const AGENT_MORNING_PROMPT = 'Morning brief: at most three short lines, in the user\'s language. "For you": start with overdue items, deadlines today, decisions and blockers. '
-  + '"Moved": what changed since yesterday in your projects (pull requests, threads, CI), from `boite threads` and your desk. "I suggest": one action. '
+  + '"Moved": what changed since yesterday on your desk and in projects named in your instructions or by the user (pull requests, threads, CI), from `boite threads` and your desk. "I suggest": one action. '
   + 'Check what you name. If nothing waits and nothing moved, reply with only `[quiet] <what you checked>`.';
 /**
  * How a mochi marks something useful it found by itself, unasked: the first
@@ -283,11 +282,7 @@ export interface AgentProfile extends AgentRecord {
   selection: AgentSelection;
   /** Paused: no wakes, the user can still write to it. Archived: its thread is read-only. */
   status: 'active' | 'paused' | 'archived';
-  /**
-   * Projects the owner entrusted to this agent. It reads their threads, starts,
-   * steers, archives, moves and stops them, answers their questions, and is
-   * woken when one it runs ends, fails, asks, waits on a permission or stalls.
-   */
+  /** Legacy input only. Scope comes from the task, subscriptions from the desk. */
   projectIds?: string[];
   /**
    * A bot Boite ships rather than one the owner wrote. `contacts` is the
@@ -337,9 +332,8 @@ export interface AgentMoveResult {
   machine: string;
   /** The bot's new thread on the target. */
   threadId: string;
-  /** Its projects as the target holds them: local ids, or `<core-id>/<project-id>` for another machine's. */
+  /** Empty on current cores. Kept for older move receipts. */
   projectIds: string[];
-  /** Those of the machine it left: they work while that machine keeps `groupBots` on. */
   groupProjects: string[];
 }
 /**

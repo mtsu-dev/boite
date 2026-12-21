@@ -2,7 +2,6 @@
   import { experimentOn } from '../lib/experiments.svelte';
   import { workEntry } from '../lib/work-entry';
   import Deferred from './Deferred.svelte';
-  import { openResident, residentOfThread } from '../lib/resident';
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -130,21 +129,12 @@
   let carrier = $derived(thread ? agentDirectory(store).entrustmentOf(thread.id) : null);
   /** A subagent's header starts with the conversation that started it: "parent / subagent". */
   let parentTitle = $derived(thread?.parentThreadId ? store.threads.find(entry => entry.id === thread!.parentThreadId)?.title ?? strings.delegation.parent : null);
-  /** The agent the owner entrusted this thread's project to, when the thread itself is not entrusted. */
-  let resident = $derived(thread ? residentOfThread(store, thread) : null);
 
-  /**
-   * Who holds the thread, first in its menu's named group: the bot it was
-   * given to or the one that looks after its project. Each keeps the id of
-   * the header chip it replaces.
-   */
-  let identity = $derived.by((): MenuItem[] => {
-    if (!thread) return [];
-    return [
-      ...(carrier ? [{ id: 'thread-entrusted-chip', label: fill(strings.agents.openAgent, { name: carrier.agent.name }), title: fill(strings.agents.entrustedTo, { name: carrier.agent.name }), glyph: Bot }] : []),
-      ...(resident ? [{ id: 'thread-resident-chip', label: fill(strings.agents.openAgent, { name: resident.name }), title: fill(strings.resident.lookedAfterBy, { name: resident.name }), glyph: Bot }] : [])
-    ];
-  });
+  /** Only a direct handoff gives this thread a mochi in its menu. */
+  let identity = $derived<MenuItem[]>(carrier ? [{
+    id: 'thread-entrusted-chip', label: fill(strings.agents.openAgent, { name: carrier.agent.name }),
+    title: fill(strings.agents.entrustedTo, { name: carrier.agent.name }), glyph: Bot
+  }] : []);
   /** The thread's pull request, opened from its menu: a phone row draws no mark, and a desktop row's mark is pointer-only. */
   let pullRequest = $state<NonNullable<ThreadSummary['pullRequest']> | null>(null);
   const watchItems = $derived((thread?.pullRequestWatches ?? []).flatMap((watch): MenuItem[] => [
@@ -198,7 +188,6 @@
     const open = store.openThread;
     if (!open) return;
     if (action === 'thread-entrusted-chip' && carrier) store.showAgents(carrier.agent.id);
-    else if (action === 'thread-resident-chip' && resident) openResident(store, resident.id);
     else if (action === 'thread-base' && open.worktreeStart) void store.copy(open.worktreeStart.commit);
     else if (action === 'thread-branch' && open.branch) void store.copy(open.branch);
     else if (action === 'thread-pr' && pullRequest) void openExternal(pullRequest.url);

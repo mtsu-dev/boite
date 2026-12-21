@@ -7,6 +7,7 @@ import { strings } from '../../lib/strings';
 import { test } from '../../test/fake-client';
 import AgentSheet from './AgentSheet.svelte';
 import AgentTriggers from './AgentTriggers.svelte';
+import TriggerForm from './TriggerForm.svelte';
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`)!;
 
@@ -15,7 +16,7 @@ test('a file trigger edit keeps brace globs, survives a trigger run, and refuses
   const view = new AgentsView(store);
   await view.refresh();
   const agent = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
-  const source = { kind: 'file' as const, projectId: agent.projectIds![0]!, patterns: ['src'], debounceMs: 100 };
+  const source = { kind: 'file' as const, projectId: store.projects.find(project => project.kind !== 'drafts' && !project.archived)!.id, patterns: ['src'], debounceMs: 100 };
   const { trigger } = await client.call('agents.trigger.save', { value: {
     agentId: agent.id, source, name: 'Code changes', prompt: 'Review changes.', enabled: true, cooldownSeconds: 60,
   } });
@@ -58,7 +59,7 @@ test('a file trigger edit keeps brace globs, survives a trigger run, and refuses
     const latest = await snapshotTrigger();
     await client.call('agents.trigger.save', { id: latest.id, expectedRevision: latest.revision, value: { ...latest, enabled: false } });
     await client.call('projects.archive', { projectId: source.projectId });
-    await expect(client.call('agents.trigger.save', { value: { ...latest, source } })).rejects.toThrow('granted');
+    await expect(client.call('agents.trigger.save', { value: { ...latest, source } })).rejects.toThrow('source.projectId');
     await view.refresh();
     flushSync(() => document.querySelector<HTMLButtonElement>('[data-testid="trigger-form"] button[type="button"].ghost')?.click());
     click('trigger-edit');
@@ -88,7 +89,7 @@ test('a file trigger over the watch limit shows the actionable folder-cap warnin
   const view = new AgentsView(store);
   await view.refresh();
   const agent = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
-  const source = { kind: 'file' as const, projectId: agent.projectIds![0]!, patterns: [], debounceMs: 100 };
+  const source = { kind: 'file' as const, projectId: store.projects.find(project => project.kind !== 'drafts' && !project.archived)!.id, patterns: [], debounceMs: 100 };
   const { trigger } = await client.call('agents.trigger.save', { value: {
     agentId: agent.id, source, name: 'Huge tree', prompt: 'Watch files.', enabled: true, cooldownSeconds: 60,
   } });
@@ -169,13 +170,13 @@ test('AgentSheet pins view.error, dismisses it, preserves errors across snapshot
   } finally { await unmount(component); view.close(); }
 });
 
-test('an enabled file trigger warns when its project is archived or ungranted, and switching agent closes an open form', async ({ ready }) => {
+test('an enabled file trigger warns when its project is archived, and switching agent closes an open form', async ({ ready }) => {
   const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
   const view = new AgentsView(store);
   await view.refresh();
   const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
   const mira = view.snapshot!.profiles.find(profile => profile.name === 'Mira')!;
-  const projectId = nova.projectIds![0]!;
+  const projectId = store.projects.find(project => project.kind !== 'drafts' && !project.archived)!.id;
   const { trigger } = await client.call('agents.trigger.save', { value: {
     agentId: nova.id, source: { kind: 'file', projectId, patterns: [], debounceMs: 100 },
     name: 'Watch project', prompt: 'Inspect edits.', enabled: true, cooldownSeconds: 60,
@@ -185,7 +186,7 @@ test('an enabled file trigger warns when its project is archived or ungranted, a
   const props = $state({ view, agentId: nova.id });
   const component = mount(AgentTriggers, { target: document.body, props });
   try {
-    expect(element(`trigger-${trigger.id}`).textContent).toContain('Project is archived, removed or no longer granted to this mochi.');
+    expect(element(`trigger-${trigger.id}`).textContent).toContain(strings.agents.triggers.projectUnavailable);
     flushSync(() => element('trigger-edit').click());
     expect(element('trigger-form')).not.toBeNull();
     props.agentId = mira.id;
@@ -536,4 +537,38 @@ test('a saved trigger stays in view where its form was, and the cooldown says wh
     await unmount(component);
     view.close();
   }
+});
+
+test('a personal mochi watches any active project of its machine, drafts and archived aside; a builtin mochi none', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const active = store.projects.filter(project => project.kind !== 'drafts' && !project.archived);
+  const archived = active.at(-1)!;
+  await client.call('projects.archive', { projectId: archived.id });
+  await vi.waitFor(() => expect(store.projects.find(project => project.id === archived.id)?.archived).toBe(true));
+  const shown = active.filter(project => project.id !== archived.id).map(project => project.name);
+  const drafts = store.projects.filter(project => project.kind === 'drafts').map(project => project.name);
+  const open = async (agentId: string, from: AgentsView) => {
+    const component = mount(TriggerForm, { target: document.body, props: { view: from, agentId, ondone() {}, oncancel() {} } });
+    flushSync(() => element('trigger-kind-file').click());
+    return component;
+  };
+  let component = await open(nova.id, view);
+  try {
+    expect(nova.projectIds ?? []).toEqual([]);
+    expect(shown.length).toBeGreaterThan(0);
+    flushSync(() => element('trigger-project').click());
+    const items = Array.from(document.querySelectorAll('[data-testid="trigger-project-menu"] [role^="menuitem"]')).map(item => item.textContent?.trim());
+    expect(items).toEqual(shown);
+    for (const name of [archived.name, ...drafts]) expect(items).not.toContain(name);
+    await unmount(component);
+    const contacts = await client.call('agents.builtin.ensure', { kind: 'contacts', name: 'Desk' });
+    await view.refresh();
+    expect(view.snapshot!.profiles.find(profile => profile.id === contacts.id)?.builtin).toBe('contacts');
+    component = await open(contacts.id, view);
+    expect(document.querySelector('[data-testid="trigger-project"]')).toBeNull();
+    expect(element('trigger-form').textContent).toContain(strings.agents.triggers.noProjects);
+  } finally { await unmount(component); view.close(); }
 });

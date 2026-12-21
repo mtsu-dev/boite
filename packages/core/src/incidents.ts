@@ -96,20 +96,17 @@ function scopeOf(core: Core, params: { threadId?: ThreadId; projectId?: ProjectI
 
 /**
  * A thread and a project together: the thread's own project, or a local project
- * granted to the active mochi whose own conversation that thread is, read from
- * its profile at the moment of the call (as `resident.*` does). Anything else is
- * refused, so a thread of project B never reaches project A by naming it.
+ * available to the personal mochi whose conversation this is.
  */
 function grantedScope(core: Core, threadId: ThreadId, projectId: unknown): { projectId: ProjectId; threadId: ThreadId } {
   if (typeof projectId !== 'string') throw refused('incidents: projectId must be a string', { field: 'projectId' });
   const thread = core.threads.require(threadId);
   if (thread.projectId === projectId) return { projectId: core.projects.require(projectId).id, threadId };
-  const mochi = core.workforce.agentOfThread(threadId);
-  const project = core.journal.getProject(projectId);
-  if (mochi === null || mochi.status === 'archived' || !mochi.projectIds?.includes(projectId) || project === null || project.archived) {
-    throw refused(`incidents: thread ${threadId} reaches only its own project, or a project granted to its mochi; ${projectId} is neither`, { threadId, projectId });
+  const resident = core.workforce.projects.residentOf(threadId);
+  if (!resident?.projectIds.includes(projectId)) {
+    throw refused(`incidents: thread ${threadId} cannot reach project ${projectId}`, { threadId, projectId });
   }
-  return { projectId: project.id, threadId };
+  return { projectId, threadId };
 }
 
 /** Who is calling, as the core knows it. Params never name the actor. */

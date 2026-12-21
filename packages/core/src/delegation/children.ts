@@ -27,7 +27,7 @@ export function checkConfig(core: Core, value: DelegationConfig, previous?: Dele
       if (!p || typeof p !== 'object') throw invalidParams('profile: expected an object');
       const id = text(p.id, 'profile.id', 64);
       if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw invalidParams('profile.id: expected letters, numbers, underscores or hyphens');
-      if (id === OWNER_DEFAULT_PROFILE_ID) throw invalidParams(`profile.id: ${OWNER_DEFAULT_PROFILE_ID} names the owner's default subagent model; expected another id`);
+      if (id === OWNER_DEFAULT_PROFILE_ID) throw invalidParams(`profile.id: ${OWNER_DEFAULT_PROFILE_ID} is reserved for historical subagents; expected another id`);
       const provider = core.providers.require(text(p.providerId, 'profile.providerId', 128));
       const account = core.accounts.require(text(p.accountId, 'profile.accountId', 128));
       if (account.providerId !== provider.id) throw refused('profile.accountId must belong to profile.providerId');

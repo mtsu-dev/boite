@@ -10,9 +10,7 @@ export const strings = {
       retry: 'Retry'
     },
     heading: 'Settings',
-    modelDefaults: 'Default models',
-    modelDefaultsHint: 'For new conversations. Saved on this device.',
-    modelDefaultUnavailable: '{provider} does not offer the default model {model} on this account. Choose an available model in the picker or change the default in Settings.',
+    modelDefaultUnavailable: '{provider} does not offer {model} on this account. Choose an available model.',
     tabs: {
       home: 'Home',
       general: 'General',

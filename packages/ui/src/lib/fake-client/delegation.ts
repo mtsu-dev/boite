@@ -6,7 +6,6 @@ import { RpcFailure } from '../client';
 import { addUsage, emptyUsage, toSummary } from './shared';
 import { agentListsModels } from '../agent-listed';
 import { modelsOf, probe } from './provider-catalog';
-import { checkEffort, checkModel } from './checks';
 import type { FakeContext, FakeMethods } from './context';
 import { delegationProject } from './delegation-project';
 import { accountFor, memberModels, modelChoices } from './thread-models';
@@ -43,27 +42,9 @@ function pickSpeed(ctx: FakeContext, route: ChildRoute, wanted: string | undefin
 }
 
 /** A named profile, else the conversation's own route under its built-in id. */
-/** As the core's `unnamedRoute`: the owner's default while its provider and account remain and a mochi parent may use it. */
-export function unnamedRoute(ctx: FakeContext, parent: Thread): ChildRoute | null {
-  const saved = ctx.delegationDefaultRoute;
-  if (!saved || !ctx.providers.some(entry => entry.id === saved.providerId) || !ctx.accounts.some(entry => entry.id === saved.accountId && entry.providerId === saved.providerId)) return null;
-  // As the core's `resident.allowed(..., true)`: a mochi's child takes its listed subagent routes, or any of a granted account when none is listed.
-  const owner = ctx.agents.ownerOf(parent.id);
-  if (owner) {
-    const { subagents } = ctx.agents.configOf(owner);
-    if (!ctx.agents.accountAllowed(owner, saved.accountId)) return null;
-    if (subagents.profiles.length ? !subagents.profiles.some(p => p.providerId === saved.providerId && p.accountId === saved.accountId && p.model === saved.model) : subagents.anyModel === false) return null;
-  }
-  return { id: OWNER_DEFAULT_PROFILE_ID, name: saved.model, ...saved };
-}
-
-function namedRoute(ctx: FakeContext, parent: Thread, config: DelegationConfig, profileId: string | undefined): ChildRoute | undefined {
-  if (profileId == null) {
-    const route = unnamedRoute(ctx, parent);
-    if (route) return route;
-  }
+function namedRoute(parent: Thread, config: DelegationConfig, profileId: string | undefined): ChildRoute | undefined {
   const id = profileId ?? CONVERSATION_PROFILE_ID;
-  return config.profiles.find(entry => entry.id === id)
+  return (profileId == null ? undefined : config.profiles.find(entry => entry.id === id))
     ?? (id === CONVERSATION_PROFILE_ID ? { id: CONVERSATION_PROFILE_ID, name: parent.model ?? parent.providerId, providerId: parent.providerId, accountId: parent.accountId, model: parent.model, effort: parent.effort ?? null } : undefined);
 }
 
@@ -157,8 +138,6 @@ function delegationView(ctx: FakeContext, rootId: ThreadId, callerId = rootId): 
     rootThreadId: rootId,
     settlement: agents.some(agent => (agent.lastTurn !== null && ['queued', 'running'].includes(agent.lastTurn.status)) || agent.thread.backgroundWait?.state === 'waiting') ? 'waiting_for_children' : 'settled',
     config: delegationConfig(ctx, rootId),
-    defaultRoute: ctx.delegationDefaultRoute,
-    defaultApplies: unnamedRoute(ctx, ctx.thread(rootId)) !== null,
     agents,
     nativeAgents: [...collectNativeAgents(ctx.thread(callerId).messages.flatMap(message => message.role === 'assistant' ? message.parts.map(part => ({ part, at: message.createdAt, turnId: message.turnId, turnStatus: ctx.thread(callerId).turns.find(turn => turn.id === message.turnId)?.status })) : []), ctx.thread(callerId).background), ...collectProcessAgents(ctx.processes.filter(record => record.threadId === callerId), ctx.processes.filter(record => record.threadId === callerId && record.exitedAt === null))],
     messages: structuredClone((ctx.delegationLetters.get(rootId) ?? []).filter(letter => callerId === rootId || letter.from.threadId === callerId || letter.to.threadId === callerId)),
@@ -258,13 +237,13 @@ export function seedDelegationDemo(ctx: FakeContext): void {
 /** A profile, or the conversation's own route, whose model may be the provider's default. */
 export type ChildRoute = Omit<DelegationProfile, 'model'> & { model: string | null };
 
-export function workflowChild(ctx: FakeContext, root: Thread, profile: ChildRoute, title: string, task: string, context?: unknown): ThreadId {
+export function workflowChild(ctx: FakeContext, root: Thread, profile: ChildRoute, title: string, task: string, context?: unknown, project?: string): ThreadId {
   const id = `t-${++ctx.seq}`;
   const at = ctx.now();
   const contextMode = fakeContextMode(ctx.providers.find(entry => entry.id === profile.providerId) ?? { protocol: 'echo', name: profile.providerId }, context);
   const turn: Turn = { id: `turn-${id}`, threadId: id, status: 'running', queuedAt: at, startedAt: at, finishedAt: null, usage: null, error: null };
   const child: Thread = {
-    ...delegationProject(ctx, root), id, parentThreadId: root.id, parentIsBot: root.agentSessionId ? true : undefined, incognitoParent: root.incognito ? true : undefined, agentSessionId: undefined, title, titleSource: 'user',
+    ...delegationProject(ctx, root, project), id, parentThreadId: root.id, parentIsBot: root.agentSessionId ? true : undefined, incognitoParent: root.incognito ? true : undefined, agentSessionId: undefined, title, titleSource: 'user',
     providerId: profile.providerId, accountId: profile.accountId, model: profile.model, effort: profile.effort, contextMode,
     status: 'running', unread: false, archived: false, pinned: false,
     sessionId: null, sessionGeneration: 0, selectionVersion: 0, load: null, context: null, activity: undefined, moveNote: null,
@@ -485,32 +464,6 @@ export function delegationMethods(ctx: FakeContext) {
     'delegation.get': async ({ threadId }) => {
       return delegationView(ctx, delegationRoot(ctx, threadId), threadId);
     },
-    'delegation.defaultRoute.set': async ({ route }) => {
-      if (route === null) {
-        ctx.delegationDefaultRoute = null;
-        ctx.emit('delegation.defaultRoute.changed', { route: null });
-        return { route: null };
-      }
-      // As the core: the same checks as a profile, against this account's catalog.
-      const { providerId, accountId, model, effort } = route ?? {};
-      for (const [name, value, max] of [['providerId', providerId, 128], ['accountId', accountId, 128], ['model', model, 256]] as const) {
-        if (typeof value !== 'string' || !value.trim() || value.length > max) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `route.${name}: expected 1 to ${max} characters` });
-      }
-      if (effort !== null && (typeof effort !== 'string' || effort.length > 32)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'route.effort: expected a level of the model or null' });
-      const provider = ctx.providers.find(entry => entry.id === providerId);
-      if (!provider) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `unknown provider ${providerId}` });
-      const account = ctx.accounts.find(entry => entry.id === accountId);
-      if (!account) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `unknown account ${accountId}` });
-      if (account.providerId !== provider.id) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'route.accountId must belong to route.providerId' });
-      const models = modelsOf(ctx, provider.id, account.id);
-      const kept = ctx.delegationDefaultRoute;
-      const same = kept?.providerId === provider.id && kept.accountId === account.id && kept.model === model;
-      const checked = same ? model : checkModel(provider, account.id, models, model, ctx.modelCatalogs.has(provider.id + '::' + account.id)) ?? model;
-      if (!same || kept.effort !== effort) checkEffort(provider, models, checked, effort);
-      ctx.delegationDefaultRoute = { providerId: provider.id, accountId: account.id, model: checked, effort };
-      ctx.emit('delegation.defaultRoute.changed', { route: structuredClone(ctx.delegationDefaultRoute) });
-      return { route: structuredClone(ctx.delegationDefaultRoute) };
-    },
     'delegation.configure': async ({ threadId, config: value }) => {
       const root = delegationRoot(ctx, threadId);
       if (root !== threadId || !value || typeof value.enabled !== 'boolean' || typeof value.paused !== 'boolean' || !Array.isArray(value.profiles) || value.profiles.length > 16) {
@@ -519,7 +472,7 @@ export function delegationMethods(ctx: FakeContext) {
       const profiles = value.profiles.map(profile => {
         const provider = ctx.providers.find(entry => entry.id === profile.providerId);
         const account = ctx.accounts.find(entry => entry.id === profile.accountId);
-        if (profile.id === OWNER_DEFAULT_PROFILE_ID) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `profile.id: ${OWNER_DEFAULT_PROFILE_ID} names the owner's default subagent model; expected another id` });
+        if (profile.id === OWNER_DEFAULT_PROFILE_ID) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `profile.id: ${OWNER_DEFAULT_PROFILE_ID} is reserved for historical subagents; expected another id` });
         if (!profile.id || !profile.name.trim() || !provider || !account || account.providerId !== provider.id || !profile.model) {
           throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'each profile needs a unique id, name, provider, account and model' });
         }
@@ -546,8 +499,6 @@ export function delegationMethods(ctx: FakeContext) {
       if (params.worktree !== undefined && typeof params.worktree !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'worktree: expected true, false or absent' });
       if (params.project !== undefined && (typeof params.project !== 'string' || !params.project.trim() || params.project.length > 4096)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'project: expected 1 to 4096 characters' });
       const wantedProject = params.project?.trim();
-      // As the core: a bot's subagents stay on its machine, and the machine is part of the request.
-      if (params.machine !== undefined && parent.agentSessionId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.machine: a mochi\'s subagents run on its own machine', data: { field: 'machine' } });
       const machine = params.machine === undefined ? undefined : fakeMember(ctx, params.machine, 'delegation.spawn');
       const fingerprint = JSON.stringify([params.profileId ?? null, params.model ?? null, params.effort ?? null, params.speed ?? null, task, params.title ?? null, params.context ?? null, params.worktree === true, ...(wantedProject === undefined ? [] : [wantedProject]), ...(machine === undefined ? [] : [{ machine: machine.coreId }])]);
       const requestKey = `${parent.id}:${params.requestId}`;
@@ -563,7 +514,7 @@ export function delegationMethods(ctx: FakeContext) {
       if (!config.enabled || config.paused) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation is disabled or paused' });
       const rows = ctx.delegationAgents.get(parent.id) ?? [];
       if (machine !== undefined) {
-        const base = namedRoute(ctx, parent, config, params.profileId);
+        const base = namedRoute(parent, config, params.profileId);
         if (!base) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'unknown delegation profile' });
         const row = spawnThere(ctx, parent, config, base, machine, params, task);
         ctx.delegationAgents.set(parent.id, [...rows, row]);
@@ -571,7 +522,7 @@ export function delegationMethods(ctx: FakeContext) {
         ctx.emit('delegation.changed', { threadId: parent.id });
         return delegatedAgent(ctx, row, parent.id);
       }
-      const profile: ChildRoute | undefined = params.model !== undefined ? pickModel(ctx, parent, config, params.model, params.effort) : namedRoute(ctx, parent, config, params.profileId);
+      const profile: ChildRoute | undefined = params.model !== undefined ? pickModel(ctx, parent, config, params.model, params.effort) : namedRoute(parent, config, params.profileId);
       if (!profile) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'unknown delegation profile' });
       const speed = pickSpeed(ctx, profile, params.speed);
       const contextMode = fakeContextMode(ctx.providers.find(entry => entry.id === profile.providerId) ?? { protocol: 'echo', name: profile.providerId }, params.context);

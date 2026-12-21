@@ -62,7 +62,6 @@ import { strings as thread } from './strings/en/thread';
 import { strings as chat } from './strings/en/chat';
 import { strings as agentMessages } from './strings/en/agentMessages';
 import { strings as coordination } from './strings/en/coordination';
-import { strings as resident } from './strings/en/resident';
 import { strings as contextMode } from './strings/en/contextMode';
 import { strings as delegation } from './strings/en/delegation';
 import { strings as workflow } from './strings/en/workflow';
@@ -171,7 +170,6 @@ export const strings = {
   ...chat,
   ...agentMessages,
   ...coordination,
-  ...resident,
   ...contextMode,
   ...delegation,
   ...workflow,

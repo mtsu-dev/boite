@@ -27,8 +27,7 @@ async function setup() {
   const h = await startTestCore(); cores.push(h);
   const owner = await h.connect();
   const { threadId: worker } = await echoThread(h, owner, 'Worker');
-  const project = h.core.threads.require(worker).projectId!;
-  const { agent, threadId: self } = await makeAgent(h, owner, { projectIds: [project] });
+  const { agent, threadId: self } = await makeAgent(h, owner);
   h.core.workforce.watch({ agentId: agent.id, watchThreadId: worker, watched: true });
   const pending = () => (h.core.agentRuntime as unknown as { pending: Map<string, { facts: Held[] }> }).pending.get(agent.id)?.facts ?? [];
   const turnFacts = () => pending().filter(fact => fact.key.startsWith('turn:'));
@@ -162,9 +161,7 @@ test('a turn after which the thread goes on by itself is not told: next turn sen
 }, 30_000);
 
 test('a routine carries the latest fact of each thread under the event cap and counts the threads it leaves out', async () => {
-  const { h, owner, agent, self, worker } = await setup();
-  const config = await owner.call('agents.runtime.get', { agentId: agent.id });
-  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: h.core.workforce.records.get('profile', agent.id).revision, config: { ...config, eventWakes: false } });
+  const { h, agent, self, worker } = await setup();
   const runtime = h.core.agentRuntime;
   runtime.fact(agent.id, { urgent: false, key: 'turn:old', text: 'THREAD_0_OLD', threadIds: [], paced: 'thr_0' });
   for (let i = 0; i < 80; i++) runtime.fact(agent.id, { urgent: false, key: `turn:${i}`, text: `THREAD_${i}_LATEST ${'x'.repeat(400)}`, threadIds: [], paced: `thr_${i}` });
@@ -191,7 +188,7 @@ test('a routine carries the latest fact of each thread under the event cap and c
 }, 30_000);
 
 test('a fact for the next routine quotes the start of the answer and says where the rest is', async () => {
-  const { h, owner, agent } = await setup();
+  const { h, agent } = await setup();
   const long = `${'word '.repeat(200)}END`;
   const cut = cutAnswer(long, 'thr_worker');
   expect(cut).toBe(`${long.slice(0, DEFERRED_ANSWER - 3)}... (the rest: boite threads read thr_worker)`);
@@ -200,8 +197,6 @@ test('a fact for the next routine quotes the start of the answer and says where 
   const runtime = h.core.agentRuntime;
   runtime.fact(agent.id, { urgent: true, key: 'turn:urgent', text: 'WHOLE', brief: 'BRIEF', threadIds: [] });
   expect(runtime.facts(agent.id).find(f => f.key === 'turn:urgent')!.text).toBe('WHOLE');
-  const config = await owner.call('agents.runtime.get', { agentId: agent.id });
-  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: h.core.workforce.records.get('profile', agent.id).revision, config: { ...config, eventWakes: false } });
   runtime.fact(agent.id, { urgent: false, key: 'turn:later', text: 'WHOLE', brief: 'BRIEF', threadIds: [] });
   expect(runtime.facts(agent.id).find(f => f.key === 'turn:later')!.text).toBe('BRIEF');
 }, 30_000);

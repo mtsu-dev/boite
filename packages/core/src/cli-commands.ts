@@ -76,7 +76,7 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
 
 /** The lines of USAGE for control-cli.ts. */
 export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
-                                 owner: all local threads. Mochi: desk and entrusted
+                                 owner: all local threads. Mochi: desk and active
                                  projects, including <machine>/<id> and unavailable
                                  machines (--project <machine>/<name>).
                                  Other agents: reachable threads here and on linked
@@ -102,7 +102,7 @@ export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
   permissions [<id>]             pending tool permissions
   allow|deny <id> <request-id>   (owner only, threads of this machine)
   A mochi's <id> may be <machine>/<thread-id>: a thread of a project of that
-  machine entrusted to it, which that machine lets mochis of the group drive`;
+  machine while it lets mochis of the group drive threads`;
 
 /** The lines of USAGE for a mochi's own commands (agents/cli.ts). */
 export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, its path and its notebooks
@@ -135,7 +135,7 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
   mochi watch|unwatch <thread-id>
                                  put a thread of its projects on its desk, or
                                  take one off; <machine>/<thread-id> for a
-                                 project another machine entrusted to it
+                                 project on another group machine
   mochi new-session              start a new conversation: the next turn opens a
                                  fresh session without the earlier messages;
                                  memory, routines, desk and the thread's history

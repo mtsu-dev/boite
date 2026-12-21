@@ -303,7 +303,8 @@ test('a mochi reads its memory, notes facts, keeps its routines and its desk fro
   mkdirSync(join(harness.dataDir, 'elsewhere'), { recursive: true });
   const elsewhere = await client.call('projects.add', { path: join(harness.dataDir, 'elsewhere'), name: 'Elsewhere' });
   const outside = await client.call('threads.create', { projectId: elsewhere.id, providerId: 'echo', accountId: harness.core.threads.require(worker).accountId, title: 'Outside' });
-  expect((await boite(['bot', 'watch', outside.id])).err).toContain('is not in a project entrusted to Ada');
+  expect((await boite(['bot', 'watch', outside.id])).code).toBe(0);
+  expect((await client.call('agents.snapshot', {})).watches.map(w => w.threadId)).toEqual([outside.id]);
   expect((await boite(['bot', 'inbox'])).err).toContain('mochi expects memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, untrigger, trigger-test, mail, schedule, unschedule, watch, unwatch or new-session');
   // An ordinary thread is no agent's.
   threadId = worker;

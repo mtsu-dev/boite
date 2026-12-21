@@ -420,12 +420,13 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     thread: async () => {
       const action = want(0, 'model, move, propose-move or new');
       if (action === 'model') {
-        if (rest.length > 2 || parsed.speed || parsed.model || parsed.machine) throw new Usage('thread model [provider/model] [--effort <level>] [--thread <local-id>] [--now]');
+        if (rest.length > 2 || parsed.speed || parsed.model || parsed.machine) throw new Usage('thread model [provider/model] [--account <id>] [--effort <level>] [--thread <local-id>] [--now]');
         const result = await client.call('agent.model', {
           threadId, ...(parsed.thread ? { target: parsed.thread } : {}),
+          ...(parsed.account === undefined ? {} : { account: parsed.account }),
           ...(rest[1] === undefined ? {} : { model: rest[1] }), ...(parsed.effort ? { effort: parsed.effort } : {}), ...(parsed.now ? { now: true } : {}),
         });
-        print([`${result.threadId} ${result.providerId}/${result.model ?? 'default'} effort=${result.effort ?? 'default'} speed=${result.speed ?? 'standard'}`, modelWhen(result, threadId)], result);
+        print([`${result.threadId} ${result.providerId}/${result.model ?? 'default'} effort=${result.effort ?? 'default'} speed=${result.speed ?? 'standard'} account=${result.accountId}`, modelWhen(result, threadId)], result);
         return;
       }
       if (action === 'propose-move') {
@@ -554,19 +555,19 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         const agent = parsed.bot === undefined ? {} : { agent: parsed.bot };
         if (rest[1] === 'create') {
           if (rest.length !== 3) throw new Usage('settings mochi create takes one name; quote a name with spaces');
+          if (parsed.project !== undefined) throw new Usage('settings mochi create: projects need no assignment. Describe the work in the instructions.');
           const created = await client.call('agents.create', {
             threadId, name: rest[2]!,
             ...(parsed.domain === undefined ? {} : { domain: parsed.domain }),
             ...(parsed.instructionsFile === undefined ? {} : { instructions: readRules(parsed.instructionsFile) }),
             ...(parsed.model === undefined ? {} : { model: parsed.model }),
             ...(parsed.effort === undefined ? {} : { effort: parsed.effort }),
-            ...(parsed.project === undefined ? {} : { projects: parsed.project.split(',').map(name => name.trim()).filter(Boolean) }),
           });
           if (!('agent' in created)) {
             const { bot: asked } = created.setting;
             print([
               `asked: ${created.questionId}`,
-              `card: the owner approves or declines the mochi ${asked.name} (${asked.selection.providerId}/${asked.selection.model ?? 'default'}, full access${created.setting.projects.length === 0 ? '' : `, projects ${created.setting.projects.join(', ')}`})`,
+              `card: the owner approves or declines the mochi ${asked.name} (${asked.selection.providerId}/${asked.selection.model ?? 'default'}, full access)`,
               (await families()).BOT_CARD_NOTE,
               'Keep working. The outcome arrives as a message (approved, declined); without one, nothing was created.',
             ], created);
@@ -577,7 +578,6 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
           print([
             `created: ${bot.name} (${bot.id})`,
             `route: ${selection.providerId}/${selection.model ?? 'default'}${selection.effort === null ? '' : ` (${selection.effort})`}`,
-            ...(bot.projectIds?.length ? [`projects: ${bot.projectIds.join(', ')}`] : []),
             ...(conversation === null ? [] : [`conversation: ${conversation}; boite send ${conversation} <text> writes to it`]),
             'It introduces itself and schedules what its instructions call for.',
           ], created);
@@ -621,8 +621,8 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         const read = await client.call('agents.settings.read', { threadId, ...agent });
         const shown = rest[1] === undefined ? read.settings : read.settings.filter(reading => reading.key === rest[1]);
         if (shown.length === 0) throw new Usage(`settings mochi: unknown key ${rest[1]}; the keys are ${AGENT_SETTING_KEYS.join(', ')}`);
-        const named = (reading: (typeof shown)[number], value: unknown): string => {
-          const text = JSON.stringify(reading.key === 'projects' && Array.isArray(value) ? value.map(id => reading.choices?.find(choice => choice.id === id)?.label ?? id) : value ?? null);
+        const named = (value: unknown): string => {
+          const text = JSON.stringify(value ?? null);
           return rest[1] === undefined ? clipped(text) : text;
         };
         // Every provider's models make a long list: the full view cuts it, `settings mochi model` shows it whole.
@@ -632,7 +632,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         };
         print([
           `mochi: ${read.agentName} (${read.agentId})`,
-          ...shown.map(reading => `${reading.key} ${named(reading, reading.value)}${reading.choices?.length ? `\n    choices: ${choices(reading)}` : ''}`),
+          ...shown.map(reading => `${reading.key} ${named(reading.value)}${reading.choices?.length ? `\n    choices: ${choices(reading)}` : ''}`),
         ], rest[1] === undefined ? read : shown[0]);
         return;
       }

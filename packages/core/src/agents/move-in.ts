@@ -17,7 +17,6 @@ import { defaultModel, knownModels } from '../threads/selection.ts';
 import { MOVE_NOTE_PREFIX, withLoad } from '../threads/records.ts';
 import { rewriteBrainFile } from './brain-files.ts';
 import { defaultAccount, BUILTIN_TEXT } from './builtin.ts';
-import { remoteGrant } from './group-bots.ts';
 import {
   BrainStaging, brainCounts, brainEntryPrint, hostOs, makeBrainFolder, placeBrain, readManifest, readPieces, removeBrainEntry, tooLong, WINDOWS_FULL_PATH_MAX, writeBrainEntry, wrongSize,
   type BrainManifest,
@@ -328,7 +327,7 @@ export class BotArrivals {
     if (applied.settings !== settingsPrint || rerouted) {
       // The runtime policy names the route: a new route rewrites it even when the other settings stayed.
       const current = this.#store.resident.config(agent.id);
-      const settings = payload.settings ?? { autoMemory: current.autoMemory !== false, nightlyTidy: current.nightlyTidy !== false, eventWakes: current.eventWakes ?? false, addProjects: current.addProjects === true, dailyBudgetUsd: current.dailyBudgetUsd ?? null,
+      const settings = payload.settings ?? { autoMemory: current.autoMemory !== false, nightlyTidy: current.nightlyTidy !== false, eventWakes: false, addProjects: current.addProjects !== false, dailyBudgetUsd: current.dailyBudgetUsd ?? null,
         subagents: { enabled: current.subagents.enabled, paused: current.subagents.paused, anyModel: current.subagents.anyModel !== false } };
       this.#settings(agent.id, agent.selection, settings);
       applied.settings = settingsPrint;
@@ -349,17 +348,8 @@ export class BotArrivals {
   }
 
   /** The moved profile as this machine holds it: its projects seen from here, a built-in's text as this version ships it. */
-  #place(peer: CoordinationPeer, moved: BotMovePayload['profile']): { value: Omit<AgentProfile, 'id' | 'revision' | 'createdAt' | 'updatedAt' | 'selection'>; projectIds: string[]; groupProjects: string[] } {
-    const self = this.#core.group.selfId();
-    // A project of this machine is local again; one it does not have, or drafts, stays behind.
-    const projectIds = moved.projectIds.flatMap(id => {
-      const grant = remoteGrant(id);
-      if (grant?.coreId === self) return [];
-      if (grant !== null) return [id];
-      const project = this.#core.projects.list().find(entry => entry.id === id);
-      return project !== undefined && project.kind !== 'drafts' ? [id] : [];
-    });
-    const groupProjects = projectIds.filter(id => remoteGrant(id)?.coreId === peer.coreId);
+  #place(_peer: CoordinationPeer, moved: BotMovePayload['profile']): { value: Omit<AgentProfile, 'id' | 'revision' | 'createdAt' | 'updatedAt' | 'selection'>; projectIds: string[]; groupProjects: string[] } {
+    const projectIds: string[] = [], groupProjects: string[] = [];
     const shipped = moved.builtin === undefined ? undefined : BUILTIN_TEXT[moved.builtin];
     return {
       value: {
@@ -400,7 +390,7 @@ export class BotArrivals {
     const config: AgentRuntimeConfig = {
       defaultRoute: selection, allowedRoutes: [{ ...selection, model: selection.model!, id: 'default', name: 'Default' }],
       subagents: { ...settings.subagents, profiles: [] },
-      autoMemory: settings.autoMemory, nightlyTidy: settings.nightlyTidy !== false, eventWakes: settings.eventWakes, addProjects: settings.addProjects, dailyBudgetUsd: settings.dailyBudgetUsd,
+      autoMemory: settings.autoMemory, nightlyTidy: settings.nightlyTidy !== false, eventWakes: false, addProjects: settings.addProjects, dailyBudgetUsd: settings.dailyBudgetUsd,
     };
     this.#core.journal.setSetting(`agents:runtime:${agentId}`, config);
   }

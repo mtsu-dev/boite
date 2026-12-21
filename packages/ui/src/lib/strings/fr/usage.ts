@@ -78,7 +78,7 @@ export const fr: Translation = {
     cache: 'Cache',
     noPrice: 'Aucun prix',
     noCostYet: "Aucun coût pour l'instant",
-    defaultModel: 'Modèle par défaut',
+    defaultModel: 'Choix du fournisseur',
     other: 'Autre',
     threads: 'Conversations les plus gourmandes',
     noRankedThreads: 'Aucune conversation à classer pour cette mesure.',

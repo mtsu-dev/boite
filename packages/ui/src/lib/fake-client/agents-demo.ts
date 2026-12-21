@@ -36,12 +36,11 @@ export function seedAgentsDemo(ctx: FakeContext): void {
   const project = ctx.projects.find(p => p.kind !== 'drafts') ?? null;
   const selection = { providerId: account.providerId, accountId: account.id, model: null, effort: null, permissionMode: 'default' as const };
   const now = Date.now();
-  const projectIds = project ? [project.id] : [];
 
   // Mira, at rest.
-  const mira = ctx.agents.seedAgent({ name: 'Mira', domain: 'Product scout', instructions: 'Keep an eye on the product and tell me what matters, with pictures. Every evening, check new issues and pull requests.', avatar: '', selection, status: 'active', projectIds }, now - 3 * 86_400_000);
+  const mira = ctx.agents.seedAgent({ name: 'Mira', domain: 'Product scout', instructions: 'Keep an eye on the product and tell me what matters, with pictures. Every evening, check new issues and pull requests.', avatar: '', selection, status: 'active' }, now - 3 * 86_400_000);
   const miraThread = ctx.thread(mira.threadId);
-  const evening = 'Check the new issues and pull requests of the projects I look after and tell me what needs me.';
+  const evening = 'Check the new issues and pull requests of the active projects and tell me what needs me.';
   const earlier = exchange(ctx, miraThread, { at: now - 50 * 60 * MINUTE, operation: 'routine', label: 'Routine · Evening review', prompt: evening,
     answer: '[quiet] 2 issues, nothing new',
     steps: [{ tool: 'Bash', input: { command: 'gh issue list --state open --limit 20', description: 'List the open issues' }, output: '#57 Typo on the welcome screen\n#56 Logo blurry on 4K' }] });
@@ -75,7 +74,7 @@ export function seedAgentsDemo(ctx: FakeContext): void {
   ctx.agents.seedUnread(mira.agent.id, 1);
 
   // Iris, waiting on a login.
-  const iris = ctx.agents.seedAgent({ name: 'Iris', domain: 'Ops watcher', instructions: 'Watch the staging deploys. When one fails, read its logs and tell me why in two lines.', avatar: '', selection, status: 'active', projectIds }, now - 2 * 86_400_000);
+  const iris = ctx.agents.seedAgent({ name: 'Iris', domain: 'Ops watcher', instructions: 'Watch the staging deploys. When one fails, read its logs and tell me why in two lines.', avatar: '', selection, status: 'active' }, now - 2 * 86_400_000);
   const irisThread = ctx.thread(iris.threadId);
   const deploy = exchange(ctx, irisThread, { at: now - 12 * MINUTE, operation: 'event', label: 'Deploy failed on staging', prompt: 'A watched deploy failed: staging, build 1288, step "migrate". Read its logs and tell the user why.',
     answer: 'The staging deploy failed at the migrate step. The logs are behind the dashboard login, so I need you to sign in once.' });
@@ -84,7 +83,7 @@ export function seedAgentsDemo(ctx: FakeContext): void {
   ctx.agents.seedRoutine({ agentId: iris.agent.id, name: 'Morning deploy check', prompt: 'Check last night\'s staging deploys.', schedule: { kind: 'daily', time: '08:30', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
 
   // Nova, at work.
-  const nova = ctx.agents.seedAgent({ name: 'Nova', domain: 'Release captain', instructions: 'Carry the login fix to a merged pull request and keep the release notes current.', avatar: '', selection, status: 'active', projectIds }, now - 86_400_000);
+  const nova = ctx.agents.seedAgent({ name: 'Nova', domain: 'Release captain', instructions: 'Carry the login fix to a merged pull request and keep the release notes current.', avatar: '', selection, status: 'active' }, now - 86_400_000);
   const novaThread = ctx.thread(nova.threadId);
   exchange(ctx, novaThread, { at: now - 5 * 60 * MINUTE, prompt: 'Keep the login fix moving and tell me when its pull request is green.', answer: 'On it. I started a thread in boite for the fix and I watch its pull request from my desk.',
     steps: [
@@ -130,13 +129,13 @@ export function seedAgentsDemo(ctx: FakeContext): void {
   ctx.agents.seedMemoryPass(nova.agent.id, { threadId: 't-agents-demo-memory-nova', status: 'done', summary: 'PR #482 fails its e2e redirect test; the upload test only timed out.', at: now - 37 * MINUTE });
 
   // Bolt, whose provider left: its last turn could not run.
-  const bolt = ctx.agents.seedAgent({ name: 'Bolt', domain: 'Dependency updates', instructions: 'Every Monday, update the dependencies and open one pull request.', avatar: 'bot:b.4.13.2.11.11.0.0', selection: { ...selection, accountId: 'acc_removed' }, status: 'active', projectIds: [] }, now - 5 * 86_400_000);
+  const bolt = ctx.agents.seedAgent({ name: 'Bolt', domain: 'Dependency updates', instructions: 'Every Monday, update the dependencies and open one pull request.', avatar: 'bot:b.4.13.2.11.11.0.0', selection: { ...selection, accountId: 'acc_removed' }, status: 'active' }, now - 5 * 86_400_000);
   exchange(ctx, ctx.thread(bolt.threadId), { at: now - 2 * 86_400_000, prompt: 'Update the dependencies.', answer: 'Opened #470 with the 14 updates; the lockfile is regenerated.' });
   // The core's own words for it (packages/core/src/agents/store.ts), the remedy beside them in the banner.
   ctx.agents.seedProblem(bolt.agent.id, 'Its account is gone; choose another account for Bolt.');
 
   // Pixel, paused: nothing wakes it.
-  const pixel = ctx.agents.seedAgent({ name: 'Pixel', domain: 'Screenshot reviewer', instructions: 'Check the store screenshots before each release.', avatar: 'bot:c.1.15.12.12.2.1.0', selection, status: 'paused', projectIds: [] }, now - 9 * 86_400_000);
+  const pixel = ctx.agents.seedAgent({ name: 'Pixel', domain: 'Screenshot reviewer', instructions: 'Check the store screenshots before each release.', avatar: 'bot:c.1.15.12.12.2.1.0', selection, status: 'paused' }, now - 9 * 86_400_000);
   exchange(ctx, ctx.thread(pixel.threadId), { at: now - 4 * 86_400_000, prompt: 'Are the store screenshots current?', answer: 'Yes: all six match 2.0.3. I will look again before the next release.' });
 }
 

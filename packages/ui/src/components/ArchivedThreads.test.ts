@@ -41,7 +41,7 @@ test('the settings archive keeps mochi workers across live updates and restores 
     selection: { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null, permissionMode: 'default' },
   } });
   const { threadId } = await client.call('agents.open', { agentId: bot.id });
-  const child = await client.call('delegation.spawn', { threadId, task: 'Inspect the project', requestId: 'archive-worker' });
+  const child = await client.call('delegation.spawn', { threadId, task: 'Inspect the project', requestId: 'archive-worker', project: 'boite' });
   await client.call('delegation.wait', { threadId, agentId: child.thread.id, timeoutMs: 5000 });
   await client.call('threads.archive', { threadId: child.thread.id, onlyIfIdle: true });
   await client.call('threads.archive', { threadId });

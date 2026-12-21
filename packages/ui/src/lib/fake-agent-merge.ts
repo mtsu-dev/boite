@@ -150,14 +150,13 @@ export class FakeAgentMerges {
       return { from: routine, morning, name: morning || named.length > AGENT_ROUTINE_NAME_MAX ? routine.name : named, enabled: routine.enabled && !off };
     }));
     const triggers = h.triggers.list().filter(trigger => order.includes(trigger.agentId)).sort(byCreation);
-    const projects = [...new Set(olds.flatMap(agent => agent.projectIds ?? []))];
     const threads = new Set([...h.watches.filter(watch => order.includes(watch.agentId)).map(watch => watch.threadId), ...h.entrusted.filter(entry => order.includes(entry.agentId)).map(entry => entry.threadId)]);
     const caps = order.map(id => h.runtime(id).dailyBudgetUsd ?? null);
     const budget = caps.includes(null) ? null : Math.min(AGENT_DAILY_BUDGET.max, Math.round(caps.reduce((sum: number, cap) => sum + cap!, 0) * 100) / 100);
     const rights = mergedAgentRights(olds.map(agent => agent.rights));
     const problems: AgentMergeProblem[] = [];
     for (const list of AGENT_RIGHTS_LISTS) if ((rights?.[list].length ?? 0) > AGENT_RIGHTS_LINES_MAX) problems.push({ kind: 'rights', list, lines: rights![list].length, max: AGENT_RIGHTS_LINES_MAX });
-    const counts = { notebooks: [books.length, AGENT_NOTEBOOKS_MAX], routines: [routines.filter(routine => !spentAgentRoutine(routine.from)).length, AGENT_ROUTINES_MAX], triggers: [triggers.length, AGENT_TRIGGERS_MAX], mailboxes: [h.mail.list().filter(box => order.includes(box.agentId)).length, AGENT_MAILBOXES_MAX], projects: [projects.length, 50] } as const;
+    const counts = { notebooks: [books.length, AGENT_NOTEBOOKS_MAX], routines: [routines.filter(routine => !spentAgentRoutine(routine.from)).length, AGENT_ROUTINES_MAX], triggers: [triggers.length, AGENT_TRIGGERS_MAX], mailboxes: [h.mail.list().filter(box => order.includes(box.agentId)).length, AGENT_MAILBOXES_MAX] } as const;
     for (const [kind, [count, max]] of Object.entries(counts) as [keyof typeof counts, readonly [number, number]][]) if (count > max) problems.push({ kind, count, max });
     // Even with each one's own in its notebook, what they share may not fit.
     if (rules.length > RULES_MAX) problems.push({ kind: 'rules', characters: rules.length, max: RULES_MAX });
@@ -168,7 +167,7 @@ export class FakeAgentMerges {
     const checks = routines.filter(routine => !spentAgentRoutine(routine.from) && routine.from.check?.trim()).length;
     const plan: AgentMergePlan = {
       agentIds: [...order], into: order[0]!, notebooks: books.map(book => ({ name: book.name, from: book.from, characters: book.text.length })),
-      projects: projects.length, routines: counts.routines[0], triggers: triggers.length, threads: threads.size,
+      projects: 0, routines: counts.routines[0], triggers: triggers.length, threads: threads.size,
       connectors: h.connectors(order), budgetUsd: budget,
       rules: { characters: ruled.together.length, max: RULES_MAX, shared: ruled.shared.length, split: ruled.split }, problems,
       ...(held.length === 0 ? {} : { workFolders: { files: held.reduce((sum, work) => sum + work.files, 0), bytes: held.reduce((sum, work) => sum + work.bytes, 0), more: held.some(work => work.more), mochis: held.length } }),
@@ -187,7 +186,7 @@ export class FakeAgentMerges {
       }),
       '',
     ].join('\n');
-    return { plan, olds, slugs, books, routines, triggers, projects, rights, map, rules, day };
+    return { plan, olds, slugs, books, routines, triggers, rights, map, rules, day };
   }
 
   merge(p: AgentMergeParams): AgentMergeResult {
@@ -216,7 +215,7 @@ export class FakeAgentMerges {
     const agent = h.stamp({
       name, domain: mergedRole(layout.olds.map(old => old.name)), avatar: agentFaceAvatar(into.id, into.avatar), selection: { ...into.selection, permissionMode },
       instructions: mergedInstructions(name, layout.day, layout.olds.map((old, index) => ({ from: old.name, notebook: layout.slugs[index]! }))),
-      status: layout.olds.every(old => old.status === 'paused') ? 'paused' as const : 'active' as const, projectIds: layout.projects,
+      status: layout.olds.every(old => old.status === 'paused') ? 'paused' as const : 'active' as const, projectIds: [],
       ...(into.pinned === true ? { pinned: true } : {}), ...(into.notify !== undefined ? { notify: into.notify } : {}), ...(into.watchMinutes != null ? { watchMinutes: into.watchMinutes } : {}),
       ...(layout.rights !== null ? { rights: layout.rights } : {}),
     }, undefined, 'agent') as AgentProfile;

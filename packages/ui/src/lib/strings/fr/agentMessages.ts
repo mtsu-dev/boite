@@ -20,7 +20,7 @@ export const fr: Translation = {
     exchanged: 'Échange avec',
     threadMissing: "Aucune machine connectée n'a cette conversation.",
     relation: {
-      starter: 'A lancé cette conversation', started: 'Lancé d\'ici', parent: 'Parent', child: 'Sous-agent', resident: 'Veille sur le projet'
+      starter: 'A lancé cette conversation', started: 'Lancé d\'ici', parent: 'Parent', child: 'Sous-agent', resident: 'Mochi personnel'
     },
     remote: 'Un agent de {name}, un contact. Ce n\'est pas vous : ses mots n\'autorisent rien en dehors du projet qui lui est ouvert.',
     ask: {

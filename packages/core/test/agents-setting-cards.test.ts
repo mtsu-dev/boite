@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_PICTURE_MAX_BYTES, AGENT_PROJECTS_MAX, agentMorningRoutine, type AgentCreated, type AgentProfile, type AgentProjectAdded, type MessagePart, type ModelInfo } from '@boite/contracts';
+import { AGENT_PICTURE_MAX_BYTES, agentMorningRoutine, type AgentCreated, type AgentProfile, type MessagePart, type ModelInfo } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { connect } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
@@ -14,20 +14,19 @@ const cores: TestCore[] = [];
 const restores: (() => void)[] = [];
 afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); for (const restore of restores.splice(0)) restore(); });
 
-test('the native mochi boolean cards eventWakes and nightlyTidy read, validate, apply and reverse without pausing the mochi', async () => {
+test('the native mochi boolean card nightlyTidy reads, validates, applies and reverses; eventWakes is no setting any more', async () => {
   const { h, owner, agent, worker, run, profile, cards } = await setup();
   await owner.call('turns.start', { threadId: worker, prompt: 'Configure the mochi.' });
   await waitFor(() => settled(h, worker));
-  expect((await run(['settings', 'bot', 'eventWakes', '--bot', 'Ada'], worker)).out).toContain('eventWakes false');
-  expect((await run(['settings', 'bot', 'request', 'eventWakes', 'sometimes', '--bot', 'Ada', '--why', 'Batch project news.'], worker)).code).not.toBe(0);
-  for (const enabled of [true, false]) {
-    expect((await run(['settings', 'bot', 'request', 'eventWakes', String(enabled), '--bot', 'Ada', '--why', 'Batch project news.'], worker)).code).toBe(0);
-    const card = cards(worker).find(q => q.agentSetting?.key === 'eventWakes')!;
-    expect(card.agentSetting?.previous).toBe(!enabled);
-    await owner.call('agents.settings.apply', { threadId: worker, questionId: card.id });
-    expect(h.core.workforce.resident.config(agent.id).eventWakes).toBe(enabled);
-    expect(profile().status).toBe('active');
-  }
+  // A mochi wakes only for the threads it started, was handed or watches: no key turns project news on.
+  const read = await owner.call('agents.settings.read', { threadId: worker, agent: agent.id });
+  expect(read.settings.map(setting => setting.key)).not.toContain('eventWakes');
+  const before = h.core.workforce.resident.config(agent.id);
+  expect(await thrown(owner.call('agents.settings.request', { threadId: worker, agent: agent.id, key: 'eventWakes', value: true, reason: 'Batch project news.' })))
+    .toThrow('eventWakes: no longer a mochi setting');
+  expect(cards(worker)).toHaveLength(0);
+  expect(h.core.workforce.resident.config(agent.id)).toEqual(before);
+  expect(profile().status).toBe('active');
   // The nightly tidy, on by default, turns off on its own: the memory pass after each task stays on.
   await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: profile().revision, config: { ...h.core.workforce.resident.config(agent.id), autoMemory: true } });
   expect((await run(['settings', 'bot', '--bot', 'Ada'], worker)).out).toContain('nightlyTidy true');
@@ -41,20 +40,21 @@ test('the native mochi boolean cards eventWakes and nightlyTidy read, validate, 
   }
 });
 
-test('a mochi adds a project only while the owner keeps addProjects on, holds what it adds, and gains no project that already existed', async () => {
-  const { h, owner, agent, self, other, run, profile, cards } = await setup();
+test('addProjects stays a boolean card only the owner applies; turned off, the mochi adds no folder', async () => {
+  const { h, owner, agent, self, run, profile, cards } = await setup();
   await owner.call('turns.start', { threadId: self, prompt: 'Set the site up.' });
   await waitFor(() => settled(h, self));
   const site = join(h.dataDir, 'site');
   mkdirSync(site, { recursive: true });
-  const lines = () => h.core.journal.listMessages(self).filter(m => m.role === 'system' && m.parts.some(p => p.type === 'text' && p.text.startsWith('The agent added the project')));
 
-  // Off, as every bot starts: refused with how to ask, nothing added.
+  // Turned off by the owner: refused with how to ask, nothing added.
+  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: profile().revision, config: { ...h.core.workforce.resident.config(agent.id), addProjects: false } });
   expect((await run(['settings', 'bot', 'addProjects'], self)).out).toContain('addProjects false');
   const off = await run(['projects', 'add', site, '--name', 'Website'], self);
   expect(off.code).toBe(1);
   expect(off.err).toContain('the owner has not let Ada add projects; ask with boite settings mochi request addProjects true --why <reason>');
   expect(h.core.projects.registered(site)).toBeNull();
+  expect(await thrown(owner.call('agents.settings.request', { threadId: self, key: 'addProjects', value: 'yes', reason: 'A site.' }))).toThrow('addProjects: expected true or false');
 
   // The bot cannot turn it on: its token writes no runtime setting and applies no card, its own included.
   const bot = await connect(h.url, h.core.agents.tokenFor(self));
@@ -66,64 +66,14 @@ test('a mochi adds a project only while the owner keeps addProjects on, holds wh
   expect(await thrown(bot.call('agents.settings.apply', { threadId: self, questionId: card.id }))).toThrow();
   bot.close();
   expect(h.core.workforce.resident.config(agent.id).addProjects).toBe(false);
-  expect((await run(['projects', 'add', site], self)).code).toBe(1);
 
-  // The owner applies the card: the folder is added, entrusted at once, and the bot's conversation says so.
+  // The owner applies the card, then turns it off again from the settings.
   await owner.call('agents.settings.apply', { threadId: self, questionId: card.id });
   expect(h.core.workforce.resident.config(agent.id).addProjects).toBe(true);
-  const first = await run(['projects', 'add', site, '--name', 'Website', '--json'], self);
-  expect(first.err).toBe('');
-  const added = JSON.parse(first.out) as AgentProjectAdded;
-  expect(added).toMatchObject({ name: 'Website', path: site, added: true, entrusted: true });
-  expect(h.core.projects.registered(site)?.id).toBe(added.id);
-  expect(profile().projectIds).toEqual([added.id]);
-  expect(h.core.workforce.projects.residentOf(self)?.projectIds).toEqual([added.id]);
-  expect(lines().map(m => m.parts[0])).toEqual([expect.objectContaining({ text: `The agent added the project Website (${site}).` })]);
-
-  // A folder that was already a project is answered as it is and not entrusted: the owner's card decides.
-  const known = await run(['projects', 'add', other.path, '--json'], self);
-  expect(JSON.parse(known.out)).toMatchObject({ id: other.id, added: false, entrusted: false });
-  expect((await run(['projects', 'add', other.path], self)).out).toContain('it is not entrusted to you. Ask with boite settings mochi request projects +"Other" --why <reason>');
-  expect(JSON.parse((await run(['projects', 'add', site, '--json'], self)).out)).toMatchObject({ id: added.id, added: false, entrusted: true });
-  expect(profile().projectIds).toEqual([added.id]);
-  expect(lines()).toHaveLength(1);
-
-  // Its own machine only, and the Communication settings still decide.
-  const more = join(h.dataDir, 'more');
-  mkdirSync(more, { recursive: true });
-  expect((await run(['projects', 'add', more, '--machine', 'pc'], self)).err).toContain('a mochi adds projects on its own machine only');
-  const coordination = h.core.coordination.config(self);
-  await owner.call('collaboration.configure', { threadId: self, config: { ...coordination, paused: true } });
-  expect((await run(['projects', 'add', more], self)).err).toContain('communication is paused');
-  await owner.call('collaboration.configure', { threadId: self, config: { ...coordination, mode: 'off' } });
-  expect((await run(['projects', 'add', more], self)).err).toContain('communication is off');
-  await owner.call('collaboration.configure', { threadId: self, config: coordination });
-
-  // A delegated child of the bot and an archived thread are refused as before, the setting on or not.
-  const thread = h.core.journal.getThread(self)!;
-  h.core.journal.putThread({ ...thread, id: 'bot-child', parentThreadId: self });
-  expect(await thrown(h.core.threads.spawns.addProject({ threadId: 'bot-child', path: more }))).toThrow('a delegated agent or workflow step cannot add projects; ask its parent');
-  h.core.journal.putThread({ ...thread, id: 'bot-archived', archived: true });
-  expect(await thrown(h.core.threads.spawns.addProject({ threadId: 'bot-archived', path: more }))).toThrow('an archived thread cannot add projects');
-  expect(h.core.projects.registered(more)).toBeNull();
-
-  // A bot at the most projects an agent holds is refused before the folder is added: nothing is left added and not entrusted.
-  const full = [added.id];
-  for (let i = 1; i < AGENT_PROJECTS_MAX; i++) {
-    const path = join(h.dataDir, `full-${i}`);
-    mkdirSync(path, { recursive: true });
-    full.push((await owner.call('projects.add', { path, name: `Full ${i}` })).id);
-  }
-  await owner.call('agents.profile.save', { id: agent.id, expectedRevision: profile().revision, value: { ...profile(), projectIds: full } });
-  expect((await run(['projects', 'add', more], self)).err).toContain(`Ada holds ${AGENT_PROJECTS_MAX} projects already`);
-  expect(h.core.projects.registered(more)).toBeNull();
-  await owner.call('agents.profile.save', { id: agent.id, expectedRevision: profile().revision, value: { ...profile(), projectIds: [added.id] } });
-
-  // Turned off again: refused again, and what it holds stays.
-  const current = profile();
-  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: current.revision, config: { ...h.core.workforce.resident.config(agent.id), addProjects: false } });
-  expect((await run(['projects', 'add', more], self)).err).toContain('boite settings mochi request addProjects true');
-  expect(profile().projectIds).toEqual([added.id]);
+  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: profile().revision, config: { ...h.core.workforce.resident.config(agent.id), addProjects: false } });
+  expect((await run(['projects', 'add', site], self)).err).toContain('boite settings mochi request addProjects true');
+  expect(h.core.projects.registered(site)).toBeNull();
+  expect(profile().projectIds ?? []).toEqual([]);
 });
 
 /** An echo driver that records every prompt per thread and answers in one line. */
@@ -215,39 +165,35 @@ test('cards on an agent thread reach owners without opening it and disappear whe
   phone.close(); unrelated.close();
 });
 
-test('a discussion asks to entrust projects to an agent; the owner unticks one and applies; the discussion hears what changed', async () => {
-  const { h, owner, prompts, worker, notes, other, run, profile, cards, drawn } = await setup();
-  // A card is drawn in the thread's last turn.
+test('projects is no setting a card changes; a projects or eventWakes card drawn before closes on Apply and grants nothing', async () => {
+  const { h, owner, agent, worker, notes, profile, cards, drawn } = await setup();
   await owner.call('turns.start', { threadId: worker, prompt: 'Prepare the release' });
   await waitFor(() => h.core.journal.listTurns(worker).some(t => t.status === 'done'));
 
-  const listed = await run(['settings', 'bot', 'projects', '--bot', 'ada'], worker);
-  expect(listed.out).toContain('mochi: Ada');
-  expect(listed.out).toContain('projects []');
-  expect(listed.out).toContain('Notes');
-  // A discussion is no agent's conversation: it names the agent.
-  expect((await run(['settings', 'bot'], worker)).err).toContain("this thread is no mochi's conversation; name one: Ada");
-
-  const asked = await run(['settings', 'bot', 'request', 'projects', '+Notes', '+Other', '--bot', 'Ada', '--why', 'Ada should watch the release projects.'], worker);
-  expect(asked.code).toBe(0);
-  expect(asked.out).toContain("change: Ada's projects [] ->");
-  const [card] = cards(worker);
-  expect(card!.text).toBe('Ada should watch the release projects.');
-  expect(card!.agentSetting).toMatchObject({ agentId: profile().id, agentName: 'Ada', key: 'projects', previous: [], value: [notes.id, other.id].sort() });
-  expect((await run(['settings', 'agent', 'request', 'projects', '+Notes', '--agent', 'Ada', '--why', 'Again'], worker)).err).toContain("a card asking about Ada's projects is already open");
-  expect((await run(['settings', 'agent', 'request', 'projects', '+Nowhere', '--agent', 'Ada', '--why', 'Nope'], worker)).err).toContain('no project "Nowhere"');
-
-  // The agent of a thread cannot apply its own card: Apply is the owner's.
-  const agentClient = await connect(h.url, h.core.agents.tokenFor(worker));
-  expect(await thrown(agentClient.call('agents.settings.apply', { threadId: worker, questionId: card!.id }))).toThrow("not one of the agent's methods");
-  agentClient.close();
-
-  await owner.call('agents.settings.apply', { threadId: worker, questionId: card!.id, value: ['Notes'] });
-  expect(profile().projectIds).toEqual([notes.id]);
+  const read = await owner.call('agents.settings.read', { threadId: worker, agent: 'Ada' });
+  expect(read.settings.map(setting => setting.key)).not.toContain('projects');
+  expect(read.settings.some(setting => setting.choices?.some(choice => choice.id === notes.id))).toBe(false);
+  const asked = await thrown(owner.call('agents.settings.request', { threadId: worker, agent: 'Ada', key: 'projects', value: ['Notes'], reason: 'Watch the notes.' }));
+  expect(asked).toThrow('projects: no longer a mochi setting');
   expect(cards(worker)).toHaveLength(0);
-  expect(drawn(worker, card!.id)!.answer).toEqual({ optionIds: ['changed'], value: [notes.id] });
-  await waitFor(() => (prompts.get(worker) ?? []).some(p => p.includes('changed: the user set Ada\'s projects to ["Notes"]')));
-  expect(prompts.get(worker)!.at(-1)).toContain('> Ada should watch the release projects.');
+
+  // Cards a client drew before: Apply, even with the owner's edit, refuses, closes them, and changes nothing.
+  const thread = h.core.threads.require(worker);
+  const old = (key: string, value: unknown, previous: unknown) => h.core.threads.cards.drawAsync(thread, {
+    text: 'Older card.', options: [{ id: 'refuse', label: 'Refuse' }], allowText: false, multiple: false, async: true,
+    agentSetting: { agentId: agent.id, agentName: 'Ada', key, value, previous } as never,
+  }).questionId;
+  const config = h.core.workforce.resident.config(agent.id);
+  const projects = old('projects', [notes.id], []);
+  expect(await thrown(owner.call('agents.settings.apply', { threadId: worker, questionId: projects, value: ['Notes'] }))).toThrow('projects: no longer a mochi setting');
+  await waitFor(() => cards(worker).length === 0);
+  const wakes = old('eventWakes', true, false);
+  expect(await thrown(owner.call('agents.settings.apply', { threadId: worker, questionId: wakes }))).toThrow('eventWakes: no longer a mochi setting');
+  await waitFor(() => cards(worker).length === 0);
+  expect(profile().projectIds ?? []).toEqual([]);
+  expect(h.core.workforce.resident.config(agent.id)).toEqual(config);
+  expect(drawn(worker, projects)!.answer).toBeNull();
+  expect(drawn(worker, wakes)!.answer).toBeNull();
 });
 
 test("an agent asks about its own settings from its thread; a change from its settings page settles the card and the agent hears it there", async () => {
@@ -382,19 +328,19 @@ test('a mochi puts on a picture file at once, dresses another mochi by name, and
   expect(heraldNow().avatar).toBe(profile().avatar);
 });
 
-test('an agent whose stored model its provider no longer lists still takes a projects card; a new unlisted model is refused', async () => {
-  const { h, owner, worker, notes, agent, run, profile, cards } = await setup();
+test('an agent whose stored model its provider no longer lists still takes a domain card; a new unlisted model is refused', async () => {
+  const { h, owner, worker, agent, run, profile, cards } = await setup();
   // A gateway once listed `echo/echo`; the provider lists only `echo` now.
   const { id: _id, revision, createdAt: _c, updatedAt: _u, ...draft } = profile();
   h.core.workforce.records.update('profile', agent.id, revision, { ...draft, selection: { ...draft.selection, model: 'echo/echo', effort: 'medium' } });
 
   await owner.call('turns.start', { threadId: worker, prompt: 'Prepare the release' });
   await waitFor(() => h.core.journal.listTurns(worker).some(t => t.status === 'done'));
-  const asked = await run(['settings', 'agent', 'request', 'projects', '+Notes', '--agent', 'Ada', '--why', 'Watch the notes.'], worker);
+  const asked = await run(['settings', 'agent', 'request', 'domain', 'release notes', '--agent', 'Ada', '--why', 'Watch the notes.'], worker);
   expect(asked.err).toBe('');
   const [card] = cards(worker);
   await owner.call('agents.settings.apply', { threadId: worker, questionId: card!.id });
-  expect(profile().projectIds).toEqual([notes.id]);
+  expect(profile().domain).toBe('release notes');
   expect(profile().selection).toMatchObject({ model: 'echo/echo', effort: 'medium' });
 
   // Choosing a model is still checked.
@@ -476,23 +422,26 @@ test('a mochi asks to run on another provider; applying the card moves it there 
   expect(h.core.workforce.resident.config(agent.id).allowedRoutes.map(route => `${route.providerId}/${route.model}`)).toEqual(['echo/echo', 'twin/twin-large', 'twin/echo/echo']);
 });
 
-test('a discussion creates the mochi the user asked for, without a card, and reads its conversation', async () => {
+test('a discussion creates the mochi the user asked for, without a card, and reads its conversation; it is entrusted no project', async () => {
   const { h, owner, prompts, worker, notes, run } = await setup();
   const bots = () => h.core.workforce.records.list('profile').map(p => p.name);
   const manual = join(h.dataDir, 'manual.md');
   await Bun.write(manual, 'Write the release notes.');
 
-  // A taken name, an unknown project or model is refused and creates nothing.
+  // A taken name, an unknown model or a list of projects is refused and creates nothing.
   expect((await run(['settings', 'bot', 'create', 'ada'], worker)).err).toContain('a mochi named "Ada" already exists');
-  expect((await run(['settings', 'bot', 'create', 'Herald', '--project', 'Nowhere'], worker)).err).toContain('no project "Nowhere"');
   expect((await run(['settings', 'bot', 'create', 'Herald', '--model', 'gpt-nothing'], worker)).err).toContain('no installed model matches "gpt-nothing"');
+  for (const projects of [['Notes'], [notes.id], ['Nowhere']]) {
+    expect(await thrown(owner.call('agents.create', { threadId: worker, name: 'Herald', projects }))).toThrow('projects: mochis are no longer entrusted projects');
+  }
   expect(bots()).not.toContain('Herald');
 
-  const created = await run(['settings', 'bot', 'create', 'Herald', '--project', 'Notes', '--domain', 'release communication', '--instructions-file', manual], worker);
+  const created = await run(['settings', 'bot', 'create', 'Herald', '--domain', 'release communication', '--instructions-file', manual], worker);
   expect(created.err).toBe('');
   const bot = h.core.workforce.records.list('profile').find(p => p.name === 'Herald')!;
   // The thread's own route, with full access as the Bots page creates a bot; no card asked the user.
-  expect(bot).toMatchObject({ status: 'active', domain: 'release communication', instructions: 'Write the release notes.', projectIds: [notes.id], selection: { providerId: 'echo', effort: null, permissionMode: 'bypassPermissions' } });
+  expect(bot).toMatchObject({ status: 'active', domain: 'release communication', instructions: 'Write the release notes.', selection: { providerId: 'echo', effort: null, permissionMode: 'bypassPermissions' } });
+  expect(bot.projectIds ?? []).toEqual([]);
   expect(h.core.threads.listQuestions(worker)).toHaveLength(0);
   const botThread = h.core.workforce.sessionOf(bot.id)!.threadId;
   expect(created.out).toContain(`created: Herald (${bot.id})`);
@@ -501,8 +450,34 @@ test('a discussion creates the mochi the user asked for, without a card, and rea
   await waitFor(() => (prompts.get(botThread) ?? []).length > 0);
   expect((await run(['settings', 'bot', 'create', 'herald'], worker)).err).toContain('a mochi named "Herald" already exists');
 
-  // The owner may call it too.
-  expect((await owner.call('agents.create', { threadId: worker, name: 'Scout' }) as AgentCreated).agent.name).toBe('Scout');
+  // The owner may call it too; an empty list, as older clients send, asks for nothing.
+  const scout = await owner.call('agents.create', { threadId: worker, name: 'Scout', projects: [] }) as AgentCreated;
+  expect(scout.agent.name).toBe('Scout');
+  expect(scout.agent.projectIds ?? []).toEqual([]);
+});
+
+test('with agentBotCreation on ask, the card names no project; one drawn with projects before is approved without them', async () => {
+  const { h, owner, worker, notes } = await setup();
+  await owner.call('turns.start', { threadId: worker, prompt: 'Make a mochi for the release.' });
+  await waitFor(() => settled(h, worker));
+  await owner.call('settings.set', { agentBotCreation: 'ask' });
+  const asked = await owner.call('agents.create', { threadId: worker, name: 'Herald' });
+  expect('questionId' in asked).toBe(true);
+  const card = h.core.threads.listQuestions(worker).find(q => q.setting?.kind === 'bot')!;
+  expect(card.setting).toMatchObject({ kind: 'bot', projects: [] });
+  expect(card.setting?.kind === 'bot' && card.setting.bot.projectIds).toBeFalsy();
+  const herald = await owner.call('agents.create.approve', { threadId: worker, questionId: card.id });
+  expect(herald.agent.projectIds ?? []).toEqual([]);
+
+  // A card drawn when a creation entrusted projects: Approve makes the mochi and grants none.
+  const old = card.setting!.kind === 'bot' ? card.setting!.bot : null;
+  const { questionId } = h.core.threads.cards.drawAsync(h.core.threads.require(worker), {
+    text: 'Older card.', options: [{ id: 'refuse', label: 'Decline' }], allowText: false, multiple: false, async: true,
+    setting: { kind: 'bot', bot: { ...old!, name: 'Scout', projectIds: [notes.id] }, projects: ['Notes'], model: 'Echo' },
+  });
+  const scout = await owner.call('agents.create.approve', { threadId: worker, questionId });
+  expect(scout.agent.name).toBe('Scout');
+  expect(scout.agent.projectIds ?? []).toEqual([]);
 });
 
 test('notify, watch and morningBrief cards are checked when drawn and applied to the profile and to the brief\'s routine; a change from the settings settles one', async () => {

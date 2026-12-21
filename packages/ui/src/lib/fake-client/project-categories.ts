@@ -104,12 +104,13 @@ export function projectCategoryMethods(ctx: FakeContext): Pick<FakeMethods,
         if (caller.parentThreadId) throw refusal('a delegated agent or workflow step cannot change project categories; ask its parent', { threadId, field: 'threadId', expected: 'a top-level thread' });
         guard(method);
       }
-      // A mochi's own thread: it places, and frees by deleting a category, only the projects entrusted to it (the core's `botOf`).
+      // A mochi's own thread (the core's `botOf`): a personal one places, and frees by deleting a category, any active project outside drafts; a built-in none.
       const agentId = caller.agentSessionId && !caller.archived && !caller.parentThreadId ? ctx.agents.ownerOf(threadId) : null;
       const bot = agentId === null ? null : ctx.agents.snapshot().profiles.find(profile => profile.id === agentId && profile.status !== 'archived') ?? null;
       const entrusted = (projectId: string, name: string): void => {
-        if (bot !== null && !(bot.projectIds ?? []).includes(projectId)) {
-          throw refusal(`${bot.name} may move only the projects entrusted to it between categories; ${name} is not one of them`, { threadId, field: 'project', expected: 'a project entrusted to this mochi' });
+        const live = ctx.projects.some(project => project.id === projectId && !project.archived && project.kind !== 'drafts');
+        if (bot !== null && (bot.builtin || !live)) {
+          throw refusal(`${bot.name} may move only active projects outside drafts between categories; ${name} is not one of them`, { threadId, field: 'project', expected: 'an active project outside drafts' });
         }
       };
       const category = (name: unknown): ProjectCategory => {

@@ -172,15 +172,6 @@ export class AgentDirectory {
     });
   }
 
-  /**
-   * The active agents the owner entrusted a project to: they look after every
-   * thread there. Paused and archived agents look after nothing.
-   */
-  residentsOf(projectId: string | null): AgentProfile[] {
-    if (projectId === null) return [];
-    return this.agents.filter(agent => agent.projectIds?.includes(projectId));
-  }
-
   /** The persistent agent whose own session runs in a thread: what a letter's `from.threadId` names. */
   agentOfThread(threadId: string): AgentProfile | null {
     const snapshot = this.snapshot;

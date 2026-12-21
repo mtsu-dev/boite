@@ -24,13 +24,13 @@
    * reads the core and merges instead of writing on the revision blindly.
    */
   let base: { config: AgentRuntimeConfig; revision: number; behind: boolean } | null = null;
-  const FIELDS = ['defaultRoute', 'allowedRoutes', 'subagents', 'autoMemory', 'eventWakes', 'addProjects', 'dailyBudgetUsd'] as const;
+  const FIELDS = ['defaultRoute', 'allowedRoutes', 'subagents', 'autoMemory', 'addProjects', 'dailyBudgetUsd'] as const;
   /** Equal values whatever the order of their keys: the core writes a route's keys in its own order. */
   const canon = (value: unknown) => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
   const same = (a: unknown, b: unknown) => canon(a) === canon(b);
   /**
    * A configuration as the core stores it, so this card's copy and the core's
-   * compare equal: a route takes the default's permission mode on the core,
+   * compare equal: a route takes the mochi's model's permission mode on the core,
    * names are trimmed, a missing effort is none, a missing auto memory is on.
    */
   function shape(value: AgentRuntimeConfig): AgentRuntimeConfig {
@@ -38,7 +38,7 @@
       const { permissionMode: _mode, ...rest } = r as R & { permissionMode?: unknown };
       return { ...rest, ...(r.name === undefined ? {} : { name: r.name.trim() }), effort: r.effort ?? null };
     };
-    return { ...value, defaultRoute: { ...value.defaultRoute, effort: value.defaultRoute.effort ?? null }, allowedRoutes: value.allowedRoutes.map(route), subagents: { ...value.subagents, profiles: value.subagents.profiles.map(route) }, autoMemory: value.autoMemory !== false, eventWakes: value.eventWakes === true, addProjects: value.addProjects === true, dailyBudgetUsd: value.dailyBudgetUsd ?? null } as AgentRuntimeConfig;
+    return { ...value, defaultRoute: { ...value.defaultRoute, effort: value.defaultRoute.effort ?? null }, allowedRoutes: value.allowedRoutes.map(route), subagents: { ...value.subagents, profiles: value.subagents.profiles.map(route) }, autoMemory: value.autoMemory !== false, addProjects: value.addProjects !== false, dailyBudgetUsd: value.dailyBudgetUsd ?? null } as AgentRuntimeConfig;
   }
   /** Read from the data, not the form: a card leaving the page has no form left to ask. */
   function problem(): string | null {
@@ -49,7 +49,7 @@
     return names && (budget === null || Number.isFinite(budget) && budget > 0) ? null : strings.settings.autosave.invalid;
   }
   const labels = $derived(strings.agents);
-  const defaultProvider = $derived(config ? view.store.providerOf(config.defaultRoute.providerId) : null);
+  const provider = $derived(config ? view.store.providerOf(config.defaultRoute.providerId) : null);
   const PERMISSIONS = ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'yolo', 'dontAsk'] as const;
   const effort = $derived(config ? view.store.modelOf(config.defaultRoute)?.effort : undefined);
   // Saving never disables the form: a field being typed in keeps its focus.
@@ -113,13 +113,13 @@
     list[i] = { ...route, effort: null, ...patch, model: patch.model ?? route.model };
     save.change(child ? 'subagents' : 'allowed');
   }
-  function pickDefault(patch: Partial<AgentSelection>) {
+  function pickModel(patch: Partial<AgentSelection>) {
     if (!config) return;
     try {
       const next = withDefaultRoute($state.snapshot(config) as AgentRuntimeConfig, patch, routeCatalog(view.store));
       config.defaultRoute = next.defaultRoute;
       config.allowedRoutes = next.allowedRoutes;
-      save.change('default');
+      save.change('model');
     } catch (error) { view.error = errorText(error); }
   }
   /**
@@ -179,12 +179,12 @@
 {#if config}
   <form class="agents-form" data-testid="agent-runtime" onsubmit={e => { e.preventDefault(); void save.flush(); }}>
     <fieldset class="card" disabled={locked}>
-      <h2>{labels.defaultModel}<SaveStatus {save} at="default" /></h2>
+      <h2>{labels.model}<SaveStatus {save} at="model" /></h2>
       <p class="hint">{labels.identityHint}</p>
       <div class="agent-inline">
-        <ModelPicker store={view.store} choice={config.defaultRoute} onpick={patch => pickDefault({ effort: null, ...patch })} />
-        {#if effort?.levels.length}<EffortSlider levels={effort.levels} active={config.defaultRoute.effort ?? effort.default ?? null} onpick={id => pickDefault({ effort: id })} />{/if}
-        <Menu placement="bottom" label={labels.permissions} items={PERMISSIONS.map(id => ({ id, label: modeWord(id, defaultProvider), hint: modeLabel(id, defaultProvider), checked: config?.defaultRoute.permissionMode === id, radio: true }))} onpick={id => pickDefault({ permissionMode: id as AgentSelection['permissionMode'] })}><span class="ui-label">{modeWord(config.defaultRoute.permissionMode, defaultProvider)}</span></Menu>
+        <ModelPicker store={view.store} choice={config.defaultRoute} onpick={patch => pickModel({ effort: null, ...patch })} />
+        {#if effort?.levels.length}<EffortSlider levels={effort.levels} active={config.defaultRoute.effort ?? effort.default ?? null} onpick={id => pickModel({ effort: id })} />{/if}
+        <Menu placement="bottom" label={labels.permissions} items={PERMISSIONS.map(id => ({ id, label: modeWord(id, provider), hint: modeLabel(id, provider), checked: config?.defaultRoute.permissionMode === id, radio: true }))} onpick={id => pickModel({ permissionMode: id as AgentSelection['permissionMode'] })}><span class="ui-label">{modeWord(config.defaultRoute.permissionMode, provider)}</span></Menu>
       </div>
       {#if view.store.providerOf(config.defaultRoute.providerId)?.capabilities.approvals === false}<p class="hint">{labels.noApprovals}</p>{/if}
     </fieldset>
@@ -206,8 +206,7 @@
 
     <fieldset class="card" disabled={locked}>
       <h2>{labels.engine}<SaveStatus {save} at="engine" /></h2>
-      <label class="switch-row"><span class="text">{labels.eventWakes}<span class="hint">{labels.eventWakesHint}</span></span><input type="checkbox" role="switch" checked={config.eventWakes === true} onchange={event => { if (config) { config.eventWakes = event.currentTarget.checked; save.change('engine'); } }} data-testid="agent-event-wakes" /></label>
-      <label class="switch-row"><span class="text">{labels.addProjects}<span class="hint">{labels.addProjectsHint}</span></span><input type="checkbox" role="switch" checked={config.addProjects === true} onchange={event => { if (config) { config.addProjects = event.currentTarget.checked; save.change('engine'); } }} data-testid="agent-add-projects" /></label>
+      <label class="switch-row"><span class="text">{labels.addProjects}<span class="hint">{labels.addProjectsHint}</span></span><input type="checkbox" role="switch" checked={config.addProjects !== false} onchange={event => { if (config) { config.addProjects = event.currentTarget.checked; save.change('engine'); } }} data-testid="agent-add-projects" /></label>
       <!-- Missing on configurations saved before it existed: on. -->
       <label class="switch-row"><span class="text">{labels.autoMemory}<span class="hint">{labels.autoMemoryHint}</span></span><input type="checkbox" role="switch" checked={config.autoMemory !== false} onchange={event => { if (config) { config.autoMemory = event.currentTarget.checked; save.change('engine'); } }} data-testid="agent-auto-memory" /></label>
       <!-- Blank is no cap: the user's own messages always run, only its wakes stop for the day. -->

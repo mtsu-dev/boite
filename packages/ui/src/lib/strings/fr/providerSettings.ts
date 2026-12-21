@@ -98,7 +98,6 @@ export const fr: Translation = {
     threadOff: '{provider} est désactivé. Activez-le, ou choisissez un autre modèle, pour continuer cette conversation.',
     /** The same chip where nobody here may turn it on (a paired device, the admin policy). */
     threadOffLocked: '{provider} est désactivé sur cette machine. Choisissez un autre modèle pour continuer cette conversation.',
-    defaultModel: 'Modèle par défaut',
     checkUpdates: 'Rechercher des mises à jour',
     updating: 'Mise à jour en cours'
   }

@@ -6,14 +6,14 @@
  * The same words serve two callers. The owner at a terminal (no agent
  * environment, `core.json` or `--core` with `BOITE_TOKEN`) reaches every
  * thread through the owner methods, and a message it sends is the user's own
- * prompt. A bot the owner entrusted projects to goes through `resident.*`
- * and coordination from its own thread: the core holds it to its projects,
+ * prompt. A personal mochi uses `resident.*`
+ * and coordination from its own thread: the core checks live project access,
  * and its messages reach a thread marked as its own, never as the user's.
  * Any other thread lists and shows what coordination lets it reach. Deleting threads
  * and deciding permissions stay the owner's.
  *
- * A bot also names a thread of a project another machine of the group
- * entrusted to it as `<machine>/<thread-id>`; that machine checks it again.
+ * A bot also names a thread on another machine of the group
+ * as `<machine>/<thread-id>`; that machine checks it again.
  */
 import type { ArchivedContact, AgentContact, AgentSpawn, AgentWatch, PermissionRequest, Project, ProjectThreadDetail, ProjectThreadRow, QuestionRequest, RpcParams, RpcResult, ThreadSummary, ThreadWake } from '@boite/contracts';
 import { isMethodNotFound, type CoreClient } from './client.ts';
@@ -165,9 +165,8 @@ function deskLine(watch: AgentWatch): string {
 }
 
 /**
- * What a bot sees: the threads of the projects entrusted to it, here and on
- * each machine of the group its projects are on, then the threads on its desk
- * that are not among them. A bot with no project lists its desk alone. A
+ * List active projects here and on the group members, then any
+ * additional threads on the mochi's desk. A
  * machine that does not answer is named with its reason, never skipped.
  */
 async function botRows(client: CoreClient, threadId: string, watches: AgentWatch[], project: string | undefined, archived: boolean): Promise<{ rows: ProjectThreadRow[]; desk: AgentWatch[]; unavailable: string[] }> {
@@ -176,8 +175,8 @@ async function botRows(client: CoreClient, threadId: string, watches: AgentWatch
   // A project of another machine is named by its `<machine>/<name>` or its id.
   const away = project === undefined ? undefined : view.projects.find(entry => entry.machine !== undefined && (entry.id === project || awayNamed(entry, project)));
   const projectId = project === undefined || away ? undefined : projectOf(await client.call('agent.projects', { threadId }), project).id;
-  const entrusted = local.length > 0 && away === undefined && (projectId === undefined || local.some(entry => entry.id === projectId));
-  const here = entrusted ? await client.call('resident.threads', { threadId, ...(projectId === undefined ? {} : { project: projectId }), ...(archived ? { archived: true } : {}) }) : [];
+  const includeLocal = local.length > 0 && away === undefined && (projectId === undefined || local.some(entry => entry.id === projectId));
+  const here = includeLocal ? await client.call('resident.threads', { threadId, ...(projectId === undefined ? {} : { project: projectId }), ...(archived ? { archived: true } : {}) }) : [];
   const machines = away ? [away.machine!] : project === undefined ? [...new Set(view.projects.flatMap(entry => entry.machine === undefined ? [] : [entry.machine]))] : [];
   const unavailable: string[] = [];
   const there = await Promise.all(machines.map(machine => client.call('resident.threads', {
@@ -406,12 +405,12 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
         } else if (machine !== undefined) {
           // That machine checks the thread is one of the bot's projects there and marks the message as the bot's.
           const letter = await client.call('resident.send', { threadId, machine, target, text, requestId: parsed.requestId ?? crypto.randomUUID() });
-          print([`message: ${letter.id}`, `status: ${letter.status}`, 'as: the agent of its project', 'Its next answer comes back to you as a notice; do not poll.'], letter);
+          print([`message: ${letter.id}`, `status: ${letter.status}`, 'as: a personal mochi', 'Only a started, entrusted or watched thread wakes you. Do not poll.'], letter);
         } else {
           const self = (await client.call('collaboration.get', { threadId })).self;
           const letter = await client.call('collaboration.send', { threadId, to: { coreId: self.coreId, threadId: target }, text, requestId: parsed.requestId ?? crypto.randomUUID() });
           print(letter.origin === 'resident'
-            ? [`message: ${letter.id}`, `status: ${letter.status}`, 'as: the agent of its project', 'Its next answer comes back to you as a notice; do not poll.']
+            ? [`message: ${letter.id}`, `status: ${letter.status}`, 'as: a personal mochi', 'Only a started, entrusted or watched thread wakes you. Do not poll.']
             : [`message: ${letter.id}`, `status: ${letter.status}`, 'as: agent', 'Its answer comes back as an agent message; do not poll.'], letter);
         }
         return;

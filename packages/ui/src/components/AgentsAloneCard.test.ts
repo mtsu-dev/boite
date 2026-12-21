@@ -45,7 +45,7 @@ test('the reach is three steps with the selected one explained, mochi creation a
 
 });
 
-test('the mochi card names the mochi, its role, projects and model, says it has full access, and Approve creates it', async ({ createClient }) => {
+test('the mochi card names the mochi, its role and model, says it has full access, and Approve creates it', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   await client.call('settings.set', CLOSED_AGENT_DEFAULTS);
   const store = new Store();
@@ -53,13 +53,13 @@ test('the mochi card names the mochi, its role, projects and model, says it has 
   await store.connect();
   const { id: threadId } = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
   await client.call('turns.start', { threadId, prompt: 'make me a mochi' });
-  const asked = await client.call('agents.create', { threadId, name: 'Scribe', domain: 'Keeps the notes', projects: ['notes'] }) as { questionId: string; setting: BotAsk };
+  const asked = await client.call('agents.create', { threadId, name: 'Scribe', domain: 'Keeps the notes' }) as { questionId: string; setting: BotAsk };
   mounted = mount(BotRequestCard, { target: document.body, props: { store, threadId, questionId: asked.questionId, setting: asked.setting, answer: null, pending: true, respond: async () => true } });
   flushSync();
 
   expect(at('bot-request-name').textContent).toBe('Scribe');
   expect(at('bot-request-role').textContent).toBe('Keeps the notes');
-  expect(at('bot-request-projects').textContent).toBe(asked.setting.projects.join(', '));
+  expect(document.querySelector('[data-testid="bot-request-projects"]')).toBeNull();
   expect(at('bot-request-model').textContent).toBe(asked.setting.model);
   expect(at('bot-request-access').textContent).toBe(strings.botRequest.fullAccess);
   expect(at('bot-request-decline').textContent).toContain(strings.botRequest.decline);

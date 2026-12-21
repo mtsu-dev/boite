@@ -63,8 +63,8 @@ const MERGED_INTO = 'agents:merged-into:';
 /** What a turn reads of AGENTS.md (`AGENTS_MD_MAX` in `context.ts`) and the skills its context lists (`SKILLS_MAX`). */
 const RULES_MAX = 32_000;
 const SKILLS_MAX = 50;
-/** The projects a profile holds (`saveProfile`) and its name. */
-const PROJECTS_MAX = 50;
+/** Maximum number of profiles to merge and length of a name. */
+const MERGE_PROFILES_MAX = 50;
 const NAME_MAX = 100;
 /** An old mochi's notebook name, short enough for `-<part>` and for the names it prefixes. */
 const SLUG_MAX = 24;
@@ -296,7 +296,7 @@ export class BotMerges {
 
   preview(params: RpcParams<'agents.merge.preview'>): RpcResult<'agents.merge.preview'> {
     object(params, 'params');
-    const wanted = ids(params.agentIds ?? [], 'agentIds', PROJECTS_MAX);
+    const wanted = ids(params.agentIds ?? [], 'agentIds', MERGE_PROFILES_MAX);
     const below = this.#below();
     const candidates: AgentMergeCandidate[] = this.#store.records.list('profile').filter(agent => agent.status !== 'archived').map(agent => ({
       agentId: agent.id, name: agent.name, domain: agent.domain, avatar: agent.avatar, status: agent.status === 'paused' ? 'paused' : 'active',
@@ -536,7 +536,6 @@ export class BotMerges {
       const lines = rights?.[list].length ?? 0;
       if (lines > AGENT_RIGHTS_LINES_MAX) problems.push({ kind: 'rights', list, lines, max: AGENT_RIGHTS_LINES_MAX });
     }
-    const projects = this.#projects(agents);
     const routines = layout.routines.filter(routine => !spentAgentRoutine(routine.from)).length;
     const triggers = sources.reduce((sum, source) => sum + source.triggers.length, 0);
     const mailboxes = this.#store.records.list('mailbox').filter(mailbox => agentIds.includes(mailbox.agentId)).length;
@@ -545,7 +544,7 @@ export class BotMerges {
     if (routines > AGENT_ROUTINES_MAX) problems.push({ kind: 'routines', count: routines, max: AGENT_ROUTINES_MAX });
     if (triggers > AGENT_TRIGGERS_MAX) problems.push({ kind: 'triggers', count: triggers, max: AGENT_TRIGGERS_MAX });
     if (mailboxes > AGENT_MAILBOXES_MAX) problems.push({ kind: 'mailboxes', count: mailboxes, max: AGENT_MAILBOXES_MAX });
-    if (projects.length > PROJECTS_MAX) problems.push({ kind: 'projects', count: projects.length, max: PROJECTS_MAX });
+
     if (layout.rules > RULES_MAX) problems.push({ kind: 'rules', characters: layout.rules, max: RULES_MAX });
     const entrusted = this.#store.entrusted.list().filter(entry => agentIds.includes(entry.agentId)).map(entry => entry.threadId);
     const threads = new Set([...agentIds.flatMap(id => this.#store.projects.watchesOf(id).map(watch => watch.threadId)), ...entrusted]);
@@ -555,14 +554,10 @@ export class BotMerges {
     };
     const checks = layout.routines.filter(routine => !spentAgentRoutine(routine.from) && routine.from.check?.trim()).length;
     return {
-      agentIds, into: agentIds[0]!, notebooks: layout.notebooks, projects: projects.length, routines, triggers, threads: threads.size,
+      agentIds, into: agentIds[0]!, notebooks: layout.notebooks, projects: 0, routines, triggers, threads: threads.size,
       connectors: this.#core.mcp.linkedTo(agentIds).map(server => server.name), budgetUsd: this.#budget(agentIds), problems, rules: layout.rulesPlan,
       ...workFolders, ...(checks === 0 ? {} : { checks }),
     };
-  }
-
-  #projects(agents: readonly AgentProfile[]): string[] {
-    return [...new Set(agents.flatMap(agent => agent.projectIds ?? []))];
   }
 
   /** The sum of their daily budgets, so each domain keeps what it could spend; none when one of them had no cap. */
@@ -603,7 +598,7 @@ export class BotMerges {
 
   merge(params: AgentMergeParams): AgentMergeResult {
     object(params, 'params');
-    const agentIds = ids(params.agentIds, 'agentIds', PROJECTS_MAX);
+    const agentIds = ids(params.agentIds, 'agentIds', MERGE_PROFILES_MAX);
     const into = text(params.into, 'into', 160);
     const name = text(params.name, 'name', NAME_MAX);
     const requestId = params.requestId === undefined ? undefined : text(params.requestId, 'requestId', 128);
@@ -684,7 +679,7 @@ export class BotMerges {
     const profile = records.adopt('profile', agentId, {
       name, domain, instructions,
       avatar: agentFaceAvatar(into.id, into.avatar), selection, status: olds.every(agent => agent.status === 'paused') ? 'paused' : 'active',
-      projectIds: this.#projects(olds),
+      projectIds: [],
       ...(into.pinned === true ? { pinned: true } : {}),
       ...(into.notify !== undefined ? { notify: into.notify } : {}),
       ...(into.watchMinutes != null ? { watchMinutes: into.watchMinutes } : {}),
@@ -698,7 +693,7 @@ export class BotMerges {
       defaultRoute: selection,
       allowedRoutes: base.allowedRoutes.map(route => ({ ...route, permissionMode })),
       subagents: { ...base.subagents, enabled: configs.every(c => c.subagents.enabled), paused: configs.some(c => c.subagents.paused), anyModel: configs.every(c => c.subagents.anyModel !== false) },
-      autoMemory: base.autoMemory !== false, nightlyTidy: base.nightlyTidy !== false, eventWakes: base.eventWakes === true,
+      autoMemory: base.autoMemory !== false, nightlyTidy: base.nightlyTidy !== false, eventWakes: false,
       addProjects: configs.every(c => c.addProjects === true), dailyBudgetUsd: plan.budgetUsd,
     };
     this.#core.journal.setSetting(`agents:runtime:${agentId}`, config);

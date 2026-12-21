@@ -53,7 +53,6 @@ import { moveHistory, type MoveHistory } from '../threads/move-history.ts';
 import { PeerGone, PeerRefusal } from '../coordination-wire.ts';
 import type { ProviderProbe } from '../providers/probe.ts';
 import { machineArg, memberNamed } from '../threads/group-spawn.ts';
-import { remoteGrant } from './group-bots.ts';
 import { brainCounts, isSha, packPieces, piecesPayload, plainBrain, readBrain } from './move-brain.ts';
 import { BotArrivals } from './move-in.ts';
 import {
@@ -515,14 +514,10 @@ export class BotMoves {
   #payload(agent: AgentProfile, history: MoveHistory, peer: CoordinationPeer | null, requestId: string, legacy: boolean, work = this.#workFolder(agent.id)): Outgoing {
     const self = this.#core.group.selfId();
     const name = this.#core.group.view('owner')?.cores.find(entry => entry.coreId === self)?.name ?? self;
-    const projectIds = (agent.projectIds ?? []).map(id => {
-      const grant = remoteGrant(id);
-      if (grant === null) return `${self}/${id}`;
-      return grant.coreId === peer?.coreId ? grant.projectId : id;
-    });
+    const projectIds: string[] = [];
     const saved = this.#core.journal.getSetting(`agents:runtime:${agent.id}`) as AgentRuntimeConfig | undefined;
     const settings: MovedSettings | null = saved === undefined ? null : {
-      autoMemory: saved.autoMemory !== false, nightlyTidy: saved.nightlyTidy !== false, eventWakes: saved.eventWakes === true, addProjects: saved.addProjects === true, dailyBudgetUsd: saved.dailyBudgetUsd ?? null,
+      autoMemory: saved.autoMemory !== false, nightlyTidy: saved.nightlyTidy !== false, eventWakes: false, addProjects: saved.addProjects !== false, dailyBudgetUsd: saved.dailyBudgetUsd ?? null,
       subagents: { enabled: saved.subagents.enabled, paused: saved.subagents.paused, anyModel: saved.subagents.anyModel !== false },
     };
     // The whole brain folder, read once: its blobs go before the payload, which names its manifest.
@@ -616,8 +611,8 @@ export class BotMoves {
       catch (error) { this.#core.log('warn', `agent ${agent.id}: its brain folder ${path} stays as it is after the move: ${String(error)}`); }
     }
     if (thread !== null) this.#hooks.forgetThread(thread.id);
-    this.#store.group.profileChanged(agent, { ...agent, projectIds: [] });
-    // Gone from here even when it held no project: the others drop its card.
+    this.#store.group.refreshLeases();
+    // The other machines drop its card.
     this.#store.roster.left();
     this.#store.changed();
   }

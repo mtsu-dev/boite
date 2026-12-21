@@ -1707,7 +1707,7 @@ describe('Store', () => {
     });
     const now = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
-    const defaults = { ...store.modelDefaults };
+    const prefs = { ...store.prefs };
     await store.probeModels('opencode', 'a-opencode');
     await store.probeModels('opencode', 'a-opencode');
     expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(1);
@@ -1717,7 +1717,7 @@ describe('Store', () => {
     expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', refresh: true });
     expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(2);
     expect(store.modelsOf('opencode', 'a-opencode')).toEqual([{ id: 'vendor/new-model', name: 'New model' }]);
-    expect(store.modelDefaults).toEqual(defaults);
+    expect(store.prefs).toEqual(prefs);
     clock.mockRestore();
   });
 

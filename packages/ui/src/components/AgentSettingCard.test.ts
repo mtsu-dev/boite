@@ -5,6 +5,7 @@ import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
 import AgentSettingCard from './AgentSettingCard.svelte';
+import { strings } from '../lib/strings';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
@@ -61,32 +62,21 @@ async function verdictRow(store: Store, questionId: string): Promise<void> {
   await vi.waitFor(() => expect(document.querySelector('[data-testid=agent-setting-card]')).not.toBeNull());
 }
 
-test('unticking one of two projects applies the rest; the card reads changed and the thread is told', async () => {
+test('an old projects or eventWakes card grants nothing: no project to tick, no Apply, a line that says why, Refuse alone', async () => {
   const { client, store, agent } = await setup();
   try {
-    const { questionId } = await client.call('agents.settings.request', { threadId: 't-trace', agent: 'Mira', key: 'projects', value: ['boite', 'notes'], reason: 'Both have threads to follow' });
-    card(store, await asked(store, questionId));
-
-    expect(query('[data-testid=agent-setting-heading]').textContent).toBe('Suggested change to Mira');
-    expect(query('[data-testid=agent-setting-reason]').textContent).toBe('Both have threads to follow');
-    const rows = [...document.querySelectorAll<HTMLInputElement>('[data-testid=agent-setting-project]')];
-    expect(rows.map((row) => [row.dataset.project, row.checked, row.closest('label')!.textContent!.trim()])).toEqual([
-      ['p-boite', true, 'Entrust boite'], ['p-notes', true, 'Entrust notes']
-    ]);
-
-    rows[1]!.click();
-    flushSync();
-    query<HTMLButtonElement>('[data-testid=agent-setting-apply]').click();
-    await vi.waitFor(() => expect(store.pendingQuestions.some((question) => question.id === questionId)).toBe(false));
-    const saved = (await client.call('agents.snapshot', {})).profiles.find((profile) => profile.id === agent.id)!;
-    expect(saved.projectIds).toEqual(['p-boite']);
-    await vi.waitFor(() => expect(store.openThread!.messages.some((message) => message.role === 'user' && message.parts.some((part) => part.type === 'text'
-      && part.text === '> Both have threads to follow\n\nchanged: the user set Mira\'s projects to ["boite"], not ["boite","notes"]'))).toBe(true));
-
-    await verdictRow(store, questionId);
-    expect(query('[data-testid=agent-setting-card]').getAttribute('data-outcome')).toBe('changed');
-    expect(query('[data-testid=agent-setting-verdict]').textContent).toBe('Set to boite instead');
-    expect(query('[data-testid=agent-setting-subject]').textContent).toBe('Mira · Projects: boite');
+    for (const [key, value, previous] of [['projects', ['p-boite', 'p-notes'], []], ['eventWakes', true, false]] as const) {
+      card(store, { id: `q-old-${key}`, threadId: 't-trace', text: 'Asked before the change', options: [{ id: 'refuse', label: 'Refuse' }],
+        agentSetting: { agentId: agent.id, agentName: 'Mira', key, value, previous } } as unknown as QuestionRequest);
+      expect(query('[data-testid=agent-setting-card]').getAttribute('data-key')).toBe(key);
+      expect(document.querySelector('[data-testid=agent-setting-project]')).toBeNull();
+      expect(document.querySelector('[data-testid=agent-setting-apply]')).toBeNull();
+      expect(query('[data-testid=agent-setting-retired]').textContent).toBe(strings.agentSettingRequest.retired);
+      expect(query('[data-testid=agent-setting-refuse]')).not.toBeNull();
+      expect(document.body.textContent).not.toContain('Entrust');
+      await unmount(mounted!);
+      mounted = undefined;
+    }
   } finally {
     store.detach();
     client.close();

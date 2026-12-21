@@ -490,7 +490,7 @@ the core reads categories and refuses every write (field `experiment`).
 
 Agents go through `agent.projectCategories` (`boite projects categories`,
 `boite projects category add|rename|remove|order|set|clear`): a mochi moves only
-the projects entrusted to it, placed or freed by deleting their category, and
+active projects outside drafts, including when a category is deleted, and
 a delegated child is refused. `agent.projects` names
 each project's category.
 

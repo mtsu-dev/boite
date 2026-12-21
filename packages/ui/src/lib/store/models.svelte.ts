@@ -1,5 +1,5 @@
 import { nativeModelId, resolveModelSelection, tierOf, type ModelFavorites, type ModelInfo, type ProviderId, type ProviderSummary } from '@boite/contracts';
-import { BUILT_IN_MODELS, DEFAULT_MODEL_NAMES, INITIAL_MODEL_DEFAULTS, writeModelDefaults, defaultEffortFor, resolveModelDefault, fallbackModelDefault, type ModelDefault, type ModelDefaults } from '../model-defaults';
+import { BUILT_IN_MODELS, DEFAULT_MODEL_NAMES, INITIAL_MODEL_DEFAULTS, resolveModelDefault, fallbackModelDefault } from '../model-defaults';
 import { isNamedModel } from '../model-order';
 import { connected } from '../provider-setup';
 import { modelFavorites, resolveFavorites, type FavoritesTarget, type ResolvedFavorite } from '../model-favorites.svelte';
@@ -64,7 +64,6 @@ interface LentScale { effort: NonNullable<ModelInfo['effort']>; kept: boolean }
 interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown }
 export class Models {
   prefs = $state<ComposerPrefs>(defaultPrefs());
-  modelDefaults = $state<ModelDefaults>({});
   draftChoice = $state<Choice | null>(null);
   /** The shared favorites as this machine offers them (`lib/model-favorites.svelte.ts`). */
   favorites = $derived.by((): ResolvedFavorite[] => resolveFavorites(modelFavorites.current.items, this.ctx.store));
@@ -456,7 +455,7 @@ export class Models {
     const models = this.ctx.store.modelsOf(choice.providerId, choice.accountId);
     const offered = this.#resolve(choice.providerId, models, choice.model, choice.effort)?.model;
     if (offered) return offered;
-    const preferred = this.#configured(choice.providerId, choice.accountId) ?? INITIAL_MODEL_DEFAULTS[choice.providerId];
+    const preferred = INITIAL_MODEL_DEFAULTS[choice.providerId];
     // Display the configured target before probing, with the built-in effort
     // scale when it is the built-in model. It never joins modelsOf's selectable list.
     if (!choice.model) return null;
@@ -483,16 +482,6 @@ export class Models {
   resolvedChoice(choice: Choice): Choice {
     const selected = this.#resolve(choice.providerId, this.modelsOf(choice.providerId, choice.accountId), choice.model, choice.effort);
     return selected ? { ...choice, model: selected.model.id, effort: selected.effort } : choice;
-  }
-
-  /** The configured default, under the id this account's catalog lists it as. */
-  #configured(providerId: string, accountId?: string | null): ModelDefault | undefined {
-    const configured = this.modelDefaults[providerId];
-    if (!configured || !accountId) return configured;
-    const selected = this.#resolve(providerId, this.modelsOf(providerId, accountId), configured.model, configured.effort);
-    if (!selected) return configured;
-    const effort = selected.model.effort ? defaultEffortFor(selected.model, selected.effort, selected.alias?.effort) : selected.effort;
-    return { model: selected.model.id, effort };
   }
 
   /**
@@ -652,15 +641,13 @@ export class Models {
 
   defaultModelOf(provider: ProviderSummary, accountId?: string): string | null {
     const models = accountId ? this.ctx.store.modelsOf(provider.id, accountId) : provider.models;
-    const configured = this.#configured(provider.id, accountId);
-    if (configured) return configured.model;
     // The built-in default is a preference: once the account's own catalog is
     // read and does not list it, the catalog decides.
     if (accountId && this.probedModels[probeKey(provider.id, accountId)]) {
       const fallback = fallbackModelDefault(provider.id, models);
       if (fallback) return fallback.model;
     }
-    return INITIAL_MODEL_DEFAULTS[provider.id]?.model ?? resolveModelDefault(provider.id, models, this.modelDefaults)?.model ?? null;
+    return INITIAL_MODEL_DEFAULTS[provider.id]?.model ?? resolveModelDefault(provider.id, models)?.model ?? null;
   }
 
   /** Replace old agent-selected aliases for the next prompt, preserving named choices. */
@@ -677,24 +664,13 @@ export class Models {
   defaultEffortOf(providerId: string, accountId: string, model: string | null): string | null {
     const s = this.ctx.store;
     const offered = s.modelsOf(providerId, accountId);
-    const own = this.#configured(providerId, accountId);
     const selected = this.#resolve(providerId, offered, model);
     if (selected?.effort) return selected.effort;
-    const configured = own ?? INITIAL_MODEL_DEFAULTS[providerId];
+    const configured = INITIAL_MODEL_DEFAULTS[providerId];
     if (configured?.model === model && (!offered.some((entry) => entry.id === model) ||
       (s.providerOf(providerId)?.protocol === 'claude-sdk' && !this.probedModels[probeKey(providerId, accountId)]))) return configured.effort;
-    const preferred = own
-      ? resolveModelDefault(providerId, offered, { ...this.modelDefaults, [providerId]: own }) : fallbackModelDefault(providerId, offered);
+    const preferred = fallbackModelDefault(providerId, offered);
     return preferred?.model === model ? preferred.effort : selected?.model.effort?.default ?? null;
-  }
-
-  setModelDefault(providerId: string, accountId: string, model: string, effort: string | null): void {
-    const selected = this.#resolve(providerId, this.modelsOf(providerId, accountId), model, effort);
-    if (!selected || !isNamedModel(selected.model)) return;
-    const offered = selected.model;
-    const validEffort = defaultEffortFor(offered, selected.effort, selected.alias?.effort);
-    this.modelDefaults = { ...this.modelDefaults, [providerId]: { model: offered.id, effort: validEffort } };
-    writeModelDefaults(this.modelDefaults);
   }
 
   /**
@@ -720,6 +696,9 @@ export class Models {
     // The remembered account while it can run, else one that can, else any to sign in again.
     const account = s.usableAccountOf(provider.id, this.prefs.accountId) ?? s.accountsOf(provider.id)[0];
     if (!account) return null;
+    if (provider.id === this.prefs.providerId && account.id === this.prefs.accountId && this.prefs.model && isNamedModel({ id: this.prefs.model, name: this.prefs.model })) {
+      return this.#offered({ ...this.prefs, providerId: provider.id, accountId: account.id, model: this.prefs.model });
+    }
     const model = s.defaultModelOf(provider, account.id);
     const effort = s.defaultEffortOf(provider.id, account.id, model);
     return {
@@ -787,7 +766,7 @@ export class Models {
     // A choice saved under a vendor's route is that same model under the id the catalog lists.
     const selected = this.#resolve(choice.providerId, catalog ?? this.modelsOf(choice.providerId, choice.accountId), choice.model, choice.effort);
     if (selected && selected.model.id !== choice.model) return { ...choice, model: selected.model.id, effort: selected.effort };
-    if (this.modelDefaults[choice.providerId] || choice.model !== INITIAL_MODEL_DEFAULTS[choice.providerId]?.model) return choice;
+    if (choice.model !== INITIAL_MODEL_DEFAULTS[choice.providerId]?.model) return choice;
     const offered = catalog ?? this.probedModels[probeKey(choice.providerId, choice.accountId)];
     if (!offered || offered.some((model) => model.id === choice.model)) return choice;
     const fallback = fallbackModelDefault(choice.providerId, offered);

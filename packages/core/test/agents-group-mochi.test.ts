@@ -1,0 +1,218 @@
+import { afterEach, expect, test } from 'bun:test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AgentProfile } from '@boite/contracts';
+import { connect } from '../src/client.ts';
+import { makeAgent } from './agent-fixture.ts';
+import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
+
+/* A personal mochi of one machine looks after every active project of another machine of the same owner's group, with no attribution. */
+
+const cores: TestCore[] = [];
+afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); });
+
+/** Two machines of one group: the personal mochi Ada on `desk` with no project, the projects Notes and Accounts on `pc`, a thread in each. */
+async function setup() {
+  const desk = await startTestCore();
+  const pc = await startTestCore();
+  cores.push(desk, pc);
+  const owner = await desk.connect();
+  const pcOwner = await pc.connect();
+  await desk.core.group.create('Home');
+  await pc.core.group.join((await desk.core.group.invite()).invite);
+  const pcId = pc.core.coordination.card().coreId;
+  const deskId = desk.core.coordination.card().coreId;
+  await waitFor(() => desk.core.group.peers().some(peer => peer.coreId === pcId) && pc.core.group.peers().some(peer => peer.coreId === deskId));
+  const { accountId } = await echoThread(pc, pcOwner, 'Scratch');
+  const folder = (name: string) => { const path = join(pc.dataDir, name); mkdirSync(path, { recursive: true }); return path; };
+  const notes = await pcOwner.call('projects.add', { path: folder('notes'), name: 'Notes' });
+  const accounts = await pcOwner.call('projects.add', { path: folder('accounts'), name: 'Accounts' });
+  const letter = (await pcOwner.call('threads.create', { projectId: notes.id, providerId: 'echo', accountId, title: 'Letter' })).id;
+  const ledger = (await pcOwner.call('threads.create', { projectId: accounts.id, providerId: 'echo', accountId, title: 'Ledger' })).id;
+  await echoThread(desk, owner, 'Home');
+  const made = await makeAgent(desk, owner, { projectIds: [] });
+  desk.core.workforce.setLimits({ paused: true });
+  const agent = () => desk.core.workforce.records.get('profile', made.agent.id) as AgentProfile;
+  const facts = () => desk.core.agentRuntime.facts(made.agent.id);
+  return { desk, pc, owner, pcOwner, pcId, deskId, notes, accounts, letter, ledger, self: made.threadId, agent, facts, machine: pcId.slice(0, 8) };
+}
+
+test('a personal mochi with no attribution lists, reads and acts on every active project of a member whose groupBots is on', async () => {
+  const { desk, pc, pcId, deskId, letter, ledger, self, agent, machine } = await setup();
+  // Off there: refused by that machine, nothing listed.
+  expect(await thrown(desk.core.workforce.group.threads({ threadId: self, machine }))).toThrow('does not let the mochis of the other machines of its group look after its projects');
+  await pc.core.settings.set({ groupBots: true });
+  const rows = await desk.core.workforce.group.threads({ threadId: self, machine });
+  // Every open project there, Scratch included, with no attribution.
+  expect(rows.map(row => row.id)).toEqual(expect.arrayContaining([letter, ledger]));
+  expect((await desk.core.workforce.group.detail({ threadId: self, machine, target: ledger })).thread.id).toBe(ledger);
+  await desk.core.workforce.group.act({ threadId: self, machine, target: ledger, action: 'rename', title: 'Ledger 2026' });
+  expect(pc.core.threads.require(ledger).title).toBe('Ledger 2026');
+  // The lease names no project: that machine reads its own projects, with no cap of 50.
+  const lease = pc.core.workforce.groupHost.leases(deskId)[agent().id]!;
+  expect(lease.projectIds).toEqual([]);
+  expect(lease.all).toBe(true);
+  expect(pc.core.workforce.groupHost.scope(lease).sort()).toEqual(pc.core.journal.listProjects().filter(project => project.archived !== true && project.kind !== 'drafts').map(project => project.id).sort());
+  expect(pc.core.workforce.groupHost.scope(lease)).toEqual(expect.arrayContaining([pc.core.journal.getThread(letter)!.projectId!, pc.core.journal.getThread(ledger)!.projectId!]));
+  expect(desk.core.workforce.group.mayHear(agent(), `${pcId}/${pc.core.journal.getThread(ledger)!.projectId}/${ledger}`)).toBe(true);
+}, 30_000);
+
+test('a thread a mochi only wrote to there never wakes it; one it watches does', async () => {
+  const { desk, pc, pcId, deskId, ledger, self, agent, facts, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  await desk.core.workforce.group.send({ threadId: self, machine, target: ledger, text: 'Check the totals', requestId: 'totals-1' });
+  await desk.core.workforce.group.sync(pcId);
+  expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toEqual([]);
+  const asker = await connect(pc.url, pc.core.agents.tokenFor(ledger));
+  try {
+    await asker.call('questions.ask', { threadId: ledger, text: 'Round the totals?', options: ['Yes', 'No'] });
+    await Bun.sleep(400);
+    expect(pc.core.workforce.groupHost.outbox(deskId).filter(event => event.kind === 'ask')).toEqual([]);
+    expect(facts().some(fact => fact.key.includes(':ask:'))).toBe(false);
+    await desk.core.workforce.group.watch(agent(), machine, ledger, true);
+    await desk.core.workforce.group.sync(pcId);
+    expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toEqual([ledger]);
+    const { questionId } = await asker.call('questions.ask', { threadId: ledger, text: 'Close the year?', options: ['Yes', 'No'] });
+    await waitFor(() => facts().some(fact => fact.key === `remote:${pcId}:ask:${questionId}`));
+    // Unwatched: the next lease drops it there, and its questions stay there.
+    await desk.core.workforce.group.watch(agent(), machine, ledger, false);
+    await desk.core.workforce.group.sync(pcId);
+    expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toEqual([]);
+    const later = await asker.call('questions.ask', { threadId: ledger, text: 'Archive it?', options: ['Yes', 'No'] });
+    await Bun.sleep(400);
+    expect(pc.core.workforce.groupHost.outbox(deskId).filter(event => event.kind === 'ask')).toEqual([]);
+    expect(facts().some(fact => fact.key === `remote:${pcId}:ask:${later.questionId}`)).toBe(false);
+  } finally { asker.close(); }
+}, 30_000);
+
+test('a mochi delegates to another machine only with an explicit project there, checked by that machine against groupBots and groupThreads', async () => {
+  const { desk, pc, owner, pcOwner, ledger, notes, self, agent, machine } = await setup();
+  const runtime = await owner.call('agents.runtime.get', { agentId: agent().id });
+  await owner.call('agents.runtime.configure', { agentId: agent().id, expectedRevision: agent().revision, config: { ...runtime, subagents: { ...runtime.subagents, enabled: true, paused: false } } });
+  const spawn = (requestId: string, project?: string) => desk.core.delegation.remote.spawn({ threadId: self, machine, task: 'Read the notes', requestId, ...(project === undefined ? {} : { project }) });
+  // No implicit project, not even one named like the mochi's.
+  expect(await thrown(spawn('none'))).toThrow('--project');
+  await pc.core.settings.set({ groupThreads: true });
+  expect(await thrown(spawn('bots-off', 'Notes'))).toThrow('groupBots');
+  await pc.core.settings.set({ groupBots: true, groupThreads: false });
+  expect(await thrown(spawn('threads-off', 'Notes'))).toThrow('groupThreads');
+  await pc.core.settings.set({ groupThreads: true });
+  const accountId = pc.core.threads.require(ledger).accountId;
+  await pcOwner.call('agents.accounts.set', { grants: [{ accountId, agentIds: [] }] });
+  expect(await thrown(spawn('restricted', 'Notes'))).toThrow('account');
+  await pcOwner.call('agents.accounts.set', { grants: [] });
+  expect(await thrown(spawn('missing', 'Nope'))).toThrow('Nope');
+  const child = await spawn('notes', 'Notes');
+  expect(pc.core.journal.getThread(child.thread.id)?.projectId).toBe(notes.id);
+}, 30_000);
+
+/** Ada's subagents on: a mochi delegates only with them on, here as on another machine. */
+async function subagentsOn(owner: Awaited<ReturnType<TestCore['connect']>>, agent: () => AgentProfile) {
+  const runtime = await owner.call('agents.runtime.get', { agentId: agent().id });
+  await owner.call('agents.runtime.configure', { agentId: agent().id, expectedRevision: agent().revision, config: { ...runtime, subagents: { ...runtime.subagents, enabled: true, paused: false } } });
+}
+
+test('a built-in bot reaches no project of another machine: no lease, no list, no subagent there', async () => {
+  const { desk, pc, owner, deskId, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true, groupThreads: true });
+  await owner.call('agents.builtin.ensure', { kind: 'contacts' });
+  const bot = desk.core.workforce.builtin('contacts')!;
+  const thread = desk.core.workforce.builtinThread('contacts')!;
+  expect(desk.core.workforce.group.reaches(bot, pc.core.coordination.card().coreId)).toBe(false);
+  expect(await thrown(desk.core.workforce.group.threads({ threadId: thread, machine }))).toThrow('is not a personal mochi');
+  expect(await thrown(desk.core.delegation.remote.spawn({ threadId: thread, machine, project: 'Notes', task: 'Read the notes', requestId: 'builtin-1' }))).toThrow('only a personal mochi delegates to another machine');
+  await desk.core.workforce.group.sync(pc.core.coordination.card().coreId);
+  expect(pc.core.workforce.groupHost.leases(deskId)[bot.id]).toBeUndefined();
+}, 30_000);
+
+test('only a member of the group, never a contact, and only open projects that are not drafts; no cap of 50', async () => {
+  const { desk, pc, pcOwner, deskId, accounts, ledger, self, agent, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  await desk.core.workforce.group.sync(pc.core.coordination.card().coreId);
+  const host = pc.core.workforce.groupHost;
+  const peer = pc.core.group.peers().find(member => member.coreId === deskId)!;
+  const lease = host.leases(deskId)[agent().id]!;
+  // A machine outside the group, a contact's included, is refused whatever lease it sends.
+  expect(await thrown(host.handle({ ...peer, coreId: 'core_stranger' }, 'bot.threads', { lease }))).toThrow('only a machine of this core\'s group');
+  expect(() => host.mochiProject({ ...peer, coreId: 'core_stranger' }, lease.threadId, 'Notes')).toThrow('only a machine of this core\'s group');
+  // 60 more projects: every one is in reach, past the 50 an old lease could name.
+  for (let index = 0; index < 60; index++) {
+    const path = join(pc.dataDir, `p${index}`);
+    mkdirSync(path, { recursive: true });
+    await pcOwner.call('projects.add', { path, name: `P${index}` });
+  }
+  const open = () => pc.core.journal.listProjects().filter(project => project.archived !== true && project.kind !== 'drafts').map(project => project.id).sort();
+  expect(open().length).toBeGreaterThan(60);
+  expect(host.scope(lease).sort()).toEqual(open());
+  expect(host.mochiProject(peer, lease.threadId, 'P59')).toBe(pc.core.journal.listProjects().find(project => project.name === 'P59')!.id);
+  // An older bot's core still names its projects: past 50 is refused as before.
+  expect(await thrown(host.handle(peer, 'bot.threads', { lease: { ...lease, all: undefined, projectIds: open().slice(0, 51), v: lease.v + 1 } }))).toThrow('lease.projectIds');
+  // An archived project leaves its reach at once; drafts never were in it.
+  await pcOwner.call('projects.archive', { projectId: accounts.id, archived: true });
+  expect(host.scope(lease)).not.toContain(accounts.id);
+  expect(pc.core.journal.listProjects().filter(project => project.kind === 'drafts').some(project => host.scope(lease).includes(project.id))).toBe(false);
+  expect(await thrown(desk.core.workforce.group.detail({ threadId: self, machine, target: ledger }))).toThrow(ledger);
+  expect(() => host.mochiProject(peer, lease.threadId, 'Accounts')).toThrow('Accounts is not an open project here');
+}, 60_000);
+
+test('a host older than personal mochis, which reads only the attributed projects, refuses them: nothing starts there', async () => {
+  const { desk, pc, owner, self, agent, machine, notes } = await setup();
+  await subagentsOn(owner, agent);
+  await pc.core.settings.set({ groupBots: true, groupThreads: true });
+  // An older host drops `all` from the lease and reads `projectIds`, which name none.
+  const host = pc.core.workforce.groupHost;
+  const scope = host.scope.bind(host);
+  host.scope = lease => scope({ projectIds: lease.projectIds });
+  expect(await thrown(desk.core.workforce.group.threads({ threadId: self, machine, project: 'Notes' }))).toThrow('Notes is not an open project available to');
+  const before = pc.core.journal.listThreads().length;
+  expect(await thrown(desk.core.delegation.remote.spawn({ threadId: self, machine, project: 'Notes', task: 'Read the notes', requestId: 'old-1' }))).toThrow('Notes is not an open project available to');
+  expect(pc.core.journal.listThreads()).toHaveLength(before);
+  expect(pc.core.journal.listThreads().filter(thread => thread.projectId === notes.id).map(thread => thread.title)).toEqual(['Letter']);
+}, 30_000);
+
+test('a remote child observes the same mochi model restrictions as a local one', async () => {
+  const { desk, pc, owner, self, agent, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true, groupThreads: true });
+  for (const host of [desk, pc]) {
+    const provider = host.core.providers.require('echo');
+    provider.models.push({ ...provider.models[0]!, id: 'helper', name: 'Helper', default: false });
+  }
+  const runtime = await owner.call('agents.runtime.get', { agentId: agent().id });
+  const helper = { ...runtime.allowedRoutes[0]!, id: 'helper', model: 'helper' };
+  await owner.call('agents.runtime.configure', { agentId: agent().id, expectedRevision: agent().revision,
+    config: { ...runtime, subagents: { ...runtime.subagents, enabled: true, profiles: [helper] } } });
+  const spawn = (requestId: string, profileId?: string) => desk.core.delegation.remote.spawn({
+    threadId: self, machine, project: 'Notes', task: 'Read.', requestId, profileId,
+  });
+  expect(await thrown(spawn('denied'))).toThrow('account/model');
+  expect((await spawn('allowed', 'helper')).thread.model).toBe('helper');
+}, 30_000);
+
+test('a mochi reads the models of another machine with --machine, and a model it names there still starts only in the project it names', async () => {
+  const { desk, pc, owner, notes, self, agent, machine } = await setup();
+  await subagentsOn(owner, agent);
+  await pc.core.settings.set({ groupBots: true, groupThreads: true });
+  const models = await desk.core.delegation.models(self, {} as never, machine);
+  expect(models.choices.length).toBeGreaterThan(0);
+  const pick = models.choices[0]!;
+  const model = `${pick.providerId}/${pick.model}`;
+  expect(await thrown(desk.core.delegation.remote.spawn({ threadId: self, machine, model, task: 'Read the notes', requestId: 'model-none' }))).toThrow('--project');
+  const child = await desk.core.delegation.remote.spawn({ threadId: self, machine, project: 'Notes', model, task: 'Read the notes', requestId: 'model-1' });
+  expect(pc.core.journal.getThread(child.thread.id)).toMatchObject({ projectId: notes.id, providerId: pick.providerId, model: pick.model });
+}, 30_000);
+
+test('a mochi\'s workflow step on another machine runs only in the project the step names there', async () => {
+  const { desk, pc, owner, notes, self, agent, machine } = await setup();
+  await subagentsOn(owner, agent);
+  await pc.core.settings.set({ groupBots: true, groupThreads: true });
+  const run = (id: string) => desk.core.workflows.get(self, id);
+  const bare = { threadId: self, plan: { name: 'Bare', steps: [{ id: 'far', machine, task: 'Read.' }] } };
+  expect(await thrown(owner.call('workflows.check', bare))).toThrow('project');
+  expect(await thrown(owner.call('workflows.start', { ...bare, requestId: 'wf-bare' }))).toThrow('project');
+  const named = await owner.call('workflows.start', { threadId: self, requestId: 'wf-named', plan: { name: 'Named', steps: [{ id: 'far', machine, project: 'Notes', task: 'Read.' }] } });
+  const child = () => run(named.id).nodes[0]!.instances[0]!.machine?.childId ?? null;
+  await waitFor(() => child() !== null);
+  expect(pc.core.journal.getThread(child()!)?.projectId).toBe(notes.id);
+  expect(run(named.id).nodes[0]!.instances[0]!.error ?? null).toBeNull();
+}, 30_000);

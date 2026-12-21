@@ -1,10 +1,7 @@
 /*
  * A bot of this machine that looks after projects of another machine of the
- * group (`group-host.ts` is that machine's side). The owner entrusts such a
- * project like a local one; the profile keeps it as `<core-id>/<project-id>`.
- * Every request goes over the group's own sealed link, with the bot's lease:
- * which projects of that machine its owner entrusted and which threads there
- * are on its desk. No key or token of either machine crosses.
+ * group (`group-host.ts` is that machine's side). Each request goes over
+ * the group's sealed link with the bot's identity and explicit follows.
  *
  * That machine decides: its `groupBots` setting, its projects as they stand
  * and the group as it is now. A machine that does not answer is said to be
@@ -62,8 +59,6 @@ export class GroupBots {
   readonly #attempts = new Map<string, number>();
   readonly #running = new Map<string, Promise<void>>();
   readonly #queued = new Map<string, Promise<void>>();
-  /** Sends whose answers have not arrived yet: lease syncs already carry their watches. */
-  readonly #sending = new Set<{ agentId: string; coreId: string; threadId: ThreadId }>();
   #version = Date.now();
   readonly #startup: ReturnType<typeof setTimeout>;
 
@@ -73,7 +68,7 @@ export class GroupBots {
     this.#core = core;
     this.#store = store;
     // The leases go once the core is up: a restart may follow a grant that never reached its machine.
-    this.#startup = setTimeout(() => { if (!core.journal.isClosed()) for (const coreId of this.#machines()) this.#schedule(coreId, 0); }, 2_000);
+    this.#startup = setTimeout(() => { if (!core.journal.isClosed()) this.refreshLeases(); }, 2_000);
     this.#startup.unref?.();
   }
 
@@ -89,43 +84,51 @@ export class GroupBots {
 
   // -- grants ------------------------------------------------------------------
 
-  /** The projects of `coreId` entrusted to a bot, by their id there. */
-  grants(agent: Pick<AgentProfile, 'projectIds'>, coreId: string): string[] {
-    return (agent.projectIds ?? []).flatMap(id => { const grant = remoteGrant(id); return grant?.coreId === coreId ? [grant.projectId] : []; });
+  /**
+   * Whether a bot looks after the projects of `coreId`: a personal mochi, never
+   * a built-in bot, on a machine of the group (the same owner's, never a
+   * contact's). No attribution: that machine's `groupBots` and its open
+   * projects decide.
+   */
+  reaches(agent: Pick<AgentProfile, 'builtin' | 'status'>, coreId: string): boolean {
+    return agent.builtin === undefined && agent.status !== 'archived' && this.#member(coreId) !== null;
   }
-  /** Every machine some bot was entrusted a project of, or was last given a lease. */
+  /** The projects of `coreId` a bot may name there, by their id, as that machine last listed them. */
+  grants(agent: Pick<AgentProfile, 'builtin' | 'status'>, coreId: string): string[] {
+    return this.reaches(agent, coreId) ? this.#names(coreId).map(project => project.id) : [];
+  }
+  /** Every machine of the group, and every machine last given a lease. */
   #machines(): string[] {
     const ids = new Set<string>((this.#core.journal.getSetting(LEASED) as string[] | undefined) ?? []);
-    for (const agent of this.#store.records.list('profile')) for (const id of agent.projectIds ?? []) { const grant = remoteGrant(id); if (grant) ids.add(grant.coreId); }
+    for (const peer of this.#core.group.peers()) ids.add(peer.coreId);
     return [...ids];
   }
   #member(coreId: string): CoordinationPeer | null { return this.#core.group.peers().find(peer => peer.coreId === coreId) ?? null; }
 
-  /** What the bot's core sends that machine for one bot, or null when nothing of it is entrusted to the bot. */
+  /** A lease for an active personal mochi with a session on this core. */
   #leaseOf(agent: AgentProfile, coreId: string, v: number): BotLease | null {
-    if (agent.status === 'archived') return null;
     const threadId = this.#store.sessionOf(agent.id)?.threadId;
-    const projectIds = this.grants(agent, coreId);
-    if (!threadId || projectIds.length === 0) return null;
-    // A follow is kept as `<core-id>/<thread-id>`.
-    const watched = Object.keys(this.#follows(agent.id)).flatMap(key => { const pair = remoteGrant(key); return pair?.coreId === coreId ? [pair.projectId] : []; });
-    const pending = [...this.#sending].filter(send => send.agentId === agent.id && send.coreId === coreId).map(send => send.threadId);
+    if (!threadId || !this.reaches(agent, coreId)) return null;
+    // A follow is kept as `<core-id>/<thread-id>`; one it only touched subscribes to nothing there.
+    const watched = Object.entries(this.#follows(agent.id)).flatMap(([key, follow]) => { const pair = remoteGrant(key); return pair?.coreId === coreId && follow.origin !== 'touched' ? [pair.projectId] : []; });
     // Taken off the desk on purpose: a thread it started there that machine still holds for it stays off.
     const dropped = this.#dropped(agent.id).flatMap(key => { const pair = remoteGrant(key); return pair?.coreId === coreId ? [pair.projectId] : []; });
-    return { agentId: agent.id, threadId, name: agent.name, projectIds, watched: [...new Set([...watched, ...pending])].slice(-200), ...(dropped.length ? { dropped } : {}), v };
+    return { agentId: agent.id, threadId, name: agent.name, projectIds: [], all: true, watched: [...new Set(watched)].slice(-200), ...(dropped.length ? { dropped } : {}), v };
   }
 
-  /** The owner entrusted or took back projects of other machines, or archived the bot: those machines hear it now. */
+  /** Send new and retired leases and name changes to group members. */
   profileChanged(previous: AgentProfile | null, saved: AgentProfile): void {
-    const machines = new Set<string>();
-    for (const id of [...(previous?.projectIds ?? []), ...(saved.projectIds ?? [])]) { const grant = remoteGrant(id); if (grant) machines.add(grant.coreId); }
-    if (previous !== null && previous.status !== saved.status) for (const coreId of this.#machines()) machines.add(coreId);
-    // Threads of a project taken back leave the desk at once.
+    const changed = !previous || previous.status !== saved.status || previous.builtin !== saved.builtin || previous.name !== saved.name;
     const follows = this.#follows(saved.id);
     const kept = Object.fromEntries(Object.entries(follows).filter(([key, follow]) => this.#holds(saved, key, follow)));
     if (Object.keys(kept).length !== Object.keys(follows).length) this.#writeFollows(saved.id, kept);
-    for (const coreId of machines) this.#schedule(coreId, 0);
+    if (changed) this.refreshLeases();
     this.#store.roster.changed(previous, saved);
+  }
+
+  /** Send the current set, including removals when a mochi leaves this machine. */
+  refreshLeases(): void {
+    for (const coreId of this.#machines()) this.#schedule(coreId, 0);
   }
 
   // -- the desk ----------------------------------------------------------------
@@ -144,10 +147,10 @@ export class GroupBots {
     }
     if (Object.keys(gathered).length) this.#writeFollows(agentId, gathered);
   }
-  /** A follow holds while the thread's project is still entrusted, and a day past the thread's archive. */
-  #holds(agent: Pick<AgentProfile, 'projectIds'>, key: string, follow: RemoteFollow, now = Date.now()): boolean {
+  /** A follow holds while the bot still reaches that machine, and a day past the thread's archive. */
+  #holds(agent: Pick<AgentProfile, 'builtin' | 'status'>, key: string, follow: RemoteFollow, now = Date.now()): boolean {
     const grant = remoteGrant(key);
-    if (grant === null || follow.row.projectId === null || !this.grants(agent, grant.coreId).includes(follow.row.projectId)) return false;
+    if (grant === null || follow.row.projectId === null || !this.reaches(agent, grant.coreId)) return false;
     return !follow.row.archived || follow.seenAt > now - DAY;
   }
 
@@ -166,7 +169,8 @@ export class GroupBots {
     // The first origin stays, except that a watch turns a `touched` follow into `followed`.
     const was = follows[key]?.origin;
     this.#writeFollows(agentId, { ...follows, [key]: { at: follows[key]?.at ?? Date.now(), origin: was === undefined || (was === 'touched' && origin === 'followed') ? origin : was, row: { ...row, machine: machineArg(this.#core, peer) }, seenAt: Date.now() } });
-    if (fresh) this.#schedule(peer.coreId, SYNC_MS);
+    // A watch of a thread it only touched subscribes to it there: the lease says so.
+    if (fresh || (was === 'touched' && origin !== 'touched')) this.#schedule(peer.coreId, SYNC_MS);
   }
   unfollow(agentId: string, coreId: string, threadId: ThreadId): boolean {
     const follows = this.#follows(agentId);
@@ -221,13 +225,13 @@ export class GroupBots {
     const agent = this.#store.records.find('profile', agentId);
     return follow !== undefined && follow.origin !== 'touched' && agent !== null && this.#holds(agent, `${coreId}/${threadId}`, follow);
   }
-  /** Whether a fact about `<core-id>/<project-id>/<thread-id>` may still reach the bot: that project is still entrusted to it. */
+  /** Whether a fact about `<core-id>/<project-id>/<thread-id>` may still reach the bot: it still reaches that machine. */
   mayHear(agent: AgentProfile, id: string): boolean {
     const [coreId, projectId] = id.split('/');
-    return coreId !== undefined && projectId !== undefined && this.grants(agent, coreId).includes(projectId);
+    return coreId !== undefined && projectId !== undefined && projectId !== '' && this.reaches(agent, coreId);
   }
 
-  // -- the projects it may be entrusted ---------------------------------------
+  // -- open projects on a group member ---------------------------------------
 
   /** The projects of each member as last read, `<core-id>/<project-id>` with `<machine>/<name>`. */
   choices(): { id: string; label: string }[] {
@@ -256,13 +260,16 @@ export class GroupBots {
     await Promise.allSettled(this.#core.group.peers().map(peer => within(this.sync(peer.coreId), ms, peer.name)));
   }
 
-  /** What `resident.view` adds: the projects of other machines entrusted to the bot. */
+  /**
+   * What `resident.view` adds: the projects of the machines of the group as
+   * they last listed them. A machine that stopped answering or turned
+   * `groupBots` off keeps them, so the bot asks it and reads why, never a
+   * silent empty list.
+   */
   views(agent: AgentProfile): ResidentView['projects'] {
-    return (agent.projectIds ?? []).flatMap(id => {
-      const grant = remoteGrant(id);
-      if (grant === null) return [];
-      const peer = this.#member(grant.coreId);
-      return [{ id, name: this.label(id), path: '', machine: peer ? machineArg(this.#core, peer) : grant.coreId.slice(0, 8) }];
+    return this.#core.group.peers().flatMap(peer => {
+      if (!this.reaches(agent, peer.coreId)) return [];
+      return this.#names(peer.coreId).map(project => ({ id: `${peer.coreId}/${project.id}`, name: this.label(`${peer.coreId}/${project.id}`), path: '', machine: machineArg(this.#core, peer) }));
     });
   }
 
@@ -321,7 +328,6 @@ export class GroupBots {
       if (Array.isArray(answer?.projects)) {
         const projects = answer.projects.filter((p): p is { id: string; name: string } => typeof p?.id === 'string' && typeof p?.name === 'string').slice(0, 500).map(p => ({ id: p.id.slice(0, 128), name: p.name.slice(0, 200) }));
         this.#core.journal.setSetting(`${NAMES}${coreId}`, { projects, at: Date.now() });
-        this.#store.roster.projectsRefreshed(coreId);
       }
       if (Array.isArray(answer?.rows)) for (const entry of answer.rows.slice(0, 500)) { const row = rowOf(entry); if (row !== null) this.#seen(coreId, row); }
       // Threads a bot started there whose answer never came back: its desk takes them now.
@@ -362,7 +368,7 @@ export class GroupBots {
   #adopt(peer: CoordinationPeer, agentId: unknown, row: ProjectThreadRow | null): void {
     if (typeof agentId !== 'string' || row === null || row.projectId === null) return;
     const agent = this.#store.records.find('profile', agentId);
-    if (agent === null || agent.status !== 'active' || !this.grants(agent, peer.coreId).includes(row.projectId)) return;
+    if (agent === null || agent.status !== 'active' || !this.reaches(agent, peer.coreId)) return;
     const key = `${peer.coreId}/${row.id}`;
     if (this.#follows(agent.id)[key] === undefined && !this.#dropped(agent.id).includes(key)) this.follow(agent.id, peer, row, 'started');
   }
@@ -385,18 +391,21 @@ export class GroupBots {
     return { ok: true };
   }
 
-  /** One event of a member: the desk row follows, and the bot hears it while the project is still entrusted to it. */
+  /** One event of a member: the desk row follows, and the bot hears it while it still follows that thread. */
   #heard(peer: CoordinationPeer, event: BotEvent): void {
     const row = rowOf(event?.row);
     if (typeof event?.agentId !== 'string' || typeof event.key !== 'string' || event.key.length > 512 || row === null) return;
     this.#seen(peer.coreId, row);
     if (event.kind === 'row') return;
     const agent = this.#store.records.find('profile', event.agentId);
-    if (agent === null || agent.status !== 'active' || row.projectId === null || !this.grants(agent, peer.coreId).includes(row.projectId)) return;
+    if (agent === null || agent.status !== 'active' || row.projectId === null || !this.reaches(agent, peer.coreId)) return;
     if (event.started === true) this.#adopt(peer, agent.id, row);
     const machine = machineArg(this.#core, peer);
     const ref = `${machine}/${row.id}`;
-    const follows = this.#follows(agent.id)[`${peer.coreId}/${row.id}`] !== undefined;
+    // No implicit subscription: only a thread it started or watches wakes it, never one it only touched.
+    const origin = this.#follows(agent.id)[`${peer.coreId}/${row.id}`]?.origin;
+    if (origin === undefined || origin === 'touched') return;
+    const follows = true;
     const about = `thread ${ref} on ${peer.name}, titled ${quoted(row.title)}`;
     const threadIds = [`${peer.coreId}/${row.projectId}/${row.id}`];
     const key = `remote:${peer.coreId}:${event.key}`;
@@ -427,11 +436,11 @@ export class GroupBots {
    */
   async #ask(threadId: ThreadId, machine: string, method: string, operation: Exclude<BotOperation, 'bot.event' | 'bot.lease'>, payload: Record<string, unknown>, words?: Words): Promise<{ agent: AgentProfile; peer: CoordinationPeer; result: unknown }> {
     const agent = this.#store.projects.botOf(threadId);
-    if (agent === null) throw refused(`${method}: no project is entrusted to this conversation; the owner entrusts projects to a mochi in its settings on the Mochis page`, { field: 'threadId', expected: 'the thread of a mochi' });
+    if (agent === null) throw refused(`${method}: expected the conversation of a personal mochi`, { field: 'threadId', expected: 'the thread of a mochi' });
     if (typeof machine !== 'string' || machine.trim().length === 0) throw invalidParams(`${method}.machine: expected the name of a machine of the group`);
     const peer = memberNamed(this.#core, machine, method);
     const lease = this.#leaseOf(agent, peer.coreId, this.#next());
-    if (lease === null) throw refused(`${method}.machine: no project of ${peer.name} is entrusted to ${agent.name}; the owner entrusts one with boite settings mochi request projects`, { field: 'machine', machine: machineArg(this.#core, peer) });
+    if (lease === null) throw refused(`${method}.machine: ${agent.name} is not a personal mochi, so it does not look after the projects of ${peer.name}`, { field: 'machine', machine: machineArg(this.#core, peer) });
     try {
       const result = await within(this.#core.coordination.request(peer, operation, { ...payload, lease }), REQUEST_MS, peer.name);
       this.#reached(peer.coreId, null);
@@ -483,31 +492,17 @@ export class GroupBots {
     const agent = this.#store.projects.botOf(params.threadId);
     // The same request sends the same letter: that machine takes it once.
     const id = `gb-${createHash('sha256').update(`${agent?.id ?? params.threadId}\n${params.requestId}`).digest('hex').slice(0, 40)}`;
-    // The follow becomes visible with the answer, but a newer lease must not erase
-    // the host's watch while that answer is still in flight.
-    const pending = agent !== null && typeof params.machine === 'string' && params.machine.trim() && typeof params.target === 'string' && params.target.length >= 1 && params.target.length <= 128
-      ? { agentId: agent.id, coreId: memberNamed(this.#core, params.machine, 'resident.send').coreId, threadId: params.target }
-      : null;
-    if (pending) this.#sending.add(pending);
-    try {
-      const { agent: bot, peer, result } = await this.#ask(params.threadId, params.machine, 'resident.send', 'bot.send', { target: params.target, text: params.text, id });
-      const row = rowOf((result as { thread?: unknown } | null)?.thread);
-      if (row !== null) this.follow(bot.id, peer, row, 'touched');
-      return { id, status: 'received' };
-    } finally {
-      if (pending) {
-        this.#sending.delete(pending);
-        // A rejected send leaves no pending watch on the other machine.
-        if (this.#follows(pending.agentId)[`${pending.coreId}/${pending.threadId}`] === undefined) this.#schedule(pending.coreId, 0);
-      }
-    }
+    // The thread goes on the desk as touched: shown there, but subscribed to nothing on that machine.
+    const { agent: bot, peer, result } = await this.#ask(params.threadId, params.machine, 'resident.send', 'bot.send', { target: params.target, text: params.text, id });
+    const row = rowOf((result as { thread?: unknown } | null)?.thread);
+    if (row !== null) this.follow(bot.id, peer, row, 'touched');
+    return { id, status: 'received' };
   }
 
   /**
    * The project of another machine `thread new` names for a bot: `<machine>/<name>`
    * or `<core-id>/<project-id>`, or its name or id there with `--machine`.
-   * Null for a project of this machine. A project of that machine not
-   * entrusted to the bot is refused, naming the ones it may use there.
+   * Null for a project of this machine. The other machine lists its open projects.
    */
   async away(agent: AgentProfile, project: string, machine: string | null): Promise<{ peer: CoordinationPeer; projectId: string } | null> {
     let peer: CoordinationPeer;
@@ -525,16 +520,19 @@ export class GroupBots {
       peer = found.length === 1 ? found[0]! : memberNamed(this.#core, part, 'agent.spawn');
       name = project.slice(slash + 1).trim();
     }
-    const granted = this.grants(agent, peer.coreId);
+    // Read at each try: a sync below lists that machine's projects again.
+    let granted = this.grants(agent, peer.coreId);
     const match = () => {
+      granted = this.grants(agent, peer.coreId);
       if (granted.includes(name)) return name;
       const found = granted.filter(id => this.#names(peer.coreId).find(entry => entry.id === id)?.name.toLowerCase() === name.toLowerCase());
       if (found.length > 1) throw refused(`agent.spawn.project: ${found.length} projects are named ${name} on ${peer.name}; name one by id: ${found.join(', ')}`, { field: 'project', expected: found });
       return found[0];
     };
     let projectId = match();
-    if (projectId === undefined && granted.length > 0) {
-      // Its names were never read, or the project was renamed since: they are read again once.
+    if (projectId === undefined && this.reaches(agent, peer.coreId)) {
+      // Its names were never read, or the project was made or renamed since: they are read again once,
+      // and a machine that refuses (its groupBots off) or does not answer is named with its reason.
       try { await within(this.sync(peer.coreId), REQUEST_MS, peer.name); }
       catch (error) { if (match() === undefined) throw failure(this.#core, peer, error, startWords(peer)); }
       projectId = match();
@@ -542,12 +540,12 @@ export class GroupBots {
     if (projectId !== undefined) return { peer, projectId };
     const at = machineArg(this.#core, peer);
     const mine = granted.map(id => this.label(`${peer.coreId}/${id}`));
-    throw refused(`agent.spawn.project: ${name} is not a project of ${peer.name} entrusted to ${agent.name}; ${mine.length === 0 ? `no project of ${at} is` : `there it may start threads in ${mine.join(', ')}`}, and here in any project; the owner entrusts one with boite settings mochi request projects +${at}/<project> --why "<what you look after there>"`,
+    throw refused(`agent.spawn.project: ${name} is not an open project of ${peer.name}; ${mine.length === 0 ? `${at} listed none` : `there it may start threads in ${mine.join(', ')}`}, and here in any project`,
       { field: 'project', machine: at, expected: mine });
   }
 
   /**
-   * `thread new` of a bot in a project of another machine entrusted to it:
+   * `thread new` of a bot in an open project of another machine:
    * that machine checks the lease and starts the thread with `bot.start`,
    * then the thread is on the bot's desk. A lease sync waits for the answer,
    * so none leaves without that thread among the ones the bot follows there.

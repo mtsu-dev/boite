@@ -4,7 +4,6 @@ import { RpcErrorCode, type AgentShape, type Message, type MessageId, type RpcPa
 import type { Client } from './client';
 import { RpcFailure, wasClosed, wasDropped, wasUnreachable } from './rpc-error';
 import { strings } from './strings';
-import { readModelDefaults } from './model-defaults';
 import { followDesktopOf } from './experiments';
 import { modelFavorites } from './model-favorites.svelte';
 import { readLayout, readPrefs } from './prefs';
@@ -153,7 +152,6 @@ export class Store {
     this.probingModels = [];
     this.connection = client.state;
     this.prefs = readPrefs();
-    this.modelDefaults = readModelDefaults();
     const layout = readLayout();
     this.sidebarWidth = layout.sidebarWidth;
     this.agentsSidebarWidth = layout.agentsSidebarWidth ?? null;
@@ -448,8 +446,6 @@ export class Store {
 
   get prefs() { return this.#ctx.models.prefs; }
   set prefs(value) { this.#ctx.models.prefs = value; }
-  get modelDefaults() { return this.#ctx.models.modelDefaults; }
-  set modelDefaults(value) { this.#ctx.models.modelDefaults = value; }
   get draftChoice() { return this.#ctx.models.draftChoice; }
   set draftChoice(value) { this.#ctx.models.draftChoice = value; }
   get favorites() { return this.#ctx.models.favorites; }
@@ -472,7 +468,6 @@ export class Store {
   defaultModelOf(...args: Parameters<Models['defaultModelOf']>) { return this.#ctx.models.defaultModelOf(...args); }
   composerChoice(...args: Parameters<Models['composerChoice']>) { return this.#ctx.models.composerChoice(...args); }
   defaultEffortOf(...args: Parameters<Models['defaultEffortOf']>) { return this.#ctx.models.defaultEffortOf(...args); }
-  setModelDefault(...args: Parameters<Models['setModelDefault']>) { return this.#ctx.models.setModelDefault(...args); }
   defaultChoice(...args: Parameters<Models['defaultChoice']>) { return this.#ctx.models.defaultChoice(...args); }
   useProvider(...args: Parameters<Models['useProvider']>) { return this.#ctx.models.useProvider(...args); }
   applyProfile(...args: Parameters<Models['applyProfile']>) { return this.#ctx.models.applyProfile(...args); }
@@ -791,9 +786,7 @@ export class Store {
   loadCoordination(...args: Parameters<Delegation['loadCoordination']>) { return this.#ctx.delegation.loadCoordination(...args); }
   configureCoordination(...args: Parameters<Delegation['configureCoordination']>) { return this.#ctx.delegation.configureCoordination(...args); }
   loadDelegation(...args: Parameters<Delegation['loadDelegation']>) { return this.#ctx.delegation.loadDelegation(...args); }
-  defaultRouteChanged(...args: Parameters<Delegation['defaultRouteChanged']>) { return this.#ctx.delegation.defaultRouteChanged(...args); }
   configureDelegation(...args: Parameters<Delegation['configureDelegation']>) { return this.#ctx.delegation.configureDelegation(...args); }
-  setDefaultSubagentRoute(...args: Parameters<Delegation['setDefaultSubagentRoute']>) { return this.#ctx.delegation.setDefaultSubagentRoute(...args); }
   selectDelegatedAgent(...args: Parameters<Delegation['selectDelegatedAgent']>) { return this.#ctx.delegation.selectDelegatedAgent(...args); }
   /** The agents tab on the whole team: no agent picked, and no workflow graph left open over it. */
   showTeam(): void {

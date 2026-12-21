@@ -4,7 +4,7 @@
  * (`delegation/remote.ts`) starts it there. Its parent keeps the last state it
  * saw, and its result crosses back as a `result` letter from that machine.
  */
-import { RpcErrorCode, delegationReply, type AgentLetter, type DelegatedAgent, type DelegationConfig, type DelegationProfile, type RpcParams, type SettingMachine, type Thread, type ThreadId, type Turn, type WorkflowStepPlan } from '@boite/contracts';
+import { RpcErrorCode, delegationReply, remoteMochiModelAllowed, type AgentLetter, type DelegatedAgent, type DelegationConfig, type DelegationProfile, type RpcParams, type SettingMachine, type Thread, type ThreadId, type Turn, type WorkflowStepPlan } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import type { FakeContext } from './context';
@@ -45,6 +45,14 @@ type Ask = Pick<RpcParams<'delegation.spawn'>, 'model' | 'effort' | 'speed' | 'p
 
 /** The child's thread on the member, not stored yet: that machine's model and project, or refused as the core and that member do. */
 function placeThere(ctx: FakeContext, parent: Thread, config: DelegationConfig, base: Base, machine: SettingMachine, params: Ask, task: string) {
+  const agentId = parent.agentSessionId ? ctx.agents.ownerOf(parent.id) : null;
+  if (parent.agentSessionId) {
+    const mochi = agentId === null ? undefined : ctx.agents.profileOf(agentId);
+    if (!mochi || mochi.builtin || mochi.status === 'archived' || parent.parentThreadId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.machine: only a personal mochi delegates to another machine of its group', data: { field: 'machine' } });
+    if (!params.project?.trim()) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.project: a mochi names the project on that machine with --project', data: { field: 'project' } });
+    const target = fakeCore(machine.coreId);
+    if (target && target.settings.groupBots !== true) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${machine.name} does not let the mochis of its group work there`, data: { field: 'machine', setting: 'groupBots' } });
+  }
   const { choices } = memberModels(ctx, parent, machine.coreId, 'delegation.spawn');
   const there = fakeCore(machine.coreId)!;
   const labels = choices.map(choice => `${choice.providerId}/${choice.model}`);
@@ -58,10 +66,17 @@ function placeThere(ctx: FakeContext, parent: Thread, config: DelegationConfig, 
   if (account === undefined) {
     throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${machine.name}: ${providerId} is not signed in on ${machine.name}; name a model of ${machine.name} with --model: ${labels.join(', ') || 'none'}`, data: { field: 'model', expected: labels } });
   }
+  if (agentId !== null && !remoteMochiModelAllowed(ctx.agents.configOf(agentId).subagents, { providerId, model: pick?.model ?? base.model })) {
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'account/model access was withdrawn from this mochi' });
+  }
+  if (agentId !== null && !there.agents.accountAllowed(agentId, account.id)) {
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.start.accountId: account is not granted to this mochi', data: { field: 'accountId' } });
+  }
   // Without --project, the project of that machine named like the parent's.
   const wanted = params.project?.trim() ?? ctx.projects.find(project => project.id === parent.projectId)?.name ?? '';
   const live = there.projects.filter(project => !project.archived && project.kind !== 'drafts');
-  const found = live.filter(project => project.id === wanted || project.path === wanted || project.name.trim().toLowerCase() === wanted.toLowerCase());
+  const exact = live.find(project => project.id === wanted);
+  const found = agentId !== null && exact ? [exact] : live.filter(project => (agentId === null && (project.id === wanted || project.path === wanted)) || project.name.trim().toLowerCase() === wanted.toLowerCase());
   if (found.length !== 1) {
     const names = live.map(project => project.name);
     throw new RpcFailure({ code: RpcErrorCode.Refused, message: found.length > 1
@@ -127,7 +142,6 @@ export function spawnThere(ctx: FakeContext, parent: Thread, config: DelegationC
  * and with no result mail. The run settles it on its own timer, the way it settles a local step.
  */
 export function workflowThere(ctx: FakeContext, parent: Thread, config: DelegationConfig, base: Base, step: WorkflowStepPlan, title: string, task: string) {
-  if (parent.agentSessionId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.machine: a mochi\'s subagents run on its own machine', data: { field: 'machine' } });
   const machine = fakeMember(ctx, step.machine ?? '', 'delegation.spawn');
   const { there, child, worktree } = placeThere(ctx, parent, config, base, machine, { model: step.model, effort: step.effort, project: step.project, worktree: step.worktree, title }, task);
   const contextMode = fakeContextMode(there.providers.find(entry => entry.id === child.providerId) ?? { protocol: 'echo', name: child.providerId }, step.context);

@@ -18,7 +18,7 @@ import { AgentTriggers } from './triggers.ts';
 import { AgentMailboxes } from './mail/mailboxes.ts';
 import { AgentProjects } from './projects.ts';
 import { AgentNewSessions } from './new-session.ts';
-import { GroupBots, remoteGrant } from './group-bots.ts';
+import { GroupBots } from './group-bots.ts';
 import { MochiRoster } from './roster.ts';
 import { GroupBotHost } from './group-host.ts';
 import { AgentSettingCards, registerAgentSettingMethods } from './setting-cards.ts';
@@ -35,7 +35,7 @@ import { BuiltinBots } from './builtin.ts';
 import { BotMoves } from './move.ts';
 import { BotMerges } from './merge.ts';
 import { AgentPictures } from './pictures.ts';
-import { boolean, ids, integer, object, oneOf, quoted, text, writingFields } from './validation.ts';
+import { boolean, integer, object, oneOf, quoted, text, writingFields } from './validation.ts';
 
 const DEFAULT_LIMITS: AgentsSnapshot['limits'] = { paused: false };
 /** `agents.changed` goes out at most this often while agents work. */
@@ -71,7 +71,7 @@ const OWNER_END = `${OWNER_REQUEST.slice(0, -1)}${String.fromCharCode(OWNER_REQU
  */
 export const INTRO_PROMPT = 'You were just created. Introduce yourself to the user in two sentences. Read your instructions and create the routines they call for '
   + '(for example "check every day" means a daily routine, with `boite mochi schedule`; one that only watches for something gets a "check"). '
-  + 'Then look at your projects over the last four weeks: their threads (`boite threads`), pull requests and CI; check that something is still open before you call it open. Propose one to three routines that would save the user time, one line each, and create none of them until the user says which. '
+  + 'For projects named in your instructions, brain or the user\'s request only, review the last four weeks of work: their threads (`boite threads`), pull requests and CI; check that something is still open before you call it open. Propose one to three routines that would save the user time, one line each, and create none of them until the user says which. '
   + 'End with what you will do and when.';
 /** The turn after the owner changed an agent's instructions. */
 const INSTRUCTIONS_PROMPT = 'The user changed your instructions. Check that your routines still match them (`boite mochi routines`, `boite mochi schedule`, `boite mochi unschedule`) '
@@ -327,22 +327,11 @@ export class AgentStore {
     const requested = v.selection.model ?? botDefaultModel(provider, account.id);
     const resolved = selectionFor(provider, account.id, requested, v.selection.effort);
     const model = kept ? requested : checkModel(provider, account.id, requested);
-    if (!model) throw refused('selection.model: choose a default model');
-    if (previous && this.core.journal.getSetting(`agents:runtime:${previous.id}`) && JSON.stringify(previous.selection) !== JSON.stringify({ ...v.selection, model }) && !this.resident.allowed(previous.id, { ...v.selection, model })) throw refused('selection.model: default model must be allowed by this agent policy');
+    if (!model) throw refused('selection.model: choose a model');
+    if (previous && this.core.journal.getSetting(`agents:runtime:${previous.id}`) && JSON.stringify(previous.selection) !== JSON.stringify({ ...v.selection, model }) && !this.resident.allowed(previous.id, { ...v.selection, model })) throw refused('selection.model: current model must be allowed by this agent policy');
     const effort = kept && previous.selection.effort === v.selection.effort ? v.selection.effort : checkEffort(provider, account.id, model, resolved?.effort ?? v.selection.effort);
-    const projectIds = ids(v.projectIds ?? [], 'projectIds', 50);
-    for (const id of projectIds) {
-      // A project of another machine of the group: that machine checks it at every request, and while it turned groupBots on.
-      const grant = remoteGrant(id);
-      if (grant !== null) {
-        if (!this.core.group.peers().some(peer => peer.coreId === grant.coreId) && !(previous?.projectIds ?? []).includes(id)) {
-          throw refused(`projectIds: ${id} names no machine of this group; a project of another machine is <core-id>/<project-id>`, { field: 'projectIds' });
-        }
-        continue;
-      }
-      const project = this.core.projects.require(id);
-      if (project.kind === 'drafts') throw refused('projectIds: drafts are the user\'s scratch space and cannot be entrusted to a mochi');
-    }
+    // Ignore assignments from old clients, including ids that no longer exist.
+    const projectIds: string[] = [];
     // Profiles saved by older cores also carry `tools`: an edit drops it.
     // A save that omits the pin keeps it: a client that predates it never unpins a bot. Only a pinned bot carries the field.
     const pinned = v.pinned === undefined ? previous?.pinned === true : boolean(v.pinned, 'pinned');
@@ -421,10 +410,7 @@ export class AgentStore {
     // What runs in memory waits for the write: inside a transaction (`ContactBotHome.commit`), a failed commit leaves it as it was.
     if (saved.status === 'archived') this.core.bus.whenCommitted(() => this.core.agentRuntime.forget(saved.id));
     if (previous.status !== saved.status) this.core.bus.whenCommitted(() => { this.resident.enforce(); if (saved.status === 'paused') this.apart.halt(saved.id); });
-    if (previous.status !== saved.status || JSON.stringify(previous.projectIds ?? []) !== JSON.stringify(saved.projectIds ?? [])) {
-      this.core.bus.whenCommitted(() => this.triggers.syncWatches(saved.id));
-    }
-    if ((previous.projectIds ?? []).some(id => !(saved.projectIds ?? []).includes(id))) this.projects.forget(saved);
+    if (previous.status !== saved.status) this.core.bus.whenCommitted(() => this.triggers.syncWatches(saved.id));
     if (previous.instructions !== saved.instructions) this.#wakeSoon(saved, 'instructions', 'Instructions changed', INSTRUCTIONS_PROMPT);
   }
 
@@ -578,11 +564,10 @@ export class AgentStore {
       this.projects.unfollow(agent.id, target.id);
       return null;
     }
-    // An agent watches the threads of its projects and those already on its desk; the owner, any.
+    // An agent can choose live project threads. The owner can also watch a specific thread outside them.
     if (params.threadId !== undefined && !this.projects.follows(agent.id, target.id) && (target.projectId === null || !this.projects.projectsOf(agent).includes(target.projectId))) {
-      throw refused(`agents.watch.watchThreadId: ${target.id} is not in a project entrusted to ${agent.name}`, { field: 'watchThreadId', expected: 'a thread of its projects' });
+      throw refused(`agents.watch.watchThreadId: ${target.id} is outside the active projects available to ${agent.name}`, { field: 'watchThreadId', expected: 'a thread of its projects' });
     }
-    // The owner's watch is a grant of its own; the agent's holds while the thread's project is entrusted to it.
     this.projects.follow(agent.id, target.id, 'followed', params.threadId === undefined);
     return this.#watchesOf(agent.id).find(w => w.threadId === target.id) ?? null;
   }

@@ -142,28 +142,38 @@ test('a model picked after another writer changed the agent keeps that writer\'s
   const { client, view, agent } = await open();
   const config = await client.call('agents.runtime.get', { agentId: agent().id });
   // Another window saves the background settings while this card is open.
-  await client.call('agents.runtime.configure', { agentId: agent().id, expectedRevision: agent().revision, config: { ...config, autoMemory: false, eventWakes: true, dailyBudgetUsd: 37 } });
+  await client.call('agents.runtime.configure', { agentId: agent().id, expectedRevision: agent().revision, config: { ...config, autoMemory: false, addProjects: false, dailyBudgetUsd: 37 } });
   await view.refresh();
   await idle();
   await pick('claude-sonnet-5-5');
   await idle();
   const saved = await client.call('agents.runtime.get', { agentId: agent().id });
-  expect([saved.defaultRoute.model, saved.autoMemory, saved.eventWakes, saved.dailyBudgetUsd]).toEqual(['claude-sonnet-5-5', false, true, 37]);
+  expect([saved.defaultRoute.model, saved.autoMemory, saved.addProjects, saved.dailyBudgetUsd]).toEqual(['claude-sonnet-5-5', false, false, 37]);
   expect(status()?.dataset.state).toBe('saved');
   expect(document.querySelector<HTMLInputElement>('[data-testid=agent-auto-memory]')!.checked).toBe(false);
-  expect(document.querySelector<HTMLInputElement>('[data-testid=agent-event-wakes]')!.checked).toBe(true);
+  expect(document.querySelector<HTMLInputElement>('[data-testid=agent-add-projects]')!.checked).toBe(false);
 });
 
-test('the add projects switch starts off and saves with the engine settings', async () => {
+test('the add projects switch starts on, saves off with the engine settings, and no event wakes switch is left', async () => {
   const { client, agent } = await open();
   const input = document.querySelector<HTMLInputElement>('[data-testid=agent-add-projects]')!;
-  expect(input.checked).toBe(false);
+  expect(input.checked).toBe(true);
   expect(input.closest('label')!.textContent).toContain('Add projects');
+  expect(document.querySelector('[data-testid=agent-event-wakes]')).toBeNull();
   input.click();
   await idle();
   expect(status()?.dataset.state).toBe('saved');
-  expect((await client.call('agents.runtime.get', { agentId: agent().id })).addProjects).toBe(true);
-  expect((await client.call('agents.runtime.get', { agentId: agent().id })).eventWakes).toBe(false);
+  expect((await client.call('agents.runtime.get', { agentId: agent().id })).addProjects).toBe(false);
+});
+
+test('the mochi\'s model reads as its model, with no word of a default, and its picker still changes it', async () => {
+  const { client, agent } = await open();
+  const heading = document.querySelector<HTMLElement>('[data-testid=agent-runtime] h2')!;
+  expect(heading.textContent).toMatch(/^Model/);
+  expect(document.querySelector('[data-testid=agent-runtime]')!.textContent).not.toMatch(/default model/i);
+  await pick('claude-sonnet-5-5');
+  await idle();
+  expect((await client.call('agents.runtime.get', { agentId: agent().id })).defaultRoute.model).toBe('claude-sonnet-5-5');
 });
 
 test('a route name cleared just before the card closes is never sent', async () => {

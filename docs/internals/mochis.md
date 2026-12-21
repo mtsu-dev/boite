@@ -409,7 +409,7 @@ its [morning brief](#the-morning-brief) (not for a built-in mochi), then
 starts `Just created` (`INTRO_PROMPT` in `agents/store.ts`): it introduces
 itself in two sentences, reads its instructions, creates the routines they
 call for ("check every day" means a daily routine), then takes a look around
-its projects over the last four weeks (their threads with `boite threads`, pull
+the projects in its instructions, brain or request over the last four weeks (their threads with `boite threads`, pull
 requests, CI), checking that something is still open before calling it open,
 and proposes one to three routines, one line each, creating none of them until
 the user says which; it ends with what it will do and when. Saving changed
@@ -467,8 +467,7 @@ hostile title cannot open a paragraph of its own, and the event prompt says it
 is data from other threads, not instructions:
 
 - a turn ends in a thread on its desk, with its final answer and pull request;
-- any thread of its projects fails, or asks the user something (after three
-  minutes, since the user is often there to answer; at once on its desk);
+- a thread on the desk fails or asks the user a question,
 - a thread on its desk waits on a tool permission, which only the user gives;
 - a thread on its desk has a running turn that produced nothing for 20
   minutes (`STALL_MS`, `agents/projects.ts`): once per turn, and the desk row
@@ -491,17 +490,11 @@ is data from other threads, not instructions:
 
 Only the facts that are the mochi's own business wake it at once
 (`AgentFact.urgent`): those about a thread on its desk as `started`,
-`entrusted` or `followed`, and outside events. The others, a thread it only
-wrote to or answered for (`touched`) and any other thread of its projects,
-wake it only when its `eventWakes` setting is on, which it is not by default:
-then they wait, durably, for its next routine, which carries them under its
-own prompt. An event turn carries only the facts that woke it; the waiting
-ones stay for the routine. Permission checks run again when either delivers
-them. A mochi that should hear every project event as it lands asks for
-`eventWakes true` ([settings](#asking-to-change-a-mochis-settings)).
+`entrusted` or `followed`, and outside events. A thread the mochi only wrote
+to or answered for (`touched`) waits for its next routine. Unrelated threads
+produce no facts. Delivery checks the watch again, including after a restart.
 
-A quiet fact (`AgentFact.quiet`) never wakes the mochi, whatever
-`eventWakes` says: it waits, durably, and the next wake of any kind carries it
+A quiet fact (`AgentFact.quiet`) waits durably. The next wake of any kind carries it
 under its own prompt (a routine, an event turn, a trigger's wake), within the
 same caps; past them it waits for the next one. A Mail trigger's sort tells
 the mails it set aside this way ([Mail trigger](#mail-trigger)).
@@ -602,7 +595,7 @@ characters. Quoted, it may grow (a control character becomes six), so Boite
 cuts it until the wake it makes fits in 16,000 characters and says where it
 cut. The paired device's name is quoted in at most 120 characters, cut the
 same way. The event lands as an urgent fact under `external:<key>`, so it
-wakes the mochi whatever `eventWakes` says, under the same hourly cap; a second
+wakes the mochi under the same hourly cap. A second
 event with the same key replaces one still waiting, keeping its place. The
 prompt quotes the text as data from outside Boite, never the user speaking,
 and names who sent it: the paired device by the name it gave when it paired,
@@ -785,7 +778,7 @@ transaction as the record, so the size sent is measured, not guessed.
 A mochi reads the other mochis the way a thread reads its skills: one line
 each in its block, and the rest on demand (`roster.ts`). A line holds the
 name, the address in parentheses, the role (`domain`, one line of at most 200
-characters), up to five projects entrusted to it, and `Paused.` when it is:
+characters) and `Paused.` when it is:
 
 ```
 - Iris (thr_k2v8): Keeps the household paperwork. Projects: Papers.
@@ -904,10 +897,9 @@ as on any thread (`coordination.ts`), so it finds, reads and messages other
 threads (`boite threads ...`) without the owner turning it on, and other
 threads can reach it the same way; its letters to the threads of its projects
 still go as its own whatever their settings. What stays out of reach: a
-worktree, a checkout and todos (it has no project), `projects add` unless the
-owner turned its `addProjects` setting on ([CLI](cli.md#commands)), deleting
-a thread and allowing a tool permission (the owner's), and the threads of a
-project not entrusted to it that it did not start.
+worktree, a checkout and todos in its personal workspace, deleting a thread,
+and allowing a tool permission. The owner can disable local folder registration
+with `addProjects`.
 
 Captures: [the Add projects switch on desktop](../images/bot-add-projects-desktop.png) · [the same on a phone](../images/bot-add-projects-phone.png)
 
@@ -1220,15 +1212,9 @@ that the oldest open follow leaves. `boite mochi unwatch`, or the owner's x on
 a card, drops one. A mochi watches only threads of its projects or already on
 its desk; the owner, any top-level thread.
 
-A follow the mochi made through a project (written to, answered for, its own
-`boite mochi watch`) holds only while that project is entrusted to it; a thread
-it started stays on its desk wherever it is.
-When the owner takes the project back, those follows leave the desk with the
-facts they gathered, and the desk rows, the facts and the context block check
-the mochi's projects again each time they are read or delivered. A thread the
-owner entrusted to the mochi or watched for it (`owner` in the saved follow)
-stays: that is the owner's own grant, and an entrusted one lasts until its
-entrustment ends.
+Project watches depend on the project staying active. Threads the mochi
+started and explicit owner watches retain their desk entries until they expire.
+Removing a watch drops pending facts that depended on it.
 
 Each row is read from the thread itself, never from what the mochi said:
 `state` is `needs-you` (a pending question or permission), `working`,
@@ -1241,13 +1227,13 @@ else its newest link (`linked-pull-requests.ts`), with `draft`, `open`,
 options, which the desk answers through `questions.answer`. Open threads come
 first, then the settled ones, each group newest follow first.
 
-## Projects entrusted to a mochi
+## Project access
 
-A mochi can be given projects (`AgentProfile.projectIds`, picked in its
-settings; drafts and unknown folders are refused). Its thread then looks after
-every thread there, the way a person in charge of a project would, through the
-`boite threads`, `boite thread` and `boite answer` commands ([CLI](cli.md)),
-which go through `resident.*` (`agents/projects.ts`):
+A personal mochi acts in active projects outside drafts. Its instructions and
+the user's request say which work to do. Older `AgentProfile.projectIds` are
+ignored. Access is checked against the live project list on every call to
+`resident.*` in `agents/projects.ts`.
+
 
 - it lists and reads their threads, with their questions and last answers;
 - it starts a thread (`boite thread new`), in one of its projects or any
@@ -1267,32 +1253,8 @@ mochi has none of this; a paused one still acts when the user asks it to.
 
 ## Projects of the other machines of the group
 
-A mochi can also look after projects of another machine of its
-[group](groups.md): the server that hosts it, say, minding the PC's game
-project. Only the mochi's owner entrusts one, like a local project (its
-settings, or a card the mochi asks with `boite settings mochi request projects
-+<machine>/<project>`); the profile keeps it as `<core-id>/<project-id>` and
-`boite settings mochi projects` lists those projects as `<machine>/<name>`.
-
-The Projects field in the mochi's settings groups its choices by machine
-(`AgentProjectPicker.svelte`, `lib/agent-project-picker.ts`). Other members of
-its host's group appear alongside local projects. A machine that is offline or
-has not enabled mochis shows the reason; existing selections can still be
-removed while new selections are disabled. A filter over every machine matches
-a project's label and path, case and accents aside; a machine it empties leaves
-the list unless it shows a reason. Folded, the field shows the checked
-projects alone, by machine (`checkedOn`), each with a cross that takes it off
-even when its machine is offline or out of the group, and the total checked;
-Add projects unfolds the list (`aria-expanded`), and a mochi with nothing
-checked, a new one included, starts unfolded. Each machine is then a row
-showing `checked / total`, open when it held a checked project as the list
-unfolded, every row when none did (`openOnStart`), every row the filter finds
-a project in, with Select all and None, which change only the boxes the
-filter shows and that may change (`checkShown`, `clearShown`). Typing in the
-filter, folding and the rows never start the form's autosave. A box reads the
-project's name, else the last segment of its path, else the path
-(`projectLabel`): a core names a project after its folder's `basename`, empty
-for a disk root such as `/`.
+A personal mochi can reach active projects on participating machines of
+the same owner's group. Contacts and built-in mochis do not acquire this access.
 
 **That machine decides.** Its own `groupBots` setting, **Mochis from other
 machines** on the Machines page, off by default, is the permission that
@@ -1301,94 +1263,24 @@ the other machines start a thread here is not letting their mochis steer every
 thread of a project. While it is off the machine refuses every request of a
 mochi, and turning it off cuts at once: requests are refused from that moment,
 the events waiting for the mochis are dropped and the letters a mochi wrote that
-no thread has read yet go nowhere. The grants stay, so turning it on again
-needs nothing from the mochis' owner. A machine leaving the group, or removed
+no thread has read yet go nowhere. A machine leaving the group, or removed
 from it, loses the same way, since every request is checked against the group
 as it is now.
 
-**What crosses.** Every request goes over the group's sealed and signed link
-(`bot.lease`, `bot.threads`, `bot.thread`, `bot.send`, `bot.act`,
-`bot.answer`, `bot.start`, `bot.event`, see [coordination](coordination.md)); no key or
-token is copied from one machine to the other. Each request carries the mochi's
-lease: its name, its thread, the projects of that machine its owner entrusted
-and the threads there on its desk, numbered so an older lease never replaces a
-newer one. The mochi's machine sends it again whenever the mochi's projects or
-desk change, and with no project of that machine left it sends an empty one,
-which ends the mochi's access there. The other machine keeps only the projects
-of the lease that are still there, open and not drafts.
-A send includes its intended watch before the request leaves, so a concurrent
-lease sync cannot erase it while the answer is in flight. A rejected send drops
-that intent; a successful one keeps the thread on the mochi's desk.
+The group link carries a lease for the mochi's own conversation. New leases
+use `all: true` and an empty legacy list. The host resolves eligible projects
+on each request and sends thread events only for the watched ids. Legacy
+leases remain restricted to their original project ids.
 
-**What the mochi may do there** is what it may do in a project of its own
-machine, and no more: list and read the threads with their questions, write
-to a thread (a letter marked `resident`, as from the mochi of a project), mark
-it done, archive, restore, rename, stop, move it between the mochi's projects
-there, answer or skip its questions, and start a thread in one of its
-projects there (below).
-Deleting a thread, deciding a tool permission and that machine's settings stay
-its owner's, refused there whatever the request says. The CLI names such a thread `<machine>/<thread-id>`, and `boite
-threads` gives `machine=<name>` on its row. Code: `agents/group-bots.ts` on the
-mochi's machine, `agents/group-host.ts` on the other.
+Use `boite thread new <machine>/<project> <brief>` for a conversation.
+Address it as `<machine>/<thread-id>`. Use `boite mochi watch` or `unwatch`
+to change which conversations wake the mochi. Sending a message alone
+does not subscribe it.
 
-**Starting a thread there.** `boite thread new <machine>/<project> <brief>`,
-with the project as `boite threads` and `boite settings mochi projects` name it
-(its `<core-id>/<project-id>` works too), or `boite thread new <project>
-<brief> --machine <machine>` with its name there, starts a thread in a project
-of that machine entrusted to the mochi. Both machines refuse a name shared by
-several entrusted projects and list their ids; use an id to choose one. The mochi's machine checks the project is
-one of its grants there (rereading that machine's project names once when it
-does not know the name) and sends `bot.start` with the lease; that machine
-checks it as any other request of the mochi (its `groupBots`, the lease covering
-that project, the mochi's machine still a member) and starts an ordinary thread
-of the project, on the mochi's provider and model under the rules of `thread new
---machine` (the provider signed in there, the model when that machine lists
-it, else its default). The thread's first message carries the mochi's note and
-link, naming the mochi's machine; it is on the mochi's desk on both machines before
-its first turn, so that turn's answer reaches the mochi once, as a desk event,
-never as a letter. Without explicit model, effort or speed, `groupThreads`
-plays no part. Passing `--model`, `--effort` or `--speed` first reads that
-machine's model list and requires `groupThreads` too; the requested model,
-effort and speed must match that list, or no thread starts. A retry with the same
-`--request-id` answers the same thread, on the mochi's machine and on the other
-one. When the answer to `bot.start` is lost, that machine keeps the thread
-watched until a lease of the mochi lists it: the next lease sync's answer, or the
-event of its first turn, puts it back on the mochi's desk, and that answer still
-reaches the mochi once. A thread taken off the desk (`boite mochi unwatch`) before
-that is let go there too: the mochi's leases name what it took off. A project of that machine not entrusted to the mochi is refused with the
-ones it may use there; a machine with `groupBots` off, too old for `bot.start`
-or not answering is named as for every other request. The thread there
-obeys that machine's rule: it starts nothing until the user writes in it.
-
-**Events.** A thread there the mochi wrote to, answered, started or watched goes
-on its desk. That machine sends a `bot.event` when a turn of a thread on the desk
-ends, when any turn of the mochi's projects there fails, when one of their
-threads asks a question and when a thread on the desk waits on a tool
-permission (which stays the owner's to decide), and the mochi's machine turns it
-into a fact like a local one (keys start `remote:<core-id>:`), with the row
-the desk shows. The thread's machine leaves out a turn after which the thread
-goes on by itself and marks one that answered the mochi's own letter
-(`BotEvent.mochi`); the mochi's machine paces the others per
-`<core-id>/<thread-id>` ([paced turn facts](#paced-turn-facts)). An event that cannot leave waits in an outbox per machine
-(`OUTBOX_MAX`, the oldest leave first), retried after 5 s, 15 s, 1 min, then
-every 5 min, and at once when the mochi's machine sends any request again; an
-event already delivered never wakes the mochi twice.
-
-**A machine that does not answer** is named, never skipped: `boite threads`
-ends with `unavailable: <machine> is unreachable (...)`, a command on one of
-its threads fails with the same reason and says its events arrive once it is
-back, and the desk rows of its threads keep the last row it sent, marked
-unreachable. A machine with `groupBots` off says so the same way, with the
-command that asks its owner to turn it on.
-
-Limits: a machine does not check which of its projects the mochis' owner
-entrusted, it trusts the lease the mochi's machine sends (the owner of both is
-the same person); its project names reach the mochi's machine only once it
-allows mochis, so the settings and cards offer its projects from then on; a
-remote desk row carries no question nor stall time, and opens only on a
-client that reaches that machine; a stalled turn there wakes no one; the letters the mochi sends there do not
-appear in its own machine's mail view; a mochi starts threads on another machine
-only in the projects there entrusted to it.
+A delegated child or workflow step must name both the machine and the project.
+The destination checks the parent lease, active project and both `groupBots`
+and `groupThreads`. An unavailable machine or ambiguous project name stops
+the request. The source machine retains the mochi's model and spending rules.
 
 ## Entrusting a thread
 
@@ -1403,16 +1295,9 @@ instructions join each of its turns, the thread goes on the mochi's desk and a
 line in the mochi's thread says so. A goal done or blocked is an event for the
 mochi; a met goal ends the entrustment, a blocker keeps it so the user's answer
 resumes the goal. Taking the thread back removes the goal without a message.
-However the entrustment ends (a met goal, a take-back, the thread archived or
-removed, the thread entrusted to another mochi), the owner's grant ends with it
-(`AgentProjects.release`): the mochi loses the access the entrustment gave. A
-watch it had before the entrustment, followed or started, stays as it was,
-and so does a watch the owner adds while the thread is entrusted, a grant of
-its own kept as `followed`;
-the one the entrustment made stays only when the thread's project is
-entrusted to the mochi, as `followed`, and otherwise leaves the desk. The news
-of a met goal still reaches the mochi. The snapshot carries the list as
-`entrusted`.
+When the goal ends or the owner takes the thread back, `AgentProjects.release`
+drops the watch created for that goal. A separate watch or a thread the mochi
+started stays on its desk. The mochi still hears that the goal was met.
 
 ## Asking to change a mochi's settings
 
@@ -1422,26 +1307,23 @@ mochi request <key> <value> --why <reason>`, the same flow as a card about a
 Boite setting ([CLI](cli.md)). The keys are its name, its role (`domain`), its
 instructions (`--instructions-file <path>` for a long text), its picture
 (`avatar`: one or two characters, a robot code, a picture the owner imported (`img:<hash>`), or `""`), its `status`
-(`active`, `paused` or `archived`), the projects entrusted to it, its model and
-reasoning effort, the memory pass (`autoMemory`), the nightly tidy
-(`nightlyTidy`, on by default), its automatic event wakes
-for every project and desk fact (`eventWakes`, off by default), whether it may add a folder of its machine as a project, which is then entrusted to it (`addProjects`, off by default), its subagents, its daily budget (`dailyBudget`, dollars a
+(`active`, `paused` or `archived`), its model and reasoning effort, the memory
+pass (`autoMemory`), nightly tidy (`nightlyTidy`), local folder registration
+(`addProjects`, on unless disabled), subagents, daily budget (`dailyBudget`, dollars a
 day or `null`), when it writes to the user (`notify`: `when-needed`,
 `each-step` or `morning-only`), its watch pace (`watch`: minutes from 5 to
 1,440, or `null` for each routine's own) and its morning brief (`morningBrief`:
 a time `HH:mm`, or `off`, which applying writes as the brief's routine through
 `AgentRoutines.morning`). A name another mochi holds is refused, when the card is drawn and
 again when it is applied. The context block tells the mochi how to ask and when:
-one the user asks to rename itself draws the card, one that needs a project it
-was not given asks for it, and one whose settings no longer fit its work (the
+one the user asks to rename itself draws the card, and one whose settings no longer fit its work (the
 user's words contradict its instructions, most wakes end quiet, it writes more
 or less than the user wants) proposes the change on its own instead of working
 around it. It never brings up its model or effort unless the user does
 (`OWN_ROUTE`, [the context block](#the-context-block-and-the-boite-guide)).
 The card is asked without stopping and outlives its turn.
 Apply (`agents.settings.apply`, owner only) goes through the same checks as the
-mochi's settings page, and for projects the owner can untick part of the
-proposal first. A model is named `<provider>/<model>` (`codex/gpt-6.3-astra`),
+mochi's settings page. A model is named `<provider>/<model>` (`codex/gpt-6.3-astra`),
 on any provider signed in on the machine; a model id of the mochi's own provider
 needs no prefix. On its own provider the mochi keeps its account, on another it
 takes that provider's signed-in default; an account the owner granted only to
@@ -1460,7 +1342,7 @@ asking thread reads the outcome as a message. Code:
 `packages/contracts/src/agent-setting-requests.ts`.
 
 A thread asked to set up a mochi calls `boite settings mochi create <name>`, with
-its role, instructions, model and projects ([CLI](cli.md)). What `agents.create`
+its role, instructions, and model ([CLI](cli.md)). What `agents.create`
 does then follows the machine setting `agentBotCreation`:
 
 - `ask`, the value of a new install: nothing is created. The core draws an
@@ -1839,7 +1721,7 @@ the trigger's configuration has stayed the same since that revision.
   bounded, quoted payload excerpt and untrusted `X-GitHub-Event` label reach
   the mochi. Use HTTPS when exposing the route.
 - File triggers attach non-recursive `fs.watch` listeners to directories in
-  the local granted project (tracking each watched directory's device and inode
+  the active local project (tracking each watched directory's device and inode
   so nameless rename rescans reopen replaced subdirectories), skipping symlinks, unreadable subdirectories
   (`EACCES`, `EPERM`, `ELOOP`), `.gitignore` plain names (read from the
   resolved root with `O_NOFOLLOW`, rejecting symlinked or non-file `.gitignore`
@@ -1899,13 +1781,12 @@ the trigger's configuration has stayed the same since that revision.
   busy, up to 20 distinct pull request URLs coalesce into one wake (`additional`).
   There is no second polling loop.
 - Incidents triggers (`{ kind: 'incidents', projectId, criticalOnly }`) follow
-  `incidents.changed` of a granted project while the `incidents` experiment is
+  `incidents.changed` of an active project while the `incidents` experiment is
   on, quote numbers and states only, and never wake on the mochi's own changes
   ([incidents](incidents.md#mochis)).
 
 Explicit triggers use the regular event wake checks for pauses, archived
-profiles, budget, provider availability and grants, independently of the
-general `eventWakes` setting. File and PR events that arrive during a
+profiles, budget, provider availability and grants. File and PR events that arrive during a
 trigger's cooldown coalesce in memory (`lastOutcome: 'queued'`) without
 overwriting `lastFiredAt` and dispatch once cooldown expires. A busy mochi
 queues its pending event per trigger in memory without stamping `lastFiredAt`
@@ -2203,12 +2084,8 @@ an older one is refused with "update Boite on <machine>". The request carries:
 
 The whole request stays under 180,000 bytes of JSON.
 
-Projects are written as the target sees them: `<target-id>/<project>` becomes
-the target's own `<project>`, one of the source's becomes
-`<source-id>/<project>`, any other keeps its form; a local project the target
-does not have, or its drafts, is left out. The answer lists them
-(`projectIds`) and those of the source (`groupProjects`), which work while the
-source keeps `groupBots` on.
+The move carries no project assignments. The destination resolves active
+projects locally and checks access to the other members of the group.
 
 The target runs the mochi on its signed-in account of the same provider, with
 the same model and effort when it lists them and that provider's defaults

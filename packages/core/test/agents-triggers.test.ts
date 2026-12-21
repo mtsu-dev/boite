@@ -321,7 +321,7 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   const { agent, threadId } = await makeAgent(h, owner, { projectIds: [project.id] });
   const source = { kind: 'file' as const, projectId: project.id, patterns: ['src/**/*.{ts,tsx}', 'node_modules', 'package.json'], debounceMs: 100 };
   expect(await thrown(save(agent.id, { ...source, patterns: ['../private'] }))).toThrow('relative path');
-  expect(await thrown(save(agent.id, { ...source, projectId: 'ungranted' }))).toThrow('granted');
+  expect(await thrown(save(agent.id, { ...source, projectId: 'missing' }))).toThrow('unknown project missing');
   const { trigger, seen } = await saveWatching(folder, agent.id, source);
   const edit = (path: string) => writeFileSync(join(folder, path), '');
   // The OS can deliver root and child directory notifications in different batches.
@@ -365,7 +365,7 @@ test('file watches debounce matching paths and stop on edit, disable, removal an
   expect(read(trigger).lastFiredAt).toBe(disabled.trigger.lastFiredAt);
   await owner.call('agents.trigger.remove', { triggerId: trigger.id });
   await owner.call('projects.archive', { projectId: project.id });
-  expect(await thrown(save(agent.id, source))).toThrow('granted');
+  expect(await thrown(save(agent.id, source))).toThrow('active local project');
   await owner.call('projects.archive', { projectId: project.id, archived: false });
   const survivor = (await save(agent.id, source)).trigger;
   h.core.workforce.triggers.close();
@@ -758,7 +758,7 @@ test('an EIO from an obsolete child lookup leaves the watch active after a newer
   }
 });
 
-test('the PR tracker sends matching transitions of a granted project without a second polling loop', async () => {
+test('the PR tracker sends matching transitions of an active project without a second polling loop', async () => {
   const { threadId: projectThread, accountId } = await echoThread(h, owner);
   const projectId = h.core.journal.getThread(projectThread)!.projectId!;
   const { agent, threadId } = await makeAgent(h, owner, { projectIds: [projectId] });
@@ -766,7 +766,8 @@ test('the PR tracker sends matching transitions of a granted project without a s
   const { agent: paused } = await makeAgent(h, owner, { projectIds: [projectId], status: 'paused' });
   const { trigger: pausedTrigger } = await save(paused.id, { kind: 'pr', projectId, events: ['ci_failed', 'merged'] }, 'Paused PR');
   const { agent: outside } = await makeAgent(h, owner);
-  expect(await thrown(save(outside.id, { kind: 'pr', projectId, events: ['merged'] }))).toThrow('granted');
+  const independent = await save(outside.id, { kind: 'pr', projectId, events: ['merged'] });
+  await owner.call('agents.trigger.remove', { triggerId: independent.trigger.id });
   const other = await owner.call('threads.create', { projectId, providerId: 'echo', accountId, title: 'Another PR watch' });
   const triggers = h.core.workforce.triggers;
   const notify = triggers.pullRequest.bind(triggers);

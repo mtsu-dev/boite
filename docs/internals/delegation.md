@@ -16,22 +16,12 @@ children to the conversation's model and the suggested models. Suggested
 models are named profiles the owner adds with the same picker the composer
 uses; the agent sees them by name, for example `reviewer`.
 
-### Default subagent model
+### Choosing a model
 
-"Default subagent model", in the same settings, is one route for every
-conversation and mochi of the core (`delegation.defaultRoute.set`, owner only,
-kept in the `delegation-default-route` journal setting). A spawn or a workflow
-step that names neither a model nor a profile runs on it; unset, it runs on the
-conversation's own route. A mochi whose subagent routes do not allow
-it keeps its own route. `delegate spawn` prints where the route came from on its
-`model:` line: `owner default`, `this conversation`, `--model` or
-`profile <id>`. `delegation.get` returns the saved route as `defaultRoute`
-(so the owner can still see and clear one whose provider or account is gone)
-and `defaultApplies`, whether this thread's unnamed spawns use it, which
-`delegate profiles` reports. A change emits `delegation.defaultRoute.changed`
-to owner connections. A spawn on another machine (`--machine`) without a model
-asks that machine for the same route. `owner-default` is reserved: no profile
-takes that id.
+A spawn or workflow step with no model or profile inherits the conversation's
+selection. Older saved overrides are ignored. The CLI reports `this conversation`,
+`--model` or `profile <id>` as the source. The historical profile id
+`owner-default` stays reserved so past runs remain readable.
 
 Boite picks the child's account: the parent's own when the model belongs to the
 parent's provider, else that provider's logged-in default login. A provider
@@ -50,8 +40,9 @@ phone's bottom navigation, in every build. Each mochi opens its ordinary convers
 the right panel ([mochis](mochis.md)).
 
 A mochi delegates project work with `boite delegate spawn "<brief>" --project <project>`.
-The project must be entrusted to that mochi. Without `--project` a child stays in
-the mochi's own workspace, however many projects it has.
+The project must be active and outside drafts. Without `--project` a local
+child stays in the mochi's workspace. A remote child requires both `--machine`
+and `--project`. The destination must allow both group mochis and remote threads.
 Project workers run in the project's folder and appear in its thread list,
 including Done and Archived, while the mochi keeps steering them from Subagents.
 Ordinary conversations keep their helpers under their parent. Memory passes
@@ -689,7 +680,7 @@ true` on a [workflow](workflows.md) step) gives the child a git worktree of its
 own on a new `boite/sub-<id>` branch, in the configured worktree folder. Its
 branch and folder are chosen at spawn and shown in the spawn output; the
 worktree starts from a commit resolved before Git creates it. In the parent's
-checkout it uses the parent's current HEAD. In an entrusted project or on a
+checkout it uses the parent's current HEAD. In an explicitly named project or on a
 different machine it uses the execution project's default branch. Only
 committed changes follow. A conversation outside a Git repository is refused
 by name.

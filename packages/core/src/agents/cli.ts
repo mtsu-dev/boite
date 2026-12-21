@@ -84,7 +84,7 @@ export async function botCommand(client: CoreClient, threadId: string, args: str
     case 'unschedule': return client.call('agents.routine.remove', { threadId, routineId: need(0, 'a routine id (boite mochi routines lists them)') });
     case 'watch':
     case 'unwatch': {
-      // `<machine>/<thread-id>`: a thread of a project another machine of the group entrusted to the bot.
+      // `<machine>/<thread-id>`: a thread in an active project of another machine of the group.
       const { target, machine } = targetOf(need(0, 'a thread id'));
       const watched = await client.call('agents.watch', { threadId, watchThreadId: target, watched: action === 'watch', ...(machine === undefined ? {} : { machine }) });
       return watched ?? { unwatched: rest[0] };

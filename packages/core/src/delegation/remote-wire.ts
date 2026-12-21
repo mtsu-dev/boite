@@ -1,7 +1,30 @@
 /** What two machines of the group say to each other about a subagent (`delegation/remote.ts`), and the check of a start. */
-import type { ContextPreset, ContextRequest, DelegationInput, DelegationWorktree, PermissionMode, ThreadSummary, Turn } from '@boite/contracts';
-import { invalidParams, requiredText as text } from '../errors.ts';
+import type { ContextPreset, ContextRequest, DelegationInput, DelegationWorktree, PermissionMode, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
+import { invalidParams, refused, requiredText as text } from '../errors.ts';
 import { PERMISSION_MODES } from '../threads/group-spawn.ts';
+
+export function parseRemoteSpawn(params: RpcParams<'delegation.spawn'>, mochi: boolean, workflow: boolean) {
+  const requestId = text(params.requestId, 'requestId', 128);
+  const task = text(params.task, 'task', 12000);
+  const title = params.title === undefined ? task.split('\n')[0]!.slice(0, 80) : text(params.title, 'title', 120);
+  if (params.worktree !== undefined && typeof params.worktree !== 'boolean') throw invalidParams('worktree: expected true, false or absent');
+  const worktree = params.worktree === true;
+  const project = params.project === undefined ? undefined : text(params.project, 'project', 4096).trim();
+  if (mochi && !project) {
+    throw refused(workflow
+      ? "delegation.spawn.project: a mochi must name the project in the workflow step"
+      : 'delegation.spawn.project: a mochi names the project on that machine with --project', { field: 'project' });
+  }
+  const context = params.context;
+  if (context !== undefined && (context === null || (typeof context !== 'string' && typeof context !== 'object') || Array.isArray(context))) throw invalidParams('context: expected a preset or a context request');
+  const request = {
+    profileId: params.profileId ?? null,
+    ...(params.model === undefined ? {} : { model: text(params.model, 'model', 256).trim() }),
+    ...(params.effort === undefined ? {} : { effort: text(params.effort, 'effort', 32).trim() }),
+    ...(params.speed === undefined ? {} : { speed: text(params.speed, 'speed', 64).trim() }),
+  };
+  return { requestId, task, title, worktree, project, context, request };
+}
 
 /** The model a child runs on there. `strict`: picked from that machine's list, so exactly that or nothing. */
 export interface WireRoute { providerId: string; model: string | null; effort: string | null; speed: string | null; strict?: true }
@@ -17,6 +40,8 @@ export interface Start {
   title: string;
   worktree: boolean;
   workflow?: boolean;
+  /** The parent is a personal mochi: the member checks its lease, `groupBots` and the explicit `project` (`GroupBotHost.mochiProject`). */
+  mochi?: true;
   project?: string;
   context?: ContextRequest | ContextPreset;
   route: WireRoute;
@@ -167,6 +192,7 @@ export function checkStart(value: unknown): Start {
   const optional = (field: unknown, name: string, max: number): string | null => (field === null || field === undefined ? null : text(field, `delegation.start.route.${name}`, max));
   if (typeof raw.worktree !== 'boolean') throw invalidParams('delegation.start.worktree: expected true or false');
   if (raw.workflow !== undefined && typeof raw.workflow !== 'boolean') throw invalidParams('delegation.start.workflow: expected true, false or absent');
+  if (raw.mochi !== undefined && raw.mochi !== true) throw invalidParams('delegation.start.mochi: expected true or absent');
   if (typeof raw.permissionMode !== 'string' || !(PERMISSION_MODES as readonly string[]).includes(raw.permissionMode)) throw invalidParams(`delegation.start.permissionMode: expected ${PERMISSION_MODES.join(', ')}`);
   if (route.strict !== undefined && route.strict !== true) throw invalidParams('delegation.start.route.strict: expected true or absent');
   if (parent.incognito !== undefined && typeof parent.incognito !== 'boolean') throw invalidParams('delegation.start.parent.incognito: expected true, false or absent');
@@ -186,6 +212,7 @@ export function checkStart(value: unknown): Start {
     title: text(raw.title, 'delegation.start.title', 120),
     worktree: raw.worktree,
     ...(raw.workflow === undefined ? {} : { workflow: raw.workflow }),
+    ...(raw.mochi === true ? { mochi: true as const } : {}),
     ...(raw.project === undefined ? {} : { project: text(raw.project, 'delegation.start.project', 4096) }),
     ...(context === undefined ? {} : { context: context as ContextRequest | ContextPreset }),
     route: {

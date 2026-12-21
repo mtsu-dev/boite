@@ -98,7 +98,6 @@ export const strings = {
     threadOff: '{provider} is turned off. Turn it on, or pick another model, to continue this conversation.',
     /** The same chip where nobody here may turn it on (a paired device, the admin policy). */
     threadOffLocked: '{provider} is turned off on this machine. Pick another model to continue this conversation.',
-    defaultModel: 'Default model',
     checkUpdates: 'Check for updates',
     updating: 'Updating'
   }

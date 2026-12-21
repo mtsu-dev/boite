@@ -37,8 +37,7 @@ Fields of a step:
   task      the brief; {{step}}, {{step.field}}, {{item}}, {{index}} are filled in.
             The step sees only this text: name its files and how to verify.
   model     optional: provider/model from boite delegate models, any harness;
-            left out, the step runs on the owner's default subagent model,
-            else on this conversation's model
+            left out, the step inherits the conversation's model
   effort    optional: a reasoning level that model lists
   profile   optional: a profile id from boite delegate profiles
   after     step ids that must end first (steps named anywhere else are added)
@@ -60,7 +59,7 @@ Fields of a step:
   machine   optional: another machine of the group (as delegate spawn --machine);
             the step runs there in the project named like yours, model and
             effort from that machine's list; it returns output as a json block
-  project   optional, with machine: one of that machine's projects
+  project   optional: a local project, or one on the named machine
 A path reads a step's output (or its answer when it has none). On a fanned-out
 step, "review.bugs" collects the bugs of every item into one list.
 

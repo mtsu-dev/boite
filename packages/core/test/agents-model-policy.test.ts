@@ -124,20 +124,12 @@ test("a pick outside a mochi's routes is refused by name, and a turn on one says
   }
 });
 
-test("a mochi's child naming no model runs on the owner's default subagent model only when the mochi may use it", async () => {
-  const provider = h.core.providers.require('echo');
-  provider.models = [...approvedModels, { id: 'outside', name: 'Outside' }];
+test("a mochi's child inherits the conversation even with an old saved subagent override", async () => {
   const threadId = h.core.workforce.sessionOf(agent.id)!.threadId;
   const accountId = agent.selection.accountId;
-  await client.call('delegation.defaultRoute.set', { route: { providerId: 'echo', accountId, model: 'outside', effort: null } });
+  h.core.journal.setSetting('delegation-default-route', { providerId: 'echo', accountId, model: 'old-helper', effort: null });
   expect(h.core.delegation.resolve(threadId, { profileId: null })).toMatchObject({ id: 'conversation', model: 'echo' });
-  // What `delegate profiles` reads: the saved route stays visible, but this mochi's spawns do not use it.
-  expect(h.core.delegation.get(threadId)).toMatchObject({ defaultRoute: { model: 'outside' }, defaultApplies: false });
-  const changed = client.next('delegation.defaultRoute.changed');
-  await client.call('delegation.defaultRoute.set', { route: { providerId: 'echo', accountId, model: 'old-helper', effort: null } });
-  expect((await changed).route?.model).toBe('old-helper');
-  expect(h.core.delegation.resolve(threadId, { profileId: null })).toMatchObject({ id: 'owner-default', model: 'old-helper' });
-  expect(h.core.delegation.get(threadId).defaultApplies).toBe(true);
+  expect(h.core.delegation.get(threadId)).not.toHaveProperty('defaultRoute');
   // The built-in id cannot name a profile, whose source would read as the owner's default.
   const profile = { id: 'owner-default', name: 'Mine', providerId: 'echo', accountId, model: 'old-helper', effort: null };
   expect(() => checkConfig(h.core, { ...DEFAULT_DELEGATION_CONFIG, enabled: true, profiles: [profile] })).toThrow('profile.id: owner-default');

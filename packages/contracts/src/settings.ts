@@ -333,7 +333,7 @@ export interface Settings {
   groupThreads?: boolean;
   /**
    * The bots of the other machines of this machine's group may look after the
-   * projects here their owner entrusted to them: list their threads, read and
+   * active projects here outside drafts: list their threads, read and
    * steer them, answer their questions, archive, stop or rename them, and hear
    * their events. Never delete them, decide tool permissions or change this
    * machine's settings. Turned off, every such access ends at once. Each
