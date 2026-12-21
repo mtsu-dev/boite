@@ -223,6 +223,18 @@ test('a personal mochi delegates on a member only with --project, where that mem
   const started = await spawn('open', 'notes');
   expect(started.machine?.coreId).toBe('pc');
   expect(started.thread.projectId).toBe('p-notes');
+  // Every instruction to that subagent passes the same checks.
+  const letter = (requestId: string) => desk.call('delegation.send', { threadId, toThreadId: started.thread.id, requestId, text: 'Read the rest' });
+  await pc.settled();
+  await expect(letter('letter')).resolves.toMatchObject({ status: 'delivered' });
+  await pc.settled();
+  await pc.call('settings.set', { groupBots: false });
+  await expect(letter('letter-off')).rejects.toMatchObject({ data: { setting: 'groupBots' } });
+  await pc.call('settings.set', { groupBots: true });
+  await pc.call('agents.accounts.set', { grants: [{ accountId: 'a-echo', agentIds: [] }] });
+  await expect(letter('letter-restricted')).rejects.toThrow('account');
+  await pc.call('agents.accounts.set', { grants: [] });
   await pc.call('projects.archive', { projectId: 'p-notes' });
+  await expect(letter('letter-archived')).rejects.toMatchObject({ data: { field: 'project' } });
   await expect(spawn('archived', 'notes')).rejects.toMatchObject({ data: { field: 'project' } });
 });

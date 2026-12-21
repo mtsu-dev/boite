@@ -6,6 +6,7 @@
  */
 import { RpcErrorCode, delegationReply, remoteMochiModelAllowed, type AgentLetter, type DelegatedAgent, type DelegationConfig, type DelegationProfile, type RpcParams, type SettingMachine, type Thread, type ThreadId, type Turn, type WorkflowStepPlan } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { mochiWorksIn } from './checks';
 import { fakeCore } from './coordination';
 import type { FakeContext } from './context';
 import { fakeContextMode } from './context-mode';
@@ -40,6 +41,14 @@ export function childId(ctx: FakeContext, rootId: ThreadId, there: FakeContext =
   }
 }
 
+/** That machine's switch for the mochis of its group, asked at the start of their subagents and on each letter to one. */
+function requireMochis(there: FakeContext | undefined, machine: SettingMachine): void {
+  if (there && there.settings.groupBots !== true) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${machine.name} does not let the mochis of its group work there`, data: { field: 'machine', setting: 'groupBots' } });
+}
+function requireMochiAccount(there: FakeContext, agentId: string, accountId: string): void {
+  if (!there.agents.accountAllowed(agentId, accountId)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.start.accountId: account is not granted to this mochi', data: { field: 'accountId' } });
+}
+
 type Base =Pick<DelegationProfile, 'id' | 'providerId' | 'effort'> & { model: string | null };
 type Ask = Pick<RpcParams<'delegation.spawn'>, 'model' | 'effort' | 'speed' | 'project' | 'worktree' | 'title'>;
 
@@ -50,8 +59,7 @@ function placeThere(ctx: FakeContext, parent: Thread, config: DelegationConfig, 
     const mochi = agentId === null ? undefined : ctx.agents.profileOf(agentId);
     if (!mochi || mochi.builtin || mochi.status === 'archived' || parent.parentThreadId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.machine: only a personal mochi delegates to another machine of its group', data: { field: 'machine' } });
     if (!params.project?.trim()) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.project: a mochi names the project on that machine with --project', data: { field: 'project' } });
-    const target = fakeCore(machine.coreId);
-    if (target && target.settings.groupBots !== true) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${machine.name} does not let the mochis of its group work there`, data: { field: 'machine', setting: 'groupBots' } });
+    requireMochis(fakeCore(machine.coreId), machine);
   }
   const { choices } = memberModels(ctx, parent, machine.coreId, 'delegation.spawn');
   const there = fakeCore(machine.coreId)!;
@@ -69,9 +77,7 @@ function placeThere(ctx: FakeContext, parent: Thread, config: DelegationConfig, 
   if (agentId !== null && !remoteMochiModelAllowed(ctx.agents.configOf(agentId).subagents, { providerId, model: pick?.model ?? base.model })) {
     throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'account/model access was withdrawn from this mochi' });
   }
-  if (agentId !== null && !there.agents.accountAllowed(agentId, account.id)) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.start.accountId: account is not granted to this mochi', data: { field: 'accountId' } });
-  }
+  if (agentId !== null) requireMochiAccount(there, agentId, account.id);
   // Without --project, the project of that machine named like the parent's.
   const wanted = params.project?.trim() ?? ctx.projects.find(project => project.id === parent.projectId)?.name ?? '';
   const live = there.projects.filter(project => !project.archived && project.kind !== 'drafts');
@@ -182,6 +188,12 @@ export function sendThere(ctx: FakeContext, sender: Thread, row: DelegationRow, 
   // That machine's switch, refused in the same words as a start there.
   memberModels(ctx, sender, machine.coreId, 'delegation.send');
   const child = there.thread(row.threadId);
+  const agentId = sender.agentSessionId ? ctx.agents.ownerOf(sender.id) : null;
+  if (agentId !== null) {
+    requireMochis(there, machine);
+    requireMochiAccount(there, agentId, child.accountId);
+    if (child.projectId === null || !mochiWorksIn(there, child.projectId)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${machine.name}: delegation.start.project: ${child.projectId} is not an open project here`, data: { field: 'project' } });
+  }
   if (child.archived) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${machine.name}: delegation messages require unarchived threads` });
   const reply = delegationReply([...there.pendingQuestions.values()].map(entry => entry.request).filter(request => request.threadId === child.id), body);
   if (typeof reply === 'string') throw new RpcFailure({ code: RpcErrorCode.Refused, message: reply, data: { field: 'text', toThreadId: child.id } });

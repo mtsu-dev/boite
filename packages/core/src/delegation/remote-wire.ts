@@ -117,8 +117,8 @@ export interface RemoteChild {
   interruption?: { turnId: string; error: string };
 }
 
-/** The member's link from a child here to its parent on another machine. `stop`: the number of the last stop applied to it. */
-export interface ParentLink { coreId: string; machine: string; parentId: string; title: string; projectId: string; project: string; requestId: string; fingerprint: string; at: number; workflow?: boolean; stop?: number; workflowStop?: { seq: number; turnId: string }; incognito?: boolean }
+/** The member's link from a child here to its parent on another machine. `stop`: the number of the last stop applied to it. `mochi`: its parent is a personal mochi there. */
+export interface ParentLink { coreId: string; machine: string; parentId: string; title: string; projectId: string; project: string; requestId: string; fingerprint: string; at: number; workflow?: boolean; stop?: number; workflowStop?: { seq: number; turnId: string }; incognito?: boolean; mochi?: true }
 
 export function remoteWorkflow(link: ParentLink): boolean {
   // Older callers and journalled links only have the generated workflow request id.

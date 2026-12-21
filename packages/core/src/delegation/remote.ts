@@ -721,6 +721,7 @@ export class RemoteDelegation {
     const link: ParentLink = {
       coreId: peer.coreId, machine: peer.name, parentId: start.parent.threadId, title: start.parent.title, projectId: start.parent.projectId, project: start.parent.project,
       requestId: start.requestId, fingerprint: start.fingerprint, at: this.#reportAt(), workflow: start.workflow, incognito: start.parent.incognito,
+      ...(start.mochi === true ? { mochi: true as const } : {}),
     };
     // The thread, its worktree and its parent commit together: a child that ends at once still finds where to report.
     this.#core.journal.db.transaction(() => {
@@ -785,6 +786,10 @@ export class RemoteDelegation {
     if (this.#core.settings.get().groupThreads !== true) throw refused(GROUP_THREADS_OFF);
     if (!this.#core.group.peers().some(member => member.coreId === peer.coreId)) throw refused(`delegation.letter: ${peer.name} is no longer in this group`);
     const current = this.#linked(peer, raw.parentId, raw.childId, 'delegation.letter').link;
+    if (link.mochi) {
+      const { projectId, accountId } = this.#core.threads.require(childId);
+      this.#core.workforce.groupHost.mochiProject(peer, link.parentId, projectId ?? undefined, accountId);
+    }
     const sender = `${peer.coreId}:${link.parentId}`;
     const fingerprint = hash([childId, body, origin]);
     const existing = this.#core.journal.db.query('SELECT data, fingerprint FROM delegation_messages WHERE sender_id = ? AND request_id = ?').get(sender, requestId) as { data: string; fingerprint: string } | null;

@@ -629,6 +629,21 @@ test('a mochi delegates to another machine only with an explicit project there, 
   expect(await thrown(spawn('missing', 'Nope'))).toThrow('Nope');
   const child = await spawn('notes', 'Notes');
   expect(pc.core.journal.getThread(child.thread.id)?.projectId).toBe(notes.id);
+
+  // The same rule holds for every instruction it sends its subagent there, never for its stop.
+  const letter = (requestId: string) => desk.core.delegation.remote.send({ threadId: self, toThreadId: child.thread.id, requestId, text: 'Read the rest' }, 'agent');
+  const filed = () => (pc.core.journal.db.query('SELECT count(*) AS n FROM delegation_messages WHERE recipient_id = ?').get(child.thread.id) as { n: number }).n;
+  expect((await letter('open')).status).toBe('delivered');
+  const before = filed();
+  await pc.core.settings.set({ groupBots: false });
+  expect(await thrown(letter('letter-bots-off'))).toThrow('groupBots');
+  await pc.core.settings.set({ groupBots: true });
+  await pcOwner.call('agents.accounts.set', { grants: [{ accountId, agentIds: [] }] });
+  expect(await thrown(letter('letter-restricted'))).toThrow('account');
+  await pcOwner.call('agents.accounts.set', { grants: [] });
+  await pcOwner.call('projects.archive', { projectId: notes.id });
+  expect(await thrown(letter('letter-archived'))).toThrow('not an open project');
+  expect(filed()).toBe(before);
 }, 30_000);
 
 /** Ada's subagents on: a mochi delegates only with them on, here as on another machine. */

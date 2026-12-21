@@ -362,7 +362,13 @@ The machine that runs the child decides, through the same **Conversations from o
 off the spawn is refused with the settings card to propose, and a letter from
 the parent is refused too. Stops, result pages and reports always pass. The
 parent's own gates apply first: subagents on and unpaused, the owner's
-any-model rule. A mochi's subagents run on its own machine only.
+any-model rule.
+
+A personal mochi also needs **Mochis from other machines** (`groupBots`) on
+there, and names an open project of that machine with `--project`. That machine
+checks both, and its account grants, at the start and on every letter to the
+subagent (`GroupBotHost.mochiProject`), so turning the switch off, archiving the
+project or withdrawing the account ends its instructions at once.
 
 Without `--model`, `--effort` or `--speed`, the child runs on the parent's
 provider and model (or the named `--profile`) there, at the parent's level when

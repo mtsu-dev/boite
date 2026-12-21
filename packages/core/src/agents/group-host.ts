@@ -385,10 +385,10 @@ export class GroupBotHost {
 
   /**
    * The project here a personal mochi of `peer` delegates a subagent to
-   * (`delegation.start` with `mochi`), checked when the request arrives and
-   * again before the thread is made: `groupBots` on, `peer` in the group, the
-   * mochi's lease from its own thread, and `project` an open project here by
-   * its id or its exact name, never a fallback.
+   * (`delegation.start` with `mochi`), checked when the request arrives, again
+   * before the thread is made and on each letter to it: `groupBots` on,
+   * `peer` in the group, the mochi's lease from its own thread, and `project`
+   * an open project here by its id or its exact name, never a fallback.
    */
   mochiProject(peer: CoordinationPeer, parentThreadId: string, project: string | undefined, accountId?: string): ProjectId {
     if (!this.allowed()) throw refused(GROUP_BOTS_OFF);

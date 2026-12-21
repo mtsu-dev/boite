@@ -161,7 +161,9 @@ worktree.
 - A mochi has its own Allow subagents switch, in its settings. Its children
   use only the accounts its [Account access](mochis.md) allows.
 - A child can run on another machine of your group only while that machine's
-  Conversations from other machines switch is on.
+  Conversations from other machines switch is on. A mochi's child also needs
+  Mochis from other machines on there. With a switch off, its parent can stop
+  the child but no longer send it instructions.
 
 ## Going further
 
