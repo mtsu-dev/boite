@@ -617,12 +617,11 @@ export class Models {
         this.saveModels();
       } catch (error) {
         pending.error = error;
-        if (client !== this.ctx.client) return;
+        if (client !== this.ctx.client || this.probeRequests.get(key) !== pending) return;
         // The account or the descriptors changed while the agent answered: the
         // core refused a stale list, and the next look asks again.
         if (epoch !== this.epochOf(providerId, accountId)) {
-          // Unless a look since asked again and holds the attempt.
-          if (this.probeRequests.get(key) === pending) this.probeAttempts.delete(key);
+          this.probeAttempts.delete(key);
         }
         else if (pending.reportFailure) this.ctx.fail(error);
         // Discovery also runs when the composer mounts, before any user action.

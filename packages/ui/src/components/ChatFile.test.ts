@@ -420,7 +420,7 @@ test('an image artifact shows its blur preview and loading skeleton until the co
   flushSync();
   const box = query<HTMLElement>('[data-testid=artifact-open-original]');
   expect(box.style.aspectRatio).toBe('1200 / 800');
-  expect(box.getAttribute('aria-label')).toContain(file.name);
+  expect(box.getAttribute('aria-label')).toBe('View capture.png at full size');
   expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', file.id, undefined, false, 576);
   expect(query('[data-testid=artifact-blur]').getAttribute('src')).toBe('data:image/png;base64,THUMB');
   expect(document.querySelector('[data-testid=image-skeleton]')).not.toBeNull();
@@ -430,4 +430,7 @@ test('an image artifact shows its blur preview and loading skeleton until the co
   flushSync();
   expect(document.querySelector('[data-testid=image-skeleton]')).toBeNull();
   expect(document.querySelector('[data-testid=artifact-blur]')).toBeNull();
+  readArtifact.mockResolvedValueOnce({ ok: true, value: { ...file, url: '' } });
+  box.click();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=image-viewer-notice]')).not.toBeNull());
 });

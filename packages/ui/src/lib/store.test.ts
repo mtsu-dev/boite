@@ -1781,11 +1781,12 @@ describe('Store', () => {
 
   test('a disconnect releases the pending model spinner and a picker waits for hello', async ({ store, client }) => {
     const key = ['opencode', 'a-opencode'] as const;
-    const calls = vi.spyOn(client, 'call');
-    const read = store.probeModels(...key);
+    const calls = vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('manual refresh disconnected'));
+    const read = store.probeModels(...key, true);
     expect(store.isProbing(...key)).toBe(true);
     client.drop();
     await read;
+    expect(store.error).not.toBe('manual refresh disconnected');
     expect(store.isProbing(...key)).toBe(false);
     await store.probeModels('codex', 'a-codex', false, { look: true });
     expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(1);

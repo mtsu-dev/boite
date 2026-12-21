@@ -53,7 +53,8 @@ export class ClientEvents {
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void {
     let set = this.#handlers.get(event);
     if (!set) this.#handlers.set(event, set = new Set());
-    const erased = handler as (payload: unknown) => void;
+    // The same callback can unsubscribe and subscribe again before a queued delivery.
+    const erased = (payload: unknown) => handler(payload as RpcEvents[E]);
     // A listener joining mid-burst must only see the frames that follow its subscription.
     this.#tail = undefined;
     set.add(erased);

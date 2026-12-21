@@ -399,10 +399,9 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const keyOf = (forModel: string | null, kind: boolean | 'behind') => JSON.stringify([providerId, accountId, forModel, kind]);
     const key = keyOf(model ?? null, behind ? 'behind' : refresh === true);
     const due = () => Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane);
-    // A model-specific read can reuse an already held list. Loading a saved list here
-    // would skip the cold driver's effort discovery for a resumed goal, loop or draft.
-    const offered = () => probedModelsOf(core.providers.require(providerId).protocol, providerId, accountId);
-    if (!refresh && (model === undefined || (!changedSinceRead(providerId, accountId, lane) && offered() !== null))) {
+    // A picker can display a saved list. A resumed turn needs effort metadata
+    // confirmed by this core, even if a picker has already loaded that list.
+    if (!refresh && (model === undefined || (answered.has(lane) && !failed.has(lane) && !due()))) {
       const cached = cachedCatalog(providerId, accountId, lane);
       if (cached !== null && (model === undefined || resolveModelSelection(cached.models, model)?.model.effort !== undefined)) {
         // A stale list answers immediately while one background refresh reads the new one.
@@ -565,8 +564,10 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         throw error;
       });
     }).finally(() => {
-      if (pending.get(key) === request) pending.delete(key);
-      if (behind) asked.delete(lane);
+      if (pending.get(key) === request) {
+        pending.delete(key);
+        if (behind) asked.delete(lane);
+      }
     });
     pending.set(key, request);
     const settled = request.then(() => undefined, () => undefined).then(() => Promise.all(cleanups)).then(() => undefined, () => undefined);

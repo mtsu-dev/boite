@@ -152,6 +152,9 @@ test('ClientEvents coalesces adjacent message.delta and thread.load frames witho
 
     events.emit('message.delta', next);
     const late = vi.fn();
+    const unsubscribe = events.on('message.delta', late);
+    events.emit('message.delta', next);
+    unsubscribe();
     events.on('message.delta', late);
     events.emit('message.delta', next);
     events.flush();

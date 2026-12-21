@@ -127,17 +127,16 @@ export class MediaPreviews {
     this.#core = core;
   }
 
-  /** Bound artifact decodes together with display conversions. A bad preview never prevents a download. */
+  /** Publishing a snapshot never queues behind a reader's display conversions. */
   async artifactMeta(source: Uint8Array | Blob): Promise<{ width?: number; height?: number; preview?: string }> {
     try {
-      return await this.#displayTurn(async () => {
-        const limit = 256 * 1024;
-        const header = source instanceof Blob ? new Uint8Array(await source.slice(0, limit).arrayBuffer()) : source.subarray(0, limit);
-        const size = imageSize(Buffer.from(header).toString('base64'));
-        const bytes = source instanceof Blob ? source.size : source.length;
-        const preview = bytes <= 32 * 1024 * 1024 ? await makePreview(source) : null;
-        return { ...size, ...(preview ? { preview } : {}) };
-      });
+      const limit = 256 * 1024;
+      const header = source instanceof Blob ? new Uint8Array(await source.slice(0, limit).arrayBuffer()) : source.subarray(0, limit);
+      const size = imageSize(Buffer.from(header).toString('base64'));
+      const bytes = source instanceof Blob ? source.size : source.length;
+      if (bytes > 32 * 1024 * 1024 || this.#displaying >= DISPLAY_CONCURRENCY) return size ?? {};
+      const preview = await this.#displayTurn(() => makePreview(source));
+      return preview ? { ...size, preview } : size ?? {};
     } catch {
       return {};
     }

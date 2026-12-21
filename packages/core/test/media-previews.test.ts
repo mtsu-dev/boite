@@ -352,6 +352,9 @@ describe('deferred pictures', () => {
     try {
       expect(encode).toHaveBeenCalledTimes(2);
       expect(part.mock.calls.map(([messageId]) => messageId)).toEqual(ids.slice(0, 2));
+      // Publishing an image can still reserve its space while both slots are busy.
+      const meta = core.media.artifactMeta(Buffer.from(SHOT, 'base64'));
+      expect(await Promise.race([meta, Bun.sleep(0)])).toEqual({ width: 320, height: 180 });
       paused.resolve();
       expect((await Promise.all(requests)).every(result => result.data.length > 0)).toBe(true);
       expect(part.mock.calls.map(([messageId]) => messageId)).toEqual(ids);

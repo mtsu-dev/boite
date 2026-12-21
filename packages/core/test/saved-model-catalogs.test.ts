@@ -129,9 +129,8 @@ test('a restarted core answers the saved model list at once and reads a fresh on
   const saved = await answered(client.call('providers.probe', { providerId: 'echo', accountId }), 2000);
   expect(saved?.models).toEqual(before);
   expect(reads()).toBe(1);
-  // A request for an effort scale that was already saved need not queue behind that agent.
-  const effort = await answered(client.call('providers.probe', { providerId: 'echo', accountId, model: 'saved' }), 2000);
-  expect(effort?.models[0]?.effort?.default).toBe('high');
+  // A resumed turn needs the driver's current effort scale, even if a picker loaded yesterday's list.
+  const effort = client.call('providers.probe', { providerId: 'echo', accountId, model: 'saved' });
   // A second look while the agent still starts gets the same list, and no second agent.
   expect((await answered(client.call('providers.probe', { providerId: 'echo', accountId }), 2000))?.models).toEqual(before);
   expect(reads()).toBe(1);
@@ -139,6 +138,7 @@ test('a restarted core answers the saved model list at once and reads a fresh on
   expect(probedModelsOf('echo', 'echo', accountId)).toEqual(before);
   answer();
   expect((await fresh).models).toEqual(after);
+  expect((await effort).models).toEqual(after);
   expect((await client.call('providers.probe', { providerId: 'echo', accountId })).models).toEqual(after);
   expect(reads()).toBe(1);
 }));
@@ -235,6 +235,7 @@ test.each(['age', 'picker'])('a cached list answers at once while a %s refresh r
     const account = await client.call('accounts.add', { providerId: 'echo', label: 'Old list' });
     expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id })).models).toEqual(before);
     expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id })).models).toEqual(before);
+    expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: 'saved' })).models).toEqual(before);
     expect(reads).toBe(1);
     const now = Date.now();
     clock.mockImplementation(() => now + (trigger === 'age' ? STALE_CATALOG_MS : 5 * 60_000) + 1000);
