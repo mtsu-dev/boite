@@ -51,8 +51,8 @@ export interface BotLease {
   watched: ThreadId[];
   /** A message or action alone sends facts to the next routine. */
   touched?: ThreadId[];
-  /** Local to the host, until a lease confirms the touch or its letter expires. */
-  pendingTouches?: { id: ThreadId; until: number }[];
+  /** Local to the host, until a lease confirms the touch or its letter expires. `v` is the lease the request came with. */
+  pendingTouches?: { id: ThreadId; until: number; v?: number }[];
   /**
    * Threads `bot.start` made here that the bot's core has not listed among its
    * own yet, kept only here: a lost answer or a restart of either side must not
@@ -62,6 +62,8 @@ export interface BotLease {
   started?: ThreadId[];
   /** Threads the bot's owner or the bot took off its desk: a start of them this machine still holds is let go. */
   dropped?: ThreadId[];
+  /** When each `dropped` thread was let go, on the scale of `v`: a touch by a later request still holds. */
+  droppedAt?: number[];
   v: number;
 }
 
@@ -136,6 +138,10 @@ function checkLease(value: unknown, field = 'lease'): BotLease {
   };
   if (typeof raw.v !== 'number' || !Number.isSafeInteger(raw.v)) throw invalidParams(`${field}.v: expected an integer`);
   if (raw.all !== undefined && raw.all !== true) throw invalidParams(`${field}.all: expected true or absent`);
+  const { dropped, droppedAt } = raw;
+  if (droppedAt !== undefined && (!Array.isArray(droppedAt) || !Array.isArray(dropped) || droppedAt.length !== dropped.length || !droppedAt.every(Number.isSafeInteger))) {
+    throw invalidParams(`${field}.droppedAt: expected one integer for each id of ${field}.dropped`);
+  }
   return {
     agentId: textOf(raw.agentId, `${field}.agentId`, 160),
     threadId: textOf(raw.threadId, `${field}.threadId`, 128),
@@ -144,10 +150,17 @@ function checkLease(value: unknown, field = 'lease'): BotLease {
     ...(raw.all === true ? { all: true as const } : {}),
     watched: list(raw.watched, 'watched', 200),
     ...(raw.touched === undefined ? {} : { touched: list(raw.touched, 'touched', 200) }),
-    // A bot's core older than this field sends none.
-    ...(raw.dropped === undefined ? {} : { dropped: list(raw.dropped, 'dropped', 200) }),
+    // A bot's core older than these fields sends none.
+    ...(dropped === undefined ? {} : { dropped: list(dropped, 'dropped', 200) }),
+    ...(droppedAt === undefined ? {} : { droppedAt: droppedAt as number[] }),
     v: raw.v,
   };
+}
+
+/** Whether the bot let `id` go after the request of lease `v` touched it. Without both versions, letting go wins. */
+function letGo(lease: BotLease, id: ThreadId, v: number | undefined): boolean {
+  const index = lease.dropped?.indexOf(id) ?? -1;
+  return index >= 0 && (lease.droppedAt?.[index] ?? Infinity) > (v ?? -Infinity);
 }
 
 function subscriptions(lease: BotLease): ThreadId[] {
@@ -295,8 +308,8 @@ export class GroupBotHost {
   /** A lease the bot's core sent, still watching the threads it started here that the bot does not list yet. */
   #kept(saved: BotLease | undefined, sent: BotLease): BotLease {
     const started = (saved?.started ?? []).filter(id => !sent.watched.includes(id) && !(sent.dropped ?? []).includes(id) && !this.#purged(id));
-    const unconfirmed = sent.all && saved?.pendingTouches?.filter(({ id }) => !sent.watched.includes(id) && !sent.touched?.includes(id)
-      && !sent.dropped?.includes(id) && !this.#purged(id));
+    const unconfirmed = sent.all && saved?.pendingTouches?.filter(({ id, v }) => !sent.watched.includes(id) && !sent.touched?.includes(id)
+      && !letGo(sent, id, v) && !this.#purged(id));
     return {
       ...sent,
       ...(started.length ? { watched: [...sent.watched, ...started].slice(-200), started } : {}),
@@ -321,23 +334,23 @@ export class GroupBotHost {
     return now?.threadId === lease.threadId && thread && this.#inScope(now, thread) ? thread : null;
   }
 
-  #steward(peer: CoordinationPeer, lease: BotLease): Steward {
+  #steward(peer: CoordinationPeer, lease: BotLease, v: number): Steward {
     return {
       agentId: lease.agentId, name: lease.name, projectIds: this.scope(lease),
       by: () => `${lease.name}, a personal mochi on ${peer.name}`,
       log: { residentAgentId: lease.agentId, machine: peer.name },
-      follow: threadId => this.#touch(peer.coreId, lease.agentId, threadId),
+      follow: threadId => this.#touch(peer.coreId, lease.agentId, threadId, v),
     };
   }
 
-  /** Keep even an immediate reply, before the next lease arrives from the sender. */
-  #touch(coreId: string, agentId: string, threadId: ThreadId): void {
+  /** Keep even an immediate reply, before the next lease arrives from the sender. `v` is the request's own lease, older than the saved one when they crossed. */
+  #touch(coreId: string, agentId: string, threadId: ThreadId, v: number): void {
     const leases = this.leases(coreId);
     const lease = leases[agentId];
-    if (!lease || lease.watched.includes(threadId) || lease.touched?.includes(threadId)) return;
+    if (!lease || lease.watched.includes(threadId) || lease.touched?.includes(threadId) || letGo(lease, threadId, v)) return;
     if (!lease.all) return this.#watch(coreId, agentId, threadId);
     const touched = [...(lease.touched ?? []), threadId].slice(-200);
-    const pendingTouches = [...(lease.pendingTouches ?? []).filter(t => touched.includes(t.id)), { id: threadId, until: Date.now() + RESIDENT_LETTER_TTL_MS }];
+    const pendingTouches = [...(lease.pendingTouches ?? []).filter(t => touched.includes(t.id)), { id: threadId, until: Date.now() + RESIDENT_LETTER_TTL_MS, v }];
     this.#saveLeases(coreId, { ...leases, [agentId]: { ...lease, touched, pendingTouches } });
   }
 
@@ -409,7 +422,7 @@ export class GroupBotHost {
       case 'bot.act': {
         const lease = this.#take(peer, raw.lease);
         const target = this.#target(peer, lease, raw.target, 'bot.act');
-        await this.#core.workforce.projects.perform(this.#steward(peer, lease), target, {
+        await this.#core.workforce.projects.perform(this.#steward(peer, lease, (raw.lease as BotLease).v), target, {
           action: raw.action as never,
           ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
           ...(typeof raw.project === 'string' ? { project: raw.project } : {}),
@@ -422,7 +435,7 @@ export class GroupBotHost {
       case 'bot.answer': {
         const lease = this.#take(peer, raw.lease);
         const target = this.#target(peer, lease, raw.target, 'bot.answer');
-        this.#core.workforce.projects.answerAs(this.#steward(peer, lease), target, {
+        this.#core.workforce.projects.answerAs(this.#steward(peer, lease, (raw.lease as BotLease).v), target, {
           questionId: textOf(raw.questionId, 'bot.answer.questionId', 128),
           optionIds: optionIdsOf(raw.optionIds),
           ...(raw.text === undefined || raw.text === '' ? {} : { text: textOf(raw.text, 'bot.answer.text', 12_000) }),
@@ -433,7 +446,7 @@ export class GroupBotHost {
       case 'bot.send': {
         const lease = this.#take(peer, raw.lease);
         const target = this.#target(peer, lease, raw.target, 'bot.send');
-        const letter = this.#letter(peer, lease, target, textOf(raw.text, 'bot.send.text', 12_000), textOf(raw.id, 'bot.send.id', 100));
+        const letter = this.#letter(peer, lease, (raw.lease as BotLease).v, target, textOf(raw.text, 'bot.send.text', 12_000), textOf(raw.id, 'bot.send.id', 100));
         // A retry after an unwatch leaves the thread off the desk: the sender follows only what this lease still holds.
         const now = this.leases(peer.coreId)[lease.agentId];
         const followed = now?.watched.includes(target.id) === true || now?.touched?.includes(target.id) === true;
@@ -481,7 +494,7 @@ export class GroupBotHost {
    * the user's. It waits in the inbox only while `covers` still holds; the id
    * the bot's core chose makes a retry deliver it once.
    */
-  #letter(peer: CoordinationPeer, lease: BotLease, target: ThreadSummary, text: string, id: string): AgentLetter {
+  #letter(peer: CoordinationPeer, lease: BotLease, v: number, target: ThreadSummary, text: string, id: string): AgentLetter {
     if (target.archived) throw refused(`bot.send.target: ${target.id} is archived; unarchive it first`, { field: 'target' });
     const now = Date.now();
     const project = target.projectId === null ? null : this.#core.journal.getProject(target.projectId);
@@ -489,7 +502,7 @@ export class GroupBotHost {
       origin: 'resident', id, from: { coreId: peer.coreId, threadId: lease.threadId, title: lease.name.slice(0, 200), machine: peer.name, resources: '', status: 'idle', mode: 'brief' },
       to: { coreId: this.#core.coordination.card().coreId, threadId: target.id }, toTitle: target.title.slice(0, 200), ...(project ? { toProject: project.name.slice(0, 200) } : {}),
       toMachine: this.#core.info().hostname ?? 'Boite', text, replyTo: null, createdAt: now, expiresAt: now + RESIDENT_LETTER_TTL_MS, status: 'received', error: null,
-    }, () => this.#touch(peer.coreId, lease.agentId, target.id));
+    }, () => this.#touch(peer.coreId, lease.agentId, target.id, v));
     if (kept.from.coreId !== peer.coreId || kept.from.threadId !== lease.threadId || kept.to.threadId !== target.id || kept.text !== text) throw refused('bot.send.id: already used for different content', { field: 'id' });
     return kept;
   }

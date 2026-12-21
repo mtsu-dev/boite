@@ -1278,8 +1278,10 @@ hides the follow and discards its pending facts. The follow resumes when the
 thread returns to scope unless explicitly unwatched. Restoring a deleted thread
 refreshes its row. A permanent purge ends the follow. The host names the
 receiving mochis on each desk row, separately from legacy rows. Unconfirmed touches
-last at most as long as a letter. Legacy leases remain restricted to their
-original project ids.
+last at most as long as a letter. Each carries the version of the lease its
+request came with, and each unwatch its own (`droppedAt`), so the later of the
+two wins even when the answer to the letter was lost. Legacy leases remain
+restricted to their original project ids.
 
 Use `boite thread new <machine>/<project> <brief>` for a conversation.
 Address it as `<machine>/<thread-id>`. Use `boite mochi watch` or `unwatch`

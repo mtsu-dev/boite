@@ -369,7 +369,8 @@ test('unconfirmed subscriptions survive a lease sync during an undoable deletion
   } });
   for (const threadId of [ledger, letter]) await pcOwner.call('threads.remove', { threadId });
   await group.sync(pcId);
-  expect(host.leases(deskId)[agent().id]).toMatchObject({ watched: [ledger], started: [ledger], touched: [letter] });
+  // `started` goes as soon as the desk lists the thread, which a background sync may have done already.
+  expect(host.leases(deskId)[agent().id]).toMatchObject({ watched: [ledger], touched: [letter] });
   for (const threadId of [ledger, letter]) await pcOwner.call('threads.restore', { threadId });
   await group.sync(pcId);
   expect(group.desk(agent())).toMatchObject([{ threadId: ledger, origin: 'started' }]);
@@ -471,12 +472,15 @@ test('a letter to another machine and its follow commit together, and a retry re
   db.exec('DROP TRIGGER fail_touch');
   // The answer of the first send is lost: its retry still puts the thread on the desk.
   const request = desk.core.coordination.request.bind(desk.core.coordination);
-  desk.core.coordination.request = (async (...args: Parameters<typeof request>) => {
-    const reply = await request(...args);
-    if (args[1] !== 'bot.send') return reply;
-    desk.core.coordination.request = request;
-    throw new Error('the answer was lost');
-  }) as typeof request;
+  const lose = (what: 'letter' | 'answer') => {
+    desk.core.coordination.request = (async (...args: Parameters<typeof request>) => {
+      if (args[1] !== 'bot.send') return await request(...args);
+      desk.core.coordination.request = request;
+      if (what === 'answer') await request(...args);
+      throw new Error(`the ${what} was lost`);
+    }) as typeof request;
+  };
+  lose('answer');
   expect(await thrown(send('retry'))).toThrow('the answer was lost');
   expect(group.desk(agent())).toEqual([]);
   const sent = await send('retry');
@@ -489,6 +493,31 @@ test('a letter to another machine and its follow commit together, and a retry re
   await send('again');
   expect(lease().touched).toContain(ledger);
   expect(group.desk(agent())).toMatchObject([{ threadId: ledger, origin: 'touched' }]);
+  // So is one whose answer is lost: the unwatch before it does not undo its follow, at the next lease or at its retry.
+  group.unfollow(agent().id, pcId, ledger);
+  lose('answer');
+  expect(await thrown(send('after'))).toThrow('the answer was lost');
+  await group.sync(pcId);
+  expect(lease().touched).toContain(ledger);
+  await send('after');
+  expect(group.desk(agent())).toMatchObject([{ threadId: ledger, origin: 'touched' }]);
+  // An unwatch after the lost answer wins over the letter's retry.
+  group.unfollow(agent().id, pcId, ledger);
+  lose('answer');
+  expect(await thrown(send('last'))).toThrow('the answer was lost');
+  group.unfollow(agent().id, pcId, ledger);
+  await send('last');
+  expect(lease().touched ?? []).not.toContain(ledger);
+  expect(group.desk(agent())).toEqual([]);
+  // A letter that never arrived leaves the unwatch standing.
+  await send('followed');
+  expect(lease().touched).toContain(ledger);
+  group.unfollow(agent().id, pcId, ledger);
+  lose('letter');
+  expect(await thrown(send('unsent'))).toThrow('the letter was lost');
+  await group.sync(pcId);
+  expect(lease().touched ?? []).not.toContain(ledger);
+  expect(group.desk(agent())).toEqual([]);
 }, 30_000);
 
 test('a mochi delegates to another machine only with an explicit project there, checked by that machine against groupBots and groupThreads', async () => {

@@ -27,7 +27,8 @@ export const USAGE = `usage: boite <command> [args] [--json]
   projects add <folder>          add an existing folder (--name <name>).
                                  Agents can use --machine <name> and an absolute
                                  path there with that owner's permission. Mochis
-                                 with addProjects can add and hold a local folder.
+                                 with addProjects can add a local folder as a
+                                 project.
   projects categories            the Projects view's categories
   projects category add|rename|remove|order|set|clear  changes them
   projects archive|unarchive|remove <p>

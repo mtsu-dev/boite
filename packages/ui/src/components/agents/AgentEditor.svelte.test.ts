@@ -71,6 +71,24 @@ test('archiving still asks for the stored agent name, a cancelled archive saves 
   expect(call.mock.calls[1]![1]).toMatchObject({ id: profile.id, expectedRevision: 2, value: { name: 'Renamed Mira', status: 'archived' } });
 });
 
+test('an edit sends back the projects an older Boite still holds for the mochi, and a mochi without any sends none', async () => {
+  for (const projectIds of [['p-notes', 'core-b/p-ledger'], []]) {
+    const record = { ...profile, projectIds };
+    const { call, view } = viewOf(record, { accounts: [], providerOf: () => undefined, projects: [] });
+    mounted = mount(AgentEditor, { target: document.body, props: { view, record, embedded: true, ondone() {}, oncancel() {} } });
+    await settle();
+    const name = document.querySelector<HTMLInputElement>('[data-testid="agent-name"]')!;
+    name.value = 'Renamed Mira';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    name.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+    expect(call).toHaveBeenCalledOnce();
+    expect((call.mock.calls[0]![1] as { value: AgentProfile }).value.projectIds).toEqual(projectIds.length ? projectIds : undefined);
+    await unmount(mounted);
+    mounted = undefined;
+  }
+});
+
 test('an imported picture is stored on the agent machine, worn and saved in place of the robot; the dice bring a robot back', async () => {
   const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
   // The owner's editor also lists the mochi's connectors: none here, and no change to follow.

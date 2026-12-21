@@ -27,6 +27,8 @@ const NAMES = 'group-bots:names:';
 const FOLLOW = 'group-bots:follow:';
 /** Threads of other machines the owner or the bot took off a bot's desk, as `<core-id>/<thread-id>`, newest last. */
 const DROPPED = 'group-bots:dropped:';
+/** The lease version each thread of `DROPPED` was let go at. */
+const DROPPED_AT = 'group-bots:dropped-at:';
 /** The machines the last sync gave a lease to: one that loses every lease hears it once. */
 const LEASED = 'group-bots:leased';
 /** How long a request to another machine may take before it counts as unreachable. */
@@ -133,7 +135,8 @@ export class GroupBots {
     }
     // Taken off the desk on purpose: a thread it started there that machine still holds for it stays off.
     const dropped = this.#dropped(agent.id).flatMap(key => { const pair = remoteGrant(key); return pair?.coreId === coreId ? [pair.projectId] : []; });
-    return { agentId: agent.id, threadId, name: agent.name, projectIds: [], all: true, watched: watched.slice(-200), ...(touched.length ? { touched: touched.slice(-200) } : {}), ...(dropped.length ? { dropped } : {}), v };
+    const at = this.#droppedAt(agent.id);
+    return { agentId: agent.id, threadId, name: agent.name, projectIds: [], all: true, watched: watched.slice(-200), ...(touched.length ? { touched: touched.slice(-200) } : {}), ...(dropped.length ? { dropped, droppedAt: dropped.map(id => at[`${coreId}/${id}`] ?? v) } : {}), v };
   }
 
   /** Send new and retired leases and name changes to group members. */
@@ -187,9 +190,12 @@ export class GroupBots {
   }
 
   #dropped(agentId: string): string[] { return (this.#core.journal.getSetting(`${DROPPED}${agentId}`) as string[] | undefined) ?? []; }
-  #writeDropped(agentId: string, keys: string[]): void {
-    if (keys.length === 0) this.#core.journal.deleteSetting(`${DROPPED}${agentId}`);
-    else {
+  #droppedAt(agentId: string): Record<string, number> { return (this.#core.journal.getSetting(`${DROPPED_AT}${agentId}`) as Record<string, number> | undefined) ?? {}; }
+  #writeDropped(agentId: string, keys: string[], at = this.#droppedAt(agentId)): void {
+    if (keys.length === 0) {
+      this.#core.journal.deleteSetting(`${DROPPED}${agentId}`);
+      this.#core.journal.deleteSetting(`${DROPPED_AT}${agentId}`);
+    } else {
       const counts = new Map<string, number>();
       const kept = keys.toReversed().filter(key => {
         const machine = key.split('/')[0]!;
@@ -198,6 +204,7 @@ export class GroupBots {
         return count <= 200;
       });
       this.#core.journal.setSetting(`${DROPPED}${agentId}`, kept.reverse());
+      this.#core.journal.setSetting(`${DROPPED_AT}${agentId}`, Object.fromEntries(kept.flatMap(key => at[key] === undefined ? [] : [[key, at[key]]])));
     }
   }
 
@@ -232,8 +239,9 @@ export class GroupBots {
       if (pending.agentId === agentId && pending.coreId === coreId) pending.removed.add(threadId);
     }
     const key = `${coreId}/${threadId}`;
-    const dropped = this.#dropped(agentId);
-    if (!dropped.includes(key)) { this.#writeDropped(agentId, [...dropped, key]); this.#schedule(coreId, SYNC_MS); }
+    // Dated again even when already off the desk: a letter whose answer was lost may have put it back on that machine's side.
+    this.#writeDropped(agentId, [...this.#dropped(agentId).filter(entry => entry !== key), key], { ...this.#droppedAt(agentId), [key]: nextBotVersion(this.#core) });
+    this.#schedule(coreId, SYNC_MS);
     const follows = this.#follows(agentId);
     if (!follows[key]) return false;
     this.#forget(agentId, coreId, threadId, follows);

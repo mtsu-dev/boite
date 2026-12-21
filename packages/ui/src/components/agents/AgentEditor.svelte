@@ -213,7 +213,9 @@
       const unchanged = (r: AgentProfile, now: AgentProfile) => fields(now) === fields(r) || now.revision > r.revision && fields(now) === fields({ ...r, name: nameRead, status: statusRead });
       const rebase = !!latest && !!base && unchanged(base, latest);
       const version = base ? { id: base.id, expectedRevision: (rebase ? latest! : base).revision } : {};
-      return { ...version, value: { name, domain, instructions, avatar: avatar(), selection: creating || !rebase ? selection : latest!.selection, status, ...(creating && rights ? { rights } : {}) } };
+      // A machine on an older Boite reads a save without them as a mochi whose projects were all removed.
+      const projectIds = (rebase ? latest! : base)?.projectIds;
+      return { ...version, value: { name, domain, instructions, avatar: avatar(), selection: creating || !rebase ? selection : latest!.selection, status, ...(projectIds?.length ? { projectIds: [...projectIds] } : {}), ...(creating && rights ? { rights } : {}) } };
     });
   }
   async function create() {
