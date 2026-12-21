@@ -541,3 +541,34 @@ test('their rules are counted as the merged AGENTS.md would hold them: one chara
     expect(plan.rules).toEqual({ characters, max: 32_000, shared: 2, split });
   }
 });
+
+test('remote accesses change hands with their token, a shared name takes its old mochi\'s name, more than four refuse the merge, and the undo gives them back', async () => {
+  const { h, owner } = await start();
+  await owner.call('settings.set', { remoteAccess: true });
+  const ada = await mochi(h, owner, 'Ada');
+  const bob = await mochi(h, owner, 'Bob');
+  const add = async (agentId: string, name: string) => owner.call('agents.remote.save', { value: { agentId, name, enabled: true, notifyUrl: null, onReply: false } });
+  const adaBot = await add(ada.id, 'Bot');
+  const bobBot = await add(bob.id, 'Bot');
+  for (const name of ['Two', 'Three', 'Four']) await add(ada.id, name);
+  const crowded = await owner.call('agents.merge.preview', { agentIds: [ada.id, bob.id], into: ada.id });
+  expect(crowded.plan!.problems).toEqual([{ kind: 'remote', count: 5, max: 4 }]);
+  const four = h.core.workforce.records.list('remote').find(access => access.name === 'Four')!;
+  await owner.call('agents.remote.remove', { accessId: four.id });
+  expect((await owner.call('agents.merge.preview', { agentIds: [ada.id, bob.id], into: ada.id })).plan!.problems).toEqual([]);
+
+  const { agentId } = await owner.call('agents.merge', { agentIds: [ada.id, bob.id], into: ada.id, name: 'Both' });
+  const owned = () => Object.fromEntries(h.core.workforce.records.list('remote').map(access => [access.id, [access.agentId, access.name]]));
+  expect(owned()[adaBot.access.id]).toEqual([agentId, 'Bot']);
+  expect(owned()[bobBot.access.id]).toEqual([agentId, 'Bot (Bob)']);
+  const status = await fetch(new URL(bobBot.access.endpointPath, h.url.replace(/^ws/, 'http')), {
+    method: 'POST', headers: { authorization: `Bearer ${bobBot.token!}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mochi_status', arguments: {} } }),
+  });
+  expect(status.status).toBe(200);
+  expect(JSON.stringify(await status.json())).toContain('Both');
+
+  await owner.call('agents.merge.undo', { agentId });
+  expect(owned()[adaBot.access.id]).toEqual([ada.id, 'Bot']);
+  expect(owned()[bobBot.access.id]).toEqual([bob.id, 'Bot']);
+});

@@ -279,7 +279,7 @@ these routes is signed and sealed as on the tailnet, with TLS instead of
 WireGuard under it. Requests Funnel hands over come from loopback, marked
 `Tailscale-Funnel-Request` with the sender in `X-Forwarded-For`, both set by
 tailscaled: the refusal quota counts them under that sender
-(`strangerAddress` in `server.ts`).
+(`strangerAddress` in `server/trusted-proxies.ts`).
 
 The journal keeps `contacts:funnel`, the loopback targets the mounts may
 proxy to, while they may be up. An invitation holds the mounts until its

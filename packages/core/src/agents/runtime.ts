@@ -250,6 +250,7 @@ export class AgentRuntime {
     const take = (at: number | null) => { if (at !== null && at < earliest) earliest = at; };
     take(this.#store.routines.nextTickAt(now));
     take(this.#store.triggers.nextTickAt(now));
+    take(this.#store.remote.nextTickAt(now));
     take(this.#store.memory.nextTickAt(now));
     take(this.#store.apart.nextTickAt(now));
     take(this.#store.projects.nextTickAt(now));
@@ -689,6 +690,7 @@ export class AgentRuntime {
     if (this.#closed || this.#core.stopping || this.#core.journal.isClosed()) return;
     this.#store.routines.tick();
     this.#store.triggers.tick();
+    this.#store.remote.tick();
     this.#store.memory.tick();
     this.#store.apart.tick();
     this.#store.projects.tick();

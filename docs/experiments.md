@@ -15,6 +15,7 @@ Look at the machine name before changing a setting for its agents.
 | [Raw audio](voice.md) sends a voice note to a model that accepts audio. | [Incidents](panel.md#incidents) lets you and your agents track problems by project. |
 | [Project categories](#project-categories) sorts your projects into folds you name, in the custom order. | [Dexter pointer](#dexter-pointer), in Boite Dev on Linux, moves the mouse of an agent's desktop through a Dexter-1 server. |
 | | [Panel apps](panel.md#panel-apps) lets you ask for a custom app in its own tab. |
+| | [Remote access](mochis.md#remote-access) lets an outside agent talk to one mochi and hear back by webhook. |
 
 ## Where they exist
 

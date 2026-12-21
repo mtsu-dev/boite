@@ -240,6 +240,7 @@ export class BotMoves {
     return {
       triggers: this.#store.records.list('trigger').filter(trigger => trigger.agentId === id).length,
       mailboxes: this.#store.mail.list(id).length,
+      remote: this.#store.records.list('remote').filter(access => access.agentId === id).length,
       connectors: this.#core.mcp.list().servers.filter(server => server.agents !== undefined && Object.hasOwn(server.agents, id)).length,
       decisions: this.#store.decisions.records(id).length,
       threads: desk.size,
@@ -600,6 +601,7 @@ export class BotMoves {
         for (const routine of this.#store.records.list('routine').filter(r => r.agentId === agent.id)) this.#store.records.remove('routine', routine.id);
         for (const session of this.#store.records.list('session').filter(s => s.agentId === agent.id)) this.#store.records.remove('session', session.id);
         this.#store.triggers.removeForAgent(agent.id);
+        this.#store.remote.removeForAgent(agent.id);
         this.#store.mail.removeForAgent(agent.id);
         this.#store.records.remove('profile', agent.id);
       });
