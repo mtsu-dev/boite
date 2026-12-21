@@ -68,13 +68,13 @@ const position = () => query('[data-testid=image-viewer-position]').textContent;
 test('a plain wheel zooms the image and the reverse step fits it again', () => {
   open([item('shot.png')]);
   const image = query('[data-testid=image-viewer] img');
-  const wheel = (deltaY: number) => {
-    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY });
+  const wheel = (deltaY: number, deltaX = 0) => {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY, deltaX });
     image.dispatchEvent(event);
     flushSync();
     expect(event.defaultPrevented).toBe(true);
   };
-  wheel(-100);
+  wheel(-100, 0.5);
   expect(zoomLabel()).toBe('125%');
   wheel(100);
   expect(zoomLabel()).toBe('100%');
@@ -119,6 +119,9 @@ test('the arrows, the keys and the counter walk the gallery, a video plays in pl
   expect(position()).toBe('3 of 3');
   const video = query<HTMLVideoElement>('[data-testid=image-viewer] video');
   expect([video.getAttribute('src'), video.controls, video.playsInline]).toEqual(['blob:clip', true, true]);
+  query<HTMLButtonElement>('[data-testid=image-viewer-close]').focus();
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(video);
   expect(document.querySelector('button[aria-label="Zoom in"]')).toBeNull();
   expect(query<HTMLButtonElement>('[data-testid=image-viewer-next]').disabled).toBe(true);
   query<HTMLButtonElement>('[data-testid=image-viewer-previous]').click(); flushSync();

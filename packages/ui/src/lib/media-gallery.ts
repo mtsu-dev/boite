@@ -101,8 +101,14 @@ async function clipboardPng(item: MediaItem): Promise<Blob> {
   // on file tickets, and a displayed cross-origin image would taint a canvas.
   const image = new Image();
   image.crossOrigin = 'anonymous';
-  image.src = item.load ? await item.load() : item.src;
-  await image.decode();
+  image.src = item.src;
+  try { await image.decode(); }
+  catch (error) {
+    // Only ask the owner for a new address if the displayed one expired.
+    if (!item.load) throw error;
+    image.src = await item.load();
+    await image.decode();
+  }
   const canvas = document.createElement('canvas');
   canvas.width = image.naturalWidth;
   canvas.height = image.naturalHeight;

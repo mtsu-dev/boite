@@ -45,6 +45,7 @@
     if (!ready || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
     const key = event.key.toLowerCase();
     if (key !== 's' && !(key === 'c' && ready.kind === 'image' && canCopy)) return;
+    if (key === 'c' && window.getSelection()?.toString()) return;
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat) pick(key === 's' ? 'download' : 'copy-image');
@@ -64,7 +65,7 @@
       if (image) { await copyMediaImage(current); copied = true; }
       else copied = await copyText(current.name) || copyByCommand(current.name);
     } catch { /* Report a denied write in the viewer. */ }
-    if (current === ready) notice = copied ? strings.chat.copied : strings.media.copyFailed;
+    if (ready?.src === current.src) notice = copied ? strings.chat.copied : strings.media.copyFailed;
   }
 
   $effect(() => {

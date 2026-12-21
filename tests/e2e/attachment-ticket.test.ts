@@ -50,6 +50,8 @@ test('the attachment viewer reads an original URL on desktop and phone with eith
           await page.click('[data-testid=image-open]');
           const viewer = '[data-testid=image-viewer] img';
           await page.waitFor(`document.querySelector('${viewer}')?.naturalWidth === 192`);
+          expect(await page.evaluate(`getComputedStyle(document.querySelector('[data-testid=image-open] img')).filter`)).toContain('blur(');
+          expect(await page.evaluate(`getComputedStyle(document.querySelector('${viewer}')).filter`)).toBe('none');
           const original = await page.evaluate<string>(`document.querySelector('${viewer}').src`);
           expect(original).toStartWith(simulated ? 'blob:' : `${core.url}/file/`);
           if (simulated) expect(await page.evaluate(`fetch(${JSON.stringify(original)}).then(response => response.arrayBuffer()).then(buffer => buffer.byteLength)`)).toBe(picture.length);
@@ -73,7 +75,7 @@ test('the attachment viewer reads an original URL on desktop and phone with eith
           })()`)).toEqual([192, 192]);
           await page.click('[data-testid=image-viewer-close]');
           await page.waitFor(`!document.querySelector('${viewer}')`);
-          expect(await page.evaluate(`getComputedStyle(document.querySelector('#app > .app')).filter`)).toBe('none');
+          expect(await page.evaluate(`getComputedStyle(document.querySelector('[data-testid=image-open] img')).filter`)).toBe('none');
         }
       } finally { await page.close(); }
     }

@@ -94,6 +94,7 @@
     index = next;
     settling = false;
     lastTap = null;
+    lastWheel = -Infinity;
     natural = { width: 0, height: 0 };
     view = FITTED;
     pull = { x: 0, y: 0 };
@@ -244,19 +245,25 @@
     dismiss();
   }
 
+  let lastWheel = -Infinity;
+  let horizontal = false;
   function wheel(event: WheelEvent): void {
     if (!isImage) return;
     event.preventDefault();
     if (pointers.size || contextMenu.current) return;
     const focus = fromCentre(event.clientX, event.clientY);
-    // A trackpad pinch already supplies intermediate frames. Ease discrete
-    // wheel steps, and keep two-axis scrolling available for panning.
+    // Keep the dominant axis for the gesture. A trackpad drifts by fractions
+    // of a pixel and can send a vertical-only event mid-pan.
+    if (event.timeStamp - lastWheel > 180) horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    lastWheel = event.timeStamp;
+    // A trackpad pinch already supplies intermediate frames.
     if (event.ctrlKey) {
       settling = false;
       view = bounded(zoomAround(view, wheelScale(view.scale, event), focus), fitted, viewport);
-    } else if (event.deltaX || event.shiftKey) {
+    } else if (horizontal || event.shiftKey) {
       settling = false;
-      view = bounded({ ...view, x: view.x - event.deltaX, y: view.y - event.deltaY }, fitted, viewport);
+      const dx = event.shiftKey ? event.deltaX || event.deltaY : event.deltaX;
+      view = bounded({ ...view, x: view.x - dx, y: view.y - (event.shiftKey ? 0 : event.deltaY) }, fitted, viewport);
     } else {
       zoomTo(wheelScale(view.scale, event), focus);
     }
@@ -308,7 +315,7 @@
       return;
     }
     actions.shortcut(event);
-    if (isImage && ['+', '=', '-', '0'].includes(event.key)) {
+    if (isImage && !event.ctrlKey && !event.metaKey && !event.altKey && ['+', '=', '-', '0'].includes(event.key)) {
       event.preventDefault(); event.stopPropagation();
       zoomTo(event.key === '0' ? 1 : view.scale + (event.key === '-' ? -0.5 : 0.5));
       return;
@@ -344,7 +351,7 @@
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="stage" class:video={!isImage} bind:this={stage} onpointerdown={pointerdown} oncontextmenu={menu}
-    use:longPress={target => !!target.closest('img, video')} data-testid="image-viewer-stage" data-wheel-zoom={isImage ? '' : undefined}>
+    use:longPress={target => target.matches('img')} data-testid="image-viewer-stage" data-wheel-zoom={isImage ? '' : undefined}>
     <button type="button" class="backdrop" tabindex="-1" aria-label={strings.artifacts.closeImage} onclick={backdrop}></button>
     {#key index}
       {#if isImage && source}
@@ -353,7 +360,7 @@
           style:transform ontransitionend={() => settling = false} />
       {:else if !isImage && source}
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video src={source} aria-label={item.name} controls playsinline preload="metadata" class:settling style:transform ontransitionend={() => settling = false}></video>
+        <video src={source} aria-label={item.name} controls tabindex="0" playsinline preload="metadata" class:settling style:transform ontransitionend={() => settling = false}></video>
       {/if}
     {/key}
     {#if items.length > 1}
@@ -372,9 +379,16 @@
 </div>
 
 <style>
-  /* Blur the workspace itself. The viewer lives beside it, so zooming or
-     opening the shared context menu never filters the picture or the menu. */
-  :global(body.viewing-media #app > .app) { filter: blur(9px); }
+  /* A single window-sized filter redraws during every zoom and streamed
+     answer. Soften text where it paints and blur the individual surfaces.
+     The viewer and the shared context menu live outside the workspace. */
+  :global(body.viewing-media #app > .app) {
+    -webkit-text-fill-color: transparent;
+    text-shadow: 0 0 16px currentColor;
+    opacity: 0.8;
+  }
+  :global(body.viewing-media #app > .app :is(img, video, canvas, svg, iframe, .bubble, .composer)),
+  :global(body.viewing-media #app > :is(.notify-corner, [data-region=tour])) { filter: blur(8px); }
   .viewer {
     --edge: 16px;
     --tool: var(--control);

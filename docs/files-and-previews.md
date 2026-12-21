@@ -57,8 +57,8 @@ most 512 MB.
 - Roll the wheel over a detail to zoom in or out, then drag to move around.
   Double-click or double-tap to zoom in and back out. On a phone you can also
   pinch. Click the percentage or press 0 to fit the picture again.
-- Right-click the picture or video, press and hold it, or open **Media actions**
-  to download the original or copy the file name. **Copy image** copies the
+- Right-click a picture or video, press and hold a picture, or open **Media
+  actions** to download the original or copy the file name. **Copy image** copies the
   whole picture, even when zoomed in, on devices that support it. Use Ctrl+C
   to copy the picture and Ctrl+S to download it (Command on Mac).
 - A PDF has an inline preview while Chat files and previews is on (below):
