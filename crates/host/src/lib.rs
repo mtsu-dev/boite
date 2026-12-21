@@ -18,4 +18,5 @@ pub mod server;
 pub use client::{Child, Host, Output};
 pub use command::{Finished, command, locate};
 pub use frame::{ChildId, Exit, Load, Spec, Status};
+pub use os::private_folder;
 pub use server::AHEAD;

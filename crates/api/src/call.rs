@@ -22,11 +22,14 @@ pub const AGENT: Callers = 2;
 /// Something the core tells its clients. The payload is the event.
 pub trait Event: Serialize {
     const NAME: &'static str;
+    /// Who may hear it besides the owner.
+    const HEARERS: Callers;
 
     fn audience(&self) -> Audience;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whom an event is for. It is also what a client watches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Audience {
     Everyone,
     /// The clients that have this conversation open.
@@ -48,11 +51,13 @@ macro_rules! methods {
     )+};
 }
 
-/// Declares which payloads are events, and who hears them: `Payload = "wire.name", |event| Audience;`
+/// Declares which payloads are events, whom each is for and who may hear it:
+/// `Payload = "wire.name", |event| Audience, CALLERS;`
 macro_rules! events {
-    ($($(#[$doc:meta])* $payload:ty = $wire:literal, |$event:pat_param| $audience:expr;)+) => {$(
+    ($($(#[$doc:meta])* $payload:ty = $wire:literal, |$event:pat_param| $audience:expr, $hearers:expr;)+) => {$(
         impl $crate::Event for $payload {
             const NAME: &'static str = $wire;
+            const HEARERS: $crate::Callers = $hearers;
 
             fn audience(&self) -> $crate::Audience {
                 let $event = self;

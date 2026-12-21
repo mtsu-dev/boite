@@ -59,7 +59,7 @@ async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, n
     };
     let (client, outgoing) = {
         let mut hub = server.app.hub.lock();
-        let (client, outgoing) = hub.join();
+        let (client, outgoing) = hub.join(caller);
         hub.send(To::Client(client), Frame::answer(&id, &Ok(server.welcome())));
         (client, outgoing)
     };

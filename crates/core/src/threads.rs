@@ -13,6 +13,7 @@ use crate::{
     stub, turns,
 };
 use api::{
+    Audience::Watchers,
     DONE, Done, Json, ThreadId,
     accounts::Account,
     merge,
@@ -66,7 +67,7 @@ pub fn routes(routes: &mut Routes) {
 /// A row as the clients receive it.
 fn shown(row: &str, running: Option<&Running>) -> String {
     let known = running.map(|running| json!({ "load": running.load, "progress": running.progress }));
-    merge(&merge(row, stub::THREAD), &known.unwrap_or_else(|| json!({ "load": null, "progress": null })).to_string())
+    merge(&merge(stub::THREAD, row), &known.unwrap_or_else(|| json!({ "load": null, "progress": null })).to_string())
 }
 
 pub fn updated(row: &str, running: Option<&Running>) -> Updated {
@@ -101,12 +102,12 @@ fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
 }
 
 fn watch(app: &'static App, client: ClientId, asked: &ThreadParams) -> Result<()> {
-    app.hub.lock().watch(client, asked.thread_id);
+    app.hub.lock().watch(client, Watchers(asked.thread_id));
     Ok(())
 }
 
 fn unwatch(app: &'static App, client: ClientId, asked: &ThreadParams) -> Result<()> {
-    app.hub.lock().unwatch(client, asked.thread_id);
+    app.hub.lock().unwatch(client, Watchers(asked.thread_id));
     Ok(())
 }
 
@@ -118,9 +119,9 @@ fn open(app: &'static App, client: ClientId, asked: &GetParams) -> Result<()> {
     }
     let mut hub = app.hub.lock();
     if let Some(previous) = open.previous {
-        hub.unwatch(client, previous);
+        hub.unwatch(client, Watchers(previous));
     }
-    hub.watch(client, asked.thread_id);
+    hub.watch(client, Watchers(asked.thread_id));
     Ok(())
 }
 
@@ -146,7 +147,7 @@ fn get(view: &View, asked: GetParams) -> Result<Json<Snapshot>> {
         },
     };
     let row = shown(&row, view.live.get(thread));
-    Ok(Json::trusted(merge(&merge(&row, stub::SNAPSHOT), &serde_json::to_string(&opened)?)))
+    Ok(Json::trusted(merge(&merge(stub::SNAPSHOT, &row), &serde_json::to_string(&opened)?)))
 }
 
 /// Where the slash commands of a conversation are kept.
@@ -198,7 +199,7 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Json<Thread>> {
     let row = row(tx, &thread)?;
     tx.emit(&Created(row.clone()));
     if let Some(client) = tx.client.filter(|_| asked.subscribe) {
-        tx.then(move |app| app.hub.lock().watch(client, thread.id));
+        tx.then(move |app| app.hub.lock().watch(client, Watchers(thread.id)));
     }
     Ok(row)
 }
@@ -248,6 +249,7 @@ fn archive(tx: &mut Tx, ArchiveParams { thread_id, archived }: ArchiveParams) ->
     edit(tx, thread_id, |thread| {
         thread.archived = archived;
         thread.archived_at = archived.then_some(now);
+        thread.done_at = None;
     })
 }
 

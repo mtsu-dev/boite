@@ -16,7 +16,8 @@ use crate::{
     store::{Tx, View},
     stub,
 };
-use api::{Method, Request};
+use api::{Method, Request, ThreadId};
+use futures_util::FutureExt;
 use serde::Serialize;
 use serde_json::value::{RawValue, to_raw_value};
 use std::{
@@ -49,6 +50,8 @@ struct Call<'a> {
 pub struct Ctx {
     pub app: &'static App,
     pub caller: Caller,
+    /// The connection that asked.
+    pub client: ClientId,
 }
 
 impl Routes {
@@ -86,10 +89,10 @@ impl Routes {
     {
         self.add::<M>(move |call, params| {
             let (app, client, id) = (call.app, call.client, call.id.clone());
-            let work = run(Ctx { app, caller: call.caller }, params);
+            let work = AssertUnwindSafe(run(Ctx { app, caller: call.caller, client }, params)).catch_unwind();
             tokio::spawn(async move {
-                let answer = Frame::answer(&id, &work.await);
-                app.hub.lock().send(To::Client(client), answer);
+                let answer = work.await.unwrap_or_else(|_| Err(panicked(M::NAME)));
+                app.hub.lock().send(To::Client(client), Frame::answer(&id, &answer));
             });
             Ok(())
         });
@@ -111,6 +114,21 @@ impl Call<'_> {
     }
 }
 
+/// A bug in one method is an error for whoever called it, not the end of the connection.
+fn panicked(method: &str) -> Error {
+    Error::Internal(anyhow::anyhow!("{method} panicked"))
+}
+
+/// The conversation a request is about.
+fn named(params: Option<&RawValue>) -> Option<ThreadId> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Named {
+        thread_id: ThreadId,
+    }
+    serde_json::from_str::<Named>(params?.get()).ok().map(|named| named.thread_id)
+}
+
 impl App {
     /// Answers one request of a client.
     pub fn dispatch(&'static self, caller: Caller, client: ClientId, request: Request) {
@@ -121,9 +139,11 @@ impl App {
             Some(route) if !caller.may(route.callers) => {
                 Err(Error::Unauthorized(format!("{} is not for you to call.", request.method)))
             }
-            // A bug in one method is an error for whoever called it, not the end of the connection.
+            Some(_) if matches!(caller, Caller::Agent(own) if named(request.params) != Some(own)) => {
+                Err(Error::Unauthorized("An agent speaks for its own conversation only.".into()))
+            }
             Some(route) => tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
-                .unwrap_or_else(|_| Err(Error::Internal(anyhow::anyhow!("{} panicked", request.method)))),
+                .unwrap_or_else(|_| Err(panicked(&request.method))),
             None => stub::answer(&request.method)
                 .map(|answer| self.hub.lock().send(To::Client(client), call.frame(&Ok(answer)))),
         };

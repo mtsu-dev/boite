@@ -44,6 +44,11 @@ Reads and writes run where they are called and borrow what they need. They hold
 the other requests of that client, so they take milliseconds. Above 50 the log
 says so. Anything slower is a `call`.
 
+Who may call a method stands beside its name: the owner always, a paired device
+(`DEVICE`), an agent (`AGENT`). An agent speaks for its own conversation: the
+router refuses any other `threadId`. A test compares these with
+`packages/contracts/src/access.ts`.
+
 ## One change
 
 `Tx` is a transaction. Everything a change implies happens at its commit, and
@@ -57,6 +62,10 @@ nothing does if it fails:
 
 The core can stop between 3 and 4. An effect therefore never carries the only
 copy of what has to be done: it wakes something that reads the journal.
+
+An event names its `Audience`: everybody, those who have a conversation open,
+those who watch one thing. The same value is the key a client watches
+(`Tx::watch`), so a new kind of audience is one variant and no new list.
 
 ## The journal
 
@@ -72,6 +81,9 @@ the document (`schema.sql`).
 - A message is a row, its parts are others. A part is stored twice when it is
   large: `head` as a page shows it, `body` whole and compressed, read only when
   someone opens it.
+- What has to happen at a given moment is a row of `timers` (`timers.rs`), set
+  in the change that makes it necessary. One task sleeps until the next one. A
+  core that was away fires what is overdue before anybody connects.
 
 ## A turn
 
@@ -86,6 +98,14 @@ The row in `runs` says how much of the agent's output the journal has and what
 the codec needs to go on. A core that starts again asks the host which agents
 still run and continues from that byte. Text that only grows is not worth a
 write: the host keeps it until the journal has it.
+
+- One turn works in a conversation at a time, the others wait their turn. There
+  is no limit across conversations.
+- An agent stays warm after its turn. A setting that changed goes to it through
+  `Codec::adapt`, or a new process resumes its session.
+- A host that dies takes its agents with it: their turns end with the reason,
+  and the next agent brings another host.
+- A fault in one conversation ends that conversation's turn, never the core.
 
 ## Adding something
 

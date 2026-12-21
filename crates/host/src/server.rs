@@ -4,7 +4,7 @@ use crate::{
     frame::{self, ChildId, Exit, News, Order, Spec, Status, VERSION},
     os,
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use bytes::Bytes;
 use std::{
     collections::{HashMap, VecDeque},
@@ -27,7 +27,6 @@ const GRACE: Duration = Duration::from_secs(2);
 /// Serves the core of the data folder `dir`. Ends when it is told to, or once there is no core and nothing to tell one.
 pub async fn run(dir: &Path) -> Result<()> {
     let mut listener = os::Listener::bind(dir)?;
-    os::adopt_orphans();
     let (events, mut inbox) = mpsc::channel(64);
     let mut host = Host { children: HashMap::new(), core: None, cores: 0, stopping: false, events };
     // The core that started it is waiting to connect.
@@ -143,10 +142,18 @@ impl Host {
             | Order::Read { child, .. }
             | Order::Ack { child, .. }
             | Order::Kill { child, .. } => {
-                let Some(running) = self.children.get_mut(&child) else { return };
+                let Some(running) = self.children.get_mut(&child) else {
+                    if let Order::Read { .. } = order {
+                        self.tell(News::Failed { child, error: "it is gone".into() }, Bytes::new());
+                    }
+                    return;
+                };
                 match order {
                     Order::Write { at, .. } => running.write(at, body),
-                    Order::CloseInput { .. } => running.input = None,
+                    Order::CloseInput { .. } => {
+                        running.input = None;
+                        running.status.closed = true;
+                    }
                     Order::Ack { upto, .. } => running.forget(upto),
                     Order::Kill { grace, .. } => os::kill(running.status.pid, Duration::from_millis(grace)),
                     _ => {
@@ -166,6 +173,7 @@ impl Host {
     }
 
     fn spawn(&mut self, id: ChildId, spec: &Spec) -> Result<u32> {
+        ensure!(!self.stopping, "Boite is closing");
         let mut command = Command::new(&spec.program);
         command.args(&spec.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if !spec.cwd.is_empty() {
@@ -203,7 +211,7 @@ impl Host {
             let _ = events.send(Event::Exited(id, exit)).await;
         });
 
-        let status = Status { child: id, pid, received: 0, wrote: 0, exit: None };
+        let status = Status { child: id, pid, received: 0, wrote: 0, closed: false, exit: None };
         self.children.insert(
             id,
             Child { status, input: Some(input), unread: VecDeque::new(), unread_from: 0, room, followed: true },

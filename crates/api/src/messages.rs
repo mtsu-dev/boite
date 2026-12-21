@@ -1,7 +1,6 @@
 //! What is said in a conversation: messages, made of parts.
 
 use crate::{
-    AGENT,
     Audience::Watchers,
     DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     call::{events, methods},
@@ -228,11 +227,11 @@ pub enum Trigger {
 
 methods! {
     /// Messages of a conversation, older or newer than one of them.
-    List = "messages.list" (ListParams) -> Page, DEVICE | AGENT;
+    List = "messages.list" (ListParams) -> Page, DEVICE;
     /// A whole tool call, for a card whose page copy was light.
-    ToolPart = "messages.toolPart" (ToolParams) -> ToolAnswer, DEVICE | AGENT;
-    ToolOutput = "messages.toolOutput" (ToolParams) -> ToolOutputAnswer, DEVICE | AGENT;
-    ThinkingText = "messages.thinking" (PartParams) -> ThinkingAnswer, DEVICE | AGENT;
+    ToolPart = "messages.toolPart" (ToolParams) -> ToolAnswer, DEVICE;
+    ToolOutput = "messages.toolOutput" (ToolParams) -> ToolOutputAnswer, DEVICE;
+    ThinkingText = "messages.thinking" (PartParams) -> ThinkingAnswer, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -291,12 +290,12 @@ pub struct ThinkingAnswer {
 }
 
 events! {
-    Started = "message.started", |event| Watchers(event.0.head.thread_id);
+    Started = "message.started", |event| Watchers(event.0.head.thread_id), DEVICE;
     /// Text added at the end of a text or thinking part.
-    Delta = "message.delta", |event| Watchers(event.thread_id);
+    Delta = "message.delta", |event| Watchers(event.thread_id), DEVICE;
     /// A part appeared, or changed as a whole.
-    PartChanged = "message.part", |event| Watchers(event.thread_id);
-    Completed = "message.completed", |event| Watchers(event.thread_id);
+    PartChanged = "message.part", |event| Watchers(event.thread_id), DEVICE;
+    Completed = "message.completed", |event| Watchers(event.thread_id), DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

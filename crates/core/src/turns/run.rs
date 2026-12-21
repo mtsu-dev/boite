@@ -11,11 +11,11 @@ use crate::{
     store::{Db, Row, Tx},
     threads,
 };
-use agents::{Event, Outcome, Protocol, Session};
+use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
     messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
-    threads::{CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    threads::{BackgroundTask, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, TurnStatus, Usage},
 };
 use host::ChildId;
@@ -46,6 +46,9 @@ pub struct Run {
     /// The turn it works on.
     pub turn: Option<TurnId>,
     pub interrupted: bool,
+    /// What it left running, which keeps it open.
+    #[serde(default)]
+    pub background: Vec<BackgroundTask>,
     writing: Option<Writing>,
     usage: Option<Usage>,
     context: Option<Context>,
@@ -112,6 +115,7 @@ impl Run {
             unsure: String::new(),
             turn: None,
             interrupted: false,
+            background: vec![],
             writing: None,
             usage: None,
             context: None,
@@ -119,6 +123,22 @@ impl Run {
             phase: None,
             resume_at: None,
         }
+    }
+
+    /// Whether this process can take a prompt that wants such a session: the one it has, or one it can be told to
+    /// move to.
+    pub fn takes(
+        &mut self,
+        codec: &mut dyn Codec,
+        (protocol, session, _): (Protocol, Session, Env),
+        out: &mut Out,
+    ) -> bool {
+        let wanted = Session { resume: None, resume_at: None, ..session };
+        let takes = protocol == self.protocol && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
+        if takes {
+            self.session = wanted;
+        }
+        takes
     }
 
     pub fn apply(&mut self, tx: &mut Tx, event: Event) -> Result<()> {
@@ -129,6 +149,25 @@ impl Run {
                 tx.emit(&CommandsChanged { thread_id: self.thread, commands });
                 return Ok(());
             }
+            Event::Background(tasks) => {
+                let known = take(&mut self.background);
+                let since = |id: &str| known.iter().find(|task| task.id == id).map_or(tx.now, |task| task.started_at);
+                self.background = tasks
+                    .into_iter()
+                    .map(|agents::Background { id, kind, description, tool_id }| BackgroundTask {
+                        started_at: since(&id),
+                        id,
+                        kind,
+                        description,
+                        tool_id,
+                    })
+                    .collect();
+                return Ok(());
+            }
+            // Nobody does anything with these yet.
+            Event::Begin { .. } | Event::Tasks(_) | Event::Models(_) | Event::Limits(_) | Event::Suggestion(_) => {
+                return Ok(());
+            }
             _ => {}
         }
         // Between two turns there is no message to say the rest in.
@@ -137,17 +176,8 @@ impl Run {
             Event::Text(text) => self.write(tx, false, text)?,
             Event::Thinking(text) => self.write(tx, true, text)?,
             Event::Tool(tool) => self.call(tx, *tool)?,
-            Event::Input { tool_id, text } => {
-                self.stream(tool_id, |tool| tool.input_text.get_or_insert_default().push_str(&text))
-            }
-            Event::Output { tool_id, text } => self.stream(tool_id, |tool| {
-                let output = tool.output.get_or_insert_default();
-                output.push_str(&text);
-                if output.len() > 2 * TAIL {
-                    output.drain(..output.ceil_char_boundary(output.len() - TAIL));
-                    tool.output_deferred = Some(true);
-                }
-            }),
+            Event::Input { tool_id, text } => self.input(tx, &tool_id, text)?,
+            Event::Output { tool_id, text } => self.output(tool_id, &text),
             Event::Part(part) => {
                 let place = self.next(tx)?;
                 self.put(tx, place, &part.0)?;
@@ -179,7 +209,14 @@ impl Run {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model))?;
             }
             Event::Done(outcome) => self.end(tx, turn, outcome)?,
-            Event::Session { .. } | Event::Commands(_) => {}
+            Event::Session { .. }
+            | Event::Commands(_)
+            | Event::Background(_)
+            | Event::Begin { .. }
+            | Event::Tasks(_)
+            | Event::Models(_)
+            | Event::Limits(_)
+            | Event::Suggestion(_) => {}
         }
         Ok(())
     }
@@ -290,11 +327,34 @@ impl Run {
         Ok(())
     }
 
+    /// The model writes more of the input of a call. The clients hear it as it comes, the journal once it is whole.
+    fn input(&mut self, tx: &mut Tx, id: &str, more: String) -> Result<()> {
+        let thread_id = self.thread;
+        let Some(writing) = &mut self.writing else { return Ok(()) };
+        let message_id = writing.id;
+        let Some(Call { index, running: Some(tool), .. }) = writing.calls.get_mut(id) else { return Ok(()) };
+        let part_index = *index;
+        if let Some(text) = &mut tool.input_text {
+            text.push_str(&more);
+            tx.emit(&Delta { thread_id, message_id, part_index, text: more.clone() });
+            tx.live(move |live| live.edit(thread_id).append(message_id, part_index, &more));
+            return Ok(());
+        }
+        tool.input_text = Some(more);
+        let part = Part::Tool(tool.clone());
+        self.preview(tx, part_index, part)
+    }
+
     /// A call that runs says more. The clients are [shown](Self::show) it now and then, the journal only the end of it.
-    fn stream(&mut self, id: String, change: impl FnOnce(&mut Tool)) {
+    fn output(&mut self, id: String, more: &str) {
         let Some(writing) = &mut self.writing else { return };
         if let Some(Call { running: Some(tool), .. }) = writing.calls.get_mut(&id) {
-            change(tool);
+            let output = tool.output.get_or_insert_default();
+            output.push_str(more);
+            if output.len() > 2 * TAIL {
+                output.drain(..output.ceil_char_boundary(output.len() - TAIL));
+                tool.output_deferred = Some(true);
+            }
             writing.unseen.insert(id);
         }
     }
@@ -345,10 +405,7 @@ impl Run {
             self.put(tx, place, &Part::Error { message: message.clone() })?;
         }
         self.settle(tx)?;
-        if let Some(writing) = self.writing.take() {
-            let state = if error.is_some() { MessageState::Error } else { MessageState::Complete };
-            messages::close(tx, writing.message, state)?;
-        }
+        self.writing = None;
         self.show_context(tx)?;
         if let Some(resume_at) = self.resume_at.take() {
             tx.edit(self.thread, |thread: &mut Thread| thread.session_resume_at = Some(resume_at))?;

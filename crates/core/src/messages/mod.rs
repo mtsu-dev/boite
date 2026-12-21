@@ -72,11 +72,14 @@ pub fn edit(tx: &mut Tx, place: Place, change: impl FnOnce(&mut Part)) -> Result
     Ok(())
 }
 
-/// Nothing more comes in this message.
-pub fn close(tx: &mut Tx, message: i64, state: MessageState) -> Result<()> {
-    let head = Head { state, ..head(tx, message)? };
-    tx.execute("UPDATE messages SET data = ?2 WHERE seq = ?1", (message, serde_json::to_string(&head)?))?;
-    tx.emit(&Completed { thread_id: head.thread_id, message_id: head.id, state });
+/// Nothing more comes in the messages of a turn.
+pub fn close(tx: &mut Tx, turn: TurnId, state: MessageState) -> Result<()> {
+    let open = "SELECT seq, data FROM messages WHERE turn = ?1 AND data ->> 'state' = 'streaming'";
+    for (seq, data) in tx.all(open, [turn], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))? {
+        let head = Head { state, ..serde_json::from_str(&data)? };
+        tx.execute("UPDATE messages SET data = ?2 WHERE seq = ?1", (seq, serde_json::to_string(&head)?))?;
+        tx.emit(&Completed { thread_id: head.thread_id, message_id: head.id, state });
+    }
     Ok(())
 }
 

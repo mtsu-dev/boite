@@ -2,7 +2,8 @@
 //!
 //! It runs as `boite echo`, one JSON object a line. A prompt can carry directives, each on its own line:
 //! `/tool <output>` makes a call, `/ask <question>` waits for an answer, `/allow <command>` for a permission,
-//! `/slow <ms>` pauses between words, `/fail <message>` ends in an error.
+//! `/slow <ms>` pauses between words, `/fail <message>` ends in an error, `/think <text>` thinks aloud and
+//! `/linger <ms>` takes that long to leave once its input is closed.
 
 use crate::{About, Ask, Codec, Command, Event, Failure, Launch, Out, Outcome, Prompt, Reply, Session};
 use api::{
@@ -104,6 +105,11 @@ impl Codec for Echo {
         });
     }
 
+    /// It repeats whatever it may do, so only its permissions can change on the way.
+    fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
+        Session { permission_mode: to.permission_mode, ..from.clone() } == *to
+    }
+
     fn save(&self) -> Value {
         json!(self)
     }
@@ -113,14 +119,16 @@ impl Codec for Echo {
 pub fn run() {
     let mut inputs = stdin().lock().lines().map_while(Result::ok).filter_map(|line| serde_json::from_str(&line).ok());
     say(&Output::Session(format!("echo-{}", std::process::id())));
+    let mut linger = Duration::ZERO;
     while let Some(input) = inputs.next() {
         if let Input::Prompt(prompt) = input {
-            say(&answer(&prompt, &mut inputs));
+            say(&answer(&prompt, &mut inputs, &mut linger));
         }
     }
+    sleep(linger);
 }
 
-fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>) -> Output {
+fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, linger: &mut Duration) -> Output {
     let (mut pause, mut words) = (Duration::from_millis(15), 0);
     // The next answer, or nothing when the turn was interrupted instead.
     let mut wait = |ask: Output| {
@@ -135,6 +143,7 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>) -> Output {
         let (directive, rest) = line.split_once(' ').unwrap_or((line, ""));
         match directive {
             "/slow" => pause = Duration::from_millis(rest.parse().unwrap_or(100)),
+            "/linger" => *linger = Duration::from_millis(rest.parse().unwrap_or(100)),
             "/fail" => return Output::Failed(rest.into()),
             "/think" => say(&Output::Thinking(rest.into())),
             "/tool" => {

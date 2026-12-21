@@ -9,9 +9,11 @@
 pub mod echo;
 
 use api::{
+    accounts::Limits,
     messages::{Attachment, Part, Tool},
+    providers::Model,
     questions::{QuestionAnswer, QuestionOption},
-    threads::{self, PermissionMode, Phase},
+    threads::{self, BackgroundKind, PermissionMode, Phase},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,13 @@ pub trait Codec: Send {
     fn line(&mut self, line: &str, out: &mut Out);
 
     fn command(&mut self, command: Command, out: &mut Out);
+
+    /// Whether the agent can go on as `to` in the same process, once it has read what this adds to `out`. If not, it
+    /// is closed, and another one resumes the conversation.
+    fn adapt(&mut self, from: &Session, to: &Session, out: &mut Out) -> bool {
+        let _ = (from, to, out);
+        false
+    }
 
     /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.
     fn save(&self) -> Value;
@@ -41,6 +50,12 @@ impl Out {
     pub fn event(&mut self, event: Event) {
         match (self.events.last_mut(), event) {
             (Some(Event::Text(text)), Event::Text(more)) | (Some(Event::Thinking(text)), Event::Thinking(more)) => {
+                text.push_str(&more);
+            }
+            (Some(Event::Input { tool_id, text }), Event::Input { tool_id: same, text: more })
+            | (Some(Event::Output { tool_id, text }), Event::Output { tool_id: same, text: more })
+                if *tool_id == same =>
+            {
                 text.push_str(&more);
             }
             (_, event) => self.events.push(event),
@@ -68,7 +83,8 @@ pub enum Event {
     Thinking(String),
     /// A call, new or changed, whole each time. `tool_id` says which.
     Tool(Box<Tool>),
-    /// More of the input of a call, while the model writes it. The call comes whole once it is complete.
+    /// More of the input of a call, while the model writes it. The call came before without any, and comes whole once
+    /// it is complete.
     Input {
         tool_id: String,
         text: String,
@@ -99,8 +115,33 @@ pub enum Event {
     /// The model that answers, when it is not the one asked for.
     Model(String),
     Commands(Vec<threads::Command>),
-    /// The turn is over. Nothing but a new prompt starts another.
+    /// The models it offers this account, when its provider's file does not say.
+    Models(Vec<Model>),
+    /// How much of the plan is used.
+    Limits(Limits),
+    /// The agent's own to-do list, whole each time.
+    Tasks(Vec<threads::Task>),
+    /// What it left running, whole each time. It outlives the turn, and keeps the process open.
+    Background(Vec<Background>),
+    /// What the person might ask next.
+    Suggestion(String),
+    /// The agent starts a turn by itself, because something it left running ended.
+    Begin {
+        text: String,
+        label: Option<String>,
+    },
+    /// The turn is over. Nothing but a new prompt or [`Event::Begin`] starts another.
     Done(Outcome),
+}
+
+/// Something that runs beside the conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Background {
+    pub id: String,
+    pub kind: BackgroundKind,
+    pub description: String,
+    /// The call that started it.
+    pub tool_id: Option<String>,
 }
 
 /// A part, compared by its JSON.
@@ -184,6 +225,7 @@ pub enum Reply {
 
 /// What an agent is started with.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Session {
     /// The agent's executable, and the arguments its file asks for.
     pub program: String,

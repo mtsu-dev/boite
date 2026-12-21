@@ -3,10 +3,10 @@
 //! One lock guards it all, and a change commits under it. That is what keeps a client right: it hears every event
 //! that follows an answer, and none that the answer already told.
 
-use crate::error::Error;
+use crate::{Caller, error::Error};
 use api::{
-    Audience, Event, MessageId, ThreadId,
-    messages::{Part, Text, Thinking},
+    Audience, Callers, Event, MessageId, ThreadId,
+    messages::{Part, Text, Thinking, Tool},
     threads::{Load, Progress},
 };
 use bytes::Bytes;
@@ -45,13 +45,15 @@ pub struct State {
 }
 
 struct Client {
+    caller: Caller,
     outbox: Outbox,
-    watched: HashSet<ThreadId>,
+    watched: HashSet<Audience>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum To {
-    Audience(Audience),
+    /// Those an event is for, among those who may hear it.
+    Audience(Audience, Callers),
     Client(ClientId),
 }
 
@@ -66,14 +68,15 @@ impl State {
     }
 
     pub fn emit<E: Event>(&mut self, event: &E) {
-        self.send(To::Audience(event.audience()), Frame::event(event));
+        self.send(To::Audience(event.audience(), E::HEARERS), Frame::event(event));
     }
 
     pub fn send(&mut self, to: To, frame: Frame) {
         self.clients.retain(|id, client| {
             let hears = match to {
-                To::Audience(Audience::Everyone) => true,
-                To::Audience(Audience::Watchers(thread)) => client.watched.contains(&thread),
+                To::Audience(audience, hearers) => {
+                    client.caller.may(hearers) && (audience == Audience::Everyone || client.watched.contains(&audience))
+                }
                 To::Client(one) => one == *id,
             };
             !hears || client.outbox.push(frame.clone())
@@ -89,14 +92,17 @@ impl State {
         Slot(slot)
     }
 
-    pub fn join(&mut self) -> (ClientId, Outgoing) {
+    pub fn join(&mut self, caller: Caller) -> (ClientId, Outgoing) {
+        // An agent has its own conversation open from the start.
+        let watched = match caller {
+            Caller::Agent(own) => HashSet::from([Audience::Watchers(own)]),
+            _ => HashSet::new(),
+        };
         let (items, rest) = mpsc::unbounded_channel();
         let waiting = Arc::<AtomicUsize>::default();
         self.joined += 1;
-        self.clients.insert(
-            self.joined,
-            Client { outbox: Outbox { items, waiting: waiting.clone() }, watched: HashSet::new() },
-        );
+        let outbox = Outbox { items, waiting: waiting.clone() };
+        self.clients.insert(self.joined, Client { caller, outbox, watched });
         (self.joined, Outgoing { items: rest, slot: None, waiting })
     }
 
@@ -109,20 +115,22 @@ impl State {
         self.clients.clear();
     }
 
-    pub fn watch(&mut self, client: ClientId, thread: ThreadId) {
+    pub fn watch(&mut self, client: ClientId, what: Audience) {
         if let Some(client) = self.clients.get_mut(&client) {
-            client.watched.insert(thread);
+            client.watched.insert(what);
         }
     }
 
-    pub fn unwatch(&mut self, client: ClientId, thread: ThreadId) {
+    pub fn unwatch(&mut self, client: ClientId, what: Audience) {
         if let Some(client) = self.clients.get_mut(&client) {
-            client.watched.remove(&thread);
+            client.watched.remove(&what);
         }
     }
 
-    pub fn is_watched(&self, thread: ThreadId) -> bool {
-        self.clients.values().any(|client| client.watched.contains(&thread))
+    /// Whether a person may have it before their eyes.
+    pub fn is_watched(&self, what: Audience) -> bool {
+        let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_));
+        self.clients.values().filter(person).any(|client| client.watched.contains(&what))
     }
 }
 
@@ -166,8 +174,11 @@ impl Running {
 
     /// Adds to a text that is being written.
     pub fn append(&mut self, message: MessageId, index: usize, more: &str) {
-        if let Some(Part::Text(Text { text, .. }) | Part::Thinking(Thinking { text, .. })) =
-            self.parts.get_mut(&(message, index))
+        if let Some(
+            Part::Text(Text { text, .. })
+            | Part::Thinking(Thinking { text, .. })
+            | Part::Tool(Tool { input_text: Some(text), .. }),
+        ) = self.parts.get_mut(&(message, index))
         {
             text.push_str(more);
         }

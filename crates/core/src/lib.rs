@@ -19,6 +19,7 @@ mod settings;
 mod store;
 mod stub;
 mod threads;
+mod timers;
 mod turns;
 
 use api::{Callers, ThreadId};
@@ -29,6 +30,7 @@ use providers::Providers;
 use router::Routes;
 use std::path::{Path, PathBuf};
 use store::Store;
+use tokio::sync::Notify;
 use turns::Sessions;
 
 /// The core. There is one a process, it lives as long as the process does, and everything borrows it.
@@ -43,12 +45,13 @@ pub struct App {
     routes: Routes,
     providers: Providers,
     sessions: Mutex<Sessions>,
+    /// Rung when a [timer](timers) is set.
+    timers: Notify,
 }
 
 impl App {
     /// Opens the data folder `dir` and takes back whatever still runs from before.
     pub async fn open(dir: &Path, program: &Path) -> anyhow::Result<&'static Self> {
-        std::fs::create_dir_all(dir)?;
         let store = Store::open(&dir.join("boite.db")).map_err(error::Error::into_anyhow)?;
         let (host, survivors) = Host::connect(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
@@ -60,9 +63,11 @@ impl App {
             routes: routes(),
             providers: Providers::load(program),
             sessions: Mutex::default(),
+            timers: Notify::new(),
         }));
         app.write(accounts::seed).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        timers::start(app).map_err(error::Error::into_anyhow)?;
         Ok(app)
     }
 }

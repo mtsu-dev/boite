@@ -20,6 +20,12 @@ use tokio::{
 
 pub type Stream = UnixStream;
 
+/// A folder nobody but this user can look into.
+pub fn private_folder(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
 fn socket(dir: &Path) -> PathBuf {
     dir.join("host.sock")
 }
@@ -57,12 +63,6 @@ pub fn detached(program: &Path, dir: &Path) -> std::io::Result<()> {
 /// The child leads a group of its own, which [`kill`] ends as a whole.
 pub fn own_group(command: &mut Command) {
     command.process_group(0);
-}
-
-/// What a dead agent leaves behind becomes a child of the host rather than of the system, so it can be found.
-pub fn adopt_orphans() {
-    #[cfg(target_os = "linux")]
-    let _ = rustix::process::set_child_subreaper(Some(rustix::process::getpid()));
 }
 
 pub fn kill(pid: u32, grace: Duration) {

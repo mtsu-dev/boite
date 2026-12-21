@@ -22,6 +22,11 @@ const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// A folder nobody but this user can look into, as every folder of a profile is.
+pub fn private_folder(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)
+}
+
 /// Pipes live in one namespace for the whole machine, so the name says which data folder this one serves.
 fn pipe(dir: &Path) -> Result<String> {
     let mut hash = DefaultHasher::new();
@@ -67,9 +72,6 @@ pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
 pub fn own_group(command: &mut Command) {
     command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
 }
-
-/// Nothing to do: a process keeps the parent it had.
-pub fn adopt_orphans() {}
 
 /// Windows has no polite way to end a process without a window, so `grace` is only for its own cleaning up.
 pub fn kill(pid: u32, grace: Duration) {

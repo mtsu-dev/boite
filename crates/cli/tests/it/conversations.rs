@@ -86,3 +86,59 @@ async fn an_error_says_why_and_the_conversation_goes_on() {
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     core.stop().await;
 }
+
+#[tokio::test]
+async fn a_prompt_stopped_before_its_agent_is_ready_is_never_answered() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+
+    // This agent takes its time to leave, and the next prompt needs another one.
+    let first = core.prompt(thread.id, "/linger 500\nfirst").await;
+    core.finished(first.id).await;
+    let other = serde_json::json!({ "threadId": thread.id, "model": "other" });
+    core.call::<threads::Update>(serde_json::from_value(other).unwrap()).await;
+    let second = core.prompt(thread.id, "second").await;
+    core.call::<turns::Stop>(turns::StopParams { thread_id: thread.id, expected_turn_id: Some(second.id) }).await;
+    assert_eq!(core.finished(second.id).await.status, TurnStatus::Stopped);
+
+    let third = core.prompt(thread.id, "third").await;
+    assert_eq!(core.finished(third.id).await.status, TurnStatus::Done);
+    let said = core.messages(thread.id).await;
+    let answers = said.iter().filter(|message| message.head.role == Role::Assistant);
+    assert_eq!(answers.map(|message| words(&message.parts)).collect::<Vec<_>>(), ["first\n", "third\n"]);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_cannot_be_started_is_an_error_and_not_a_loop() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let account = folder.journal();
+    let kept: String = account.query_row("SELECT data FROM accounts", (), |row| row.get(0)).unwrap();
+    account.execute("DELETE FROM accounts", ()).unwrap();
+
+    let turn = core.prompt(thread.id, "hello").await;
+    let turn = core.finished(turn.id).await;
+    assert_eq!(turn.status, TurnStatus::Error);
+    assert!(turn.error.as_ref().unwrap().contains("account"), "{:?}", turn.error);
+
+    let id = thread.account_id.to_string();
+    account.execute("INSERT INTO accounts (id, data) VALUES (?1, ?2)", (id, kept)).unwrap();
+    let turn = core.prompt(thread.id, "again").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_line_larger_than_any_buffer_comes_back_whole() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let long = "word".repeat(3 << 18);
+    let turn = core.prompt(thread.id, &long).await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    assert!(core.last_words(thread.id).await == format!("{long}\n"), "all of it");
+    core.stop().await;
+}

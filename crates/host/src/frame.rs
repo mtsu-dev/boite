@@ -110,6 +110,8 @@ pub struct Status {
     /// How many bytes its input received, and how many it wrote.
     pub received: u64,
     pub wrote: u64,
+    /// Whether its input is closed.
+    pub closed: bool,
     pub exit: Option<Exit>,
 }
 

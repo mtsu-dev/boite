@@ -46,8 +46,8 @@ pub struct AnswerParams {
 }
 
 events! {
-    Requested = "permission.requested", |_| Everyone;
-    Resolved = "permission.resolved", |_| Everyone;
+    Requested = "permission.requested", |_| Everyone, DEVICE;
+    Resolved = "permission.resolved", |_| Everyone, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

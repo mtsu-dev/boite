@@ -9,6 +9,7 @@ use api::{
 };
 use client::{Client, Events, Told};
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{Read, Write},
@@ -42,6 +43,18 @@ impl Folder {
     pub fn path(&self) -> &Path {
         &self.0
     }
+
+    /// Where the core keeps everything.
+    pub fn data(&self) -> PathBuf {
+        self.0.join("data")
+    }
+
+    /// The journal, for what no client can do to it.
+    pub fn journal(&self) -> rusqlite::Connection {
+        let journal = rusqlite::Connection::open(self.data().join("boite.db")).unwrap();
+        journal.busy_timeout(PATIENCE).unwrap();
+        journal
+    }
 }
 
 impl Drop for Folder {
@@ -68,7 +81,7 @@ impl Core {
     pub async fn start_with(folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_boite"))
             .args(["core", "--port", "0"])
-            .env("BOITE_DATA_DIR", folder.path().join("data"))
+            .env("BOITE_DATA_DIR", folder.data())
             .env("BOITE_ECHO", "1")
             .envs(env)
             .stdout(Stdio::piped())
@@ -82,8 +95,8 @@ impl Core {
             .unwrap()
             .expect("it says it is ready");
         let url = ready.strip_prefix("boite-core ready ").unwrap().to_string();
-        let record = fs::read_to_string(folder.path().join("data/core.json")).unwrap();
-        let token = serde_json::from_str::<serde_json::Value>(&record).unwrap()["token"].as_str().unwrap().to_string();
+        let record = fs::read_to_string(folder.data().join("core.json")).unwrap();
+        let token = serde_json::from_str::<Value>(&record).unwrap()["token"].as_str().unwrap().to_string();
         let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
         Self { process, url, token, client, events }
     }
@@ -124,7 +137,8 @@ impl Core {
         let project = self.call::<projects::Add>(projects::AddParams { path, name: None }).await;
         let accounts = self.call::<accounts::List>(api::Empty {}).await;
         let account = accounts.into_iter().find(|account| account.provider_id == provider).unwrap();
-        let params = serde_json::json!({ "projectId": project.id, "providerId": provider, "accountId": account.id, "subscribe": true });
+        let params =
+            json!({ "projectId": project.id, "providerId": provider, "accountId": account.id, "subscribe": true });
         self.call::<threads::Create>(serde_json::from_value(params).unwrap()).await.read().unwrap()
     }
 
@@ -137,6 +151,19 @@ impl Core {
             client_request_id: None,
         };
         self.call::<turns::Start>(params).await
+    }
+
+    /// The same request twice is one turn.
+    pub async fn prompt_as(&self, request: &str, thread_id: ThreadId, prompt: &str) -> Turn {
+        let params = json!({ "threadId": thread_id, "prompt": prompt, "clientRequestId": request });
+        self.call::<turns::Start>(serde_json::from_value(params).unwrap()).await
+    }
+
+    /// A conversation as the app receives it when a person opens it.
+    pub async fn open(&self, thread: ThreadId) -> Value {
+        let params = json!({ "threadId": thread, "open": {} });
+        let snapshot = self.call::<threads::Get>(serde_json::from_value(params).unwrap()).await;
+        serde_json::from_str(snapshot.text()).unwrap()
     }
 
     pub async fn finished(&mut self, turn: TurnId) -> Turn {

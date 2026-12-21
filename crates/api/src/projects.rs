@@ -1,9 +1,8 @@
 //! Projects: the folders Boite works in.
 
 use crate::{
-    AGENT,
     Audience::Everyone,
-    DEVICE, Done, Empty, ProjectId, Time,
+    DEVICE, Done, Empty, OWNER, ProjectId, Time,
     call::{events, methods},
     none,
 };
@@ -24,10 +23,10 @@ pub struct Project {
 }
 
 methods! {
-    List = "projects.list" (Empty) -> Vec<Project>, DEVICE | AGENT;
+    List = "projects.list" (Empty) -> Vec<Project>, DEVICE;
     Add = "projects.add" (AddParams) -> Project, DEVICE;
     Rename = "projects.rename" (RenameParams) -> Project, DEVICE;
-    Remove = "projects.remove" (ProjectParams) -> Done, DEVICE;
+    Remove = "projects.remove" (ProjectParams) -> Done, OWNER;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -51,9 +50,9 @@ pub struct ProjectParams {
 }
 
 events! {
-    Updated = "project.updated", |_| Everyone;
-    Added = "project.added", |_| Everyone;
-    Removed = "project.removed", |_| Everyone;
+    Updated = "project.updated", |_| Everyone, DEVICE;
+    Added = "project.added", |_| Everyone, DEVICE;
+    Removed = "project.removed", |_| Everyone, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

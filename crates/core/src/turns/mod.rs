@@ -6,20 +6,20 @@
 mod run;
 mod session;
 
-pub use session::{Sessions, recover};
+pub use session::{Sessions, abandon, recover};
 
 use crate::{
     asks,
     error::{Result, refuse},
     messages,
     router::Routes,
-    settings::settings,
     store::{Db, Row, Tx},
     threads,
+    timers::{self, Timer},
 };
 use agents::{Command, Prompt};
 use api::{
-    MessageId, ThreadId, TurnId,
+    Audience, MessageId, ThreadId, Time, TurnId,
     messages::{Attachment, Head, MessageState, Role},
     scheduler::{self, Queued, Running, Schedule},
     threads::{Phase, Thread, ThreadStatus, TitleSource},
@@ -28,6 +28,10 @@ use api::{
         TurnStatus, Usage,
     },
 };
+use std::time::Duration;
+
+/// How long a client may repeat a request whose answer it lost.
+const REPEATED: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -70,7 +74,10 @@ pub fn schedule(db: &Db) -> Result<Schedule> {
 
 /// The turns of a conversation that are not over: the one that runs, then those that wait for it.
 fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
-    db.rows("WHERE thread = ?1 AND (status = 'queued' OR status = 'running') ORDER BY queued", [thread])
+    db.rows(
+        "WHERE thread = ?1 AND (status = 'queued' OR status = 'running') ORDER BY status = 'queued', queued, rowid",
+        [thread],
+    )
 }
 
 fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
@@ -125,7 +132,7 @@ fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
         }
     })?;
     remember(tx, asked.client_request_id.as_deref(), turn.id)?;
-    pump(tx)?;
+    pump(tx, thread.id)?;
     tx.get(turn.id)
 }
 
@@ -149,11 +156,22 @@ fn made(db: &Db, request: Option<&str>) -> Result<Option<TurnId>> {
 }
 
 fn remember(tx: &mut Tx, request: Option<&str>, turn: TurnId) -> Result<()> {
-    if let Some(request) = request {
-        let now = tx.now;
-        tx.execute("INSERT INTO requests (id, made, at) VALUES (?1, ?2, ?3)", (request, turn, now))?;
+    let Some(request) = request else { return Ok(()) };
+    let now = tx.now;
+    if tx.one::<i64>("SELECT 1 FROM requests LIMIT 1", [])?.is_none() {
+        timers::set(tx, &Timer::Requests, now + REPEATED)?;
     }
-    Ok(())
+    tx.execute("INSERT INTO requests (id, made, at) VALUES (?1, ?2, ?3)", (request, turn, now)).map(drop)
+}
+
+/// Forgets the requests nobody will repeat any more.
+pub fn forget_requests(tx: &mut Tx) -> Result<()> {
+    let old = Time(tx.now.0 - REPEATED.as_millis() as i64);
+    tx.execute("DELETE FROM requests WHERE at <= ?1", [old])?;
+    match tx.one::<Time>("SELECT at FROM requests ORDER BY at LIMIT 1", [])? {
+        Some(oldest) => timers::set(tx, &Timer::Requests, oldest + REPEATED),
+        None => Ok(()),
+    }
 }
 
 fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
@@ -173,10 +191,12 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
 
 /// Ends a turn that waits, or asks the agent of one that runs to end it.
 fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    match turn.status {
-        TurnStatus::Queued => finish(tx, turn.id, TurnStatus::Stopped, None, None),
-        _ => tell(tx, turn.thread_id, &Command::Interrupt),
+    // Until somebody has its prompt, there is no agent to ask.
+    let untold = "SELECT 1 FROM commands WHERE thread = ?1 AND data LIKE '{\"Prompt\"%'";
+    if turn.status == TurnStatus::Queued || tx.one::<i64>(untold, [turn.thread_id])?.is_some() {
+        return finish(tx, turn.id, TurnStatus::Stopped, None, None);
     }
+    tell(tx, turn.thread_id, &Command::Interrupt)
 }
 
 pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
@@ -191,16 +211,12 @@ pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
     Ok(())
 }
 
-/// Begins every turn that can: one at a time in a conversation, the oldest first, as many as the settings allow.
-fn pump(tx: &mut Tx) -> Result<()> {
-    let most = settings(tx)?.max_concurrent_turns.map_or(i64::MAX, i64::from);
-    let next = "SELECT id FROM turns WHERE status = 'queued' AND thread NOT IN (SELECT thread FROM turns WHERE status = 'running')
-                ORDER BY queued LIMIT 1";
-    while tx.one::<i64>("SELECT count(*) FROM turns WHERE status = 'running'", [])? < Some(most) {
-        let Some(turn) = tx.one(next, [])? else { break };
-        begin(tx, turn)?;
+/// Begins the next turn of a conversation, unless one still runs.
+fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    match active(tx, thread)?.first() {
+        Some(turn) if turn.status == TurnStatus::Queued => begin(tx, turn.id),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
@@ -231,6 +247,11 @@ fn finish(tx: &mut Tx, turn: TurnId, status: TurnStatus, error: Option<String>, 
     let thread = turn.thread_id;
     if turn.started_at.is_some() {
         asks::withdraw(tx, thread, None)?;
+        messages::close(
+            tx,
+            turn.id,
+            if status == TurnStatus::Error { MessageState::Error } else { MessageState::Complete },
+        )?;
         // What it had yet to be told was about this turn.
         tx.execute("DELETE FROM commands WHERE thread = ?1", [thread])?;
         tx.live(move |live| live.clear(thread));
@@ -238,7 +259,7 @@ fn finish(tx: &mut Tx, turn: TurnId, status: TurnStatus, error: Option<String>, 
     tx.emit(&Finished(turn));
 
     let rest = active(tx, thread)?;
-    let seen = tx.app.hub.lock().is_watched(thread);
+    let seen = tx.app.hub.lock().is_watched(Audience::Watchers(thread));
     tx.edit(thread, |thread: &mut Thread| {
         thread.updated_at = now;
         if rest.first().is_some_and(|turn| turn.status == TurnStatus::Running) {
@@ -251,8 +272,7 @@ fn finish(tx: &mut Tx, turn: TurnId, status: TurnStatus, error: Option<String>, 
         };
         thread.running_since = None;
         thread.open_questions = 0;
-        thread.done_at = Some(now);
         thread.unread = !seen;
     })?;
-    pump(tx)
+    pump(tx, thread)
 }

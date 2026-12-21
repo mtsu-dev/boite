@@ -1,6 +1,7 @@
 //! Questions: an agent asks a person to choose, or to say.
 
 use crate::{
+    AGENT,
     Audience::Everyone,
     DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
@@ -42,7 +43,7 @@ pub struct QuestionAnswer {
 }
 
 methods! {
-    List = "questions.list" (ListParams) -> Vec<Question>, DEVICE;
+    List = "questions.list" (ListParams) -> Vec<Question>, DEVICE | AGENT;
     Answer = "questions.answer" (AnswerParams) -> Done, DEVICE;
     Skip = "questions.skip" (SkipParams) -> Done, DEVICE;
 }
@@ -64,8 +65,8 @@ pub struct SkipParams {
 }
 
 events! {
-    Asked = "question.asked", |_| Everyone;
-    Answered = "question.answered", |_| Everyone;
+    Asked = "question.asked", |_| Everyone, DEVICE;
+    Answered = "question.answered", |_| Everyone, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

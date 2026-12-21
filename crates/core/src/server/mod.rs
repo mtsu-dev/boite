@@ -81,7 +81,7 @@ struct Record {
 
 /// Runs the core of the data folder `dir` until it is told to end.
 pub async fn run(dir: &Path, program: &Path, port: Option<u16>) -> Result<()> {
-    fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+    host::private_folder(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let lock = File::create(dir.join("core.lock"))?;
     if lock.try_lock().is_err() {
         bail!("another core already runs on {}", dir.display());
@@ -132,6 +132,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>) -> Result<()> {
     let ending = server.accept(listener).await;
     app.hub.lock().close();
     if ending == Ending::All {
+        crate::turns::abandon(app);
         app.host.stop().await;
     }
     // Every connection holds on to this until it said goodbye.

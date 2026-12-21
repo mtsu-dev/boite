@@ -1,7 +1,6 @@
 //! What runs and what waits its turn, across every conversation.
 
 use crate::{
-    AGENT,
     Audience::Everyone,
     DEVICE, Empty, ThreadId, Time, TurnId,
     call::{events, methods},
@@ -9,11 +8,11 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 methods! {
-    Get = "scheduler.get" (Empty) -> Schedule, DEVICE | AGENT;
+    Get = "scheduler.get" (Empty) -> Schedule, DEVICE;
 }
 
 events! {
-    Schedule = "scheduler.updated", |_| Everyone;
+    Schedule = "scheduler.updated", |_| Everyone, DEVICE;
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

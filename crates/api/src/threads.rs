@@ -1,7 +1,7 @@
 //! Conversations: the rows of the sidebar, and one of them opened.
 
 use crate::{
-    AGENT, AccountId,
+    AccountId,
     Audience::{Everyone, Watchers},
     DEVICE, Done, Json, MessageId, ProjectId, ThreadId, Time, TurnId,
     call::{events, methods},
@@ -143,6 +143,45 @@ pub enum Phase {
     Waiting,
 }
 
+/// Something the agent left running, which outlives its turn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundTask {
+    pub id: String,
+    pub kind: BackgroundKind,
+    pub description: String,
+    /// The call that started it.
+    pub tool_id: Option<String>,
+    pub started_at: Time,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackgroundKind {
+    Shell,
+    Agent,
+    Monitor,
+    Workflow,
+    Other,
+}
+
+/// A line of the agent's own to-do list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub text: String,
+    pub status: TaskStatus,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    #[default]
+    Pending,
+    InProgress,
+    Completed,
+}
+
 /// A slash command the agent offers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Command {
@@ -152,19 +191,19 @@ pub struct Command {
 }
 
 methods! {
-    List = "threads.list" (ListParams) -> Json<Vec<Thread>>, DEVICE | AGENT;
+    List = "threads.list" (ListParams) -> Json<Vec<Thread>>, DEVICE;
     /// The sidebar, whole or since a cursor.
     ListChanges = "threads.listChanges" (ChangesParams) -> Changes, DEVICE;
     /// One conversation with its latest messages. Once a client opened it, it hears its events.
-    Get = "threads.get" (GetParams) -> Json<Snapshot>, DEVICE | AGENT;
+    Get = "threads.get" (GetParams) -> Json<Snapshot>, DEVICE;
     Create = "threads.create" (CreateParams) -> Json<Thread>, DEVICE;
     Update = "threads.update" (UpdateParams) -> Json<Thread>, DEVICE;
     Archive = "threads.archive" (ArchiveParams) -> Json<Thread>, DEVICE;
     Pin = "threads.pin" (PinParams) -> Json<Thread>, DEVICE;
     Remove = "threads.remove" (ThreadParams) -> Done, DEVICE;
     MarkRead = "threads.markRead" (ThreadParams) -> Done, DEVICE;
-    Subscribe = "threads.subscribe" (ThreadParams) -> Done, DEVICE | AGENT;
-    Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE | AGENT;
+    Subscribe = "threads.subscribe" (ThreadParams) -> Done, DEVICE;
+    Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE;
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -327,12 +366,12 @@ pub struct PinParams {
 }
 
 events! {
-    Updated = "thread.updated", |_| Everyone;
-    Created = "thread.created", |_| Everyone;
-    Removed = "thread.removed", |_| Everyone;
-    LoadChanged = "thread.load", |_| Everyone;
-    ProgressChanged = "thread.progress", |_| Everyone;
-    CommandsChanged = "thread.commands", |event| Watchers(event.thread_id);
+    Updated = "thread.updated", |_| Everyone, DEVICE;
+    Created = "thread.created", |_| Everyone, DEVICE;
+    Removed = "thread.removed", |_| Everyone, DEVICE;
+    LoadChanged = "thread.load", |_| Everyone, DEVICE;
+    ProgressChanged = "thread.progress", |_| Everyone, DEVICE;
+    CommandsChanged = "thread.commands", |event| Watchers(event.thread_id), DEVICE;
 }
 
 /// A row changed. It carries the row as written, so that it is serialised once for the journal and the clients.

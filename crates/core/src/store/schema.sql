@@ -114,3 +114,9 @@ CREATE TABLE requests (
   made TEXT NOT NULL,
   at   INTEGER NOT NULL
 );
+
+-- What has to happen at some moment.
+CREATE TABLE timers (
+  what TEXT PRIMARY KEY,
+  at   INTEGER NOT NULL
+);

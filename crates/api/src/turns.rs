@@ -118,8 +118,8 @@ pub struct Stopped {
 }
 
 events! {
-    Started = "turn.started", |event| Watchers(event.0.thread_id);
-    Finished = "turn.finished", |_| Everyone;
+    Started = "turn.started", |event| Watchers(event.0.thread_id), DEVICE;
+    Finished = "turn.finished", |_| Everyone, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -5,7 +5,7 @@ use crate::{
     router::Routes,
     store::{Db, Tx},
 };
-use api::settings::{Changed, Get, Set, Settings};
+use api::settings::{Get, Set, Settings, Updated};
 use serde_json::{Map, Value};
 
 const DOCUMENT: &str = "settings";
@@ -52,6 +52,6 @@ fn set(tx: &mut Tx, change: Map<String, Value>) -> Result<Settings> {
     chosen.extend(change);
     let settings = resolve(chosen.clone())?;
     tx.put_document(DOCUMENT, &chosen)?;
-    tx.emit(&Changed(settings.clone()));
+    tx.emit(&Updated(settings.clone()));
     Ok(settings)
 }
