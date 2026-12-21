@@ -45,7 +45,8 @@ export const strings = {
         ask: 'Ask {name}\'s Operator',
         calling: '{name}\'s Operator will answer this message',
         reply: 'Reply',
-        replyTip: 'Reply to {name}\'s Operator'
+        replyTip: 'Reply to {name}\'s Operator',
+        waiting: 'Delivered, waiting for the Operator'
       },
       close: 'Close details',
       review: 'Review',

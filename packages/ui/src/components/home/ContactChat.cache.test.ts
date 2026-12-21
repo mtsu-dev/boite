@@ -72,6 +72,12 @@ function inboxOf(client: FakeClient, all: ContactMessage[], options: { legacy?: 
   return { reads, calls };
 }
 
+/** What the core's `contacts.updated` does to the chat mounted after this call. */
+function updates(client: FakeClient) {
+  const on = vi.spyOn(client, 'on');
+  return () => { for (const [name, handler] of on.mock.calls) if (name === 'contacts.updated') (handler as (payload: unknown) => void)({}); };
+}
+
 async function opened(ready: (options?: FakeClientOptions) => Promise<{ store: Store; client: FakeClient }>) {
   const { store, client } = await ready({ delayMs: 0 });
   workspace.active = store;
@@ -258,4 +264,44 @@ test('a read answered after the chat closed changes nothing kept, and a hidden w
   reopen();
   await vi.waitFor(() => { flushSync(); expect(texts()).toEqual(['Note 1', 'Note 2']); });
   expect(calls.mock.calls.some(([method]) => method === 'contacts.read')).toBe(false);
+});
+
+test('scrolling to the top loads earlier messages, and a message arriving meanwhile loses neither read', async ({ ready }) => {
+  const { client, open } = await opened(ready);
+  const all = Array.from({ length: 60 }, (_, index) => note(index + 1));
+  const first = inboxOf(client, all);
+  const notify = updates(client);
+  open();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(40); });
+  await settle();
+  expect(first.reads, 'the newest page alone, until the reader goes up').toEqual([{}]);
+
+  let release!: () => void;
+  const held = inboxOf(client, all, { hold: new Promise(resolve => { release = resolve; }) });
+  history().scrollTop = 20;
+  history().dispatchEvent(new Event('scroll'));
+  history().dispatchEvent(new Event('scroll'));
+  await settle();
+  all.push(note(61, 'delivered', 'in'));
+  notify();
+  await settle();
+  release();
+  await vi.waitFor(() => { flushSync(); expect(texts()).toEqual(all.map(row => row.text)); });
+  expect(held.reads).toEqual([{ before: 21 }, { after: 60, pending: [] }]);
+  expect(earlier()).toBeUndefined();
+});
+
+test('a failed read clears its error once the next one answers', async ({ ready }) => {
+  const { client, open } = await opened(ready);
+  const all = [note(1)];
+  inboxOf(client, all);
+  const notify = updates(client);
+  open();
+  await vi.waitFor(() => { flushSync(); expect(texts()).toEqual(['Note 1']); });
+  (client.call as Mock).mockImplementationOnce(async () => { throw new Error('gone for a moment'); });
+  notify();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelector('[role="alert"]')).not.toBeNull(); });
+  notify();
+  await settle();
+  expect(chat().querySelector('[role="alert"]')).toBeNull();
 });

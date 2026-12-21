@@ -59,10 +59,15 @@
   let rows = $state.raw<Row[]>(cached?.rows ?? []);
   let more = $state(cached?.more ?? false);
   let error = $state('');
+  /** `error` came from a read: the next one that answers clears it. A failed send stays shown until the next try. */
+  let readFailed = false;
   let loading = $state(!cached);
   let log = $state<HTMLDivElement>();
   let field = $state<HTMLTextAreaElement>();
   let version = 0;
+  /** Reads run one after the other: an arriving message and an earlier page must not discard each other. */
+  let reads: Promise<void> = Promise.resolve();
+  let earlier = $state(false);
   let readThrough = 0;
   let closed = false;
   /** `rows` match the core's history as of a read: the next one asks only what changed since. */
@@ -78,12 +83,23 @@
     return () => element.removeEventListener('scroll', save);
   });
 
-  async function load(older = false) {
+  function load(older = false): Promise<void> {
+    return reads = reads.then(() => read(older));
+  }
+  async function loadEarlier() {
+    if (earlier || !more) return;
+    earlier = true;
+    try { await load(true); } finally { earlier = false; }
+  }
+  /** Close enough to the top that the reader wants what came before. */
+  const EARLIER_REACH = 80;
+
+  async function read(older: boolean) {
     // A send may complete after a topic switch. Never mark a hidden inbox read.
     if (closed) return;
     const client = owner?.store.client;
     if (!client || owner?.store.connection !== 'ready') return;
-    const read = ++version;
+    const turn = ++version;
     const coreId = contact.coreId;
     const topic = relation;
     const threadId = owner.threadId;
@@ -101,25 +117,27 @@
     };
     try {
       const first = older ? rows[0]?.seq : undefined;
+      if (older && !first) return;
       const delta = !topic && synced && !older
         ? await readAfter<Row>(rows, settling, cursor => client.call('contacts.history', { coreId, ...cursor }))
         : undefined;
-      if (read !== version) return;
+      if (turn !== version) return;
       if (delta && 'rows' in delta) rows = delta.rows;
       else {
         // An older core answers its latest page whatever the cursor.
         const page = delta && 'latest' in delta ? delta.latest : await pageAt(first);
-        if (read !== version) return;
+        if (turn !== version) return;
         // A reconnect can skip more than a page. Only keep an older prefix if
         // the new page overlaps it, otherwise restart paging from the new window.
         const overlap = page.more ? rows.findIndex(row => row.seq === page.messages[0]?.seq) : -1;
         const kept = overlap > 0 && !first ? await settled(rows.slice(0, overlap), pageAt) : [];
-        if (read !== version) return;
+        if (turn !== version) return;
         if (first) rows = [...page.messages, ...rows];
         else rows = overlap > 0 ? [...kept, ...page.messages] : page.messages;
         if (first || overlap <= 0) more = page.more;
       }
       missingHistory = false;
+      if (readFailed) { readFailed = false; error = ''; }
       if (!topic) {
         synced = true;
         // A chat removed while this read ran stays forgotten.
@@ -130,21 +148,21 @@
       if (!topic && through && through > readThrough && !covered && !document.hidden) {
         readThrough = through;
         void client.call('contacts.read', { coreId, through }).catch(e => {
-          if (readThrough === through) { readThrough = 0; error = errorText(e); }
+          if (readThrough === through) { readThrough = 0; readFailed = true; error = errorText(e); }
         });
       }
       const height = log?.scrollHeight ?? 0;
       const follow = loading || !log || height - log.clientHeight - log.scrollTop < 48;
       loading = false;
       await tick();
-      if (read !== version || !log) return;
+      if (turn !== version || !log) return;
       if (older) log.scrollTop += log.scrollHeight - height;
       else if (follow) log.scrollTop = log.scrollHeight;
     } catch (e) {
-      if (read !== version) return;
+      if (turn !== version) return;
       loading = false;
       if (e instanceof RpcFailure && e.code === RpcErrorCode.MethodNotFound) missingHistory = true;
-      else error = errorText(e);
+      else { readFailed = true; error = errorText(e); }
     }
   }
 
@@ -197,6 +215,9 @@
     return () => {
       stopped = true;
       version++;
+      // What is still in flight is void: the next connection does not wait for it.
+      reads = Promise.resolve();
+      earlier = false;
       for (const off of offs) off();
       document.removeEventListener('visibilitychange', refresh);
     };
@@ -209,6 +230,7 @@
     if (!client || current.busy || !text || !supported || owner?.store.connection !== 'ready' || (calling && !contact.bot)) return;
     current.busy = true;
     error = '';
+    readFailed = false;
     const chat = shared ? (calling ? 'mention' : 'human') : undefined;
     const message = retry ?? { requestId: secureId(), text, ...(chat ? { chat } : {}) };
     current.attempt = { explicit: current.mention, message };
@@ -225,7 +247,7 @@
       current.mention = false;
       await load();
       if (log) log.scrollTop = log.scrollHeight;
-    } catch (e) { error = errorText(e); }
+    } catch (e) { readFailed = false; error = errorText(e); }
     finally { current.busy = false; await tick(); field?.focus({ preventScroll: true }); }
   }
 
@@ -233,12 +255,13 @@
     const client = owner?.store.client;
     if (!client) return;
     error = '';
+    readFailed = false;
     try {
       const { cancelled } = await client.call('contacts.cancelMessage', { coreId: contact.coreId, requestId });
       // The core had already handed it over: the reload shows where it went.
       if (!cancelled) error = labels.tooLate;
       await load();
-    } catch (e) { error = errorText(e); }
+    } catch (e) { readFailed = false; error = errorText(e); }
   }
 
   async function end(topic: ContactRelation) {
@@ -260,6 +283,12 @@
   const retry = $derived(draft.attempt?.message.text === draft.text.trim() && draft.attempt.explicit === draft.mention
     ? draft.attempt.message : undefined);
   const calling = $derived(retry ? retry.chat === 'mention' : shared && (draft.mention || mentions(draft.text)));
+  /** The last mention their Operator has not answered yet: Delivered alone would read as nothing left to come. */
+  const awaited = $derived.by(() => {
+    if (!shared || !contact.bot) return undefined;
+    const last = rows.findLast(row => row.chat === 'mention' ? row.direction === 'out' : row.chat === 'operator' && row.direction === 'in');
+    return last?.chat === 'mention' && last.status === 'delivered' ? last.seq : undefined;
+  });
   const operatorName = $derived(fill(labels.operator.theirs, { name: contact.name }));
   const prompt = $derived(calling ? fill(labels.operator.ask, { name: contact.name }) : target);
 
@@ -310,8 +339,8 @@
         <span>{shared ? fill(labels.operator.shared, { name: contact.name }) : labels.operator.fallback}{#if rows.some(row => !row.chat)} {labels.operator.sharedLegacy}{/if}</span>
       </p>
     {/if}
-    <div class="history" bind:this={log} role="log" aria-label={target}>
-      {#if more}<button type="button" class="ghost earlier" onclick={() => void load(true)}>{labels.earlier}</button>{/if}
+    <div class="history" bind:this={log} role="log" aria-label={target} onscroll={event => { if (event.currentTarget.scrollTop < EARLIER_REACH) void loadEarlier(); }}>
+      {#if more}<button type="button" class="ghost earlier" aria-busy={earlier} onclick={() => void loadEarlier()}>{labels.earlier}</button>{/if}
       {#each rows as row (row.direction + row.id)}
         <!-- Handed to the contact's core, whose receipt the dropped link lost: it may have arrived. -->
         {@const status = row.status === 'sending' && contact.link !== 'connected' ? 'uncertain' : row.status}
@@ -328,7 +357,7 @@
             <time datetime={new Date(row.at).toISOString()}>{clockTime(row.at, now)}</time>
             {#if row.direction === 'out'}
               {#if status === 'delivered'}<CheckCheck size={14} />{:else if failed}<CircleAlert size={13} />{:else if status !== 'cancelled'}<Clock size={12} />{/if}
-              {row.inboxFull ? labels.status.inboxFull : labels.status[status]}
+              {row.inboxFull ? labels.status.inboxFull : row.seq === awaited ? labels.operator.waiting : labels.status[status]}
               {#if row.status === 'pending'}<button class="ghost" type="button" onclick={() => void cancel(row.id)}>{labels.stop}</button>{/if}
             {:else if operator && supported && shared && contact.bot}
               <button class="ghost reply" type="button" title={fill(labels.operator.replyTip, { name: contact.name })} onclick={replyToOperator} data-testid="contact-operator-reply"><Reply size={13} aria-hidden="true" />{labels.operator.reply}</button>

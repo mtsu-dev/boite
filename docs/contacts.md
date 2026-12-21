@@ -84,11 +84,12 @@ If your contact is offline, Boite keeps the message on your machine, even across
 Cancel sending is available until delivery starts. Delivered means the
 other Boite stored the message. If the Operator is busy, the other Boite
 keeps the mention for it while you keep chatting.
+A mention reads **Delivered, waiting for the Operator** until their Operator answers.
 Delivery unconfirmed means Boite will
 check again when the connection returns. It may already have arrived.
 The number beside Contacts counts unread direct messages. If the latest
-page shows only your own messages, choose Earlier messages to read
-older replies. Once you have 2,000 unread messages from someone, new
+page shows only your own messages, scroll up or choose Earlier messages
+to read older replies. Once you have 2,000 unread messages from someone, new
 messages wait on their machine until you read some. The sender sees
 "Their inbox is full" and can cancel the waiting message until another
 machine in the group starts taking over delivery. While both machines are online, Boite retries

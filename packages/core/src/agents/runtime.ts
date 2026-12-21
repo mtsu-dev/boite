@@ -494,7 +494,6 @@ export class AgentRuntime {
       this.#dropped(agentId, sent, `Event dropped: more than ${NOTICES_PER_HOUR} arrived this hour. ${about(fact.text)}`);
       return false;
     }
-
     const due = now + (fact.delay ?? (fact.paced ? this.#pace.delay(agentId, fact.paced) : NOTICE_BATCH_MS));
     const held: HeldFact = {
       key: fact.key, text: !wakes && fact.brief ? fact.brief : fact.text, at: previous?.at ?? now,
