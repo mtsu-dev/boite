@@ -786,7 +786,7 @@ a change for future turns. Use the exact provider/model from `boite delegate mod
 its running turn stops and continues on the new model, or an idle one switches
 at once. The answer says when the change applies and, while the target's turn
 runs, what that turn runs on until then.
-The MCP tool `boite_thread_model` takes optional `model`, `effort` and `target`.
+The MCP tool `boite_thread_model` takes optional `model`, `effort`, `target` and `now`.
 Both use `agent.model` with the authenticated thread as source. Only this
 command interprets the agent's `--thread` as a target. During the same turn,
 a valid new request from the same agent replaces its previous request for that
