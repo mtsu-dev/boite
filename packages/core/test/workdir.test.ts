@@ -228,15 +228,23 @@ describe('files.read', () => {
     expect(whole.headers.get('content-type')).toBe('image/png');
     expect(whole.headers.get('accept-ranges')).toBe('bytes');
     expect(whole.headers.get('cache-control')).toBe('no-store');
+    expect(whole.headers.get('vary')).toContain('Origin');
+    expect(whole.headers.has('access-control-allow-origin')).toBe(false);
     // Opened as a page, a ticket downloads under its name and is never sniffed into something else.
     expect(whole.headers.get('x-content-type-options')).toBe('nosniff');
     expect(whole.headers.get('content-disposition')).toBe("attachment; filename*=UTF-8''shot.png");
     expect(new Uint8Array(await whole.arrayBuffer())).toEqual(data);
 
-    const part = await fetch(address, { headers: { range: 'bytes=10-19' } });
+    const part = await fetch(address, { headers: { range: 'bytes=10-19', origin: 'https://tauri.localhost' } });
     expect(part.status).toBe(206);
+    expect(part.headers.get('access-control-allow-origin')).toBe('https://tauri.localhost');
     expect(part.headers.get('content-range')).toBe(`bytes 10-19/${data.length}`);
     expect(new Uint8Array(await part.arrayBuffer())).toEqual(data.slice(10, 20));
+    for (const origin of ['null', 'https://unrelated.example']) {
+      const response = await fetch(address, { headers: { origin } });
+      expect(response.headers.has('access-control-allow-origin')).toBe(false);
+      await response.arrayBuffer();
+    }
 
     // The ticket is the whole address: no path reaches the route, and no method but GET.
     const posted = await fetch(address, { method: 'POST' });
@@ -261,8 +269,9 @@ describe('files.read', () => {
     if (content.kind === 'text') throw new Error('bytes with a NUL must not come back as text');
     expect(content.mime).toBe('application/octet-stream');
     expect(content.bytes).toBe(FILE_MAX_BYTES + 1);
-    const served = await fetch(`${harness.url}${content.url}`, { headers: { range: 'bytes=0-4' } });
+    const served = await fetch(`${harness.url}${content.url}`, { headers: { range: 'bytes=0-4', origin: 'https://tauri.localhost' } });
     expect(served.status).toBe(206);
+    expect(served.headers.has('access-control-allow-origin')).toBe(false);
     expect(await served.text()).toBe('xxxxx');
   });
 

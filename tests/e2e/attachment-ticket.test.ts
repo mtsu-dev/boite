@@ -22,6 +22,8 @@ test('the attachment viewer reads an original URL on desktop and phone with eith
     for (const simulated of [true, false]) {
       const page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 1440, height: 844 } });
       try {
+        await page.send('Browser.grantPermissions', { origin: app, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+        await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
         await page.navigate(simulated
           ? `${app}/?fake=1`
           : `${app}/?core=${encodeURIComponent(core.url)}&token=${encodeURIComponent(core.token)}`);
@@ -48,6 +50,8 @@ test('the attachment viewer reads an original URL on desktop and phone with eith
           await page.click('[data-testid=image-open]');
           const viewer = '[data-testid=image-viewer] img';
           await page.waitFor(`document.querySelector('${viewer}')?.naturalWidth === 192`);
+          expect(await page.evaluate(`getComputedStyle(document.querySelector('[data-testid=image-open] img')).filter`)).toContain('blur(');
+          expect(await page.evaluate(`getComputedStyle(document.querySelector('${viewer}')).filter`)).toBe('none');
           const original = await page.evaluate<string>(`document.querySelector('${viewer}').src`);
           expect(original).toStartWith(simulated ? 'blob:' : `${core.url}/file/`);
           if (simulated) expect(await page.evaluate(`fetch(${JSON.stringify(original)}).then(response => response.arrayBuffer()).then(buffer => buffer.byteLength)`)).toBe(picture.length);
@@ -57,8 +61,21 @@ test('the attachment viewer reads an original URL on desktop and phone with eith
             await page.settleAnimations();
             await page.screenshot(join(captureDir, `attachment-${simulated ? 'fake' : 'core'}-${width}.png`));
           }
+          // Both entry points copy the original pixels even while zoomed.
+          await page.evaluate(`document.querySelector('${viewer}').dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }))`);
+          await page.waitFor(`document.querySelector('${viewer}').classList.contains('zoomed')`);
+          if (mobile) await page.click('[data-testid=image-viewer-actions]');
+          else await page.evaluate(`document.querySelector('${viewer}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 720, clientY: 422 }))`);
+          await page.click('[data-testid=context-menu] [data-value=copy-image]');
+          await page.waitFor(`document.querySelector('[data-testid=image-viewer-notice]')?.textContent.trim() === 'Copied'`);
+          expect(await page.evaluate(`(async () => {
+            const [item] = await navigator.clipboard.read();
+            const bitmap = await createImageBitmap(await item.getType('image/png'));
+            return [bitmap.width, bitmap.height];
+          })()`)).toEqual([192, 192]);
           await page.click('[data-testid=image-viewer-close]');
           await page.waitFor(`!document.querySelector('${viewer}')`);
+          expect(await page.evaluate(`getComputedStyle(document.querySelector('[data-testid=image-open] img')).filter`)).toBe('none');
         }
       } finally { await page.close(); }
     }
