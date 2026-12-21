@@ -54,7 +54,6 @@ const dashedName = (name: string): string => name.replace(/\s+/g, '-').toLowerCa
 export { CONTACT_LINK_ROUTE } from './link-hello.ts';
 const CONTACTS = 'contacts';
 const SETTINGS = 'contacts:settings';
-const MAX_CONTACTS = 32;
 const SKEW_MS = 60_000;
 const TICK_MS = 1000;
 /** Every this many ticks, what waits to be told to a contact is offered again. */
@@ -91,7 +90,7 @@ export class ContactStore implements LinkedContacts {
   readonly hostAsks: ContactHostAsks;
   /** The contacts the other members hold, by name for every thread here (`held.ts`). */
   readonly held: ContactHeld;
-  readonly maxContacts = MAX_CONTACTS;
+  readonly maxContacts = 32;
   /** An invite needs a name now. A sync can announce it later. Tests use loopback. */
   selfUrl = (share: boolean, inviting = true) => tailnetOrigin(this, this.#core, share, inviting);
   /** The origin an invitation for another network gives: the contact routes on Tailscale Funnel. Tests point it at loopback. */
@@ -859,6 +858,7 @@ export class ContactStore implements LinkedContacts {
     for (const contact of contacts) if (contact.role === 'guest' && this.links.due(contact.coreId)) this.dial(contact);
     if (this.#ticks % this.flushEvery === 0) {
       this.requests.expire();
+      this.messages.retryWakes();
       for (const contact of contacts) this.flush(contact.coreId);
       this.#background(this.#retellOrigin(contacts));
       this.members.push();

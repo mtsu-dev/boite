@@ -526,6 +526,7 @@ export class FakeContext {
       wake: (threadId, prompt, operation, label) => this.startTurn(threadId, prompt, [], operation, undefined, undefined, [], false, label),
       thread: threadId => this.threads.get(threadId),
       project: projectId => this.projects.some(project => project.id === projectId && !project.archived),
+      remoteAccess: () => this.settingsInForce().remoteAccess === true,
 
       waiting: threadId => [...this.pendingQuestions.values()].some(q => q.request.threadId === threadId) || [...this.pendingPermissions.values()].some(p => p.request.threadId === threadId),
       question: threadId => {

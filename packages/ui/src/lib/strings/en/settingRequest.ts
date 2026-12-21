@@ -90,6 +90,7 @@ export const strings = {
       coordinationReach: 'How far a conversation reaches other conversations',
       incidents: 'Incidents',
       panelApps: 'Panel apps',
+      remoteAccess: 'Remote access',
       agentBotCreation: 'Agents create mochis without asking',
       contacts: 'Contacts',
       agentCpuCapPercent: 'CPU cap for all agents',

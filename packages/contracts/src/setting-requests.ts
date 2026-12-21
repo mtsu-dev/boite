@@ -136,6 +136,8 @@ export const REQUESTABLE_SETTINGS = {
   decisionsNote: { page: 'experiments', section: 'decisions-note', sensitive: false },
   incidents: { page: 'experiments', section: 'incidents', sensitive: false },
   panelApps: { page: 'experiments', section: 'panel-apps', sensitive: false },
+  // It opens a mochi to an agent outside this machine: the card opens the page, where the switch sits beside its explanation.
+  remoteAccess: { page: 'experiments', section: 'remote-access', sensitive: true },
   discordPresence: { page: 'general', section: 'discord-presence', sensitive: false },
   groupThreads: { page: 'machines', section: 'machines', sensitive: false },
   groupBots: { page: 'machines', section: 'machines', sensitive: false },
@@ -317,6 +319,7 @@ const MISSING: Partial<Record<RequestableSetting, unknown>> = {
   decisionsNote: false,
   incidents: false,
   panelApps: false,
+  remoteAccess: false,
   discordPresence: false,
   groupThreads: false,
   groupBots: false,

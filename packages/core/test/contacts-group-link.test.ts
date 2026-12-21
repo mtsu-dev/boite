@@ -699,7 +699,16 @@ test('a relation made before the move carries letters both ways after it, throug
 
 test('a Mochis role change moves the Contacts mochi first, under one move id per role revision, and the links follow once the host holds it', async () => {
   const { a, x, c, aClient, xId, cId } = await setup();
-  await contactsBotOf(a, aClient);
+  const bot = await contactsBotOf(a, aClient);
+  // Keep the notice in the real queue while the host refuses the move.
+  const fact = a.core.workforce.fact.bind(a.core.workforce);
+  a.core.workforce.fact = (id, notice) => fact(id, { ...notice, delay: 60000 });
+  const arrived = x.core.workforce.fact.bind(x.core.workforce);
+  x.core.workforce.fact = (id, notice) => arrived(id, { ...notice, delay: 60000 });
+  a.core.contacts.messages.receive(cId, { id: 'queued', chat: 'mention', text: 'Ready?' }, true);
+  const waiting = () => a.core.agentRuntime.facts(bot.agentId).find(f => f.key.startsWith('contact-chat-'));
+  const notice = waiting();
+  expect(notice).toBeDefined();
   const sent: string[] = [];
   const realMove = a.core.workforce.moves.move.bind(a.core.workforce.moves);
   let fail = true;
@@ -716,10 +725,16 @@ test('a Mochis role change moves the Contacts mochi first, under one move id per
   expect(contactsBot(x.core)).toBeNull();
   expect(a.core.contacts.has(cId)).toBe(true);
   expect(x.core.contacts.has(cId)).toBe(false);
+  a.core.contacts.messages.retryWakes();
+  expect(waiting()).toEqual(notice);
   fail = false;
   a.core.contacts.groupLink.sweep(true);
   await waitFor(() => contactsBot(x.core) !== null && contactsBot(a.core) === null, 20000);
   await waitFor(() => c.core.contacts.find(xId) !== undefined && !a.core.contacts.has(cId), 20000);
+  x.core.contacts.messages.retryWakes();
+  const received = x.core.agentRuntime.facts(contactsBot(x.core)!.agentId).filter(f => f.key.startsWith('contact-chat-'));
+  expect(received).toHaveLength(1);
+  expect(received[0]!.text).toContain('Ready?');
   const id = botMoveId(a.core.group.roster!.botsHomeRev!, xId);
   // Every attempt, the failed ones and the one that went, sent the same move.
   expect(sent.length).toBeGreaterThan(1);

@@ -8,6 +8,7 @@ import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-m
 import type { AgentDomainsRpcMethods } from './agent-domains';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
 import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
+import type { AgentRemoteAccess, AgentRemoteRpcMethods } from './agent-remote';
 import type { IncidentAction, IncidentPriority, IncidentStatus } from './incidents';
 
 /**
@@ -414,6 +415,8 @@ export interface AgentMovePreview {
   left: {
     triggers: number; mailboxes: number; connectors: number; decisions: number; threads: number; grants: number; picture: boolean; merged: string[]; messages: number;
     workFolder?: WorkFolderCount & { path: string }; checks?: string[];
+    /** Its remote accesses, removed with their tokens; absent from an older core. */
+    remote?: number;
   };
   /** Why the brain cannot go as it is, naming the file, or null: a file or the whole past the caps, a link, a name the target cannot write. */
   problem: string | null;
@@ -447,14 +450,14 @@ export interface AgentMergeCandidate {
 /**
  * What refuses a merge as checked, before anything is written: a rights list
  * past `AGENT_RIGHTS_LINES_MAX` lines, more notebooks than a mochi keeps,
- * more skills than its context lists, more routines, triggers, mailboxes or
- * projects than a mochi holds, or brain rules (AGENTS.md) past what a turn
+ * more skills than its context lists, more routines, triggers, mailboxes,
+ * remote accesses or projects than a mochi holds, or brain rules (AGENTS.md) past what a turn
  * reads even once each one's rules went to its notebook (`rules`, which an
  * older core also sends for rules that a newer one moves to the notebooks).
  */
 export type AgentMergeProblem =
   | { kind: 'rights'; list: 'alone' | 'ask' | 'never'; lines: number; max: number }
-  | { kind: 'notebooks' | 'skills' | 'routines' | 'triggers' | 'mailboxes' | 'projects'; count: number; max: number }
+  | { kind: 'notebooks' | 'skills' | 'routines' | 'triggers' | 'mailboxes' | 'remote' | 'projects'; count: number; max: number }
   | { kind: 'rules'; characters: number; max: number };
 /** The merge of the checked mochis, as it would go now. */
 export interface AgentMergePlan {
@@ -598,6 +601,8 @@ export interface AgentsSnapshot {
   triggers?: AgentTrigger[];
   /** Absent when connected to a core predating Mail triggers. */
   mailboxes?: AgentMailbox[];
+  /** Absent when connected to a core predating Remote access. A mochi reads its own, its notify URLs cut to their origin. */
+  remoteAccesses?: AgentRemoteAccess[];
   status: AgentStatus[];
   /** Every agent's desk, open threads first, then the newest settled ones. */
   watches: AgentWatch[];
@@ -615,7 +620,7 @@ export interface AgentsSnapshot {
 export interface AgentBrainRoot { path: string; custom: boolean }
 export type AgentDraft<T extends AgentRecord> = Omit<T, keyof AgentRecord>;
 export type AgentSave<T extends AgentRecord> = { id?: string; expectedRevision?: number; value: AgentDraft<T> };
-export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
+export interface AgentsRpcMethods extends AgentDomainsRpcMethods, AgentRemoteRpcMethods {
   /**
    * `desk` narrows `watches` to one agent's desk, or to none with null: the
    * Agents page asks only the open agent's. Absent: every desk it may read.

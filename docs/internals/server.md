@@ -129,6 +129,25 @@ scheme, host and optional port. Preserve existing entries still in use.
 An unapproved origin receives HTTP 403 on `/rpc`, even with a valid credential;
 do not strip `Origin` to bypass the check.
 
+### Trusted proxies
+
+Behind a reverse proxy, every outside client reaches the core from the
+proxy's address, so the refusal count of one sender with bad tokens would
+turn the others away with it. The owner setting `trustedProxies` lists the
+proxies' IP addresses or CIDR ranges (empty by default, at most 32, such as
+`127.0.0.1` or `10.0.0.0/8`); `BOITE_TRUSTED_PROXIES`, a comma list, replaces
+it when set and not empty. A bad setting entry is refused naming
+`trustedProxies`; a bad variable entry is ignored with a warning naming
+`BOITE_TRUSTED_PROXIES`.
+
+When the TCP peer is one of them, the mochi trigger webhook
+(`/hooks/mochi/`) and remote access (`/mcp/mochi/`) routes count a request
+under the right-most `X-Forwarded-For` entry that is not itself a trusted
+proxy (`packages/core/src/server/trusted-proxies.ts`). An entry that is not an
+address, or only trusted hops, leaves the request counted under the peer.
+RPC, pairing and every other route never read `X-Forwarded-For` this way.
+List only proxies that overwrite or append that header themselves.
+
 ### Image verification
 
 From a Linux checkout with Docker:

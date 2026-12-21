@@ -39,7 +39,7 @@
 </script>
 
 <div class="settings contacts" data-testid="home-page">
-  <div class="page">
+  <div class="page" class:contact-view={!!contact}>
     {#if view.error}
       <div class="banner">
         <Notice icon={CircleAlert} tone="danger" role="alert" testid="home-error" detail={view.error} ondismiss={() => { view.error = ''; }}>
@@ -101,6 +101,10 @@
 <style>
   .contacts { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .contacts .page { flex: 1; min-height: 0; animation: fade var(--dur-2) var(--ease-out-quint); }
+  /* A contact's page is its chat, edge to edge: it scrolls inside, never the page. */
+  .contacts > .page.contact-view { display: flex; flex-direction: column; padding: 0; overflow: hidden; scrollbar-gutter: auto; }
+  .contact-view > .banner { flex: none; max-width: none; margin: 12px 16px 0; }
+  .contact-view > :global(.frame) { flex: 1; min-height: 0; height: auto; }
   .count { margin-left: 8px; padding: 1px 8px; border-radius: var(--radius-full); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; }
   .banner { max-width: var(--settings-width); margin: 0 0 16px; }
   .decided { margin-top: 4px; }
@@ -108,6 +112,6 @@
   @media (prefers-reduced-motion: reduce) { .contacts .page { animation: none; } }
   :global(html[data-motion='reduced']) .contacts .page { animation: none; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
-    .contacts :global(.page) { padding: 20px 14px 40px; }
+    .contacts > .page:not(.contact-view) { padding: 20px 14px 40px; }
   }
 </style>

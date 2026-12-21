@@ -32,6 +32,10 @@ export const CONTACTS_BOT_SCENARIOS: Record<string, Scenario> = {
     // Another thread of this owner is not the bot.
     const other = thread.id;
     await refused(env.call('contacts.bot.view', { threadId: other }), RpcErrorCode.Refused, 'threadId');
+    const chat = { threadId: other, coreId: 'core-contact' };
+    await refused(env.call('contacts.bot.chat', chat), RpcErrorCode.Refused, 'threadId');
+    await refused(env.call('contacts.bot.reply', { ...chat, mention: 1, text: 'Ready.' }), RpcErrorCode.Refused, 'threadId');
+    await refused(env.call('contacts.bot.work', { ...chat, mention: 1, project: project.id, brief: 'Check the docs.' }), RpcErrorCode.Refused, 'threadId');
     await refused(env.call('contacts.bot.connect', { threadId: other, id: 'creq-none', target: other }), RpcErrorCode.Refused, 'threadId');
     await refused(env.call('contacts.bot.start', { threadId: other, id: 'creq-none', project: project.id, brief: 'Help them.' }), RpcErrorCode.Refused, 'threadId');
     await refused(env.call('contacts.bot.share', { threadId: other, id: 'creq-none', project: project.id, reason: 'They asked.' }), RpcErrorCode.Refused, 'threadId');

@@ -15,7 +15,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `session-import`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`), `panel-apps` ([Panel apps](panel.md#panel-apps), setting `panelApps`) |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `session-import`, `device-stream`, `work-details`, `design`, `codex-computer-use`, `raw-audio`, `decisions-note`, `project-categories`, `incidents` ([Incidents](incidents.md), setting `incidents`), `panel-apps` ([Panel apps](panel.md#panel-apps), setting `panelApps`), `remote-access` ([Remote access](mochis.md#remote-access), setting `remoteAccess`) |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -71,7 +71,7 @@ Some experiments are switched by a machine setting the core stores, not by
 the list an app reports (`EXPERIMENT_SETTINGS`): `contacts` by `contacts`,
 `device-stream` by `deviceStream`,
 `codex-computer-use` by `codexComputerUse`, `decisions-note` by
-`decisionsNote`, `incidents` by `incidents`, `panel-apps` by `panelApps` and `dexter-pointer` by
+`decisionsNote`, `incidents` by `incidents`, `panel-apps` by `panelApps`, `remote-access` by `remoteAccess` and `dexter-pointer` by
 `dexterPointer`. The core reads
 them itself, so a restart or an app that has not connected yet changes
 nothing. In a build below their tag:

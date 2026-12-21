@@ -15,6 +15,9 @@
  * it as the asking thread's, at that thread's address on the holder when the
  * thread is not its own. The contact's answer comes back to the holder, which
  * tells the host (`askedBy`), which tells the asking thread or its member.
+ * A holder whose roster still names another host refuses the ask; the host,
+ * while it reads itself as the host, keeps it until a group round brings the
+ * holder its roster (`ROSTER_WAIT_MS` at most).
  *
  * A withdrawn ask (`requests.cancel`) is told to the machines that may hold
  * it (`cancelTo`, `contact.hand` `withdraw`) on the same timer, for up to 7
@@ -34,7 +37,7 @@ import { newId } from '../ids.ts';
 import { contactsBot } from './bot.ts';
 import { checkNormalizedRemote, gitRemoteOf } from './git-remote.ts';
 import { GROUP_LETTER_TTL_MS } from './group-link.ts';
-import { given, MAX_PENDING, NO_BOT, THREAD_ID, want, type HostAsk, type StoredRequest } from './requests.ts';
+import { given, MAX_PENDING, NO_BOT, relayedEnd, THREAD_ID, want, type HostAsk, type StoredRequest } from './requests.ts';
 import type { ContactStore } from './store.ts';
 import { contactNotice } from './answers.ts';
 import { memberAdmission } from './admission.ts';
@@ -45,6 +48,10 @@ import { contactFace } from './face.ts';
 const OFFER_MS = 3500;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const HOST_GONE = 'Not delivered: the group\'s Mochis host stayed unreachable for 7 days';
+/** What a holder whose roster names another Mochis host than the asking machine answers its `held-ask`. */
+const HOST_ONLY = 'route.held: only the group\'s Mochis host sends an ask through this machine';
+/** How long the Mochis host keeps an ask its holder refuses with `HOST_ONLY`: a group round brings the holder its roster within minutes. */
+const ROSTER_WAIT_MS = 10 * 60_000;
 /** Asks withdrawn before they reached this core, by the machine that would send them: never filed or sent when they come. */
 const WITHDRAWN = 'contacts:withdrawn-asks';
 const WITHDRAWN_KEPT = 256;
@@ -66,6 +73,9 @@ export class ContactHostAsks {
   /** Asks whose withdraw is on its way to the members. */
   readonly #withdrawing = new Set<string>();
   readonly #pending = new Set<Promise<unknown>>();
+  /** When each ask's holder first refused it with `HOST_ONLY` while this core read itself as the Mochis host. */
+  readonly #split = new Map<string, number>();
+  rosterWaitMs = ROSTER_WAIT_MS;
   #closed = false;
 
   constructor(core: Core, store: ContactStore) {
@@ -205,12 +215,14 @@ export class ContactHostAsks {
 
   /** The ask ends here, and its thread reads why: here, or on its member. One withdrawn meanwhile stays so. */
   #refuse(id: string, reason: string): void {
+    this.#split.delete(id);
     if (this.#find(id)?.status !== 'pending') return;
     const request = this.#settle(id, current => {
       delete current.pendingHost;
       delete current.pendingHolder;
       delete current.stage;
-      Object.assign(current, { status: 'refused', reason: reason.slice(0, 500), decidedAt: Date.now() });
+      // Every reason here is this core's or its group's own (`ownEnd`): no contact decided.
+      Object.assign(current, { status: 'refused', reason: reason.slice(0, 500), decidedAt: Date.now(), ownEnd: true });
     });
     if (!request) return;
     if (request.from.coreId !== this.#self()) { this.#store.requests.notify(this.#store.requests.view(request), request.contact, []); return; }
@@ -278,10 +290,27 @@ export class ContactHostAsks {
       // holder said, its copy may have stayed behind, so the ask goes from here (a contact that heard it already ignores the repeat).
       const now = this.#find(id);
       if (now?.status === 'pending' && now.holder !== undefined && this.#store.has(now.coreId)) { this.#rehome(id, ''); return; }
+      if (refusal && this.#awaitsRoster(id, holder, refusal)) return;
       if (refusal) { this.#rehome(id, refusal.message); return; }
       if ((answer as { id?: unknown } | null)?.id !== id) return;
+      this.#split.delete(id);
       this.#settle(id, current => { delete current.pendingHolder; });
     } finally { this.#busy.delete(id); }
+  }
+
+  /**
+   * The holder still reads another Mochis host than this core, which reads itself as the host: a roster changed while the
+   * holder was away reaches it at a later group round, which this answer, signed, brings forward (`Group.backoff`). The
+   * ask waits for it, `rosterWaitMs` at most, then ends with the refusal. The holder's own check (`sendFor`) is untouched.
+   */
+  #awaitsRoster(id: string, holder: CoordinationPeer, refusal: PeerRefusal): boolean {
+    if (refusal.message !== HOST_ONLY || this.#core.group.roleOf('botsHome') !== this.#self()) return false;
+    const now = Date.now(), since = this.#split.get(id) ?? now;
+    if (now - since >= this.rosterWaitMs) return false;
+    if (!this.#split.has(id)) this.#core.log('info', `contacts: ${holder.name} reads another Mochis host than this machine; ask ${id} waits for its roster`, { source: 'contacts' });
+    this.#split.set(id, since);
+    this.#core.group.backoff.heard(holder.coreId);
+    return true;
   }
 
   /**
@@ -290,6 +319,7 @@ export class ContactHostAsks {
    * admission, so the ask ends there with the reason.
    */
   #rehome(id: string, reason: string): void {
+    this.#split.delete(id);
     const request = this.#find(id);
     if (request?.status !== 'pending') return;
     if (this.#store.has(request.coreId)) {
@@ -319,7 +349,7 @@ export class ContactHostAsks {
     const decided = answer!.decidedBy !== undefined || answer!.status !== 'refused';
     if (decided && !['owner', 'bot', 'match', 'concierge'].includes(answer!.decidedBy as string)) throw invalidParams('hand.request.decidedBy: expected owner, bot, match or concierge');
     const name = text(raw!.name, 'hand.name', 100);
-    Object.assign(current, { status: answer!.status, ...(decided ? { decidedBy: answer!.decidedBy } : {}), decidedAt: Number.isSafeInteger(answer!.decidedAt) ? answer!.decidedAt : Date.now() });
+    Object.assign(current, { status: answer!.status, ...(decided ? { decidedBy: answer!.decidedBy } : {}), decidedAt: Number.isSafeInteger(answer!.decidedAt) ? answer!.decidedAt : Date.now(), ...relayedEnd(raw, answer) });
     if (answer!.status === 'refused') current.reason = text(answer!.reason, 'hand.request.reason', 500);
     if (answer!.project !== undefined) current.project = { id: text(answer!.project?.id, 'hand.request.project.id', 128), name: text(answer!.project?.name, 'hand.request.project.name', 200) };
     if (answer!.relation !== undefined) current.relation = this.#relation(answer!.relation, current, name);
@@ -353,7 +383,7 @@ export class ContactHostAsks {
     const p = payload as { id?: unknown; from?: unknown; coreId?: unknown; admission?: unknown; text?: unknown; want?: unknown; target?: { threadId?: unknown } | null; gitRemote?: unknown } | null;
     const id = text(p?.id, 'route.held.id', 100);
     if (!ID.test(id)) throw invalidParams('route.held.id: expected 1 to 100 letters, digits, - or _');
-    if (this.#core.group.roleOf('botsHome') !== peer.coreId) throw refused('route.held: only the group\'s Mochis host sends an ask through this machine');
+    if (this.#core.group.roleOf('botsHome') !== peer.coreId) throw refused(HOST_ONLY);
     // The Bots host withdrew it before this offer came, or the thread here that asked withdrew it.
     if (this.#wasWithdrawn(peer.coreId, id)) return { id, status: 'cancelled' };
     const requests = this.#store.requests.list();

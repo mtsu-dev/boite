@@ -11,6 +11,8 @@ export interface ContactCapabilities {
   humanLetters?: 1;
   /** Owner-to-owner messages without a project, thread or agent. */
   directMessages?: 1;
+  /** Both Operators can read the shared conversation. A mention wakes the recipient's Operator. */
+  operatorChat?: 1;
   /** The peer routes requests through its Contacts bot and keeps relations (`ContactRelation`). */
   contactsBot?: 1;
   /**

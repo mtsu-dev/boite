@@ -604,6 +604,7 @@ export class Core {
     this.scratchCleanup.start();
     this.pullRequestWatches.start();
     this.workforce.triggers.start();
+    this.workforce.remote.start();
     this.workforce.mail.start();
     this.delegation.retirements.sweep();
     this.logs.record('info', `Core ${this.version} started in ${Date.now() - this.startedAt} ms, ${process.platform} ${process.arch}, Bun ${process.versions.bun ?? 'unknown'}`, {
@@ -689,6 +690,7 @@ export class Core {
     void this.scratchCleanup.close();
     void this.pullRequestWatches.close();
     this.workforce.triggers.close();
+    void this.workforce.remote.close();
     this.group.beginClose();
     this.contacts.beginClose();
     this.sharedProjects.beginClose();

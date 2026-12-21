@@ -40,6 +40,8 @@ export interface AgentRunner {
   /** Why the agent's route cannot run on this core (its provider is turned off), as the core's status says it; null when it can. */
   problem?: (agent: AgentProfile, thread: Thread | undefined) => string | null;
   project?: (projectId: string) => boolean;
+  /** Whether the Remote access experiment is on on this core (`remoteAccess` in its settings). */
+  remoteAccess?: () => boolean;
 }
 
 /** Read local watches from this runner and leave another machine's last report intact. */

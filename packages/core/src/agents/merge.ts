@@ -17,7 +17,7 @@
  * shared parts and one line per domain: nothing is cut.
  *
  * Projects are their union; routines are copied (one morning brief stays on),
- * triggers change hands with their address and secret; the desk, entrusted
+ * triggers and remote accesses change hands with their address and secret; the desk, entrusted
  * threads, waiting facts, decision books, connector choices and team places
  * go to the merged mochi. Rights and permission mode take the strictest of
  * theirs; route, account and ways of writing come from `into`, the mochi whose
@@ -35,7 +35,7 @@ import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync,
 import { dirname, join } from 'node:path';
 import {
   AGENT_DAILY_BUDGET, AGENT_DOMAINS_FILE, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOK_NAME_MAX, AGENT_NOTEBOOKS_MAX, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_ITEMS_MAX, AGENT_OPEN_MAX,
-  AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
+  AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX, AGENT_REMOTE_ACCESSES_MAX, distinctRemoteName,
   mergedAgentRights, mergedInstructions, mergedRole, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, domainRulesLines, mergedRulesFile, rulesTogether, spentAgentRoutine, strictestPermissionMode,
   type AgentDomainsFile, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams, type AgentMergePlan, type AgentMergePreview, type AgentMergeProblem,
   type AgentMergeResult, type AgentMergeUndoBlock, type AgentOpenItem, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSession,
@@ -116,6 +116,8 @@ interface MergeRecord {
   triggers: { id: string; agentId: string; enabled: boolean }[];
   /** Each mailbox that changed hands with its owner before; absent from a record written before mailboxes moved. */
   mailboxes?: { id: string; agentId: string }[];
+  /** Each remote access that changed hands with its owner and name before; absent from a record written before they moved. */
+  remote?: { id: string; agentId: string; name: string }[];
   entrusted: { threadId: string; agentId: string }[];
   /** The desk threads the merged mochi took over: one it follows besides these goes to `into` on undo. */
   follows: string[];
@@ -540,11 +542,13 @@ export class BotMerges {
     const routines = layout.routines.filter(routine => !spentAgentRoutine(routine.from)).length;
     const triggers = sources.reduce((sum, source) => sum + source.triggers.length, 0);
     const mailboxes = this.#store.records.list('mailbox').filter(mailbox => agentIds.includes(mailbox.agentId)).length;
+    const remote = this.#store.records.list('remote').filter(access => agentIds.includes(access.agentId)).length;
     if (layout.notebooks.length > AGENT_NOTEBOOKS_MAX) problems.push({ kind: 'notebooks', count: layout.notebooks.length, max: AGENT_NOTEBOOKS_MAX });
     if (layout.skills > SKILLS_MAX) problems.push({ kind: 'skills', count: layout.skills, max: SKILLS_MAX });
     if (routines > AGENT_ROUTINES_MAX) problems.push({ kind: 'routines', count: routines, max: AGENT_ROUTINES_MAX });
     if (triggers > AGENT_TRIGGERS_MAX) problems.push({ kind: 'triggers', count: triggers, max: AGENT_TRIGGERS_MAX });
     if (mailboxes > AGENT_MAILBOXES_MAX) problems.push({ kind: 'mailboxes', count: mailboxes, max: AGENT_MAILBOXES_MAX });
+    if (remote > AGENT_REMOTE_ACCESSES_MAX) problems.push({ kind: 'remote', count: remote, max: AGENT_REMOTE_ACCESSES_MAX });
     if (projects.length > PROJECTS_MAX) problems.push({ kind: 'projects', count: projects.length, max: PROJECTS_MAX });
     if (layout.rules > RULES_MAX) problems.push({ kind: 'rules', characters: layout.rules, max: RULES_MAX });
     const entrusted = this.#store.entrusted.list().filter(entry => agentIds.includes(entry.agentId)).map(entry => entry.threadId);
@@ -735,6 +739,16 @@ export class BotMerges {
       records.update('mailbox', id, revision, { ...kept, agentId });
       mailboxes.push({ id, agentId: mailbox.agentId });
     }
+    // Remote accesses keep their address and token; a name two of them share takes its old mochi's name after it.
+    const remote: NonNullable<MergeRecord['remote']> = [];
+    const names = new Set<string>();
+    for (const access of records.list('remote').filter(entry => oldIds.includes(entry.agentId))) {
+      const owner = olds.find(agent => agent.id === access.agentId)?.name ?? '';
+      const name = distinctRemoteName(access.name, owner, names);
+      names.add(name.toLowerCase());
+      records.update('remote', access.id, access.revision, { ...access, agentId, name, configRevision: access.revision + 1 });
+      remote.push({ id: access.id, agentId: access.agentId, name: access.name });
+    }
 
     // The desk: what any of them started, was entrusted or follows; a thread one of them started stays started.
     const desk: Record<string, ReturnType<AgentStore['projects']['saved']>[string]> = {};
@@ -758,7 +772,7 @@ export class BotMerges {
       this.#store.setStatus(agent, 'archived');
       this.#core.journal.setSetting(`${MERGED_INTO}${agent.id}`, agentId);
     }
-    const record: MergeRecord = { v: 1, at, agentId, into: into.id, from, triggers, mailboxes, entrusted, follows: Object.keys(desk) };
+    const record: MergeRecord = { v: 1, at, agentId, into: into.id, from, triggers, mailboxes, remote, entrusted, follows: Object.keys(desk) };
     this.#core.journal.append({ type: 'agents.merged', threadId: null, version: 1, payload: { agentId, from: oldIds } }, () => this.#core.journal.setSetting(`${MERGE}${agentId}`, record));
     this.#core.journal.deleteSetting(`${MERGING}${agentId}`);
     return { agentId, threadId: session.threadId, name, from: olds.map(agent => agent.name) };
@@ -825,6 +839,11 @@ export class BotMerges {
         const { id, revision, createdAt: _created, updatedAt: _updated, ...kept } = trigger;
         const owner = (trigger.source.kind === 'mail' ? owners.get(trigger.source.mailboxId) : undefined) ?? before?.agentId ?? record.into;
         records.update('trigger', id, revision, { ...kept, agentId: owner, enabled: before?.enabled ?? trigger.enabled, configRevision: revision + 1 });
+      }
+      // Remote accesses go back under their names; one added since goes to `into`.
+      for (const access of records.list('remote').filter(entry => entry.agentId === agentId)) {
+        const before = record.remote?.find(entry => entry.id === access.id);
+        records.update('remote', access.id, access.revision, { ...access, agentId: before?.agentId ?? record.into, name: before?.name ?? access.name, configRevision: access.revision + 1 });
       }
       this.#store.entrusted.reassign(this.#store.entrusted.list().filter(entry => entry.agentId === agentId)
         .map(entry => ({ threadId: entry.threadId, agentId: record.entrusted.find(before => before.threadId === entry.threadId)?.agentId ?? record.into })));
