@@ -99,7 +99,7 @@
   const ownerId = $derived(machines.find(machine => machine.store === store)?.id);
   const retainKey = $derived(openId && ownerId ? JSON.stringify([ownerId, openId]) : null);
   // A thread just opened, a first message's new one included, brings its row into view: at the narrowest window it
-  // could land under the fold. Defer past the main timeline's mount paint and skip when already inside scrollRoot.
+  // could land under the fold. Check on the next animation frame and skip rows already inside scrollRoot.
   $effect(() => {
     const id = openId, owner = ownerId;
     if (!id || !owner) return;

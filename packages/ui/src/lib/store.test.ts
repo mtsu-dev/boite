@@ -1812,6 +1812,21 @@ describe('Store', () => {
     expect(store.modelsOf(...key)[0]?.id).toBe('new');
   });
 
+  test('disconnecting after the probe replies invalidates a draft before it can accept the saved model', async ({ ready }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    const first = await ready({ coreId: 'draft-disconnect' });
+    await first.store.probeModels(...key);
+    const model = first.store.modelsOf(...key)[0]!.id;
+    first.store.detach();
+    const { store, client } = await ready({ coreId: 'draft-disconnect' });
+    expect(store.modelsOf(...key)[0]?.id).toBe(model);
+    expect(store.catalogHas(...key, model)).toBe(false);
+    vi.spyOn(client, 'call').mockResolvedValueOnce({ models: [], probedAt: Date.now() } as never);
+    const draft = store.prepareDraftChoice({ providerId: key[0], accountId: key[1], permissionMode: 'default', model, effort: null, speed: null });
+    client.drop();
+    expect(await draft).toBeNull();
+  });
+
   test('a disconnect releases the pending model spinner and a picker waits for hello', async ({ store, client }) => {
     const key = ['opencode', 'a-opencode'] as const;
     const calls = vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('manual refresh disconnected'));

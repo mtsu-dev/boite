@@ -139,7 +139,7 @@
   }
   .origin :global(svg) { flex: none; color: var(--color-subtle); }
   .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); transition: color var(--dur-2) var(--ease-out-quint); }
-  .text.attributed { white-space: normal; overflow-wrap: break-word; }
+  .text.attributed { white-space: normal; overflow-wrap: anywhere; }
   .salon { flex: none; }
   .when { display: inline-flex; flex: none; align-items: center; gap: 8px; color: var(--color-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-3) var(--ease-out-quint); }
