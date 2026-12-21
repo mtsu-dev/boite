@@ -72,6 +72,8 @@ the OpenCode server, protected bridges, health checks).
 | 53 | Figma import | `api.figma.com/v1/files/` | A Design URL import | File key, optional node ID and Figma API token | No | Import a local file | `previews.remoteResources: false` |
 | 54 | Dexter pointer | The Dexter-1 server the owner set in `dexterPointerUrl` (`ws://` or `wss://`), usually one the owner runs on a GPU machine of the LAN or tailnet | Each `boite desktop point` while the Dev experiment `dexter-pointer` is on; nothing at startup | The server key as a bearer header, JPEG frames of the conversation's private Linux desktop with its cursor (about 30 a second), pointer state, the instruction text | No: the experiment is off and Dev builds only | The experiment switch off, or clear the address | `agentDesktop: false` |
 | 55 | Panel app source | One approved public HTTPS URL per grant | Core GET on approval or restart and every minute while enabled | Host IP and approved path, no credentials, cookies, query or redirects | No, requires the machine switch and owner approval | Revoke the source, delete the app or turn off Panel apps | `previews.remoteResources: false` |
+| 56 | Remote access endpoint (inbound) | `POST /mcp/mochi/<id>` on the core, reached by an outside agent through the owner's own HTTPS reverse proxy, Tailscale or the LAN | Each MCP call of an outside agent holding the access's token | Answers the mochi's status and its replies and notices to that access only, never the rest of its conversation | No: the Nightly experiment `remote-access` is off and the owner adds each access | Turn the access off, remove it, rotate its token or turn the experiment off | `mochiRemoteAccess: false` (the route answers 404) |
+| 57 | Remote access notice | The notify URL the owner gave an access: HTTPS at a public address only, unless `BOITE_REMOTE_NOTICE_ALLOWED_HOSTS` names the host | A reply to an outside agent's request ends with Notify when a reply is ready on, `boite mochi notice` from the mochi, or Test notice; up to three retries after 1 s, 5 s and 30 s | Event, mochi name, access id, request id, cursor and time, the owner's notify header, `User-Agent: Boite`, IP; never the reply text | No: the experiment is off and the owner sets the URL | Clear the Notify URL, turn Notify when a reply is ready off, turn the access off or the experiment off | `mochiRemoteAccess: false` |
 
 ## Flows with no user switch
 
@@ -85,6 +87,7 @@ Each one is either blocked by a policy key or started by the user:
 - Row 32, the agent browser: `agentBrowser`.
 - Row 45, the agent-desktop download: `agentDesktop`.
 - Row 46, model prices for the usage page: `modelPrices`.
+- Rows 56 and 57, a mochi's remote access endpoint and its notices: `mochiRemoteAccess`.
 - Rows 33 and 53, remote preview resources and Figma imports: `previews.remoteResources`.
 - Rows 5, 7, 20, 22, 23, 26, 27 and 29, downloads, installs, credential moves
   and reports the user clicks: blocked by `updates.app`, `updates.server`,
