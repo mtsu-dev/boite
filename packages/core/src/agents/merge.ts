@@ -836,12 +836,21 @@ export class BotMerges {
       }
       this.#store.entrusted.reassign(this.#store.entrusted.list().filter(entry => entry.agentId === agentId)
         .map(entry => ({ threadId: entry.threadId, agentId: record.entrusted.find(before => before.threadId === entry.threadId)?.agentId ?? record.into })));
-      // What its desk took on since the merge, or holds more firmly than they do, goes to `into`; theirs were never changed.
+      // One that ended since, or went to another mochi, leaves the desk of the mochi that had it, as it left the merged one's.
+      const ended = record.entrusted.filter(before => this.#store.entrusted.of(before.threadId)?.agentId !== before.agentId);
+      for (const before of ended) this.#store.projects.release(records.get('profile', before.agentId), before.threadId);
+      // What its desk took on since the merge, or holds more firmly than they do, goes to `into`; the rest of theirs never changed.
       const oldIds = record.from.map(old => old.agentId);
       const held = joinDesks(oldIds.map(id => this.#store.projects.saved(id)));
-      const gained = Object.fromEntries(Object.entries(this.#store.projects.saved(agentId))
-        .filter(([threadId, follow]) => held[threadId] ? firmerFollow(follow, held[threadId]) : !record.follows.includes(threadId)));
+      const desk = this.#store.projects.saved(agentId);
+      const gained = Object.fromEntries(Object.entries(desk)
+        .filter(([threadId, follow]) => held[threadId] ? firmerFollow(follow, held[threadId]) : !record.follows.includes(threadId) || ended.some(before => before.threadId === threadId)));
       if (Object.keys(gained).length) this.#store.projects.setSaved(record.into, joinDesks([this.#store.projects.saved(record.into), gained]));
+      // A thread entrusted since brings `into` its follow, even one that another of them already held as firmly.
+      const since = this.#store.entrusted.list().filter(entry => entry.agentId === record.into && !record.entrusted.some(before => before.threadId === entry.threadId));
+      for (const { threadId } of since) {
+        if (desk[threadId] && !this.#store.projects.saved(record.into)[threadId]?.owner) this.#store.projects.follow(record.into, threadId, 'entrusted');
+      }
       this.#store.group.returnFollows(agentId, record.into, oldIds);
       this.#core.agentRuntime.gather(record.into, [agentId]);
       this.#store.setStatus(records.get('profile', agentId), 'archived');

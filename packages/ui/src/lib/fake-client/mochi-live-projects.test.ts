@@ -57,6 +57,26 @@ test('fake desk: a thread a mochi starts joins it, a merge keeps the firmest fol
   expect(await desk(two.id)).toEqual({ [started]: 'started', [lent]: 'entrusted' });
 });
 
+test('fake desk: an entrustment that ended during a merge is gone after the undo, and one given since comes with its follow', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const one = await mochi(client, 'Scout');
+  const two = await mochi(client, 'Second');
+  const desk = async (agentId: string) => Object.fromEntries((await client.call('agents.snapshot', { desk: agentId })).watches!.map(watch => [watch.threadId, watch.origin]));
+  const thread = async (title: string) => (await client.call('threads.create', { projectId: 'p-notes', providerId: 'echo', accountId: 'a-echo', title })).id;
+  const [taken, kept, given] = [await thread('Taken'), await thread('Kept'), await thread('Given')];
+  for (const threadId of [taken, kept]) await client.call('agents.entrust', { threadId, agentId: one.id });
+  await client.call('agents.watch', { agentId: two.id, watchThreadId: given, watched: true });
+  await client.settled();
+
+  const { agentId } = await client.call('agents.merge', { agentIds: [one.id, two.id], into: one.id, name: 'Scout' });
+  await client.call('agents.entrust', { threadId: taken, agentId: null });
+  await client.call('agents.entrust', { threadId: given, agentId });
+  await client.settled();
+  await client.call('agents.merge.undo', { agentId });
+  expect(await desk(one.id)).toEqual({ [kept]: 'entrusted', [given]: 'entrusted' });
+  expect(await desk(two.id)).toEqual({ [given]: 'followed' });
+});
+
 test('fake triggers: a personal mochi watches any active project outside drafts, never an archived one, a draft or as a built-in', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const bot = await mochi(client, 'Scout');

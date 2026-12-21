@@ -379,11 +379,16 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
           const answer = last?.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim() || null;
           const detail = { thread: ownerRow(thread, projects, questions, permissions), questions, permissions, lastAnswer: answer && answer.length > 4000 ? `${answer.slice(0, 3900)}\n[Truncated.]` : answer, wake: thread.wake ?? null };
           print([threadLine(detail.thread), `cwd: ${thread.cwd}`, ...wakeLines(detail.wake), ...questions.flatMap(questionLines), ...permissions.map(permissionLine), `last answer: ${detail.lastAnswer ?? '(none)'}`], detail);
-        } else if ((await client.call('resident.view', { threadId })).agentId === null) {
-          const detail = await contactDetail(value);
-          print([contactLine(detail.contact, detail.selfCore), `last answer: ${detail.lastAnswer ?? '(none)'}`], { contact: detail.contact, lastAnswer: detail.lastAnswer });
         } else {
-          const found = await client.call('resident.thread', { threadId, target, ...remote });
+          // Only a personal mochi's view names it. The Contacts mochi drives the threads it started all the same, and a refusal means the thread is a contact's.
+          const personal = (await client.call('resident.view', { threadId })).agentId !== null;
+          const found = personal ? await client.call('resident.thread', { threadId, target, ...remote })
+            : machine === undefined ? await client.call('resident.thread', { threadId, target }).catch(() => null) : null;
+          if (found === null) {
+            const detail = await contactDetail(value);
+            print([contactLine(detail.contact, detail.selfCore), `last answer: ${detail.lastAnswer ?? '(none)'}`], { contact: detail.contact, lastAnswer: detail.lastAnswer });
+            return;
+          }
           // The JSON carries the same `<machine>/<thread-id>` the text prints, so `boite answer` takes either.
           const detail = { ...found, questions: named(machine, found.questions), permissions: named(machine, found.permissions) };
           print([threadLine(detail.thread), ...wakeLines(detail.wake), ...detail.questions.flatMap(questionLines), ...detail.permissions.map(permissionLine), `last answer: ${detail.lastAnswer ?? '(none)'}`], detail);

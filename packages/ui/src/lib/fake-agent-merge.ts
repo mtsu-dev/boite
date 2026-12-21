@@ -64,6 +64,8 @@ export interface FakeMergeHost {
   readonly configs: Map<string, AgentRuntimeConfig>;
   watches: AgentWatch[];
   entrusted: AgentEntrustment[];
+  /** An entrustment ended: the watch it made goes with it. */
+  release(agentId: string, threadId: string): void;
   grants: AgentAccountGrant[];
   liveProfiles(): AgentProfile[];
   profile(id: string): AgentProfile;
@@ -331,14 +333,22 @@ export class FakeAgentMerges {
       h.triggers.handOver(trigger.id, owner, before?.enabled ?? trigger.enabled);
     }
     h.entrusted = h.entrusted.map(entry => entry.agentId === agentId ? { ...entry, agentId: record.entrusted.find(before => before.threadId === entry.threadId)?.agentId ?? record.into } : entry);
+    // One that ended since, or went to another mochi, leaves the desk of the mochi that had it, as it left the merged one's.
+    const ended = record.entrusted.filter(before => !h.entrusted.some(entry => entry.threadId === before.threadId && entry.agentId === before.agentId));
+    for (const before of ended) h.release(before.agentId, before.threadId);
     const olds = record.from.map(old => old.agentId);
-    const gained = h.watches.filter(watch => {
-      if (watch.agentId !== agentId) return false;
+    const desk = h.watches.filter(watch => watch.agentId === agentId);
+    const gained = desk.filter(watch => {
       const held = h.watches.filter(kept => olds.includes(kept.agentId) && kept.threadId === watch.threadId);
-      return held.length ? held.every(kept => firmerWatch(watch.origin, kept.origin)) : !record.follows.includes(watch.threadId);
+      return held.length ? held.every(kept => firmerWatch(watch.origin, kept.origin)) : !record.follows.includes(watch.threadId) || ended.some(before => before.threadId === watch.threadId);
     });
     h.watches = h.watches.filter(watch => watch.agentId !== agentId && !gained.some(own => watch.agentId === record.into && watch.threadId === own.threadId));
     for (const watch of gained) h.watches.push({ ...watch, agentId: record.into });
+    // A thread entrusted since brings `into` its follow, even one that another of them already held as firmly.
+    for (const { threadId } of h.entrusted.filter(entry => entry.agentId === record.into && !record.entrusted.some(before => before.threadId === entry.threadId))) {
+      const own = desk.find(watch => watch.coreId === undefined && watch.threadId === threadId);
+      if (own && !h.watches.some(watch => watch.agentId === record.into && watch.coreId === undefined && watch.threadId === threadId)) h.watches.push({ ...own, agentId: record.into, origin: 'entrusted' });
+    }
     const merged = h.profile(agentId);
     h.profiles.set(merged.id, h.stamp({ ...merged, status: 'archived' as const }, merged, 'agent') as AgentProfile);
     const own = h.threadOf(merged.id);

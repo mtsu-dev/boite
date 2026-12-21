@@ -865,6 +865,7 @@ export class FakeAgents {
       set watches(value) { agents.watches = value; },
       get entrusted() { return agents.entrusted; },
       set entrusted(value) { agents.entrusted = value; },
+      release: (agentId, threadId) => this.release(agentId, threadId),
       get grants() { return agents.grants; },
       set grants(value) { agents.grants = value; },
       liveProfiles: () => this.liveProfiles(),

@@ -573,9 +573,50 @@ test('a desk gathered from several keeps the firmest follow of each thread whate
   projects.follow(agentId, wrote, 'followed');
   await owner.call('agents.merge.undo', { agentId });
   expect(projects.saved(docs.id)).toEqual(before.docs);
-  expect(projects.saved(ops.id)).toMatchObject({ ...before.ops, [wrote]: { origin: 'followed' } });
-  expect(Object.keys(projects.saved(ops.id)).sort()).toEqual([...Object.keys(before.ops), wrote].sort());
+  const { [lent]: _taken, ...kept } = before.ops;
+  expect(projects.saved(ops.id)).toMatchObject({ ...kept, [wrote]: { origin: 'followed' } });
+  expect(Object.keys(projects.saved(ops.id)).sort()).toEqual([...Object.keys(kept), wrote].sort());
   expect(projects.urgent(ops.id, wrote)).toBe(true);
+});
+
+test('an entrustment that ended during a merge is gone from the old mochi\'s desk after the undo, and one given since comes with its follow', async () => {
+  const { h, owner } = await start();
+  const ops = await mochi(h, owner, 'Ops');
+  const docs = await mochi(h, owner, 'Docs');
+  const lee = await mochi(h, owner, 'Lee');
+  const { projects, entrusted } = h.core.workforce;
+  const project = await testProject(h, owner);
+  const thread = async (title: string) => (await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: echoAccount(h), title })).id;
+  const [taken, watched, written, moved, kept, given] = [await thread('Taken'), await thread('Watched'), await thread('Written'), await thread('Moved'), await thread('Kept'), await thread('Given')];
+  const entrust = (threadId: string, agentId: string | null) => owner.call('agents.entrust', { threadId, agentId });
+  // Ops followed one of them before: that follow is its own, only the grant was lent.
+  projects.follow(ops.id, watched, 'followed');
+  for (const id of [taken, watched, written, moved, kept]) await entrust(id, ops.id);
+  // The owner put this one on Docs' desk.
+  await owner.call('agents.watch', { agentId: docs.id, watchThreadId: given, watched: true });
+  const before = { ops: projects.saved(ops.id), docs: projects.saved(docs.id) };
+
+  const { agentId } = await owner.call('agents.merge', { agentIds: [ops.id, docs.id], into: ops.id, name: 'Both' });
+  for (const id of [taken, watched, written]) await entrust(id, null);
+  await entrust(moved, lee.id);
+  await entrust(given, agentId);
+  // The merged mochi still writes to a thread it was entrusted before.
+  projects.follow(agentId, written, 'touched');
+  await owner.call('agents.merge.undo', { agentId });
+
+  expect(Object.fromEntries(entrusted.list().map(entry => [entry.threadId, entry.agentId]))).toEqual({ [moved]: lee.id, [kept]: ops.id, [given]: ops.id });
+  const desk = projects.saved(ops.id);
+  expect(Object.keys(desk).sort()).toEqual([watched, written, kept, given].sort());
+  expect(desk[kept]).toEqual(before.ops[kept]!);
+  const { owner: _owner, lent: _lent, ...own } = before.ops[watched]!;
+  expect(desk[watched]).toEqual(own);
+  expect([desk[written]!.origin, desk[written]!.owner]).toEqual(['touched', undefined]);
+  expect([desk[given]!.origin, desk[given]!.owner]).toEqual(['entrusted', true]);
+  expect(projects.urgent(ops.id, taken)).toBe(false);
+  expect(projects.saved(docs.id)).toEqual(before.docs);
+  // Taken back after the undo, it leaves Ops' desk whole.
+  await entrust(given, null);
+  expect(projects.saved(ops.id)[given]).toBeUndefined();
 });
 
 test('remote accesses change hands with their token, a shared name takes its old mochi\'s name, more than four refuse the merge, and the undo gives them back', async () => {

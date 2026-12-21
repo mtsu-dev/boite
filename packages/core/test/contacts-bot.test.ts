@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { AgentLetter, ContactRequest } from '@boite/contracts';
 import { agentsCommand } from '../src/agents-cli.ts';
 import type { AgentFact } from '../src/agents/runtime.ts';
+import { runCli } from '../src/cli.ts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { contactsCommand } from '../src/contacts/cli.ts';
 import { ContactsBotMethods } from '../src/contacts/bot.ts';
@@ -235,6 +236,16 @@ test('the Contacts mochi hears and steers the threads it started, and no other t
   expect(projects.urgent(hostBot.agentId, worker)).toBe(true);
   const { questionId } = await hostClient.call('questions.ask', { threadId: worker, text: 'Fix the title too?', options: ['Yes', 'No'] });
   expect(facts().map(f => f.key)).toContain(`ask:${questionId}`);
+  // The notice sends it to `boite thread show`, which lists the ask there; a thread it did not start shows as a contact.
+  const show = async (id: string) => {
+    let out = '';
+    const env = { BOITE_THREAD_ID: hostBot.threadId, BOITE_CORE_URL: host.url, BOITE_AGENT_TOKEN: host.core.agents.tokenFor(hostBot.threadId) };
+    expect(await runCli(['thread', 'show', id, '--json'], { out: s => { out += s; }, err: s => { out += s; }, env, cwd: host.dataDir })).toBe(0);
+    return JSON.parse(out);
+  };
+  expect((await show(worker)).questions).toMatchObject([{ id: questionId, threadId: worker }]);
+  const other = await show(hostThread);
+  expect([other.contact?.title, other.questions]).toEqual(['Docs upkeep', undefined]);
 
   const own = await connect(host.url, host.core.agents.tokenFor(hostBot.threadId));
   try {

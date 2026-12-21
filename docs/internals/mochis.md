@@ -908,7 +908,9 @@ on its desk (`started`), and the mochi reads, steers, renames, stops, archives,
 marks done and answers for it as for any top-level conversation of an active
 project (`#drives` in `agents/projects.ts`). A built-in mochi reaches no
 project: it drives and hears only the threads it started
-(`boite contacts work`), whatever becomes of their project.
+(`boite contacts work`), whatever becomes of their project. `boite thread show`
+gives it their questions and permissions too; any other thread shows as a
+contact.
 
 ## Memory and brain
 
@@ -2538,7 +2540,9 @@ remote accesses under their names and its entrusted threads. What the merged
 mochi took on since (a trigger, a mailbox, a remote access, an entrusted
 thread, a desk row or a follow on another machine that none of them had or
 that it now holds more firmly) and every fact still waiting for it go to
-`into`, except a Mail trigger, which stays with the mailbox it reads. The merged
+`into`, except a Mail trigger, which stays with the mailbox it reads. An
+entrustment that ended since, or went to another mochi, leaves the desk of the
+old mochi that had it as a take-back does. The merged
 mochi is archived with its brain and conversation, `undoneAt` is set and
 `agents.merge.undone` appended. The row menu offers it as Undo the merge,
 greyed with the reason (`merge-undo`), after a confirmation.
