@@ -341,7 +341,7 @@ keeps the last catalog it read (the journal setting
 spawn; a restart starts a turn on a gateway model without probing first. Linux
 starts no program with one environment string over 128 KiB (E2BIG), which a
 catalog of a few hundred models and their speed twins passes: once the inline
-configuration would exceed 64 KiB, the provider block goes to
+configuration would exceed 24 KiB (Windows takes 32,767 characters per variable), the provider block goes to
 `<XDG_CONFIG_HOME>/opencode/boite-gateway-<provider>-<kind>.json`, the account's
 own configuration folder (BoiteOS maps it into a thread's sandbox), named by
 `OPENCODE_CONFIG`, and the rest stays inline. A profile that names its own

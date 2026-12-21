@@ -140,7 +140,7 @@ export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, pro
   };
   const env = { [PROXY_KEY_ENV]: key, [PROXY_PREFIX_ENV]: `${proxy.kind}/` };
   const inline = JSON.stringify(content);
-  if (inline.length <= INLINE_CONFIG_LIMIT) return { OPENCODE_CONFIG_CONTENT: inline, ...env };
+  if (Buffer.byteLength(inline) <= INLINE_CONFIG_LIMIT) return { OPENCODE_CONFIG_CONTENT: inline, ...env };
   const file = spilledGatewayConfig(core, provider, proxy, accountEnv, { [collection]: { [proxy.kind]: integration } });
   if (file === null) return { OPENCODE_CONFIG_CONTENT: inline, ...env };
   const rest = Object.keys(others).length > 0 ? { ...base, [collection]: others } : Object.fromEntries(Object.entries(base).filter(([name]) => name !== collection));
@@ -149,14 +149,16 @@ export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, pro
 
 /**
  * Linux starts no program whose environment holds one string over 128 KiB
- * (`MAX_ARG_STRLEN`): the spawn fails with E2BIG before the agent runs. A
- * gateway catalog of a few hundred models, each speed tier a twin, passes
- * that in `OPENCODE_CONFIG_CONTENT`. Over this size the gateway's provider
- * block goes to a file OpenCode reads through `OPENCODE_CONFIG` instead; the
- * rest stays inline, where the drivers still add MCP servers, compaction and
- * context-mode switches, and keeps its precedence over the file.
+ * (`MAX_ARG_STRLEN`): the spawn fails with E2BIG before the agent runs.
+ * Windows takes 32,767 characters per variable. A gateway catalog of a few
+ * hundred models, each speed tier a twin, passes both in
+ * `OPENCODE_CONFIG_CONTENT`. Over this many UTF-8 bytes, which leaves room for
+ * what the drivers add later (MCP servers, compaction, context-mode switches),
+ * the gateway's provider block goes to a file OpenCode reads through
+ * `OPENCODE_CONFIG` instead; the rest stays inline and keeps its precedence
+ * over the file.
  */
-export const INLINE_CONFIG_LIMIT = 64 * 1024;
+export const INLINE_CONFIG_LIMIT = 24 * 1024;
 
 /**
  * Writes `config` beside the account's own OpenCode configuration, a folder
