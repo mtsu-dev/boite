@@ -46,6 +46,7 @@ import { messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { checkBrainPath, createBrainFile, readBrainFile, TEMPORARY_FILE } from './brain-files.ts';
 import { MEMORY_ARCHIVE } from './context.ts';
+import { firmerFollow, joinDesks } from './desk-follows.ts';
 import { NOTEBOOKS } from './notebooks.ts';
 import { ARCHIVE_HEADER } from './open-items.ts';
 import { BRAIN_FILES } from './resident.ts';
@@ -744,14 +745,8 @@ export class BotMerges {
       remote.push({ id: access.id, agentId: access.agentId, name: access.name });
     }
 
-    // The desk: what any of them started, was entrusted or follows; a thread one of them started stays started.
-    const desk: Record<string, ReturnType<AgentStore['projects']['saved']>[string]> = {};
-    for (const id of oldIds) {
-      for (const [threadId, follow] of Object.entries(this.#store.projects.saved(id))) {
-        const held = desk[threadId];
-        if (held === undefined || (follow.origin === 'started' && held.origin !== 'started') || (held.origin !== 'started' && follow.at > held.at)) desk[threadId] = follow;
-      }
-    }
+    // The desk: what any of them started, was entrusted or follows, each thread as the firmest of them holds it.
+    const desk = joinDesks(oldIds.map(id => this.#store.projects.saved(id)));
     if (Object.keys(desk).length) this.#store.projects.setSaved(agentId, desk);
     this.#store.group.gatherFollows(agentId, oldIds);
     const entrusted = this.#store.entrusted.list().filter(entry => oldIds.includes(entry.agentId)).map(entry => ({ threadId: entry.threadId, agentId: entry.agentId }));
@@ -841,10 +836,13 @@ export class BotMerges {
       }
       this.#store.entrusted.reassign(this.#store.entrusted.list().filter(entry => entry.agentId === agentId)
         .map(entry => ({ threadId: entry.threadId, agentId: record.entrusted.find(before => before.threadId === entry.threadId)?.agentId ?? record.into })));
-      // What its desk took on since the merge goes to `into`; theirs were never changed.
-      const gained = Object.entries(this.#store.projects.saved(agentId)).filter(([threadId]) => !record.follows.includes(threadId));
-      if (gained.length) this.#store.projects.setSaved(record.into, { ...this.#store.projects.saved(record.into), ...Object.fromEntries(gained) });
-      this.#store.group.returnFollows(agentId, record.into, record.from.map(old => old.agentId));
+      // What its desk took on since the merge, or holds more firmly than they do, goes to `into`; theirs were never changed.
+      const oldIds = record.from.map(old => old.agentId);
+      const held = joinDesks(oldIds.map(id => this.#store.projects.saved(id)));
+      const gained = Object.fromEntries(Object.entries(this.#store.projects.saved(agentId))
+        .filter(([threadId, follow]) => held[threadId] ? firmerFollow(follow, held[threadId]) : !record.follows.includes(threadId)));
+      if (Object.keys(gained).length) this.#store.projects.setSaved(record.into, joinDesks([this.#store.projects.saved(record.into), gained]));
+      this.#store.group.returnFollows(agentId, record.into, oldIds);
       this.#core.agentRuntime.gather(record.into, [agentId]);
       this.#store.setStatus(records.get('profile', agentId), 'archived');
       for (const old of record.from) this.#core.journal.deleteSetting(`${MERGED_INTO}${old.agentId}`);

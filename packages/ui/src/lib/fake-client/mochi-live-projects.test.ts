@@ -34,6 +34,29 @@ test('fake merge: no project count or limit, and the merged mochi holds no proje
   expect((await client.call('agents.snapshot', {})).profiles.find(profile => profile.id === merged.agentId)?.projectIds).toEqual([]);
 });
 
+test('fake desk: a thread a mochi starts joins it, a merge keeps the firmest follow and the undo hands back what grew firmer', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const one = await mochi(client, 'Scout');
+  const two = await mochi(client, 'Second');
+  const { threadId } = await client.call('agents.open', { agentId: two.id });
+  await client.settled();
+  const desk = async (agentId: string) => Object.fromEntries((await client.call('agents.snapshot', { desk: agentId })).watches!.map(watch => [watch.threadId, watch.origin]));
+  const started = (await client.call('agent.spawn', { threadId, requestId: 'first', project: 'notes', prompt: 'Check the notes' })).thread.id;
+  expect(await desk(two.id)).toEqual({ [started]: 'started' });
+  await client.call('agents.watch', { agentId: one.id, watchThreadId: started, watched: true });
+  const lent = (await client.call('threads.create', { projectId: 'p-notes', providerId: 'echo', accountId: 'a-echo', title: 'Lent' })).id;
+  await client.call('agents.entrust', { threadId: lent, agentId: two.id });
+  await client.settled();
+
+  const { agentId } = await client.call('agents.merge', { agentIds: [one.id, two.id], into: one.id, name: 'Scout' });
+  expect(await desk(agentId)).toEqual({ [started]: 'started', [lent]: 'entrusted' });
+  await client.settled();
+  await client.call('agents.watch', { agentId, watchThreadId: lent, watched: true });
+  await client.call('agents.merge.undo', { agentId });
+  expect(await desk(one.id)).toEqual({ [started]: 'followed', [lent]: 'followed' });
+  expect(await desk(two.id)).toEqual({ [started]: 'started', [lent]: 'entrusted' });
+});
+
 test('fake triggers: a personal mochi watches any active project outside drafts, never an archived one, a draft or as a built-in', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const bot = await mochi(client, 'Scout');

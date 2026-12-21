@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentProfile } from '@boite/contracts';
+import type { AgentProfile, AgentWatch } from '@boite/contracts';
 import { LEASES_BYTES, LEASES_MAX, leasesOf, type BotLease } from '../src/agents/group-host.ts';
 import { connect } from '../src/client.ts';
 import { makeAgent } from './agent-fixture.ts';
@@ -542,20 +542,29 @@ test('an archived mochi keeps its remote desk for its return, and a merge undone
   expect(ids(agent().id)).toEqual([ledger]);
   expect(watched(agent().id)).toEqual([ledger]);
 
-  const bob = (await makeAgent(desk, owner, { name: 'Bob' })).agent.id;
+  const { agent: { id: bob }, threadId: bobThread } = await makeAgent(desk, owner, { name: 'Bob' });
+  const thread = async (title: string) => (await pc.core.threads.create({ projectId: notes.id, providerId: 'echo', accountId: pc.core.threads.require(letter).accountId, title })).id;
+  const origins = (agentId: string) => Object.fromEntries(group.desk(records.get('profile', agentId)).map(entry => [entry.threadId, entry.origin]));
   await group.watch(records.get('profile', bob), machine, letter, true);
+  // Bob writes to two threads, one of them under the other mochi's older watch.
+  const memo = await thread('Memo');
+  for (const target of [ledger, memo]) await group.send({ threadId: bobThread, machine, target, text: 'A note.', requestId: target });
+  const bobs: Record<string, AgentWatch['origin']> = { [letter]: 'followed', [ledger]: 'touched', [memo]: 'touched' };
+  expect(origins(bob)).toEqual(bobs);
   const merged = (await owner.call('agents.merge', { agentIds: [agent().id, bob], into: agent().id, name: 'Both' })).agentId;
-  expect(ids(merged)).toEqual([letter, ledger].sort());
-  const later = (await pc.core.threads.create({ projectId: notes.id, providerId: 'echo', accountId: pc.core.threads.require(letter).accountId, title: 'Later' })).id;
-  await group.watch(records.get('profile', merged), machine, later, true);
+  // The firmest follow of each thread stays, whatever its date.
+  expect(origins(merged)).toEqual({ [letter]: 'followed', [ledger]: 'followed', [memo]: 'touched' });
+  const later = await thread('Later');
+  for (const target of [later, memo]) await group.watch(records.get('profile', merged), machine, target, true);
   await group.sync(pcId);
-  expect(watched(merged)!.toSorted()).toEqual([letter, ledger, later].sort());
+  expect(watched(merged)!.toSorted()).toEqual([letter, ledger, later, memo].sort());
 
   await owner.call('agents.merge.undo', { agentId: merged });
   await group.sync(pcId);
-  expect(ids(agent().id)).toEqual([ledger, later].sort());
-  expect(ids(bob)).toEqual([letter]);
-  expect(watched(agent().id)!.toSorted()).toEqual([ledger, later].sort());
+  // What it took on since, and what it follows more firmly than they did, stays with the mochi it continued.
+  expect(origins(agent().id)).toEqual({ [ledger]: 'followed', [later]: 'followed', [memo]: 'followed' });
+  expect(origins(bob)).toEqual(bobs);
+  expect(watched(agent().id)!.toSorted()).toEqual([ledger, later, memo].sort());
   expect(watched(bob)).toEqual([letter]);
   expect(watched(merged)).toBeUndefined();
 }, 30_000);
@@ -588,7 +597,9 @@ test('more than 50 mochis hold a lease on one machine, those that follow threads
   expect(fit.length).toBeLessThan(full.length);
   expect(Buffer.byteLength(JSON.stringify(fit))).toBeGreaterThan(LEASES_BYTES * 0.8);
   await desk.core.coordination.request(desk.core.group.peers().find(peer => peer.coreId === pcId)!, 'bot.lease', { v, leases: fit });
-  expect(Object.keys(pc.core.workforce.groupHost.leases(deskId))).toHaveLength(fit.length);
+  // A background sync of the real mochis may cross it, so only its own are counted.
+  const taken = pc.core.workforce.groupHost.leases(deskId);
+  expect(fit.filter(lease => taken[lease.agentId]?.v !== v)).toEqual([]);
 }, 30_000);
 
 test('a mochi delegates to another machine only with an explicit project there, checked by that machine against groupBots and groupThreads', async () => {

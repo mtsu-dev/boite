@@ -903,12 +903,12 @@ with `addProjects`.
 
 Captures: [the Add projects switch on desktop](../images/bot-add-projects-desktop.png) · [the same on a phone](../images/bot-add-projects-phone.png)
 
-A mochi starts a thread in any project (`boite thread new`), with or without
-projects of its own. Full control follows the threads it started: they land
-on its desk (`started`) and it reads, steers, renames, stops, archives, marks
-done and answers for them as for the threads of its projects
-(`startedBy` and `drives` in `agents/projects.ts`). The others of that
-project stay out of its reach.
+A mochi starts a thread in any active project (`boite thread new`). It lands
+on its desk (`started`), and the mochi reads, steers, renames, stops, archives,
+marks done and answers for it as for any top-level conversation of an active
+project (`#drives` in `agents/projects.ts`). A built-in mochi reaches no
+project: it drives and hears only the threads it started
+(`boite contacts work`), whatever becomes of their project.
 
 ## Memory and brain
 
@@ -1212,8 +1212,9 @@ that the oldest open follow leaves. `boite mochi unwatch`, or the owner's x on
 a card, drops one. A mochi watches only threads of its projects or already on
 its desk; the owner, any top-level thread.
 
-Project watches depend on the project staying active. Threads the mochi
-started and explicit owner watches retain their desk entries until they expire.
+Project watches, threads the mochi started included, depend on the project
+staying active. Explicit owner watches, entrusted threads and the threads a
+built-in mochi started keep their desk entries until they expire.
 Removing a watch drops pending facts that depended on it.
 
 Each row is read from the thread itself, never from what the mochi said:
@@ -2458,7 +2459,10 @@ its own id, thread and conversation:
   had none;
 - account grants given to all of them, or to `into` for its account; connector
   choices (`mcp.gatherChoices`), decision books, waiting facts, the desk and
-  followed group threads go to it. Entrusted threads are reassigned.
+  followed group threads go to it. A thread several of them had keeps the
+  firmest origin (`started`, `followed`, `touched`) and the owner's grant,
+  whatever their dates (`agents/desk-follows.ts`). Entrusted threads are
+  reassigned.
 - routines copied as `<old name>: <routine>`; the first morning brief stays,
   any other becomes a plain routine and is off; a paused mochi's routines and
   triggers are off. Triggers change hands with their id, address and secret;
@@ -2531,10 +2535,10 @@ restored by hand (`restored`), the merged one went into another merge
 (`merged-again`), or it is busy, waits on the user or moves (`busy`). Otherwise one transaction gives each
 old mochi back its status, its triggers with their switch, its mailboxes, its
 remote accesses under their names and its entrusted threads. What the merged
-mochi took on since (a trigger, a mailbox, a remote access, an entrusted thread, a desk row, a
-follow on another machine) and every fact still
-waiting for it go to `into`, except a Mail trigger, which stays with the
-mailbox it reads. The merged
+mochi took on since (a trigger, a mailbox, a remote access, an entrusted
+thread, a desk row or a follow on another machine that none of them had or
+that it now holds more firmly) and every fact still waiting for it go to
+`into`, except a Mail trigger, which stays with the mailbox it reads. The merged
 mochi is archived with its brain and conversation, `undoneAt` is set and
 `agents.merge.undone` appended. The row menu offers it as Undo the merge,
 greyed with the reason (`merge-undo`), after a confirmation.

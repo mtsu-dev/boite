@@ -10,7 +10,7 @@
  * sent.
  */
 import { createHash } from 'node:crypto';
-import type { AgentProfile, AgentSpawn, AgentWatch, CoordinationPeer, ProjectThreadDetail, ProjectThreadRow, ResidentView, RpcParams, ThreadId } from '@boite/contracts';
+import { firmerWatch, type AgentProfile, type AgentSpawn, type AgentWatch, type CoordinationPeer, type ProjectThreadDetail, type ProjectThreadRow, type ResidentView, type RpcParams, type ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { PeerGone, PeerRefusal, type BotOperation } from '../coordination-wire.ts';
 import { invalidParams, messageOf, refused, RpcFailure, unavailable } from '../errors.ts';
@@ -46,6 +46,8 @@ function deskRow(row: ProjectThreadRow, machine: ProjectThreadRow['machine'], pr
   const seenAt = previous?.row.archived && archived ? previous.seenAt : Date.now();
   return { row: { ...row, machine, archived }, seenAt };
 }
+/** Two bots' follows of one thread as one: the newest, with the firmest origin of either. */
+const joinRemote = (a: RemoteFollow, b: RemoteFollow): RemoteFollow => ({ ...(b.at > a.at ? b : a), origin: firmerWatch(b.origin, a.origin) ? b.origin : a.origin });
 interface DeskUpdate { row: ProjectThreadRow; purged?: boolean }
 interface LeaseAnswer { projects?: unknown; revision?: unknown; deskCursor?: unknown; deskRows?: unknown; started?: unknown }
 const revisionOf = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
@@ -175,22 +177,25 @@ export class GroupBots {
     else this.#core.journal.setSetting(`${FOLLOW}${agentId}`, follows);
     if (notify) this.#store.changed();
   }
-  /** Several bots' threads of other machines on one desk (`agents/merge.ts`): the newest follow of each thread, theirs left as they were. */
+  /** Several bots' threads of other machines on one desk (`agents/merge.ts`): the firmest origin and the newest row of each thread, theirs left as they were. */
   gatherFollows(agentId: string, from: readonly string[]): void {
-    const gathered: Record<string, RemoteFollow> = {};
-    for (const id of from) {
-      for (const [key, follow] of Object.entries(this.#follows(id))) if ((gathered[key]?.at ?? -1) < follow.at) gathered[key] = follow;
-    }
+    const gathered = this.#joined(from);
     if (Object.keys(gathered).length) this.#writeFollows(agentId, gathered);
   }
-  /** A merge undone: what the merged bot followed that none of `olds` did goes to `into`; theirs were never changed. */
+  #joined(agentIds: readonly string[]): Record<string, RemoteFollow> {
+    const joined: Record<string, RemoteFollow> = {};
+    for (const id of agentIds) for (const [key, follow] of Object.entries(this.#follows(id))) joined[key] = joined[key] ? joinRemote(joined[key], follow) : follow;
+    return joined;
+  }
+  /** A merge undone: what the merged bot followed that none of `olds` did, or more firmly than they do, goes to `into`; theirs were never changed. */
   returnFollows(agentId: string, into: string, olds: readonly string[]): void {
-    const held = new Set(olds.flatMap(id => Object.keys(this.#follows(id))));
-    const gained = Object.entries(this.#follows(agentId)).filter(([key]) => !held.has(key));
+    const held = this.#joined(olds);
+    const gained = Object.entries(this.#follows(agentId)).filter(([key, follow]) => !held[key] || firmerWatch(follow.origin, held[key].origin));
     if (gained.length === 0) return;
     const keys = new Set(gained.map(([key]) => key));
     this.#writeDropped(into, this.#dropped(into).filter(key => !keys.has(key)));
-    this.#writeFollows(into, { ...this.#follows(into), ...Object.fromEntries(gained) });
+    const own = this.#follows(into);
+    this.#writeFollows(into, { ...own, ...Object.fromEntries(gained.map(([key, follow]) => [key, own[key] ? joinRemote(own[key], follow) : follow])) });
   }
   /** A follow holds while the bot still reaches that machine, and a day past the thread's archive. */
   #holds(agent: Pick<AgentProfile, 'builtin' | 'status'>, key: string, follow: RemoteFollow, now = Date.now()): boolean {

@@ -1,4 +1,5 @@
 import type { AgentWatch } from './agent-watch';
+export { firmerWatch } from './agent-watch';
 export type { AgentWatch, AgentWatchPullRequest } from './agent-watch';
 import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } from './index';
 import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';

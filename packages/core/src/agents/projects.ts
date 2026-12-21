@@ -16,6 +16,7 @@ import { newId } from '../ids.ts';
 import { folderGoneOf } from '../threads/folder-gone-state.ts';
 import { recoverFolder } from '../threads/folder-recovery.ts';
 import { DESCENDANTS_DEPTH, deskLinks, deskPullRequest, descendantLinks } from './context.ts';
+import type { Follow } from './desk-follows.ts';
 import { NOTICE_BATCH_MS } from './runtime.ts';
 import type { AgentStore } from './store.ts';
 import { quoted } from './validation.ts';
@@ -42,17 +43,6 @@ const FOLLOW = 'resident-follow:';
 const STALL = 'agents:stall:';
 const ACTIONS: readonly ResidentThreadAction[] = ['archive', 'done', 'unarchive', 'stop', 'rename', 'move', 'recover'];
 
-/**
- * One followed thread; older cores saved the time alone. `pr` is the pull
- * request as the agent was last told of it, so a merge or failing checks
- * wake it once. `owner`: the owner put it there, so it holds whatever the
- * agent's projects (an entrusted thread is one too).
- */
-/**
- * `lent`: the `owner` flag came with an entrustment of a thread the bot already followed, and leaves with it.
- * `below`: the pull requests of the threads it delegated, by lowercase URL, as the agent was last told of them.
- */
-type Follow = { at: number; origin: AgentWatch['origin']; pr?: AgentWatchPullRequest | null; below?: Record<string, AgentWatchPullRequest>; owner?: true; lent?: true };
 interface Stall { turnId: string; since: number | null }
 
 /**
@@ -138,10 +128,14 @@ export class AgentProjects {
     const agent = this.#store.agentOfThread(threadId);
     return !agent || agent.status === 'archived' ? null : agent;
   }
-  /** Whether the bot may drive `target`: a top-level conversation in an active project. */
-  #drives(projectIds: readonly ProjectId[], target: ThreadSummary): boolean {
-    if (target.agentSessionId || target.projectId === null) return false;
-    return !target.parentThreadId && projectIds.includes(target.projectId);
+  /** Whether the bot may drive `target`: a top-level conversation in an active project, or for a built-in, which reaches none, one it started. */
+  #drives(agent: AgentProfile, projectIds: readonly ProjectId[], target: ThreadSummary): boolean {
+    if (target.agentSessionId || target.projectId === null || target.parentThreadId) return false;
+    return projectIds.includes(target.projectId) || (agent.builtin !== undefined && this.#startedBy(agent.id, target.id));
+  }
+  /** Whether the bot started `threadId` and still has it on its desk. */
+  #startedBy(agentId: string, threadId: ThreadId): boolean {
+    return this.#saved(agentId)[threadId]?.origin === 'started' && this.follows(agentId, threadId);
   }
 
   /**
@@ -153,7 +147,7 @@ export class AgentProjects {
     const agent = this.botOf(fromId);
     if (agent === null) return null;
     const target = this.#core.journal.getThread(targetId);
-    return target !== null && this.#drives(this.projectsOf(agent), target) ? agent : null;
+    return target !== null && this.#drives(agent, this.projectsOf(agent), target) ? agent : null;
   }
 
   /**
@@ -250,7 +244,7 @@ export class AgentProjects {
     const follow = this.#saved(agentId)[threadId];
     if (!follow) return false;
     const thread = this.#core.journal.getThread(threadId);
-    return holding(thread, Date.now()) && this.#allowed(agentId, follow, thread);
+    return holding(thread, Date.now()) && this.#allowed(this.#store.records.find('profile', agentId), follow, thread);
   }
   /** A direct follow wakes the mochi. Merely sending a message does not. */
   urgent(agentId: string, threadId: ThreadId): boolean {
@@ -260,16 +254,15 @@ export class AgentProjects {
     return follow !== undefined && (follow.origin !== 'touched' || follow.owner === true) && this.follows(agentId, threadId);
   }
   /**
-   * An explicit follow from the owner survives a project being archived.
-   * Other local watches are limited to live projects.
+   * An explicit follow from the owner survives a project being archived, and
+   * so does a thread a built-in started, the only ones it hears. Other local
+   * watches are limited to live projects.
    */
-  #allowed(agentId: string, follow: Follow, thread: ThreadSummary, projects?: readonly ProjectId[]): boolean {
-    // Only the owner's watch or entrustment is independent of the project.
+  #allowed(agent: AgentProfile | null, follow: Follow, thread: ThreadSummary, projects?: readonly ProjectId[]): boolean {
     if (follow.owner === true || follow.origin === 'entrusted') return true;
-    if (thread.projectId === null) return false;
-    if (projects) return projects.includes(thread.projectId);
-    const agent = this.#store.records.find('profile', agentId);
-    return agent !== null && this.projectsOf(agent).includes(thread.projectId);
+    if (agent === null) return false;
+    if (follow.origin === 'started' && agent.builtin !== undefined) return true;
+    return thread.projectId !== null && (projects ?? this.projectsOf(agent)).includes(thread.projectId);
   }
   /**
    * Whether a fact about `threadId` may still reach the agent: the thread is
@@ -289,7 +282,7 @@ export class AgentProjects {
     const projects = agent ? this.projectsOf(agent) : [];
     const follows = newestFirst(Object.entries(saved).filter(([id, follow]) => {
       const thread = threads.get(id) ?? null;
-      return holding(thread, now) && this.#allowed(agentId, follow, thread, projects);
+      return holding(thread, now) && this.#allowed(agent, follow, thread, projects);
     }))
       .map(([threadId, follow]) => ({ threadId, origin: follow.origin, since: follow.at, thread: threads.get(threadId)! }));
     return [...follows.filter(f => !f.thread.archived), ...follows.filter(f => f.thread.archived)];
@@ -528,15 +521,17 @@ export class AgentProjects {
     return resident;
   }
 
-  /** The target thread, held to the bot's projects and the threads it started. */
+  /** The target thread, held to what the bot may drive (`#drives`). */
   #target(threadId: ThreadId, targetId: unknown, method: string): { agent: AgentProfile; projectIds: ProjectId[]; target: ThreadSummary } {
-    const resident = this.#require(threadId, method);
+    const agent = this.botOf(threadId);
+    if (agent === null) throw refused(`${method}: expected a mochi conversation`, { threadId, field: 'threadId', expected: 'the thread of a mochi' });
+    const projectIds = this.projectsOf(agent);
     if (typeof targetId !== 'string' || targetId.length === 0) throw invalidParams(`${method}.target: expected a thread id`);
     const target = this.#core.journal.getThread(targetId);
-    if (target === null || !this.#drives(resident.projectIds, target)) {
+    if (target === null || !this.#drives(agent, projectIds, target)) {
       throw refused(`${method}.target: ${targetId} is not an accessible project conversation`, { threadId, field: 'target', target: targetId, expected: 'a top-level conversation in an active project' });
     }
-    return { ...resident, target };
+    return { agent, projectIds, target };
   }
 
   view(threadId: ThreadId): ResidentView {

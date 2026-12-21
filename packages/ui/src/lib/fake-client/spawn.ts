@@ -154,6 +154,8 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
         const from = bot ? target : ctx.projects.find(project => project.id === caller.projectId)!;
         const origin: ThreadLink = { threadId: caller.id, title: bot?.name ?? caller.title, projectId: from.id, project: from.name };
         origins.set(thread.id, origin);
+        // Its turns report back to the mochi that started it.
+        if (bot) ctx.agents.seedWatch({ agentId: bot.id, threadId: thread.id, origin: 'started', since: ctx.now(), stalledSince: null, pullRequest: null });
         const turn = ctx.startTurn(thread.id, prompt);
         const first = thread.messages.find(message => message.turnId === turn.id && message.role === 'user');
         const part = first?.parts[0];
