@@ -47,6 +47,7 @@ export class ClientEvents {
   #handlers = new Map<string, Set<(payload: unknown) => void>>();
   #rows: (() => void)[] = [];
   #tail: Sample | undefined;
+  #frames = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #visibility = () => { if (pageHidden()) this.flush(); };
 
@@ -62,12 +63,15 @@ export class ClientEvents {
   }
 
   emit(method: string, payload: unknown): void {
+    // Count incoming frames, including a continuous stream merged into one sample.
+    if (this.#rows.length && this.#frames >= 64) this.flush();
     const previous = this.#tail;
     this.#tail = undefined;
     const set = this.#handlers.get(method);
     if (!set?.size) return;
     // A hidden page may have its timers suspended. Keep delivering there immediately.
     if (!pageHidden()) {
+      this.#frames++;
       if (method === 'message.delta' && payload && typeof payload === 'object') {
         const chunk = payload as RpcEvents['message.delta'];
         if (previous?.method === method && previous.payload.threadId === chunk.threadId
@@ -108,9 +112,7 @@ export class ClientEvents {
       const value = readPayload();
       for (const listener of listeners) if (set.has(listener)) listener(value);
     });
-    // Bound the work of one render even when the stream outpaces the timer.
-    if (this.#rows.length >= 64) this.flush();
-    else if (this.#timer === undefined) {
+    if (this.#timer === undefined) {
       // The tab can go into the background before the timer gets its turn.
       globalThis.document?.addEventListener('visibilitychange', this.#visibility);
       // Half a frame at 60 Hz. A zero-delay timer can run between every pair of messages.
@@ -119,6 +121,7 @@ export class ClientEvents {
   }
 
   flush(): void {
+    this.#frames = 0;
     if (!this.#rows.length) return;
     globalThis.document?.removeEventListener('visibilitychange', this.#visibility);
     clearTimeout(this.#timer);

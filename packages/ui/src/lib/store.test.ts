@@ -1875,6 +1875,26 @@ describe('Store', () => {
     expect(store.modelsOf('echo', 'a-echo').map((m) => m.id)).toEqual(['echo-1']);
   });
 
+  test('automatic retries of the same refused page report the error once until recovery', async ({ createStore }) => {
+    const { client, store } = createStore({ delayMs: 0, long: true });
+    store.attach(client);
+    await store.connect();
+    await store.open('t-long');
+    const calls = vi.spyOn(client, 'call');
+    const fail = async () => {
+      calls.mockRejectedValueOnce(new Error('page refused'));
+      expect(await store.loadRange(0, 120)).toBe(0);
+    };
+    await fail();
+    expect(store.error).toBe('page refused');
+    store.error = null;
+    await fail();
+    expect(store.error).toBeNull();
+    expect(await store.loadRange(0, 120)).toBeGreaterThan(0);
+    await fail();
+    expect(store.error).toBe('page refused');
+  });
+
   test('a history gap does not send its automatic retries over a disconnected socket', async ({ createStore }) => {
     const { client, store } = createStore({ delayMs: 0, long: true });
     store.attach(client);

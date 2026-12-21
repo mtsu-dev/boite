@@ -401,6 +401,16 @@ test('a video mounted again keeps the size it loaded at while its metadata comes
   } finally { canPlayType.mockRestore(); }
 });
 
+test('a tall card intersecting before layout uses its scaled long edge', () => {
+  const readArtifact = vi.fn(() => new Promise(() => {}));
+  running = mount(ChatFile, { target: document.body, props: {
+    file: { type: 'artifact', id: 'portrait', name: 'portrait.png', mimeType: 'image/png', bytes: 42000, width: 1000, height: 3000 },
+    store: { readArtifact } as unknown as Store, threadId: 't-1', messageId: 'm-1', partIndex: 0
+  } });
+  flushSync();
+  expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', 'portrait', undefined, false, 480);
+});
+
 test('an image artifact shows its blur preview and loading skeleton until the copy loads', async () => {
   const url = `https://core.example/file/${'c'.repeat(64)}`;
   let finish!: (value: unknown) => void;

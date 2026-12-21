@@ -1100,7 +1100,7 @@ test('a short reading window fetches the next page without scrolling and waits a
   const call = client.call.bind(client);
   const page = vi.spyOn(live, 'loadNewer');
   live.connection = 'connecting';
-  vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'messages.list'
+  const requests = vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'messages.list'
     ? Promise.reject(new Error('offline')) : call(method, params));
   running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages: live.openThread!.messages } });
   await settle();
@@ -1110,6 +1110,24 @@ test('a short reading window fetches the next page without scrolling and waits a
   await settle();
   expect(page).toHaveBeenCalledTimes(1);
   expect(live.messagesAfter).toBe('m-long-119');
+
+  // On reconnect, a still-short viewport can take several pages without a scroll.
+  live.connection = 'connecting';
+  await settle();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  requests.mockImplementation(async (method, params) => {
+    if (method === 'messages.list') await gate;
+    return call(method, params);
+  });
+  live.connection = 'ready';
+  await settle();
+  await settle();
+  expect(page).toHaveBeenCalledTimes(2);
+  release();
+  await vi.waitFor(() => expect(live.messagesAfter).toBeNull());
+  expect(page.mock.calls.length).toBeGreaterThan(2);
+  expect(live.openThread!.messages.at(-1)?.id).toBe('m-long-399');
 });
 
 test('opening an unread thread beyond the last page loads the first unread reply', async ({ ready }) => {

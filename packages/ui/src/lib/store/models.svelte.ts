@@ -601,18 +601,20 @@ export class Models {
       try {
         const before = this.probedModels[key];
         const current = () => client === this.ctx.client && epoch === this.epochOf(providerId, accountId) && this.probeRequests.get(key) === pending;
+        let model = options.model;
         let { models } = await client.call('providers.probe', {
           providerId, accountId, ...(refresh ? { refresh } : {}), ...(revalidate ? { revalidate } : {}),
-          ...(options.model ? { model: options.model } : {})
+          ...(model ? { model } : {})
         });
         if (!current()) return;
         // A genuine discovery publishes providers.probed before it answers. A first lookup can instead
         // hit a core-only cache. Honor a manual refresh that joined it even on an empty client.
         if (!refresh && pending.reportFailure && this.probedModels[key] === before) {
+          model = undefined;
           ({ models } = await client.call('providers.probe', { providerId, accountId, refresh: true }));
           if (!current()) return;
-        } else if (!refresh && !options.model && this.probedModels[key] !== before) return;
-        this.takeProbed(key, models, options.model);
+        } else if (!refresh && !model && this.probedModels[key] !== before) return;
+        this.takeProbed(key, models, model);
         this.confirmed.add(key);
         this.saveModels();
       } catch (error) {

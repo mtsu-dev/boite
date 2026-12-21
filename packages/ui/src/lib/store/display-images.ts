@@ -143,7 +143,7 @@ export class DisplayImages {
     const endpoint = this.ctx.store?.endpointUrl ?? null;
     const ticket = !(desktopShell() && endpoint !== null && parseGroupRelayUrl(endpoint) !== null);
     const { data, mimeType: type, url } = await client.call('messages.attachment', { ...params, ...(ticket ? { ticket } : {}) });
-    if (url === undefined) {
+    if (!url) {
       if (!data) throw new Error(strings.chat.imageUnavailable);
       return `data:${type ?? mimeType};base64,${data}`;
     }

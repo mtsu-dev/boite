@@ -437,7 +437,11 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // A read ahead in the lane (a request for one model after a change) may have been that refresh.
       if (behind && !asked.has(lane) && !due()) {
         const cached = cachedCatalog(providerId, accountId, lane);
-        if (cached !== null) return cached;
+        if (cached !== null) {
+          // A refresh arriving before finally runs must not join this cache-only answer.
+          if (pending.get(key) === request) pending.delete(key);
+          return cached;
+        }
       }
       // Meta discovery can connect Muse and invalidate its old account catalog.
       // Settle that change before recording the revision this probe belongs to.

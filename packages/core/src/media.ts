@@ -1,9 +1,11 @@
 import { CHAT_PREVIEW_IMAGES, DISPLAY_IMAGE_MAX, DISPLAY_THUMB_MAX, FILE_ROUTE, IMAGE_INLINE_CHARS, decodedBytes, imageSize, type ChatPreviewSize, type ImageAttachment, type Message } from '@boite/contracts';
+import { join } from 'node:path';
 import type { Bus } from './bus.ts';
+import { existingInside } from './workdir.ts';
 import type { Core } from './core.ts';
 import { messageOf } from './errors.ts';
 import { mediaDisplay, mediaPreviews, putMediaDisplay, putMediaPreview } from './journal/media-previews.ts';
-import type { AttachmentPreviewLookup, PreviewSource } from './journal/attachment-previews.ts';
+import type { AttachmentPreviewLookup, PreviewArtifact, PreviewSource } from './journal/attachment-previews.ts';
 
 /** Past this many pixels a picture gets no blur: decoding it costs more memory than the blur is worth. */
 const PREVIEW_MAX_PIXELS = 7680 * 4320;
@@ -127,19 +129,22 @@ export class MediaPreviews {
     this.#core = core;
   }
 
-  /** Publishing a snapshot never queues behind a reader's display conversions. */
-  async artifactMeta(source: Uint8Array | Blob): Promise<{ width?: number; height?: number; preview?: string }> {
+  /** Keep disk snapshots lazy. Permission-gated files stay behind artifacts.read. */
+  #snapshot(threadId: string, messageId: string, part: PreviewArtifact): PreviewSource | null {
+    if (part.preview || !CHAT_PREVIEW_IMAGES.test(part.mimeType) || !/^[a-f0-9-]{36}$/.test(part.id)
+      || part.bytes <= 0 || part.bytes > 32 * 1024 * 1024) return null;
     try {
-      const limit = 256 * 1024;
-      const header = source instanceof Blob ? new Uint8Array(await source.slice(0, limit).arrayBuffer()) : source.subarray(0, limit);
-      const size = imageSize(Buffer.from(header).toString('base64'));
-      const bytes = source instanceof Blob ? source.size : source.length;
-      if (bytes > 32 * 1024 * 1024 || this.#displaying >= DISPLAY_CONCURRENCY) return size ?? {};
-      const preview = await this.#displayTurn(() => makePreview(source));
-      return preview ? { ...size, preview } : size ?? {};
-    } catch {
-      return {};
-    }
+      if (this.#core.sharedAccess.publication(threadId, messageId)) return null;
+    } catch { return null; }
+    return {
+      chars: part.bytes,
+      read: () => {
+        try {
+          const file = existingInside(join(this.#core.dataDir, 'artifacts'), part.id, 'file', 'preview snapshot');
+          return Number(file.stats.size) === part.bytes ? Bun.file(file.absolute) : null;
+        } catch { return null; } // A snapshot can leave with its message while waiting.
+      },
+    };
   }
 
   /** Prepare blurs after commit so a later first read can already show them. */
@@ -153,7 +158,9 @@ export class MediaPreviews {
   #warmMessage(message: Message): void {
     for (let index = 0; index < message.parts.length; index += 1) {
       const part = message.parts[index]!;
-      if (part.type === 'image' && part.data.length > IMAGE_INLINE_CHARS) {
+      if (part.type === 'artifact') {
+        this.lookup(message.threadId)(message.id, index, part);
+      } else if (part.type === 'image' && part.data.length > IMAGE_INLINE_CHARS) {
         this.enqueue(message.threadId, message.id, index, part.data);
       } else if (part.type === 'file' && part.data.length > IMAGE_INLINE_CHARS && CHAT_PREVIEW_IMAGES.test(part.mimeType)) {
         this.enqueue(message.threadId, message.id, index, part.data);
@@ -164,7 +171,9 @@ export class MediaPreviews {
   /** What a projection of `threadId`'s messages asks for each deferred picture. */
   lookup(threadId: string): AttachmentPreviewLookup {
     let known: { messageId: string; parts: Map<number, string | null> } | null = null;
-    return (messageId, partIndex, data) => {
+    return (messageId, partIndex, source) => {
+      const data = typeof source !== 'string' && 'type' in source ? this.#snapshot(threadId, messageId, source) : source;
+      if (data === null) return null;
       if (known?.messageId !== messageId) {
         try {
           known = { messageId, parts: mediaPreviews(this.#core.journal.db, messageId) };

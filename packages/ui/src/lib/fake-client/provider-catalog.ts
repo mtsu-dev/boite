@@ -9,6 +9,8 @@ import { DATA_DIR } from './shared';
 import type { FakeContext, FakeMethods } from './context';
 import { markBlockedProviders, policyRefusal } from './policy';
 
+const readAt = new WeakMap<ModelInfo[], number>();
+
 /**
  * The core's `modelsFor`: the descriptor's list, after what the last probe of
  * this account read, and a model both list only once.
@@ -124,6 +126,7 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
   }
   ctx.modelCatalogs.set(providerId + '::' + accountId, models);
   const probedAt = ctx.now();
+  readAt.set(models, probedAt);
   ctx.emit('providers.probed', { providerId, accountId, models: structuredClone(models), probedAt, ...(signIn ? { signIn } : {}) });
   return { models, probedAt };
 }
@@ -199,7 +202,7 @@ export function providerCatalogMethods(ctx: FakeContext) {
         }
         if (params.refresh) return read;
         void read.catch(() => undefined);
-        return { models: structuredClone(cached), probedAt: ctx.now() };
+        return { models: structuredClone(cached), probedAt: readAt.get(cached) ?? ctx.now() };
       }
       return probe(ctx, params.providerId, params.accountId);
     },

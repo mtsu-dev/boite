@@ -93,9 +93,12 @@ keyboard-accessible viewer with zoom, fit and download controls. Near the
 visible chat, the client asks `messages.attachment` or `artifacts.read` for a
 WebP preview sized for the card and the device's pixel ratio, capped at 2x
 for file cards. Image snapshots carry dimensions when their headers give them
-and a ThumbHash placeholder when the file is at most 32 MB, decodes within
-the pixel limit and a conversion slot is free. If both slots are busy, the
-card shows a skeleton while it loads. The client caches preview URLs and requests
+without waiting for a decode. After the message commits, the background queue
+prepares a ThumbHash for snapshots up to 32 MB within the pixel limit. Files
+under a shared access policy stay behind the authorized read. Compact pages
+include cached blurs without changing stored messages or resume proofs.
+A live card shows a skeleton until a preview arrives. The client keeps
+preview URLs in a bounded cache and requests
 a fresh ticket once if an image fails to load. Through a group relay the desktop
 shell requests inline preview bytes for both attachments and artifacts, since
 it cannot load file tickets through that route. The core caches

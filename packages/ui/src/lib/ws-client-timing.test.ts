@@ -159,6 +159,14 @@ test('ClientEvents coalesces adjacent message.delta and thread.load frames witho
     events.emit('message.delta', next);
     events.flush();
     expect(late).toHaveBeenCalledExactlyOnceWith(next);
+
+    // A continuous single-part burst must make progress before the timer gets a turn.
+    late.mockClear();
+    const chunk = { ...next, text: 'x'.repeat(4096) };
+    for (let index = 0; index < 129; index++) events.emit('message.delta', chunk);
+    expect(late).toHaveBeenCalledTimes(2);
+    events.flush();
+    expect(late.mock.calls.map(([value]) => value.text.length)).toEqual([64 * 4096, 64 * 4096, 4096]);
   } finally {
     visibility.mockRestore();
     vi.useRealTimers();

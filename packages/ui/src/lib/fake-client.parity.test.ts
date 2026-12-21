@@ -394,12 +394,14 @@ test('revalidating a warm catalog answers before the new list is published', asy
   const client = await fake();
   const account = { providerId: 'codex', accountId: 'a-codex' };
   const saved = await client.call('providers.probe', account);
+  // Advance the fake clock without changing this catalog.
+  await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
   let published = 0;
   client.on('providers.probed', event => { if (event.accountId === account.accountId) published++; });
   const look = () => client.call('providers.probe', { ...account, revalidate: true });
   const [first, second] = await Promise.all([look(), look()]);
-  expect(first.models).toEqual(saved.models);
-  expect(second.models).toEqual(saved.models);
+  expect(first).toEqual(saved);
+  expect(second).toEqual(saved);
   expect(published).toBe(0);
   await client.call('providers.probe', { ...account, refresh: true });
   expect(published).toBe(1);

@@ -32,6 +32,7 @@ export class MessagePositions {
   loading = $state(false);
   #threads = new Map<ThreadId, Map<MessageId, number>>();
   #generation = 0;
+  #reported = '';
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -111,12 +112,18 @@ export class MessagePositions {
       const page = await client.call('messages.list', { threadId: open.id, ...(below === undefined ? { from } : { before: below }), limit, maxBytes: READING_PAGE_BYTES, ...lightPage(this.ctx) });
       const still = this.ctx.threads.openThread;
       if (!current() || !still || still.id !== open.id || still.messages !== window) return 0;
+      this.#reported = '';
       this.note(open.id, page.messages, page.offset ?? (below === undefined ? from : from + limit - page.messages.length));
       const added = this.place(still, page.messages, page.turns ?? []);
       if (added) landing?.();
       return added;
     } catch (error) {
-      if (current()) this.ctx.fail(error);
+      // Keep retrying a visible gap without reopening the same dismissed error.
+      if (current() && client.state === 'ready') {
+        const key = JSON.stringify([navigation, open.id, from, limit, below, this.ctx.reason(error)]);
+        if (key !== this.#reported) this.ctx.fail(error);
+        this.#reported = key;
+      }
       return 0;
     } finally {
       if (generation === this.#generation) this.loading = false;
