@@ -98,6 +98,49 @@ test('a thread a mochi only wrote to there never wakes it; one it watches does',
   } finally { asker.close(); }
 }, 30_000);
 
+test('the remote desk refreshes a thread it only wrote to, without waking on its row', async () => {
+  const { desk, pc, pcOwner, pcId, ledger, self, agent, machine, facts } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  await group.send({ threadId: self, machine, target: ledger, text: 'Review', requestId: 'totals' });
+  await group.sync(pcId);
+  await waitFor(() => pc.core.journal.lastTurn(ledger)?.status === 'done');
+  const held = () => group.desk(agent()).find(entry => entry.threadId === ledger);
+  await pcOwner.call('threads.update', { threadId: ledger, title: 'Revised' });
+  await waitFor(() => held()?.title === 'Revised', 3_000);
+  await pcOwner.call('threads.archive', { threadId: ledger, archived: true });
+  await group.sync(pcId);
+  expect(held()).toMatchObject({ state: 'archived', origin: 'touched' });
+  expect(facts().every(fact => fact.deferred)).toBe(true);
+}, 30_000);
+
+test('a remote question survives a move between open projects but leaves the desk in drafts', async () => {
+  const { desk, pc, pcOwner, pcId, ledger, notes, self, agent, machine, facts } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  await group.send({ threadId: self, machine, target: ledger, text: 'Ready?', requestId: 'ready' });
+  await waitFor(() => pc.core.journal.lastTurn(ledger)?.status === 'done');
+  await group.watch(agent(), machine, ledger, true);
+  await group.sync(pcId);
+  const asker = await connect(pc.url, pc.core.agents.tokenFor(ledger));
+  try {
+    const { questionId } = await asker.call('questions.ask', { threadId: ledger, text: 'Close?', options: ['Yes', 'No'] });
+    const key = `remote:${pcId}:ask:${questionId}`;
+    await waitFor(() => facts().some(fact => fact.key === key));
+    const ref = facts().find(fact => fact.key === key)!.threadIds![0]!;
+    const held = () => group.desk(agent()).find(entry => entry.threadId === ledger);
+    await pcOwner.call('threads.move', { threadId: ledger, projectId: notes.id });
+    await waitFor(() => held()?.projectId === `${pcId}/${notes.id}`);
+    expect(group.mayHear(agent(), ref)).toBe(true);
+    expect(group.urgent(agent().id, ref)).toBe(true);
+    const drafts = await pcOwner.call('projects.drafts', {});
+    await pcOwner.call('threads.move', { threadId: ledger, projectId: drafts.id });
+    await waitFor(() => !held());
+    expect(group.mayHear(agent(), ref)).toBe(false);
+    expect(facts().some(fact => fact.key === key)).toBe(false);
+  } finally { asker.close(); }
+}, 30_000);
+
 test('a touched lease survives a concurrent sync until the sender acknowledges or drops it', async () => {
   const { desk, pc, deskId, ledger, self, agent, machine } = await setup();
   await pc.core.settings.set({ groupBots: true });
@@ -106,10 +149,15 @@ test('a touched lease survives a concurrent sync until the sender acknowledges o
   const host = pc.core.workforce.groupHost;
   const lease = () => host.leases(deskId)[agent().id]!;
   const v = Date.now() * 10;
-  const stale = { ...lease(), touched: [], v };
+  const stale = { ...lease(), touched: Array.from({ length: 200 }, (_, i) => `thread-${i}`), v };
   await host.handle(peer, 'bot.lease', { v, leases: [stale] });
-  expect(lease().touched).toEqual([ledger]);
-  await host.handle(peer, 'bot.lease', { v: v + 1, leases: [{ ...stale, dropped: [ledger] }] });
+  expect(lease().touched).toEqual([...stale.touched.slice(1), ledger]);
+  const saved = host.leases(deskId);
+  const old = { ...lease(), pendingTouches: [{ id: ledger, until: Date.now() - 1 }] };
+  pc.core.journal.setSetting(`group-bots:lease:${deskId}`, { ...saved, [agent().id]: old });
+  expect(lease().touched).not.toContain(ledger);
+  pc.core.journal.setSetting(`group-bots:lease:${deskId}`, saved);
+  await host.handle(peer, 'bot.lease', { v: v + 1, leases: [{ ...stale, touched: [], dropped: [ledger] }] });
   expect(lease().touched ?? []).toEqual([]);
 }, 30_000);
 

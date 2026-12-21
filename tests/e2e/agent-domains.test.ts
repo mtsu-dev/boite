@@ -12,8 +12,8 @@ import { ensureProductionUi } from './lib/prod-ui.ts';
 /**
  * A merged mochi's settings over a real core, in the production UI in a hidden
  * Chromium, dark and in French: one card per old mochi under Identity, one of
- * them open in place, the common rules with Boite's merge text folded, and the
- * projects folded to their chips then unfolded, on a wide window and a phone.
+ * them open in place and the common rules with Boite's merge text folded,
+ * on a wide window and a phone.
  * A mochi never merged shows none of it.
  */
 const ARTIFACTS = join(import.meta.dir, '.artifacts', 'agent-domains');
@@ -63,7 +63,7 @@ async function viewport(metrics: typeof DESKTOP) {
 beforeAll(() => ensureProductionUi(), 120_000);
 afterAll(async () => { quick?.restore(); await page?.close(); await harness?.stop(); }, 60_000);
 
-real('a merged mochi\'s settings show one card per old mochi and fold its projects; a mochi never merged shows no domains', async () => {
+real('a merged mochi\'s settings show one card per old mochi without project assignments; a mochi never merged shows no domains', async () => {
   mkdirSync(ARTIFACTS, { recursive: true });
   harness = await startTestCore();
   owner = await harness.connect();

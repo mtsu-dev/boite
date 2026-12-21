@@ -1271,8 +1271,12 @@ The group link carries a lease for the mochi's own conversation. New leases
 use `all: true` and an empty legacy list. The host resolves eligible projects
 on each request. Watched threads report questions and turns. Threads the
 mochi only wrote to leave turns, questions and permission requests for its
-next routine. Removing the follow also discards its pending facts. Legacy
-leases remain restricted to their original project ids.
+next routine. A rename, archive or move refreshes either kind of follow
+without waking the mochi. Facts follow the thread between active projects.
+When it leaves scope, the host sends just its id with an empty row. The desk
+removes the follow and its pending facts, as on unwatch. Unconfirmed touches
+last at most as long as a letter. Legacy leases remain restricted to their
+original project ids.
 
 Use `boite thread new <machine>/<project> <brief>` for a conversation.
 Address it as `<machine>/<thread-id>`. Use `boite mochi watch` or `unwatch`

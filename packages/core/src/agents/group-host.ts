@@ -51,8 +51,8 @@ export interface BotLease {
   watched: ThreadId[];
   /** A message or action alone sends facts to the next routine. */
   touched?: ThreadId[];
-  /** Kept here only, until a lease confirms or drops the touch. */
-  pendingTouches?: ThreadId[];
+  /** Local to the host, until a lease confirms the touch or its letter expires. */
+  pendingTouches?: { id: ThreadId; until: number }[];
   /**
    * Threads `bot.start` made here that the bot's core has not listed among its
    * own yet, kept only here: a lost answer or a restart of either side must not
@@ -129,6 +129,16 @@ function checkLease(value: unknown, field = 'lease'): BotLease {
   };
 }
 
+function subscriptions(lease: BotLease): ThreadId[] {
+  return [...lease.watched, ...(lease.touched ?? [])];
+}
+
+/** No details about a thread that is no longer in scope, even its new project. */
+function unavailableRow(id: ThreadId): ProjectThreadRow {
+  return { id, title: '', projectId: null, project: null, status: 'idle', archived: false, branch: null,
+    questions: 0, permissions: 0, pullRequest: null, updatedAt: 0, lastCompletedAt: null };
+}
+
 export class GroupBotHost {
   readonly #off: () => void;
   #closed = false;
@@ -199,7 +209,18 @@ export class GroupBotHost {
   #coreIds(): string[] {
     return (this.#core.journal.db.query("SELECT key FROM settings WHERE key LIKE 'group-bots:lease:%'").all() as { key: string }[]).map(row => row.key.slice(LEASE.length));
   }
-  leases(coreId: string): Record<string, BotLease> { return (this.#core.journal.getSetting(`${LEASE}${coreId}`) as Record<string, BotLease> | undefined) ?? {}; }
+  leases(coreId: string): Record<string, BotLease> {
+    const leases = (this.#core.journal.getSetting(`${LEASE}${coreId}`) as Record<string, BotLease> | undefined) ?? {};
+    const now = Date.now();
+    for (const lease of Object.values(leases)) {
+      if (!lease.pendingTouches?.length) continue;
+      const expired = new Set(lease.pendingTouches.filter(t => t.until <= now).map(t => t.id));
+      if (!expired.size) continue;
+      lease.touched = (lease.touched ?? []).filter(id => !expired.has(id));
+      lease.pendingTouches = lease.pendingTouches.filter(t => !expired.has(t.id));
+    }
+    return leases;
+  }
   #saveLeases(coreId: string, leases: Record<string, BotLease>): void {
     if (Object.keys(leases).length === 0) this.#core.journal.deleteSetting(`${LEASE}${coreId}`);
     else this.#core.journal.setSetting(`${LEASE}${coreId}`, leases);
@@ -224,7 +245,9 @@ export class GroupBotHost {
   }
 
   #inScope(lease: BotLease, thread: ThreadSummary): boolean {
-    return !thread.agentSessionId && thread.projectId !== null && this.scope(lease).includes(thread.projectId);
+    if (thread.agentSessionId || thread.projectId === null || (!lease.all && !lease.projectIds.includes(thread.projectId))) return false;
+    const project = this.#core.journal.getProject(thread.projectId);
+    return project !== null && this.#core.projects.isMochiProject(project);
   }
 
   /**
@@ -244,12 +267,12 @@ export class GroupBotHost {
   /** A lease the bot's core sent, still watching the threads it started here that the bot does not list yet. */
   #kept(saved: BotLease | undefined, sent: BotLease): BotLease {
     const started = (saved?.started ?? []).filter(id => !sent.watched.includes(id) && !(sent.dropped ?? []).includes(id) && this.#core.journal.getThread(id) !== null);
-    const unconfirmed = sent.all && saved?.pendingTouches?.filter(id => !sent.watched.includes(id) && !sent.touched?.includes(id)
+    const unconfirmed = sent.all && saved?.pendingTouches?.filter(({ id }) => !sent.watched.includes(id) && !sent.touched?.includes(id)
       && !sent.dropped?.includes(id) && this.#core.journal.getThread(id) !== null);
     return {
       ...sent,
       ...(started.length ? { watched: [...sent.watched, ...started].slice(-200), started } : {}),
-      ...(unconfirmed?.length ? { touched: [...unconfirmed, ...(sent.touched ?? [])].slice(-200), pendingTouches: unconfirmed } : {}),
+      ...(unconfirmed?.length ? { touched: [...(sent.touched ?? []), ...unconfirmed.map(t => t.id)].slice(-200), pendingTouches: unconfirmed } : {}),
     };
   }
 
@@ -278,7 +301,7 @@ export class GroupBotHost {
     if (!lease || lease.watched.includes(threadId) || lease.touched?.includes(threadId)) return;
     if (!lease.all) return this.#watch(coreId, agentId, threadId);
     const touched = [...(lease.touched ?? []), threadId].slice(-200);
-    const pendingTouches = [...(lease.pendingTouches ?? []), threadId].slice(-200);
+    const pendingTouches = [...(lease.pendingTouches ?? []).filter(t => touched.includes(t.id)), { id: threadId, until: Date.now() + RESIDENT_LETTER_TTL_MS }];
     this.#saveLeases(coreId, { ...leases, [agentId]: { ...lease, touched, pendingTouches } });
   }
 
@@ -360,12 +383,13 @@ export class GroupBotHost {
       case 'bot.answer': {
         const lease = this.#take(peer, raw.lease);
         const target = this.#target(peer, lease, raw.target, 'bot.answer');
-        return this.#core.workforce.projects.answerAs(this.#steward(peer, lease), target, {
+        this.#core.workforce.projects.answerAs(this.#steward(peer, lease), target, {
           questionId: textOf(raw.questionId, 'bot.answer.questionId', 128),
           optionIds: optionIdsOf(raw.optionIds),
           ...(raw.text === undefined || raw.text === '' ? {} : { text: textOf(raw.text, 'bot.answer.text', 12_000) }),
           ...(raw.skip === true ? { skip: true } : {}),
         }, 'bot.answer');
+        return { ok: true, thread: this.#core.workforce.projects.row(this.#core.threads.require(target.id)) };
       }
       case 'bot.send': {
         const lease = this.#take(peer, raw.lease);
@@ -443,10 +467,12 @@ export class GroupBotHost {
     const leased = Object.values(next);
     this.#core.coordination.residentRevoked();
     const projects = this.#core.journal.listProjects().filter(project => this.#core.projects.isMochiProject(project)).map(project => ({ id: project.id, name: project.name }));
-    const watched = new Set(leased.flatMap(lease => lease.watched));
-    const rows = [...watched].flatMap(id => {
+    const personal = new Set(leased.filter(lease => lease.all).flatMap(subscriptions));
+    const followed = new Set([...personal, ...leased.filter(lease => !lease.all).flatMap(subscriptions)]);
+    const rows = [...followed].flatMap(id => {
       const thread = this.#core.journal.getThread(id);
-      return thread !== null && leased.some(lease => this.#inScope(lease, thread)) ? [this.#core.workforce.projects.row(thread)] : [];
+      if (thread && !thread.parentThreadId && leased.some(lease => this.#inScope(lease, thread))) return [this.#core.workforce.projects.row(thread)];
+      return personal.has(id) ? [unavailableRow(id)] : [];
     });
     // The threads it started that the bot does not list go back on its desk there.
     const started = leased.flatMap(lease => (lease.started ?? []).flatMap(id => {
@@ -462,10 +488,10 @@ export class GroupBotHost {
    * The leases of every machine that a thread's event concerns: only the bots
    * that started or watch it, never every bot whose scope holds it.
    */
-  #concerned(thread: ThreadSummary, onlyWatched = false): { coreId: string; lease: BotLease; started: boolean }[] {
+  #concerned(thread: ThreadSummary): { coreId: string; lease: BotLease; started: boolean }[] {
     if (!this.allowed() || thread.agentSessionId || thread.parentThreadId || thread.projectId === null) return [];
     return this.#coreIds().flatMap(coreId => Object.values(this.leases(coreId))
-      .filter(lease => (lease.watched.includes(thread.id) || (!onlyWatched && lease.touched?.includes(thread.id))) && this.#inScope(lease, thread))
+      .filter(lease => (lease.watched.includes(thread.id) || lease.touched?.includes(thread.id)) && this.#inScope(lease, thread))
       .map(lease => ({ coreId, lease, started: (lease.started ?? []).includes(thread.id) })));
   }
 
@@ -511,19 +537,25 @@ export class GroupBotHost {
   /** A followed thread changed: its row on the bot's desk follows, one per thread in the outbox. */
   #onRow(summary: ThreadSummary): void {
     const thread = this.#core.journal.getThread(summary.id);
-    if (thread === null) return;
-    for (const { coreId, lease } of this.#concerned(thread, true)) {
-      this.#push(coreId, { agentId: lease.agentId, kind: 'row', key: `row:${thread.id}`, row: this.#core.workforce.projects.row(thread) });
+    if (!thread || !this.allowed()) return;
+    for (const coreId of this.#coreIds()) {
+      for (const lease of Object.values(this.leases(coreId))) {
+        if (lease.watched.includes(thread.id) || lease.touched?.includes(thread.id)) this.#sendRow(coreId, lease, thread.id, thread);
+      }
     }
   }
 
-  /** How the followed threads stand now, sent to a machine after a restart or once `groupBots` is on again. */
+  #sendRow(coreId: string, lease: BotLease, id: ThreadId, thread: ThreadSummary | null): void {
+    const visible = thread && !thread.parentThreadId && this.#inScope(lease, thread);
+    if (!visible && !lease.all) return;
+    const row = visible ? this.#core.workforce.projects.row(thread) : unavailableRow(id);
+    this.#push(coreId, { agentId: lease.agentId, kind: 'row', key: `row:${id}`, row });
+  }
+
+  /** Refresh both kinds of follows after a restart or once groupBots is on again. */
   #hello(coreId: string): void {
     for (const lease of Object.values(this.leases(coreId))) {
-      for (const id of lease.watched) {
-        const thread = this.#core.journal.getThread(id);
-        if (thread !== null && this.#inScope(lease, thread)) this.#push(coreId, { agentId: lease.agentId, kind: 'row', key: `row:${id}`, row: this.#core.workforce.projects.row(thread) });
-      }
+      for (const id of subscriptions(lease)) this.#sendRow(coreId, lease, id, this.#core.journal.getThread(id));
     }
   }
 
@@ -531,8 +563,15 @@ export class GroupBotHost {
 
   #push(coreId: string, event: BotEvent): void {
     // A row replaces the one waiting for the same thread and bot; an event is kept once.
-    const kept = this.outbox(coreId).filter(entry => !(entry.agentId === event.agentId && entry.key === event.key));
-    this.#core.journal.setSetting(`${OUTBOX}${coreId}`, [...kept, event].slice(-OUTBOX_MAX));
+    const removed = event.row.projectId === null;
+    const kept = this.outbox(coreId).filter(entry => entry.agentId !== event.agentId || (entry.key !== event.key && !(removed && entry.row.id === event.row.id)));
+    // A routine refresh must not displace a question, answer or withdrawal.
+    kept.push(event);
+    if (kept.length > OUTBOX_MAX) {
+      const row = kept.findIndex(entry => entry.kind === 'row' && entry.row.projectId !== null);
+      kept.splice(Math.max(0, row), 1);
+    }
+    this.#core.journal.setSetting(`${OUTBOX}${coreId}`, kept);
     this.#schedule(coreId, FLUSH_MS);
   }
 

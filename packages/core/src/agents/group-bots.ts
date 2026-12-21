@@ -112,7 +112,7 @@ export class GroupBots {
     const threadId = this.#store.sessionOf(agent.id)?.threadId;
     if (!threadId || !this.reaches(agent, coreId)) return null;
     const watched: string[] = [], touched: string[] = [];
-    for (const [key, follow] of Object.entries(this.#follows(agent.id))) {
+    for (const [key, follow] of Object.entries(this.#follows(agent.id)).sort(([, a], [, b]) => a.seenAt - b.seenAt)) {
       const pair = remoteGrant(key);
       if (pair?.coreId === coreId) (follow.origin === 'touched' ? touched : watched).push(pair.projectId);
     }
@@ -174,8 +174,8 @@ export class GroupBots {
     // The first origin stays, except that a watch turns a `touched` follow into `followed`.
     const was = follows[key]?.origin;
     this.#writeFollows(agentId, { ...follows, [key]: { at: follows[key]?.at ?? Date.now(), origin: was === undefined || (was === 'touched' && origin === 'followed') ? origin : was, row: { ...row, machine: machineArg(this.#core, peer) }, seenAt: Date.now() } });
-    // A watch of a thread it only touched subscribes to it there: the lease says so.
-    if (fresh || (was === 'touched' && origin !== 'touched')) this.#schedule(peer.coreId, SYNC_MS);
+    // A recent touch also moves this thread into the latest lease's limited window.
+    if (fresh || was === 'touched') this.#schedule(peer.coreId, SYNC_MS);
   }
   unfollow(agentId: string, coreId: string, threadId: ThreadId): boolean {
     const follows = this.#follows(agentId);
@@ -199,6 +199,10 @@ export class GroupBots {
     const key = `${coreId}/${row.id}`;
     for (const agent of this.#store.records.list('profile')) {
       const follows = this.#follows(agent.id);
+      if (follows[key] && row.projectId === null) {
+        this.unfollow(agent.id, coreId, row.id);
+        continue;
+      }
       if (follows[key] !== undefined && JSON.stringify(follows[key].row) !== JSON.stringify({ ...row, machine: follows[key].row.machine })) {
         this.#writeFollows(agent.id, { ...follows, [key]: { ...follows[key], row: { ...row, machine: follows[key].row.machine }, seenAt: Date.now() } });
       }
@@ -228,12 +232,12 @@ export class GroupBots {
     return this.desk(agent).map(watch => `- ${JSON.stringify({ thread: `${watch.machine}/${watch.threadId}`, title: watch.title, machine: watch.machine, state: watch.unreachable ? `unreachable (${watch.unreachable})` : watch.state })}`);
   }
 
-  /** Recheck a remote fact against the current desk at delivery, including a move to a different project. */
+  /** The machine and thread identify a follow across moves between active projects. */
   #followFor(agent: AgentProfile, id: string): RemoteFollow | undefined {
-    const [coreId, projectId, threadId] = id.split('/');
+    const [coreId, , threadId] = id.split('/');
     const key = `${coreId}/${threadId}`;
     const follow = this.#follows(agent.id)[key];
-    return follow && follow.row.projectId === projectId && this.#holds(agent, key, follow) ? follow : undefined;
+    return follow && this.#holds(agent, key, follow) ? follow : undefined;
   }
   urgent(agentId: string, id: string): boolean {
     const agent = this.#store.records.find('profile', agentId);
@@ -496,11 +500,13 @@ export class GroupBots {
   }
 
   async answer(params: RpcParams<'resident.answer'>): Promise<{ ok: true }> {
-    const { agent, peer } = await this.#ask(params.threadId, params.machine!, 'resident.answer', 'bot.answer', {
+    const { agent, peer, result } = await this.#ask(params.threadId, params.machine!, 'resident.answer', 'bot.answer', {
       target: params.target, questionId: params.questionId, optionIds: params.optionIds, ...(params.text === undefined ? {} : { text: params.text }), ...(params.skip === true ? { skip: true } : {}),
     });
     // As here: a thread it answered for goes on its desk.
-    await this.#followAfter(agent, peer, params.target);
+    const row = rowOf((result as { thread?: unknown } | null)?.thread);
+    if (row !== null) this.follow(agent.id, peer, row, 'touched');
+    else await this.#followAfter(agent, peer, params.target);
     return { ok: true };
   }
 
@@ -606,7 +612,7 @@ export class GroupBots {
       const { result } = await this.#ask(this.#store.sessionOf(agent.id)!.threadId, machineArg(this.#core, peer), 'resident.answer', 'bot.thread', { target: threadId });
       const row = rowOf((result as ProjectThreadDetail | null)?.thread);
       if (row !== null) this.follow(agent.id, peer, row, 'touched');
-    } catch { /* The answer went; the desk catches up with the next event. */ }
+    } catch { /* A legacy host accepted the answer but did not return a row to follow. */ }
   }
 }
 

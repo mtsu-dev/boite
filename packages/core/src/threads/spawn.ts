@@ -376,7 +376,7 @@ export class ThreadSpawns {
    * the folder is one of that member of the group, which checks it and adds
    * it while its owner keeps `groupThreads` on (`addFor`).
    *
-   * Personal mochis register local folders unless the owner has disabled it.
+   * Personal mochis register local folders only when the owner enables it.
    */
   async addProject(params: RpcParams<'agent.addProject'>): Promise<AgentProjectAdded> {
     const method = 'agent.addProject';
