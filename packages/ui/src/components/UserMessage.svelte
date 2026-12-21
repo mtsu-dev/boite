@@ -241,7 +241,7 @@
   {/if}
 
   {#if images.length > 0}
-    <div class="images" class:unfolded class:named={images.some(({ image }) => image.alt)} bind:this={row} bind:contentRect={rowSize} style:--thumb="{THUMB_HEIGHT}px" data-testid="message-images">
+    <div class="images" class:unfolded bind:this={row} bind:contentRect={rowSize} style:--thumb="{THUMB_HEIGHT}px" data-testid="message-images">
       {#each images as { image, index }, at (at)}
         <!-- One box from the blur to the light copy to the original: nothing changes size. -->
         <button
@@ -254,8 +254,6 @@
           data-testid="image-open"
         >
           <ChatImage {store} threadId={message.threadId} messageId={message.id} partIndex={index} {image} tile={THUMB_HEIGHT} />
-          <!-- The file it came from, so a reader tells the pictures apart; a pasted one has no name to show. -->
-          {#if image.alt}<span class="name" data-testid="image-name">{image.alt}</span>{/if}
         </button>
       {/each}
       {#if cover}
@@ -334,8 +332,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    /* A tile's height: the picture, its border and, when one of them has a file name, the name's line. */
-    --tile: calc(var(--thumb) + 2px + var(--name-line, 0px));
+    /* A tile's height: the picture and its border. The file name stays in the tooltip, off the bubble. */
+    --tile: calc(var(--thumb) + 2px);
     max-height: var(--tile);
     overflow: hidden;
     margin-top: 8px;
@@ -343,10 +341,6 @@
 
   .images.unfolded {
     max-height: none;
-  }
-
-  .images.named {
-    --name-line: var(--space-5);
   }
 
   .shot {
@@ -368,21 +362,6 @@
   .shot:hover:not(:disabled) {
     background: var(--color-surface);
     border-color: var(--color-edge);
-  }
-
-  /* Under the picture, as wide as it and no wider: a long name ends in an ellipsis, whole in the tooltip. */
-  .name {
-    width: 0;
-    min-width: 100%;
-    height: var(--name-line);
-    padding: 0 6px;
-    overflow: hidden;
-    color: var(--color-muted-foreground);
-    font-size: var(--text-xs);
-    line-height: var(--name-line);
-    text-align: left;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   /* Over the row's last thumbnail, which still shows through. */

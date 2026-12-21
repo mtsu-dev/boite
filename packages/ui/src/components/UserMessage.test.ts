@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import type { Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { strings } from '../lib/strings';
 import UserMessage from './UserMessage.svelte';
 import { reactive } from '../test/reactive.svelte';
 
@@ -34,7 +35,7 @@ test('a prompt a plugin sent in the owner\'s name says which plugin, and the own
   }
 });
 
-test('a picture sent from a file shows its name under it, and a pasted one with no name shows none', async () => {
+test('a picture shows no name under it, only in its tooltip', async () => {
   const client = new FakeClient({ delayMs: 0 });
   const store = new Store(); store.attach(client);
   try {
@@ -49,8 +50,9 @@ test('a picture sent from a file shows its name under it, and a pasted one with 
     };
     mounted = mount(UserMessage, { target: document.body, props: { store, message, turn: undefined, accepted: true, responded: true } });
     flushSync();
-    const names = [...document.querySelectorAll('[data-testid=image-open]')].map(tile => tile.querySelector('[data-testid=image-name]')?.textContent ?? null);
-    expect(names).toEqual(['pic2.png', null]);
+    const tiles = [...document.querySelectorAll<HTMLElement>('[data-testid=image-open]')];
+    expect(tiles.map(tile => tile.textContent?.trim())).toEqual(['', '']);
+    expect(tiles.map(tile => tile.title)).toEqual(['pic2.png', strings.chat.imagePart]);
   } finally {
     client.close();
   }

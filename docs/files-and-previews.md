@@ -15,8 +15,9 @@ current file in the project. Open a project link to see the current version.
    Remove any file you added by mistake before you send.
 3. Send the message.
 
-A picture you sent shows its file name under it in the message, and a new
-conversation you start with pictures alone is first titled after the first one.
+A picture you sent shows as a thumbnail alone in the message: hover it to read
+its file name. A new conversation you start with pictures alone is first titled
+after the first one.
 
 You can attach up to 50 files. Large files, including files over 1 GB, go
 straight to the computer running the conversation. The progress bar shows
