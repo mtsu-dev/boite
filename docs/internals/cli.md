@@ -944,7 +944,9 @@ workflow steps are refused.
 
 A personal mochi may register a local folder once the owner enables
 `addProjects`. Communication settings still apply. The command returns
-`added: false` for a known folder and never edits the mochi's profile.
+`added: false` for a known folder and never edits the mochi's profile. It
+refuses the folder of an archived project and the Drafts folder, where a mochi
+starts no thread, and names the reason.
 
 With `--machine <name>`, the folder is one of another machine of the group,
 given by its absolute path there (`/home/me/site` from a Windows machine): it

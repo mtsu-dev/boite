@@ -75,6 +75,28 @@ test('addProjects stays a boolean card only the owner applies; turned off, the m
   expect(profile().projectIds ?? []).toEqual([]);
 });
 
+test('a mochi that adds the folder of an archived project or of Drafts is told why it cannot start a thread there', async () => {
+  const { h, owner, agent, self, run, profile } = await setup();
+  await owner.call('turns.start', { threadId: self, prompt: 'Set the site up.' });
+  await waitFor(() => settled(h, self));
+  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: profile().revision, config: { ...h.core.workforce.resident.config(agent.id), addProjects: true } });
+  const site = join(h.dataDir, 'site');
+  mkdirSync(site, { recursive: true });
+  expect((await run(['projects', 'add', site, '--name', 'Website'], self)).out).toContain('Added.');
+  expect((await run(['projects', 'add', site], self)).out).toContain('Already a project; nothing changed.');
+
+  const project = h.core.projects.registered(site)!;
+  await owner.call('projects.archive', { projectId: project.id });
+  const archived = await run(['projects', 'add', site], self);
+  expect(archived.code).toBe(1);
+  expect(archived.err).toContain('the project Website is archived: a mochi starts threads there once the owner restores it');
+  expect(h.core.projects.registered(site)?.archived).toBe(true);
+
+  const drafts = await run(['projects', 'add', h.core.projects.drafts().path], self);
+  expect(drafts.code).toBe(1);
+  expect(drafts.err).toContain('is the Drafts folder: a mochi starts no thread there');
+});
+
 test('a built-in mochi never adds a project: no card asks for it and the refusal suggests none', async () => {
   const { h, owner } = await setup();
   const bot = await owner.call('agents.builtin.ensure', { kind: 'contacts' });

@@ -94,6 +94,36 @@ test('another provider switches on its only connected account after an approval 
   expect(read()).toMatchObject({ providerId: 'echo-b', accountId: target.id, model: 'beta', sessionId: null });
 });
 
+test('an approval of every future change ends with the account it was given on', async () => {
+  await addProvider('echo-k', 'api-key');
+  const keyed = await onlyAccount('echo-k');
+  h.core.journal.putAccount({ ...h.core.accounts.require(keyed.id), status: 'ok' });
+  h.core.providers.require('echo-k').models.push({ id: 'gamma', name: 'Gamma' });
+  const ask = async (model: string) => {
+    await start();
+    await agent.call('agent.model', { threadId, model });
+    await finish();
+  };
+  await ask('echo/vendor/next');
+  await answer('allow');
+  await ask('echo/echo');
+  expect(card()).toBeUndefined();
+  expect(read()).toMatchObject({ accountId: echoAccount, model: 'echo' });
+
+  // Approved once, on an account billed per token: the next model there is a new question.
+  await ask('echo-k/beta');
+  await answer('once');
+  expect(read()).toMatchObject({ accountId: keyed.id, model: 'beta' });
+  await ask('echo-k/gamma');
+  expect(card()?.options.map(o => o.id)).toEqual(['refuse', 'once', 'allow']);
+  expect(read()).toMatchObject({ accountId: keyed.id, model: 'beta' });
+
+  await answer('allow');
+  await ask('echo-k/beta');
+  expect(card()).toBeUndefined();
+  expect(read()).toMatchObject({ accountId: keyed.id, model: 'beta' });
+});
+
 test('a provider with several connected accounts needs an explicit one, and the current provider keeps its account', async () => {
   await addProvider('echo-b');
   const first = await accountOf('echo-b', 'B one');

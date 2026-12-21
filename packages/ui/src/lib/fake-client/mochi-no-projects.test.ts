@@ -43,6 +43,21 @@ test('fake agent.addProject: a mochi registers with permission, revocation refus
   await expect(client.call('agent.addProject', { threadId, path: '/workspace/other' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'addProjects' } });
 });
 
+test('fake agent.addProject: a mochi is told that a known project is archived or is Drafts', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const bot = await mochi(client);
+  const { threadId } = await client.call('agents.open', { agentId: bot.id });
+  await client.call('turns.start', { threadId, prompt: 'Set the sites up.' });
+  await client.settled();
+  const config = await client.call('agents.runtime.get', { agentId: bot.id });
+  await client.call('agents.runtime.configure', { agentId: bot.id, expectedRevision: bot.revision, config: { ...config, addProjects: true } });
+  const add = (path: string) => client.call('agent.addProject', { threadId, path });
+  expect(await add('C:\\src\\notes')).toMatchObject({ id: 'p-notes', added: false });
+  await client.call('projects.archive', { projectId: 'p-notes' });
+  await expect(add('C:\\src\\notes')).rejects.toThrow('is archived: a mochi starts threads there once the owner restores it');
+  await expect(add((await client.call('projects.drafts', {})).path)).rejects.toThrow('is the Drafts folder: a mochi starts no thread there');
+});
+
 test('fake mochi subagent: its own folder by default, any named active project, never drafts or archived', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const bot = await mochi(client);

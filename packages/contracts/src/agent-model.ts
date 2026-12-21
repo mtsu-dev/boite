@@ -409,7 +409,12 @@ export class AgentModelRequests {
     if (this.#pending.get(target) === change) this.#pending.delete(target);
     const version = (t.selectionVersion ?? 0) + 1;
     this.host.apply(t, pick, change.route);
-    // An agent change preserves both approvals for this target. A manual selection breaks the version match.
+    // An approval of every future change was given for the account the target leaves: on the new one, each agent asks again.
+    if (approval.crossing) {
+      this.#grants.delete(target);
+      return;
+    }
+    // Any other agent change preserves both approvals for this target. A manual selection breaks the version match.
     const { sources } = approval;
     if (choice === 'allow') sources.set(source, change.sourceVersion);
     if (sources.has(target)) sources.set(target, version);

@@ -23,7 +23,8 @@ before the subagent is resumed.
 - **Approve once** changes the selection until you or the agent change it again.
 - **Allow future model and effort changes** lets this agent make further changes
   in this conversation or the specific subagent you approved. Picking a different
-  selection yourself, archiving the conversation or restarting Boite ends that permission.
+  selection yourself, switching to another provider, archiving the conversation or
+  restarting Boite ends that permission.
 
 You can grant a subagent and its parent separate permissions to change the
 subagent's model. Picking the subagent's settings yourself ends both permissions.

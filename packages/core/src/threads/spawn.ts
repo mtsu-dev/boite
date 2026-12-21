@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import type { AgentProjectAdded, AgentSpawn, ContextPreset, ContextRequest, CoordinationPeer, DelegationModels, Message, PermissionMode, RpcParams, ThreadId, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
+import type { AgentProfile, AgentProjectAdded, AgentSpawn, ContextPreset, ContextRequest, CoordinationPeer, DelegationModels, Message, PermissionMode, RpcParams, ThreadId, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { catalog, chooseModel, readNamed, type RouteRequest } from '../delegation/routes.ts';
 import { invalidParams, messageOf, refused, requiredText, unavailable } from '../errors.ts';
@@ -388,8 +388,9 @@ export class ThreadSpawns {
     }
     if (caller.archived) throw refused('an archived thread cannot add projects', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
     const workforce = this.#core.workforce;
+    let bot: AgentProfile | null = null;
     if (caller.agentSessionId || caller.projectId === null) {
-      const bot = workforce.projects.botOf(threadId);
+      bot = workforce.projects.botOf(threadId);
       if (bot === null) throw refused('this thread has no project and is no mochi\'s own conversation: it cannot add projects', { threadId, field: 'threadId', expected: 'a conversation thread' });
       if (bot.builtin !== undefined) throw refused(`${bot.name} is a built-in mochi: it adds no projects`, { threadId, field: 'threadId', expected: 'a personal mochi' });
       if (workforce.resident.config(bot.id).addProjects !== true) {
@@ -409,7 +410,12 @@ export class ThreadSpawns {
       drafts: project.kind === 'drafts', current: project.id === own, added,
     });
     const known = this.#core.projects.registered(path);
-    if (known !== null) return answer(known, false);
+    if (known !== null) {
+      // `agent.spawn` refuses a mochi there: "already a project" alone would let it believe it can start a thread.
+      if (bot !== null && known.archived) throw refused(`the project ${known.name} is archived: a mochi starts threads there once the owner restores it`, { threadId, field: 'path', projectId: known.id, expected: 'a project that is not archived' });
+      if (bot !== null && known.kind === 'drafts') throw refused(`${known.path} is the Drafts folder: a mochi starts no thread there`, { threadId, field: 'path', projectId: known.id, expected: 'a folder other than Drafts' });
+      return answer(known, false);
+    }
     this.#gate(threadId, true, 'add a project', method);
     const project = this.#core.projects.add(path, name);
     this.#systemLine(threadId, { type: 'text', text: `The agent added the project ${project.name} (${project.path}).` });

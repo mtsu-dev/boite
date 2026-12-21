@@ -89,7 +89,9 @@ per target in memory until the source and any running target have succeeded.
 A card in the source asks the owner to approve once, decline, or allow the
 same source to change this target again. Only self and direct delegates can
 get that grant. The parent and child can each hold a grant for the child.
-Agent changes preserve both grants. A manual selection on the child revokes
+Agent changes on the same account preserve both grants. A change to another
+account ends both: they were given for the account the child leaves, and the
+new one may be billed per token. A manual selection on the child revokes
 both, while a manual selection on the parent revokes the parent's grant.
 Dropping speed or risking a warm cache always needs a new approval.
 A restart drops requests and grants.

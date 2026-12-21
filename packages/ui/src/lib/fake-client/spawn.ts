@@ -85,7 +85,12 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
       const answer = (p: { id: string; name: string; path: string; repository?: boolean; kind?: string }, added: boolean): AgentProjectAdded => (
         { id: p.id, name: p.name, path: p.path, repository: p.repository === true, drafts: p.kind === 'drafts', current: p.id === caller.projectId, added });
       const known = ctx.projects.find(p => pathKey(p.path) === pathKey(path));
-      if (known) return answer(known, false);
+      if (known) {
+        // As the core: a mochi starts no thread in an archived project or in Drafts, so it is told rather than left to try.
+        if (bot !== null && known.archived) throw refuse(`the project ${known.name} is archived: a mochi starts threads there once the owner restores it`, { threadId: caller.id, field: 'path', projectId: known.id, expected: 'a project that is not archived' });
+        if (bot !== null && known.kind === 'drafts') throw refuse(`${known.path} is the Drafts folder: a mochi starts no thread there`, { threadId: caller.id, field: 'path', projectId: known.id, expected: 'a folder other than Drafts' });
+        return answer(known, false);
+      }
       gate();
       if (missingFolder(path)) throw refuse('a project path must be an existing directory', { path });
       const project = await addProject({ path, ...(params.name === undefined ? {} : { name: params.name.trim() }) });
