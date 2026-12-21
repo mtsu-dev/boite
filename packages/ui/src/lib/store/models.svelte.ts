@@ -608,13 +608,13 @@ export class Models {
           ...(model ? { model } : {})
         });
         if (!current()) return;
-        // A genuine discovery publishes providers.probed before it answers. A first lookup can instead
-        // hit a core-only cache. Honor a manual refresh that joined it even on an empty client.
-        if (!refresh && pending.reportFailure && this.probedModels[key] === before) {
+        // Discovery publishes and confirms its list before it answers. A core-only cache or a list read back here does not.
+        const published = this.probedModels[key] !== before && this.confirmed.has(key);
+        if (!refresh && pending.reportFailure && !published) {
           model = undefined;
           ({ models } = await client.call('providers.probe', { providerId, accountId, refresh: true }));
           if (!current()) return;
-        } else if (!refresh && !model && this.probedModels[key] !== before) return;
+        } else if (!refresh && !model && published) return;
         this.takeProbed(key, models, model);
         this.confirmed.add(key);
         this.saveModels();
