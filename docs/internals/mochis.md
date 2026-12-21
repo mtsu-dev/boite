@@ -2169,6 +2169,11 @@ The mochi's context has a `Remote access` line while it has enabled
 accesses: their names, that their messages arrive as `Remote access` events
 whose last message is the reply, and `boite mochi notice`.
 
+`packages/core/test/agents-remote.test.ts` drives the route, the ledger and
+the notices on a real core. `tests/contract/remote-access.ts` runs the same
+gate, token, revision, rotation, refusal and removal path on the real core
+and the in-memory client.
+
 ## Budget and limits
 
 A mochi has no run cap: a wake runs as long as any turn, and the thread's own

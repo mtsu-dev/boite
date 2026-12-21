@@ -25,6 +25,7 @@ import { TRANSCRIPT_SCENARIOS } from './transcripts.ts';
 import { DECISION_SCENARIOS } from './decisions.ts';
 import { MOCHI_MEMORY_SCENARIOS } from './mochi-memory.ts';
 import { MOCHI_MAIL_SCENARIOS } from './mochi-mail.ts';
+import { REMOTE_ACCESS_SCENARIOS } from './remote-access.ts';
 import { MERGE_SCENARIOS } from './merge.ts';
 import { DOMAIN_SCENARIOS } from './domains.ts';
 import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
@@ -382,6 +383,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...DECISION_SCENARIOS,
   ...MOCHI_MEMORY_SCENARIOS,
   ...MOCHI_MAIL_SCENARIOS,
+  ...REMOTE_ACCESS_SCENARIOS,
   ...MERGE_SCENARIOS,
   ...DOMAIN_SCENARIOS,
   ...MOVE_PREVIEW_SCENARIOS,
