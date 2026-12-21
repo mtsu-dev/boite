@@ -205,6 +205,8 @@ let loginRevisions = 0;
 export function announceSignIn(ctx: FakeContext, account: Account): void {
   account.loginRevision = `login-${++loginRevisions}`;
   ctx.emit('accounts.updated', structuredClone(account));
+  // While the gateway serves the provider, its models are the gateway's, which no sign-in changes.
+  if (gatewayServes(ctx, ctx.providers.find((p) => p.id === account.providerId))) return;
   void probe(ctx, account.providerId, account.id).catch(() => undefined);
 }
 

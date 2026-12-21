@@ -140,6 +140,7 @@ export class Store {
     ctx.composer.staged = {};
     this.logins = {};
     ctx.accounts.loginChanges.clear();
+    ctx.signIns.clear();
     this.terminalThreads = [];
     this.loginTerminals = [];
     ctx.client = client;

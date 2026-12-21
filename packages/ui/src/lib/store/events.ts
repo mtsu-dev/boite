@@ -53,6 +53,7 @@ export function listen(ctx: StoreContext, client: Client): void {
           ctx.workflows.disconnected();
           ctx.draftStartup.reset();
           models.probeRequests.clear();
+          ctx.signIns.clear();
         }
         s.connection = state;
         ctx.connection.watchLocalCore(client, state);
@@ -384,7 +385,7 @@ export function listen(ctx: StoreContext, client: Client): void {
     ctx.accountReads.change(account.id, account);
     // Another login behind the row: the list read after it moves the composer to the default model.
     const before = s.accounts.find((a) => a.id === account.id);
-    if (account.status === 'ok' && account.loginRevision !== undefined && account.loginRevision !== before?.loginRevision) {
+    if (before !== undefined && account.status === 'ok' && account.loginRevision !== undefined && account.loginRevision !== before.loginRevision) {
       ctx.signIns.note(account.providerId, account.id);
     }
     s.accounts = s.accounts.some((a) => a.id === account.id)
