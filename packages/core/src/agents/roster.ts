@@ -176,7 +176,7 @@ export class MochiRoster {
   }
 }
 
-/** `- Ada (pc/thr_1): keeps the accounts. Projects: Ledger. Paused.` */
+/** `- Ada (pc/thr_1): keeps the accounts. Paused.` */
 export function rosterLine(card: MochiCard, address: string): string {
   const role = card.domain ? ` ${card.domain}${/[.!?]$/.test(card.domain) ? '' : '.'}` : '';
   return `- ${card.name} (${address}):${role}${card.paused ? ' Paused.' : ''}`;

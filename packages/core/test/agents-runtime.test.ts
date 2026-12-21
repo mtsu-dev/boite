@@ -745,10 +745,15 @@ test('a legacy eventWakes left on a runtime config wakes nothing: a fact about a
 });
 
 test('deferred arrivals leave the hourly allowance of waking facts whole', async () => {
+  const driver = scripted(() => ({ text: 'Seen.' }));
+  restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
   for (let i = 0; i < NOTICES_PER_HOUR; i++) h.core.agentRuntime.fact(agent.id, { urgent: false, key: `deferred:${i}`, text: `Deferred ${i}.`, threadIds: [] });
   expect(h.core.agentRuntime.start(agent, { kind: 'routine', label: 'Morning', prompt: 'Catch up.' })).toBeDefined();
   await waitFor(() => settled(h, threadId));
+  const prompt = driver.prompts.get(threadId)?.at(-1);
+  expect(prompt).toContain('Deferred 0.');
+  expect(prompt).toContain(`Deferred ${NOTICES_PER_HOUR - 1}.`);
   expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(0);
   for (let i = 0; i < NOTICES_PER_HOUR; i++) {
     expect(h.core.agentRuntime.fact(agent.id, { urgent: true, key: `automatic:${i}`, text: `Automatic ${i}.`, threadIds: [] })).toBe(true);
