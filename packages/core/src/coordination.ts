@@ -425,8 +425,6 @@ export class Coordination {
       this.#core.contacts.changed();
     }
     this.#core.threads.runner.noteMail(from.threadId, letter.createdAt);
-    // The thread's turns now report back to the agent that wrote to it, waking it only once it watches the thread.
-    if (resident) this.#core.workforce.projects.follow(resident.id, to.threadId, 'touched');
     this.#changed(from.threadId);
     if (local) this.#deliverLocal(letter);
     else queueMicrotask(() => { void this.tick(); });
@@ -454,7 +452,8 @@ export class Coordination {
     address(letter.to, 'letter.to');
     if (letter.to.coreId !== this.#self('').coreId) throw refused('message belongs to another core');
     // Only this core marks a letter as a persistent agent's, and only while the mochi may reach the project. A remote origin is never believed.
-    const resident = !peer && this.#core.workforce.projects.over(letter.from.threadId, letter.to.threadId) !== null;
+    const mochi = peer ? null : this.#core.workforce.projects.over(letter.from.threadId, letter.to.threadId);
+    const resident = mochi !== null;
     if (!peer && letter.origin === 'resident' && !resident) throw refused('the project is no longer available to this mochi');
     // A contact reaches the projects opened to it and the threads that wrote to it, nothing else: an unknown thread reads the same.
     const contact = routed ?? (peer ? this.#core.contacts.known(peer.coreId) : undefined);
@@ -481,7 +480,10 @@ export class Coordination {
       ...(contact ? { contact: { coreId: contact.coreId, name: contact.name } } : {}), ...provenance };
     // The antivirus reads it before any agent here: a match holds it for the Contacts bot.
     if (accepted.contact) this.#core.contacts.flags.scan(accepted);
-    return this.acceptLetter(accepted);
+    const received = this.acceptLetter(accepted);
+    // Only an accepted letter leaves a follow, including on recovery after a restart.
+    if (mochi) this.#core.workforce.projects.follow(mochi.id, target.threadId, 'touched');
+    return received;
   }
   /** Keeps a letter this core wrote or checked itself, once by its id, then hands it to a thread waiting for it or wakes its thread. */
   acceptLetter(letter: AgentLetter): AgentLetter {

@@ -138,13 +138,6 @@ export class AgentProjects {
     const agent = this.#store.agentOfThread(threadId);
     return !agent || agent.status === 'archived' ? null : agent;
   }
-  /**
-   * Whether the bot started `threadId` (`boite thread new`) and it is still on
-   * its desk, regardless of earlier profile settings.
-   */
-  startedBy(agentId: string, threadId: ThreadId): boolean {
-    return this.#saved(agentId)[threadId]?.origin === 'started' && this.follows(agentId, threadId);
-  }
   /** Whether the bot may drive `target`: a top-level conversation in an active project. */
   #drives(projectIds: readonly ProjectId[], target: ThreadSummary): boolean {
     if (target.agentSessionId || target.projectId === null) return false;

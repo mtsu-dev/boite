@@ -164,6 +164,42 @@ test('the host checks each lease against the threads it subscribes to', async ()
   const legacy = { name: 'Other', agentId: 'agt_other', threadId: 'thr_other', projectIds: [notes.id], watched: [ledger], v };
   const answer = await pc.core.workforce.groupHost.handle(peer, 'bot.lease', { v, leases: [personal, legacy] });
   expect(answer).toMatchObject({ rows: [] });
+  // Even for the same thread, a broader subscription cannot refresh the legacy desk.
+  const shared = await pc.core.workforce.groupHost.handle(peer, 'bot.lease', { v: v + 1, leases: [{ ...personal, watched: [ledger] }, legacy] });
+  expect(shared).toMatchObject({ rows: [], deskRows: [{ agents: [personal.agentId], row: { id: ledger, title: 'Ledger' } }] });
+}, 30_000);
+
+test('a row and withdrawal addressed to one mochi only update that desk', async () => {
+  const { desk, pc, owner, pcId, ledger, machine, agent } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  const peer = desk.core.group.peers().find(p => p.coreId === pcId)!;
+  const other = (await makeAgent(desk, owner, { name: 'Lin' })).agent;
+  await group.watch(agent(), machine, ledger, true);
+  await group.watch(other, machine, ledger, true);
+  await group.sync(pcId);
+  const title = (mochi: AgentProfile) => group.desk(mochi).find(entry => entry.threadId === ledger)?.title;
+  const row = pc.core.workforce.projects.row(pc.core.threads.require(ledger));
+  const send = (change: Partial<typeof row>) => group.peer(peer, 'bot.event', { events: [{ agentId: other.id, key: 'row:test', kind: 'row', row: { ...row, ...change } }] });
+  await send({ title: 'Revised' });
+  expect([title(agent()), title(other)]).toEqual(['Ledger', 'Revised']);
+  await send({ title: '', projectId: null });
+  expect([title(agent()), title(other)]).toEqual(['Ledger', undefined]);
+}, 30_000);
+
+test('the owner can undo a deletion and recover a remote follow without activity or a lease refresh', async () => {
+  const { desk, pc, pcOwner, pcId, deskId, ledger, machine, agent } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  await group.watch(agent(), machine, ledger, true);
+  await group.sync(pcId);
+  const held = () => group.desk(agent()).some(entry => entry.threadId === ledger);
+  await pcOwner.call('threads.remove', { threadId: ledger });
+  await pc.core.workforce.groupHost.flush(deskId);
+  expect(held()).toBe(false);
+  await pcOwner.call('threads.restore', { threadId: ledger });
+  await pc.core.workforce.groupHost.flush(deskId);
+  expect(held()).toBe(true);
 }, 30_000);
 
 test('a project archive hides its remote follow until restored, unlike an explicit unwatch', async () => {

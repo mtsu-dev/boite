@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AgentProfile, Message, MessagePart, ThreadSummary, Turn } from '@boite/contracts';
+import type { AgentProfile, Message, MessagePart, Project, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, refused, RpcFailure } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -219,8 +219,7 @@ export class AgentRuntime {
           this.#store.changed();
         } else if (name === 'project.updated' && this.pending.size > 0) {
           // A project archived or made the drafts is out of a personal mochi's reach: what waits about its threads goes with it.
-          const project = payload as { archived?: boolean; kind?: string };
-          if (project.archived === true || project.kind === 'drafts') this.#dropUnheard();
+          if (!core.projects.isMochiProject(payload as Project)) this.#dropUnheard();
         } else if ((name === 'providers.updated' || name === 'thread.updated') && (this.pending.size > 0 || this.#waiting.size > 0)) {
           this.nudge();
         }

@@ -251,6 +251,16 @@ test('its messages reach a thread as the agent\'s whatever that thread\'s settin
   expect(facts()).toEqual([]);
 });
 
+test('a local letter rejected during delivery leaves no follow after the project reopens', async () => {
+  const { h, self, worker, project, agent } = await setup();
+  const to = h.core.coordination.get(worker).self;
+  const sending = h.core.coordination.send({ threadId: self, to, text: 'Review', requestId: 'race' });
+  h.core.projects.archive(project, true);
+  expect((await sending).status).toBe('rejected');
+  h.core.projects.archive(project, false);
+  expect(h.core.workforce.projects.follows(agent().id, worker)).toBe(false);
+});
+
 test('a held backlog never hides the mochi\'s letter behind it, and archiving the project keeps that letter away', async () => {
   const prompts = answering(); const { h, owner, self, worker, project, thread } = await setup();
   const peer = (await thread('Peer', project)).id;

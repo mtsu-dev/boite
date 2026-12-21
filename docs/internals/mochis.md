@@ -1275,7 +1275,9 @@ next routine. A rename, archive or move refreshes either kind of follow
 without waking the mochi. Facts follow the thread between active projects.
 When it leaves scope, the host sends just its id with an empty row. The desk
 hides the follow and discards its pending facts. The follow resumes when the
-thread returns to scope unless explicitly unwatched. Unconfirmed touches
+thread returns to scope unless explicitly unwatched. Restoring a deleted thread
+refreshes its row. A permanent purge ends the follow. The host names the
+receiving mochis on each desk row, separately from legacy rows. Unconfirmed touches
 last at most as long as a letter. Legacy leases remain restricted to their
 original project ids.
 
