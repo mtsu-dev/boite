@@ -768,6 +768,49 @@ test('a phone\'s Recent heads its rows by day as the sidebar does; a project car
   expect(measure).toHaveBeenCalled();
 });
 
+test('a phone\'s Recent and Activity slide whenever the drawn rows change place, the threads\' own order unchanged', async () => {
+  await onPhone();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const [source] = store.threads.filter(t => !t.parentThreadId && !t.archived && t.projectId !== null);
+  const at = (hours: number) => today.getTime() + hours * 3_600_000;
+  const row = (id: string, hours: number, patch: Partial<ThreadSummary> = {}): ThreadSummary => ({ ...source!, id: id as ThreadSummary['id'], title: id, pinned: false, unread: false, openQuestions: 0,
+    backgroundWork: null, backgroundWait: null, pullRequestWatches: [], agentDoneAt: null, status: 'idle', createdAt: at(hours), updatedAt: at(hours), lastUserMessageAt: at(hours), ...patch });
+  const drawn = () => [...document.querySelectorAll<HTMLElement>('.mobile-list [data-window-key]')].map(each => each.dataset['windowKey']);
+  const threads = () => [...document.querySelectorAll<HTMLElement>('.mobile-list [data-testid=mobile-row]')].map(each => each.dataset['threadId']);
+  const change = async (id: string, patch: Partial<ThreadSummary>) => { store.threads = store.threads.map(t => t.id === id ? { ...t, ...patch } : t); await settle(); };
+  store.threads = [row('first', 8), row('second', 7), row('older', -6)];
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.view = 'recent';
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const measure = vi.spyOn(ListFlip.prototype, 'measure');
+  let before = drawn();
+  const moved = async (id: string, patch: Partial<ThreadSummary>, order: string[]) => {
+    measure.mockClear();
+    await change(id, patch);
+    expect(threads()).toEqual(order);
+    expect(drawn()).not.toEqual(before);
+    expect(measure).toHaveBeenCalled();
+    before = drawn();
+  };
+  // A pin takes the top row over the day head; its thread was first already.
+  await moved('first', { pinned: true }, ['first', 'second', 'older']);
+  // The last row joins today: its day head goes, and nothing passes anything.
+  await moved('older', { lastUserMessageAt: at(1) }, ['first', 'second', 'older']);
+  await unmount(mounted!);
+
+  // The answered question leaves Needs you for the updates, between the same neighbours.
+  store.threads = [row('asking', 8, { status: 'waiting', openQuestions: 1 }), row('failed', 7, { status: 'error', unread: true }), row('done', 6, { unread: true, agentDoneAt: at(6) })];
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const places = () => [...document.querySelectorAll<HTMLElement>('.mobile-list .feed-tiles')].map(list => [...list.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].map(each => each.dataset['threadId']));
+  expect(places()).toEqual([['asking', 'failed'], ['done']]);
+  measure.mockClear();
+  await change('failed', { status: 'idle', agentDoneAt: at(7) });
+  expect(places()).toEqual([['asking'], ['failed', 'done']]);
+  expect(measure).toHaveBeenCalled();
+});
+
 test('a phone\'s project card slides its rows when one joins or leaves its Working group or its quiet fold', async () => {
   await onPhone();
   const now = Date.now(), source = store.threadsOf('p-boite').find(t => !t.parentThreadId)!;

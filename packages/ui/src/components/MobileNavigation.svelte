@@ -239,16 +239,19 @@
   $effect(() => { if (atWorkOnly && listShown && inRecent && !query && atWorkRows.length === 0) atWorkOnly = false; });
   const working = $derived(groupWorking && !atWorkShown ? rows.filter(row => groupWorkingThread(row.machine.store, row.thread)) : []);
   const attention = $derived(atWorkShown ? atWorkRows : groupWorking ? rows.filter(row => !groupWorkingThread(row.machine.store, row.thread)) : rows);
+  /** The main list as drawn: Recent puts its pins on top and heads its days. */
+  const drawnRows = $derived(inRecent ? recentDays(attention) : attention);
+  const drawnKey = (row: typeof drawnRows[number]) => 'day' in row ? `day:${dayDate(row.day)}` : JSON.stringify([row.machine.id, row.thread.id]);
   /** A project card never folds a pinned row, or one whose state says something. */
   const keptOnCard = (row: typeof rows[number]) => row.thread.pinned === true || threadState(row.thread, rowAsks(row.machine.store, row.thread.id)) !== null;
   /** What moves a row inside its card while the order stands: its Working group and the fold of quiet threads. */
   const cardPlaces = $derived(!inRecent && !query ? rows.map(row => [keptOnCard(row), recentPreferences.groupWorking && workingThread(row.machine.store, row.thread),
     recentPreferences.groupWorking && groupWorkingThread(row.machine.store, row.thread)]) : []);
-  /** Slide rows when their order, section or place in a card changes, skipping streaming updates that leave them in place. */
+  /** Slide rows when the drawn order, their section or place in a card changes, skipping streaming updates that leave them in place. */
   const flipActive = $derived(listShown && !leaving && !query);
   const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, listScreen,
     [sections.working, sections.open, sections.paused].map(list => list.map(projectKey)),
-    atWorkShown, [attention, working].map(list => list.map(({ machine, thread }) => [machine.id, thread.projectId, thread.id])), cardPlaces
+    atWorkShown, [drawnRows, working].map(list => list.map(row => [drawnKey(row), 'thread' in row && [row.thread.projectId, row.section, row.nested, row.kind]])), cardPlaces
   ]));
   const flip = new ListFlip();
   $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
@@ -661,7 +664,7 @@
     {:else if listScreen === 'limits'}
       <Deferred part={parts.MobileLimits}>{#snippet children(MobileLimits)}<MobileLimits {store} />{/snippet}</Deferred>
     {:else}
-      <WindowList items={inRecent ? recentDays(attention) : attention} keyOf={row => 'day' in row ? `day:${dayDate(row.day)}` : JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements(atWorkShown ? 'at-work' : listScreen)}>
+      <WindowList items={drawnRows} keyOf={drawnKey} {scrollRoot} estimate={66} measurements={measurements(atWorkShown ? 'at-work' : listScreen)}>
         {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}{@render threadRow(entry)}{/if}{/snippet}
       </WindowList>
       {#if inRecent && !atWorkShown}

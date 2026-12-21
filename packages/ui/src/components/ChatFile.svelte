@@ -17,7 +17,7 @@
   import { browserDownload, decodeBase64, saveAttachment, saveAttachmentUrl } from '../lib/attachment-save';
   import { galleryFrom, media, viewerHost, type Gallery, type MediaItem } from '../lib/media-gallery';
   import { videoPlayable } from '../lib/video-support';
-  import { mediaKey, rememberedSize, rememberSize, type MediaSize } from '../lib/media-size';
+  import { mediaKey, rememberedSize, rememberSize, sameShape, type MediaSize } from '../lib/media-size';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
 
@@ -78,8 +78,11 @@
   let learned = $state<MediaSize | null>(null);
   /** A picture or a video, known from the part before an artifact's bytes say so. */
   const visual = $derived(image || video || (!mime && /^(image|video)\//.test(file?.mimeType ?? '')));
-  /** What the preview reserves before the bytes or the metadata arrive: the picture's own size, else a size already learnt. */
-  const frame = $derived(box ?? (visual ? learned ?? rememberedSize(sizeKey) : null));
+  /** What the preview reserves before the bytes or the metadata arrive: the picture's own size, else a size already learnt. A loaded picture that contradicts its header wins, or the box would crop it. */
+  const frame = $derived.by(() => {
+    const loaded = visual ? learned ?? rememberedSize(sizeKey) : null;
+    return loaded && !(box && sameShape(box, loaded)) ? loaded : box;
+  });
   const boxWidth = $derived(frame === null ? undefined : `min(${frame.width}px, calc(min(480px, 65vh) * ${frame.width} / ${frame.height}))`);
   const boxRatio = $derived(frame === null ? undefined : `${frame.width} / ${frame.height}`);
   /**
@@ -373,9 +376,8 @@
 
   function previewLoaded(event: Event): void {
     copyShown = true;
-    if (box !== null) return;
-    const element = event.currentTarget as HTMLImageElement;
-    learned = rememberSize(sizeKey, element.naturalWidth, element.naturalHeight);
+    const { naturalWidth: width, naturalHeight: height } = event.currentTarget as HTMLImageElement;
+    if (box === null || !sameShape(box, { width, height })) learned = rememberSize(sizeKey, width, height);
   }
 
   function mediaLoaded(event: Event) {

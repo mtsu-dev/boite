@@ -416,6 +416,33 @@ test('a snapshot from an older core learns its portrait size for later mounts', 
   expect(query<HTMLElement>('[data-testid=artifact-open-original]').style.aspectRatio).toBe('160 / 480');
 });
 
+test('a loaded picture corrects the size its header gave only when it plainly contradicts it', async () => {
+  // A copy is reduced to whole pixels, so its proportions are off by a rounding; one drawn turned has its sides swapped.
+  for (const [id, header, loaded, ratio] of [
+    ['reduced', [1000, 333], [576, 192], '1000 / 333'],
+    ['sliver', [4000, 10], [576, 1], '4000 / 10'],
+    ['turned', [1600, 900], [324, 576], '324 / 576']
+  ] as const) {
+    const file = { type: 'artifact' as const, id, name: `${id}.webp`, mimeType: 'image/webp', bytes: 42_000, width: header[0], height: header[1] };
+    const readArtifact = vi.fn(async () => ({ ok: true, value: { ...file, url: `blob:${id}` } }));
+    const props = { file, store: { readArtifact } as unknown as Store, threadId: 'sizes', messageId: 'picture', partIndex: 0 };
+    const drawn = () => query<HTMLElement>('[data-testid=artifact-open-original]').style.aspectRatio;
+    running = mount(ChatFile, { target: document.body, props });
+    const image = await vi.waitFor(() => query<HTMLImageElement>('[data-testid=artifact-copy]'));
+    expect(drawn()).toBe(`${header[0]} / ${header[1]}`);
+    Object.defineProperties(image, { naturalWidth: { value: loaded[0] }, naturalHeight: { value: loaded[1] } });
+    image.dispatchEvent(new Event('load'));
+    flushSync();
+    expect(drawn()).toBe(ratio);
+    // Mounted again, the row takes the corrected size from its first frame.
+    unmount(running!, { outro: false });
+    running = mount(ChatFile, { target: document.body, props });
+    flushSync();
+    expect(drawn()).toBe(ratio);
+    unmount(running!, { outro: false }); running = null;
+  }
+});
+
 test.each([[330, 704], [660, 1536]])('a phone card intersecting before layout uses its %ipx parent', (available, expected) => {
   const readArtifact = vi.fn(() => new Promise(() => {}));
   const { devicePixelRatio, innerWidth } = window;
