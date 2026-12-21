@@ -59,14 +59,16 @@
   let rows = $state.raw<Row[]>(cached?.rows ?? []);
   let more = $state(cached?.more ?? false);
   let error = $state('');
-  /** `error` came from a read: the next one that answers clears it. A failed send stays shown until the next try. */
-  let readFailed = false;
+  /** The next read that answers clears it. `error`, a failed send or cancel, stays shown until the next try. */
+  let readError = $state('');
   let loading = $state(!cached);
   let log = $state<HTMLDivElement>();
   let field = $state<HTMLTextAreaElement>();
   let version = 0;
   /** Reads run one after the other: an arriving message and an earlier page must not discard each other. */
   let reads: Promise<void> = Promise.resolve();
+  /** Moves when the read effect restarts: what the old one queued never runs. */
+  let epoch = 0;
   let earlier = $state(false);
   let readThrough = 0;
   let closed = false;
@@ -84,12 +86,15 @@
   });
 
   function load(older = false): Promise<void> {
-    return reads = reads.then(() => read(older));
+    const mine = epoch;
+    return reads = reads.then(() => mine === epoch ? read(older) : undefined);
   }
   async function loadEarlier() {
     if (earlier || !more) return;
     earlier = true;
-    try { await load(true); } finally { earlier = false; }
+    const mine = epoch;
+    await load(true);
+    if (mine === epoch) earlier = false;
   }
   /** Close enough to the top that the reader wants what came before. */
   const EARLIER_REACH = 80;
@@ -137,7 +142,7 @@
         if (first || overlap <= 0) more = page.more;
       }
       missingHistory = false;
-      if (readFailed) { readFailed = false; error = ''; }
+      readError = '';
       if (!topic) {
         synced = true;
         // A chat removed while this read ran stays forgotten.
@@ -148,7 +153,7 @@
       if (!topic && through && through > readThrough && !covered && !document.hidden) {
         readThrough = through;
         void client.call('contacts.read', { coreId, through }).catch(e => {
-          if (readThrough === through) { readThrough = 0; readFailed = true; error = errorText(e); }
+          if (readThrough === through) { readThrough = 0; readError = errorText(e); }
         });
       }
       const height = log?.scrollHeight ?? 0;
@@ -162,7 +167,7 @@
       if (turn !== version) return;
       loading = false;
       if (e instanceof RpcFailure && e.code === RpcErrorCode.MethodNotFound) missingHistory = true;
-      else { readFailed = true; error = errorText(e); }
+      else readError = errorText(e);
     }
   }
 
@@ -186,10 +191,13 @@
     return fresh.size ? kept.map(row => fresh.get(row.seq) ?? row) : kept;
   }
 
+  // Refreshed contacts hand over an equal relation in a new object: only another store or thread restarts the reads.
+  const ownerStore = $derived(owner?.store);
+  const ownerThread = $derived(owner?.threadId);
   $effect(() => {
-    const client = owner?.store.client;
-    if (!client || owner?.store.connection !== 'ready' || !readable || covered) { loading = false; return; }
-    const topic = owner.threadId;
+    const client = ownerStore?.client;
+    if (!client || ownerStore?.connection !== 'ready' || !readable || covered) { loading = false; return; }
+    const topic = ownerThread;
     // Events that land together read the history once, and one more read follows one in flight.
     let queued = false;
     let running = false;
@@ -215,7 +223,8 @@
     return () => {
       stopped = true;
       version++;
-      // What is still in flight is void: the next connection does not wait for it.
+      // What is in flight or queued is void: the next connection does not wait for it.
+      epoch++;
       reads = Promise.resolve();
       earlier = false;
       for (const off of offs) off();
@@ -230,7 +239,6 @@
     if (!client || current.busy || !text || !supported || owner?.store.connection !== 'ready' || (calling && !contact.bot)) return;
     current.busy = true;
     error = '';
-    readFailed = false;
     const chat = shared ? (calling ? 'mention' : 'human') : undefined;
     const message = retry ?? { requestId: secureId(), text, ...(chat ? { chat } : {}) };
     current.attempt = { explicit: current.mention, message };
@@ -247,7 +255,7 @@
       current.mention = false;
       await load();
       if (log) log.scrollTop = log.scrollHeight;
-    } catch (e) { readFailed = false; error = errorText(e); }
+    } catch (e) { error = errorText(e); }
     finally { current.busy = false; await tick(); field?.focus({ preventScroll: true }); }
   }
 
@@ -255,13 +263,12 @@
     const client = owner?.store.client;
     if (!client) return;
     error = '';
-    readFailed = false;
     try {
       const { cancelled } = await client.call('contacts.cancelMessage', { coreId: contact.coreId, requestId });
       // The core had already handed it over: the reload shows where it went.
       if (!cancelled) error = labels.tooLate;
       await load();
-    } catch (e) { readFailed = false; error = errorText(e); }
+    } catch (e) { error = errorText(e); }
   }
 
   async function end(topic: ContactRelation) {
@@ -283,11 +290,11 @@
   const retry = $derived(draft.attempt?.message.text === draft.text.trim() && draft.attempt.explicit === draft.mention
     ? draft.attempt.message : undefined);
   const calling = $derived(retry ? retry.chat === 'mention' : shared && (draft.mention || mentions(draft.text)));
-  /** The last mention their Operator has not answered yet: Delivered alone would read as nothing left to come. */
+  /** The last delivered mention their Operator has not answered yet: Delivered alone would read as nothing left to come. */
   const awaited = $derived.by(() => {
     if (!shared || !contact.bot) return undefined;
-    const last = rows.findLast(row => row.chat === 'mention' ? row.direction === 'out' : row.chat === 'operator' && row.direction === 'in');
-    return last?.chat === 'mention' && last.status === 'delivered' ? last.seq : undefined;
+    const last = rows.findLast(row => row.chat === 'mention' ? row.direction === 'out' && row.status === 'delivered' : row.chat === 'operator' && row.direction === 'in');
+    return last?.chat === 'mention' ? last.seq : undefined;
   });
   const operatorName = $derived(fill(labels.operator.theirs, { name: contact.name }));
   const prompt = $derived(calling ? fill(labels.operator.ask, { name: contact.name }) : target);
@@ -365,7 +372,7 @@
           </div>
         </div>
       {:else}
-        {#if !loading && !error}
+        {#if !loading && !error && !readError}
           <div class="empty">
             <MessageCircle size={24} strokeWidth={1.6} />
             <strong>{relation ? target : fill(labels.empty, { name: contact.name })}</strong>
@@ -377,7 +384,7 @@
     {#if owner?.store.connection !== 'ready'}<p class="note">{labels.disconnected}</p>
     {:else if !supported}<p class="note">{labels.unavailable}</p>
     {:else if contact.link !== 'connected'}<p class="note">{labels.offline}</p>{/if}
-    {#if error}<p class="note failed" role="alert">{error}</p>{/if}
+    {#if error || readError}<p class="note failed" role="alert">{error || readError}</p>{/if}
     <form class:calling onsubmit={event => { event.preventDefault(); void send(); }}>
       {#if calling}
         <p class="calling-line" data-testid="contact-chat-calling">

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, vi, type Mock } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import type { Contact, ContactMessage } from '@boite/contracts';
+import type { AgentLetter, Contact, ContactMessage } from '@boite/contracts';
 import { test } from '../../test/fake-client';
 import { ContactDraft, contactsOf } from '../../lib/contacts.svelte';
 import { keptChat } from '../../lib/contact-chat-cache';
@@ -304,4 +304,93 @@ test('a failed read clears its error once the next one answers', async ({ ready 
   notify();
   await settle();
   expect(chat().querySelector('[role="alert"]')).toBeNull();
+});
+
+test('an agent topic keeps both reads when its relation is refreshed meanwhile', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const relation = view.state!.relations![0]!;
+  const contact: Contact = { ...view.state!.contacts[0]!, link: 'connected' };
+  const letter = (seq: number): { seq: number; letter: AgentLetter } => ({ seq, letter: {
+    id: `l-${seq}`, origin: 'agent', from: { coreId: 'core-self', threadId: relation.local.threadId }, to: { coreId: contact.coreId, threadId: relation.remote.threadId },
+    toTitle: relation.remote.title, text: `Letter ${seq}`, replyTo: null, createdAt: Date.now(), expiresAt: Date.now() + 60_000, status: 'delivered', error: null
+  } as unknown as AgentLetter });
+  const all = Array.from({ length: 60 }, (_, index) => letter(index + 1));
+  let hold: Promise<void> | undefined;
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: HistoryParams) => {
+    if (method !== 'contacts.topicHistory') return call(method as never, params as never);
+    const older = all.filter(row => params.before === undefined || row.seq < params.before);
+    const page = { messages: structuredClone(older.slice(-40)), more: older.length > 40 };
+    await hold;
+    return page;
+  }) as typeof client.call);
+  const notify = updates(client);
+  const props = $state({ view, contact, relation, now: Date.now(), draft: new ContactDraft() });
+  component = mount(ContactChat, { target: document.body, props });
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(40); });
+  await settle();
+  let release!: () => void;
+  hold = new Promise(resolve => { release = resolve; });
+  history().scrollTop = 20;
+  history().dispatchEvent(new Event('scroll'));
+  all.push(letter(61));
+  notify();
+  // The refreshed contacts hand the chat an equal relation, not the same object.
+  props.relation = structuredClone($state.snapshot(relation));
+  await settle();
+  release();
+  await vi.waitFor(() => { flushSync(); expect(texts()).toEqual(all.map(row => row.letter.text)); });
+});
+
+test('a read queued before the chat was covered does not cancel the one that reopens it', async ({ ready }) => {
+  const { client, view, contact } = await opened(ready);
+  const all = Array.from({ length: 60 }, (_, index) => note(index + 1));
+  inboxOf(client, all);
+  const notify = updates(client);
+  const props = $state({ view, contact, now: Date.now(), draft: new ContactDraft(), covered: false });
+  component = mount(ContactChat, { target: document.body, props });
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(40); });
+  await settle();
+  let release!: () => void;
+  const held = inboxOf(client, all, { hold: new Promise(resolve => { release = resolve; }) });
+  notify();
+  await settle();
+  history().scrollTop = 20;
+  history().dispatchEvent(new Event('scroll'));
+  props.covered = true;
+  flushSync();
+  all.push(note(61, 'delivered', 'in'));
+  props.covered = false;
+  flushSync();
+  await settle();
+  release();
+  await vi.waitFor(() => { flushSync(); expect(texts().at(-1)).toBe('Note 61'); });
+  expect(held.reads.some(read => read.before !== undefined), 'the queued read is void').toBe(false);
+});
+
+test('a failed read leaves the reason a send was refused', async ({ ready }) => {
+  const { client, open } = await opened(ready);
+  inboxOf(client, [note(1)]);
+  const notify = updates(client);
+  open();
+  await vi.waitFor(() => { flushSync(); expect(texts()).toEqual(['Note 1']); });
+  const field = chat().querySelector('textarea')!;
+  field.value = 'Hello';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  (client.call as Mock).mockImplementationOnce(async () => { throw new Error('refused'); });
+  chat().querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+  await settle();
+  const alert = () => chat().querySelector('[role="alert"]')?.textContent;
+  const refused = alert();
+  expect(refused).toBeTruthy();
+  (client.call as Mock).mockImplementationOnce(async () => { throw new Error('gone for a moment'); });
+  notify();
+  await settle();
+  notify();
+  await settle();
+  expect(alert()).toBe(refused);
 });
