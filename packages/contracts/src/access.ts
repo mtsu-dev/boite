@@ -404,6 +404,8 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agents.trigger.save', 'its own triggers; never one that hands it a webhook secret, and a Mail trigger only as the Go on its plan card names it'],
   ['agents.trigger.remove', 'removing one of its own triggers'],
   ['agents.trigger.test', 'a sample event to one of its own triggers; reads no mailbox, folder or webhook'],
+  // Remote access (agents/remote.ts): the owner adds, edits and removes accesses; the mochi only writes to them.
+  ['agents.remote.notice', 'a notice to the outside agents of its own remote accesses, from its own conversation: a line they read over MCP and a webhook that carries no text; never a token, header or URL'],
   // A Mail trigger it sets up itself (agents/mail/): every step that connects anything waits for the owner's card.
   ['agents.mail.plan', 'a card proposing the Google client, the read-only Gmail connector and the Mail trigger it would set up; nothing is created, installed or connected until the owner answers Go'],
   ['agents.mail.client', 'after a Go on its plan: the redirect address to register on the Google client, then the client file its own browser downloaded, handed to the core, which keeps it in the connector\'s sign-in and answers no value of it'],

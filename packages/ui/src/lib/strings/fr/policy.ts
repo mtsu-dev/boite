@@ -54,7 +54,8 @@ export const fr: Translation = {
       pullRequests: 'Pull requests',
       mcp: 'Serveurs MCP gérés par Boite',
       modelPrices: 'Mise à jour des prix des modèles',
-      mailTriggers: 'Déclencheurs Mail'
+      mailTriggers: 'Déclencheurs Mail',
+      mochiRemoteAccess: 'Accès à distance aux mochis'
     },
     values: {
       // Beside labels of every gender and number ("Mises à jour de l’app", "Fournisseurs autorisés"): a word that agrees with all.
