@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** The words that call the contact's Operator, whatever language either owner reads. */
-  const MENTION = /(^|[\s([{"'«])@(?:operator|standardiste)(?![\p{L}\p{M}\p{N}_-]|\.[\p{L}\p{N}_])/iu;
+  const MENTION = /(^|[\s([{"'«])@(?:operator|standardiste)(?=$|[\s,!?;:)\]}"'»]|\.(?![\p{L}\p{N}_]))/iu;
   const MENTIONS = new RegExp(MENTION.source, 'giu');
   export function mentions(text: string): boolean { return MENTION.test(text); }
   export function withoutMentions(text: string): string { return text.replace(MENTIONS, '$1').replace(/[ \t]{2,}/g, ' ').trim(); }
@@ -356,7 +356,7 @@
         </p>
       {/if}
       <div class="field">
-        {#if shared && (contact.bot || calling)}
+        {#if (shared && contact.bot) || calling}
           <button type="button" class="ghost mention-toggle" aria-pressed={calling} disabled={!supported || draft.busy}
             title={calling ? labels.operator.uncall : fill(labels.operator.callTip, { name: contact.name })}
             aria-label={calling ? labels.operator.uncall : fill(labels.operator.callTip, { name: contact.name })}

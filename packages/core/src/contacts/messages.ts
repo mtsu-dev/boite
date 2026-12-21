@@ -42,7 +42,7 @@ export class ContactMessages {
   readonly #busy = new Map<string, { seq: number; delay: number; until: number }>();
   readonly #wakes = new Map<string, number[]>();
   readonly #moves = new Map<string, { id: string; addedAt: number; until: number }>();
-  readonly #sent = new Map<string, { host: string; inbox: string; addedAt: number; after: number }>();
+  readonly #sent = new Map<string, { host: string; inbox?: string; addedAt: number; after: number; changed: number }>();
 
   constructor(core: Core) { this.#core = core; }
 
@@ -154,14 +154,20 @@ export class ContactMessages {
   }
 
   recordWork(seq: number, result?: { project: string; brief: string; threadId: string }) {
-    this.#db.query(`INSERT OR IGNORE INTO contact_chat_work(seq,outcome,project,brief,threadId)
+    const saved = this.#db.query(`INSERT OR IGNORE INTO contact_chat_work(seq,outcome,project,brief,threadId)
       SELECT seq,?,?,?,? FROM contact_messages WHERE seq=? AND direction='in' AND chat='mention'`)
       .run(result ? 'started' : 'declined', result?.project ?? null, result?.brief ?? null, result?.threadId ?? null, seq);
+    // A decision may arrive after its mention was sent, even while the receipt is in flight.
+    if (!saved.changes || !this.#sent.size) return;
+    const row = this.#db.query('SELECT peer FROM contact_messages WHERE seq=?').get(seq) as { peer: string };
+    const sending = this.#sent.get(row.peer);
+    if (sending) sending.changed = Math.min(sending.changed, seq);
   }
 
   reply({ coreId, mention, text: body }: RpcParams<'contacts.bot.reply'>) {
-    this.mention(coreId, mention);
-    const id = 'reply_' + createHash('sha256').update(JSON.stringify([coreId, mention, body])).digest('hex');
+    // Both core ids and local sequences can change on handover. The sender's id travels with the message.
+    const incoming = this.mention(coreId, mention);
+    const id = 'reply_' + createHash('sha256').update(JSON.stringify([incoming.id, body])).digest('hex');
     return this.#send(coreId, id, body, 'operator');
   }
 
@@ -313,10 +319,12 @@ export class ContactMessages {
   /** The other owner moved to a different machine in the same group. */
   rekey(from: string, to: string) {
     if (from === to) return;
+    const wakes = this.#wakes.get(from);
     this.#db.transaction(() => {
       this.#db.query('UPDATE OR IGNORE contact_messages SET peer=? WHERE peer=?').run(to, from);
       this.forget(from);
     })();
+    if (wakes) this.#wakes.set(to, [...(this.#wakes.get(to) ?? []), ...wakes]);
   }
 
   /** Five worst-case JSON strings (4000 control characters each) fit in one sealed request. */
@@ -347,17 +355,20 @@ export class ContactMessages {
   /** Keep the source until the destination acknowledged every batch, including new arrivals during the move. */
   async transfer(contact: Pick<Contact, 'coreId' | 'addedAt'>, host: CoordinationPeer, inbox: string | undefined, release?: () => void): Promise<void> {
     const sent = this.#sent.get(contact.coreId);
-    let after = sent && sent.host === host.coreId && sent.inbox === inbox && sent.addedAt === contact.addedAt ? sent.after : 0;
+    const sending = inbox && sent && sent.host === host.coreId && sent.inbox === inbox && sent.addedAt === contact.addedAt
+      ? sent : { host: host.coreId, inbox, addedAt: contact.addedAt, after: 0, changed: Infinity };
+    this.#sent.set(contact.coreId, sending);
     while (!this.#core.contacts.isClosed && this.#core.contacts.find(contact.coreId)?.addedAt === contact.addedAt && this.#core.group.roleOf('botsHome') === host.coreId) {
-      const messages = this.batch(contact.coreId, after);
+      sending.after = Math.min(sending.after, sending.changed - 1);
+      sending.changed = Infinity;
+      const messages = this.batch(contact.coreId, sending.after);
       if (!messages.length) {
         release?.();
         return;
       }
       const ack = await this.#core.coordination.request(host, 'contact.hand', { action: 'messages', contact: contact.coreId, inbox, messages }) as { ok?: unknown } | null;
       if (ack?.ok !== true) throw refused('contact.hand: waiting for the host to store private messages');
-      after = messages.at(-1)!.seq;
-      if (inbox) this.#sent.set(contact.coreId, { host: host.coreId, inbox, addedAt: contact.addedAt, after });
+      sending.after = messages.at(-1)!.seq;
     }
     throw refused('contact.hand: the group or contact changed during the transfer');
   }

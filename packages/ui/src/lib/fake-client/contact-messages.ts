@@ -135,9 +135,9 @@ export function chatMethods(ctx: FakeContext, host: ChatHost) {
     'contacts.bot.reply': async ({ threadId, coreId, mention, text: body }) => {
       botCall(threadId);
       switchedOn();
-      const { contact } = mentioned(coreId, mention);
+      const { contact, row: incoming } = mentioned(coreId, mention);
       const reply = text(body, 'text', 4000);
-      const key = `reply_${mention}_`;
+      const key = `reply_${incoming.id.length}_${incoming.id}_`;
       const old = inbox(contact).find(row => row.direction === 'out' && row.chat === 'operator' && row.id.startsWith(key) && row.text === reply);
       const message = old ?? appendMessage(ctx, contact, { id: key + ++ctx.seq, at: ctx.now(), direction: 'out', text: reply, chat: 'operator', status: 'pending' });
       flush(contact);

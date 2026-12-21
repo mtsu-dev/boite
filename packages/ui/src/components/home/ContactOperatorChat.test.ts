@@ -60,6 +60,7 @@ test('@operator and @standardiste call the Operator in either language, as a wor
   expect(mentions('mail me at a@operator.dev')).toBe(false);
   expect(mentions('@operators')).toBe(false);
   expect(mentions('@operator-support')).toBe(false);
+  expect(mentions('bun add @operator/client')).toBe(false);
   expect(mentions('@standardiste.example')).toBe(false);
   expect(mentions('Ask @Operator.')).toBe(true);
   expect(mentions('the operator')).toBe(false);
@@ -172,6 +173,27 @@ test('a retry keeps its request id while the text and the call stay the same, an
   expect(sent(calls)[2]!['requestId']).not.toBe(sent(calls)[0]!['requestId']);
   await settle();
   expect(editor().value).toBe('');
+});
+
+test('a failed mention can still be cancelled on touch after losing shared chat', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact: Contact = { ...view.state!.contacts[0]!, link: 'connected', bot: undefined, capabilities: { ...SHARED, operatorChat: undefined } };
+  const draft = new ContactDraft();
+  draft.text = 'Available?';
+  draft.mention = true;
+  draft.attempt = { explicit: true, message: { text: draft.text, requestId: 'previous', chat: 'mention' } };
+  inboxOf(client, []);
+  component = mount(ContactChat, { target: document.body, props: { view, contact, now: at, draft } });
+  await settle();
+  expect(submit().disabled).toBe(true);
+  one<HTMLButtonElement>('contact-chat-mention')!.click();
+  flushSync();
+  expect(one('contact-chat-calling')).toBeNull();
+  expect(editor().value).toBe('Available?');
+  expect(submit().disabled).toBe(false);
 });
 
 test('a lost private receipt stays private on retry after an upgrade', async ({ ready }) => {

@@ -122,19 +122,32 @@ test('a busy Operator defers only the wake and batches long mentions without blo
 }, 60000);
 
 test('settled chat work follows incoming mentions to a new inbox with different sequence numbers', async () => {
-  const { host, guest, hostId, guestId } = await linked();
+  const { host, guest, hostId, guestId, hostBot, guestBot } = await linked();
   const source = host.core.contacts.messages, target = guest.core.contacts.messages;
+  spies.push(spyOn(host.core.contacts, 'flush').mockImplementation(() => {}), spyOn(guest.core.contacts, 'flush').mockImplementation(() => {}));
   target.receive(hostId, { id: 'prefix', text: 'Earlier local row' });
   for (const id of ['no', 'yes']) source.receive(guestId, { id, text: 'Work?', chat: 'mention' }, true);
   const [no, yes] = source.shared(guestId).messages;
-  source.recordWork(no!.seq);
+  const reply = source.reply({ coreId: guestId, threadId: hostBot.threadId, mention: no!.seq, text: 'Not today' });
   source.recordWork(yes!.seq, { project: 'p-old', brief: 'Check', threadId: 'old-thread' });
   const move = target.beginMove('member', hostId, guest.core.contacts.find(hostId)!.addedAt);
-  const rows = source.batch(guestId, 0);
-  target.adopt('member', hostId, move, rows);
-  target.adopt('member', hostId, move, rows);
+  const peer = host.core.contacts.peers().find(p => p.coreId === guestId)!;
+  spies.push(spyOn(host.core.group, 'roleOf').mockReturnValue(guestId));
+  spies.push(spyOn(host.core.coordination, 'request').mockImplementation(async (_peer, method, params) => {
+    expect(method).toBe('contact.hand');
+    const { messages } = params as { messages: unknown };
+    target.adopt('member', hostId, move, messages);
+    target.adopt('member', hostId, move, messages);
+    // The owner answers while the first receipt is on the wire.
+    source.recordWork(no!.seq);
+    return { ok: true };
+  }));
+  await source.transfer(host.core.contacts.find(guestId)!, peer, move);
   const moved = target.shared(hostId).messages;
   expect(moved).toHaveLength(2);
+  expect(moved[0]!.seq).not.toBe(no!.seq);
+  const retried = target.reply({ coreId: hostId, threadId: guestBot.threadId, mention: moved[0]!.seq, text: 'Not today' });
+  expect(retried.id).toBe(reply.id);
   expect(() => target.workResult(moved[0]!.seq, 'new', 'Check')).toThrow('declined');
   expect(() => target.workResult(moved[1]!.seq, 'new', 'Check')).toThrow('already started');
 }, 60000);
