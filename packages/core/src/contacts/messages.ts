@@ -199,7 +199,14 @@ export class ContactMessages {
     for (const { peer } of pending) if (this.#core.contacts.find(peer)) this.#wake(peer);
   }
 
+  /** Once a handover starts the host owns new Operator actions, including while a batch is retried. */
+  handingOff(coreId: string): boolean {
+    const sending = this.#sent.get(coreId);
+    return !!sending && sending.host === this.#core.group.roleOf('botsHome');
+  }
+
   #wake(coreId: string) {
+    if (this.handingOff(coreId)) return;
     const contact = this.#contact(coreId);
     const bot = contactsBot(this.#core);
     if (!bot) return;

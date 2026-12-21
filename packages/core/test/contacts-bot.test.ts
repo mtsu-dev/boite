@@ -7,6 +7,7 @@ import { agentsCommand } from '../src/agents-cli.ts';
 import type { AgentFact } from '../src/agents/runtime.ts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { contactsCommand } from '../src/contacts/cli.ts';
+import { ContactsBotMethods } from '../src/contacts/bot.ts';
 import { contactsBotOf } from './contacts-fixture.ts';
 import { startTestCore, testProject, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -122,7 +123,7 @@ test('a busy Operator defers only the wake and batches long mentions without blo
 }, 60000);
 
 test('settled chat work follows incoming mentions to a new inbox with different sequence numbers', async () => {
-  const { host, guest, hostId, guestId, hostBot, guestBot } = await linked();
+  const { host, guest, hostId, guestId, hostBot, guestBot, hostFacts, guestFacts } = await linked();
   const source = host.core.contacts.messages, target = guest.core.contacts.messages;
   spies.push(spyOn(host.core.contacts, 'flush').mockImplementation(() => {}), spyOn(guest.core.contacts, 'flush').mockImplementation(() => {}));
   target.receive(hostId, { id: 'prefix', text: 'Earlier local row' });
@@ -132,6 +133,7 @@ test('settled chat work follows incoming mentions to a new inbox with different 
   source.recordWork(yes!.seq, { project: 'p-old', brief: 'Check', threadId: 'old-thread' });
   const move = target.beginMove('member', hostId, guest.core.contacts.find(hostId)!.addedAt);
   const peer = host.core.contacts.peers().find(p => p.coreId === guestId)!;
+  const before = hostFacts.length;
   spies.push(spyOn(host.core.group, 'roleOf').mockReturnValue(guestId));
   spies.push(spyOn(host.core.coordination, 'request').mockImplementation(async (_peer, method, params) => {
     expect(method).toBe('contact.hand');
@@ -140,11 +142,15 @@ test('settled chat work follows incoming mentions to a new inbox with different 
     target.adopt('member', hostId, move, messages);
     // The owner answers while the first receipt is on the wire.
     source.recordWork(no!.seq);
+    source.receive(guestId, { id: 'late', text: 'Still there?', chat: 'mention' }, true);
     return { ok: true };
   }));
   await source.transfer(host.core.contacts.find(guestId)!, peer, move);
   const moved = target.shared(hostId).messages;
-  expect(moved).toHaveLength(2);
+  expect(moved).toHaveLength(3);
+  expect(hostFacts).toHaveLength(before);
+  target.retryWakes();
+  expect(guestFacts.filter(f => f.key.startsWith('contact-chat-'))).toHaveLength(1);
   expect(moved[0]!.seq).not.toBe(no!.seq);
   const retried = target.reply({ coreId: hostId, threadId: guestBot.threadId, mention: moved[0]!.seq, text: 'Not today' });
   expect(retried.id).toBe(reply.id);
@@ -190,6 +196,14 @@ test('chat work needs a current grant and an owner decision unless the receiving
   if (!('threadId' in started)) throw Error('expected a thread');
   expect(host.core.threads.require(started.threadId).projectId).toBe(project);
   expect(await hostClient.call('contacts.bot.work', next)).toEqual(started);
+  // The host can learn the owner's decision after starting preparation but before the first turn.
+  const pending = { ...work, mention: await ask('moving') };
+  const inbox = host.core.contacts.messages;
+  const move = inbox.beginMove('member', guestId, host.core.contacts.find(guestId)!.addedAt);
+  const launch = new ContactsBotMethods(host.core).chatWork(pending);
+  const row = inbox.mention(guestId, pending.mention);
+  inbox.adopt('member', guestId, move, [{ ...row, unread: 0, work: 'declined' }]);
+  expect(await thrown(launch)).toThrow('declined');
 }, 60000);
 
 test('an ask wakes the mochi, which forwards it; an untrusted contact waits for the owner\'s Yes; connect puts both threads in touch, in a project opened to the contact, and the relation outlives the grant; cut ends both sides', async () => {

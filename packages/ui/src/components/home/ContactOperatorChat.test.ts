@@ -63,6 +63,8 @@ test('@operator and @standardiste call the Operator in either language, as a wor
   expect(mentions('bun add @operator/client')).toBe(false);
   expect(mentions('@standardiste.example')).toBe(false);
   expect(mentions('Ask @Operator.')).toBe(true);
+  expect(mentions('@operator\u2026')).toBe(true);
+  expect(mentions('@standardiste\u2014can you check?')).toBe(true);
   expect(mentions('the operator')).toBe(false);
   expect(withoutMentions('@Operator can you look?')).toBe('can you look?');
   expect(withoutMentions('Hey @standardiste, une question')).toBe('Hey , une question');

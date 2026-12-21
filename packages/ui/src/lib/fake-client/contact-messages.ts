@@ -133,13 +133,16 @@ export function chatMethods(ctx: FakeContext, host: ChatHost) {
       return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
     },
     'contacts.bot.reply': async ({ threadId, coreId, mention, text: body }) => {
+      const { sha256 } = await import('@noble/hashes/sha2.js');
       botCall(threadId);
       switchedOn();
       const { contact, row: incoming } = mentioned(coreId, mention);
       const reply = text(body, 'text', 4000);
-      const key = `reply_${incoming.id.length}_${incoming.id}_`;
-      const old = inbox(contact).find(row => row.direction === 'out' && row.chat === 'operator' && row.id.startsWith(key) && row.text === reply);
-      const message = old ?? appendMessage(ctx, contact, { id: key + ++ctx.seq, at: ctx.now(), direction: 'out', text: reply, chat: 'operator', status: 'pending' });
+      const digest = sha256(new TextEncoder().encode(JSON.stringify([incoming.id, reply])));
+      const id = 'reply_' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+      const old = inbox(contact).find(row => row.direction === 'out' && row.id === id);
+      if (old && (old.chat !== 'operator' || old.text !== reply)) throw invalid('requestId: already used for a different message');
+      const message = old ?? appendMessage(ctx, contact, { id, at: ctx.now(), direction: 'out', text: reply, chat: 'operator', status: 'pending' });
       flush(contact);
       return structuredClone(message);
     },

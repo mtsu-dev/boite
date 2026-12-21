@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** The words that call the contact's Operator, whatever language either owner reads. */
-  const MENTION = /(^|[\s([{"'«])@(?:operator|standardiste)(?=$|[\s,!?;:)\]}"'»]|\.(?![\p{L}\p{N}_]))/iu;
+  const MENTION = /(^|[\s([{"'«])@(?:operator|standardiste)(?=$|[\s,!?;:)\]}"'»\u2026\u2014]|\.(?![\p{L}\p{N}_]))/iu;
   const MENTIONS = new RegExp(MENTION.source, 'giu');
   export function mentions(text: string): boolean { return MENTION.test(text); }
   export function withoutMentions(text: string): string { return text.replace(MENTIONS, '$1').replace(/[ \t]{2,}/g, ' ').trim(); }
@@ -123,7 +123,7 @@
       if (!topic) {
         synced = true;
         // A chat removed while this read ran stays forgotten.
-        if (view.state?.contacts.some(entry => entry.coreId === coreId && entry.addedAt === contact.addedAt) ?? true) keepChat(view.store, contact, rows, more);
+        if (view.state?.contacts.some(entry => entry.coreId === coreId && entry.addedAt === contact.addedAt)) keepChat(view.store, contact, rows, more);
       }
       // The newest page can contain only our replies. Mark earlier mail once it is shown.
       const through = rows.findLast(row => row.direction === 'in')?.seq;

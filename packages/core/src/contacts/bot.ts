@@ -260,6 +260,7 @@ export class ContactsBotMethods {
       const contact = core.contacts.find(coreId);
       if (!contact) throw invalidParams('coreId: expected a linked contact');
       const message = core.contacts.messages.mention(coreId, mention);
+      if (core.contacts.messages.handingOff(coreId)) throw refused('mention: work belongs to the new Operator host');
       const project = core.projects.find(params.project, method, 'project', { threadId });
       openTo(core, params, contact.name, project.id, project.name, method, 'project');
       return { contact, message, project };
@@ -292,6 +293,8 @@ export class ContactsBotMethods {
     }, true, () => {
       const current = check();
       if (current.project.id !== project.id || (!approved && !current.contact.trusted)) throw refused('mention: permission changed before start');
+      // The inbox may have received a refusal or a remote start during preparation.
+      if (core.contacts.messages.workResult(mention, project.id, brief)) throw refused('mention: work already started');
     }).then(({ thread }) => {
       core.contacts.messages.recordWork(mention, { project: project.id, brief, threadId: thread.id });
       return { threadId: thread.id };
