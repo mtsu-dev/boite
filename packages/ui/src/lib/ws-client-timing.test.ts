@@ -167,6 +167,11 @@ test('ClientEvents coalesces adjacent message.delta and thread.load frames witho
     expect(late).toHaveBeenCalledTimes(2);
     events.flush();
     expect(late.mock.calls.map(([value]) => value.text.length)).toEqual([64 * 4096, 64 * 4096, 4096]);
+
+    late.mockClear();
+    for (let index = 0; index < 64; index++) events.emit('message.delta', chunk);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(late).toHaveBeenCalledExactlyOnceWith({ ...chunk, text: chunk.text.repeat(64) });
   } finally {
     visibility.mockRestore();
     vi.useRealTimers();

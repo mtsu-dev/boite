@@ -134,7 +134,7 @@ export class MediaPreviews {
     if (part.preview || !CHAT_PREVIEW_IMAGES.test(part.mimeType) || !/^[a-f0-9-]{36}$/.test(part.id)
       || part.bytes <= 0 || part.bytes > 32 * 1024 * 1024) return null;
     try {
-      if (this.#core.sharedAccess.publication(threadId, messageId)) return null;
+      if (this.#core.sharedAccess.publicationRequiresPermit(threadId, messageId)) return null;
     } catch { return null; }
     return {
       chars: part.bytes,
@@ -156,10 +156,12 @@ export class MediaPreviews {
 
   /** Enqueue blur generation for any large inline image or picture file on `message`. */
   #warmMessage(message: Message): void {
+    let lookup: AttachmentPreviewLookup | undefined;
     for (let index = 0; index < message.parts.length; index += 1) {
       const part = message.parts[index]!;
       if (part.type === 'artifact') {
-        this.lookup(message.threadId)(message.id, index, part);
+        lookup ??= this.lookup(message.threadId);
+        lookup(message.id, index, part);
       } else if (part.type === 'image' && part.data.length > IMAGE_INLINE_CHARS) {
         this.enqueue(message.threadId, message.id, index, part.data);
       } else if (part.type === 'file' && part.data.length > IMAGE_INLINE_CHARS && CHAT_PREVIEW_IMAGES.test(part.mimeType)) {

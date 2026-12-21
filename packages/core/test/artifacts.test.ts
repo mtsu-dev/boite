@@ -96,11 +96,21 @@ test('a gallery finishes while placeholder decoding is suspended and only compac
       expect(second.messages.find(m => m.id === id)?.parts[0]).toHaveProperty('preview');
       expect(harness.core.journal.getMessage(id)?.parts[0]).not.toHaveProperty('preview');
     }
-    const blocked = spyOn(harness.core.sharedAccess, 'publication').mockImplementation(() => { throw new Error('revoked'); });
+    const protectedImage = images[0]!;
+    harness.core.journal.setSetting(`shared-publication:${protectedImage.id}`, { threadId, files: [] });
+    const permit = spyOn(harness.core.sharedAccess, 'publication');
     try {
+      harness.core.bus.emit('message.started', harness.core.journal.getMessage(protectedImage.id)!);
       const denied = await page();
-      expect(denied.messages.find(m => m.id === images[0]!.id)?.parts[0]).not.toHaveProperty('preview');
-    } finally { blocked.mockRestore(); }
+      expect(denied.messages.find(m => m.id === protectedImage.id)?.parts[0]).not.toHaveProperty('preview');
+      expect(denied.messages.find(m => m.id === images[1]!.id)?.parts[0]).toHaveProperty('preview');
+      expect(permit).not.toHaveBeenCalled();
+      const part = protectedImage.parts[0];
+      if (part?.type !== 'artifact') throw new Error('missing snapshot');
+      const read = client.call('artifacts.read', { threadId, messageId: protectedImage.id, artifactId: part.id, previewMax: 704 });
+      expect(await thrown(read)).toThrow('no captured source authority');
+      expect(permit).toHaveBeenCalledTimes(1);
+    } finally { permit.mockRestore(); }
   } finally { gate.resolve(); decode.mockRestore(); }
 });
 

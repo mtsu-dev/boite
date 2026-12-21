@@ -63,6 +63,21 @@ export function setMessagesAfter(thread: Thread, after: MessageId | null | undef
   else delete thread.messagesAfter;
 }
 
+/** Show a recurring automatic read error once per navigation, connection and run of failures. */
+export class PageFailures {
+  #reported = new Set<string>();
+
+  clear(): void { this.#reported.clear(); }
+
+  report(ctx: StoreContext, error: unknown): void {
+    const key = JSON.stringify([ctx.threads.openGeneration, ctx.connection.returns, ctx.reason(error)]);
+    if (this.#reported.has(key)) return;
+    if (this.#reported.size >= 16) this.#reported.delete(this.#reported.values().next().value!);
+    this.#reported.add(key);
+    ctx.fail(error);
+  }
+}
+
 /**
  * The pages below a window `threads.get` cut around a reading position: the
  * mirror of `loadOlder`, and the jump to the thread's last page. A page that
@@ -72,6 +87,7 @@ export class NewerPages {
   /** True while a page below the window, or the last page, is in flight. */
   loading = $state(false);
   #generation = 0;
+  #failures = new PageFailures();
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -109,9 +125,10 @@ export class NewerPages {
       const knownTurns = new Set(still.turns.map((turn) => turn.id));
       still.turns.push(...(page.turns ?? []).filter((turn) => !knownTurns.has(turn.id)));
       setMessagesAfter(still, page.after);
+      this.#failures.clear();
       return newer.length;
     } catch (error) {
-      if (current()) this.ctx.fail(error);
+      if (current() && client.state === 'ready') this.#failures.report(this.ctx, error);
       return 0;
     } finally {
       if (current()) this.loading = false;
@@ -135,6 +152,7 @@ export class NewerPages {
       still.turns = fresh.turns;
       still.messagesBefore = fresh.messagesBefore;
       setMessagesAfter(still, fresh.messagesAfter);
+      this.#failures.clear();
       delete still.messagesSync;
       this.ctx.threads.readingPositions.delete(open.id);
     } catch (error) {

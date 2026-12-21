@@ -1881,16 +1881,43 @@ describe('Store', () => {
     await store.connect();
     await store.open('t-long');
     const calls = vi.spyOn(client, 'call');
-    const fail = async () => {
-      calls.mockRejectedValueOnce(new Error('page refused'));
-      expect(await store.loadRange(0, 120)).toBe(0);
+    const fail = async (from = 0, reason = 'page refused') => {
+      calls.mockRejectedValueOnce(new Error(reason));
+      expect(await store.loadRange(from, 120)).toBe(0);
     };
     await fail();
     expect(store.error).toBe('page refused');
     store.error = null;
     await fail();
     expect(store.error).toBeNull();
+    await fail(120, 'other refusal');
+    expect(store.error).toBe('other refusal');
+    store.error = null;
+    await fail();
+    expect(store.error).toBeNull();
     expect(await store.loadRange(0, 120)).toBeGreaterThan(0);
+    await fail();
+    expect(store.error).toBe('page refused');
+  });
+
+  test('automatic retries of the same newer cursor respect dismissal until recovery', async ({ createStore }) => {
+    const { client, store } = createStore({ delayMs: 0, long: true });
+    store.attach(client);
+    await store.connect();
+    await store.open('t-long');
+    store.openThread!.messagesAfter = 'm-long-119';
+    const calls = vi.spyOn(client, 'call');
+    const fail = async () => {
+      calls.mockRejectedValueOnce(new Error('page refused'));
+      expect(await store.loadNewer()).toBe(0);
+    };
+    await fail();
+    expect(store.error).toBe('page refused');
+    store.error = null;
+    await fail();
+    expect(store.error).toBeNull();
+    expect(await store.loadNewer()).toBeGreaterThan(0);
+    store.openThread!.messagesAfter = 'm-long-119';
     await fail();
     expect(store.error).toBe('page refused');
   });
