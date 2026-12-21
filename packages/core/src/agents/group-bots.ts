@@ -652,8 +652,10 @@ export class GroupBots {
     const id = `gb-${createHash('sha256').update(`${agent?.id ?? params.threadId}\n${params.requestId}`).digest('hex').slice(0, 40)}`;
     // The thread goes on the desk as touched: its reply waits for a routine.
     const { result, follow } = await this.#ask(params.threadId, params.machine, 'resident.send', 'bot.send', { target: params.target, text: params.text, id });
-    const row = rowOf((result as { thread?: unknown } | null)?.thread);
-    if (row !== null) follow(row, 'touched');
+    const reply = result as { thread?: unknown; followed?: unknown } | null;
+    const row = rowOf(reply?.thread);
+    // A machine on an older Boite says nothing of it: the thread is followed as before.
+    if (row !== null && reply?.followed !== false) follow(row, 'touched');
     return { id, status: 'received' };
   }
 

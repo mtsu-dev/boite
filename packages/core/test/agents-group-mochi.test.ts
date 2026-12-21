@@ -457,6 +457,40 @@ test('a touched lease survives a concurrent sync until the sender acknowledges o
   expect(lease().touched ?? []).toEqual([]);
 }, 30_000);
 
+test('a letter to another machine and its follow commit together, and a retry respects an unwatch', async () => {
+  const { desk, pc, pcId, deskId, ledger, self, agent, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  await group.sync(pcId);
+  const lease = () => pc.core.workforce.groupHost.leases(deskId)[agent().id]!;
+  const send = (requestId: string) => group.send({ threadId: self, machine, target: ledger, text: 'Review', requestId });
+  const db = pc.core.journal.db;
+  db.exec("CREATE TRIGGER fail_touch BEFORE INSERT ON settings WHEN NEW.key LIKE 'group-bots:lease:%' AND NEW.value LIKE '%pendingTouches%' BEGIN SELECT RAISE(ABORT, 'no room'); END");
+  expect(await thrown(send('failed'))).toThrow('unreachable');
+  expect(db.query("SELECT 1 FROM coordination_letters WHERE direction = 'in' AND thread_id = ?").get(ledger)).toBeNull();
+  db.exec('DROP TRIGGER fail_touch');
+  // The answer of the first send is lost: its retry still puts the thread on the desk.
+  const request = desk.core.coordination.request.bind(desk.core.coordination);
+  desk.core.coordination.request = (async (...args: Parameters<typeof request>) => {
+    const reply = await request(...args);
+    if (args[1] !== 'bot.send') return reply;
+    desk.core.coordination.request = request;
+    throw new Error('the answer was lost');
+  }) as typeof request;
+  expect(await thrown(send('retry'))).toThrow('the answer was lost');
+  expect(group.desk(agent())).toEqual([]);
+  const sent = await send('retry');
+  expect(group.desk(agent())).toMatchObject([{ threadId: ledger, origin: 'touched' }]);
+  expect(group.unfollow(agent().id, pcId, ledger)).toBe(true);
+  expect((await send('retry')).id).toBe(sent.id);
+  expect(lease().touched ?? []).not.toContain(ledger);
+  expect(group.desk(agent())).toEqual([]);
+  // A new letter is a new reason to follow it.
+  await send('again');
+  expect(lease().touched).toContain(ledger);
+  expect(group.desk(agent())).toMatchObject([{ threadId: ledger, origin: 'touched' }]);
+}, 30_000);
+
 test('a mochi delegates to another machine only with an explicit project there, checked by that machine against groupBots and groupThreads', async () => {
   const { desk, pc, owner, pcOwner, ledger, notes, self, agent, machine } = await setup();
   const runtime = await owner.call('agents.runtime.get', { agentId: agent().id });

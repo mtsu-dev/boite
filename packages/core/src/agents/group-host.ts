@@ -434,8 +434,10 @@ export class GroupBotHost {
         const lease = this.#take(peer, raw.lease);
         const target = this.#target(peer, lease, raw.target, 'bot.send');
         const letter = this.#letter(peer, lease, target, textOf(raw.text, 'bot.send.text', 12_000), textOf(raw.id, 'bot.send.id', 100));
-        this.#touch(peer.coreId, lease.agentId, target.id);
-        return { id: letter.id, status: 'received' as const, thread: this.#core.workforce.projects.row(this.#core.threads.require(target.id)), revision: nextBotVersion(this.#core) };
+        // A retry after an unwatch leaves the thread off the desk: the sender follows only what this lease still holds.
+        const now = this.leases(peer.coreId)[lease.agentId];
+        const followed = now?.watched.includes(target.id) === true || now?.touched?.includes(target.id) === true;
+        return { id: letter.id, status: 'received' as const, followed, thread: this.#core.workforce.projects.row(this.#core.threads.require(target.id)), revision: nextBotVersion(this.#core) };
       }
       case 'bot.start': return this.#start(peer, this.#take(peer, raw.lease), raw);
     }
@@ -487,7 +489,7 @@ export class GroupBotHost {
       origin: 'resident', id, from: { coreId: peer.coreId, threadId: lease.threadId, title: lease.name.slice(0, 200), machine: peer.name, resources: '', status: 'idle', mode: 'brief' },
       to: { coreId: this.#core.coordination.card().coreId, threadId: target.id }, toTitle: target.title.slice(0, 200), ...(project ? { toProject: project.name.slice(0, 200) } : {}),
       toMachine: this.#core.info().hostname ?? 'Boite', text, replyTo: null, createdAt: now, expiresAt: now + RESIDENT_LETTER_TTL_MS, status: 'received', error: null,
-    });
+    }, () => this.#touch(peer.coreId, lease.agentId, target.id));
     if (kept.from.coreId !== peer.coreId || kept.from.threadId !== lease.threadId || kept.to.threadId !== target.id || kept.text !== text) throw refused('bot.send.id: already used for different content', { field: 'id' });
     return kept;
   }
