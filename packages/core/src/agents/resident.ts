@@ -134,7 +134,8 @@ export class ResidentAgents {
       if(status!=='archived'&&this.allowed(session.agentId,thread))continue;
       this.#core.threads.stopTurn(thread.id);
     }
-    for(const thread of this.#core.journal.listChildThreads()){
+    // An archive already stopped its subagent. A mochi keeps thousands of them: only the open ones are read.
+    for(const thread of this.#core.journal.listOpenChildThreads()){
       const owner=this.ownerOf(thread.id);if(!owner)continue;
       if(!this.allowed(owner,thread,true)||this.#records.get('profile',owner).status==='archived')this.#core.delegation.stop(thread.id,undefined,'owner');
     }
