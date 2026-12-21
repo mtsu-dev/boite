@@ -240,6 +240,7 @@ export class BotMoves {
     return {
       triggers: this.#store.records.list('trigger').filter(trigger => trigger.agentId === id).length,
       mailboxes: this.#store.mail.list(id).length,
+      remote: this.#store.records.list('remote').filter(access => access.agentId === id).length,
       connectors: this.#core.mcp.list().servers.filter(server => server.agents !== undefined && Object.hasOwn(server.agents, id)).length,
       decisions: this.#store.decisions.records(id).length,
       threads: desk.size,

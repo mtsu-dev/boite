@@ -96,12 +96,14 @@
 
   async function toggle() {
     error = '';
+    const stored = access;
     try {
       // The stored values, not what is typed: the switch saves only itself.
       const result = await view.save('agents.remote.save', () => ({ id: access.id, expectedRevision: access.revision, value: {
         agentId: access.agentId, name: access.name, enabled: !access.enabled, notifyUrl: access.notify.url, onReply: access.notify.onReply,
       } }));
-      base = { ...base, revision: result.access.revision };
+      // Fields saved elsewhere since the form opened keep their conflict on the next Save.
+      if (stored.name === base.name && (stored.notify.url ?? '') === base.url && stored.notify.onReply === base.onReply) base = { ...base, revision: result.access.revision };
     } catch (cause) { error = failure(cause); }
   }
 

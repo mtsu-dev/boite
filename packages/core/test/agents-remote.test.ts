@@ -185,6 +185,21 @@ test('while the mochi works, one request queues and the next is busy; the queued
   expect(items[1]!.text).toBe('held reply');
 });
 
+test('turning an access off ends its queued request instead of keeping the scheduler awake', async () => {
+  const { access, token, threadId } = await setup();
+  expect((await tool(access, token, 'send_to_mochi', { message: 'HOLD this', request_id: 'a' })).structuredContent).toMatchObject({ state: 'started' });
+  await waitFor(() => driver.held.length === 1);
+  expect((await tool(access, token, 'send_to_mochi', { message: 'second', request_id: 'b' })).structuredContent).toMatchObject({ state: 'queued' });
+  const current = h.core.workforce.records.get('remote', access.id);
+  await owner.call('agents.remote.save', { id: access.id, expectedRevision: current.revision, value: config(access.agentId, { enabled: false }) });
+  h.core.workforce.remote.tick();
+  expect(h.core.workforce.remote.nextTickAt()).toBeNull();
+  const log = h.core.journal.getSetting(`agents:remote-log:${access.id}`) as { requests: { requestId: string; state: string }[] };
+  expect(log.requests.find(request => request.requestId === 'b')?.state).toBe('failed');
+  driver.release();
+  await waitFor(() => settled(h, threadId));
+});
+
 test('read_mochi_replies reads only its own access, after a cursor, and never the rest of the conversation', async () => {
   const { agent, access, token, threadId } = await setup();
   const second = await owner.call('agents.remote.save', { value: config(agent.id, { name: 'Other bot' }) });
@@ -216,7 +231,7 @@ test('a finished reply posts a notice with the stored header to a receiver the v
     await waitFor(() => settled(h, threadId) && notify.seen.length === 1, 10_000);
     const [seen] = notify.seen;
     expect(seen!.headers.get('x-bot-key')).toBe('s3cret-value');
-    expect(seen!.headers.get('idempotency-key')).toBe('2');
+    expect(seen!.headers.get('idempotency-key')).toBe(`${access.id}:2`);
     expect(seen!.body).toMatchObject({ event: 'reply', access: access.id, requestId: 'n1', cursor: '2' });
     expect(Object.keys(seen!.body).sort()).toEqual(['access', 'at', 'cursor', 'event', 'mochi', 'requestId']);
     await waitFor(() => h.core.workforce.records.get('remote', access.id).lastNotice?.outcome === 'ok');

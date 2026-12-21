@@ -2149,7 +2149,7 @@ Moving a mochi to another machine leaves its accesses behind, removed.
 A notice (`agents/remote-notice.ts`) is a `POST` to the notify URL with
 `{ event, mochi, access, requestId?, cursor, at }`, never the reply text, and
 the headers `Content-Type: application/json`, `User-Agent: Boite`,
-`Idempotency-Key: <cursor>` and the stored header. `reply` follows a turn
+`Idempotency-Key: <access id>:<cursor>` and the stored header. `reply` follows a turn
 `send_to_mochi` started when `onReply` is on, `notice` follows
 `boite mochi notice <text> [--access <name>]` (`agents.remote.notice`, from
 the mochi's own conversation only, 1 to 2,000 characters, at most 30 an hour

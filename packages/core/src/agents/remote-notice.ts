@@ -43,7 +43,7 @@ export function noticeUrl(raw: string, allowed = allowedNoticeHosts()): string |
 }
 
 /** One POST, answered with what happened. Redirects are not followed. */
-async function post(url: URL, header: { name: string; value: string } | null, body: string, cursor: string, allowed: ReadonlySet<string>, signal: AbortSignal): Promise<AgentRemoteOutcome & { retry: boolean }> {
+async function post(url: URL, header: { name: string; value: string } | null, body: string, idempotencyKey: string, allowed: ReadonlySet<string>, signal: AbortSignal): Promise<AgentRemoteOutcome & { retry: boolean }> {
   const at = Date.now();
   const host = hostOf(url);
   const local = allowed.has(host);
@@ -63,7 +63,8 @@ async function post(url: URL, header: { name: string; value: string } | null, bo
     'Content-Type': 'application/json',
     'Content-Length': String(Buffer.byteLength(body)),
     'User-Agent': 'Boite',
-    'Idempotency-Key': cursor,
+    // Scoped by access: two accesses posting to one receiver count their cursors apart.
+    'Idempotency-Key': idempotencyKey,
   };
   if (header) headers[header.name] = header.value;
   const secure = url.protocol === 'https:';
@@ -116,7 +117,7 @@ export async function sendNotice(rawUrl: string, headerLine: { name: string; val
       if (aborted) return last;
     }
     if (options.signal.aborted || options.stillAllowed?.() === false) return last;
-    const { retry, ...outcome } = await post(url, headerLine, body, notice.cursor, allowed, options.signal);
+    const { retry, ...outcome } = await post(url, headerLine, body, `${notice.access}:${notice.cursor}`, allowed, options.signal);
     last = outcome;
     if (!retry) return last;
   }

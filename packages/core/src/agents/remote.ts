@@ -615,7 +615,8 @@ export class AgentRemote {
       const request = access ? this.#log(id).requests.find(r => r.state === 'queued') : undefined;
       if (!access || !request) { this.#queued.delete(id); continue; }
       const agent = this.#records.find('profile', access.agentId);
-      if (!access.enabled || !agent) continue;
+      // Turned off, or its mochi gone: the request ends here rather than waking this loop every 500 ms.
+      if (!access.enabled || !agent) { this.#settle(id, request.requestId, 'failed', ''); this.#queued.delete(id); continue; }
       const key = createHash('sha256').update(`${access.id}\n${request.requestId}`).digest('hex');
       const attempt = this.#core.agentRuntime.attempt(agent, this.#wake(access, key, request.message ?? ''));
       if (attempt.turn) {

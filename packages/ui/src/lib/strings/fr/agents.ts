@@ -179,6 +179,7 @@ export const fr: Translation = {
         removedMail: '{items} (retrait ici et révocation de l\'accès aux boîtes mail)',
         triggersOne: '1 déclencheur', triggersMany: '{count} déclencheurs',
         mailboxesOne: '1 boîte mail', mailboxesMany: '{count} boîtes mail',
+        remoteOne: '1 accès à distance', remoteMany: '{count} accès à distance',
         connectorsOne: '1 choix de connecteur (les réglages de {machine} s\'appliquent là-bas)', connectorsMany: '{count} choix de connecteurs (les réglages de {machine} s\'appliquent là-bas)',
         decisionsOne: '1 carte de décision', decisionsMany: '{count} cartes de décision',
         threadsOne: '1 conversation sur son bureau', threadsMany: '{count} conversations sur son bureau',

@@ -201,6 +201,7 @@ export const strings = {
         removedMail: '{items} (removed here, mail access revoked)',
         triggersOne: '1 trigger', triggersMany: '{count} triggers',
         mailboxesOne: '1 mailbox', mailboxesMany: '{count} mailboxes',
+        remoteOne: '1 remote access', remoteMany: '{count} remote accesses',
         connectorsOne: '1 connector choice (those of {machine} apply there)', connectorsMany: '{count} connector choices (those of {machine} apply there)',
         decisionsOne: '1 decision card', decisionsMany: '{count} decision cards',
         threadsOne: '1 conversation on its desk', threadsMany: '{count} conversations on its desk',

@@ -474,6 +474,8 @@ export interface AgentMovePreview {
   left: {
     triggers: number; mailboxes: number; connectors: number; decisions: number; threads: number; grants: number; picture: boolean; merged: string[]; messages: number;
     workFolder?: WorkFolderCount & { path: string }; checks?: string[];
+    /** Its remote accesses, removed with their tokens; absent from an older core. */
+    remote?: number;
   };
   /** Why the brain cannot go as it is, naming the file, or null: a file or the whole past the caps, a link, a name the target cannot write. */
   problem: string | null;
