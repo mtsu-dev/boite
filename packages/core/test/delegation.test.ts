@@ -186,8 +186,8 @@ test('a conversation without a team is offered workflows when the request names 
   await owner.call('turns.start', { threadId, prompt: 'Run a dynamic workflow' });
   await waitFor(() => runs.has(threadId));
   const prompt = runs.get(threadId)!.ctx.prompt;
-  for (const part of ['boite workflow help', 'boite workflow run', "the owner's default model, else yours"]) expect(prompt).toContain(part);
-  for (const part of ['disabled', 'owner must', 'Do not substitute', 'Team settings']) expect(prompt).not.toContain(part);
+  for (const part of ['boite workflow help', 'boite workflow run', 'Steps run on your model']) expect(prompt).toContain(part);
+  for (const part of ['disabled', 'owner must', 'Do not substitute', 'Team settings', "owner's default model"]) expect(prompt).not.toContain(part);
   expect(h.core.delegation.instructions(threadId, 'Fix the parser', false)).toBe('');
   runs.get(threadId)!.finish();
 });

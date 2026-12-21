@@ -18,7 +18,7 @@
 import type { AgentLetter, AgentSpawn, CoordinationPeer, PermissionRequest, Project, ProjectId, ProjectThreadRow, QuestionRequest, ThreadId, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { RESIDENT_LETTER_TTL_MS } from '../coordination-letter.ts';
-import { MAX_BODY, PeerRefusal, type BotOperation } from '../coordination-wire.ts';
+import { MAX_ANSWER, MAX_BODY, PeerRefusal, type BotOperation } from '../coordination-wire.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { checkStartFields } from '../threads/group-spawn.ts';
 import type { Steward } from './projects.ts';
@@ -63,6 +63,25 @@ export interface BotLease {
   /** Threads the bot's owner or the bot took off its desk: a start of them this machine still holds is let go. */
   dropped?: ThreadId[];
   v: number;
+}
+
+// Leases and desk snapshots survive process restarts and clock adjustments.
+export function nextBotVersion(core: Core): number {
+  const key = 'group-bots:version';
+  const last = core.journal.getSetting(key);
+  const next = Math.max(Date.now(), typeof last === 'number' ? last + 1 : 1);
+  core.journal.setSetting(key, next);
+  return next;
+}
+
+export const DESK_PAGE = 500;
+interface DeskPage {
+  revision: number;
+  deskCursor?: string;
+  projects?: { id: string; name: string }[];
+  rows: ProjectThreadRow[];
+  deskRows: { agents: string[]; row: ProjectThreadRow; purged?: true }[];
+  started: { agentId: string; row: ProjectThreadRow }[];
 }
 
 /** One event for one bot, as its core turns it into a fact. */
@@ -460,10 +479,15 @@ export class GroupBotHost {
   }
 
   /** Replace the member's leases and retire undelivered letters from removed mochis. */
-  #lease(peer: CoordinationPeer, raw: Record<string, unknown>): { projects: { id: string; name: string }[]; rows: ProjectThreadRow[]; deskRows: { agents: string[]; row: ProjectThreadRow }[]; started: { agentId: string; row: ProjectThreadRow }[] } {
-    if (!Array.isArray(raw.leases) || raw.leases.length > 50) throw invalidParams('bot.lease.leases: expected at most 50 leases');
+  #lease(peer: CoordinationPeer, raw: Record<string, unknown>): DeskPage {
     const v = raw.v;
     if (typeof v !== 'number' || !Number.isSafeInteger(v)) throw invalidParams('bot.lease.v: expected an integer');
+    if (raw.deskCursor !== undefined) {
+      // Read the current leases again. A continuation must never overwrite a newer lease.
+      const cursor = textOf(raw.deskCursor, 'bot.lease.deskCursor', 128);
+      return this.#page(Object.values(this.leases(peer.coreId)), cursor);
+    }
+    if (!Array.isArray(raw.leases) || raw.leases.length > 50) throw invalidParams('bot.lease.leases: expected at most 50 leases');
     const sent = raw.leases.map((entry, index) => checkLease(entry, `bot.lease.leases[${index}]`));
     const saved = this.leases(peer.coreId);
     const next: Record<string, BotLease> = {};
@@ -471,37 +495,58 @@ export class GroupBotHost {
     for (const lease of Object.values(saved)) if (lease.v > v) next[lease.agentId] = lease;
     for (const lease of sent) if (!(lease.agentId in next)) next[lease.agentId] = this.#kept(saved[lease.agentId], { ...lease, v });
     this.#saveLeases(peer.coreId, next);
-    const leased = Object.values(next);
     this.#core.coordination.residentRevoked();
     const projects = this.#core.journal.listProjects().filter(project => this.#core.projects.isMochiProject(project)).map(project => ({ id: project.id, name: project.name }));
+    return { projects, ...this.#page(Object.values(next)) };
+  }
+
+  /** Hidden projects and undoable deletions still have a thread on disk. */
+  #purged(id: ThreadId): boolean {
+    return this.#core.journal.db.query('SELECT 1 FROM threads WHERE id = ?').get(id) === null;
+  }
+
+  #page(leased: BotLease[], cursor = ''): DeskPage {
     const followed = new Map<ThreadId, BotLease[]>();
     for (const lease of leased) {
-      for (const id of subscriptions(lease)) {
+      for (const id of new Set(subscriptions(lease))) {
+        if (id <= cursor) continue;
         const subscribers = followed.get(id);
         if (subscribers) subscribers.push(lease);
         else followed.set(id, [lease]);
       }
     }
-    const rows: ProjectThreadRow[] = [];
-    const deskRows: { agents: string[]; row: ProjectThreadRow }[] = [];
-    for (const [id, subscribers] of followed) {
+    const page: DeskPage = { revision: nextBotVersion(this.#core), rows: [], deskRows: [], started: [] };
+    const ids = [...followed.keys()].sort();
+    let bytes = 0;
+    for (const [index, id] of ids.entries()) {
+      if (index >= DESK_PAGE || bytes >= MAX_ANSWER / 3) {
+        page.deskCursor = ids[index - 1]!;
+        break;
+      }
+      const subscribers = followed.get(id)!;
       const thread = this.#core.journal.getThread(id);
       // Old clients share one row across desks. Never give them a row outside a subscriber's scope.
       const legacy = subscribers.filter(lease => !lease.all);
-      if (thread && legacy.length && legacy.every(lease => this.#inScope(lease, thread))) rows.push(this.#core.workforce.projects.row(thread));
-      // Personal leases all have the same host scope. Name the recipients, even for withdrawals.
+      if (thread && legacy.length && legacy.every(lease => this.#inScope(lease, thread))) {
+        const row = this.#core.workforce.projects.row(thread);
+        page.rows.push(row);
+        bytes += Buffer.byteLength(JSON.stringify(row));
+      }
       const personal = subscribers.filter(lease => lease.all);
       if (personal.length) {
         const row = thread && this.#inScope(personal[0]!, thread) ? this.#core.workforce.projects.row(thread) : unavailableRow(id);
-        deskRows.push({ agents: personal.map(lease => lease.agentId), row });
+        const entry = { agents: personal.map(lease => lease.agentId), row, ...(!thread && this.#purged(id) ? { purged: true as const } : {}) };
+        page.deskRows.push(entry);
+        bytes += Buffer.byteLength(JSON.stringify(entry));
+      }
+      for (const lease of subscribers) {
+        if (!lease.started?.includes(id) || !thread || !this.#inScope(lease, thread)) continue;
+        const entry = { agentId: lease.agentId, row: this.#core.workforce.projects.row(thread) };
+        page.started.push(entry);
+        bytes += Buffer.byteLength(JSON.stringify(entry));
       }
     }
-    // The threads it started that the bot does not list go back on its desk there.
-    const started = leased.flatMap(lease => (lease.started ?? []).flatMap(id => {
-      const thread = this.#core.journal.getThread(id);
-      return thread !== null && this.#inScope(lease, thread) ? [{ agentId: lease.agentId, row: this.#core.workforce.projects.row(thread) }] : [];
-    }));
-    return { projects, rows, deskRows, started };
+    return page;
   }
 
   // -- events ------------------------------------------------------------------
@@ -520,15 +565,14 @@ export class GroupBotHost {
   #onTurn(turn: Turn): void {
     if (turn.execution?.operation === 'compact' || turn.execution?.operation === 'keepalive') return;
     if (turn.status === 'queued' || turn.status === 'running') return;
-    const thread = this.#core.journal.getThread(turn.threadId);
-    if (thread === null || thread.archived) return;
-    const concerned = this.#concerned(thread);
-    if (concerned.length === 0) return;
-    // Read once every listener of `turn.finished` ran, and not at all when the thread goes on by itself (`restartsAlone`).
+    // Read the thread and subscriptions only after every listener of turn.finished has run.
     queueMicrotask(() => {
-      if (this.#closed || this.#core.journal.isClosed()) return;
+      if (this.#gone() || !this.allowed()) return;
       try {
-        if (restartsAlone(this.#core, turn)) return;
+        const thread = this.#core.journal.getThread(turn.threadId);
+        if (!thread || thread.archived) return;
+        const concerned = this.#concerned(thread);
+        if (!concerned.length || restartsAlone(this.#core, turn)) return;
         const answer = this.#core.delegation.result(turn);
         const mochi = answersMochi(this.#core, turn);
         for (const { coreId, lease, started } of concerned) {
@@ -633,28 +677,56 @@ export class GroupBotHost {
     this.#timers.set(coreId, timer);
   }
 
+  /** Recheck a queued notification against the host's scope at the time of delivery. */
+  #current(event: BotEvent, lease: BotLease | undefined): BotEvent | null {
+    const id = event.row.id;
+    if (!lease || !(lease.watched.includes(id) || lease.touched?.includes(id))) return null;
+    const thread = this.#core.journal.getThread(id);
+    if (!thread || !this.#inScope(lease, thread)) {
+      if (!lease.all) return null;
+      return { agentId: event.agentId, kind: 'row', key: `row:${id}`, row: unavailableRow(id),
+        ...(!thread && this.#purged(id) ? { purged: true } : {}) };
+    }
+    if (thread.archived && event.kind !== 'row') return null;
+    const { purged: _purged, ...current } = event;
+    return { ...current, row: this.#core.workforce.projects.row(thread) };
+  }
+
   /** Sends what waits for a machine; it stays until that machine took it, and is tried again later when it is away. */
   async flush(coreId: string): Promise<void> {
     if (this.#closed || this.#core.journal.isClosed() || this.#sending.has(coreId) || !this.allowed()) return;
-    const events = batchOf(this.outbox(coreId));
-    if (events.length === 0) return;
+    const queued = this.outbox(coreId);
+    if (queued.length === 0) return;
     const peer = this.#member(coreId);
     // A machine that left the group hears nothing more.
     if (peer === null) { this.#core.journal.deleteSetting(`${OUTBOX}${coreId}`); return; }
+    const leases = this.leases(coreId);
+    const sending: BotEvent[] = [], originals: BotEvent[] = [], obsolete: BotEvent[] = [];
+    for (const entry of queued) {
+      const current = this.#current(entry, leases[entry.agentId]);
+      if (current) { sending.push(current); originals.push(entry); }
+      else obsolete.push(entry);
+    }
+    if (obsolete.length) this.#drop(coreId, obsolete);
+    const events = batchOf(sending);
+    if (!events.length) return;
+    const sent = originals.slice(0, events.length);
     this.#sending.add(coreId);
     try {
-      await this.#core.coordination.request(peer, 'bot.event', { events });
+      await this.#core.coordination.request(peer, 'bot.event', { events, revision: nextBotVersion(this.#core) });
       // Closed while that machine answered: the journal may be gone, and what was sent goes again after a restart.
       if (this.#gone()) return;
       this.#attempts.delete(coreId);
-      this.#drop(coreId, events);
+      this.#drop(coreId, sent);
     } catch (error) {
       if (this.#gone()) return;
       // A refusal is final: that machine no longer wants them. A machine away gets them later.
-      if (error instanceof PeerRefusal) { this.#drop(coreId, events); return; }
-      const attempt = this.#attempts.get(coreId) ?? 0;
-      this.#attempts.set(coreId, attempt + 1);
-      this.#schedule(coreId, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]!);
+      if (error instanceof PeerRefusal) { this.#drop(coreId, sent); }
+      else {
+        const attempt = this.#attempts.get(coreId) ?? 0;
+        this.#attempts.set(coreId, attempt + 1);
+        this.#schedule(coreId, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]!);
+      }
     } finally {
       this.#sending.delete(coreId);
     }

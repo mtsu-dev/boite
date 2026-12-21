@@ -480,16 +480,17 @@ export class Coordination {
       ...(contact ? { contact: { coreId: contact.coreId, name: contact.name } } : {}), ...provenance };
     // The antivirus reads it before any agent here: a match holds it for the Contacts bot.
     if (accepted.contact) this.#core.contacts.flags.scan(accepted);
-    const received = this.acceptLetter(accepted);
-    // Only an accepted letter leaves a follow, including on recovery after a restart.
-    if (mochi) this.#core.workforce.projects.follow(mochi.id, target.threadId, 'touched');
-    return received;
+    return this.acceptLetter(accepted, mochi?.id);
   }
   /** Keeps a letter this core wrote or checked itself, once by its id, then hands it to a thread waiting for it or wakes its thread. */
-  acceptLetter(letter: AgentLetter): AgentLetter {
+  acceptLetter(letter: AgentLetter, localMochiId?: string): AgentLetter {
     const threadId = letter.to.threadId, known = this.#find(letter.id, 'in');
     if (known) return known;
-    this.#core.journal.append({ type: 'coordination.received', threadId, version: 1, payload: letter }, () => this.#put(letter, 'in', threadId));
+    // A retry never replays a follow the owner has since removed.
+    this.#core.bus.afterCommit(() => this.#core.journal.append({ type: 'coordination.received', threadId, version: 1, payload: letter }, () => {
+      this.#put(letter, 'in', threadId);
+      if (localMochiId) this.#core.workforce.projects.follow(localMochiId, threadId, 'touched');
+    }));
     this.#core.threads.runner.noteMail(threadId, letter.createdAt);
     this.#resumeForAgent(threadId);
     this.update(letter, 'received');

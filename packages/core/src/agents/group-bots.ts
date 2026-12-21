@@ -15,7 +15,7 @@ import type { Core } from '../core.ts';
 import { PeerGone, PeerRefusal, type BotOperation } from '../coordination-wire.ts';
 import { invalidParams, messageOf, refused, RpcFailure, unavailable } from '../errors.ts';
 import { machineArg, memberNamed, type StartFields } from '../threads/group-spawn.ts';
-import { GROUP_BOTS_OFF, OUTBOX_MAX, type BotEvent, type BotLease } from './group-host.ts';
+import { DESK_PAGE, GROUP_BOTS_OFF, nextBotVersion, OUTBOX_MAX, type BotEvent, type BotLease } from './group-host.ts';
 import { QUESTION_GRACE_MS } from './projects.ts';
 import { NOTICE_BATCH_MS } from './runtime.ts';
 import { cutAnswer } from './wake-pace.ts';
@@ -37,7 +37,10 @@ const TEXT_MAX = 1_500;
 const fold = (name: string): string => name.trim().replace(/\s+/g, '-').toLowerCase();
 
 /** A thread of another machine on a bot's desk, with the row that machine last sent. */
-interface RemoteFollow { at: number; origin: AgentWatch['origin']; row: ProjectThreadRow; seenAt: number }
+interface RemoteFollow { revision?: number; at: number; origin: AgentWatch['origin']; row: ProjectThreadRow; seenAt: number }
+interface DeskUpdate { row: ProjectThreadRow; purged?: boolean }
+interface LeaseAnswer { projects?: unknown; revision?: unknown; deskCursor?: unknown; deskRows?: unknown; started?: unknown }
+const revisionOf = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
 /** How the last request to a machine went. */
 interface Reach { error: string | null; at: number }
 
@@ -59,7 +62,6 @@ export class GroupBots {
   readonly #attempts = new Map<string, number>();
   readonly #running = new Map<string, Promise<void>>();
   readonly #queued = new Map<string, Promise<void>>();
-  #version = Date.now();
   readonly #startup: ReturnType<typeof setTimeout>;
 
   readonly #core: Core;
@@ -78,9 +80,6 @@ export class GroupBots {
     for (const held of this.#timers.values()) clearTimeout(held.timer);
     this.#timers.clear();
   }
-
-  /** A version later than every lease sent before, the lease of a single request included. */
-  #next(): number { this.#version = Math.max(this.#version + 1, Date.now()); return this.#version; }
 
   // -- grants ------------------------------------------------------------------
 
@@ -114,6 +113,7 @@ export class GroupBots {
     const watched: string[] = [], touched: string[] = [];
     for (const [key, follow] of Object.entries(this.#follows(agent.id)).sort(([, a], [, b]) => a.seenAt - b.seenAt)) {
       const pair = remoteGrant(key);
+      if (follow.row.archived && follow.seenAt <= Date.now() - DAY) continue;
       if (pair?.coreId === coreId) (follow.origin === 'touched' ? touched : watched).push(pair.projectId);
     }
     // Taken off the desk on purpose: a thread it started there that machine still holds for it stays off.
@@ -174,21 +174,25 @@ export class GroupBots {
     if (dropped.includes(key)) this.#writeDropped(agentId, dropped.filter(entry => entry !== key));
     // The first origin stays, except that a watch turns a `touched` follow into `followed`.
     const was = follows[key]?.origin;
-    this.#writeFollows(agentId, { ...follows, [key]: { at: follows[key]?.at ?? Date.now(), origin: was === undefined || (was === 'touched' && origin === 'followed') ? origin : was, row: { ...row, machine: machineArg(this.#core, peer) }, seenAt: Date.now() } });
+    this.#writeFollows(agentId, { ...follows, [key]: { revision: follows[key]?.revision, at: follows[key]?.at ?? Date.now(), origin: was === undefined || (was === 'touched' && origin === 'followed') ? origin : was, row: { ...row, machine: machineArg(this.#core, peer) }, seenAt: Date.now() } });
     // A recent touch also moves this thread into the latest lease's limited window.
     if (fresh || was === 'touched') this.#schedule(peer.coreId, SYNC_MS);
   }
   unfollow(agentId: string, coreId: string, threadId: ThreadId): boolean {
-    const follows = this.#follows(agentId);
     const key = `${coreId}/${threadId}`;
     const dropped = this.#dropped(agentId);
     if (!dropped.includes(key)) { this.#writeDropped(agentId, [...dropped, key]); this.#schedule(coreId, SYNC_MS); }
-    if (follows[key] === undefined) return false;
-    const { [key]: _gone, ...rest } = follows;
-    this.#writeFollows(agentId, rest);
+    const follows = this.#follows(agentId);
+    if (!follows[key]) return false;
+    this.#forget(agentId, coreId, threadId, follows);
+    this.#writeFollows(agentId, follows);
+    return true;
+  }
+
+  #forget(agentId: string, coreId: string, threadId: ThreadId, follows: Record<string, RemoteFollow>): void {
+    delete follows[`${coreId}/${threadId}`];
     this.#forgetFacts(agentId, coreId, threadId);
     this.#schedule(coreId, SYNC_MS);
-    return true;
   }
 
   #forgetFacts(agentId: string, coreId: string, threadId: ThreadId): void {
@@ -199,17 +203,29 @@ export class GroupBots {
     }));
   }
 
-  /** One lease's reply or event updates only that bot's own follow. */
-  #seen(coreId: string, agentId: string, row: ProjectThreadRow): void {
-    const key = `${coreId}/${row.id}`;
+  /** Persist a page once per desk. A delayed reply cannot roll a newer snapshot back. */
+  #applyRows(coreId: string, agentId: string, updates: DeskUpdate[], revision?: number): void {
     const follows = this.#follows(agentId);
-    const follow = follows[key];
-    if (!follow) return;
-    const next = { ...row, machine: follow.row.machine };
-    if (JSON.stringify(follow.row) === JSON.stringify(next)) return;
-    // A withdrawal suspends the follow. An explicit unwatch or a purge drops it.
-    this.#writeFollows(agentId, { ...follows, [key]: { ...follow, row: next, seenAt: Date.now() } });
-    if (row.projectId === null) this.#forgetFacts(agentId, coreId, row.id);
+    let dirty = false;
+    for (const { row, purged } of updates) {
+      const key = `${coreId}/${row.id}`;
+      const follow = follows[key];
+      if (!follow || (revision !== undefined && follow.revision !== undefined && revision < follow.revision)) continue;
+      if (purged && row.projectId === null) {
+        this.#forget(agentId, coreId, row.id, follows);
+        dirty = true;
+        continue;
+      }
+      const next = { ...row, machine: follow.row.machine };
+      const changed = JSON.stringify(follow.row) !== JSON.stringify(next);
+      if (!changed && revision === undefined) continue;
+      // A repeated snapshot does not extend an archived thread's time on the desk.
+      const seenAt = changed && !(follow.row.archived && row.archived) ? Date.now() : follow.seenAt;
+      follows[key] = { ...follow, row: next, revision: revision ?? follow.revision, seenAt };
+      dirty = true;
+      if (changed && row.projectId === null) this.#forgetFacts(agentId, coreId, row.id);
+    }
+    if (dirty) this.#writeFollows(agentId, follows);
   }
 
   /** The bot's desk rows for threads of other machines, as they were last sent; a machine away says so on each. */
@@ -336,10 +352,11 @@ export class GroupBots {
     if (this.#core.journal.isClosed()) return;
     const peer = this.#member(coreId);
     if (peer === null) return;
-    const v = this.#next();
+    const v = nextBotVersion(this.#core);
     const leases = this.#store.records.list('profile').flatMap(agent => { const lease = this.#leaseOf(agent, coreId, v); return lease ? [lease] : []; });
     try {
-      const answer = await within(this.#core.coordination.request(peer, 'bot.lease', { v, leases }), REQUEST_MS, peer.name) as { projects?: unknown; deskRows?: unknown; started?: unknown };
+      const read = async (payload: object) => await within(this.#core.coordination.request(peer, 'bot.lease', payload), REQUEST_MS, peer.name) as LeaseAnswer;
+      let answer = await read({ v, leases });
       this.#attempts.delete(coreId);
       this.#reached(coreId, null);
       const leased = new Set((this.#core.journal.getSetting(LEASED) as string[] | undefined) ?? []);
@@ -349,18 +366,17 @@ export class GroupBots {
         const projects = answer.projects.filter((p): p is { id: string; name: string } => typeof p?.id === 'string' && typeof p?.name === 'string').slice(0, 500).map(p => ({ id: p.id.slice(0, 128), name: p.name.slice(0, 200) }));
         this.#core.journal.setSetting(`${NAMES}${coreId}`, { projects, at: Date.now() });
       }
-      // A host that only knows legacy leases cannot grant access with our empty projectIds.
-      // Never broadcast an unaddressed legacy row to personal mochis.
-      if (Array.isArray(answer?.deskRows)) {
-        const subscribers = new Map(leases.map(lease => [lease.agentId, new Set([...lease.watched, ...(lease.touched ?? [])])]));
-        for (const entry of answer.deskRows.slice(0, 500)) {
-          const row = rowOf(entry?.row);
-          if (!row || !Array.isArray(entry.agents)) continue;
-          for (const id of entry.agents.slice(0, 50)) if (subscribers.get(id)?.has(row.id)) this.#seen(coreId, id, row);
-        }
+      const subscribers = new Map(leases.map(lease => [lease.agentId, new Set([...lease.watched, ...(lease.touched ?? [])])]));
+      let cursor = '';
+      for (let page = 0; ; page++) {
+        if (this.#closed || !this.#member(coreId)) return;
+        this.#applyPage(peer, subscribers, answer);
+        const next = answer?.deskCursor;
+        if (next === undefined) break;
+        if (page >= 99 || typeof next !== 'string' || next <= cursor || next.length > 128) throw unavailable('bot.lease: invalid desk cursor');
+        cursor = next;
+        answer = await read({ v, deskCursor: cursor });
       }
-      // Threads a bot started there whose answer never came back: its desk takes them now.
-      if (Array.isArray(answer?.started)) for (const entry of answer.started.slice(0, 500) as { agentId?: unknown; row?: unknown }[]) this.#adopt(peer, entry?.agentId, rowOf(entry?.row));
     } catch (error) {
       this.#reached(coreId, describe(peer, error));
       // A machine that refused tells this one when its owner changes its mind (`setting.changed`).
@@ -370,6 +386,32 @@ export class GroupBots {
         this.#schedule(coreId, RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]!);
       }
       throw error;
+    }
+  }
+
+  #applyPage(peer: CoordinationPeer, subscribers: Map<string, Set<string>>, answer: LeaseAnswer): void {
+    // Legacy hosts send shared rows. Never broadcast those to personal mochis.
+    const updates = new Map<string, DeskUpdate[]>();
+    if (Array.isArray(answer?.deskRows)) {
+      for (const entry of answer.deskRows.slice(0, DESK_PAGE)) {
+        const row = rowOf(entry?.row);
+        if (!row || !Array.isArray(entry.agents)) continue;
+        for (const id of entry.agents.slice(0, 50)) {
+          if (!subscribers.get(id)?.has(row.id)) continue;
+          const rows = updates.get(id) ?? [];
+          rows.push({ row, purged: entry.purged === true });
+          updates.set(id, rows);
+        }
+      }
+    }
+    const revision = revisionOf(answer?.revision);
+    for (const [id, rows] of updates) {
+      const agent = this.#store.records.find('profile', id);
+      if (agent && this.reaches(agent, peer.coreId)) this.#applyRows(peer.coreId, id, rows, revision);
+    }
+    // A bot.start reply may have been lost. Only this mochi's own desk can adopt the thread.
+    if (Array.isArray(answer?.started)) for (const entry of answer.started.slice(0, DESK_PAGE)) {
+      if (subscribers.has(entry?.agentId)) this.#adopt(peer, entry.agentId, rowOf(entry.row));
     }
   }
 
@@ -410,27 +452,23 @@ export class GroupBots {
     // Who the mochis are, not what they may touch: `groupBots` does not gate it either.
     if (operation === 'bot.roster') return this.#store.roster.received(peer, payload);
     if (operation !== 'bot.event') return this.#core.workforce.groupHost.handle(peer, operation, payload);
-    const events = (payload as { events?: unknown } | null)?.events;
+    const { events, revision } = (payload ?? {}) as { events?: unknown; revision?: unknown };
     if (!Array.isArray(events) || events.length > OUTBOX_MAX) throw invalidParams(`bot.event.events: expected at most ${OUTBOX_MAX} events`);
     this.#reached(peer.coreId, null);
     for (const event of events) {
-      try { this.#heard(peer, event as BotEvent); }
+      try { this.#heard(peer, event as BotEvent, revisionOf(revision)); }
       catch (error) { this.#core.log('warn', `group mochi event from ${peer.name}: ${messageOf(error)}`); }
     }
     return { ok: true };
   }
 
   /** One event of a member: the desk row follows, and the bot hears it while it still follows that thread. */
-  #heard(peer: CoordinationPeer, event: BotEvent): void {
+  #heard(peer: CoordinationPeer, event: BotEvent, revision?: number): void {
     const row = rowOf(event?.row);
     if (typeof event?.agentId !== 'string' || typeof event.key !== 'string' || event.key.length > 512 || row === null) return;
     const agent = this.#store.records.find('profile', event.agentId);
     if (!agent || !this.reaches(agent, peer.coreId)) return;
-    if (event.kind === 'row' && event.purged === true && row.projectId === null) {
-      if (this.#follows(agent.id)[`${peer.coreId}/${row.id}`]) this.unfollow(agent.id, peer.coreId, row.id);
-      return;
-    }
-    this.#seen(peer.coreId, agent.id, row);
+    this.#applyRows(peer.coreId, agent.id, [{ row, purged: event.kind === 'row' && event.purged === true }], revision);
     if (event.kind === 'row' || agent.status !== 'active' || row.projectId === null) return;
     if (event.started === true) this.#adopt(peer, agent.id, row);
     const machine = machineArg(this.#core, peer);
@@ -470,7 +508,7 @@ export class GroupBots {
     if (agent === null) throw refused(`${method}: expected the conversation of a personal mochi`, { field: 'threadId', expected: 'the thread of a mochi' });
     if (typeof machine !== 'string' || machine.trim().length === 0) throw invalidParams(`${method}.machine: expected the name of a machine of the group`);
     const peer = memberNamed(this.#core, machine, method);
-    const lease = this.#leaseOf(agent, peer.coreId, this.#next());
+    const lease = this.#leaseOf(agent, peer.coreId, nextBotVersion(this.#core));
     if (lease === null) throw refused(`${method}.machine: ${agent.name} is not a personal mochi, so it does not look after the projects of ${peer.name}`, { field: 'machine', machine: machineArg(this.#core, peer) });
     try {
       const result = await within(this.#core.coordination.request(peer, operation, { ...payload, lease }), REQUEST_MS, peer.name);
@@ -500,7 +538,7 @@ export class GroupBots {
     const detail = result as ProjectThreadDetail;
     const row = rowOf(detail?.thread);
     if (row === null) throw unavailable(`${peer.name} sent no thread`, { field: 'machine' });
-    this.#seen(peer.coreId, agent.id, row);
+    this.#applyRows(peer.coreId, agent.id, [{ row }]);
     return { ...detail, thread: this.#withMachine(peer, row) };
   }
 
@@ -511,7 +549,7 @@ export class GroupBots {
     });
     const row = rowOf((result as { thread?: unknown } | null)?.thread);
     if (row === null) throw unavailable(`${peer.name} sent no thread`, { field: 'machine' });
-    this.#seen(peer.coreId, agent.id, row);
+    this.#applyRows(peer.coreId, agent.id, [{ row }]);
     return { thread: this.#withMachine(peer, row) };
   }
 

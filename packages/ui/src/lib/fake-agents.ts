@@ -1,4 +1,4 @@
-import { wakeAnswer, savedRights, agentMorningRoutine, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture } from '@boite/contracts';
+import { wakeAnswer, savedRights, agentMorningRoutine, sameAgentSelection, AGENT_MORNING_NAME, AGENT_MORNING_PROMPT, AGENT_MORNING_TIME, AGENT_NOTIFY, AGENT_WATCH_MINUTES, nextAgentOccurrence, RpcErrorCode, AGENT_MEMORY_MAX, AGENT_PICTURE_CODE, isAgentPicture } from '@boite/contracts';
 import { BUILTIN_BOTS, BUILTIN_LOCKED, BUILTIN_NEVER_ARCHIVED, builtinName } from './fake-client/builtin-bots';
 import { FakeNotebooks, notedMemory } from './fake-client/notebooks';
 import { FakeDomains } from './fake-client/domains';
@@ -572,7 +572,7 @@ export class FakeAgents {
     this.place(agent);
     // As the core's `#edited`: only a new route on the bot moves its thread.
     const threadId = previous ? this.threadOf(agent.id) : null;
-    if (threadId && JSON.stringify(previous!.selection) !== JSON.stringify(agent.selection)) {
+    if (threadId && !sameAgentSelection(previous!.selection, agent.selection)) {
       const move = this.runner?.move?.(threadId, structuredClone(agent.selection));
       if (move) this.moving = Promise.all([this.moving, move]).then(() => {});
     }

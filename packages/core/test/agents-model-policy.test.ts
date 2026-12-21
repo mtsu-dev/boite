@@ -44,6 +44,19 @@ const save = (value: AgentRuntimeConfig) => client.call('agents.runtime.configur
   agentId: agent.id, expectedRevision: agent.revision, config: value,
 });
 
+test('a reordered selection allows renaming a mochi whose old model policy now excludes it', async () => {
+  h.core.journal.setSetting(`agents:runtime:${agent.id}`, { ...config, allowedRoutes: [] });
+  const selection = { permissionMode: agent.selection.permissionMode, effort: agent.selection.effort,
+    model: agent.selection.model, accountId: agent.selection.accountId, providerId: agent.selection.providerId };
+  const edit = (value: AgentProfile['selection']) => client.call('agents.profile.save', {
+    id: agent.id, expectedRevision: agent.revision, value: { ...agent, name: 'Renamed', selection: value },
+  });
+  agent = await edit(selection);
+  expect(agent.name).toBe('Renamed');
+  expect(agent.selection).toEqual(selection);
+  expect((await edit({ ...selection, model: 'current', effort: null }).catch(error => error)).message).toContain('must be allowed');
+});
+
 test('runtime settings keep approved models and effort after the provider replaces its catalog', async () => {
   const provider = h.core.providers.require('echo');
   const currentModels = provider.models;

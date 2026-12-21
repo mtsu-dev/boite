@@ -187,6 +187,65 @@ test('a row and withdrawal addressed to one mochi only update that desk', async 
   expect([title(agent()), title(other)]).toEqual(['Ledger', undefined]);
 }, 30_000);
 
+test('lease pages recover lost purges without forgetting a deletion the owner can undo', async () => {
+  const { desk, pc, owner, pcOwner, pcId, deskId, ledger, agent } = await setup();
+  const group = desk.core.workforce.group;
+  const bots = [agent(), (await makeAgent(desk, owner, { name: 'Lin' })).agent, (await makeAgent(desk, owner, { name: 'Lou' })).agent];
+  const row = pc.core.workforce.projects.row(pc.core.threads.require(ledger));
+  await pcOwner.call('threads.remove', { threadId: ledger });
+  await pc.core.settings.set({ groupBots: true });
+  await group.sync(pcId);
+  const follows = (bot: AgentProfile) => `group-bots:follow:${bot.id}`;
+  // Two full desks and a third straddling a page. No removal events reached this machine.
+  for (const [i, bot] of bots.entries()) {
+    const ids = Array.from({ length: 200 }, (_, j) => i === 0 && j === 0 ? ledger : `gone-${i}-${j}`);
+    desk.core.journal.setSetting(follows(bot), Object.fromEntries(ids.map(id => [`${pcId}/${id}`, { at: 1, seenAt: 1, origin: 'followed', row: { ...row, id } }])));
+  }
+  const future = Date.now() + 60_000;
+  desk.core.journal.setSetting('group-bots:version', future);
+  await group.sync(pcId);
+  expect(bots.map(bot => Object.keys(desk.core.journal.getSetting(follows(bot)) ?? {}).length)).toEqual([1, 0, 0]);
+  expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.v).toBeGreaterThan(future);
+  expect(group.desk(agent())).toEqual([]);
+  await pcOwner.call('threads.restore', { threadId: ledger });
+  await group.sync(pcId);
+  expect(group.desk(agent()).map(watch => watch.threadId)).toEqual([ledger]);
+  expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.dropped).toBeUndefined();
+}, 30_000);
+
+test('a late event cannot undo a new desk row and a purge never displaces a voluntary unwatch', async () => {
+  const { desk, pc, pcId, ledger, letter, machine, agent } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  const peer = desk.core.group.peers().find(p => p.coreId === pcId)!;
+  await group.watch(agent(), machine, ledger, true);
+  group.unfollow(agent().id, pcId, letter);
+  await group.sync(pcId);
+  const row = pc.core.workforce.projects.row(pc.core.threads.require(ledger));
+  const send = (revision: number, change: Partial<typeof row>, purged = false) => group.peer(peer, 'bot.event', {
+    revision, events: [{ agentId: agent().id, key: 'row:test', kind: 'row', row: { ...row, ...change }, purged }],
+  });
+  await send(1, { title: 'Outdated' });
+  expect(group.desk(agent())[0]?.title).toBe('Ledger');
+  await send(Date.now() + 60_000, { title: '', projectId: null }, true);
+  expect(desk.core.journal.getSetting(`group-bots:follow:${agent().id}`) ?? {}).toEqual({});
+  expect(desk.core.journal.getSetting(`group-bots:dropped:${agent().id}`)).toEqual([`${pcId}/${letter}`]);
+}, 30_000);
+
+test('a turn queued just before project archival sends no stale title or answer', async () => {
+  const { desk, pc, pcOwner, pcId, deskId, accounts, ledger, machine, agent } = await setup();
+  await pcOwner.call('turns.start', { threadId: ledger, prompt: 'Check the totals' });
+  await waitFor(() => pc.core.journal.lastTurn(ledger)?.status === 'done');
+  await pc.core.settings.set({ groupBots: true });
+  await desk.core.workforce.group.watch(agent(), machine, ledger, true);
+  await desk.core.workforce.group.sync(pcId);
+  pc.core.bus.emit('turn.finished', pc.core.journal.lastTurn(ledger)!);
+  pc.core.projects.archive(accounts.id, true);
+  await Promise.resolve();
+  const waiting = pc.core.workforce.groupHost.outbox(deskId).filter(event => event.row.id === ledger);
+  expect(waiting.map(event => [event.kind, event.row.projectId])).toEqual([['row', null]]);
+}, 30_000);
+
 test('the owner can undo a deletion and recover a remote follow without activity or a lease refresh', async () => {
   const { desk, pc, pcOwner, pcId, deskId, ledger, machine, agent } = await setup();
   await pc.core.settings.set({ groupBots: true });

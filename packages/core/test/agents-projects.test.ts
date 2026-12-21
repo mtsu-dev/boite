@@ -251,6 +251,23 @@ test('its messages reach a thread as the agent\'s whatever that thread\'s settin
   expect(facts()).toEqual([]);
 });
 
+test('a local mochi receipt and follow commit together and a retry respects an unwatch', async () => {
+  const { h, self, worker, agent } = await setup();
+  const to = h.core.coordination.get(worker).self;
+  const send = (requestId: string) => h.core.coordination.send({ threadId: self, to, text: 'Review', requestId });
+  const db = h.core.journal.db;
+  db.exec("CREATE TRIGGER fail_follow BEFORE INSERT ON settings WHEN NEW.key LIKE 'resident-follow:%' BEGIN SELECT RAISE(ABORT, 'no room'); END");
+  const failed = await send('failed');
+  expect(failed.status).toBe('rejected');
+  expect(db.query("SELECT 1 FROM coordination_letters WHERE direction = 'in' AND id = ?").get(failed.id)).toBeNull();
+  db.exec('DROP TRIGGER fail_follow');
+  const sent = await send('retry');
+  const projects = h.core.workforce.projects;
+  expect(projects.unfollow(agent().id, worker)).toBe(true);
+  expect((await send('retry')).id).toBe(sent.id);
+  expect(projects.follows(agent().id, worker)).toBe(false);
+});
+
 test('a local letter rejected during delivery leaves no follow after the project reopens', async () => {
   const { h, self, worker, project, agent } = await setup();
   const to = h.core.coordination.get(worker).self;

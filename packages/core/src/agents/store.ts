@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_HANDOFF_MAX, AGENT_MORNING_TIME, agentMorningRoutine, builtinSettingRefusal, isAgentPicture, turnIsNews } from '@boite/contracts';
+import { AGENT_HANDOFF_MAX, AGENT_MORNING_TIME, agentMorningRoutine, sameAgentSelection, builtinSettingRefusal, isAgentPicture, turnIsNews } from '@boite/contracts';
 import type {
   AgentBrain, AgentBuiltin, AgentCheckpoint, AgentProfile, AgentRoutine, AgentSave, AgentSession, AgentStatus, AgentWatch, AgentsSnapshot, RpcParams, RpcResult, ThreadSummary, Turn,
 } from '@boite/contracts';
@@ -328,8 +328,8 @@ export class AgentStore {
     const resolved = selectionFor(provider, account.id, requested, v.selection.effort);
     const model = kept ? requested : checkModel(provider, account.id, requested);
     if (!model) throw refused('selection.model: choose a model');
-    if (previous && this.core.journal.getSetting(`agents:runtime:${previous.id}`) && JSON.stringify(previous.selection) !== JSON.stringify({ ...v.selection, model }) && !this.resident.allowed(previous.id, { ...v.selection, model })) throw refused('selection.model: current model must be allowed by this agent policy');
-    const effort = kept && previous.selection.effort === v.selection.effort ? v.selection.effort : checkEffort(provider, account.id, model, resolved?.effort ?? v.selection.effort);
+    const level = v.selection.effort ?? null;
+    const effort = kept && previous.selection.effort === level ? level : checkEffort(provider, account.id, model, resolved?.effort ?? level);
     // Ignore assignments from old clients, including ids that no longer exist.
     const projectIds: string[] = [];
     // Profiles saved by older cores also carry `tools`: an edit drops it.
@@ -344,6 +344,10 @@ export class AgentStore {
       ...writingFields(v, previous),
       ...rightsFields(v, previous, kind),
     };
+    if (previous && !sameAgentSelection(previous.selection, value.selection)
+      && this.core.journal.getSetting(`agents:runtime:${previous.id}`) && !this.resident.allowed(previous.id, value.selection)) {
+      throw refused('selection.model: current model must be allowed by this agent policy');
+    }
     // A built-in bot's text is Boite's (builtin.ts). It is never put away, only reset, except a spare Contacts copy that `BuiltinBots.archive` retires (`retire`).
     if (previous?.builtin !== undefined) {
       if (value.domain !== previous.domain) throw refused(builtinSettingRefusal(previous, 'domain', value.domain)!, { field: 'domain', expected: previous.domain });
@@ -396,7 +400,7 @@ export class AgentStore {
       if (saved.status !== 'archived' && thread.archived) this.core.threads.archive(thread.id, false);
       const selection = saved.selection;
       // Only a new route on the bot moves its thread: a rename keeps the route the thread was moved to.
-      const moved = JSON.stringify(previous.selection) !== JSON.stringify(selection)
+      const moved = !sameAgentSelection(previous.selection, selection)
         && (thread.accountId !== selection.accountId || thread.model !== selection.model || thread.effort !== selection.effort || thread.permissionMode !== selection.permissionMode);
       if (moved || thread.title !== saved.name) {
         try {

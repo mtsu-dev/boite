@@ -176,7 +176,7 @@ export class AgentProjects {
   #write(agentId: string, follows: Record<string, Follow>): void {
     this.#core.journal.setSetting(`${FOLLOW}${agentId}`, follows);
     this.#desk = null;
-    this.#store.changed();
+    this.#core.bus.whenCommitted(() => this.#store.changed());
   }
   /** A desk as saved, every follow with its origin (`agents/merge.ts` gathers several into one). */
   saved(agentId: string): Readonly<Record<string, Follow>> { return this.#saved(agentId); }

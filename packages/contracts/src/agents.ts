@@ -274,6 +274,10 @@ export interface AgentSelection {
   effort: string | null;
   permissionMode: PermissionMode;
 }
+export function sameAgentSelection(a: AgentSelection, b: AgentSelection): boolean {
+  return a.providerId === b.providerId && a.accountId === b.accountId && a.model === b.model
+    && (a.effort ?? null) === (b.effort ?? null) && a.permissionMode === b.permissionMode;
+}
 export interface AgentProfile extends AgentRecord {
   name: string;
   domain: string;
