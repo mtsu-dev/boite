@@ -53,7 +53,10 @@ export function listen(ctx: StoreContext, client: Client): void {
           ctx.connection.invalidateReads();
           ctx.workflows.disconnected();
           ctx.draftStartup.reset();
+          // A reply may be queued when the socket closes. Invalidate its draft before the next hello.
+          models.probeEpoch++;
           models.probeRequests.clear();
+          models.probingModels = [];
         }
         s.connection = state;
         ctx.connection.watchLocalCore(client, state);

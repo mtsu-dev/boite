@@ -626,6 +626,8 @@ export class Store {
   loadMediaAttachment(...args: Parameters<DisplayImages['original']>) { return this.#ctx.displayImages.original(...args); }
   /** A copy whose address stopped loading, asked again by the next `loadDisplayImage`. */
   forgetDisplayImage(...args: Parameters<DisplayImages['forget']>) { this.#ctx.displayImages.forget(...args); }
+  /** An artifact preview whose address stopped loading, asked again by the next `readArtifact`. */
+  forgetArtifactPreview(...args: Parameters<DisplayImages['forgetArtifactPreview']>) { this.#ctx.displayImages.forgetArtifactPreview(...args); }
   get showThreadLoading() { return this.loadingThreadId !== null && !this.#ctx.threads.readingSnapshot; }
   get loadingThreadId() { return this.#ctx.threads.loadingThreadId; }
   /** How much of the loading thread arrived, against the core's total; null until the first slice. */

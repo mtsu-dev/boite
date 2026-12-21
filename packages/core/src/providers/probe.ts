@@ -1,6 +1,6 @@
 import { accountProvider, isAgyCli, requireAgy } from './antigravity-cli.ts';
 import { providerOffFailure } from '../policy.ts';
-import { subscriptionProxyOnly, subscriptionProxyName, SUBSCRIPTION_PROXY_KIND_PROVIDERS, type AccountId, type ModelInfo, type ProviderId, type RpcEvents, type RpcParams, type RpcResult, type ThreadId } from '@boite/contracts';
+import { resolveModelSelection, subscriptionProxyOnly, subscriptionProxyName, SUBSCRIPTION_PROXY_KIND_PROVIDERS, type AccountId, type ModelInfo, type ProviderId, type RpcEvents, type RpcParams, type RpcResult, type ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { discardProbes, forgetProbes, getDriver, holdModels, probedModelsOf, probeModels, readModelsOf, refreshProbes, rememberExternalModels, settleRefresh } from '../drivers/index.ts';
 import { launchTemp, type LaunchTemp } from '../drivers/launch-temp.ts';
@@ -399,13 +399,20 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const keyOf = (forModel: string | null, kind: boolean | 'behind') => JSON.stringify([providerId, accountId, forModel, kind]);
     const key = keyOf(model ?? null, behind ? 'behind' : refresh === true);
     const due = () => Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane);
-    if (!refresh && model === undefined) {
+    // A picker can display a saved list. A resumed turn needs effort metadata
+    // confirmed by this core, even if a picker has already loaded that list.
+    if (!refresh && (model === undefined || (answered.has(lane) && !failed.has(lane) && !due()))) {
       const cached = cachedCatalog(providerId, accountId, lane);
-      if (cached !== null) {
+      if (cached !== null && (model === undefined || resolveModelSelection(cached.models, model)?.model.effort !== undefined)) {
         // A stale list answers immediately while one background refresh reads the new one.
         // So does a list read under another program or configuration than stands now.
-        const refreshing = joinable(keyOf(null, true)) !== undefined || joinable(keyOf(null, 'behind')) !== undefined;
-        if (!refreshing && due()) void read({ providerId, accountId, refresh: true }, true).catch(() => undefined);
+        if (!joinable(keyOf(null, true))) {
+          // A picker reopening after five minutes requests a read even before the core's own deadline.
+          if (params.revalidate) asked.add(lane);
+          if (!joinable(keyOf(null, 'behind')) && (params.revalidate || due())) {
+            void read({ providerId, accountId, refresh: true }, true).catch(() => undefined);
+          }
+        }
         return Promise.resolve(cached);
       }
     }
@@ -430,7 +437,11 @@ export function registerProbeMethods(core: Core): ProviderProbe {
       // A read ahead in the lane (a request for one model after a change) may have been that refresh.
       if (behind && !asked.has(lane) && !due()) {
         const cached = cachedCatalog(providerId, accountId, lane);
-        if (cached !== null) return cached;
+        if (cached !== null) {
+          // A refresh arriving before finally runs must not join this cache-only answer.
+          if (pending.get(key) === request) pending.delete(key);
+          return cached;
+        }
       }
       // Meta discovery can connect Muse and invalidate its old account catalog.
       // Settle that change before recording the revision this probe belongs to.
@@ -557,8 +568,10 @@ export function registerProbeMethods(core: Core): ProviderProbe {
         throw error;
       });
     }).finally(() => {
-      if (pending.get(key) === request) pending.delete(key);
-      if (behind) asked.delete(lane);
+      if (pending.get(key) === request) {
+        pending.delete(key);
+        if (behind) asked.delete(lane);
+      }
     });
     pending.set(key, request);
     const settled = request.then(() => undefined, () => undefined).then(() => Promise.all(cleanups)).then(() => undefined, () => undefined);

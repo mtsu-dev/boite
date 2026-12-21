@@ -5,6 +5,7 @@ import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { strings } from '../lib/strings';
 import UserMessage from './UserMessage.svelte';
+import { reactive } from '../test/reactive.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
@@ -54,6 +55,37 @@ test('a picture shows no name under it, only in its tooltip', async () => {
     expect(tiles.map(tile => tile.title)).toEqual(['pic2.png', strings.chat.imagePart]);
   } finally {
     client.close();
+  }
+});
+
+test('a lone picture needs no layout read and stays accessible after a gallery shrinks', () => {
+  const store = new Store();
+  const picture = { type: 'image', mimeType: 'image/png', data: 'AQ==', alt: null } as const;
+  const message = reactive<Message>({
+    id: 'm-pictures', threadId: 't-pictures', turnId: 'turn-pictures', role: 'user', state: 'complete',
+    createdAt: Date.now(), parts: [picture]
+  });
+  const reads = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.previousElementSibling ? 100 : 0;
+  });
+  try {
+    mounted = mount(UserMessage, { target: document.body, props: { store, message, turn: undefined, accepted: true, responded: true } });
+    flushSync();
+    const tile = () => document.querySelector<HTMLElement>('[data-testid=image-open]')!;
+    const more = () => document.querySelector('[data-testid=message-images-more]');
+    expect(reads.mock.contexts).not.toContain(tile());
+    message.parts.push({ ...picture });
+    flushSync();
+    expect(more()?.textContent).toBe('+2');
+    expect(tile().inert).toBe(true);
+    reads.mockClear();
+    message.parts.pop();
+    flushSync();
+    expect(more()).toBeNull();
+    expect(tile().inert).toBe(false);
+    expect(reads.mock.contexts).not.toContain(tile());
+  } finally {
+    reads.mockRestore();
   }
 });
 

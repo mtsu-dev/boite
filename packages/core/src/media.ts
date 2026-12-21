@@ -1,8 +1,11 @@
-import { DISPLAY_IMAGE_MAX, DISPLAY_THUMB_MAX, FILE_ROUTE, IMAGE_INLINE_CHARS, decodedBytes, imageSize, type ChatPreviewSize, type ImageAttachment } from '@boite/contracts';
+import { CHAT_PREVIEW_IMAGES, DISPLAY_IMAGE_MAX, DISPLAY_THUMB_MAX, FILE_ROUTE, IMAGE_INLINE_CHARS, decodedBytes, imageSize, type ChatPreviewSize, type ImageAttachment, type Message } from '@boite/contracts';
+import { join } from 'node:path';
+import type { Bus } from './bus.ts';
+import { existingInside } from './workdir.ts';
 import type { Core } from './core.ts';
 import { messageOf } from './errors.ts';
 import { mediaDisplay, mediaPreviews, putMediaDisplay, putMediaPreview } from './journal/media-previews.ts';
-import type { AttachmentPreviewLookup, PreviewSource } from './journal/attachment-previews.ts';
+import type { AttachmentPreviewLookup, PreviewArtifact, PreviewSource } from './journal/attachment-previews.ts';
 
 /** Past this many pixels a picture gets no blur: decoding it costs more memory than the blur is worth. */
 const PREVIEW_MAX_PIXELS = 7680 * 4320;
@@ -92,12 +95,15 @@ interface Job {
   chars: number;
 }
 
-/** A ThumbHash render of the picture as a PNG data URL, or null when Bun cannot decode it or refuses its size. */
-async function makePreview(data: string): Promise<string | null> {
+/** A ThumbHash render as a PNG data URL, or null when Bun cannot decode it or refuses its size. */
+async function makePreview(data: ImageSource): Promise<string | null> {
   if (typeof Bun.Image !== 'function') return null;
   try {
-    return await new Bun.Image(Buffer.from(data, 'base64'), { maxPixels: PREVIEW_MAX_PIXELS }).placeholder();
-  } catch {
+    const source = typeof data === 'string' ? Buffer.from(data, 'base64') : data;
+    return await new Bun.Image(source, { maxPixels: PREVIEW_MAX_PIXELS }).placeholder();
+  } catch (error) {
+    // Bun reports file I/O with syscall codes. Leave those uncached so the next page can retry.
+    if (data instanceof Blob && !(error as NodeJS.ErrnoException)?.code?.startsWith('ERR_IMAGE_')) throw error;
     return null;
   }
 }
@@ -122,12 +128,61 @@ export class MediaPreviews {
   readonly #core: Core;
 
   constructor(core: Core) {
-    this.#core = core;}
+    this.#core = core;
+  }
+
+  /** Keep disk snapshots lazy. Permission-gated files stay behind artifacts.read. */
+  #snapshot(part: PreviewArtifact): PreviewSource | null {
+    if (part.preview || !CHAT_PREVIEW_IMAGES.test(part.mimeType) || !/^[a-f0-9-]{36}$/.test(part.id)
+      || part.bytes <= 0 || part.bytes > 32 * 1024 * 1024) return null;
+    return {
+      chars: part.bytes,
+      read: () => {
+        try {
+          const file = existingInside(join(this.#core.dataDir, 'artifacts'), part.id, 'file', 'preview snapshot');
+          return Number(file.stats.size) === part.bytes ? Bun.file(file.absolute) : null;
+        } catch { return null; } // A snapshot can leave with its message while waiting.
+      },
+    };
+  }
+
+  /** Prepare blurs after commit so a later first read can already show them. */
+  attach(bus: Bus): void {
+    bus.onCommitted((name, payload) => {
+      if (name === 'message.started') this.#warmMessage(payload as Message);
+    });
+  }
+
+  /** Enqueue blur generation for any large inline image or picture file on `message`. */
+  #warmMessage(message: Message): void {
+    let lookup: AttachmentPreviewLookup | undefined;
+    for (let index = 0; index < message.parts.length; index += 1) {
+      const part = message.parts[index]!;
+      if (part.type === 'artifact') {
+        lookup ??= this.lookup(message.threadId);
+        lookup(message.id, index, part);
+      } else if (part.type === 'image' && part.data.length > IMAGE_INLINE_CHARS) {
+        this.enqueue(message.threadId, message.id, index, part.data);
+      } else if (part.type === 'file' && part.data.length > IMAGE_INLINE_CHARS && CHAT_PREVIEW_IMAGES.test(part.mimeType)) {
+        this.enqueue(message.threadId, message.id, index, part.data);
+      }
+    }
+  }
 
   /** What a projection of `threadId`'s messages asks for each deferred picture. */
   lookup(threadId: string): AttachmentPreviewLookup {
     let known: { messageId: string; parts: Map<number, string | null> } | null = null;
-    return (messageId, partIndex, data) => {
+    let canPreview: ((messageId: string) => boolean) | undefined;
+    return (messageId, partIndex, source) => {
+      let data: PreviewSource | null;
+      if (typeof source !== 'string' && 'type' in source) {
+        data = this.#snapshot(source);
+        if (!data) return null;
+        try {
+          canPreview ??= this.#core.sharedAccess.publicationPreviews(threadId);
+          if (!canPreview(messageId)) return null;
+        } catch { return null; }
+      } else data = source;
       if (known?.messageId !== messageId) {
         try {
           known = { messageId, parts: mediaPreviews(this.#core.journal.db, messageId) };

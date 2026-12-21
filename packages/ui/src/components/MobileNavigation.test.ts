@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { ListFlip } from '../lib/list-flip';
 import { projectName } from '../lib/format';
 import type { ThreadSummary } from '@boite/contracts';
 import { flushSync, mount, unmount } from 'svelte';
@@ -6,6 +7,8 @@ import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { snoozeThread } from '../lib/snooze';
 import { workspace } from '../lib/workspace.svelte';
+import { recentPreferences } from '../lib/recent.svelte';
+import { projectThreadView } from '../lib/project-threads.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
 import { NARROW } from './MobileThreadRow.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
@@ -349,12 +352,14 @@ test('a parent on another machine shows its working sub-agents, counted, and Rec
     const chip = () => document.querySelector<HTMLButtonElement>('[data-testid=mobile-at-work]');
     expect(chip()?.textContent?.trim()).toBe('1 at work');
     expect(chip()?.getAttribute('aria-checked')).toBe('false');
+    const measure = vi.spyOn(ListFlip.prototype, 'measure');
     chip()!.click(); await settle();
     expect(chip()?.getAttribute('aria-checked')).toBe('true');
     expect(count()).toBe('Working');
     expect(document.querySelector('[data-testid=mobile-filter-name]')).toBeNull();
     expect(document.querySelector('[data-testid=mobile-filter-count]')).not.toBeNull();
     expect(rows()).toEqual([parent.id]);
+    expect(measure).toHaveBeenCalled();
 
     // Opening the parent and coming Back finds the list still filtered.
     document.querySelector<HTMLButtonElement>(`[data-testid="mobile-thread-${parent.id}"]`)!.click(); await settle();
@@ -746,6 +751,96 @@ test('a phone\'s Recent heads its rows by day as the sidebar does; a project car
   workspace.view = 'projects';
   await settle();
   expect(heads()).toEqual([]);
+  // Isolate a reorder inside one project from a change in the order of the projects.
+  workspace.view = 'recent';
+  store.threads = store.threads.map(t => t.projectId === null ? t : { ...t, projectId: listed[0]!.projectId });
+  await settle();
+  const measure = vi.spyOn(ListFlip.prototype, 'measure');
+  const latest = listed[0]!, older = listed[1]!;
+  const bump = async (id: string, offset: number) => {
+    store.threads = store.threads.map(t => t.id === id ? { ...t, lastUserMessageAt: today.getTime() + offset } : t);
+    await settle();
+  };
+  await bump(latest.id, 7 * 3_600_000);
+  expect(measure).not.toHaveBeenCalled();
+  await bump(older.id, 8 * 3_600_000);
+  expect(document.querySelector<HTMLElement>('[data-testid=mobile-row]')?.dataset.threadId).toBe(older.id);
+  expect(measure).toHaveBeenCalled();
+});
+
+test('a phone\'s Recent and Activity slide whenever the drawn rows change place, the threads\' own order unchanged', async () => {
+  await onPhone();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const [source] = store.threads.filter(t => !t.parentThreadId && !t.archived && t.projectId !== null);
+  const at = (hours: number) => today.getTime() + hours * 3_600_000;
+  const row = (id: string, hours: number, patch: Partial<ThreadSummary> = {}): ThreadSummary => ({ ...source!, id: id as ThreadSummary['id'], title: id, pinned: false, unread: false, openQuestions: 0,
+    backgroundWork: null, backgroundWait: null, pullRequestWatches: [], agentDoneAt: null, status: 'idle', createdAt: at(hours), updatedAt: at(hours), lastUserMessageAt: at(hours), ...patch });
+  const drawn = () => [...document.querySelectorAll<HTMLElement>('.mobile-list [data-window-key]')].map(each => each.dataset['windowKey']);
+  const threads = () => [...document.querySelectorAll<HTMLElement>('.mobile-list [data-testid=mobile-row]')].map(each => each.dataset['threadId']);
+  const change = async (id: string, patch: Partial<ThreadSummary>) => { store.threads = store.threads.map(t => t.id === id ? { ...t, ...patch } : t); await settle(); };
+  store.threads = [row('first', 8), row('second', 7), row('older', -6)];
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.view = 'recent';
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const measure = vi.spyOn(ListFlip.prototype, 'measure');
+  let before = drawn();
+  const moved = async (id: string, patch: Partial<ThreadSummary>, order: string[]) => {
+    measure.mockClear();
+    await change(id, patch);
+    expect(threads()).toEqual(order);
+    expect(drawn()).not.toEqual(before);
+    expect(measure).toHaveBeenCalled();
+    before = drawn();
+  };
+  // A pin takes the top row over the day head; its thread was first already.
+  await moved('first', { pinned: true }, ['first', 'second', 'older']);
+  // The last row joins today: its day head goes, and nothing passes anything.
+  await moved('older', { lastUserMessageAt: at(1) }, ['first', 'second', 'older']);
+  await unmount(mounted!);
+
+  // The answered question leaves Needs you for the updates, between the same neighbours.
+  store.threads = [row('asking', 8, { status: 'waiting', openQuestions: 1 }), row('failed', 7, { status: 'error', unread: true }), row('done', 6, { unread: true, agentDoneAt: at(6) })];
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const places = () => [...document.querySelectorAll<HTMLElement>('.mobile-list .feed-tiles')].map(list => [...list.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].map(each => each.dataset['threadId']));
+  expect(places()).toEqual([['asking', 'failed'], ['done']]);
+  measure.mockClear();
+  await change('failed', { status: 'idle', agentDoneAt: at(7) });
+  expect(places()).toEqual([['asking'], ['failed', 'done']]);
+  expect(measure).toHaveBeenCalled();
+});
+
+test('a phone\'s project card slides its rows when one joins or leaves its Working group or its quiet fold', async () => {
+  await onPhone();
+  const now = Date.now(), source = store.threadsOf('p-boite').find(t => !t.parentThreadId)!;
+  const card = Array.from({ length: 8 }, (_, index) => ({ ...source, id: `slide-${index}` as ThreadSummary['id'], title: `Slide ${index}`, pinned: false, unread: false,
+    openQuestions: 0, backgroundWork: null, backgroundWait: null, pullRequestWatches: [], status: index < 2 ? 'running' as const : 'idle' as const, createdAt: now - index * 60_000, updatedAt: now - index * 60_000, lastUserMessageAt: now - index * 60_000 }));
+  store.threads = [...store.threads.filter(t => t.projectId !== source.projectId), ...card];
+  const change = async (id: string, patch: Partial<ThreadSummary>) => { store.threads = store.threads.map(t => t.id === id ? { ...t, ...patch } : t); await settle(); };
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[data-project-id=p-boite] [data-testid=mobile-row]')].map(row => row.dataset.threadId);
+  const grouping = recentPreferences.groupWorking;
+  try {
+    recentPreferences.groupWorking = true;
+    projectThreadView.quiet = [];
+    workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+    workspace.setView('projects');
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+    await settle();
+    expect(rows()).toEqual(['slide-2', 'slide-3', 'slide-4']);
+    const measure = vi.spyOn(ListFlip.prototype, 'measure');
+    // A turn that streams on moves nothing.
+    await change('slide-0', { updatedAt: now + 1000 });
+    expect(measure).not.toHaveBeenCalled();
+    // The other turn keeps the project at work and the order as it was: only the row's group changes.
+    await change('slide-1', { status: 'idle' });
+    expect(rows()).toEqual(['slide-1', 'slide-2', 'slide-3']);
+    expect(measure).toHaveBeenCalled();
+    measure.mockClear();
+    await change('slide-5', { unread: true });
+    expect(rows()).toEqual(['slide-1', 'slide-2', 'slide-3', 'slide-4', 'slide-5']);
+    expect(measure).toHaveBeenCalled();
+  } finally { recentPreferences.groupWorking = grouping; }
 });
 
 test('on a phone a thread hidden until later leaves Recent and Activity for the Recent fold, until it is shown again', async () => {

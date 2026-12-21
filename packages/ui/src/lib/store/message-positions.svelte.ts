@@ -1,6 +1,6 @@
 import { READING_PAGE_BYTES, type Message, type MessageId, type Thread, type ThreadId, type Turn } from '@boite/contracts';
 import type { StoreContext } from './context';
-import { lightPage } from './reading-pages.svelte';
+import { lightPage, PageFailures } from './reading-pages.svelte';
 
 /** A stretch of the thread not held: where it starts, how many messages it misses. */
 export interface MissingStretch { from: number; count: number }
@@ -32,6 +32,7 @@ export class MessagePositions {
   loading = $state(false);
   #threads = new Map<ThreadId, Map<MessageId, number>>();
   #generation = 0;
+  #failures = new PageFailures();
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -100,7 +101,7 @@ export class MessagePositions {
   async loadRange(from: number, limit: number, landing?: () => void, below?: MessageId): Promise<number> {
     const client = this.ctx.client;
     const open = this.ctx.threads.openThread;
-    if (!client || !open || this.loading) return 0;
+    if (client?.state !== 'ready' || !open || this.loading) return 0;
     // A window replaced meanwhile (the latest page, a reload) is not the one this page was read for.
     const window = open.messages;
     const generation = ++this.#generation;
@@ -111,12 +112,13 @@ export class MessagePositions {
       const page = await client.call('messages.list', { threadId: open.id, ...(below === undefined ? { from } : { before: below }), limit, maxBytes: READING_PAGE_BYTES, ...lightPage(this.ctx) });
       const still = this.ctx.threads.openThread;
       if (!current() || !still || still.id !== open.id || still.messages !== window) return 0;
+      this.#failures.clear();
       this.note(open.id, page.messages, page.offset ?? (below === undefined ? from : from + limit - page.messages.length));
       const added = this.place(still, page.messages, page.turns ?? []);
       if (added) landing?.();
       return added;
     } catch (error) {
-      if (current()) this.ctx.fail(error);
+      if (current() && client.state === 'ready') this.#failures.report(this.ctx, error);
       return 0;
     } finally {
       if (generation === this.#generation) this.loading = false;

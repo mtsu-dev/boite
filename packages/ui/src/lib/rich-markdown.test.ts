@@ -59,6 +59,15 @@ describe('richMarkdown', () => {
     expect(host.querySelector('[data-testid="diagram"]')).toBeNull();
   });
 
+  test('streaming text becomes a drawn formula when the paragraph receives its rendered markup', async () => {
+    const host = show('Energy');
+    const paragraph = host.querySelector('p')!;
+    paragraph.textContent = 'Energy E';
+    await Promise.resolve();
+    host.innerHTML = renderMarkdown('Energy \\(E = mc^2\\)', false);
+    await vi.waitFor(() => expect(host.querySelector('math msup')).not.toBeNull());
+  });
+
   test('a formula is drawn, and one Temml cannot read keeps its source', async () => {
     const host = show('Energy \\(E = mc^2\\) and \\(\\frac{a}{\\)');
     const [good, bad] = [...host.querySelectorAll<HTMLElement>('.md-math')];

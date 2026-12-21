@@ -70,9 +70,23 @@ const previews = (threadId: string) =>
   (harness.core.journal.db.query('SELECT COUNT(*) AS n FROM media_previews WHERE thread_id = ?').get(threadId) as { n: number }).n;
 
 describe('deferred pictures', () => {
+  test('a committed picture has a blur before the first page read', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const message: Message = {
+      id: 'msg_early', threadId, turnId: 'trn_seed', role: 'assistant', state: 'complete', createdAt: 1_000,
+      parts: [{ type: 'file', name: 'shot.png', mimeType: 'image/png', data: SHOT }]
+    };
+    harness.core.journal.putMessage(message);
+    harness.core.bus.emit('message.started', message);
+    await waitFor(() => previews(threadId) === 1);
+    expect(harness.core.media.lookup(threadId)(message.id, 0, SHOT)).toStartWith('data:image/png;base64,');
+  });
+
   test.each([
     ['image/avif', 'media-preview.avif', 96, 54],
     ['image/avif', 'media-preview-padded.avif', 96, 54],
+    ['image/avif', 'media-preview-turned.avif', 54, 96],
     ['image/webp', 'media-preview-animated.webp', 96, 54],
     ['image/avif', 'media-preview-large.avif', 640, 360],
   ] as const)('%s with unavailable decoder serves only a source that fits (%s)', async (mimeType, fixture, width, height) => {

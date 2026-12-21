@@ -5,6 +5,7 @@ import { AGENT_ENV, ARTIFACT_MAX_BYTES, FILE_TICKET_TTL_MS, secretMask, viewAt, 
 import { Journal } from '../src/journal.ts';
 import { FileTickets } from '../src/workdir.ts';
 import { readArtifact } from '../src/artifacts.ts';
+import { mediaPreviews } from '../src/journal/media-previews.ts';
 import { pruneArtifactSnapshots } from '../src/artifact-retention.ts';
 import { ARTIFACT_REFERENCES } from '../src/journal/artifact-references.ts';
 import { connect, type CoreClient } from '../src/client.ts';
@@ -54,10 +55,79 @@ test('standalone project images in a completed answer survive source removal wit
   expect(viewAt(cards, 'a.png')).toBeNull();
   const image = images[0]!;
   if (image.type !== 'artifact') throw new Error('missing snapshot');
+  expect(image).toMatchObject({ width: 1, height: 1 });
+  expect(image.preview).toBeUndefined();
   const messageId = messages.find(m => m.parts.includes(image))!.id;
+  await waitFor(() => mediaPreviews(harness.core.journal.db, messageId).has(0));
+  const compact = await client.call('threads.get', { threadId, compactImages: true });
+  expect(compact.messages.find(m => m.id === messageId)?.parts[0]).toMatchObject({ preview: expect.stringMatching(/^data:image\/png;base64,/) });
+  const preview = await client.call('artifacts.read', { threadId, messageId, artifactId: image.id, previewMax: 704, ticket: false });
+  expect(preview.url).toStartWith('data:image/');
   const content = await client.call('artifacts.read', { threadId, messageId, artifactId: image.id });
   const response = await fetch(new URL(content.url, harness.url.replace(/^ws/, 'http')));
   expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+});
+
+test('a gallery finishes while placeholder decoding is suspended and only compact pages acquire blurs', async () => {
+  const gate = Promise.withResolvers<void>();
+  const original = Bun.Image.prototype.placeholder;
+  const decode = spyOn(Bun.Image.prototype, 'placeholder').mockImplementation(async function (this: Bun.Image) {
+    await gate.promise;
+    return original.call(this);
+  });
+  const names = ['one.png', 'two.png', 'three.png', 'four.png'];
+  for (const name of names) writeFileSync(join(harness.dataDir, name), png);
+  try {
+    const prompt = names.map(name => `![Photo](${name})`).join('\n\n');
+    const turn = await client.call('turns.start', { threadId, prompt });
+    await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done', 2000);
+    expect(decode).toHaveBeenCalledTimes(3);
+    const page = () => client.call('threads.get', { threadId, compactImages: true, sync: true });
+    const first = await page();
+    const images = first.messages.filter(m => m.parts[0]?.type === 'artifact');
+    expect(images).toHaveLength(names.length);
+    for (const message of images) expect(message.parts[0]).toMatchObject({ width: 1, height: 1 });
+    gate.resolve();
+    await waitFor(() => images.every(m => mediaPreviews(harness.core.journal.db, m.id).get(0)));
+    const second = await page();
+    expect(first.messagesSync).toBeDefined();
+    expect(second.messagesSync).toEqual(first.messagesSync);
+    for (const { id } of images) {
+      expect(second.messages.find(m => m.id === id)?.parts[0]).toHaveProperty('preview');
+      expect(harness.core.journal.getMessage(id)?.parts[0]).not.toHaveProperty('preview');
+    }
+    const protectedImage = images[0]!;
+    harness.core.journal.setSetting(`shared-publication:${protectedImage.id}`, { threadId, files: [] });
+    const permit = spyOn(harness.core.sharedAccess, 'publication');
+    try {
+      harness.core.bus.emit('message.started', harness.core.journal.getMessage(protectedImage.id)!);
+      const denied = await page();
+      expect(denied.messages.find(m => m.id === protectedImage.id)?.parts[0]).not.toHaveProperty('preview');
+      expect(denied.messages.find(m => m.id === images[1]!.id)?.parts[0]).toHaveProperty('preview');
+      expect(permit).not.toHaveBeenCalled();
+      const part = protectedImage.parts[0];
+      if (part?.type !== 'artifact') throw new Error('missing snapshot');
+      const read = client.call('artifacts.read', { threadId, messageId: protectedImage.id, artifactId: part.id, previewMax: 704 });
+      expect(await thrown(read)).toThrow('no captured source authority');
+      expect(permit).toHaveBeenCalledTimes(1);
+      const scope = spyOn(harness.core.sharedAccess, 'bound');
+      try {
+        const lookup = harness.core.media.lookup(threadId);
+        for (const { id, parts } of images) {
+          const image = parts[0];
+          if (image?.type !== 'artifact') throw new Error('missing snapshot');
+          expect(lookup(id, 0, image) !== null).toBe(id !== protectedImage.id);
+        }
+        expect(scope).toHaveBeenCalledTimes(1);
+        // A later projection must see a new history restriction, including on an already cached blur.
+        harness.core.journal.setSetting(`shared-file-letters:${threadId}`, { bindings: [], legacy: true, peers: [] });
+        const other = images[1]!;
+        const image = other.parts[0];
+        if (image?.type !== 'artifact') throw new Error('missing snapshot');
+        expect(harness.core.media.lookup(threadId)(other.id, 0, image)).toBeNull();
+      } finally { scope.mockRestore(); }
+    } finally { permit.mockRestore(); }
+  } finally { gate.resolve(); decode.mockRestore(); }
 });
 
 test('image examples, remote URLs, bad files and paths outside the folder stay links', async () => {
@@ -478,4 +548,43 @@ test('a journal write during the reference scan leads to a rescan, not to a pass
     expect(await pruneArtifactSnapshots(core, later)).toBe(false);
     expect(readdirSync(directory)).toContain('cccccccc-cccc-cccc-cccc-cccccccccccc');
   } finally { journal.db.query = query; journal.close(); }
+});
+
+test('a transient snapshot read failure leaves the blur eligible for the next page', async () => {
+  const { snapshotWindowCapture } = await import('../src/artifacts.ts');
+  const { part, discard } = await snapshotWindowCapture(harness.core, 'window.png', png);
+  const message: Message = { id: 'msg_retry', threadId, turnId: 'trn_capture', role: 'assistant', state: 'complete',
+    createdAt: Date.now(), parts: [part] };
+  const decode = spyOn(Bun.Image.prototype, 'placeholder').mockRejectedValueOnce(Object.assign(new Error('read failed'), { code: 'EIO' }));
+  try {
+    harness.core.journal.putMessage(message);
+    const page = () => client.call('threads.get', { threadId, compactImages: true });
+    await page();
+    await waitFor(() => decode.mock.calls.length === 1);
+    await client.call('settings.get', {});
+    expect(mediaPreviews(harness.core.journal.db, message.id).has(0)).toBe(false);
+    await page();
+    await waitFor(() => !!mediaPreviews(harness.core.journal.db, message.id).get(0));
+    expect(decode).toHaveBeenCalledTimes(2);
+  } finally { decode.mockRestore(); await discard(); }
+});
+
+test('a window capture carries dimensions and warms its blur only once committed', async () => {
+  const { snapshotWindowCapture } = await import('../src/artifacts.ts');
+  const { noisyPng } = await import('./fixtures/noisy-png.ts');
+  const bytes = Buffer.from(noisyPng(64, 48), 'base64');
+  const { part, discard } = await snapshotWindowCapture(harness.core, 'window.png', bytes);
+  try {
+    expect(part.width).toBe(64);
+    expect(part.height).toBe(48);
+    expect(part.preview).toBeUndefined();
+    const message: Message = { id: 'msg_captured', threadId, turnId: 'trn_capture', role: 'assistant', state: 'complete',
+      createdAt: Date.now(), parts: [{ type: 'text', text: 'Capture' }, part] };
+    harness.core.journal.putMessage(message);
+    harness.core.bus.emit('message.started', message);
+    await waitFor(() => mediaPreviews(harness.core.journal.db, message.id).has(1));
+    expect(mediaPreviews(harness.core.journal.db, message.id).get(1)).toStartWith('data:image/png;base64,');
+  } finally {
+    await discard();
+  }
 });

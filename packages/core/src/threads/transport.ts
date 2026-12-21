@@ -13,5 +13,19 @@ export function transportProjection(options: TransportOptions, previews?: ImageP
 }
 
 export function pageTransport(options: TransportOptions, previews?: AttachmentPreviewLookup): HydrateOptions & { project: ReturnType<typeof transportProjection> } {
-  return { ...options, toolPreviews: !!(options.compactTools || options.compactToolParts), attachmentPreviews: previews, project: transportProjection(options, previews) };
+  const project = transportProjection(options, previews);
+  return {
+    ...options, toolPreviews: !!(options.compactTools || options.compactToolParts), attachmentPreviews: previews,
+    project(message) {
+      // Only outgoing pages carry the derived blur. Keep stored rows and resume proofs stable.
+      if (!previews || !options.compactImages) return project(message);
+      let parts: Message['parts'] | undefined;
+      message.parts.forEach((part, index) => {
+        if (part.type !== 'artifact' || part.preview) return;
+        const preview = previews(message.id, index, part);
+        if (preview) (parts ??= message.parts.slice())[index] = { ...part, preview };
+      });
+      return project(parts ? { ...message, parts } : message);
+    },
+  };
 }

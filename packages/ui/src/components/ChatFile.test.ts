@@ -400,3 +400,130 @@ test('a video mounted again keeps the size it loaded at while its metadata comes
     expect(query('[data-testid=chat-file]').classList.contains('inline-media')).toBe(true);
   } finally { canPlayType.mockRestore(); }
 });
+
+test('a snapshot from an older core learns its portrait size for later mounts', async () => {
+  const file = { type: 'artifact' as const, id: 'legacy', name: 'portrait.png', mimeType: 'image/png', bytes: 42_000 };
+  const readArtifact = vi.fn(async () => ({ ok: true, value: { ...file, url: 'blob:portrait' } }));
+  const props = { file, store: { readArtifact } as unknown as Store, threadId: 'old', messageId: 'picture', partIndex: 0 };
+  running = mount(ChatFile, { target: document.body, props });
+  const image = await vi.waitFor(() => query<HTMLImageElement>('[data-testid=artifact-copy]'));
+  Object.defineProperties(image, { naturalWidth: { value: 160 }, naturalHeight: { value: 480 } });
+  image.dispatchEvent(new Event('load'));
+  flushSync();
+  unmount(running!, { outro: false });
+  running = mount(ChatFile, { target: document.body, props });
+  flushSync();
+  expect(query<HTMLElement>('[data-testid=artifact-open-original]').style.aspectRatio).toBe('160 / 480');
+});
+
+test('a loaded picture corrects the size its header gave only when it plainly contradicts it', async () => {
+  // A copy is reduced to whole pixels, so its proportions are off by a rounding; one drawn turned has its sides swapped.
+  for (const [id, header, loaded, ratio] of [
+    ['reduced', [1000, 333], [576, 192], '1000 / 333'],
+    ['sliver', [4000, 10], [576, 1], '4000 / 10'],
+    ['turned', [1600, 900], [324, 576], '324 / 576']
+  ] as const) {
+    const file = { type: 'artifact' as const, id, name: `${id}.webp`, mimeType: 'image/webp', bytes: 42_000, width: header[0], height: header[1] };
+    const readArtifact = vi.fn(async () => ({ ok: true, value: { ...file, url: `blob:${id}` } }));
+    const props = { file, store: { readArtifact } as unknown as Store, threadId: 'sizes', messageId: 'picture', partIndex: 0 };
+    const drawn = () => query<HTMLElement>('[data-testid=artifact-open-original]').style.aspectRatio;
+    running = mount(ChatFile, { target: document.body, props });
+    const image = await vi.waitFor(() => query<HTMLImageElement>('[data-testid=artifact-copy]'));
+    expect(drawn()).toBe(`${header[0]} / ${header[1]}`);
+    Object.defineProperties(image, { naturalWidth: { value: loaded[0] }, naturalHeight: { value: loaded[1] } });
+    image.dispatchEvent(new Event('load'));
+    flushSync();
+    expect(drawn()).toBe(ratio);
+    // Mounted again, the row takes the corrected size from its first frame.
+    unmount(running!, { outro: false });
+    running = mount(ChatFile, { target: document.body, props });
+    flushSync();
+    expect(drawn()).toBe(ratio);
+    unmount(running!, { outro: false }); running = null;
+  }
+});
+
+test.each([[330, 704], [660, 1536]])('a phone card intersecting before layout uses its %ipx parent', (available, expected) => {
+  const readArtifact = vi.fn(() => new Promise(() => {}));
+  const { devicePixelRatio, innerWidth } = window;
+  Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: available + 60 });
+  const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('preview') ? available : 0;
+  });
+  try {
+    running = mount(ChatFile, { target: document.body, props: {
+      file: { type: 'artifact', id: 'wide', name: 'wide.png', mimeType: 'image/png', bytes: 42000, width: 1920, height: 1080 },
+      store: { readArtifact } as unknown as Store, threadId: 't-1', messageId: 'm-1', partIndex: 0
+    } });
+    flushSync();
+    expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', 'wide', undefined, false, expected);
+  } finally {
+    width.mockRestore();
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: devicePixelRatio });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: innerWidth });
+  }
+});
+
+test('a tall card intersecting before layout uses its scaled long edge', () => {
+  const readArtifact = vi.fn(() => new Promise(() => {}));
+  running = mount(ChatFile, { target: document.body, props: {
+    file: { type: 'artifact', id: 'portrait', name: 'portrait.png', mimeType: 'image/png', bytes: 42000, width: 1000, height: 3000 },
+    store: { readArtifact } as unknown as Store, threadId: 't-1', messageId: 'm-1', partIndex: 0
+  } });
+  flushSync();
+  expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', 'portrait', undefined, false, 480);
+});
+
+test.for(['animationend', 'animationcancel'])('the blur fades over the loaded copy and is removed on %s', async event => {
+  const file = { type: 'artifact' as const, id: 'blur', name: 'shot.png', mimeType: 'image/png', bytes: 42, preview: 'data:image/png;base64,THUMB' };
+  const readArtifact = async () => ({ ok: true, value: { ...file, url: 'https://core.example/shot.png' } });
+  running = mount(ChatFile, { target: document.body, props: {
+    file, store: { readArtifact } as unknown as Store, threadId: 't', messageId: 'm', partIndex: 0
+  } });
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=artifact-copy]')).not.toBeNull());
+  const blur = query('[data-testid=artifact-blur]');
+  blur.dispatchEvent(new Event('load'));
+  query('[data-testid=artifact-copy]').dispatchEvent(new Event('load'));
+  flushSync();
+  expect(query('[data-testid=artifact-open-original]').classList.contains('shown')).toBe(true);
+  expect(document.querySelector('[data-testid=image-skeleton]')).toBeNull();
+  expect(blur.isConnected).toBe(true);
+  blur.dispatchEvent(new Event(event));
+  flushSync();
+  expect(blur.isConnected).toBe(false);
+});
+
+test('an image artifact shows its blur preview and loading skeleton until the copy loads', async () => {
+  const url = `https://core.example/file/${'c'.repeat(64)}`;
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const readArtifact = vi.fn(() => pending);
+  const file = {
+    type: 'artifact' as const,
+    id: 'art-img',
+    name: 'capture.png',
+    mimeType: 'image/png',
+    bytes: 4_800_000,
+    width: 1200,
+    height: 800,
+    preview: 'data:image/png;base64,THUMB'
+  };
+  running = mount(ChatFile, { target: document.body, props: { file, store: { readArtifact } as unknown as Store, threadId: 't-1', messageId: 'm-1', partIndex: 0 } });
+  flushSync();
+  const box = query<HTMLElement>('[data-testid=artifact-open-original]');
+  expect(box.style.aspectRatio).toBe('1200 / 800');
+  expect(box.getAttribute('aria-label')).toBe('View capture.png at full size');
+  expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', file.id, undefined, false, 576);
+  expect(query('[data-testid=artifact-blur]').getAttribute('src')).toBe('data:image/png;base64,THUMB');
+  expect(document.querySelector('[data-testid=image-skeleton]')).not.toBeNull();
+  finish({ ok: true, value: { ...file, url } });
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=artifact-copy]')?.getAttribute('src')).toBe(url));
+  query('[data-testid=artifact-copy]').dispatchEvent(new Event('load'));
+  flushSync();
+  expect(document.querySelector('[data-testid=image-skeleton]')).toBeNull();
+  expect(document.querySelector('[data-testid=artifact-blur]')).toBeNull();
+  readArtifact.mockResolvedValueOnce({ ok: true, value: { ...file, url: '' } });
+  box.click();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=image-viewer-notice]')).not.toBeNull());
+});

@@ -417,6 +417,7 @@ export class Core {
       this.logs.record(level, message, { source: 'core', event: 'core.stall', durationMs: stall.ms, data: { cpuMs: stall.cpuMs, held: stall.held.map(entry => `${entry.label} ${entry.ms} ms`).join(', ') || null } });
     });
     this.logs.attach(this.bus);
+    this.media.attach(this.bus);
     this.bus.onError = (message) => this.log('error', message);
     this.policy = new PolicyStore(policyFileFor(options.policyFile), {
       log: (level, message, data) => this.logs[level](message, { source: 'policy', event: 'policy.read', data }),

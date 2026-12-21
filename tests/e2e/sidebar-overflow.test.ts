@@ -152,6 +152,50 @@ test('the project list stays where a wheel leaves it between the mochis and the 
   }
 }, 60_000);
 
+/**
+ * A thread opened from elsewhere (the trail, the palette, a notification) brings its row out from under what covers it:
+ * its project's stuck head at the top, the fade at the foot. Both lie inside the scroll box, so a row there is not yet in sight.
+ */
+test.each(['head', 'foot'] as const)('a thread opened from elsewhere brings its row clear of the %s that covers it', async edge => {
+  let page: BrowserPage | undefined;
+  try {
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&working=3`, windowSize: { width: 1100, height: 480 } });
+    const root = id('sidebar');
+    await busyList(page, root, false);
+    const list = `document.querySelector('${root} .scroll')`;
+    const thread = await page.evaluate<string>(`${state}.threads.find(t => t.title === 'Conversation 3.0').id`);
+    const row = `document.querySelector('${root} ${id('thread-row')}[data-thread-id="${thread}"]')`;
+    // Its neighbour first: the project is then among the active ones, and opening the thread leaves the card where it is.
+    await page.evaluate(`globalThis.__boiteTest.workspace.select(${state}, ${state}.threads.find(t => t.title === 'Conversation 3.1').id)`);
+    await page.waitFor(`document.querySelector('${root} ${id('thread-row')}[aria-current]')?.textContent.includes('Conversation 3.1')`);
+    await rest(page, list);
+    // Rows draw only near the window (WindowList): bring the card in, then slide the row under the edge.
+    await page.evaluate(`[...document.querySelectorAll('${root} ${id('project')}')].find(card => card.textContent.includes('project-3')).scrollIntoView({ block: 'center' })`);
+    await page.waitFor(row);
+    await rest(page, list);
+    await page.evaluate(`(() => { const box = ${list}.getBoundingClientRect(), at = ${row}.getBoundingClientRect(); ${list}.scrollTop += ${edge === 'head' ? 'at.top - box.top - 4' : 'at.bottom - box.bottom + 4'}; })()`);
+    await rest(page, list);
+    const place = `(() => {
+      const box = ${list}.getBoundingClientRect(), at = ${row}.getBoundingClientRect();
+      const head = ${row}.closest('${id('project')}').querySelector('.head').getBoundingClientRect();
+      return { inside: at.top >= box.top && at.bottom <= box.bottom, head: Math.round(at.top - head.bottom), foot: Math.round(box.bottom - at.bottom - at.height) };
+    })()`;
+    const covered = await page.evaluate<{ inside: boolean; head: number; foot: number }>(place);
+    expect(covered.inside).toBe(true);
+    expect(covered[edge]).toBeLessThan(-10);
+    await page.evaluate(`globalThis.__boiteTest.workspace.select(${state}, ${JSON.stringify(thread)})`);
+    await page.waitFor(`${state}.openThread?.id === ${JSON.stringify(thread)}`);
+    await rest(page, list);
+    await page.screenshot(join(import.meta.dir, '.artifacts', `sidebar-opened-${edge}.png`));
+    const clear = await page.evaluate<{ inside: boolean; head: number; foot: number }>(place);
+    expect(clear.head).toBeGreaterThanOrEqual(-4);
+    expect(clear.foot).toBeGreaterThanOrEqual(-4);
+    expect(page.errors()).toEqual([]);
+  } finally {
+    await page?.close();
+  }
+}, 60_000);
+
 /** The phone's list snapped the same way (MobileNavigation.svelte): a drag that ends between two cards stays there too. */
 test('the phone project list stays where a drag leaves it, while rows redraw', async () => {
   let page: BrowserPage | undefined;

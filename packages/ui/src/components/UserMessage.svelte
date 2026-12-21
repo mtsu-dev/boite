@@ -86,9 +86,8 @@
   let fits = $state(Infinity);
   let cover = $state<{ left: number; width: number } | null>(null);
   $effect(() => {
+    if (images.length < 2 || !row || unfolded) { fits = Infinity; cover = null; return; }
     void rowSize?.width;
-    void images.length;
-    if (!row || unfolded) { fits = Infinity; cover = null; return; }
     const tiles = Array.from(row.querySelectorAll<HTMLElement>(':scope > .shot'));
     const top = tiles[0]?.offsetTop;
     const count = tiles.filter(tile => tile.offsetTop === top).length;

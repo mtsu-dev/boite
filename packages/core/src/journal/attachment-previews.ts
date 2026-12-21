@@ -1,7 +1,8 @@
 import { CHAT_PREVIEW_IMAGES, decodedBytes, imageSize, projectLivePart, type Message, type MessagePart } from '@boite/contracts';
 
-export type PreviewSource = string | { chars: number; read: () => string | null };
-export type AttachmentPreviewLookup = (messageId: string, index: number, source: PreviewSource) => string | null;
+export type PreviewSource = string | { chars: number; read: () => string | Blob | null };
+export type PreviewArtifact = Extract<MessagePart, { type: 'artifact' }>;
+export type AttachmentPreviewLookup = (messageId: string, index: number, source: PreviewSource | PreviewArtifact) => string | null;
 export interface AttachmentPreviewOptions {
   compactFiles?: boolean;
   compactImages?: boolean;
