@@ -279,6 +279,8 @@ export interface ResidentView {
   agentId: string | null;
   name: string | null;
   projects: { id: ProjectId; name: string; path: string; machine?: string }[];
+  /** For a built-in mochi, which has no project: the threads it started, the only ones it reads and steers. */
+  started?: ThreadId[];
 }
 /** Public contact card. No owner token or private signing key crosses a core. */
 export interface CoordinationPeer {

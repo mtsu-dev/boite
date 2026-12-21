@@ -1,11 +1,11 @@
 /** `agent.spawn`, as the core's `threads/spawn.ts` answers it: the same refusals, a real thread with the brief as its first message. */
 import { RpcErrorCode, type AgentProfile, type AgentProjectAdded, type AgentSpawn, type Message, type ThreadLink } from '@boite/contracts';
 import { RpcFailure } from '../client';
-import { missingFolder, pathKey } from './checks';
+import { missingFolder, mochiRefusal, pathKey } from './checks';
 import { coordinationConfig, fakeCore } from './coordination';
 import { addFakeProject, folderToAdd } from './projects';
 import { fakeMember } from './requests';
-import { FAKE_DRAFTS_PATH, toSummary } from './shared';
+import { toSummary } from './shared';
 import { chooseHere, chooseModel, machineArg, memberModels, type ModelRequest } from './thread-models';
 import { resolveProject } from './thread-move';
 import type { FakeContext, FakeMethods } from './context';
@@ -41,7 +41,7 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
           throw refuse(`the owner has not let ${bot.name} add projects; ask with boite settings mochi request addProjects true --why <reason>`, { threadId: caller.id, field: 'addProjects', expected: true });
         }
         if (params.machine !== undefined) {
-          throw refuse('a mochi adds projects on its own machine only; name a project of another machine when you delegate there', { threadId: caller.id, field: 'machine' });
+          throw refuse('a mochi adds projects on its own machine only', { threadId: caller.id, field: 'machine', expected: 'no --machine' });
         }
       }
       const path = typeof params.path === 'string' ? params.path.trim() : '';
@@ -84,13 +84,10 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
       if (!path || !/^([A-Za-z]:[\\/]|[\\/])/.test(path)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `${method}.path: expected an absolute folder, got ${path}` });
       const answer = (p: { id: string; name: string; path: string; repository?: boolean; kind?: string }, added: boolean): AgentProjectAdded => (
         { id: p.id, name: p.name, path: p.path, repository: p.repository === true, drafts: p.kind === 'drafts', current: p.id === caller.projectId, added });
-      // As the core: a mochi starts no thread in Drafts or in an archived project, so it is told rather than left to try.
-      if (bot !== null && pathKey(path) === pathKey(FAKE_DRAFTS_PATH)) throw refuse(`${path} is the Drafts folder: a mochi starts no thread there`, { threadId: caller.id, field: 'path', expected: 'a folder other than Drafts' });
       const known = ctx.projects.find(p => pathKey(p.path) === pathKey(path));
-      if (known) {
-        if (bot !== null && known.archived) throw refuse(`the project ${known.name} is archived: a mochi starts threads there once the owner restores it`, { threadId: caller.id, field: 'path', projectId: known.id, expected: 'a project that is not archived' });
-        return answer(known, false);
-      }
+      const refusal = bot === null ? null : mochiRefusal(known ?? { path });
+      if (refusal !== null) throw refuse(refusal, { threadId: caller.id, field: 'path', expected: 'an active project outside drafts, or a new folder' });
+      if (known) return answer(known, false);
       gate();
       if (missingFolder(path)) throw refuse('a project path must be an existing directory', { path });
       const project = await addProject({ path, ...(params.name === undefined ? {} : { name: params.name.trim() }) });
@@ -137,7 +134,7 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
       const result = Promise.resolve().then(async () => {
         if (ctx.thread(caller.id).archived) throw refuse('an archived thread cannot start threads', { threadId: caller.id, field: 'threadId', expected: 'a thread that is not archived' });
         const target = resolveProject(ctx, caller.id, params.project, 'agent.spawn');
-        if (bot && !bot.builtin && (target.archived || target.kind === 'drafts')) throw refuse('agent.spawn.project: expected an open project other than Drafts', { field: 'project', threadId: caller.id });
+        if (bot && !bot.builtin && mochiRefusal(target) !== null) throw refuse('agent.spawn.project: expected an open project other than Drafts', { field: 'project', threadId: caller.id });
         const config = coordinationConfig(ctx, caller.id);
         if (!bot && config.mode === 'off') throw refuse('agent.spawn: communication is off for this thread; the owner turns it on in Communication settings', { threadId: caller.id, field: 'coordination' });
         if (!bot && config.paused) throw refuse('agent.spawn: communication is paused for this thread; only the owner resumes it', { threadId: caller.id, field: 'coordination' });

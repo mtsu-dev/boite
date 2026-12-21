@@ -249,6 +249,12 @@ test('the Contacts mochi hears and steers the threads it started, and no other t
     return JSON.parse(out);
   };
   expect((await show(worker)).questions).toMatchObject([{ id: questionId, threadId: worker }]);
+  // Without an id it reads them on every thread it started, and only there.
+  expect(projects.view(hostBot.threadId)).toEqual({ agentId: null, name: null, projects: [], started: [worker] });
+  const pending = await cli('questions');
+  expect(pending.code).toBe(0);
+  expect(JSON.parse(pending.out)).toMatchObject({ questions: [{ id: questionId }], unavailable: [] });
+  expect(await cli('permissions')).toMatchObject({ code: 0 });
   const other = await show(hostThread);
   expect([other.contact?.title, other.questions]).toEqual(['Docs upkeep', undefined]);
 

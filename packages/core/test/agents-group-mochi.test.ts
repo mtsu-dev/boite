@@ -394,6 +394,8 @@ test('the oldest archive gives way to a fresh watch when the lease is full', asy
   await pc.core.settings.set({ groupBots: true });
   const group = desk.core.workforce.group;
   await group.sync(pcId);
+  // The other machine never had these archives: a lease sync landing before the watch would rightly purge them.
+  group.sync = async () => {};
   const key = `group-bots:follow:${agent().id}`;
   const row = pc.core.workforce.projects.row(pc.core.threads.require(ledger));
   desk.core.journal.setSetting(key, Object.fromEntries(Array.from({ length: 200 }, (_, j) => {

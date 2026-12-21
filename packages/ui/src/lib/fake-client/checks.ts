@@ -13,6 +13,7 @@ import {
 import { agentListsModels } from '../agent-listed';
 import { RpcFailure } from '../client';
 import type { FakeContext } from './context';
+import { FAKE_DRAFTS_PATH } from './shared';
 
 /*
  * The core's refusals, one function per rule, for the in-memory client. Each
@@ -106,6 +107,15 @@ export function checkEffort(provider: ProviderSummary, models: ModelInfo[], mode
 export function defaultModel(provider: ProviderSummary): string | null {
   return provider.models.find((model) => model.default === true)?.id ?? provider.models[0]?.id ?? null;
 }
+
+/** The core's `mochiRefusal`: why no mochi works in a project, or in a folder that is none yet. The demo removes a project at once. */
+export function mochiRefusal(project: { path: string; name?: string; archived?: boolean }): string | null {
+  if (pathKey(project.path) === pathKey(FAKE_DRAFTS_PATH)) return `${project.path} is the Drafts folder: a mochi starts no thread there`;
+  return project.archived ? `the project ${project.name} is archived: a mochi starts threads there once the owner restores it` : null;
+}
+/** Whether `projectId` names a project a mochi can work in. */
+export const mochiWorksIn = (ctx: Pick<FakeContext, 'projects'>, projectId: string): boolean =>
+  ctx.projects.some(project => project.id === projectId && mochiRefusal(project) === null);
 
 /** A Windows path for comparison, resolving segments without a disk. */
 export function pathKey(path: string): string {

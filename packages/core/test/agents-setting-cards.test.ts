@@ -92,6 +92,11 @@ test('a mochi that adds the folder of an archived project or of Drafts is told w
   expect(archived.err).toContain('the project Website is archived: a mochi starts threads there once the owner restores it');
   expect(h.core.projects.registered(site)?.archived).toBe(true);
 
+  await owner.call('projects.archive', { projectId: project.id, archived: false });
+  const removal = h.core.projects.remove(project.id);
+  expect(await thrown(h.core.threads.spawns.addProject({ threadId: self, path: site }))).toThrow('the project Website is being removed');
+  await removal;
+
   // Its folder can exist before the first draft registers it.
   const folder = h.core.projects.draftsPath();
   mkdirSync(folder, { recursive: true });

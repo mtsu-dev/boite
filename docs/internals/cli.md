@@ -538,7 +538,8 @@ thread lists open contacts here and on linked machines by default. With
 `archived`. Read one with `boite threads read '@thread-id'` and reopen it
 with `boite thread unarchive <id>`. This clears its Done expiry without
 sending a message or restoring a deleted conversation. The Contacts mochi
-reopens the threads it started, and no other.
+reopens the threads it started, and no other; its `questions` and
+`permissions` with no thread named list what those threads ask.
 
 The old spellings still work and print nothing more: `boite agents <x>` is
 `boite threads <x>`; `boite bot <x>` and `boite agent <x>` are `boite mochi

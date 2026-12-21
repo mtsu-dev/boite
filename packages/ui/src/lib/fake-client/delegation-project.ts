@@ -1,6 +1,6 @@
 import { RpcErrorCode, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
-import { pathKey } from './checks';
+import { mochiRefusal, pathKey } from './checks';
 import type { FakeContext } from './context';
 
 /**
@@ -23,7 +23,7 @@ export function delegationProject(ctx: FakeContext, parent: Thread, wanted?: str
     if (project.id !== parent.projectId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.project: ordinary conversations delegate only in their own project' });
     return parent;
   }
-  if (agent.builtin !== undefined || project.archived || project.kind === 'drafts') {
+  if (agent.builtin !== undefined || mochiRefusal(project) !== null) {
     throw new RpcFailure({ code: RpcErrorCode.Refused, message: `delegation.spawn.project: ${query} is unavailable to this mochi` });
   }
   return { ...parent, projectId: project.id, cwd: project.path, branch: null };

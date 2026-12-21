@@ -5,6 +5,7 @@
  */
 import { PROJECT_CATEGORY_NAME_MAX, RpcErrorCode, experimentStartRefusal, type AgentCategory, type ProjectCategory } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { mochiWorksIn } from './checks';
 import { refusal } from './shared';
 import { announceProject } from './project-archive';
 import { resolveProject } from './thread-move';
@@ -108,8 +109,7 @@ export function projectCategoryMethods(ctx: FakeContext): Pick<FakeMethods,
       const agentId = caller.agentSessionId && !caller.archived && !caller.parentThreadId ? ctx.agents.ownerOf(threadId) : null;
       const bot = agentId === null ? null : ctx.agents.snapshot().profiles.find(profile => profile.id === agentId && profile.status !== 'archived') ?? null;
       const entrusted = (projectId: string, name: string): void => {
-        const live = ctx.projects.some(project => project.id === projectId && !project.archived && project.kind !== 'drafts');
-        if (bot !== null && (bot.builtin || !live)) {
+        if (bot !== null && (bot.builtin || !mochiWorksIn(ctx, projectId))) {
           throw refusal(`${bot.name} may move only active projects outside drafts between categories; ${name} is not one of them`, { threadId, field: 'project', expected: 'an active project outside drafts' });
         }
       };

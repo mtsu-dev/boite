@@ -82,7 +82,7 @@ import { RpcFailure } from '../client';
 import { FakeAgents } from '../fake-agents';
 import { BUILTIN_NEVER_ARCHIVED } from './builtin-bots';
 import { assertFakeContacts } from './contacts';
-import { checkEffort, checkModel, defaultModel } from './checks';
+import { checkEffort, checkModel, defaultModel, mochiWorksIn } from './checks';
 import { fakeFirewall, fakeFirewallKind, fakeLan, type FakeFirewall } from './lan';
 import { modelsOf } from './provider-catalog';
 import { settleAgentSettings } from './agent-settings';
@@ -525,7 +525,7 @@ export class FakeContext {
       // A wake runs on the thread like a turn the user started; one already running refuses it, as the composer's queue would wait.
       wake: (threadId, prompt, operation, label) => this.startTurn(threadId, prompt, [], operation, undefined, undefined, [], false, label),
       thread: threadId => this.threads.get(threadId),
-      project: projectId => this.projects.some(project => project.id === projectId && !project.archived && project.kind !== 'drafts'),
+      project: projectId => mochiWorksIn(this, projectId),
       remoteAccess: () => this.settingsInForce().remoteAccess === true,
 
       waiting: threadId => [...this.pendingQuestions.values()].some(q => q.request.threadId === threadId) || [...this.pendingPermissions.values()].some(p => p.request.threadId === threadId),

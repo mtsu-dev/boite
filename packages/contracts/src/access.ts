@@ -476,7 +476,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['contacts.bot.cut', 'ending relations or closing projects a contact reaches here; the contact and its link stay the owner\'s'],
   ['contacts.bot.flag', 'refusing a flagged letter or delivering one that does not require the owner'],
   // Only personal mochis reach active projects outside drafts. Access does not subscribe them to events.
-  ['resident.view', 'the active projects its machine and participating group machines make available'],
+  ['resident.view', 'the active projects its machine and participating group machines make available, or the threads a built-in mochi started'],
   ['resident.threads', 'the state of the threads in those projects, nothing outside them'],
   ['resident.thread', 'one of those threads with its pending questions, permissions and last answer'],
   ['resident.act', 'marking done, archiving, moving between its projects, stopping or renaming one of those threads, with a line in its timeline saying so; deleting stays the owner\'s'],

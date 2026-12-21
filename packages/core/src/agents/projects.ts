@@ -535,9 +535,10 @@ export class AgentProjects {
 
   view(threadId: ThreadId): ResidentView {
     const agent = this.botOf(threadId);
-    const local = agent === null ? [] : this.projectsOf(agent).map(id => this.#core.journal.getProject(id)!).map(project => ({ id: project.id, name: project.name, path: project.path }));
-    const projects = [...local, ...(agent === null ? [] : this.#store.group.views(agent))];
-    return agent === null || agent.builtin ? { agentId: null, name: null, projects: [] } : { agentId: agent.id, name: agent.name, projects };
+    if (agent === null) return { agentId: null, name: null, projects: [] };
+    if (agent.builtin) return { agentId: null, name: null, projects: [], started: Object.keys(this.#saved(agent.id)).filter(id => this.#startedBy(agent.id, id)) };
+    const local = this.projectsOf(agent).map(id => this.#core.journal.getProject(id)!).map(project => ({ id: project.id, name: project.name, path: project.path }));
+    return { agentId: agent.id, name: agent.name, projects: [...local, ...this.#store.group.views(agent)] };
   }
 
   threads(params: RpcParams<'resident.threads'>): ProjectThreadRow[] {

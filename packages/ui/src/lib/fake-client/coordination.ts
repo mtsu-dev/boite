@@ -1,6 +1,7 @@
 /** Coordination between threads, on this core and on the other fake cores it trusts. */
 import { archivedContacts, archiveReach, contactFlagNeedsOwner, contactToolRefusal, coordinationReach, defaultCoordinationConfig, fitTranscript, reachRefusal, RpcErrorCode, TRANSCRIPT_ENTRY_PAGE, TRANSCRIPT_ENTRY_TEXT, TRANSCRIPT_READ_ENTRIES, transcriptStretch, type AgentAddress, type AgentContact, type AgentLetter, type AgentMatch, type AgentRelation, type Contact, type ContactRelation, type ContactRequest, type ContactsState, type CoordinationConfig, type HeldContactLetter, type CoordinationPeer, type CoordinationView, type Thread, type ThreadId } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { mochiWorksIn } from './checks';
 import { archiveProject } from './project-archive';
 import { approveContactMail, contactHistory, contactMailRoute, contactToolsHeld, holdContactMail, recordContactDelivery } from './contact-hold';
 import type { FakeContext, FakeMethods } from './context';
@@ -261,7 +262,7 @@ function starterOf(thread: Thread): ThreadId | undefined {
 /** Whether `peer` is the session of a personal mochi and `self` a top-level thread of an active project outside drafts (the core's `over`). */
 function residentOver(ctx: FakeContext, peer: Thread, self: Thread): boolean {
   if (!peer.agentSessionId || peer.archived || peer.parentThreadId || self.agentSessionId || self.parentThreadId || self.projectId === null) return false;
-  if (!ctx.projects.some(project => project.id === self.projectId && !project.archived && project.kind !== 'drafts')) return false;
+  if (!mochiWorksIn(ctx, self.projectId)) return false;
   const snapshot = ctx.agents.snapshot();
   const agentId = snapshot.sessions.find(session => session.id === peer.agentSessionId)?.agentId;
   const agent = snapshot.profiles.find(profile => profile.id === agentId);

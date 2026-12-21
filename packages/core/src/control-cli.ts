@@ -261,19 +261,24 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
     const answer = whole?.text.trim() || null;
     return { contact: page.contact, selfCore: self.coreId, lastAnswer: answer && answer.length > 4000 ? `${answer.slice(0, 3900)}\n[Truncated.]` : answer };
   };
+  /** Whether a thread is the caller's to drive: any it names for a personal mochi, the ones it started for the Contacts mochi, none for another conversation. */
+  const drives = async (target: string, machine: string | undefined): Promise<boolean> => {
+    const view = await client.call('resident.view', { threadId });
+    return view.agentId !== null || (machine === undefined && view.started?.includes(target) === true);
+  };
   /**
    * The details of a bot's threads with something pending, here and on each
    * machine its projects are on; a machine that does not answer is named.
    */
   const residentPending = async (pending: (row: ProjectThreadRow) => boolean): Promise<{ details: ProjectThreadDetail[]; unavailable: string[] }> => {
     const view = await client.call('resident.view', { threadId });
-    // A thread that is not a bot keeps the refusal of `resident.threads`.
-    const local = view.projects.length === 0 || view.projects.some(entry => entry.machine === undefined) ? await client.call('resident.threads', { threadId }) : [];
+    // A thread that is not a bot keeps the refusal of `resident.threads`; the Contacts mochi has the ones it started instead.
+    const local = view.started === undefined && (view.projects.length === 0 || view.projects.some(entry => entry.machine === undefined)) ? await client.call('resident.threads', { threadId }) : [];
     const machines = [...new Set(view.projects.flatMap(entry => entry.machine === undefined ? [] : [entry.machine]))];
     const unavailable: string[] = [];
     const remote = await Promise.all(machines.map(machine => client.call('resident.threads', { threadId, machine }).catch((error: unknown) => { unavailable.push(messageOf(error)); return []; })));
     // A machine that stops answering between the two calls is named; a local thread gone meanwhile is skipped.
-    const found = await Promise.all([...local, ...remote.flat()].filter(pending).map(row => client.call('resident.thread', { threadId, target: row.id, ...machineOf(row.machine) })
+    const found = await Promise.all([...(view.started ?? []).map(id => ({ id, machine: undefined })), ...[...local, ...remote.flat()].filter(pending)].map(row => client.call('resident.thread', { threadId, target: row.id, ...machineOf(row.machine) })
       .catch((error: unknown) => {
         if (row.machine !== undefined) unavailable.push(messageOf(error));
         return null;
@@ -380,15 +385,12 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
           const detail = { thread: ownerRow(thread, projects, questions, permissions), questions, permissions, lastAnswer: answer && answer.length > 4000 ? `${answer.slice(0, 3900)}\n[Truncated.]` : answer, wake: thread.wake ?? null };
           print([threadLine(detail.thread), `cwd: ${thread.cwd}`, ...wakeLines(detail.wake), ...questions.flatMap(questionLines), ...permissions.map(permissionLine), `last answer: ${detail.lastAnswer ?? '(none)'}`], detail);
         } else {
-          // Only a personal mochi's view names it. The Contacts mochi drives the threads it started all the same, and a refusal means the thread is a contact's.
-          const personal = (await client.call('resident.view', { threadId })).agentId !== null;
-          const found = personal ? await client.call('resident.thread', { threadId, target, ...remote })
-            : machine === undefined ? await client.call('resident.thread', { threadId, target }).catch(() => null) : null;
-          if (found === null) {
+          if (!await drives(target, machine)) {
             const detail = await contactDetail(value);
             print([contactLine(detail.contact, detail.selfCore), `last answer: ${detail.lastAnswer ?? '(none)'}`], { contact: detail.contact, lastAnswer: detail.lastAnswer });
             return;
           }
+          const found = await client.call('resident.thread', { threadId, target, ...remote });
           // The JSON carries the same `<machine>/<thread-id>` the text prints, so `boite answer` takes either.
           const detail = { ...found, questions: named(machine, found.questions), permissions: named(machine, found.permissions) };
           print([threadLine(detail.thread), ...wakeLines(detail.wake), ...detail.questions.flatMap(questionLines), ...detail.permissions.map(permissionLine), `last answer: ${detail.lastAnswer ?? '(none)'}`], detail);
@@ -455,14 +457,10 @@ export async function controlCommand(client: CoreClient, caller: Caller, threadI
       if (now) throw new Usage('thread done --now is for an agent\'s own thread: boite thread done --now');
       if (!owner) {
         if (action === 'remove') ownerOnly('deleting a thread');
-        if (action === 'unarchive' && (await client.call('resident.view', { threadId })).agentId === null) {
+        if (action === 'unarchive' && !await drives(target, machine)) {
           if (machine !== undefined) throw new Usage('thread unarchive needs a local id from boite threads --archived');
-          // As in `thread show`: the Contacts mochi reopens a thread it started, and any other conversation the ones it reaches.
-          const started = await client.call('resident.act', { threadId, target, action }).catch(() => null);
-          if (started === null) {
-            const result = await client.call('collaboration.unarchive', { threadId, target: threadArgument(target) });
-            print([`unarchived: ${result.id}`], result);
-          } else print([threadLine(started.thread)], started);
+          const result = await client.call('collaboration.unarchive', { threadId, target: threadArgument(target) });
+          print([`unarchived: ${result.id}`], result);
           return;
         }
         const result = await client.call('resident.act', { threadId, target, action: action as Exclude<typeof action, 'remove'>, ...remote });
