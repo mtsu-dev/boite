@@ -9,6 +9,8 @@ interface FakeRemoteHost {
   changed: () => void;
   /** The mochi whose own conversation the thread is. */
   ownerOf: (threadId: string) => string | null;
+  /** The Remote access experiment is on (`remoteAccess`): off, the core refuses all but a removal. */
+  enabled: () => boolean;
 }
 
 const HEADER = /^([A-Za-z0-9-]{1,64}):\s*([\x20-\x7e]{1,4096})$/;
@@ -34,6 +36,7 @@ export class FakeAgentRemote {
   }
 
   save(params: RpcParams<'agents.remote.save'>): RpcResult<'agents.remote.save'> {
+    this.#open('agents.remote.save');
     const value = params.value;
     const agent = this.host.profile(value.agentId);
     if (agent.status === 'archived') this.#refuse(`value.agentId: ${agent.name} is archived`);
@@ -80,6 +83,7 @@ export class FakeAgentRemote {
   }
 
   rotateToken(params: RpcParams<'agents.remote.rotateToken'>): RpcResult<'agents.remote.rotateToken'> {
+    this.#open('agents.remote.rotateToken');
     return { access: structuredClone(this.#get(params.accessId)), token: this.#token() };
   }
 
@@ -95,6 +99,7 @@ export class FakeAgentRemote {
   }
 
   testNotice(params: RpcParams<'agents.remote.testNotice'>): RpcResult<'agents.remote.testNotice'> {
+    this.#open('agents.remote.testNotice');
     const access = this.#get(params.accessId);
     if (access.notify.url === null) this.#refuse('accessId: set a notify URL before testing it');
     const failed = new URL(access.notify.url).hostname.startsWith('fail.');
@@ -106,6 +111,7 @@ export class FakeAgentRemote {
   }
 
   notice(params: RpcParams<'agents.remote.notice'>): RpcResult<'agents.remote.notice'> {
+    this.#open('agents.remote.notice');
     const agentId = this.host.ownerOf(params.threadId);
     if (agentId === null) this.#refuse('agents.remote.notice: only a mochi sends a notice, from its own conversation');
     const text = params.text.trim();
@@ -122,6 +128,10 @@ export class FakeAgentRemote {
       if (targets.length === 0) this.#refuse(`agents.remote.notice: ${this.host.profile(agentId).name} has no enabled remote access with a notify URL`);
     }
     return { notices: targets.map(access => ({ accessId: access.id, name: access.name, cursor: String(++this.#seq) })) };
+  }
+
+  #open(method: string): void {
+    if (!this.host.enabled()) this.#refuse(`${method}: remoteAccess is off; expected the Remote access experiment on`);
   }
 
   #get(id: string): AgentRemoteAccess {

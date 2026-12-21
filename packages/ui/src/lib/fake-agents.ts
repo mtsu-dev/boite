@@ -68,7 +68,7 @@ export class FakeAgents {
     mail: this.mail,
   });
   /** Outside agents' ways into a mochi over MCP (fake-agent-remote.ts). */
-  private remote = new FakeAgentRemote({ profile: id => this.profile(id), changed: () => this.bump(), ownerOf: threadId => this.ownerOf(threadId) });
+  private remote = new FakeAgentRemote({ profile: id => this.profile(id), changed: () => this.bump(), ownerOf: threadId => this.ownerOf(threadId), enabled: () => this.runner?.remoteAccess?.() ?? true });
   private watches: AgentWatch[] = [];
   private configs = new Map<string, AgentRuntimeConfig>();
   private brains = new Map<string, AgentBrain>();
