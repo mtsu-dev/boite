@@ -123,10 +123,11 @@ test('a busy Operator defers only the wake and batches long mentions without blo
 }, 60000);
 
 test('settled chat work follows incoming mentions to a new inbox with different sequence numbers', async () => {
-  const { host, guest, hostId, guestId, hostBot, guestBot, hostFacts, guestFacts } = await linked();
+  const { host, guest, hostId, guestId, hostBot, guestBot, guestFacts } = await linked();
   const source = host.core.contacts.messages, target = guest.core.contacts.messages;
   spies.push(spyOn(host.core.contacts, 'flush').mockImplementation(() => {}), spyOn(guest.core.contacts, 'flush').mockImplementation(() => {}));
   target.receive(hostId, { id: 'prefix', text: 'Earlier local row' });
+  spies[0]!.mockRestore();
   for (const id of ['no', 'yes']) source.receive(guestId, { id, text: 'Work?', chat: 'mention' }, true);
   const [no, yes] = source.shared(guestId).messages;
   const reply = source.reply({ coreId: guestId, threadId: hostBot.threadId, mention: no!.seq, text: 'Not today' });
@@ -134,11 +135,11 @@ test('settled chat work follows incoming mentions to a new inbox with different 
   const move = target.beginMove('member', hostId, guest.core.contacts.find(hostId)!.addedAt);
   const peer = host.core.contacts.peers().find(p => p.coreId === guestId)!;
   // The spare Operator has this notice in its queue but has not read it yet.
-  spies[0]!.mockRestore();
   source.receive(guestId, { id: 'queued', text: 'Can you check?', chat: 'mention' }, true);
   const queued = () => host.core.agentRuntime.facts(hostBot.agentId).filter(f => f.key.startsWith('contact-chat-'));
   expect(queued()).toHaveLength(1);
-  const before = hostFacts.length;
+  const duringTransfer = spyOn(host.core.workforce, 'fact');
+  spies.push(duringTransfer);
   spies.push(spyOn(host.core.group, 'roleOf').mockReturnValue(guestId));
   spies.push(spyOn(host.core.coordination, 'request').mockImplementation(async (_peer, method, params) => {
     expect(method).toBe('contact.hand');
@@ -154,7 +155,7 @@ test('settled chat work follows incoming mentions to a new inbox with different 
   const moved = target.shared(hostId).messages;
   expect(moved).toHaveLength(4);
   expect(queued()).toHaveLength(0);
-  expect(hostFacts).toHaveLength(before);
+  expect(duringTransfer).not.toHaveBeenCalled();
   target.retryWakes();
   expect(guestFacts.filter(f => f.key.startsWith('contact-chat-'))).toHaveLength(1);
   expect(guestFacts.find(f => f.key.startsWith('contact-chat-'))?.key).toEndWith(':' + moved[2]!.seq);

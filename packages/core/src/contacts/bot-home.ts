@@ -106,8 +106,6 @@ export class ContactBotHome {
     if (moves.unfinished(requestId) || !await holds()) {
       const bot = contactsBot(this.#core);
       if (bot !== null) {
-        // The Operator moves first. Its new machine cannot read this inbox's sequence numbers.
-        for (const contact of this.#core.contacts.list()) this.#core.contacts.messages.deferQueued(contact);
         try { await moves.move({ agentId: bot.agentId, machine: host.coreId, requestId }); }
         catch (error) { if (moves.unfinished(requestId) || !await holds().catch(() => false)) throw error; }
       }

@@ -63,6 +63,9 @@ export class ContactMessages {
         seq INTEGER PRIMARY KEY REFERENCES contact_messages(seq) ON DELETE CASCADE,
         outcome TEXT NOT NULL, project TEXT, brief TEXT, threadId TEXT
       );
+      CREATE TRIGGER IF NOT EXISTS contact_chat_decided AFTER INSERT ON contact_chat_work BEGIN
+        DELETE FROM contact_chat_wakes WHERE seq=NEW.seq;
+      END;
       CREATE TABLE IF NOT EXISTS contact_handoffs (seq INTEGER PRIMARY KEY);`);
       // NULL is the original private inbox. Never infer sharing from the words of a message.
       if (!db.query("SELECT 1 FROM pragma_table_info('contact_messages') WHERE name='chat'").get()) {
@@ -431,7 +434,7 @@ export class ContactMessages {
           .get(coreId, row.id, row.text) as { seq: number } | null;
         if (!local) throw invalidParams('hand.messages: conflicting mention');
         if (row.work) this.#db.query('INSERT OR IGNORE INTO contact_chat_work(seq,outcome) VALUES(?,?)').run(local.seq, row.work);
-        if (row.wake && inserted.changes) this.#db.query('INSERT INTO contact_chat_wakes(seq) VALUES(?)').run(local.seq);
+        else if (row.wake && inserted.changes) this.#db.query('INSERT INTO contact_chat_wakes(seq) VALUES(?)').run(local.seq);
       }
     })();
     this.#core.contacts.changed();
