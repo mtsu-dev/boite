@@ -32,7 +32,7 @@ export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
     catalog({ providerId, accountId }) {
       const provider = ctx.providers.find(p => p.id === providerId);
       if (!provider) throw refusal('providerId: provider is unavailable');
-      return { protocol: provider.protocol, models: modelsOf(ctx, providerId, accountId), perToken: false };
+      return { protocol: provider.protocol, models: modelsOf(ctx, providerId, accountId), perToken: ctx.apiKeyProviders.has(providerId) };
     },
     validate(thread, pick, route) {
       if (thread.providerId !== route.providerId) {

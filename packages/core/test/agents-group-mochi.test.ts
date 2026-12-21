@@ -55,7 +55,11 @@ test('a personal mochi with no attribution lists, reads and acts on every active
   expect(lease.all).toBe(true);
   expect(pc.core.workforce.groupHost.scope(lease).sort()).toEqual(pc.core.journal.listProjects().filter(project => project.archived !== true && project.kind !== 'drafts').map(project => project.id).sort());
   expect(pc.core.workforce.groupHost.scope(lease)).toEqual(expect.arrayContaining([pc.core.journal.getThread(letter)!.projectId!, pc.core.journal.getThread(ledger)!.projectId!]));
-  expect(desk.core.workforce.group.mayHear(agent(), `${pcId}/${pc.core.journal.getThread(ledger)!.projectId}/${ledger}`)).toBe(true);
+  // Listing, reading and renaming are not subscriptions.
+  const ref = `${pcId}/${pc.core.threads.require(ledger).projectId}/${ledger}`;
+  expect(desk.core.workforce.group.mayHear(agent(), ref)).toBe(false);
+  await desk.core.workforce.group.watch(agent(), machine, ledger, true);
+  expect(desk.core.workforce.group.mayHear(agent(), ref)).toBe(true);
 }, 30_000);
 
 test('a thread a mochi only wrote to there never wakes it; one it watches does', async () => {
@@ -70,17 +74,21 @@ test('a thread a mochi only wrote to there never wakes it; one it watches does',
   expect(facts().find(fact => fact.key.endsWith(turn.id))?.deferred).toBe(true);
   const asker = await connect(pc.url, pc.core.agents.tokenFor(ledger));
   try {
-    await asker.call('questions.ask', { threadId: ledger, text: 'Round the totals?', options: ['Yes', 'No'] });
-    await Bun.sleep(400);
-    expect(pc.core.workforce.groupHost.outbox(deskId).filter(event => event.kind === 'ask')).toEqual([]);
-    expect(facts().some(fact => fact.key.includes(':ask:'))).toBe(false);
+    const first = await asker.call('questions.ask', { threadId: ledger, text: 'Round the totals?', options: ['Yes', 'No'] });
+    const firstKey = `remote:${pcId}:ask:${first.questionId}`;
+    await waitFor(() => facts().some(fact => fact.key === firstKey));
+    expect(facts().find(fact => fact.key === firstKey)).toMatchObject({ deferred: true, needs: true });
     await desk.core.workforce.group.watch(agent(), machine, ledger, true);
     await desk.core.workforce.group.sync(pcId);
     expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toEqual([ledger]);
     const { questionId } = await asker.call('questions.ask', { threadId: ledger, text: 'Close the year?', options: ['Yes', 'No'] });
     await waitFor(() => facts().some(fact => fact.key === `remote:${pcId}:ask:${questionId}`));
+    const ref = `${pcId}/${pc.core.threads.require(ledger).projectId}/${ledger}`;
+    expect(desk.core.workforce.group.mayHear(agent(), ref)).toBe(true);
     // Unwatched: the next lease drops it there, and its questions stay there.
     await desk.core.workforce.group.watch(agent(), machine, ledger, false);
+    expect(desk.core.workforce.group.mayHear(agent(), ref)).toBe(false);
+    expect(facts().some(fact => fact.threadIds?.includes(ref))).toBe(false);
     await desk.core.workforce.group.sync(pcId);
     expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toEqual([]);
     const later = await asker.call('questions.ask', { threadId: ledger, text: 'Archive it?', options: ['Yes', 'No'] });
@@ -88,6 +96,21 @@ test('a thread a mochi only wrote to there never wakes it; one it watches does',
     expect(pc.core.workforce.groupHost.outbox(deskId).filter(event => event.kind === 'ask')).toEqual([]);
     expect(facts().some(fact => fact.key === `remote:${pcId}:ask:${later.questionId}`)).toBe(false);
   } finally { asker.close(); }
+}, 30_000);
+
+test('a touched lease survives a concurrent sync until the sender acknowledges or drops it', async () => {
+  const { desk, pc, deskId, ledger, self, agent, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const peer = pc.core.group.peers().find(p => p.coreId === deskId)!;
+  await desk.core.workforce.group.send({ threadId: self, machine, target: ledger, text: 'Review', requestId: 'totals' });
+  const host = pc.core.workforce.groupHost;
+  const lease = () => host.leases(deskId)[agent().id]!;
+  const v = Date.now() * 10;
+  const stale = { ...lease(), touched: [], v };
+  await host.handle(peer, 'bot.lease', { v, leases: [stale] });
+  expect(lease().touched).toEqual([ledger]);
+  await host.handle(peer, 'bot.lease', { v: v + 1, leases: [{ ...stale, dropped: [ledger] }] });
+  expect(lease().touched ?? []).toEqual([]);
 }, 30_000);
 
 test('a mochi delegates to another machine only with an explicit project there, checked by that machine against groupBots and groupThreads', async () => {

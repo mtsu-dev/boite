@@ -308,6 +308,8 @@ export class FakeContext {
   /** The sessions Claude Code kept, each tagged with the project whose folder it sits under. */
   importable: (ImportableSession & { projectId: string })[] = [];
   providers: ProviderSummary[] = [];
+  /** The fake has summaries only. Tests can mark providers with API-key descriptors. */
+  readonly apiKeyProviders = new Set<string>();
   readonly modelCatalogs = new Map<string, ModelInfo[]>();
   /** Where each managed install stood before the running one started, for a cancel. */
   readonly installBefore = new Map<string, ProviderInstallState>();

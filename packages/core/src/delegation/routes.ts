@@ -254,7 +254,7 @@ export function chooseModel(choices: DelegationModelChoice[], caller: Pick<Threa
   return { providerId: choice.providerId, accountId: choice.accountId, model: choice.model, effort, speed };
 }
 
-/** The parent's own route, under the built-in id. A profile an owner named `conversation` keeps its route. */
+/** The parent's own route for an unnamed child. Only an explicit profile ID selects a saved profile. */
 export function conversationRoute(parent: ThreadSummary): ChildRoute {
   return { id: CONVERSATION_PROFILE_ID, name: parent.model ?? parent.providerId, providerId: parent.providerId, accountId: parent.accountId, model: parent.model, effort: parent.effort ?? null };
 }

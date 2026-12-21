@@ -34,3 +34,18 @@ test('a queued target can be read but cannot receive a model change', async () =
     await expect(client.call('agent.model', { threadId, target, effort: 'low' })).rejects.toThrow('regular turn');
   } finally { client.close(); }
 });
+
+test('a change to a metered provider names the charge on its one-time approval', async () => {
+  const client = new FakeClient({ coreId: 'metered', delayMs: 5 });
+  await client.connect();
+  try {
+    const { id: threadId } = await client.call('threads.create', { projectId: 'p-notes', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-opus-5-5' });
+    const ctx = fakeCore('metered')!;
+    ctx.apiKeyProviders.add('echo');
+    await client.call('turns.start', { threadId, prompt: 'Review' });
+    await client.call('agent.model', { threadId, model: 'echo/echo-1' });
+    const card = async () => (await client.call('questions.list', { threadId })).find(q => q.modelSwitch);
+    await vi.waitFor(async () => expect((await card())?.text).toContain('billed per token'));
+    expect((await card())?.options.map(o => o.id)).toEqual(['refuse', 'once']);
+  } finally { client.close(); }
+});

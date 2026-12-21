@@ -300,6 +300,9 @@ test('the machine holding the projects decides: its own switch, members of its g
   await pcOwner.call('settings.set', { groupBots: true });
   expect(await thrown(host.handle({ ...peer, coreId: 'core_stranger' }, 'bot.threads', { lease }))).toThrow('only a machine of this core\'s group');
   expect((await host.handle(peer, 'bot.threads', { lease }) as { id: string }[]).map(row => row.id).sort()).toEqual([letter, ledger].sort());
+  // A legacy sender names individual projects and expects the answer through its watched list.
+  await host.handle(peer, 'bot.send', { lease, target: letter, text: 'Report back', id: 'legacy-send' });
+  expect(host.leases(deskId)[lease.agentId]?.watched).toContain(letter);
   // An archived project leaves every lease, and the list of projects a bot may be entrusted.
   await pcOwner.call('projects.archive', { projectId: accounts.id, archived: true });
   expect(host.scope(lease)).toEqual([notes.id]);

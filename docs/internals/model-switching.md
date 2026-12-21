@@ -443,19 +443,16 @@ lines.
 
 ## Storage and concurrent changes
 
-The composer resolves an old `default` or `auto` model alias to the configured
-provider preset for the next prompt when one is configured. A named model stays
-selected. Before sending on an old thread, the UI verifies the preset against the
-account's model catalog
-and saves it with the thread's selection revision. An unavailable preset or a
-concurrent selection change refuses the send; it never silently runs the alias.
-The built-in preset is a preference, not a setting: when the account's catalog
-does not list it, the UI moves to a later revision of the same model
-(`claude-opus-5-5` to `claude-opus-5-5-20261101`), else to the catalog's default or first
-current model, and the composer shows that model as soon as the catalog is
-read. A preset the user configured and a model picked by hand are still refused
-when the catalog does not list them.
-The picker also ignores saved presets containing these aliases.
+A new draft remembers the last selection on the same account. Boite ignores
+old per-provider presets. A child without an explicit profile or model uses
+the parent conversation's selection.
+
+The composer replaces an old `default` or `auto` alias with a named model.
+Before sending, it checks that model against the account's catalog and saves
+it with the thread's selection revision. A concurrent change refuses the send.
+If the initial suggestion is missing from the catalog, the composer shows a
+later revision of it, then the catalog's preferred or first current model.
+An unavailable model picked by hand outside that fallback is refused.
 
 Schema 9 adds `threads.session_generation`, `threads.selection_version` and
 `turns.execution`. Existing native session IDs survive migration. Execution

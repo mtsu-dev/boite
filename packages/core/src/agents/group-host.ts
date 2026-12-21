@@ -49,8 +49,10 @@ export interface BotLease {
   all?: true;
   /** The threads here the bot started or watches on purpose: their events can wake it. */
   watched: ThreadId[];
-  /** A message or action alone sends final answers to the next routine. */
+  /** A message or action alone sends facts to the next routine. */
   touched?: ThreadId[];
+  /** Kept here only, until a lease confirms or drops the touch. */
+  pendingTouches?: ThreadId[];
   /**
    * Threads `bot.start` made here that the bot's core has not listed among its
    * own yet, kept only here: a lost answer or a restart of either side must not
@@ -242,7 +244,13 @@ export class GroupBotHost {
   /** A lease the bot's core sent, still watching the threads it started here that the bot does not list yet. */
   #kept(saved: BotLease | undefined, sent: BotLease): BotLease {
     const started = (saved?.started ?? []).filter(id => !sent.watched.includes(id) && !(sent.dropped ?? []).includes(id) && this.#core.journal.getThread(id) !== null);
-    return started.length === 0 ? sent : { ...sent, watched: [...sent.watched, ...started].slice(-200), started };
+    const unconfirmed = sent.all && saved?.pendingTouches?.filter(id => !sent.watched.includes(id) && !sent.touched?.includes(id)
+      && !sent.dropped?.includes(id) && this.#core.journal.getThread(id) !== null);
+    return {
+      ...sent,
+      ...(started.length ? { watched: [...sent.watched, ...started].slice(-200), started } : {}),
+      ...(unconfirmed?.length ? { touched: [...unconfirmed, ...(sent.touched ?? [])].slice(-200), pendingTouches: unconfirmed } : {}),
+    };
   }
 
   #target(peer: CoordinationPeer, lease: BotLease, value: unknown, method: string): ThreadSummary {
@@ -267,9 +275,11 @@ export class GroupBotHost {
   #touch(coreId: string, agentId: string, threadId: ThreadId): void {
     const leases = this.leases(coreId);
     const lease = leases[agentId];
-    if (!lease?.all || lease.watched.includes(threadId) || lease.touched?.includes(threadId)) return;
+    if (!lease || lease.watched.includes(threadId) || lease.touched?.includes(threadId)) return;
+    if (!lease.all) return this.#watch(coreId, agentId, threadId);
     const touched = [...(lease.touched ?? []), threadId].slice(-200);
-    this.#saveLeases(coreId, { ...leases, [agentId]: { ...lease, touched } });
+    const pendingTouches = [...(lease.pendingTouches ?? []), threadId].slice(-200);
+    this.#saveLeases(coreId, { ...leases, [agentId]: { ...lease, touched, pendingTouches } });
   }
 
   /** A thread the bot started goes on its desk here as on its own machine. */
@@ -452,11 +462,11 @@ export class GroupBotHost {
    * The leases of every machine that a thread's event concerns: only the bots
    * that started or watch it, never every bot whose scope holds it.
    */
-  #concerned(thread: ThreadSummary, includeTouched = false): { coreId: string; lease: BotLease; follows: boolean; started: boolean }[] {
+  #concerned(thread: ThreadSummary, onlyWatched = false): { coreId: string; lease: BotLease; started: boolean }[] {
     if (!this.allowed() || thread.agentSessionId || thread.parentThreadId || thread.projectId === null) return [];
     return this.#coreIds().flatMap(coreId => Object.values(this.leases(coreId))
-      .filter(lease => (lease.watched.includes(thread.id) || (includeTouched && lease.touched?.includes(thread.id))) && this.#inScope(lease, thread))
-      .map(lease => ({ coreId, lease, follows: lease.watched.includes(thread.id), started: (lease.started ?? []).includes(thread.id) })));
+      .filter(lease => (lease.watched.includes(thread.id) || (!onlyWatched && lease.touched?.includes(thread.id))) && this.#inScope(lease, thread))
+      .map(lease => ({ coreId, lease, started: (lease.started ?? []).includes(thread.id) })));
   }
 
   #onTurn(turn: Turn): void {
@@ -464,8 +474,7 @@ export class GroupBotHost {
     if (turn.status === 'queued' || turn.status === 'running') return;
     const thread = this.#core.journal.getThread(turn.threadId);
     if (thread === null || thread.archived) return;
-    // Touched threads report turns only. Their answers wait for a routine.
-    const concerned = this.#concerned(thread, true);
+    const concerned = this.#concerned(thread);
     if (concerned.length === 0) return;
     // Read once every listener of `turn.finished` ran, and not at all when the thread goes on by itself (`restartsAlone`).
     queueMicrotask(() => {
@@ -493,8 +502,7 @@ export class GroupBotHost {
   #onPermission(request: PermissionRequest): void {
     const thread = this.#core.journal.getThread(request.threadId);
     if (thread === null || thread.archived) return;
-    for (const { coreId, lease, follows } of this.#concerned(thread)) {
-      if (!follows) continue;
+    for (const { coreId, lease } of this.#concerned(thread)) {
       this.#push(coreId, { agentId: lease.agentId, kind: 'permission', key: `permission:${request.id}`, row: this.#core.workforce.projects.row(thread),
         permission: { tool: request.toolName.slice(0, 200), description: request.description ? cut(request.description, 600) : null } });
     }
@@ -504,8 +512,8 @@ export class GroupBotHost {
   #onRow(summary: ThreadSummary): void {
     const thread = this.#core.journal.getThread(summary.id);
     if (thread === null) return;
-    for (const { coreId, lease, follows } of this.#concerned(thread)) {
-      if (follows) this.#push(coreId, { agentId: lease.agentId, kind: 'row', key: `row:${thread.id}`, row: this.#core.workforce.projects.row(thread) });
+    for (const { coreId, lease } of this.#concerned(thread, true)) {
+      this.#push(coreId, { agentId: lease.agentId, kind: 'row', key: `row:${thread.id}`, row: this.#core.workforce.projects.row(thread) });
     }
   }
 

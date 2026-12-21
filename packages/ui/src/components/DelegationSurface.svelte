@@ -318,7 +318,6 @@
             {/each}
           </div>
 
-          <!-- One route for the whole machine, not this conversation's: it sits apart, under its own head. An older core has none. -->
           {#if config.enabled}
             <button type="button" class="quiet pause" data-testid="delegation-pause" disabled={store.delegationSaving} onclick={() => config.paused ? void store.resumeDelegation() : save({ paused: true })}>
               {#if config.paused}<Play size={14} /><span class="ui-label">{strings.delegation.resume}</span>{:else}<Pause size={14} /><span class="ui-label">{strings.delegation.pause}</span>{/if}

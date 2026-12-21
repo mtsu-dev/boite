@@ -185,6 +185,11 @@ export class GroupBots {
     if (follows[key] === undefined) return false;
     const { [key]: _gone, ...rest } = follows;
     this.#writeFollows(agentId, rest);
+    const runtime = this.#core.agentRuntime;
+    runtime.filterFacts(agentId, fact => !runtime.factThreads(fact).some(ref => {
+      const [machine, , thread] = ref.split('/');
+      return machine === coreId && thread === threadId;
+    }));
     this.#schedule(coreId, SYNC_MS);
     return true;
   }
@@ -223,17 +228,20 @@ export class GroupBots {
     return this.desk(agent).map(watch => `- ${JSON.stringify({ thread: `${watch.machine}/${watch.threadId}`, title: watch.title, machine: watch.machine, state: watch.unreachable ? `unreachable (${watch.unreachable})` : watch.state })}`);
   }
 
-  /** Whether a fact about `<core-id>/<project-id>/<thread-id>` wakes the agent whatever `eventWakes` says: its desk holds the thread, not only as `touched`. */
-  urgent(agentId: string, id: string): boolean {
-    const [coreId, , threadId] = id.split('/');
-    const follow = this.#follows(agentId)[`${coreId}/${threadId}`];
-    const agent = this.#store.records.find('profile', agentId);
-    return follow !== undefined && follow.origin !== 'touched' && agent !== null && this.#holds(agent, `${coreId}/${threadId}`, follow);
+  /** Recheck a remote fact against the current desk at delivery, including a move to a different project. */
+  #followFor(agent: AgentProfile, id: string): RemoteFollow | undefined {
+    const [coreId, projectId, threadId] = id.split('/');
+    const key = `${coreId}/${threadId}`;
+    const follow = this.#follows(agent.id)[key];
+    return follow && follow.row.projectId === projectId && this.#holds(agent, key, follow) ? follow : undefined;
   }
-  /** Whether a fact about `<core-id>/<project-id>/<thread-id>` may still reach the bot: it still reaches that machine. */
+  urgent(agentId: string, id: string): boolean {
+    const agent = this.#store.records.find('profile', agentId);
+    const follow = agent && this.#followFor(agent, id);
+    return !!follow && follow.origin !== 'touched';
+  }
   mayHear(agent: AgentProfile, id: string): boolean {
-    const [coreId, projectId] = id.split('/');
-    return coreId !== undefined && projectId !== undefined && projectId !== '' && this.reaches(agent, coreId);
+    return this.#followFor(agent, id) !== undefined;
   }
 
   // -- open projects on a group member ---------------------------------------
@@ -407,9 +415,8 @@ export class GroupBots {
     if (event.started === true) this.#adopt(peer, agent.id, row);
     const machine = machineArg(this.#core, peer);
     const ref = `${machine}/${row.id}`;
-    // No implicit subscription: only a thread it started or watches wakes it, never one it only touched.
-    const origin = this.#follows(agent.id)[`${peer.coreId}/${row.id}`]?.origin;
-    if (origin === undefined || (origin === 'touched' && event.kind !== 'turn')) return;
+    // A message alone leaves a fact for a routine. Only an explicit follow wakes the mochi.
+    if (!this.mayHear(agent, `${peer.coreId}/${row.projectId}/${row.id}`)) return;
     const about = `thread ${ref} on ${peer.name}, titled ${quoted(row.title)}`;
     const threadIds = [`${peer.coreId}/${row.projectId}/${row.id}`];
     const key = `remote:${peer.coreId}:${event.key}`;

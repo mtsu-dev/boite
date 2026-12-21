@@ -781,7 +781,7 @@ name, the address in parentheses, the role (`domain`, one line of at most 200
 characters) and `Paused.` when it is:
 
 ```
-- Iris (thr_k2v8): Keeps the household paperwork. Projects: Papers.
+- Iris (thr_k2v8): Keeps the household paperwork.
 - Bob (pc/thr_9xq1): Keeps the ledger. Paused.
 ```
 
@@ -1270,7 +1270,8 @@ as it is now.
 The group link carries a lease for the mochi's own conversation. New leases
 use `all: true` and an empty legacy list. The host resolves eligible projects
 on each request. Watched threads report questions and turns. Threads the
-mochi only wrote to report turns for its next routine. Legacy
+mochi only wrote to leave turns, questions and permission requests for its
+next routine. Removing the follow also discards its pending facts. Legacy
 leases remain restricted to their original project ids.
 
 Use `boite thread new <machine>/<project> <brief>` for a conversation.
