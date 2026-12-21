@@ -260,8 +260,21 @@ test('after a day on the desk an archived thread stays hidden but can still reop
   desk.core.journal.setSetting(key, follows);
   await group.sync(pcId);
   expect(group.desk(agent())).toEqual([]);
-  pc.core.projects.archive(accounts.id, true);
-  await group.sync(pcId);
+  // The host can refresh or withdraw the row while a watch receipt is in flight.
+  const request = desk.core.coordination.request.bind(desk.core.coordination);
+  let withdraw = false;
+  desk.core.coordination.request = async (peer, op, args) => {
+    const reply = await request(peer, op, args);
+    if (op === 'bot.thread') {
+      if (withdraw) pc.core.projects.archive(accounts.id, true);
+      await group.sync(pcId);
+    }
+    return reply;
+  };
+  expect(await group.watch(agent(), machine, ledger, true)).toBeNull();
+  withdraw = true;
+  expect(await group.watch(agent(), machine, ledger, true)).toBeNull();
+  desk.core.coordination.request = request;
   pc.core.projects.archive(accounts.id, false);
   await group.sync(pcId);
   expect(group.desk(agent())).toEqual([]);

@@ -38,6 +38,12 @@ const fold = (name: string): string => name.trim().replace(/\s+/g, '-').toLowerC
 
 /** A thread of another machine on a bot's desk, with the row that machine last sent. */
 interface RemoteFollow { revision?: number; at: number; origin: AgentWatch['origin']; row: ProjectThreadRow; seenAt: number }
+/** A hidden row says nothing about archive state. Only reopening a thread resets the age of its archive. */
+function deskRow(row: ProjectThreadRow, machine: ProjectThreadRow['machine'], previous?: RemoteFollow) {
+  const archived = row.projectId === null && previous ? previous.row.archived : row.archived;
+  const seenAt = previous?.row.archived && archived ? previous.seenAt : Date.now();
+  return { row: { ...row, machine, archived }, seenAt };
+}
 interface DeskUpdate { row: ProjectThreadRow; purged?: boolean }
 interface LeaseAnswer { projects?: unknown; revision?: unknown; deskCursor?: unknown; deskRows?: unknown; started?: unknown }
 const revisionOf = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
@@ -206,17 +212,18 @@ export class GroupBots {
       row = removed.row;
       revision = removed.revision;
     }
-    if (revision !== undefined && previous?.revision !== undefined && previous.revision > revision) {
-      row = previous.row;
-      revision = previous.revision;
-    }
     const agent = this.#store.records.find('profile', agentId);
     if (!agent || !this.reaches(agent, peer.coreId)) return;
     const dropped = this.#dropped(agentId);
     if (dropped.includes(key)) this.#writeDropped(agentId, dropped.filter(entry => entry !== key));
     // The first origin stays, except that a watch turns a `touched` follow into `followed`.
-    const was = follows[key]?.origin;
-    this.#writeFollows(agentId, { ...follows, [key]: { revision: revision ?? previous?.revision, at: previous?.at ?? Date.now(), origin: was === undefined || (was === 'touched' && origin === 'followed') ? origin : was, row: { ...row, machine: machineArg(this.#core, peer) }, seenAt: Date.now() } });
+    const was = previous?.origin;
+    // A late receipt can promote a touch to a watch, but cannot refresh a newer snapshot.
+    const current = revision !== undefined && previous?.revision !== undefined && previous.revision >= revision
+      ? previous
+      : { ...deskRow(row, machineArg(this.#core, peer), previous), revision: revision ?? previous?.revision, at: previous?.at ?? Date.now() };
+    follows[key] = { ...current, origin: was === undefined || (was === 'touched' && origin === 'followed') ? origin : was };
+    this.#writeFollows(agentId, follows);
     // A recent touch also moves this thread into the latest lease's limited window.
     if (fresh || was === 'touched') this.#schedule(peer.coreId, SYNC_MS);
   }
@@ -277,13 +284,10 @@ export class GroupBots {
         dirty = notify = true;
         continue;
       }
-      // A hidden row says nothing about archive state. Retain the last visible state and its age.
-      const next = { ...row, archived: row.projectId === null ? follow.row.archived : row.archived, machine: follow.row.machine };
-      const changed = JSON.stringify(follow.row) !== JSON.stringify(next);
+      const next = deskRow(row, follow.row.machine, follow);
+      const changed = JSON.stringify(follow.row) !== JSON.stringify(next.row);
       if (!changed && revision === undefined) continue;
-      // A repeated snapshot does not extend an archived thread's time on the desk.
-      const seenAt = changed && !(follow.row.archived && next.archived) ? Date.now() : follow.seenAt;
-      follows[key] = { ...follow, row: next, revision: revision ?? follow.revision, seenAt };
+      follows[key] = { ...follow, ...(changed ? next : {}), revision: revision ?? follow.revision };
       dirty = true;
       notify ||= changed;
       if (changed && row.projectId === null) this.#forgetFacts(agentId, coreId, row.id);

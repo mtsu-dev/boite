@@ -493,7 +493,7 @@ export class FakeAgents {
       brain: this.getBrain(agent.id), open, archived: this.openItems.archived(agent.id), openItems: open === undefined ? 0 : this.openItems.list(agent.id).count,
       books: this.notebooks.list(agent.id).notebooks.map(book => this.notebooks.get(agent.id, { name: book.name }).text),
       triggers: this.triggers.list().filter(trigger => trigger.agentId === agent.id).length, mailboxes: this.mail.list(agent.id).length,
-      connectors: this.runner?.connectors?.([agent.id]).length ?? 0,
+      remote: this.remote.list(agent.id).length, connectors: this.runner?.connectors?.([agent.id]).length ?? 0,
       desk,
       grants: this.grants.filter(grant => grant.agentIds?.includes(agent.id) === true).length, merge: this.merges.info(agent.id), ...this.workFolders.left(agent.id, this.routines.values()), problem: agent.status === 'archived' ? `agents.move: ${agent.name} is archived; restore it before moving it` : null,
     });
