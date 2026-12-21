@@ -1,0 +1,396 @@
+//! What the events of an agent do to the journal and to the clients.
+//!
+//! A [`Run`] is an agent process at work in a conversation, and how far the journal has followed it. Its row is saved
+//! in the same change as what it wrote, so the next core goes on from the very byte where this one stopped.
+
+use super::finish;
+use crate::{
+    asks,
+    error::Result,
+    messages::{self, Place},
+    store::{Db, Row, Tx},
+    threads,
+};
+use agents::{Event, Outcome, Protocol, Session};
+use api::{
+    Json, MessageId, ThreadId, Time, TurnId,
+    messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
+    threads::{CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
+    turns::{Turn, TurnStatus, Usage},
+};
+use host::ChildId;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeSet, HashMap},
+    mem::take,
+};
+
+/// How much of the output of a call the clients are shown while it runs: the end of it.
+const TAIL: usize = 16 << 10;
+
+#[derive(Serialize, Deserialize)]
+pub struct Run {
+    pub thread: ThreadId,
+    pub child: ChildId,
+    pub protocol: Protocol,
+    /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
+    pub session: Session,
+    /// The codec, as it [saved](agents::Codec::save) itself.
+    pub codec: Value,
+    /// How much of its output the journal has.
+    pub read: u64,
+    /// How much was ever written to it, and the end of that, which the host may not have.
+    pub written: u64,
+    pub unsure: String,
+    /// The turn it works on.
+    pub turn: Option<TurnId>,
+    pub interrupted: bool,
+    writing: Option<Writing>,
+    usage: Option<Usage>,
+    context: Option<Context>,
+    /// The context its conversation shows.
+    context_shown: u64,
+    /// What it is busy with, and since when.
+    phase: Option<(Phase, Time)>,
+    resume_at: Option<String>,
+}
+
+/// The message being written: one a turn, from the first thing the agent says.
+#[derive(Serialize, Deserialize)]
+struct Writing {
+    id: MessageId,
+    /// Its place in the journal.
+    message: i64,
+    /// How many parts it has.
+    parts: usize,
+    /// The text that still grows. The journal has it once it is complete: until then, only the clients see it.
+    open: Option<Open>,
+    /// Its calls, by their ids. They are in the journal already, so the row leaves them out.
+    #[serde(skip)]
+    calls: HashMap<String, Call>,
+    /// Calls the clients have not seen the last of.
+    #[serde(skip)]
+    unseen: BTreeSet<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Open {
+    index: usize,
+    thinking: bool,
+    text: String,
+    since: Time,
+}
+
+struct Call {
+    index: usize,
+    since: Option<Time>,
+    /// All that is known of it, for as long as it runs.
+    running: Option<Tool>,
+}
+
+impl Row for Run {
+    const TABLE: &'static str = "runs";
+    const NAME: &'static str = "agent at work";
+    type Id = ThreadId;
+
+    fn id(&self) -> ThreadId {
+        self.thread
+    }
+}
+
+impl Run {
+    pub fn new(thread: ThreadId, child: ChildId, protocol: Protocol, session: Session, codec: Value) -> Self {
+        Self {
+            thread,
+            child,
+            protocol,
+            session: Session { resume: None, resume_at: None, ..session },
+            codec,
+            read: 0,
+            written: 0,
+            unsure: String::new(),
+            turn: None,
+            interrupted: false,
+            writing: None,
+            usage: None,
+            context: None,
+            context_shown: 0,
+            phase: None,
+            resume_at: None,
+        }
+    }
+
+    pub fn apply(&mut self, tx: &mut Tx, event: Event) -> Result<()> {
+        match event {
+            Event::Session { id, resume_at } => return self.name(tx, id, resume_at),
+            Event::Commands(commands) => {
+                tx.put_document(&threads::commands(self.thread), &commands)?;
+                tx.emit(&CommandsChanged { thread_id: self.thread, commands });
+                return Ok(());
+            }
+            _ => {}
+        }
+        // Between two turns there is no message to say the rest in.
+        let Some(turn) = self.turn else { return Ok(()) };
+        match event {
+            Event::Text(text) => self.write(tx, false, text)?,
+            Event::Thinking(text) => self.write(tx, true, text)?,
+            Event::Tool(tool) => self.call(tx, *tool)?,
+            Event::Input { tool_id, text } => {
+                self.stream(tool_id, |tool| tool.input_text.get_or_insert_default().push_str(&text))
+            }
+            Event::Output { tool_id, text } => self.stream(tool_id, |tool| {
+                let output = tool.output.get_or_insert_default();
+                output.push_str(&text);
+                if output.len() > 2 * TAIL {
+                    output.drain(..output.ceil_char_boundary(output.len() - TAIL));
+                    tool.output_deferred = Some(true);
+                }
+            }),
+            Event::Part(part) => {
+                let place = self.next(tx)?;
+                self.put(tx, place, &part.0)?;
+            }
+            Event::Ask(ask) => {
+                let place = self.next(tx)?;
+                let part = asks::open(tx, self.thread, turn, place, *ask)?;
+                self.put(tx, place, &part)?;
+                threads::count_asks(tx, self.thread)?;
+            }
+            Event::Withdraw(ask) => {
+                asks::withdraw(tx, self.thread, Some(&ask))?;
+                threads::count_asks(tx, self.thread)?;
+            }
+            Event::Progress { phase, detail } => {
+                let since = self.phase.filter(|(before, _)| *before == phase).map_or(tx.now, |(_, since)| since);
+                self.phase = Some((phase, since));
+                progress(tx, self.thread, turn, phase, detail, since);
+            }
+            Event::Usage(usage) => self.usage = Some(usage),
+            Event::Context { tokens, window } => {
+                self.context = Some(Context { tokens, window, at: tx.now });
+                // Every answer moves it a little. The row follows by steps that someone could see.
+                if tokens.abs_diff(self.context_shown) > window.unwrap_or(200_000) / 100 {
+                    self.show_context(tx)?;
+                }
+            }
+            Event::Model(model) => {
+                tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model))?;
+            }
+            Event::Done(outcome) => self.end(tx, turn, outcome)?,
+            Event::Session { .. } | Event::Commands(_) => {}
+        }
+        Ok(())
+    }
+
+    /// The agent says which conversation of its own this is.
+    fn name(&mut self, tx: &mut Tx, id: String, resume_at: Option<String>) -> Result<()> {
+        self.resume_at = resume_at;
+        if tx.get::<Thread>(self.thread)?.session_id.as_ref() != Some(&id) {
+            tx.edit(self.thread, |thread: &mut Thread| thread.session_id = Some(id))?;
+        }
+        Ok(())
+    }
+
+    /// The message of this turn, which starts here if the agent had not said anything yet.
+    fn writing(&mut self, tx: &mut Tx) -> Result<&mut Writing> {
+        if self.writing.is_none() {
+            let turn_id = self.turn.expect("only a turn writes");
+            let id = MessageId::new();
+            let head = Head {
+                id,
+                thread_id: self.thread,
+                turn_id,
+                role: Role::Assistant,
+                state: MessageState::Streaming,
+                created_at: tx.now,
+            };
+            let message = messages::add(tx, head, &[])?;
+            self.writing =
+                Some(Writing { id, message, parts: 0, open: None, calls: HashMap::new(), unseen: BTreeSet::new() });
+        }
+        Ok(self.writing.as_mut().expect("just written"))
+    }
+
+    /// The place of a new part. The text before it is complete.
+    fn next(&mut self, tx: &mut Tx) -> Result<Place> {
+        self.settle(tx)?;
+        let writing = self.writing(tx)?;
+        writing.parts += 1;
+        Ok(Place { message: writing.message, index: writing.parts - 1 })
+    }
+
+    /// Writes a part and shows it.
+    fn put(&mut self, tx: &mut Tx, place: Place, part: &Part) -> Result<()> {
+        let part = messages::put(tx, place, part)?;
+        let (thread_id, message_id) = (self.thread, self.writing(tx)?.id);
+        tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part });
+        tx.live(move |live| drop(live.edit(thread_id).parts.remove(&(message_id, place.index))));
+        Ok(())
+    }
+
+    /// Shows a part that the journal does not have yet, or not as it is now.
+    fn preview(&mut self, tx: &mut Tx, index: usize, part: Part) -> Result<()> {
+        let (thread_id, message_id) = (self.thread, self.writing(tx)?.id);
+        tx.emit(&PartChanged { thread_id, message_id, part_index: index, part: Json::new(&part) });
+        tx.live(move |live| drop(live.edit(thread_id).parts.insert((message_id, index), part)));
+        Ok(())
+    }
+
+    fn write(&mut self, tx: &mut Tx, thinking: bool, text: String) -> Result<()> {
+        let thread_id = self.thread;
+        if let Some(Writing { id, open: Some(open), .. }) = &mut self.writing
+            && open.thinking == thinking
+        {
+            let (message_id, part_index) = (*id, open.index);
+            open.text.push_str(&text);
+            tx.emit(&Delta { thread_id, message_id, part_index, text: text.clone() });
+            tx.live(move |live| live.edit(thread_id).append(message_id, part_index, &text));
+            return Ok(());
+        }
+        let Place { index, .. } = self.next(tx)?;
+        let open = Open { index, thinking, text, since: tx.now };
+        let part = open.part(None);
+        self.writing(tx)?.open = Some(open);
+        self.preview(tx, index, part)
+    }
+
+    /// The text that grew is complete: the journal gets it.
+    fn settle(&mut self, tx: &mut Tx) -> Result<()> {
+        let Some(writing) = &mut self.writing else { return Ok(()) };
+        let Some(open) = writing.open.take() else { return Ok(()) };
+        let place = Place { message: writing.message, index: open.index };
+        let now = tx.now;
+        self.put(tx, place, &open.part(Some(now)))
+    }
+
+    fn call(&mut self, tx: &mut Tx, mut tool: Tool) -> Result<()> {
+        let now = tx.now;
+        let id = tool.tool_id.clone();
+        let writing = self.writing(tx)?;
+        let place = match writing.calls.get(&id) {
+            Some(call) => {
+                tool.started_at = tool.started_at.or(call.since);
+                Place { message: writing.message, index: call.index }
+            }
+            None => {
+                tool.started_at = tool.started_at.or(Some(now));
+                self.next(tx)?
+            }
+        };
+        let (since, runs) = (tool.started_at, tool.status == ToolStatus::Running);
+        if !runs {
+            tool.finished_at = tool.finished_at.or(Some(now));
+        }
+        self.put(tx, place, &Part::Tool(tool.clone()))?;
+        let writing = self.writing(tx)?;
+        writing.unseen.remove(&id);
+        writing.calls.insert(id, Call { index: place.index, since, running: runs.then_some(tool) });
+        Ok(())
+    }
+
+    /// A call that runs says more. The clients are [shown](Self::show) it now and then, the journal only the end of it.
+    fn stream(&mut self, id: String, change: impl FnOnce(&mut Tool)) {
+        let Some(writing) = &mut self.writing else { return };
+        if let Some(Call { running: Some(tool), .. }) = writing.calls.get_mut(&id) {
+            change(tool);
+            writing.unseen.insert(id);
+        }
+    }
+
+    pub fn has_unseen(&self) -> bool {
+        self.writing.as_ref().is_some_and(|writing| !writing.unseen.is_empty())
+    }
+
+    pub fn show(&mut self, tx: &mut Tx) -> Result<()> {
+        let Some(writing) = &mut self.writing else { return Ok(()) };
+        for id in take(&mut writing.unseen) {
+            let writing = self.writing(tx)?;
+            if let Some(Call { index, running: Some(tool), .. }) = writing.calls.get(&id) {
+                let (index, part) = (*index, Part::Tool(tool.clone()));
+                self.preview(tx, index, part)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn show_context(&mut self, tx: &mut Tx) -> Result<()> {
+        if let Some(context) = self.context.clone().filter(|context| context.tokens != self.context_shown) {
+            self.context_shown = context.tokens;
+            tx.edit(self.thread, |thread: &mut Thread| thread.context = Some(context))?;
+        }
+        Ok(())
+    }
+
+    /// The process has nothing more to say, whether it said so or not.
+    pub fn end(&mut self, tx: &mut Tx, turn: TurnId, outcome: Outcome) -> Result<()> {
+        let (status, error) = match outcome {
+            Outcome::Done => (TurnStatus::Done, None),
+            Outcome::Stopped => (TurnStatus::Stopped, None),
+            Outcome::Failed { .. } if self.interrupted => (TurnStatus::Stopped, None),
+            Outcome::Failed { message, .. } => (TurnStatus::Error, Some(message)),
+        };
+        // A call it never came back from.
+        let calls = self
+            .writing
+            .iter_mut()
+            .flat_map(|writing| writing.calls.values_mut())
+            .filter_map(|call| call.running.take());
+        for tool in calls.collect::<Vec<_>>() {
+            self.call(tx, Tool { status: ToolStatus::Error, input_text: None, ..tool })?;
+        }
+        if let Some(message) = &error {
+            let place = self.next(tx)?;
+            self.put(tx, place, &Part::Error { message: message.clone() })?;
+        }
+        self.settle(tx)?;
+        if let Some(writing) = self.writing.take() {
+            let state = if error.is_some() { MessageState::Error } else { MessageState::Complete };
+            messages::close(tx, writing.message, state)?;
+        }
+        self.show_context(tx)?;
+        if let Some(resume_at) = self.resume_at.take() {
+            tx.edit(self.thread, |thread: &mut Thread| thread.session_resume_at = Some(resume_at))?;
+        }
+        (self.turn, self.phase, self.interrupted) = (None, None, false);
+        finish(tx, turn, status, error, self.usage.take())
+    }
+
+    /// Finds again what the row leaves out, and shows the clients what only the last core knew.
+    pub fn recall(&mut self, tx: &mut Tx) -> Result<()> {
+        let Some(writing) = &mut self.writing else { return Ok(()) };
+        writing.calls = calls(tx, writing.message)?;
+        if let Some((index, part)) = writing.open.as_ref().map(|open| (open.index, open.part(None))) {
+            self.preview(tx, index, part)?;
+        }
+        Ok(())
+    }
+}
+
+/// The calls of a message, as the journal has them.
+fn calls(db: &Db, message: i64) -> Result<HashMap<String, Call>> {
+    let known = |(index, tool): (usize, Tool)| {
+        let (since, runs) = (tool.started_at, tool.status == ToolStatus::Running);
+        (tool.tool_id.clone(), Call { index, since, running: runs.then_some(tool) })
+    };
+    Ok(messages::calls(db, message)?.into_iter().map(known).collect())
+}
+
+impl Open {
+    fn part(&self, finished_at: Option<Time>) -> Part {
+        let text = self.text.clone();
+        if self.thinking {
+            Part::Thinking(Thinking { text, started_at: Some(self.since), finished_at, ..Thinking::default() })
+        } else {
+            Part::Text(Text { text, ..Text::default() })
+        }
+    }
+}
+
+/// Says what the agent of a turn is busy with.
+pub fn progress(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, phase: Phase, detail: Option<String>, since: Time) {
+    let progress = Progress { turn_id, phase, detail, at: tx.now, since };
+    tx.emit(&ProgressChanged { thread_id, progress: progress.clone() });
+    tx.live(move |live| live.edit(thread_id).progress = Some(progress));
+}

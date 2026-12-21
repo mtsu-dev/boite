@@ -1,0 +1,116 @@
+-- The journal. A record is one JSON document, in the shape clients receive it: a list leaves the database as it
+-- was stored, and a new field needs no migration. What a query filters on is read out of the document by a
+-- generated column, so nothing is written twice.
+
+CREATE TABLE projects (
+  id   TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
+
+CREATE TABLE accounts (
+  id       TEXT PRIMARY KEY,
+  data     TEXT NOT NULL,
+  provider TEXT AS (data ->> 'providerId')
+);
+
+CREATE TABLE threads (
+  id       TEXT PRIMARY KEY,
+  data     TEXT NOT NULL,
+  project  TEXT    AS (data ->> 'projectId'),
+  parent   TEXT    AS (data ->> 'parentThreadId'),
+  archived INTEGER AS (data ->> 'archived'),
+  updated  INTEGER AS (data ->> 'updatedAt')
+);
+CREATE INDEX threads_shown ON threads (updated) WHERE NOT archived;
+CREATE INDEX threads_parent ON threads (parent) WHERE parent IS NOT NULL;
+
+-- The last change of each conversation. A client that was away asks for what came after the one it saw, removed
+-- conversations included.
+CREATE TABLE changes (
+  seq    INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread TEXT NOT NULL UNIQUE
+);
+CREATE TRIGGER threads_added AFTER INSERT ON threads BEGIN
+  INSERT INTO changes (thread) VALUES (new.id);
+END;
+CREATE TRIGGER threads_changed AFTER UPDATE ON threads BEGIN
+  DELETE FROM changes WHERE thread = new.id;
+  INSERT INTO changes (thread) VALUES (new.id);
+END;
+CREATE TRIGGER threads_removed AFTER DELETE ON threads BEGIN
+  DELETE FROM changes WHERE thread = old.id;
+  INSERT INTO changes (thread) VALUES (old.id);
+END;
+
+CREATE TABLE turns (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT    AS (data ->> 'threadId'),
+  status TEXT    AS (data ->> 'status'),
+  queued INTEGER AS (data ->> 'queuedAt')
+);
+CREATE INDEX turns_thread ON turns (thread, queued);
+CREATE INDEX turns_active ON turns (queued) WHERE status = 'queued' OR status = 'running';
+
+-- Messages are the bulk of a journal. `data` is all of a message but its parts, `seq` its place.
+CREATE TABLE messages (
+  seq    INTEGER PRIMARY KEY,
+  data   TEXT NOT NULL,
+  id     TEXT AS (data ->> 'id'),
+  thread TEXT AS (data ->> 'threadId'),
+  turn   TEXT AS (data ->> 'turnId')
+);
+CREATE UNIQUE INDEX messages_id ON messages (id);
+CREATE INDEX messages_thread ON messages (thread, seq);
+CREATE INDEX messages_turn ON messages (turn);
+
+-- `head` is the part as a page shows it. When that leaves something out, `body` is the whole part, compressed.
+CREATE TABLE parts (
+  message INTEGER NOT NULL REFERENCES messages (seq) ON DELETE CASCADE,
+  idx     INTEGER NOT NULL,
+  head    TEXT NOT NULL,
+  body    BLOB,
+  PRIMARY KEY (message, idx)
+) WITHOUT ROWID;
+
+-- An agent process that is running, by conversation, and all the next core needs to go on with it.
+CREATE TABLE runs (
+  id   TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
+
+-- What the core has to tell an agent. A row leaves with the change that hands it over.
+CREATE TABLE commands (
+  seq    INTEGER PRIMARY KEY,
+  thread TEXT NOT NULL,
+  data   TEXT NOT NULL
+);
+CREATE INDEX commands_thread ON commands (thread, seq);
+
+-- What waits for a person.
+CREATE TABLE permissions (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT AS (data ->> 'threadId')
+);
+CREATE TABLE questions (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT AS (data ->> 'threadId')
+);
+
+-- Documents there is only one of: settings, the slash commands of a conversation.
+CREATE TABLE documents (
+  id   TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
+
+-- The name of this journal: a cursor is worth something only with the journal that gave it.
+INSERT INTO documents VALUES ('journal', json_quote(lower(hex(randomblob(8)))));
+
+-- Requests a client may repeat, and what the first one made.
+CREATE TABLE requests (
+  id   TEXT PRIMARY KEY,
+  made TEXT NOT NULL,
+  at   INTEGER NOT NULL
+);

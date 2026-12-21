@@ -1,0 +1,153 @@
+//! A model that says what a test wrote for it, behind the HTTP APIs that real agents call. The agent works as it
+//! always does, with no account, no network and nothing to pay.
+//!
+//! One dialect a file. It answers the requests of its path, each with the next [`Line`] of the script.
+
+mod anthropic;
+
+use bytes::Bytes;
+use futures_util::stream::{self, BoxStream};
+use http_body_util::{BodyExt, Either, Full, StreamBody};
+use hyper::{
+    Method, Request, Response,
+    body::{Frame, Incoming},
+    header::CONTENT_TYPE,
+    server::conn::http1,
+    service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use serde_json::Value;
+use std::{
+    collections::VecDeque,
+    convert::Infallible,
+    mem::take,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{net::TcpListener, task::JoinHandle, time::sleep};
+
+/// One thing the model does.
+#[derive(Clone, Debug)]
+pub enum Say {
+    Think(&'static str),
+    Text(&'static str),
+    /// Calls a tool of the agent, whose result comes with the next request.
+    Call(&'static str, Value),
+    /// Says nothing for a while.
+    Wait(Duration),
+    /// Instead of all the rest: the API refuses, with this status and this message.
+    Fail(u16, &'static str),
+}
+
+/// What the model answers to one request.
+pub type Line = Vec<Say>;
+
+pub struct Stage {
+    /// Where the agent finds the model, without a path.
+    pub url: String,
+    play: Arc<Mutex<Play>>,
+    server: JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Play {
+    script: VecDeque<Line>,
+    asked: Vec<Value>,
+}
+
+/// How an API writes an answer and a refusal.
+struct Dialect {
+    answer: fn(&Value, &[Say], &mut Pieces),
+    refusal: fn(u16, &str) -> Value,
+}
+
+fn dialect(path: &str) -> Option<Dialect> {
+    match path {
+        "/v1/messages" => Some(Dialect { answer: anthropic::answer, refusal: anthropic::refusal }),
+        _ => None,
+    }
+}
+
+/// An answer in pieces, each after a pause.
+#[derive(Default)]
+struct Pieces {
+    pause: Duration,
+    said: Vec<(Duration, String)>,
+}
+
+impl Pieces {
+    fn wait(&mut self, time: Duration) {
+        self.pause += time;
+    }
+
+    fn send(&mut self, piece: String) {
+        self.said.push((take(&mut self.pause), piece));
+    }
+
+    /// An event named after its `type`.
+    fn event(&mut self, event: &Value) {
+        self.send(format!("event: {}\ndata: {event}\n\n", event["type"].as_str().expect("every event has one")));
+    }
+}
+
+impl Stage {
+    pub async fn open(script: impl IntoIterator<Item = Line>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let play = Arc::new(Mutex::new(Play { script: script.into_iter().collect(), asked: vec![] }));
+        let playing = play.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let playing = playing.clone();
+                let service = service_fn(move |request| answer(playing.clone(), request));
+                tokio::spawn(http1::Builder::new().serve_connection(TokioIo::new(stream), service));
+            }
+        });
+        Self { url, play, server }
+    }
+
+    /// The requests that got a line of the script, in order.
+    pub fn asked(&self) -> Vec<Value> {
+        self.play.lock().unwrap().asked.clone()
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+type Body = Either<Full<Bytes>, StreamBody<BoxStream<'static, Result<Frame<Bytes>, Infallible>>>>;
+
+async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+    let known = dialect(request.uri().path()).filter(|_| request.method() == Method::POST);
+    let Some(Dialect { answer, refusal }) = known else { return Ok(whole(404, "{}".into())) };
+    let body = request.into_body().collect().await.map(|body| body.to_bytes()).unwrap_or_default();
+    let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    // An agent also asks for a title or a summary on the side. Those bring no tools, and are not in the script.
+    let line = if request["tools"].as_array().is_some_and(|tools| !tools.is_empty()) {
+        let mut play = play.lock().unwrap();
+        play.asked.push(request.clone());
+        play.script.pop_front().unwrap_or_else(|| vec![Say::Text("The script is over.")])
+    } else {
+        vec![Say::Text("aside")]
+    };
+    if let [Say::Fail(status, message)] = line[..] {
+        return Ok(whole(status, refusal(status, message).to_string()));
+    }
+    let mut pieces = Pieces::default();
+    answer(&request, &line, &mut pieces);
+    let pieces = stream::unfold(pieces.said.into_iter(), async |mut pieces| {
+        let (pause, piece) = pieces.next()?;
+        sleep(pause).await;
+        Some((Ok(Frame::data(piece.into())), pieces))
+    });
+    let body = Either::Right(StreamBody::new(Box::pin(pieces) as BoxStream<_>));
+    Ok(Response::builder().header(CONTENT_TYPE, "text/event-stream").body(body).unwrap())
+}
+
+fn whole(status: u16, text: String) -> Response<Body> {
+    let body = Either::Left(Full::new(text.into()));
+    Response::builder().status(status).header(CONTENT_TYPE, "application/json").body(body).unwrap()
+}

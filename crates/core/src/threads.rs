@@ -1,0 +1,314 @@
+//! Conversations: the rows of the sidebar, and one of them opened.
+//!
+//! A row leaves the journal as the text it is stored as, with what is known only while it runs [added](shown) on the
+//! way out.
+
+use crate::{
+    App, asks,
+    error::{Error, Result, refuse},
+    hub::{ClientId, Running},
+    messages,
+    router::Routes,
+    store::{Db, Row, Tx, View},
+    stub, turns,
+};
+use api::{
+    DONE, Done, Json, ThreadId,
+    accounts::Account,
+    merge,
+    messages::ListParams as PageParams,
+    projects::Project,
+    threads::{
+        Archive, ArchiveParams, Changes, ChangesParams, Create, CreateParams, Created, Cursor, Get, GetParams, List,
+        ListChanges, ListParams, MarkRead, Opened, Pin, PinParams, Remove, Removed, Shown, Snapshot, Subscribe, Thread,
+        ThreadParams, ThreadStatus, TitleSource, Unsubscribe, Update, UpdateParams, Updated,
+    },
+    turns::Turn,
+};
+use rusqlite::Params;
+use serde_json::json;
+
+/// Until somebody or something names it.
+const UNTITLED: &str = "New thread";
+/// What the sidebar shows, the last to move first.
+const LISTED: &str = "WHERE NOT archived ORDER BY updated DESC";
+
+impl Row for Thread {
+    const TABLE: &'static str = "threads";
+    const NAME: &'static str = "conversation";
+    type Id = ThreadId;
+
+    fn id(&self) -> ThreadId {
+        self.id
+    }
+
+    fn written(&self, json: String, tx: &mut Tx) {
+        tx.thread_changed(self.id, json);
+    }
+}
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<List>(list);
+    routes.read::<ListChanges>(changes);
+    routes.open::<Get>(open, get);
+    routes.open::<Subscribe>(watch, |_, _| Ok(DONE));
+    routes.open::<Unsubscribe>(unwatch, |_, _| Ok(DONE));
+    routes.write::<Create>(create);
+    routes.write::<Update>(update);
+    routes.write::<Archive>(archive);
+    routes.write::<Pin>(|tx, PinParams { thread_id, pinned }| {
+        edit(tx, thread_id, |thread| thread.pinned = pinned.unwrap_or(true))
+    });
+    routes.write::<MarkRead>(|tx, ThreadParams { thread_id }| mark_read(tx, thread_id).map(|()| DONE));
+    routes.write::<Remove>(remove);
+}
+
+/// A row as the clients receive it.
+fn shown(row: &str, running: Option<&Running>) -> String {
+    let known = running.map(|running| json!({ "load": running.load, "progress": running.progress }));
+    merge(&merge(row, stub::THREAD), &known.unwrap_or_else(|| json!({ "load": null, "progress": null })).to_string())
+}
+
+pub fn updated(row: &str, running: Option<&Running>) -> Updated {
+    Updated(Json::trusted(shown(row, running)))
+}
+
+fn rows(view: &View, filter: &str, params: impl Params) -> Result<Json<Vec<Thread>>> {
+    let found = view.all(&format!("SELECT id, data FROM threads {filter}"), params, |row| {
+        Ok(shown(row.get_ref(1)?.as_str()?, view.live.get(row.get(0)?)))
+    })?;
+    Ok(Json::list(found))
+}
+
+fn list(view: &View, ListParams { project_id, include_archived }: ListParams) -> Result<Json<Vec<Thread>>> {
+    let filter = "WHERE (?1 IS NULL OR project = ?1) AND (?2 OR NOT archived) ORDER BY updated DESC";
+    rows(view, filter, (project_id, include_archived))
+}
+
+fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
+    let last = view.one::<i64>("SELECT coalesce(max(seq), 0) FROM changes", [])?.unwrap_or_default();
+    let cursor = Cursor { run: view.document("journal")?, seq: last as u64 };
+    let Some(since) = asked.since.filter(|since| since.run == cursor.run && since.seq <= cursor.seq) else {
+        return Ok(Changes::Full { cursor, threads: rows(view, LISTED, [])? });
+    };
+    let sql =
+        "SELECT changes.thread FROM changes LEFT JOIN threads ON id = thread WHERE seq > ?1 AND coalesce(archived, 1)";
+    let removed = view.all(sql, [since.seq as i64], |row| row.get(0))?;
+    // One at work moves without its row changing.
+    let at_work = json!(view.live.threads().collect::<Vec<_>>()).to_string();
+    let filter = "WHERE NOT archived AND (id IN (SELECT thread FROM changes WHERE seq > ?1) OR id IN (SELECT value FROM json_each(?2)))";
+    Ok(Changes::Changes { cursor, threads: rows(view, filter, (since.seq as i64, at_work))?, removed })
+}
+
+fn watch(app: &'static App, client: ClientId, asked: &ThreadParams) -> Result<()> {
+    app.hub.lock().watch(client, asked.thread_id);
+    Ok(())
+}
+
+fn unwatch(app: &'static App, client: ClientId, asked: &ThreadParams) -> Result<()> {
+    app.hub.lock().unwatch(client, asked.thread_id);
+    Ok(())
+}
+
+/// A person opens a conversation: it is read, and this client hears it from here on.
+fn open(app: &'static App, client: ClientId, asked: &GetParams) -> Result<()> {
+    let Some(open) = asked.open else { return Ok(()) };
+    if open.mark_read {
+        app.write(|tx| mark_read(tx, asked.thread_id))?;
+    }
+    let mut hub = app.hub.lock();
+    if let Some(previous) = open.previous {
+        hub.unwatch(client, previous);
+    }
+    hub.watch(client, asked.thread_id);
+    Ok(())
+}
+
+fn get(view: &View, asked: GetParams) -> Result<Json<Snapshot>> {
+    let thread = asked.thread_id;
+    let row = view.one::<String>("SELECT data FROM threads WHERE id = ?1", [thread])?;
+    let row = row.ok_or_else(|| Error::missing(Thread::NAME, thread))?;
+    let page =
+        PageParams { thread_id: thread, before: None, after: None, limit: asked.limit, max_bytes: asked.max_bytes };
+    let page = messages::page(view, &page)?;
+    // Those whose messages are on the page, and whatever still waits.
+    let turns =
+        "WHERE thread = ?1 AND (status IN ('queued', 'running') OR id IN (SELECT turn FROM messages WHERE thread = ?1
+                 AND seq >= coalesce((SELECT seq FROM messages WHERE id = ?2), 0))) ORDER BY queued";
+    let opened = Shown {
+        messages: page.messages,
+        messages_before: page.before,
+        turns: view.rows::<Turn>(turns, (thread, page.before))?,
+        commands: view.document(&commands(thread))?,
+        opened: Opened {
+            permissions: asks::permissions(view, Some(thread))?,
+            questions: asks::questions(view, Some(thread))?,
+        },
+    };
+    let row = shown(&row, view.live.get(thread));
+    Ok(Json::trusted(merge(&merge(&row, stub::SNAPSHOT), &serde_json::to_string(&opened)?)))
+}
+
+/// Where the slash commands of a conversation are kept.
+pub fn commands(thread: ThreadId) -> String {
+    format!("commands/{thread}")
+}
+
+fn create(tx: &mut Tx, asked: CreateParams) -> Result<Json<Thread>> {
+    let project = tx.get::<Project>(asked.project_id)?;
+    let account = tx.get::<Account>(asked.account_id)?;
+    if account.provider_id != asked.provider_id {
+        refuse!("The account {} is not one of {}.", account.label, tx.app.providers.get(&asked.provider_id)?.name);
+    }
+    let title = asked.title.filter(|title| !title.trim().is_empty());
+    let thread = Thread {
+        id: ThreadId::new(),
+        project_id: Some(project.id),
+        parent_thread_id: None,
+        title_source: if title.is_some() { TitleSource::User } else { TitleSource::Prompt },
+        title: title.unwrap_or_else(|| UNTITLED.into()),
+        provider_id: asked.provider_id,
+        account_id: account.id,
+        model: asked.model,
+        effort: asked.effort,
+        speed: asked.speed,
+        permission_mode: asked.permission_mode.unwrap_or_default(),
+        cwd: asked.cwd.unwrap_or(project.path),
+        branch: None,
+        selection_version: 0,
+        session_id: None,
+        session_generation: 0,
+        session_resume_at: None,
+        status: ThreadStatus::Idle,
+        running_since: None,
+        context: None,
+        open_questions: 0,
+        unread: false,
+        archived: false,
+        pinned: false,
+        done_at: None,
+        archived_at: None,
+        last_user_message_at: None,
+        created_at: tx.now,
+        updated_at: tx.now,
+        load: None,
+        progress: None,
+    };
+    tx.put(&thread)?;
+    let row = row(tx, &thread)?;
+    tx.emit(&Created(row.clone()));
+    if let Some(client) = tx.client.filter(|_| asked.subscribe) {
+        tx.then(move |app| app.hub.lock().watch(client, thread.id));
+    }
+    Ok(row)
+}
+
+fn row(tx: &Tx, thread: &Thread) -> Result<Json<Thread>> {
+    Ok(Json::trusted(shown(&serde_json::to_string(thread)?, tx.app.hub.lock().live().get(thread.id))))
+}
+
+fn edit(tx: &mut Tx, id: ThreadId, change: impl FnOnce(&mut Thread)) -> Result<Json<Thread>> {
+    let thread = tx.edit(id, change)?;
+    row(tx, &thread)
+}
+
+fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
+    let thread = tx.get::<Thread>(asked.thread_id)?;
+    if asked.account_id.is_some_and(|account| account != thread.account_id) && thread.session_id.is_some() {
+        refuse!("This conversation has started: it stays with its account.");
+    }
+    edit(tx, asked.thread_id, |thread| {
+        let before = (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone());
+        if let Some(title) = asked.title {
+            thread.title = title;
+            thread.title_source = TitleSource::User;
+        }
+        thread.account_id = asked.account_id.unwrap_or(thread.account_id);
+        thread.permission_mode = asked.permission_mode.unwrap_or(thread.permission_mode);
+        for (given, field) in
+            [(asked.model, &mut thread.model), (asked.effort, &mut thread.effort), (asked.speed, &mut thread.speed)]
+        {
+            if let Some(given) = given {
+                *field = given;
+            }
+        }
+        if before != (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone()) {
+            thread.selection_version += 1;
+        }
+    })
+}
+
+/// Off the list, and out of the way of the machine: whatever works in it stops.
+fn archive(tx: &mut Tx, ArchiveParams { thread_id, archived }: ArchiveParams) -> Result<Json<Thread>> {
+    let archived = archived.unwrap_or(true);
+    if archived {
+        turns::stop_all(tx, thread_id)?;
+    }
+    let now = tx.now;
+    edit(tx, thread_id, |thread| {
+        thread.archived = archived;
+        thread.archived_at = archived.then_some(now);
+    })
+}
+
+fn mark_read(tx: &mut Tx, id: ThreadId) -> Result<()> {
+    if tx.get::<Thread>(id)?.unread {
+        tx.edit(id, |thread: &mut Thread| thread.unread = false)?;
+    }
+    Ok(())
+}
+
+/// For good: what was said in it goes too.
+fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
+    let thread = tx.get::<Thread>(thread_id)?;
+    if is_busy(tx, thread_id)? {
+        refuse!("{} is running. Stop it first.", thread.title);
+    }
+    tx.execute("DELETE FROM messages WHERE thread = ?1", [thread_id])?;
+    tx.execute("DELETE FROM turns WHERE thread = ?1", [thread_id])?;
+    tx.execute("DELETE FROM documents WHERE id = ?1", [commands(thread_id)])?;
+    tx.remove::<Thread>(thread_id)?;
+    tx.emit(&Removed { thread_id });
+    Ok(DONE)
+}
+
+fn is_busy(db: &Db, thread: ThreadId) -> Result<bool> {
+    let turns =
+        db.one::<bool>("SELECT count(*) FROM turns WHERE thread = ?1 AND status IN ('queued', 'running')", [thread])?;
+    Ok(turns == Some(true))
+}
+
+/// A conversation waits on a person for as long as its agent does.
+pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let count = |table| tx.one::<u32>(&format!("SELECT count(*) FROM {table} WHERE thread = ?1"), [thread]);
+    let (questions, permissions) = (count("questions")?.unwrap_or(0), count("permissions")?.unwrap_or(0));
+    tx.edit(thread, |thread: &mut Thread| {
+        thread.open_questions = questions;
+        thread.status = if questions + permissions > 0 { ThreadStatus::Waiting } else { ThreadStatus::Running };
+    })?;
+    Ok(())
+}
+
+/// A conversation nobody named takes the first words that were said in it.
+pub fn title(prompt: &str) -> Option<String> {
+    const LONGEST: usize = 80;
+    let line = prompt.lines().map(str::trim).find(|line| !line.is_empty())?;
+    if line.chars().count() <= LONGEST {
+        return Some(line.into());
+    }
+    let cut: String = line.chars().take(LONGEST).collect();
+    Some(cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words).trim_end().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::title;
+
+    #[test]
+    fn a_title_is_a_line_cut_between_words() {
+        assert_eq!(title("\n  Fix the login \nmore").as_deref(), Some("Fix the login"));
+        assert_eq!(title(&"word ".repeat(40)).unwrap().len(), 79);
+        assert_eq!(title("é".repeat(200).as_str()).unwrap().chars().count(), 80);
+        assert_eq!(title(" \n"), None);
+    }
+}

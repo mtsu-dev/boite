@@ -1,0 +1,81 @@
+//! Questions: an agent asks a person to choose, or to say.
+
+use crate::{
+    Audience::Everyone,
+    DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
+    call::{events, methods},
+    none,
+    permissions::ListParams,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub id: QuestionId,
+    pub thread_id: ThreadId,
+    pub turn_id: TurnId,
+    pub text: String,
+    pub options: Vec<QuestionOption>,
+    pub allow_text: bool,
+    pub multiple: bool,
+    /// The agent works on without the answer.
+    #[serde(default, skip_serializing_if = "none")]
+    pub r#async: Option<bool>,
+    pub created_at: Time,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswer {
+    pub option_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub text: Option<String>,
+}
+
+methods! {
+    List = "questions.list" (ListParams) -> Vec<Question>, DEVICE;
+    Answer = "questions.answer" (AnswerParams) -> Done, DEVICE;
+    Skip = "questions.skip" (SkipParams) -> Done, DEVICE;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerParams {
+    pub thread_id: ThreadId,
+    pub question_id: QuestionId,
+    #[serde(flatten)]
+    pub answer: QuestionAnswer,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkipParams {
+    pub thread_id: ThreadId,
+    pub question_id: QuestionId,
+}
+
+events! {
+    Asked = "question.asked", |_| Everyone;
+    Answered = "question.answered", |_| Everyone;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Asked(pub Question);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Answered {
+    pub question_id: QuestionId,
+    pub thread_id: ThreadId,
+    /// `null` when it was skipped.
+    pub answer: Option<QuestionAnswer>,
+}

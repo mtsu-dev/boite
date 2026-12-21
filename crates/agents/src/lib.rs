@@ -1,0 +1,243 @@
+//! What Boite knows of each agent's own protocol, and nothing else.
+//!
+//! A [`Codec`] turns the lines an agent writes into [`Event`]s, and the core's [`Command`]s into lines for the
+//! agent. It starts no process, reads no file and knows no clock: the same input always gives the same output.
+//! A test replays a recorded conversation through it, and a core that restarted replays what it had not saved.
+//!
+//! A new agent is one file here: `launch`, `open` and a [`Codec`], added to [`Protocol`].
+
+pub mod echo;
+
+use api::{
+    messages::{Attachment, Part, Tool},
+    questions::{QuestionAnswer, QuestionOption},
+    threads::{self, PermissionMode, Phase},
+    turns::Usage,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One conversation with one agent process.
+pub trait Codec: Send {
+    /// A line the agent wrote, without its newline.
+    fn line(&mut self, line: &str, out: &mut Out);
+
+    fn command(&mut self, command: Command, out: &mut Out);
+
+    /// Everything it takes to go on from here in another process: [`Protocol::resume`] reads it back.
+    fn save(&self) -> Value;
+}
+
+/// What a codec answers to one line or one command.
+#[derive(Debug, Default)]
+pub struct Out {
+    pub events: Vec<Event>,
+    /// What to write to the agent, whole lines.
+    pub stdin: String,
+}
+
+impl Out {
+    /// Text that comes in several pieces is one event: what follows on is added to it.
+    pub fn event(&mut self, event: Event) {
+        match (self.events.last_mut(), event) {
+            (Some(Event::Text(text)), Event::Text(more)) | (Some(Event::Thinking(text)), Event::Thinking(more)) => {
+                text.push_str(&more);
+            }
+            (_, event) => self.events.push(event),
+        }
+    }
+
+    /// One line of JSON for the agent.
+    pub fn send(&mut self, message: &impl Serialize) {
+        self.stdin += &serde_json::to_string(message).expect("a message serialises");
+        self.stdin.push('\n');
+    }
+}
+
+/// What happened in the agent, in words every agent shares.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The agent's own name for the conversation. A later launch resumes it.
+    Session {
+        id: String,
+        resume_at: Option<String>,
+    },
+    /// More of the answer.
+    Text(String),
+    /// More of the reasoning.
+    Thinking(String),
+    /// A call, new or changed, whole each time. `tool_id` says which.
+    Tool(Box<Tool>),
+    /// More of the input of a call, while the model writes it. The call comes whole once it is complete.
+    Input {
+        tool_id: String,
+        text: String,
+    },
+    /// More of the output of a call, while it runs. The call comes whole once it has ended.
+    Output {
+        tool_id: String,
+        text: String,
+    },
+    /// Anything else a message shows: an image, a compaction, a notice, an error.
+    Part(Box<PartEvent>),
+    /// The agent waits for an answer: [`Command::Answer`] with the same `id`.
+    Ask(Box<Ask>),
+    /// It no longer waits for that one.
+    Withdraw(String),
+    /// What it is busy with.
+    Progress {
+        phase: Phase,
+        detail: Option<String>,
+    },
+    /// What the turn used so far, in total.
+    Usage(Usage),
+    /// How full the window is.
+    Context {
+        tokens: u64,
+        window: Option<u64>,
+    },
+    /// The model that answers, when it is not the one asked for.
+    Model(String),
+    Commands(Vec<threads::Command>),
+    /// The turn is over. Nothing but a new prompt starts another.
+    Done(Outcome),
+}
+
+/// A part, compared by its JSON.
+#[derive(Clone, Debug)]
+pub struct PartEvent(pub Part);
+
+impl PartialEq for PartEvent {
+    fn eq(&self, other: &Self) -> bool {
+        serde_json::to_value(&self.0).ok() == serde_json::to_value(&other.0).ok()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    /// The agent's own name for the request.
+    pub id: String,
+    pub about: About,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    Permission { tool: String, input: Value, description: Option<String> },
+    Question { text: String, options: Vec<QuestionOption>, allow_text: bool, multiple: bool },
+}
+
+/// How a turn ended.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    Done,
+    /// It was asked to stop, and did.
+    Stopped,
+    Failed {
+        why: Failure,
+        message: String,
+    },
+}
+
+/// What a failure calls for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Signing in again.
+    SignedOut,
+    /// Waiting for the plan's limit to reset, at that time in milliseconds when the agent said it.
+    Limit { resets_at: Option<i64> },
+    /// Trying again in a moment.
+    Busy,
+    /// Reading the message.
+    Other,
+}
+
+/// What the core asks of an agent. It waits in the journal until the agent has it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Command {
+    /// Starts a turn.
+    Prompt(Prompt),
+    /// Adds to the turn that is running.
+    Steer(Prompt),
+    /// Ends the turn, and leaves the agent ready for another.
+    Interrupt,
+    Answer {
+        ask: String,
+        reply: Reply,
+    },
+    /// Summarises the conversation to free the window.
+    Compact,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Prompt {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Reply {
+    Allow { always: bool },
+    Deny,
+    Answered(QuestionAnswer),
+    Skipped,
+}
+
+/// What an agent is started with.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Session {
+    /// The agent's executable, and the arguments its file asks for.
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub speed: Option<String>,
+    pub permission_mode: PermissionMode,
+    /// The conversation to go on with, as [`Event::Session`] named it.
+    pub resume: Option<String>,
+    pub resume_at: Option<String>,
+    /// The folder the account's credentials live in, when it is not the agent's own default.
+    pub home: Option<String>,
+    /// What Boite adds to the agent's instructions.
+    pub instructions: String,
+}
+
+/// The process to start.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Launch {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Env,
+}
+
+/// Variables to set, or to remove with `None`.
+pub type Env = Vec<(String, Option<String>)>;
+
+/// The protocols Boite speaks, under the names the provider files use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Protocol {
+    #[serde(rename = "echo")]
+    Echo,
+}
+
+impl Protocol {
+    pub fn launch(self, session: &Session) -> Launch {
+        match self {
+            Self::Echo => echo::launch(session),
+        }
+    }
+
+    /// A conversation with a process that has just started. It may already have something to say to it.
+    pub fn open(self, session: &Session, out: &mut Out) -> Box<dyn Codec> {
+        match self {
+            Self::Echo => Box::new(echo::Echo::open(session, out)),
+        }
+    }
+
+    /// The conversation a previous core [saved](Codec::save).
+    pub fn resume(self, saved: Value) -> serde_json::Result<Box<dyn Codec>> {
+        Ok(match self {
+            Self::Echo => Box::new(serde_json::from_value::<echo::Echo>(saved)?),
+        })
+    }
+}

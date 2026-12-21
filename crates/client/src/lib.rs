@@ -1,0 +1,157 @@
+//! A client of the core: what the command line, the app and the tests speak through.
+//!
+//! ```ignore
+//! let (client, welcome, mut events) = Client::connect(url, token, "app").await?;
+//! let thread = client.call::<threads::Get>(params).await?;
+//! while let Some(event) = events.next().await {}
+//! ```
+
+use anyhow::{Context, Result, anyhow};
+use api::{
+    Event, Incoming, Method, PROTOCOL, Problem, Request, code,
+    core::{Greet, Hello, Named, Welcome},
+};
+use futures_util::{SinkExt, StreamExt};
+use parking_lot::Mutex;
+use serde::de::DeserializeOwned;
+use serde_json::value::{RawValue, to_raw_value};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+};
+use tokio::{
+    net::TcpStream,
+    sync::{mpsc, oneshot},
+};
+use yawc::{Frame, OpCode, Options, WebSocket};
+
+/// The largest message the core may send: a conversation with everything in it.
+const LARGEST: usize = 64 << 20;
+
+/// A connection. Its clones share it, and it closes when the last one is gone.
+#[derive(Clone)]
+pub struct Client {
+    frames: mpsc::UnboundedSender<String>,
+    waiting: Arc<Waiting>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    asked: AtomicU64,
+    /// Who waits for which answer, `None` once the connection is over.
+    calls: Mutex<Option<HashMap<u64, oneshot::Sender<Incoming>>>>,
+}
+
+/// What the core tells, in order. Ends with the connection.
+pub struct Events(mpsc::UnboundedReceiver<Told>);
+
+#[derive(Debug)]
+pub struct Told {
+    pub name: String,
+    payload: Box<RawValue>,
+}
+
+impl Client {
+    /// Opens a connection to the core at `url`, such as `http://127.0.0.1:7337`.
+    pub async fn connect(url: &str, token: &str, name: &str) -> Result<(Self, Welcome, Events)> {
+        let host = url
+            .trim_end_matches('/')
+            .strip_prefix("http://")
+            .with_context(|| format!("{url} is not an http address"))?;
+        let stream = TcpStream::connect(host).await.with_context(|| format!("no core answers at {url}"))?;
+        stream.set_nodelay(true)?;
+        let options = Options::default().with_limits(LARGEST, LARGEST).without_compression();
+        let socket = WebSocket::handshake(format!("ws://{host}/rpc").parse()?, stream, options).await?;
+
+        let (mut to, mut from) = socket.split();
+        let (frames, mut sent) = mpsc::unbounded_channel();
+        let (tell, told) = mpsc::unbounded_channel();
+        let waiting = Arc::new(Waiting { calls: Mutex::new(Some(HashMap::new())), ..Waiting::default() });
+        tokio::spawn(async move {
+            while let Some(frame) = sent.recv().await {
+                if to.send(Frame::text(frame)).await.is_err() {
+                    return;
+                }
+            }
+            let _ = to.close().await;
+        });
+        let answers = waiting.clone();
+        tokio::spawn(async move {
+            while let Some(frame) = from.next().await {
+                if frame.opcode() == OpCode::Text
+                    && let Ok(frame) = serde_json::from_slice(frame.payload())
+                {
+                    answers.receive(frame, &tell);
+                }
+            }
+            answers.calls.lock().take();
+        });
+
+        let client = Self { frames, waiting };
+        let named = Named { name: name.into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
+        let hello = Hello { token: Some(token.into()), protocol_version: PROTOCOL, client: named };
+        let welcome = client.call::<Greet>(&hello).await.map_err(|problem| match problem.code {
+            code::UNAVAILABLE => anyhow!("the core at {url} refused this token"),
+            _ => anyhow!(problem.message),
+        })?;
+        Ok((client, welcome, Events(told)))
+    }
+
+    /// Asks the core for something. The connection may close first: that is a [`Problem`] of its own.
+    pub async fn call<M: Method>(&self, params: &M::Params) -> Result<M::Answer, Problem> {
+        let gone =
+            || Problem { code: code::UNAVAILABLE, message: "The connection to Boite is closed.".into(), data: None };
+        let strange = |error| Problem { code: code::INTERNAL, message: format!("{}: {error}", M::NAME), data: None };
+
+        let id = self.waiting.asked.fetch_add(1, Relaxed);
+        let params = to_raw_value(params).map_err(strange)?;
+        let request =
+            Request { id: Some(to_raw_value(&id).map_err(strange)?), method: M::NAME.into(), params: Some(&params) };
+        let request = serde_json::to_string(&request).map_err(strange)?;
+        let (answer, answered) = oneshot::channel();
+        self.waiting.calls.lock().as_mut().ok_or_else(gone)?.insert(id, answer);
+        self.frames.send(request).map_err(|_| gone())?;
+        match answered.await.map_err(|_| gone())? {
+            Incoming { error: Some(problem), .. } => Err(problem),
+            Incoming { result, .. } => {
+                serde_json::from_str(result.as_deref().map_or("null", RawValue::get)).map_err(strange)
+            }
+        }
+    }
+}
+
+impl Waiting {
+    fn receive(&self, frame: Incoming, tell: &mpsc::UnboundedSender<Told>) {
+        if let Some(name) = frame.method {
+            let _ = tell.send(Told { name, payload: frame.params.unwrap_or_default() });
+        } else if let Some(id) = frame.id.as_ref().and_then(serde_json::Value::as_u64)
+            && let Some(answer) = self.calls.lock().as_mut().and_then(|calls| calls.remove(&id))
+        {
+            let _ = answer.send(frame);
+        }
+    }
+}
+
+impl Events {
+    pub async fn next(&mut self) -> Option<Told> {
+        self.0.recv().await
+    }
+
+    /// What has already come, without waiting.
+    pub fn try_next(&mut self) -> Option<Told> {
+        self.0.try_recv().ok()
+    }
+}
+
+impl Told {
+    pub fn is<E: Event>(&self) -> bool {
+        self.name == E::NAME
+    }
+
+    pub fn read<E: Event + DeserializeOwned>(&self) -> serde_json::Result<E> {
+        serde_json::from_str(self.payload.get())
+    }
+}

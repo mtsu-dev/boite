@@ -1,0 +1,75 @@
+//! Why something did not happen: a reason to show the person who asked, or a fault of ours to log.
+
+use api::{Problem, code};
+use std::fmt::Display;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug)]
+pub enum Error {
+    /// The caller can do something about it. The text is shown as it is.
+    Refused(String),
+    NotFound(String),
+    /// This build knows no such method.
+    Unknown(String),
+    /// Someone else may do it, this caller may not.
+    Unauthorized(String),
+    /// The parameters make no sense. Names the field and what it should have been.
+    Invalid(String),
+    /// Not now: something this needs is away.
+    Unavailable(String),
+    /// Our fault. The log has it whole, the caller is only told that it failed.
+    Internal(anyhow::Error),
+}
+
+/// Every error of a library is ours until someone says otherwise, so `?` just works.
+impl<E: Into<anyhow::Error>> From<E> for Error {
+    fn from(error: E) -> Self {
+        Self::Internal(error.into())
+    }
+}
+
+impl Error {
+    pub fn missing(kind: &str, id: impl Display) -> Self {
+        Self::NotFound(format!("There is no {kind} {id}."))
+    }
+
+    /// For the few places that end the process on an error.
+    pub fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            Self::Internal(error) => error,
+            error => anyhow::anyhow!(error.problem().message),
+        }
+    }
+
+    pub fn problem(&self) -> Problem {
+        let (code, message) = match self {
+            Self::Refused(message) => (code::REFUSED, message.as_str()),
+            Self::NotFound(message) => (code::NOT_FOUND, message.as_str()),
+            Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
+            Self::Unauthorized(message) => (code::UNAUTHORIZED, message.as_str()),
+            Self::Invalid(message) => (code::INVALID_PARAMS, message.as_str()),
+            Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),
+            Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),
+        };
+        Problem { code, message: message.into(), data: None }
+    }
+}
+
+/// Leaves the function with [`Error::Refused`]: `refuse!("{name} is running.")`.
+macro_rules! refuse {
+    ($($text:tt)+) => {
+        return Err($crate::error::Error::Refused(format!($($text)+)))
+    };
+}
+
+pub(crate) use refuse;
+
+/// One line in the log of the core.
+macro_rules! log {
+    ($($text:tt)+) => {
+        eprintln!("{}", format_args!($($text)+))
+    };
+}
+
+pub(crate) use log;

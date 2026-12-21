@@ -1,0 +1,370 @@
+//! Conversations: the rows of the sidebar, and one of them opened.
+
+use crate::{
+    AGENT, AccountId,
+    Audience::{Everyone, Watchers},
+    DEVICE, Done, Json, MessageId, ProjectId, ThreadId, Time, TurnId,
+    call::{events, methods},
+    messages::Message,
+    none,
+    permissions::Permission,
+    questions::Question,
+    turns::Turn,
+};
+use serde::{Deserialize, Serialize};
+
+/// A row of the sidebar. The journal keeps it as the JSON clients receive, so a list is read without being decoded.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Thread {
+    pub id: ThreadId,
+    pub project_id: Option<ProjectId>,
+    /// The conversation that started this one, for a subagent.
+    #[serde(default, skip_serializing_if = "none")]
+    pub parent_thread_id: Option<ThreadId>,
+    pub title: String,
+    pub title_source: TitleSource,
+
+    // What it runs on.
+    pub provider_id: String,
+    pub account_id: AccountId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub speed: Option<String>,
+    pub permission_mode: PermissionMode,
+    pub cwd: String,
+    pub branch: Option<String>,
+    /// Counts changes of account, model, effort or speed, so a client can say which choice it saw.
+    #[serde(default)]
+    pub selection_version: u64,
+
+    /// The provider's own conversation, for the next prompt to continue it.
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub session_generation: u64,
+    #[serde(default, skip_serializing_if = "none")]
+    pub session_resume_at: Option<String>,
+
+    pub status: ThreadStatus,
+    #[serde(default)]
+    pub running_since: Option<Time>,
+    #[serde(default)]
+    pub context: Option<Context>,
+    #[serde(default)]
+    pub open_questions: u32,
+    pub unread: bool,
+    pub archived: bool,
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub done_at: Option<Time>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub archived_at: Option<Time>,
+    #[serde(default)]
+    pub last_user_message_at: Option<Time>,
+    pub created_at: Time,
+    pub updated_at: Time,
+
+    // Known only while it runs: the core adds them on the way out and never stores them.
+    #[serde(default, skip_serializing_if = "none")]
+    pub load: Option<Load>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub progress: Option<Progress>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ThreadStatus {
+    Idle,
+    Queued,
+    Running,
+    /// On a person: a permission or a question.
+    Waiting,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TitleSource {
+    Prompt,
+    Agent,
+    User,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PermissionMode {
+    #[default]
+    Default,
+    AcceptEdits,
+    BypassPermissions,
+    Yolo,
+    Plan,
+    DontAsk,
+}
+
+/// How full the model's window is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Context {
+    pub tokens: u64,
+    pub window: Option<u64>,
+    pub at: Time,
+}
+
+/// What the processes of a conversation use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Load {
+    pub processes: u32,
+    pub cpu_percent: f32,
+    pub memory_bytes: u64,
+}
+
+/// What the agent is doing right now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub turn_id: TurnId,
+    pub phase: Phase,
+    pub detail: Option<String>,
+    pub at: Time,
+    pub since: Time,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    Starting,
+    Thinking,
+    Compacting,
+    Retrying,
+    Tool,
+    Working,
+    Waiting,
+}
+
+/// A slash command the agent offers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Command {
+    pub name: String,
+    pub description: Option<String>,
+    pub hint: Option<String>,
+}
+
+methods! {
+    List = "threads.list" (ListParams) -> Json<Vec<Thread>>, DEVICE | AGENT;
+    /// The sidebar, whole or since a cursor.
+    ListChanges = "threads.listChanges" (ChangesParams) -> Changes, DEVICE;
+    /// One conversation with its latest messages. Once a client opened it, it hears its events.
+    Get = "threads.get" (GetParams) -> Json<Snapshot>, DEVICE | AGENT;
+    Create = "threads.create" (CreateParams) -> Json<Thread>, DEVICE;
+    Update = "threads.update" (UpdateParams) -> Json<Thread>, DEVICE;
+    Archive = "threads.archive" (ArchiveParams) -> Json<Thread>, DEVICE;
+    Pin = "threads.pin" (PinParams) -> Json<Thread>, DEVICE;
+    Remove = "threads.remove" (ThreadParams) -> Done, DEVICE;
+    MarkRead = "threads.markRead" (ThreadParams) -> Done, DEVICE;
+    Subscribe = "threads.subscribe" (ThreadParams) -> Done, DEVICE | AGENT;
+    Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE | AGENT;
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadParams {
+    pub thread_id: ThreadId,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListParams {
+    #[serde(default, skip_serializing_if = "none")]
+    pub project_id: Option<ProjectId>,
+    #[serde(default)]
+    pub include_archived: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ChangesParams {
+    #[serde(default, skip_serializing_if = "none")]
+    pub since: Option<Cursor>,
+}
+
+/// A place in the history of the list. It is worth something only with the journal that gave it: `run` names that one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub run: String,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Changes {
+    Full { cursor: Cursor, threads: Json<Vec<Thread>> },
+    Changes { cursor: Cursor, threads: Json<Vec<Thread>>, removed: Vec<ThreadId> },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetParams {
+    pub thread_id: ThreadId,
+    /// How many messages at most, newest first in choosing and oldest first in the answer.
+    #[serde(default, skip_serializing_if = "none")]
+    pub limit: Option<usize>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub max_bytes: Option<usize>,
+    /// Present when a person opens it, rather than a client that only looks.
+    #[serde(default, skip_serializing_if = "none")]
+    pub open: Option<Open>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Open {
+    /// The conversation it replaces on screen, whose events stop.
+    #[serde(default, skip_serializing_if = "none")]
+    pub previous: Option<ThreadId>,
+    #[serde(default)]
+    pub mark_read: bool,
+}
+
+/// A conversation as a client opens it: its row, and what it shows.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Snapshot {
+    #[serde(flatten)]
+    pub thread: Thread,
+    #[serde(flatten)]
+    pub shown: Shown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shown {
+    pub messages: Vec<Json<Message>>,
+    /// Where the page before this one ends, `null` when these are the first messages.
+    pub messages_before: Option<MessageId>,
+    pub turns: Vec<Turn>,
+    pub commands: Vec<Command>,
+    #[serde(default)]
+    pub opened: Opened,
+}
+
+/// What waits on a person in the conversation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Opened {
+    pub permissions: Vec<Permission>,
+    pub questions: Vec<Question>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateParams {
+    pub project_id: ProjectId,
+    pub provider_id: String,
+    pub account_id: AccountId,
+    #[serde(default, skip_serializing_if = "none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub speed: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub permission_mode: Option<PermissionMode>,
+    /// The caller hears its events at once, without opening it.
+    #[serde(default)]
+    pub subscribe: bool,
+}
+
+/// What to change. An absent field stays as it is, a `null` one goes back to the provider's default.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateParams {
+    pub thread_id: ThreadId,
+    #[serde(default, skip_serializing_if = "none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub account_id: Option<AccountId>,
+    #[serde(default, skip_serializing_if = "none", with = "given")]
+    pub model: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "none", with = "given")]
+    pub effort: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "none", with = "given")]
+    pub speed: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub permission_mode: Option<PermissionMode>,
+}
+
+/// Tells a field that is `null` from one that is absent.
+mod given {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer, T: Serialize>(value: &Option<Option<T>>, to: S) -> Result<S::Ok, S::Error> {
+        value.as_ref().unwrap_or(&None).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<Option<T>>, D::Error> {
+        Option::deserialize(from).map(Some)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveParams {
+    pub thread_id: ThreadId,
+    /// Absent archives it; `false` brings it back.
+    #[serde(default, skip_serializing_if = "none")]
+    pub archived: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinParams {
+    pub thread_id: ThreadId,
+    #[serde(default, skip_serializing_if = "none")]
+    pub pinned: Option<bool>,
+}
+
+events! {
+    Updated = "thread.updated", |_| Everyone;
+    Created = "thread.created", |_| Everyone;
+    Removed = "thread.removed", |_| Everyone;
+    LoadChanged = "thread.load", |_| Everyone;
+    ProgressChanged = "thread.progress", |_| Everyone;
+    CommandsChanged = "thread.commands", |event| Watchers(event.thread_id);
+}
+
+/// A row changed. It carries the row as written, so that it is serialised once for the journal and the clients.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Updated(pub Json<Thread>);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Created(pub Json<Thread>);
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Removed {
+    pub thread_id: ThreadId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadChanged {
+    pub thread_id: ThreadId,
+    pub load: Load,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressChanged {
+    pub thread_id: ThreadId,
+    pub progress: Progress,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandsChanged {
+    pub thread_id: ThreadId,
+    pub commands: Vec<Command>,
+}

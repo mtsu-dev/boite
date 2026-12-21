@@ -1,0 +1,73 @@
+//! `boite`: one program for the core, the host of its agents, and the commands that talk to them.
+
+use anyhow::{Context, Result, bail};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    thread::available_parallelism,
+};
+use tokio::runtime::Builder;
+
+const USAGE: &str = "\
+Usage: boite <command>
+
+  core [--port <n>]   runs the core of the data folder (BOITE_DATA_DIR)
+  host <folder>       runs the agents of a core, which starts it itself
+  echo                an agent that repeats what it is told, for the tests";
+
+fn main() -> ExitCode {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let done = match args[..] {
+        ["core", ref options @ ..] => core(options),
+        ["host", folder] => host(Path::new(folder)),
+        ["echo"] => {
+            agents::echo::run();
+            Ok(())
+        }
+        _ => Err(anyhow::anyhow!(USAGE)),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn core(options: &[&str]) -> Result<()> {
+    let mut port = None;
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        match *option {
+            "--port" => {
+                port = Some(options.next().context("--port needs a number")?.parse().context("--port needs a number")?)
+            }
+            unknown => bail!("unknown option {unknown}\n\n{USAGE}"),
+        }
+    }
+    let threads = available_parallelism().map_or(2, usize::from).min(4);
+    let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
+    runtime.block_on(boite_core::server::run(&data_dir()?, &env::current_exe()?, port))
+}
+
+fn host(folder: &Path) -> Result<()> {
+    Builder::new_current_thread().enable_all().build()?.block_on(host::server::run(folder))
+}
+
+/// Not the folder of the current Boite: this core writes another journal.
+fn data_dir() -> Result<PathBuf> {
+    if let Some(folder) = env::var_os("BOITE_DATA_DIR") {
+        return Ok(folder.into());
+    }
+    let home = env::home_dir().context("this user has no home folder: set BOITE_DATA_DIR")?;
+    Ok(match env::consts::OS {
+        "windows" => {
+            env::var_os("LOCALAPPDATA").map_or_else(|| home.join("AppData/Local"), PathBuf::from).join("Boite3")
+        }
+        "macos" => home.join("Library/Application Support/Boite3"),
+        _ => env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from).join("boite3"),
+    })
+}

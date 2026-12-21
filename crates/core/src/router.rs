@@ -1,0 +1,137 @@
+//! From the name of a method to the function that answers it.
+//!
+//! A domain registers its methods in a `routes` function, each in the kind that fits:
+//!
+//! - [`Routes::read`] answers from the journal. The answer takes its place among the events: the caller hears
+//!   everything that happened after it and nothing it already tells.
+//! - [`Routes::write`] changes the journal. The answer leaves when the change is true, after its events.
+//! - [`Routes::call`] does anything slow: a process, the network, a large file. The answer leaves when it is ready.
+//!
+//! The first two are quick by contract, for the other requests of the client wait behind them.
+
+use crate::{
+    App, Caller,
+    error::{Error, Result, log},
+    hub::{ClientId, Frame, To},
+    store::{Tx, View},
+    stub,
+};
+use api::{Method, Request};
+use serde::Serialize;
+use serde_json::value::{RawValue, to_raw_value};
+use std::{
+    collections::HashMap,
+    panic::{AssertUnwindSafe, catch_unwind},
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub struct Routes(HashMap<&'static str, Route>);
+
+type Run = Box<dyn Fn(&Call) -> Result<()> + Send + Sync>;
+
+struct Route {
+    callers: api::Callers,
+    run: Run,
+}
+
+/// One request, and who waits for its answer.
+struct Call<'a> {
+    app: &'static App,
+    caller: Caller,
+    client: ClientId,
+    id: Box<RawValue>,
+    params: Option<&'a RawValue>,
+}
+
+/// What a slow method works with.
+#[derive(Clone, Copy)]
+pub struct Ctx {
+    pub app: &'static App,
+    pub caller: Caller,
+}
+
+impl Routes {
+    pub fn read<M: Method>(&mut self, run: fn(&View, M::Params) -> Result<M::Answer>) {
+        self.open::<M>(|_, _, _| Ok(()), run);
+    }
+
+    /// A read with something to do first: `before` runs just ahead of the moment the answer shows.
+    pub fn open<M: Method>(
+        &mut self,
+        before: fn(&'static App, ClientId, &M::Params) -> Result<()>,
+        run: fn(&View, M::Params) -> Result<M::Answer>,
+    ) {
+        self.add::<M>(move |call, params| {
+            before(call.app, call.client, &params)?;
+            let (view, slot) = View::open(call.app, call.caller, |hub| hub.reserve(call.client))?;
+            slot.fill(call.frame(&run(&view, params)));
+            Ok(())
+        });
+    }
+
+    pub fn write<M: Method>(&mut self, run: fn(&mut Tx, M::Params) -> Result<M::Answer>) {
+        self.add::<M>(move |call, params| {
+            call.app.write_for(call.caller, Some(call.client), |tx| {
+                let answer = run(tx, params)?;
+                tx.answer = Some(call.frame(&Ok(answer)));
+                Ok(())
+            })
+        });
+    }
+
+    pub fn call<M: Method, F>(&mut self, run: fn(Ctx, M::Params) -> F)
+    where
+        F: Future<Output = Result<M::Answer>> + Send + 'static,
+    {
+        self.add::<M>(move |call, params| {
+            let (app, client, id) = (call.app, call.client, call.id.clone());
+            let work = run(Ctx { app, caller: call.caller }, params);
+            tokio::spawn(async move {
+                let answer = Frame::answer(&id, &work.await);
+                app.hub.lock().send(To::Client(client), answer);
+            });
+            Ok(())
+        });
+    }
+
+    fn add<M: Method>(&mut self, run: impl Fn(&Call, M::Params) -> Result<()> + Send + Sync + 'static) {
+        let run = Box::new(move |call: &Call| {
+            let params = serde_json::from_str(call.params.map_or("{}", RawValue::get));
+            run(call, params.map_err(|error| Error::Invalid(format!("{}: {error}", M::NAME)))?)
+        });
+        let known = self.0.insert(M::NAME, Route { callers: M::CALLERS, run });
+        assert!(known.is_none(), "{} is registered twice", M::NAME);
+    }
+}
+
+impl Call<'_> {
+    fn frame(&self, result: &Result<impl Serialize>) -> Frame {
+        Frame::answer(&self.id, result)
+    }
+}
+
+impl App {
+    /// Answers one request of a client.
+    pub fn dispatch(&'static self, caller: Caller, client: ClientId, request: Request) {
+        let id = request.id.unwrap_or_else(|| to_raw_value(&()).expect("null"));
+        let call = Call { app: self, caller, client, id, params: request.params };
+        let started = Instant::now();
+        let done = match self.routes.0.get(&*request.method) {
+            Some(route) if !caller.may(route.callers) => {
+                Err(Error::Unauthorized(format!("{} is not for you to call.", request.method)))
+            }
+            // A bug in one method is an error for whoever called it, not the end of the connection.
+            Some(route) => tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
+                .unwrap_or_else(|_| Err(Error::Internal(anyhow::anyhow!("{} panicked", request.method)))),
+            None => stub::answer(&request.method)
+                .map(|answer| self.hub.lock().send(To::Client(client), call.frame(&Ok(answer)))),
+        };
+        if let Err(error) = done {
+            self.hub.lock().send(To::Client(client), call.frame(&Err::<(), _>(error)));
+        }
+        if started.elapsed() > Duration::from_millis(50) {
+            log!("slow: {} held its client for {:?}", request.method, started.elapsed());
+        }
+    }
+}

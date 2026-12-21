@@ -1,0 +1,279 @@
+//! Who is connected and what they hear, and what is known only while the core runs.
+//!
+//! One lock guards it all, and a change commits under it. That is what keeps a client right: it hears every event
+//! that follows an answer, and none that the answer already told.
+
+use crate::error::Error;
+use api::{
+    Audience, Event, MessageId, ThreadId,
+    messages::{Part, Text, Thinking},
+    threads::{Load, Progress},
+};
+use bytes::Bytes;
+use parking_lot::{Mutex, MutexGuard};
+use serde::Serialize;
+use serde_json::value::RawValue;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    io::Write,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
+};
+use tokio::sync::{mpsc, oneshot};
+
+/// A client that lets this much pile up is not keeping up. It is disconnected, and starts over from an answer.
+const BEHIND: usize = 32 << 20;
+
+pub type ClientId = u64;
+
+#[derive(Default)]
+pub struct Hub(Mutex<State>);
+
+impl Hub {
+    pub fn lock(&self) -> MutexGuard<'_, State> {
+        self.0.lock()
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    live: Arc<Live>,
+    clients: HashMap<ClientId, Client>,
+    joined: ClientId,
+}
+
+struct Client {
+    outbox: Outbox,
+    watched: HashSet<ThreadId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum To {
+    Audience(Audience),
+    Client(ClientId),
+}
+
+impl State {
+    pub fn live(&self) -> &Arc<Live> {
+        &self.live
+    }
+
+    /// Views keep what they saw: only what one of them still holds is copied.
+    pub fn live_mut(&mut self) -> &mut Live {
+        Arc::make_mut(&mut self.live)
+    }
+
+    pub fn emit<E: Event>(&mut self, event: &E) {
+        self.send(To::Audience(event.audience()), Frame::event(event));
+    }
+
+    pub fn send(&mut self, to: To, frame: Frame) {
+        self.clients.retain(|id, client| {
+            let hears = match to {
+                To::Audience(Audience::Everyone) => true,
+                To::Audience(Audience::Watchers(thread)) => client.watched.contains(&thread),
+                To::Client(one) => one == *id,
+            };
+            !hears || client.outbox.push(frame.clone())
+        });
+    }
+
+    /// Keeps the place of an answer that is being written: whatever is sent after this comes after it.
+    pub fn reserve(&mut self, client: ClientId) -> Slot {
+        let (slot, frame) = oneshot::channel();
+        if let Some(client) = self.clients.get(&client) {
+            let _ = client.outbox.items.send(Item::Later(frame));
+        }
+        Slot(slot)
+    }
+
+    pub fn join(&mut self) -> (ClientId, Outgoing) {
+        let (items, rest) = mpsc::unbounded_channel();
+        let waiting = Arc::<AtomicUsize>::default();
+        self.joined += 1;
+        self.clients.insert(
+            self.joined,
+            Client { outbox: Outbox { items, waiting: waiting.clone() }, watched: HashSet::new() },
+        );
+        (self.joined, Outgoing { items: rest, slot: None, waiting })
+    }
+
+    pub fn leave(&mut self, client: ClientId) {
+        self.clients.remove(&client);
+    }
+
+    /// The core ends: nobody hears anything more.
+    pub fn close(&mut self) {
+        self.clients.clear();
+    }
+
+    pub fn watch(&mut self, client: ClientId, thread: ThreadId) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.watched.insert(thread);
+        }
+    }
+
+    pub fn unwatch(&mut self, client: ClientId, thread: ThreadId) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.watched.remove(&thread);
+        }
+    }
+
+    pub fn is_watched(&self, thread: ThreadId) -> bool {
+        self.clients.values().any(|client| client.watched.contains(&thread))
+    }
+}
+
+/// What is known only while the core runs, by conversation.
+#[derive(Clone, Debug, Default)]
+pub struct Live(HashMap<ThreadId, Arc<Running>>);
+
+/// A conversation at work.
+#[derive(Clone, Debug, Default)]
+pub struct Running {
+    pub progress: Option<Progress>,
+    pub load: Option<Load>,
+    /// Parts of a message that are ahead of the journal, by place: text that is still being written, the output of a
+    /// call that still runs. They are shown over what the journal has.
+    pub parts: BTreeMap<(MessageId, usize), Part>,
+}
+
+impl Live {
+    pub fn get(&self, thread: ThreadId) -> Option<&Running> {
+        self.0.get(&thread).map(|running| &**running)
+    }
+
+    pub fn threads(&self) -> impl Iterator<Item = ThreadId> {
+        self.0.keys().copied()
+    }
+
+    pub fn edit(&mut self, thread: ThreadId) -> &mut Running {
+        Arc::make_mut(self.0.entry(thread).or_default())
+    }
+
+    pub fn clear(&mut self, thread: ThreadId) {
+        self.0.remove(&thread);
+    }
+}
+
+impl Running {
+    /// The parts of one message that are ahead of the journal, in order.
+    pub fn parts_of(&self, message: MessageId) -> impl Iterator<Item = (usize, &Part)> {
+        self.parts.range((message, 0)..=(message, usize::MAX)).map(|((_, index), part)| (*index, part))
+    }
+
+    /// Adds to a text that is being written.
+    pub fn append(&mut self, message: MessageId, index: usize, more: &str) {
+        if let Some(Part::Text(Text { text, .. }) | Part::Thinking(Thinking { text, .. })) =
+            self.parts.get_mut(&(message, index))
+        {
+            text.push_str(more);
+        }
+    }
+}
+
+/// One message for a client, written once however many receive it.
+#[derive(Clone, Debug)]
+pub struct Frame(Bytes);
+
+impl Frame {
+    pub fn event<E: Event>(event: &E) -> Self {
+        Self::new(format_args!(r#"{{"jsonrpc":"2.0","method":"{}","params":"#, E::NAME), event)
+    }
+
+    pub fn answer(id: &RawValue, result: &Result<impl Serialize, Error>) -> Self {
+        match result {
+            Ok(answer) => Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"result":"#), answer),
+            Err(error) => {
+                if let Error::Internal(error) = error {
+                    crate::error::log!("{error:?}");
+                }
+                Self::new(format_args!(r#"{{"jsonrpc":"2.0","id":{id},"error":"#), &error.problem())
+            }
+        }
+    }
+
+    fn new(start: std::fmt::Arguments, value: &impl Serialize) -> Self {
+        let mut text = Vec::with_capacity(256);
+        write!(text, "{start}").expect("memory takes every write");
+        serde_json::to_writer(&mut text, value).expect("what crosses the wire serialises");
+        text.push(b'}');
+        Self(text.into())
+    }
+
+    pub fn bytes(self) -> Bytes {
+        self.0
+    }
+}
+
+struct Outbox {
+    items: mpsc::UnboundedSender<Item>,
+    waiting: Arc<AtomicUsize>,
+}
+
+enum Item {
+    Now(Frame),
+    Later(oneshot::Receiver<Frame>),
+}
+
+impl Outbox {
+    /// `false` once the client is gone or too far behind.
+    fn push(&self, frame: Frame) -> bool {
+        let waiting = self.waiting.fetch_add(frame.0.len(), Relaxed);
+        waiting < BEHIND && self.items.send(Item::Now(frame)).is_ok()
+    }
+}
+
+/// The place of an answer among the frames of a client.
+pub struct Slot(oneshot::Sender<Frame>);
+
+impl Slot {
+    pub fn fill(self, frame: Frame) {
+        // The client may have left in the meantime.
+        let _ = self.0.send(frame);
+    }
+}
+
+/// The frames of one client, for the task that sends them.
+pub struct Outgoing {
+    items: mpsc::UnboundedReceiver<Item>,
+    /// An answer that everything after it waits for.
+    slot: Option<oneshot::Receiver<Frame>>,
+    waiting: Arc<AtomicUsize>,
+}
+
+impl Outgoing {
+    /// The next frame, or `None` when there will be no other. Giving up on it loses nothing.
+    pub async fn next(&mut self) -> Option<Frame> {
+        loop {
+            if self.is_behind() {
+                return None;
+            }
+            if let Some(slot) = &mut self.slot {
+                let frame = slot.await;
+                self.slot = None;
+                if let Ok(frame) = frame {
+                    return Some(frame);
+                }
+            }
+            match self.items.recv().await? {
+                Item::Now(frame) => {
+                    self.waiting.fetch_sub(frame.0.len(), Relaxed);
+                    return Some(frame);
+                }
+                Item::Later(slot) => self.slot = Some(slot),
+            }
+        }
+    }
+
+    pub fn is_behind(&self) -> bool {
+        self.waiting.load(Relaxed) >= BEHIND
+    }
+
+    /// Whether [`next`](Self::next) has nothing left to give, ever.
+    pub fn is_closed(&self) -> bool {
+        self.is_behind() || self.items.is_closed() && self.items.is_empty() && self.slot.is_none()
+    }
+}

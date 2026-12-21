@@ -1,0 +1,209 @@
+//! A core for one test, and what tests do with it.
+
+use api::{
+    Event, Json, Method, ThreadId, TurnId, accounts, code,
+    messages::{self, Message, Part},
+    projects,
+    threads::{self, Thread},
+    turns::{self, Turn},
+};
+use client::{Client, Events, Told};
+use serde::de::DeserializeOwned;
+use std::{
+    fs,
+    io::{Read, Write},
+    net::TcpStream,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::atomic::{AtomicU32, Ordering::Relaxed},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::{Child, Command},
+    time::timeout,
+};
+
+/// Longer than anything here takes, even on a busy machine.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A folder that goes with the test.
+pub struct Folder(PathBuf);
+
+impl Folder {
+    pub fn new() -> Self {
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let folder =
+            std::env::temp_dir().join(format!("boite-it-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
+        fs::create_dir_all(folder.join("project")).unwrap();
+        Self(folder)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A core that runs, and a client of it.
+pub struct Core {
+    process: Child,
+    url: String,
+    token: String,
+    pub client: Client,
+    pub events: Events,
+}
+
+impl Core {
+    pub async fn start(folder: &Folder) -> Self {
+        Self::start_with(folder, []).await
+    }
+
+    /// With variables of its own, which its agents have too.
+    pub async fn start_with(folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_boite"))
+            .args(["core", "--port", "0"])
+            .env("BOITE_DATA_DIR", folder.path().join("data"))
+            .env("BOITE_ECHO", "1")
+            .envs(env)
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
+        let ready = timeout(PATIENCE, lines.next_line())
+            .await
+            .expect("a core starts at once")
+            .unwrap()
+            .expect("it says it is ready");
+        let url = ready.strip_prefix("boite-core ready ").unwrap().to_string();
+        let record = fs::read_to_string(folder.path().join("data/core.json")).unwrap();
+        let token = serde_json::from_str::<serde_json::Value>(&record).unwrap()["token"].as_str().unwrap().to_string();
+        let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
+        Self { process, url, token, client, events }
+    }
+
+    pub async fn call<M: Method>(&self, params: M::Params) -> M::Answer {
+        self.client.call::<M>(&params).await.unwrap_or_else(|problem| panic!("{}: {problem:?}", M::NAME))
+    }
+
+    /// The next event of a kind that satisfies `wanted`. Those before it are gone.
+    pub async fn hear<E: Event + DeserializeOwned>(&mut self, mut wanted: impl FnMut(&E) -> bool) -> E {
+        let heard = async {
+            loop {
+                let told = self.events.next().await.expect("the core still runs");
+                if told.is::<E>() {
+                    let event = told.read::<E>().unwrap();
+                    if wanted(&event) {
+                        return event;
+                    }
+                }
+            }
+        };
+        timeout(PATIENCE, heard).await.unwrap_or_else(|_| panic!("no {} came", E::NAME))
+    }
+
+    /// Everything that was said until now.
+    pub fn heard(&mut self) -> Vec<Told> {
+        std::iter::from_fn(|| self.events.try_next()).collect()
+    }
+
+    /// A conversation with the test agent, whose events this client hears.
+    pub async fn thread(&self, folder: &Folder) -> Thread {
+        self.thread_with(folder, "echo").await
+    }
+
+    /// The same with another agent.
+    pub async fn thread_with(&self, folder: &Folder, provider: &str) -> Thread {
+        let path = folder.path().join("project").to_string_lossy().into_owned();
+        let project = self.call::<projects::Add>(projects::AddParams { path, name: None }).await;
+        let accounts = self.call::<accounts::List>(api::Empty {}).await;
+        let account = accounts.into_iter().find(|account| account.provider_id == provider).unwrap();
+        let params = serde_json::json!({ "projectId": project.id, "providerId": provider, "accountId": account.id, "subscribe": true });
+        self.call::<threads::Create>(serde_json::from_value(params).unwrap()).await.read().unwrap()
+    }
+
+    pub async fn prompt(&self, thread_id: ThreadId, prompt: &str) -> Turn {
+        let params = turns::StartParams {
+            thread_id,
+            prompt: prompt.into(),
+            attachments: vec![],
+            expected_selection_version: None,
+            client_request_id: None,
+        };
+        self.call::<turns::Start>(params).await
+    }
+
+    pub async fn finished(&mut self, turn: TurnId) -> Turn {
+        self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
+    }
+
+    pub async fn messages(&self, thread_id: ThreadId) -> Vec<Message> {
+        let params = messages::ListParams { thread_id, before: None, after: None, limit: Some(100), max_bytes: None };
+        self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()
+    }
+
+    /// The text of the last message of a conversation.
+    pub async fn last_words(&self, thread: ThreadId) -> String {
+        self.messages(thread).await.last().map_or_else(String::new, |message| words(&message.parts))
+    }
+
+    /// Ends the core as a crash would, and leaves everything else.
+    pub async fn crash(mut self) {
+        self.process.kill().await.unwrap();
+    }
+
+    /// Ends the core, the host and the agents.
+    pub async fn stop(mut self) {
+        assert!(shut_down(&self.url, &self.token), "the core takes the order");
+        assert!(timeout(PATIENCE, self.process.wait()).await.expect("it ends").unwrap().success());
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        // A test that failed leaves no agent behind.
+        if self.process.try_wait().is_ok_and(|ended| ended.is_none()) {
+            shut_down(&self.url, &self.token);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+}
+
+fn shut_down(url: &str, token: &str) -> bool {
+    let Ok(mut stream) = TcpStream::connect(url.trim_start_matches("http://")) else { return false };
+    let request =
+        format!("POST /shutdown HTTP/1.1\r\nHost: boite\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n");
+    let mut answer = [0; 12];
+    stream.write_all(request.as_bytes()).is_ok() && stream.read_exact(&mut answer).is_ok() && answer.ends_with(b"202")
+}
+
+/// Everything the text parts of a message say.
+pub fn words(parts: &[Json<Part>]) -> String {
+    let texts = parts.iter().filter_map(|part| match part.read().unwrap() {
+        Part::Text(text) => Some(text.text),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[tokio::test]
+async fn a_stranger_is_turned_away() {
+    let folder = Folder::new();
+    let core = Core::start(&folder).await;
+    assert!(Client::connect(&core.url, "not the token", "stranger").await.is_err());
+    struct Nothing;
+    impl Method for Nothing {
+        const NAME: &'static str = "nothing.such";
+        const CALLERS: api::Callers = api::OWNER;
+        type Params = api::Empty;
+        type Answer = api::Empty;
+    }
+    assert_eq!(core.client.call::<Nothing>(&api::Empty {}).await.unwrap_err().code, code::UNKNOWN_METHOD);
+    core.stop().await;
+}

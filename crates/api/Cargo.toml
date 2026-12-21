@@ -1,0 +1,23 @@
+[package]
+name = "boite-api"
+description = "What crosses a wire: ids, records, methods and events."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "api"
+
+[features]
+# Ids bind to SQL parameters as text. Only the core asks for it.
+sql = ["dep:rusqlite"]
+
+[dependencies]
+getrandom.workspace = true
+rusqlite = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

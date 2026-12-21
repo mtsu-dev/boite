@@ -1,0 +1,105 @@
+//! The core of Boite: what it knows, what it does, and what it tells its clients.
+//!
+//! A client calls a method. The [`router`] hands it to the function of its domain, which reads the journal through a
+//! [`View`](store::View) or changes it through a [`Tx`](store::Tx). What a change says to the clients goes through
+//! the [`hub`] when it commits. Agents run in the `host` process, and [`turns`] follows them.
+//!
+//! The map of the whole and the rules of the house: `docs/internals/rust.md`.
+
+mod accounts;
+mod asks;
+mod error;
+mod hub;
+mod messages;
+mod projects;
+mod providers;
+mod router;
+pub mod server;
+mod settings;
+mod store;
+mod stub;
+mod threads;
+mod turns;
+
+use api::{Callers, ThreadId};
+use host::Host;
+use hub::Hub;
+use parking_lot::Mutex;
+use providers::Providers;
+use router::Routes;
+use std::path::{Path, PathBuf};
+use store::Store;
+use turns::Sessions;
+
+/// The core. There is one a process, it lives as long as the process does, and everything borrows it.
+pub struct App {
+    /// The data folder.
+    pub dir: PathBuf,
+    /// This very program, which also is the host and the test agent.
+    program: PathBuf,
+    store: Store,
+    hub: Hub,
+    host: Host,
+    routes: Routes,
+    providers: Providers,
+    sessions: Mutex<Sessions>,
+}
+
+impl App {
+    /// Opens the data folder `dir` and takes back whatever still runs from before.
+    pub async fn open(dir: &Path, program: &Path) -> anyhow::Result<&'static Self> {
+        std::fs::create_dir_all(dir)?;
+        let store = Store::open(&dir.join("boite.db")).map_err(error::Error::into_anyhow)?;
+        let (host, survivors) = Host::connect(dir, program).await?;
+        let app: &'static Self = Box::leak(Box::new(Self {
+            dir: dir.into(),
+            program: program.into(),
+            store,
+            hub: Hub::default(),
+            host,
+            routes: routes(),
+            providers: Providers::load(program),
+            sessions: Mutex::default(),
+        }));
+        app.write(accounts::seed).map_err(error::Error::into_anyhow)?;
+        turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        Ok(app)
+    }
+}
+
+/// Every method, by domain.
+fn routes() -> Routes {
+    let mut routes = Routes::default();
+    accounts::routes(&mut routes);
+    asks::routes(&mut routes);
+    messages::routes(&mut routes);
+    projects::routes(&mut routes);
+    providers::routes(&mut routes);
+    settings::routes(&mut routes);
+    threads::routes(&mut routes);
+    turns::routes(&mut routes);
+    routes
+}
+
+/// Who asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    /// The core itself.
+    Core,
+    /// Whoever holds the owner's token.
+    Owner,
+    /// A phone or a browser the owner paired.
+    Device,
+    /// The agent of a conversation.
+    Agent(ThreadId),
+}
+
+impl Caller {
+    fn may(self, callers: Callers) -> bool {
+        match self {
+            Self::Core | Self::Owner => true,
+            Self::Device => callers & api::DEVICE != 0,
+            Self::Agent(_) => callers & api::AGENT != 0,
+        }
+    }
+}

@@ -1,0 +1,56 @@
+//! What crosses a wire: ids, records, methods and events. Types, and nothing that runs.
+//!
+//! A method is declared once, in the file of its domain, and the core, the command line and the app
+//! all use that one declaration:
+//!
+//! ```ignore
+//! methods! {
+//!     /// One conversation with its latest messages.
+//!     Get = "threads.get" (GetParams) -> Snapshot, DEVICE | AGENT;
+//! }
+//!
+//! routes.read::<threads::Get>(get);                       // the core answers it
+//! let page = client.call::<threads::Get>(params).await?;  // a client asks for it
+//! ```
+//!
+//! Until the Svelte client is gone the contract is `packages/contracts`: a type here must serialise to
+//! what the type of the same name accepts there.
+
+mod call;
+mod id;
+mod json;
+mod time;
+mod wire;
+
+pub mod accounts;
+pub mod core;
+pub mod messages;
+pub mod permissions;
+pub mod projects;
+pub mod providers;
+pub mod questions;
+pub mod scheduler;
+pub mod settings;
+pub mod threads;
+pub mod turns;
+
+pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};
+pub use id::{AccountId, MessageId, ProjectId, QuestionId, RequestId, ThreadId, TurnId, random};
+pub use json::{Json, merge, none};
+pub use time::Time;
+pub use wire::{Incoming, Problem, Request, close, code};
+
+/// The version of the conversation between a client and a core.
+pub const PROTOCOL: u32 = 2;
+
+/// Parameters of a method that takes none, and the payload of an event that says only that it happened.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Empty {}
+
+/// The answer of a method that only had to do something: `{"ok":true}`.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Done {
+    ok: bool,
+}
+
+pub const DONE: Done = Done { ok: true };

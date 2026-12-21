@@ -1,0 +1,329 @@
+//! What is said in a conversation: messages, made of parts.
+
+use crate::{
+    AGENT,
+    Audience::Watchers,
+    DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
+    call::{events, methods},
+    none,
+    questions::{QuestionAnswer, QuestionOption},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Message {
+    #[serde(flatten)]
+    pub head: Head,
+    pub parts: Vec<Json<Part>>,
+}
+
+/// A message without what it says. The journal keeps it apart from the parts.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Head {
+    pub id: MessageId,
+    pub thread_id: ThreadId,
+    pub turn_id: TurnId,
+    pub role: Role,
+    pub state: MessageState,
+    pub created_at: Time,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Role {
+    User,
+    Assistant,
+    System,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MessageState {
+    Streaming,
+    Complete,
+    Error,
+}
+
+/// One block of a message. A page may carry a light copy of it: a field named `*Deferred` says what was left
+/// out, and the methods below fetch it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum Part {
+    Text(Text),
+    Thinking(Thinking),
+    Tool(Tool),
+    Image(File),
+    File(File),
+    Permission {
+        request_id: RequestId,
+        tool_name: String,
+        decision: Option<Decision>,
+        #[serde(default, skip_serializing_if = "none")]
+        unanswered: Option<bool>,
+    },
+    Question {
+        question_id: QuestionId,
+        text: String,
+        options: Vec<QuestionOption>,
+        allow_text: bool,
+        multiple: bool,
+        /// Absent while it waits, `null` once skipped.
+        #[serde(default, skip_serializing_if = "none")]
+        answer: Option<Option<QuestionAnswer>>,
+        #[serde(default, skip_serializing_if = "none")]
+        r#async: Option<bool>,
+    },
+    Compaction {
+        trigger: Trigger,
+        pre_tokens: Option<u64>,
+        post_tokens: Option<u64>,
+        #[serde(default, skip_serializing_if = "none")]
+        summary: Option<String>,
+    },
+    Notice {
+        notice: Value,
+        detail: String,
+    },
+    Error {
+        message: String,
+    },
+    /// A kind this build has no type for. The journal keeps its text, only [`Json::read`] ends up here.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Text {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub sent_from: Option<SentFrom>,
+    /// How many letters a page left out.
+    #[serde(default, skip_serializing_if = "none")]
+    pub omitted: Option<u64>,
+    /// What a client attached to the text and reads back itself: a quoted element of a page, a move notice.
+    #[serde(flatten)]
+    pub more: Map<String, Value>,
+}
+
+impl From<String> for Part {
+    fn from(text: String) -> Self {
+        Self::Text(Text { text, ..Text::default() })
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Thinking {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub started_at: Option<Time>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub finished_at: Option<Time>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub omitted: Option<u64>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub text_deferred: Option<bool>,
+}
+
+/// A call an agent made, and what came of it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tool {
+    pub tool_id: String,
+    pub name: String,
+    pub input: Value,
+    /// The input as it streams in, before it parses.
+    #[serde(default, skip_serializing_if = "none")]
+    pub input_text: Option<String>,
+    pub output: Option<String>,
+    pub status: ToolStatus,
+    #[serde(default, skip_serializing_if = "none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<Document>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub started_at: Option<Time>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub finished_at: Option<Time>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub input_deferred: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub output_deferred: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub documents_deferred: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolStatus {
+    #[default]
+    Running,
+    Done,
+    Error,
+    Denied,
+}
+
+/// Something a call produced that is shown as itself rather than as text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Document {
+    Diff { path: String, old_text: String, new_text: String },
+    Markdown { title: Option<String>, text: String },
+    Image { mime_type: String, data: String, alt: Option<String> },
+}
+
+/// An image or a file sent with a prompt, its bytes in base64.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct File {
+    pub mime_type: String,
+    pub data: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub alt: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub data_deferred: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub bytes: Option<u64>,
+}
+
+/// What a client sends beside a prompt.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Attachment {
+    Image { mime_type: String, data: String, name: Option<String> },
+    File { mime_type: String, data: String, name: Option<String> },
+}
+
+/// Which client a prompt was typed in.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SentFrom {
+    pub client: String,
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub language: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Decision {
+    Allow,
+    Deny,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Trigger {
+    Auto,
+    Manual,
+}
+
+methods! {
+    /// Messages of a conversation, older or newer than one of them.
+    List = "messages.list" (ListParams) -> Page, DEVICE | AGENT;
+    /// A whole tool call, for a card whose page copy was light.
+    ToolPart = "messages.toolPart" (ToolParams) -> ToolAnswer, DEVICE | AGENT;
+    ToolOutput = "messages.toolOutput" (ToolParams) -> ToolOutputAnswer, DEVICE | AGENT;
+    ThinkingText = "messages.thinking" (PartParams) -> ThinkingAnswer, DEVICE | AGENT;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListParams {
+    pub thread_id: ThreadId,
+    #[serde(default)]
+    pub before: Option<MessageId>,
+    #[serde(default)]
+    pub after: Option<MessageId>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
+}
+
+/// A run of messages, oldest first. `before` and `after` name where the next page starts, `null` at an end.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub messages: Vec<Json<Message>>,
+    pub before: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub after: Option<Option<MessageId>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolParams {
+    pub thread_id: ThreadId,
+    pub message_id: MessageId,
+    pub tool_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolAnswer {
+    pub part: Json<Part>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolOutputAnswer {
+    pub output: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartParams {
+    pub thread_id: ThreadId,
+    pub message_id: MessageId,
+    pub part_index: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ThinkingAnswer {
+    pub text: String,
+}
+
+events! {
+    Started = "message.started", |event| Watchers(event.0.head.thread_id);
+    /// Text added at the end of a text or thinking part.
+    Delta = "message.delta", |event| Watchers(event.thread_id);
+    /// A part appeared, or changed as a whole.
+    PartChanged = "message.part", |event| Watchers(event.thread_id);
+    Completed = "message.completed", |event| Watchers(event.thread_id);
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Started(pub Message);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Delta {
+    pub thread_id: ThreadId,
+    pub message_id: MessageId,
+    pub part_index: usize,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartChanged {
+    pub thread_id: ThreadId,
+    pub message_id: MessageId,
+    pub part_index: usize,
+    pub part: Json<Part>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Completed {
+    pub thread_id: ThreadId,
+    pub message_id: MessageId,
+    pub state: MessageState,
+}

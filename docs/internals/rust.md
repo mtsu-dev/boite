@@ -1,0 +1,154 @@
+# The Rust core
+
+Boite is moving from a Bun core and a Svelte interface to one native program.
+This page is the map of `crates/` and the rules its code follows. The
+TypeScript core still ships, and nothing here replaces it yet.
+
+The new core speaks the contract of `packages/contracts`, so the current
+interface and the phones connect to it unchanged. It keeps its own journal in
+its own data folder and never opens the one of the current Boite.
+
+```sh
+cargo run -p boite-cli -- core     # BOITE_UI_DIR=packages/ui/dist serves the interface, BOITE_ECHO=1 adds the test agent
+cargo test --workspace             # the whole program at work, in seconds
+cargo clippy --workspace --all-targets
+bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
+```
+
+## Map
+
+| Crate | What it holds |
+| --- | --- |
+| `api` | What crosses the wire: ids, records, methods and events, one file a domain |
+| `agents` | One codec for each agent protocol: lines in, events out. No process, no file, no clock |
+| `host` | The process that owns the agents, so that they outlive the core, and the client that talks to it |
+| `core` | What Boite knows, does and tells its clients, one module a domain |
+| `client` | A connection to a core, for the commands, the app and the tests |
+| `cli` | The program, `boite`, and the tests that run all of it |
+
+A crate depends on those above it, never on one below. Logic that needs no
+journal is a crate or a module of its own, tested without the rest.
+
+## One request
+
+A frame arrives, `router` finds the method by name, checks who calls and runs
+the function its domain registered, in one of three kinds:
+
+| Kind | For | The answer leaves |
+| --- | --- | --- |
+| `routes.read` | the journal at one moment (`View`) | in its place among the events: the client hears all that came after, and nothing the answer already tells |
+| `routes.write` | one change of the journal (`Tx`) | when the change is true, after its events |
+| `routes.call` | a process, the network, a large file | when it is ready |
+
+Reads and writes run where they are called and borrow what they need. They hold
+the other requests of that client, so they take milliseconds. Above 50 the log
+says so. Anything slower is a `call`.
+
+## One change
+
+`Tx` is a transaction. Everything a change implies happens at its commit, and
+nothing does if it fails:
+
+1. the rows are written;
+2. what is known only while the core runs moves (`tx.live`);
+3. the clients hear the events (`tx.emit`), then each changed row once, then
+   the caller has its answer;
+4. the world is acted on (`tx.then`): a process starts, a file goes.
+
+The core can stop between 3 and 4. An effect therefore never carries the only
+copy of what has to be done: it wakes something that reads the journal.
+
+## The journal
+
+One SQLite file, one writer, a few readers. A record is a row with its `id` and
+its JSON document in the shape the clients receive. A list leaves the database
+as the text that was stored. What a query filters on is a column generated from
+the document (`schema.sql`).
+
+- A new field of a record is a field of its struct with `#[serde(default)]`. It
+  needs no migration.
+- `Row::written` tells the clients about a changed row. A handler never emits a
+  row's event itself.
+- A message is a row, its parts are others. A part is stored twice when it is
+  large: `head` as a page shows it, `body` whole and compressed, read only when
+  someone opens it.
+
+## A turn
+
+`turns::start` writes the turn and `pump` begins it when its conversation is
+free. What the agent has to be told waits in the `commands` table (`tell`), and
+a bell wakes the task of that conversation (`turns/session.rs`). The task gives
+each command to the codec, commits what that changes, then writes to the agent.
+The other way, it reads what the agent wrote at most every 16 ms, has the codec
+turn the lines into events, and applies them in one change (`turns/run.rs`).
+
+The row in `runs` says how much of the agent's output the journal has and what
+the codec needs to go on. A core that starts again asks the host which agents
+still run and continues from that byte. Text that only grows is not worth a
+write: the host keeps it until the journal has it.
+
+## Adding something
+
+- **A method**: declare it in `api/src/<domain>.rs`, write its function in
+  `core/src/<domain>.rs`, register it in the `routes` of that file. Remove its
+  line from `stub.rs`. Say who may call it, as `packages/contracts/src/access.ts`
+  does.
+- **An event**: a payload in the domain's `events!`, with who hears it.
+- **An agent**: a file in `agents` with `launch`, `open` and a `Codec`, and its
+  arms in `Protocol`. Tests replay lines recorded from the real program.
+- **A platform difference**: `host/src/os/`. Nothing else names an operating
+  system.
+
+## House rules
+
+The code is read far more than it is written, by people and by agents who see
+one file at a time. It should look like one person wrote it on a good day.
+
+**Say it once, plainly**
+
+- A name is the word a person would use: `Turn`, `tell`, `lost`. No `Manager`,
+  `Service`, `Helper`, `Utils`, `do_`, `handle_`, `process_`.
+- A file starts with what it is for. A comment gives a reason or a trap, never
+  what the next line does.
+- One way to do each thing. Before adding a second, change the first.
+
+**Keep it small**
+
+- A function does one thing and fits on a screen, about 40 lines. A file holds
+  one subject, about 400. Past that, look for the second subject.
+- No code for later: no option nobody sets, no trait with one implementation,
+  no layer that only forwards, no wrapper around a library that is already good.
+- A feature that costs more than it gives is a question for the owner, not a
+  thing to port by habit. The TypeScript core is the reference for what happens,
+  never for how.
+- Fifty lines beat a dependency, a good dependency beats five hundred. Its
+  licence must allow commercial use.
+
+**Let the types carry it**
+
+- A state that makes no sense cannot be written: an enum rather than two
+  booleans, an id type rather than a string.
+- `match` on our own enums has no catch-all arm where a new case must be thought
+  of.
+- `?` sends our own faults to the log. `refuse!` is for the person: a sentence
+  that says what they can do. No `unwrap` outside tests, and `expect` says why it
+  cannot fail.
+
+**Spend nothing at rest**
+
+- Nothing polls. A task waits for an event or for the one moment it is due.
+- Synchronous until something has to wait. No lock is held across an `await`, no
+  channel stands where a call would do.
+- Work is proportional to what changed, never to what exists.
+- A number in a pull request comes with its command and its date.
+
+**Test what a person would notice**
+
+- A behaviour is tested through the program, on the wire, in `cli/tests/it`,
+  with the test agent. Each test has its own folder and its own core.
+- A real agent is tested with no account and no network: the `Stage` of
+  `cli/tests/it/stage` is a model that says what the test wrote, behind the HTTP
+  API that agent calls. Its test skips itself, and says so, where the agent is
+  not installed.
+- A codec, a parser or a calculation has unit tests, by cases.
+- A test waits for an event, never for a delay.

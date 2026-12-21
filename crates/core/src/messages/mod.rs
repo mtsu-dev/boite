@@ -1,0 +1,207 @@
+//! Messages: written part by part, read by the page.
+//!
+//! A part is kept twice when it is large: the [light copy](light) that a page shows, and the whole of it, compressed.
+
+mod light;
+
+use crate::{
+    error::{Error, Result},
+    router::Routes,
+    store::{Db, Tx, View},
+};
+use agents::Prompt;
+use api::{
+    Json, MessageId, ThreadId, TurnId, merge,
+    messages::{
+        Attachment, Completed, File, Head, List, ListParams, Message, MessageState, Page, Part, PartChanged, Started,
+        Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolParams, ToolPart,
+    },
+};
+use rusqlite::Params;
+
+/// How many messages a page has when nobody says.
+const PAGE: usize = 40;
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<List>(|view, asked| page(view, &asked));
+    routes.read::<ToolPart>(|view, asked| Ok(ToolAnswer { part: Json::new(&call(view, &asked)?) }));
+    routes.read::<ToolOutput>(|view, asked| match call(view, &asked)? {
+        Part::Tool(tool) => Ok(ToolOutputAnswer { output: tool.output }),
+        _ => Ok(ToolOutputAnswer { output: None }),
+    });
+    routes.read::<ThinkingText>(|view, asked| match whole(view, asked.message_id, asked.part_index)? {
+        Part::Thinking(thinking) => Ok(ThinkingAnswer { text: thinking.text }),
+        _ => Err(Error::NotFound("There is no reasoning there.".into())),
+    });
+}
+
+/// Where a part is: the place of its message in the journal, then its own in the message.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Place {
+    pub message: i64,
+    pub index: usize,
+}
+
+/// Adds a message at the end of its conversation. Gives its place in the journal.
+pub fn add(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<i64> {
+    let message = tx.insert("INSERT INTO messages (data) VALUES (?1)", [serde_json::to_string(&head)?])?;
+    let parts =
+        parts.iter().enumerate().map(|(index, part)| put(tx, Place { message, index }, part)).collect::<Result<_>>()?;
+    tx.emit(&Started(Message { head, parts }));
+    Ok(message)
+}
+
+/// Writes a part, new or not. Gives the copy that a page shows.
+pub fn put(tx: &mut Tx, Place { message, index }: Place, part: &Part) -> Result<Json<Part>> {
+    let light = light::copy(part);
+    let whole = light.as_ref().map(|_| zstd::encode_all(&*serde_json::to_vec(part)?, 3)).transpose()?;
+    let shown = Json::new(light.as_ref().unwrap_or(part));
+    let sql = "INSERT INTO parts (message, idx, head, body) VALUES (?1, ?2, ?3, ?4)
+               ON CONFLICT DO UPDATE SET head = excluded.head, body = excluded.body";
+    tx.execute(sql, (message, index as i64, shown.text(), whole))?;
+    Ok(shown)
+}
+
+/// Changes a part that is there, and tells those who see it.
+pub fn edit(tx: &mut Tx, place: Place, change: impl FnOnce(&mut Part)) -> Result<()> {
+    let head = head(tx, place.message)?;
+    let mut part = read(tx, "message = ?1 AND idx = ?2", (place.message, place.index as i64))?;
+    change(&mut part);
+    let part = put(tx, place, &part)?;
+    tx.emit(&PartChanged { thread_id: head.thread_id, message_id: head.id, part_index: place.index, part });
+    Ok(())
+}
+
+/// Nothing more comes in this message.
+pub fn close(tx: &mut Tx, message: i64, state: MessageState) -> Result<()> {
+    let head = Head { state, ..head(tx, message)? };
+    tx.execute("UPDATE messages SET data = ?2 WHERE seq = ?1", (message, serde_json::to_string(&head)?))?;
+    tx.emit(&Completed { thread_id: head.thread_id, message_id: head.id, state });
+    Ok(())
+}
+
+fn head(db: &Db, message: i64) -> Result<Head> {
+    let data = db.one::<String>("SELECT data FROM messages WHERE seq = ?1", [message])?;
+    Ok(serde_json::from_str(&data.ok_or_else(|| Error::missing("message", message))?)?)
+}
+
+/// The last messages of a conversation, or those on one side of a message, as many as fit.
+pub fn page(view: &View, asked: &ListParams) -> Result<Page> {
+    let limit = asked.limit.unwrap_or(PAGE);
+    let place = |id: Option<MessageId>| match id {
+        Some(id) => view
+            .one::<i64>("SELECT seq FROM messages WHERE id = ?1", [id])?
+            .ok_or_else(|| Error::missing("message", id))
+            .map(Some),
+        None => Ok(None),
+    };
+    let (sql, from) = match (place(asked.after)?, place(asked.before)?) {
+        (Some(after), _) => {
+            ("SELECT seq, id, data FROM messages WHERE thread = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3", after)
+        }
+        (None, before) => (
+            "SELECT seq, id, data FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
+            before.unwrap_or(i64::MAX),
+        ),
+    };
+    let found =
+        view.all(sql, (asked.thread_id, from, limit as i64 + 1), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+
+    let (mut messages, mut last, mut bytes, mut more) = (vec![], None, 0, false);
+    for (seq, id, data) in found {
+        let message = shown(view, asked.thread_id, seq, id, data)?;
+        bytes += message.text().len();
+        if messages.len() == limit || (!messages.is_empty() && bytes > asked.max_bytes.unwrap_or(usize::MAX)) {
+            more = true;
+            break;
+        }
+        messages.push(message);
+        last = Some(id);
+    }
+    let next = last.filter(|_| more);
+    if asked.after.is_some() {
+        return Ok(Page { messages, before: None, after: Some(next) });
+    }
+    messages.reverse();
+    Ok(Page { messages, before: next, after: None })
+}
+
+/// A message as a page shows it: what the journal has, under what is still being written.
+fn shown(view: &View, thread: ThreadId, seq: i64, id: MessageId, data: String) -> Result<Json<Message>> {
+    let mut parts =
+        view.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [seq], |row| row.get::<_, String>(0))?;
+    for (index, part) in view.live.get(thread).into_iter().flat_map(|running| running.parts_of(id)) {
+        let part = Json::new(part).text().to_string();
+        match parts.get_mut(index) {
+            Some(place) => *place = part,
+            None => parts.push(part),
+        }
+    }
+    Ok(Json::trusted(merge(&data, &format!(r#"{{"parts":[{}]}}"#, parts.join(",")))))
+}
+
+/// The whole of a part, whatever its page copy leaves out.
+fn whole(db: &Db, message: MessageId, index: usize) -> Result<Part> {
+    read(db, "message = (SELECT seq FROM messages WHERE id = ?1) AND idx = ?2", (message, index as i64))
+}
+
+/// The whole of a call. While it runs, the clients know more of it than the journal.
+fn call(view: &View, asked: &ToolParams) -> Result<Part> {
+    let running = view.live.get(asked.thread_id);
+    let mut live = running.into_iter().flat_map(|running| running.parts_of(asked.message_id)).map(|(_, part)| part);
+    match live.find(|part| matches!(part, Part::Tool(tool) if tool.tool_id == asked.tool_id)) {
+        Some(part) => Ok(part.clone()),
+        None => read(
+            view,
+            "message = (SELECT seq FROM messages WHERE id = ?1) AND head ->> 'toolId' = ?2",
+            (asked.message_id, &asked.tool_id),
+        ),
+    }
+}
+
+fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
+    let sql = format!("SELECT head, body FROM parts WHERE {which}");
+    let found = db.all(&sql, params, |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?)))?.pop();
+    let (head, body) = found.ok_or_else(|| Error::NotFound("This part of the message is gone.".into()))?;
+    Ok(match body {
+        Some(body) => serde_json::from_slice(&zstd::decode_all(&*body)?)?,
+        None => serde_json::from_str(&head)?,
+    })
+}
+
+/// The calls of a message and their places, whole for those that still run.
+pub fn calls(db: &Db, message: i64) -> Result<Vec<(usize, Tool)>> {
+    let sql = "SELECT idx, head FROM parts WHERE message = ?1 AND head ->> 'type' = 'tool'";
+    let found = db.all(sql, [message], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+    found.into_iter().map(|(index, head)| Ok((index as usize, serde_json::from_str(&head)?))).collect()
+}
+
+/// What a person sent, as parts.
+pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
+    let file = |mime_type, data, name| File { mime_type, data, name, alt: None, data_deferred: None, bytes: None };
+    let attached = attachments.into_iter().map(|attachment| match attachment {
+        Attachment::Image { mime_type, data, name } => Part::Image(file(mime_type, data, name)),
+        Attachment::File { mime_type, data, name } => Part::File(file(mime_type, data, name)),
+    });
+    std::iter::once(Part::from(text)).chain(attached).collect()
+}
+
+/// The prompt of a turn, read back from its first message.
+pub fn prompt(db: &Db, turn: TurnId) -> Result<Prompt> {
+    let message = db.one::<i64>("SELECT min(seq) FROM messages WHERE turn = ?1", [turn])?.unwrap_or_default();
+    let count = db.one::<i64>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default();
+    let mut prompt = Prompt::default();
+    for index in 0..count {
+        match read(db, "message = ?1 AND idx = ?2", (message, index))? {
+            Part::Text(Text { text, .. }) => prompt.text += &text,
+            Part::Image(File { mime_type, data, name, .. }) => {
+                prompt.attachments.push(Attachment::Image { mime_type, data, name })
+            }
+            Part::File(File { mime_type, data, name, .. }) => {
+                prompt.attachments.push(Attachment::File { mime_type, data, name })
+            }
+            _ => {}
+        }
+    }
+    Ok(prompt)
+}
