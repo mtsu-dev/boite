@@ -217,7 +217,8 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     return value;
   };
   const opened = async (surface: PanelSurface): Promise<void> => {
-    const { shown } = await client.call('panel.open', { threadId, surface });
+    const { boiteosParams } = await families();
+    const { shown } = await client.call('panel.open', { threadId, surface, ...boiteosParams(io.env) });
     print([`shown: ${shown ? 'yes' : 'no, nobody is watching this thread; it is queued on its panel'}`], { shown });
   };
 

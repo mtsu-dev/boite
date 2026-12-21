@@ -429,6 +429,13 @@ export function browserTabFor<T extends Pick<AgentBrowserTab, 'url' | 'active'>>
  * names what is missing when it cannot, such as no Chromium-based browser found.
  */
 export interface AgentBrowserStatus { live: boolean; tabs: AgentBrowserTab[]; available: boolean; reason?: string }
+/**
+ * The BoiteOS thread and project an agent runs in, as its environment names
+ * them. The `boite` CLI sends them with its browser and panel calls, so the
+ * core opens the agent's own `http://localhost:<port>/` in that thread's
+ * network. They decide nothing else; a name the core cannot use is dropped.
+ */
+export interface BoiteosThread { thread: string; project: string }
 export interface BrowserRpcMethods {
   /**
    * A frame of one of the conversation's agent tabs, the active one without
@@ -464,7 +471,8 @@ export interface BrowserRpcMethods {
    * closing the browser's own dialog would: the site then offers its other ways.
    */
   'browser.remotePasskeyCancel': { params: { threadId: string; requestId: string }; result: { ok: true } };
-  'browser.command': { params: { threadId: string; tabId?: string; action: BrowserAction }; result: BrowserReply };
+  /** `boiteos` counts from an agent only: where the localhost addresses of its conversation lead from then on. */
+  'browser.command': { params: { threadId: string; tabId?: string; action: BrowserAction; boiteos?: BoiteosThread }; result: BrowserReply };
   /**
    * Owner only: copies the sign-ins of one of the desktop's browser profiles
    * into the same profile of this machine's agent browser, which is made here
