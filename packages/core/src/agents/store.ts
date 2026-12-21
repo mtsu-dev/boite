@@ -15,6 +15,7 @@ import { AgentEntrustments } from './entrust.ts';
 import { ResidentAgents } from './resident.ts';
 import { AgentRoutines } from './routines.ts';
 import { AgentTriggers } from './triggers.ts';
+import { AgentRemote } from './remote.ts';
 import { AgentMailboxes } from './mail/mailboxes.ts';
 import { AgentProjects } from './projects.ts';
 import { AgentNewSessions } from './new-session.ts';
@@ -92,6 +93,8 @@ export class AgentStore {
   readonly resident: ResidentAgents;
   readonly routines: AgentRoutines;
   readonly triggers: AgentTriggers;
+  /** Outside agents that reach a mochi over MCP (remote.ts). */
+  readonly remote: AgentRemote;
   /** Its mailboxes, which Mail triggers read (mail/mailboxes.ts). */
   readonly mail: AgentMailboxes;
   readonly records: AgentsRepository;
@@ -131,6 +134,7 @@ export class AgentStore {
   constructor(readonly core: Core) {
     this.records = new AgentsRepository(core.journal); this.resident = new ResidentAgents(core, this.records); this.routines = new AgentRoutines(core);
     this.triggers = new AgentTriggers(core);
+    this.remote = new AgentRemote(core);
     this.mail = new AgentMailboxes(core, this, core.mailOptions);
     this.pictures = new AgentPictures(core.dataDir, () => this.records.list('profile').map(agent => agent.avatar));
     // Stewards became agents with projects; their grants have nothing left to grant.
@@ -791,6 +795,7 @@ export class AgentStore {
       routines: routines.filter(r => mine(r.agentId)),
       triggers: this.records.list('trigger').filter(t => mine(t.agentId)),
       mailboxes: this.mail.list().filter(m => mine(m.agentId)),
+      remoteAccesses: this.remote.list(own),
       status: profiles.map(agent => this.status(agent, sessions, routines)),
       watches: profiles.filter(agent => own !== null || desk === undefined || agent.id === desk).flatMap(agent => this.#watchesOf(agent.id)),
       accountGrants: own ? [] : this.resident.grants(),
@@ -851,6 +856,12 @@ export function registerPersistentAgents(core: Core): void {
   core.router.register('agents.mail.disconnect', p => store.mail.disconnect(p));
   core.router.register('agents.mail.models', p => store.mail.models(p));
   core.router.register('agents.trigger.rotateSecret', (p, ctx) => store.triggers.rotateSecret(p, ctx.connection.encrypted === true));
+  // Owner only but `notice`, which a mochi sends from its own conversation (access.ts).
+  core.router.register('agents.remote.save', (p, ctx) => store.remote.save(p, ctx.connection.encrypted === true));
+  core.router.register('agents.remote.rotateToken', (p, ctx) => store.remote.rotateToken(p, ctx.connection.encrypted === true));
+  core.router.register('agents.remote.remove', p => store.remote.remove(p));
+  core.router.register('agents.remote.testNotice', p => store.remote.testNotice(p));
+  core.router.register('agents.remote.notice', p => store.remote.notice(p));
   core.router.register('agents.watch', p => store.watch(p));
   core.router.register('agents.event', (p, ctx) => store.outsideEvent(p, ctx.connection));
   core.router.register('agents.limits.set', p => store.setLimits(p));

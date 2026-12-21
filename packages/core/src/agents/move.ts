@@ -600,6 +600,7 @@ export class BotMoves {
         for (const routine of this.#store.records.list('routine').filter(r => r.agentId === agent.id)) this.#store.records.remove('routine', routine.id);
         for (const session of this.#store.records.list('session').filter(s => s.agentId === agent.id)) this.#store.records.remove('session', session.id);
         this.#store.triggers.removeForAgent(agent.id);
+        this.#store.remote.removeForAgent(agent.id);
         this.#store.mail.removeForAgent(agent.id);
         this.#store.records.remove('profile', agent.id);
       });

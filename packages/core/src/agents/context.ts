@@ -188,6 +188,8 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
     { name: 'Projects', text: projects },
     // Only once another mochi exists: the block of a mochi alone stays as it was.
     { name: 'Mochis', text: store.roster.text(agent), quiet: true },
+    // Only once the mochi has an enabled remote access: a block without one stays as it was.
+    { name: 'Remote access', text: store.remote.contextLine(agent), quiet: true },
     { name: 'Mochi guide', text: guided ? '' : unguidedMochiGuide(mochiSkills(core.dataDir, message => core.log('warn', message)), core.settings.get().boiteInstructions) },
   ];
   const fingerprints = Object.fromEntries(sections.filter(({ text, quiet }) => text || !quiet).map(({ name, text, fingerprint }) => [name, digest(fingerprint ?? text)]));
