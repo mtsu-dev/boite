@@ -99,7 +99,7 @@
   const ownerId = $derived(machines.find(machine => machine.store === store)?.id);
   const retainKey = $derived(openId && ownerId ? JSON.stringify([ownerId, openId]) : null);
   // A thread just opened, a first message's new one included, brings its row into view: at the narrowest window it
-  // could land under the fold. Check on the next animation frame and skip rows already inside scrollRoot.
+  // could land under the fold. `nearest` leaves a row where it is once it is clear of the stuck head and the foot fade.
   $effect(() => {
     const id = openId, owner = ownerId;
     if (!id || !owner) return;
@@ -112,9 +112,6 @@
         if (cancelled || !scrollRoot) return;
         const row = scrollRoot.querySelector<HTMLElement>(`[data-testid=thread-row][data-machine-id="${CSS.escape(owner)}"][data-thread-id="${CSS.escape(id)}"]`);
         if (!row) return;
-        const rootBox = scrollRoot.getBoundingClientRect();
-        const rowBox = row.getBoundingClientRect();
-        if (rootBox.height > 0 && rowBox.top >= rootBox.top && rowBox.bottom <= rootBox.bottom) return;
         row.scrollIntoView?.({ block: 'nearest' });
       });
     });
