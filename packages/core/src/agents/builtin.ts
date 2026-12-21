@@ -230,6 +230,7 @@ export class BuiltinBots {
     });
     for (const routine of this.#store.records.list('routine').filter(r => r.agentId === id)) this.#store.records.remove('routine', routine.id);
     this.#store.triggers.removeForAgent(id);
+    this.#store.remote.removeForAgent(id);
     this.#store.mail.removeForAgent(id);
     const brain = this.#store.resident.brain(id);
     const root = this.#store.resident.brainRoot().path;

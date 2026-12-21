@@ -149,7 +149,7 @@ function countedReport(preview: AgentMovePreview, names: { name: string; machine
   const titles = moveThreadTitles(preview.threadTitles ?? []);
   const remaining = left.threads - titles.length;
   const sample = titles.length ? ` (${listNames(titles)}${remaining > 0 ? ` +${count(remaining)}` : ''})` : '';
-  const removed = [...counted(left.triggers, stays.triggersOne, stays.triggersMany), ...counted(left.mailboxes, stays.mailboxesOne, stays.mailboxesMany)];
+  const removed = [...counted(left.triggers, stays.triggersOne, stays.triggersMany), ...counted(left.mailboxes, stays.mailboxesOne, stays.mailboxesMany), ...counted(left.remote ?? 0, stays.remoteOne, stays.remoteMany)];
   const items = [
     ...(removed.length ? [fill(left.mailboxes > 0 ? stays.removedMail : stays.removed, { items: listNames(removed) })] : []),
     ...counted(left.connectors, stays.connectorsOne, stays.connectorsMany, names),

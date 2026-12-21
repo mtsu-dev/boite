@@ -364,7 +364,7 @@ export class AccountStore {
     const env = this.profileEnv(account, provider);
     if (provider.quirks?.includes('antigravity') === true) Object.assign(env, antigravityCertificates(currentOs(), process.env, existsSync));
     // OpenCode 2's own background compaction follows the thread type, off included; the driver adds the limit once it knows the window.
-    return openCodeBackgroundCompaction(provider.id, effectiveCompaction(this.#core.settings.get(), thread).backgroundCompaction, { ...env, ...(gateway ? subscriptionProxyEnv(this.#core, provider) : {}) });
+    return openCodeBackgroundCompaction(provider.id, effectiveCompaction(this.#core.settings.get(), thread).backgroundCompaction, { ...env, ...(gateway ? subscriptionProxyEnv(this.#core, provider, env) : {}) });
   }
 
   /** The profile's own variables for this account, `{isolationDir}` filled in; reads and writes nothing. */

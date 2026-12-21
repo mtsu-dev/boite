@@ -24,6 +24,7 @@ export * from './codex-computer-use';
 export * from './agents';
 export { moveThreadTitles } from './agent-move';
 export * from './agent-mail';
+export * from './agent-remote';
 export { nextAgentOccurrence } from './agent-schedule';
 export * from './agent-memory';
 export * from './agent-domains';
@@ -287,7 +288,7 @@ export interface RpcEvents extends
 export type RpcEventName = keyof RpcEvents;
 
 export { uploadedFile, UPLOAD_CHUNK_BYTES, uploadChunkBytes, attachmentError, answerAttachmentError, decodedBytes, imageAttachmentBlocker, mediaInputOf } from './attachment-validation.ts';
-export { AUTO_COMPACT_CACHE_SECONDS, AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, DEXTER_URL_EXPECTED, dexterServerUrl, keepLaterFavorites, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
+export { AUTO_COMPACT_CACHE_SECONDS, AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, DEXTER_URL_EXPECTED, dexterServerUrl, keepLaterFavorites, TRUSTED_PROXIES_MAX, trustedProxyEntry, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
 export { checkRpcParams } from './rpc-params.ts';
 export { defaultTitleModel } from './title-models.ts';
 export { ChangeLog, LIST_CHANGES_IDS, listCursorProblem, THREAD_LIST_PAGE_BYTES, ThreadListPages } from './list-changes.ts';

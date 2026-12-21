@@ -1979,6 +1979,95 @@ the mochi in one quiet fact (`mail-sign-in:<mailboxId>:<why>`, one per
 mailbox and reason), instead of an address Google
 would refuse. Renewing the access token goes to the token endpoint and needs
 no port.
+## Remote access
+
+Behind the Nightly experiment `remote-access` (setting `remoteAccess`) and the
+admin policy key `mochiRemoteAccess`, an outside agent, such as a hosted bot,
+talks to one mochi over MCP and hears back by webhook
+(`packages/core/src/agents/remote.ts`). With the experiment off or the key
+`false`, the route answers 404, no notice goes out and saving is refused
+naming the setting or the key; removing stays allowed.
+
+`AgentRemoteAccess` records use the `remote` kind in `agent_entities`, at most
+`AGENT_REMOTE_ACCESSES_MAX` (4) per mochi, with names unique per mochi. A
+record holds the name, `enabled`, `endpointPath` (`/mcp/mochi/<id>`), the
+notify URL, `hasHeader` and `onReply`, and the last call and notice outcomes;
+`configRevision` lets an edit made before a stamped outcome still apply, as
+for triggers. The bearer token (`newToken()`) and the optional notify header
+line stay out of SQLite, in `mochi-remote-secrets.json` under the data
+directory, replaced atomically with mode `0600`
+(`agents/remote-secrets.ts`); the core refuses to read a file with wider
+permissions. Only `agents.remote.save` on creation and
+`agents.remote.rotateToken` return the token, both over an encrypted
+connection (loopback, Tailscale or HTTPS), which setting a header needs too.
+The owner's snapshot lists every access; a mochi's own lists only its
+accesses, each notify URL cut to its origin. Removing an access, or its
+mochi, deletes the record and its log in one transaction, then the secret.
+Moving a mochi to another machine leaves its accesses behind, removed.
+
+- `POST /mcp/mochi/<id>` (`AGENT_REMOTE_ROUTE`) is Streamable HTTP without
+  sessions, JSON answers only. `Authorization: Bearer <token>` is compared in
+  constant time; a missing or wrong one answers 401 with
+  `WWW-Authenticate: Bearer realm="boite"`. An unknown or disabled access, an
+  archived mochi, the experiment off or the policy key `false` answer 404;
+  GET and DELETE 405. Protocol versions 2025-03-26, 2025-06-18 and
+  2025-11-25: `initialize` answers the client's when known, else the newest,
+  and an unknown `MCP-Protocol-Version` header answers 400. Notifications
+  answer 202; batches -32600; other methods -32601. Bodies stop at 256 KiB
+  (413). The server counts refusals like the trigger webhook's (`server.ts`,
+  `strangerAddress`, `Refusals`), behind the owner's trusted proxies too
+  ([server](server.md#trusted-proxies)).
+- At most 60 calls a minute per access (429 with `Retry-After`, kept in
+  memory), and 20 `send_to_mochi` an hour per access (a tool error).
+- `mochi_status`: the name, its state (`idle`, `working`, `paused`,
+  `over-budget` or `archived`) and the last 10 requests of this access.
+- `send_to_mochi` wakes the mochi through `agentRuntime.attempt` as an
+  event labelled `Remote access · <name>`, with a prompt that names the
+  sender as an outside agent, not the owner, and quotes its message. A
+  `request_id` sent again answers the first result and never wakes twice: a
+  durable receipt (`remote-send`, keyed by the access and request id) holds
+  it, and a different message under that id is a tool error. A busy, paused
+  or over-budget mochi keeps one request queued per access, started by the
+  runtime tick once it is free; another while one waits answers `busy`.
+  An inactive mochi answers `refused`.
+- `read_mochi_replies` reads only this access's items, oldest first after a
+  cursor, at most 20 (5 by default), with `more` when others follow. A
+  started request adds a `working` item, then its final one (`done`,
+  `failed` or `stopped`) holding the turn's last assistant message, cut to
+  32,000 characters. The mochi's notices are items too.
+- Each access keeps its last 50 requests and 50 items, a cursor counter and
+  its notice times of the last hour in the journal setting
+  `agents:remote-log:<id>`. After a restart, queued requests wait again and a
+  working one follows its turn, or takes its end at once.
+
+A notice (`agents/remote-notice.ts`) is a `POST` to the notify URL with
+`{ event, mochi, access, requestId?, cursor, at }`, never the reply text, and
+the headers `Content-Type: application/json`, `User-Agent: Boite`,
+`Idempotency-Key: <access id>:<cursor>` and the stored header. `reply` follows a turn
+`send_to_mochi` started when `onReply` is on, `notice` follows
+`boite mochi notice <text> [--access <name>]` (`agents.remote.notice`, from
+the mochi's own conversation only, 1 to 2,000 characters, at most 30 an hour
+per access; without `--access`, every enabled access with a notify URL), and
+`test` is Test notice (`agents.remote.testNotice`, one try). The URL must be
+HTTPS without credentials or fragment. Every address its name resolves to
+must be public (`public-address.ts`: no loopback, private, link-local,
+carrier NAT, multicast or reserved range); the request then goes to the
+checked address, with the name kept for TLS. Redirects are not followed;
+each try stops after 10 s, and network errors, 429 and 5xx are tried again
+after 1 s, 5 s and 30 s. The outcome lands in `lastNotice`.
+`BOITE_REMOTE_NOTICE_ALLOWED_HOSTS` (a comma list of host names) allows those
+hosts over plain HTTP and at private addresses, for tests and a receiver on
+the owner's own network.
+
+The mochi's context has a `Remote access` line while it has enabled
+accesses: their names, that their messages arrive as `Remote access` events
+whose last message is the reply, and `boite mochi notice`.
+
+`packages/core/test/agents-remote.test.ts` drives the route, the ledger and
+the notices on a real core. `tests/contract/remote-access.ts` runs the same
+gate, token, revision, rotation, refusal and removal path on the real core
+and the in-memory client.
+
 ## Budget and limits
 
 A mochi has no run cap: a wake runs as long as any turn, and the thread's own
@@ -2367,7 +2456,10 @@ its own id, thread and conversation:
   triggers are off. Triggers change hands with their id, address and secret;
   mailboxes with their id and reading state (`MergeRecord.mailboxes`), so a
   Mail trigger reads on with no mail lost or repeated, and a lost connection,
-  `agents.mail.*` and `checkMailSource` go to the merged mochi.
+  `agents.mail.*` and `checkMailSource` go to the merged mochi. Remote
+  accesses change hands with their id and token (`MergeRecord.remote`); a name
+  two of them share gets its old mochi's name after it, and more than
+  `AGENT_REMOTE_ACCESSES_MAX` together refuse the merge (`remote`).
 
 The brain is new (`reserveBrain`):
 
@@ -2429,9 +2521,9 @@ undo. `agents.merge.undo` (`{agentId, requestId?}`) is refused with the reason
 in `undo`: an old or the merged mochi was deleted (`gone`), an old one was
 restored by hand (`restored`), the merged one went into another merge
 (`merged-again`), or it is busy, waits on the user or moves (`busy`). Otherwise one transaction gives each
-old mochi back its status, its triggers with their switch, its mailboxes and its
-entrusted threads. What the merged mochi took on since (a
-trigger, a mailbox, an entrusted thread, a desk row) and every fact still
+old mochi back its status, its triggers with their switch, its mailboxes, its
+remote accesses under their names and its entrusted threads. What the merged
+mochi took on since (a trigger, a mailbox, a remote access, an entrusted thread, a desk row) and every fact still
 waiting for it go to `into`, except a Mail trigger, which stays with the
 mailbox it reads. The merged
 mochi is archived with its brain and conversation, `undoneAt` is set and
@@ -2561,7 +2653,8 @@ routines, desk and status only), `agents.brain.get`, `agents.checkpoints`, `agen
 `agents.routine.save|remove`, `agents.watch` on its own desk,
 `agents.session.new` for its own thread, `agents.notebooks.list`,
 `agents.notebook.get|note`, `agents.memory.recall`,
-`agents.settings.read|request` and the `resident.*` methods
+`agents.settings.read|request`, `agents.remote.notice` to its own remote
+accesses and the `resident.*` methods
 (`packages/core/src/access.ts`, each with its reason); `resident.*` reaches
 the projects of another machine through that machine's `groupBots`
 permission. A paired device reads

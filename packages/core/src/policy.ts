@@ -185,7 +185,8 @@ export function parsePolicy(text: string | null, file: string): Parsed {
       case 'pullRequests': values.pullRequests = flag('pullRequests', value); break;
       case 'modelPrices': values.modelPrices = flag('modelPrices', value); break;
       case 'mailTriggers': values.mailTriggers = flag('mailTriggers', value); break;
-      default: problem(key, 'one of analytics, updates, providers, gateway, quotaReads, plugins, mcp, issueReports, dictation, previews, agentBrowser, agentDesktop, network, pullRequests, modelPrices, mailTriggers', 'an unknown key');
+      case 'mochiRemoteAccess': values.mochiRemoteAccess = flag('mochiRemoteAccess', value); break;
+      default: problem(key, 'one of analytics, updates, providers, gateway, quotaReads, plugins, mcp, issueReports, dictation, previews, agentBrowser, agentDesktop, network, pullRequests, modelPrices, mailTriggers, mochiRemoteAccess', 'an unknown key');
     }
   }
   return { values, problems, failedClosed: false };
@@ -237,6 +238,7 @@ const FORBIDS: Record<PolicyKey, string> = {
   pullRequests: 'Pull request reads',
   modelPrices: 'Model price updates',
   mailTriggers: 'Mail triggers',
+  mochiRemoteAccess: 'Remote access to mochis',
 };
 
 /** A provider that is off refuses to start: by the user's switch, or by the admin policy, which no switch overrides. */
@@ -357,6 +359,7 @@ export class PolicyStore {
   pullRequestsOff(): boolean { return this.values.pullRequests === false; }
   modelPricesOff(): boolean { return this.values.modelPrices === false; }
   mailTriggersOff(): boolean { return this.values.mailTriggers === false; }
+  mochiRemoteAccessOff(): boolean { return this.values.mochiRemoteAccess === false; }
 
   /** The settings the policy decides, whatever the user saved: the store reads these over its own. `values` reads an earlier policy. */
   lockedSettings(settings: Settings, values: AdminPolicy = this.values): Partial<Settings> {

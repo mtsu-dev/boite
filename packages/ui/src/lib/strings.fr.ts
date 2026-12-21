@@ -16,6 +16,7 @@ import { fr as agentSettingRequest } from './strings/fr/agentSettingRequest';
 import { fr as decisions } from './strings/fr/decisions';
 import { fr as mailAccess } from './strings/fr/mailAccess';
 import { fr as agentRights } from './strings/fr/agentRights';
+import { fr as agentRemote } from './strings/fr/agentRemote';
 import { fr as remoteBrowser } from './strings/fr/remoteBrowser';
 import { fr as agentBrowser } from './strings/fr/agentBrowser';
 import { fr as devicePanel } from './strings/fr/devicePanel';
@@ -123,6 +124,7 @@ export const fr: Translation = {
   ...decisions,
   ...mailAccess,
   ...agentRights,
+  ...agentRemote,
   ...council,
   ...remoteBrowser,
   ...agentBrowser,

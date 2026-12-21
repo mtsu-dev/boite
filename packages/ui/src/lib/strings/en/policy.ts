@@ -52,7 +52,8 @@ export const strings = {
       pullRequests: 'Pull requests',
       mcp: 'Boite-managed MCP servers',
       modelPrices: 'Model price updates',
-      mailTriggers: 'Mail triggers'
+      mailTriggers: 'Mail triggers',
+      mochiRemoteAccess: 'Remote access to mochis'
     },
     values: {
       on: 'Allowed',

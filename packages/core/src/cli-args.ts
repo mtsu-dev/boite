@@ -203,6 +203,8 @@ export function parse(argv: string[]): Parsed {
     else if (arg === '--text' && parsed.positional[0] === 'answer') parsed.answerText = next();
     // The first word is still as typed here: `mochi`, or the older `bot` and `agent`.
     else if (arg === '--key' && MOCHI_WORDS.has(parsed.positional[0] ?? '')) parsed.key = next();
+    // `mochi notice <text> --access <name>` reads its own option (agents/cli.ts).
+    else if (arg === '--access' && MOCHI_WORDS.has(parsed.positional[0] ?? '') && parsed.positional[1] === 'notice') parsed.positional.push(arg, next());
     // `agents` is the older name of `threads`, normalised after parsing.
     else if (arg === '--tool' && (parsed.positional[0] === 'threads' || parsed.positional[0] === 'agents')) parsed.tool = next();
     else if (arg === '--limit') {

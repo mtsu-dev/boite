@@ -11,6 +11,7 @@
   import AgentRuntimeSettings from './AgentRuntimeSettings.svelte';
   import AgentRoutines from './AgentRoutines.svelte';
   import AgentTriggers from './AgentTriggers.svelte';
+  import AgentRemoteAccess from './AgentRemoteAccess.svelte';
   import AgentBrainEditor from './AgentBrainEditor.svelte';
 
   /**
@@ -75,6 +76,7 @@
           <AgentEditor {view} record={agent} embedded ondone={() => {}} oncancel={() => {}} onnotebook={openNotebook} />
           <AgentRoutines {view} agentId={agent.id} />
           <AgentTriggers {view} agentId={agent.id} />
+          <AgentRemoteAccess {view} agentId={agent.id} />
           <AgentRuntimeSettings {view} {agent} />
         {/if}
       {/key}

@@ -121,6 +121,13 @@ export interface Settings {
   browserBuiltinProfiles?: BrowserBuiltinProfiles;
   /** HTTPS origin served by the reverse proxy, used in phone pairing links. */
   publicUrl?: string | null;
+  /**
+   * The reverse proxies whose `X-Forwarded-For` names the real sender on the
+   * public webhook and remote MCP routes: IP addresses or CIDR ranges, at most
+   * `TRUSTED_PROXIES_MAX`. Missing or empty: none. `BOITE_TRUSTED_PROXIES`
+   * (a comma list) replaces it. Never read for RPC or pairing.
+   */
+  trustedProxies?: string[];
   /** Minutes a Claude process stays warm after a turn. 0 releases it at once. */
   warmProcessMinutes: number;
   /** Bind the RPC to every interface so a phone on the LAN can pair. */
@@ -310,6 +317,12 @@ export interface Settings {
   incidents?: boolean;
   /** HTML apps maintained by a conversation in right panel tabs. Off unless enabled on this machine. */
   panelApps?: boolean;
+  /**
+   * An outside agent reaches one mochi over MCP at `/mcp/mochi/<id>`, and Boite
+   * wakes it back by webhook (docs/internals/mochis.md#remote-access). An
+   * experiment (`remote-access`). Missing reads as off.
+   */
+  remoteAccess?: boolean;
   /**
    * The desktop app of this computer shows "Playing Boite" in the chat apps
    * listening here, Discord and the clients that read its socket

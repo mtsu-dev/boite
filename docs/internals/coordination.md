@@ -331,7 +331,9 @@ reads such letters under their own heading, the sender named
 never authorizes a destructive action, a credential or work outside the
 project it came through. The answer to `boite threads ask` arrives as a letter
 with `origin: 'contact'`, written by the asking core from the contact's
-decision; the agent does not reply to it. The coordination guide mentions
+decision; the agent does not reply to it. When the asking core ended the ask
+itself before any contact decided, that letter carries no `contact`
+([contacts](contacts.md)). The coordination guide mentions
 `boite threads contacts` and `ask` only while the core has a contact.
 
 The coordination guide, and the instructions of the agent a thread is

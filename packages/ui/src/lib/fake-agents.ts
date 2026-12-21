@@ -15,6 +15,7 @@ import { FakeAgentPictures } from './fake-agent-pictures';
 import { fakeWatch, followedWatch, withoutWakes, type AgentRunner, type BotParcel } from './fake-agent-runner';
 import { routineFields, routineRoom } from './fake-agent-routines';
 import { FakeAgentTriggers, triggerWakePrompt } from './fake-agent-triggers';
+import { FakeAgentRemote } from './fake-agent-remote';
 
 export const nextOccurrence = nextAgentOccurrence;
 
@@ -66,6 +67,8 @@ export class FakeAgents {
     ownerOf: threadId => this.ownerOf(threadId),
     mail: this.mail,
   });
+  /** Outside agents' ways into a mochi over MCP (fake-agent-remote.ts). */
+  private remote = new FakeAgentRemote({ profile: id => this.profile(id), changed: () => this.bump(), ownerOf: threadId => this.ownerOf(threadId), enabled: () => this.runner?.remoteAccess?.() ?? true });
   private watches: AgentWatch[] = [];
   private configs = new Map<string, AgentRuntimeConfig>();
   private brains = new Map<string, AgentBrain>();
@@ -336,6 +339,7 @@ export class FakeAgents {
       routines: mine([...this.routines.values()]).sort(byCreation),
       triggers: mine(this.triggers.list()).sort(byCreation),
       mailboxes: mine(this.mail.list()).sort(byCreation),
+      remoteAccesses: this.remote.list(own).sort(byCreation),
       status: profiles.map(agent => this.statusOf(agent)),
       // A removed thread leaves every desk, as the core reads none it cannot find.
       watches: mine(this.watches).filter(w => own !== null || desk === undefined || w.agentId === desk).map(watch => fakeWatch(this.runner, watch)).filter(w => w !== null).sort((a, b) => Number(['done', 'archived'].includes(a.state)) - Number(['done', 'archived'].includes(b.state)) || b.lastActivityAt - a.lastActivityAt),
@@ -384,10 +388,8 @@ export class FakeAgents {
     'agents.routine.remove': p => this.removeRoutine(p),
     'agents.routine.run': p => this.runRoutine(p),
     'agents.checkpoints': () => [],
-    'agents.trigger.save': p => this.triggers.save(p),
-    'agents.trigger.remove': p => this.triggers.remove(p),
-    'agents.trigger.test': p => this.triggers.test(p),
-    'agents.trigger.rotateSecret': p => this.triggers.rotateSecret(p),
+    ...this.triggers.handlers,
+    ...this.remote.handlers,
     'agents.watch': p => this.watch(p),
     'agents.event': p => this.outsideEvent(p),
     'agents.limits.set': p => { this.limits = { paused: p.paused === true }; this.bump(); return { ...this.limits }; },
@@ -457,7 +459,7 @@ export class FakeAgents {
       this.sessions.delete(id);
     }
     for (const [id, routine] of [...this.routines]) if (routine.agentId === agent.id) this.routines.delete(id);
-    for (const store of [this.triggers, this.mail]) store.removeForAgent(agent.id);
+    for (const store of [this.triggers, this.mail, this.remote]) store.removeForAgent(agent.id);
     // As the core, which moves its brain folder out: nothing of the bot stays on the machine it left, its notebooks, open list and desk included.
     for (const store of [this.notebooks, this.openItems, this.domains]) store.forget(agent.id);
     this.watches = this.watches.filter(watch => watch.agentId !== agent.id);
@@ -630,8 +632,7 @@ export class FakeAgents {
       this.sessions.delete(id);
     }
     for (const [id, routine] of [...this.routines]) if (routine.agentId === agent.id) this.routines.delete(id);
-    this.triggers.removeForAgent(agent.id);
-    this.mail.removeForAgent(agent.id);
+    for (const store of [this.triggers, this.mail, this.remote]) store.removeForAgent(agent.id);
     const brain = this.brains.get(agent.id);
     this.brains.set(agent.id, { path: '', instructions: shipped.instructions, memory: '', revision: String(Number(brain?.revision ?? 0) + 1) });
     this.problems.delete(agent.id);
@@ -858,8 +859,7 @@ export class FakeAgents {
       get domains() { return agents.domains; },
       get routines() { return agents.routines; },
       workFolder: (agentId, budget) => this.workFolders.read(agentId, budget),
-      get triggers() { return agents.triggers; },
-      get mail() { return agents.mail; },
+      triggers: agents.triggers, mail: agents.mail, remote: agents.remote,
       get configs() { return agents.configs; },
       get watches() { return agents.watches; },
       set watches(value) { agents.watches = value; },

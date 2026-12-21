@@ -1,12 +1,13 @@
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
-import { BlockList, isIP } from 'node:net';
+import { isIP } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import { markFeature, type PanelSourceSpec } from '@boite/contracts';
 import { maskBody } from './browser/network.ts';
 import { policyIdentity, secretPath, secretText } from './contacts/file-policy.ts';
 import type { Core } from './core.ts';
 import { refused } from './errors.ts';
+import { publicAddress } from './public-address.ts';
 
 markFeature('boite-feature:panel-apps');
 
@@ -21,28 +22,6 @@ function projectPath(path: unknown): path is string {
       && !/~\d|^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)
       && !/^(?:auth|tokens?|passwords?|service[-_]?account|private[-_]?key)(?:\.|$)|\.env$/i.test(part))
     && !secretPath(path);
-}
-
-// Exclude private and special-use networks, including carrier NAT, metadata
-// services, documentation, benchmarks, multicast and IPv6 transition ranges.
-const reserved = new BlockList();
-for (const [network, bits] of [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
-  ['168.63.129.16', 32], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24],
-  ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
-  ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3],
-] as const) reserved.addSubnet(network, bits);
-const unicast = new BlockList();
-unicast.addSubnet('2000::', 3, 'ipv6');
-reserved.addSubnet('2001::', 23, 'ipv6');
-reserved.addSubnet('2001:db8::', 32, 'ipv6');
-reserved.addSubnet('2002::', 16, 'ipv6');
-reserved.addSubnet('3fff::', 20, 'ipv6');
-
-function publicAddress(address: string): boolean {
-  if (isIP(address) === 4) return !reserved.check(address);
-  return isIP(address) === 6 && !address.includes('%')
-    && unicast.check(address, 'ipv6') && !reserved.check(address, 'ipv6');
 }
 
 const hostname = (url: URL) => url.hostname.replace(/^\[|\]$/g, '');

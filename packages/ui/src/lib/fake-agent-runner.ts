@@ -47,6 +47,8 @@ export interface AgentRunner {
   problem?: (agent: AgentProfile, thread: Thread | undefined) => string | null;
   /** Whether the project is active here: present, not archived, not drafts. */
   project?: (projectId: string) => boolean;
+  /** Whether the Remote access experiment is on on this core (`remoteAccess` in its settings). */
+  remoteAccess?: () => boolean;
 }
 
 /** Read local watches from this runner and leave another machine's last report intact. */

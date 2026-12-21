@@ -260,6 +260,52 @@ a webhook's secret reaches only you, and a Mail trigger or a mailbox always
 takes your card. Triggers belong to their machine and are removed when a mochi
 moves to another one.
 
+## Remote access
+
+Remote access lets an outside agent, such as a hosted bot with custom MCP
+connectors, talk to one mochi, and lets Boite call that agent back when a
+reply is ready. It is an experiment: turn on Remote access in Settings,
+Experiments. An administrator's policy can turn it off.
+
+1. Open the mochi's settings. Below Triggers, choose Add remote access, type
+   the name the mochi will call the outside agent (for example Juniper), then
+   Create. A mochi has 4 remote accesses at most.
+2. Copy the MCP server address and the token. Boite shows the token once;
+   Hide token removes it from the screen. In the outside agent's MCP
+   connector settings, paste the address and add the custom header
+   `Authorization: Bearer <token>`.
+3. If the outside agent can be woken by a webhook, paste its address in
+   Notify URL and, when it asks for one, its header line in Notify header
+   (for example `Authorization: Bearer abc`). A stored header shows as Set;
+   Clear, then Save, removes it. Turn on Notify when a reply is ready, then
+   Save.
+4. Use Test notice to send a sample notice. The card shows the last call
+   from the outside agent and the last notice, with the HTTP status when one
+   failed.
+
+The outside agent sends the mochi a request, then reads the reply once the
+mochi has answered; a notice tells it a reply is ready, never what it says.
+It sees only its own requests, their replies and the notes the mochi leaves
+it, never the rest of the mochi's conversation or your messages. The mochi
+treats each request as coming from an outside agent, not from you: it
+follows its instructions and [What it may do](#what-it-may-do), and asks you
+before anything that needs your approval. The mochi can also leave the
+outside agent a note on its own, which wakes it the same way.
+
+Rotate token gives a new token and stops the old one at once. The Enabled
+switch turns an access off without removing it; Remove deletes it with its
+requests and replies. Create an access, rotate its token or set its header
+from the local app or an encrypted connection.
+
+The address must be reachable from the internet. Without a Public HTTPS
+address (Settings, Phone app), the card shows only the path: serve it
+through your own HTTPS reverse proxy, relaying only `/mcp/mochi/` to Boite.
+Behind your own reverse proxy, list its address in `BOITE_TRUSTED_PROXIES`
+(for example `BOITE_TRUSTED_PROXIES=127.0.0.1`) so Boite tells outside agents
+apart: one that keeps sending a wrong token is turned away without blocking
+the others. Remote accesses belong to their machine and are removed when a
+mochi moves to another one.
+
 ## Delegating work
 
 When you allow subagents, the mochi can hand off independent tasks and use
@@ -536,7 +582,8 @@ mochi on the machine the entry stays greyed: a merge takes two or more.
 - It keeps every routine, event trigger (same address and secret),
   connected mailbox and conversation on their desks. A Mail trigger keeps
   its mailbox and reads on from where it was, so no mail is lost or comes
-  twice. A mochi keeps at most 3 mailboxes. Its rights and permission mode are the
+  twice. Remote accesses keep their address and token. A mochi keeps at most 3
+  mailboxes and 4 remote accesses. Its rights and permission mode are the
   strictest of theirs; its daily budget is the sum of theirs, or none if one of
   them had no cap.
 - Their work folders stay where they are and nothing is copied: the merged

@@ -65,7 +65,7 @@ export function assertFakeContactTool(ctx: FakeContext, threadId: string, method
   for (const id of contactHistory(ctx, threadId)) {
     const lastFinished = ctx.threads.get(id)?.turns.findLast(turn => turn.finishedAt !== null)?.finishedAt ?? 0;
     const recent = ctx.letters.get(id)?.some(letter => letter.to.coreId === ctx.identity.coreId && letter.to.threadId === id
-      && (letter.contact !== undefined || letter.origin === 'contact') && (deliveredAt.get(letter) ?? letter.createdAt) >= lastFinished
+      && letter.contact !== undefined && (deliveredAt.get(letter) ?? letter.createdAt) >= lastFinished
       && (letter.status === 'delivered' || letter.status === 'uncertain' || letter.status === 'received' && letter.expiresAt > ctx.now()));
     if (id === bot || contacts?.starts.has(id) || contactToolsHeld(ctx, id) || recent) {
       throw new RpcFailure({ code: RpcErrorCode.Refused, message: contactToolRefusal(method), data: { threadId } });

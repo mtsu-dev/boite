@@ -1,5 +1,5 @@
 import {
-  AGENT_BRAIN_RULES, AGENT_DAILY_BUDGET, AGENT_NOTEBOOKS_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
+  AGENT_BRAIN_RULES, AGENT_DAILY_BUDGET, AGENT_NOTEBOOKS_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX, AGENT_REMOTE_ACCESSES_MAX, distinctRemoteName,
   agentFaceAvatar, domainRulesLines, mergedAgentRights, mergedInstructions, mergedRole, mergedRulesFile, nextAgentOccurrence, notebookName, RpcErrorCode, rulesTogether, spentAgentRoutine, strictestPermissionMode,
   type AgentAccountGrant, type AgentBrain, type AgentEntrustment, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams,
   type AgentMergePlan, type AgentMergeProblem, type AgentMergeResult, type AgentMergeUndoBlock, type AgentProfile, type AgentRecord, type AgentRoutine,
@@ -8,6 +8,7 @@ import {
 import { RpcFailure } from './client';
 import { fakeCountBudget, type FakeCountBudget } from './fake-agent-move';
 import type { FakeAgentMailboxes } from './fake-agent-mail';
+import type { FakeAgentRemote } from './fake-agent-remote';
 import type { FakeAgentTriggers } from './fake-agent-triggers';
 import type { FakeDomains } from './fake-client/domains';
 import type { FakeNotebooks } from './fake-client/notebooks';
@@ -41,6 +42,7 @@ interface FakeMerge {
   from: { agentId: string; name: string; status: 'active' | 'paused' }[];
   triggers: { id: string; agentId: string; enabled: boolean }[];
   mailboxes: { id: string; agentId: string }[];
+  remote: { id: string; agentId: string; name: string }[];
   entrusted: { threadId: string; agentId: string }[];
   /** The desk threads it took over: one it follows besides these goes to `into` on undo. */
   follows: string[];
@@ -58,6 +60,7 @@ export interface FakeMergeHost {
   workFolder(agentId: string, budget: FakeCountBudget): { path: string; work: WorkFolderCount | null };
   readonly triggers: FakeAgentTriggers;
   readonly mail: FakeAgentMailboxes;
+  readonly remote: FakeAgentRemote;
   readonly configs: Map<string, AgentRuntimeConfig>;
   watches: AgentWatch[];
   entrusted: AgentEntrustment[];
@@ -156,7 +159,7 @@ export class FakeAgentMerges {
     const rights = mergedAgentRights(olds.map(agent => agent.rights));
     const problems: AgentMergeProblem[] = [];
     for (const list of AGENT_RIGHTS_LISTS) if ((rights?.[list].length ?? 0) > AGENT_RIGHTS_LINES_MAX) problems.push({ kind: 'rights', list, lines: rights![list].length, max: AGENT_RIGHTS_LINES_MAX });
-    const counts = { notebooks: [books.length, AGENT_NOTEBOOKS_MAX], routines: [routines.filter(routine => !spentAgentRoutine(routine.from)).length, AGENT_ROUTINES_MAX], triggers: [triggers.length, AGENT_TRIGGERS_MAX], mailboxes: [h.mail.list().filter(box => order.includes(box.agentId)).length, AGENT_MAILBOXES_MAX] } as const;
+    const counts = { notebooks: [books.length, AGENT_NOTEBOOKS_MAX], routines: [routines.filter(routine => !spentAgentRoutine(routine.from)).length, AGENT_ROUTINES_MAX], triggers: [triggers.length, AGENT_TRIGGERS_MAX], mailboxes: [h.mail.list().filter(box => order.includes(box.agentId)).length, AGENT_MAILBOXES_MAX], remote: [h.remote.list().filter(access => order.includes(access.agentId)).length, AGENT_REMOTE_ACCESSES_MAX] } as const;
     for (const [kind, [count, max]] of Object.entries(counts) as [keyof typeof counts, readonly [number, number]][]) if (count > max) problems.push({ kind, count, max });
     // Even with each one's own in its notebook, what they share may not fit.
     if (rules.length > RULES_MAX) problems.push({ kind: 'rules', characters: rules.length, max: RULES_MAX });
@@ -249,6 +252,14 @@ export class FakeAgentMerges {
     for (const trigger of layout.triggers) h.triggers.handOver(trigger.id, agent.id, trigger.enabled && h.profile(trigger.agentId).status === 'active');
     const mailboxes = h.mail.list().filter(box => order.includes(box.agentId)).map(box => ({ id: box.id, agentId: box.agentId }));
     for (const box of mailboxes) h.mail.handOver(box.id, agent.id);
+    // Remote accesses keep their token; a name two of them share takes its old mochi's name after it.
+    const remote = h.remote.list().filter(access => order.includes(access.agentId)).sort(byCreation).map(access => ({ id: access.id, agentId: access.agentId, name: access.name }));
+    const names = new Set<string>();
+    for (const access of remote) {
+      const name = distinctRemoteName(access.name, h.profile(access.agentId).name, names);
+      names.add(name.toLowerCase());
+      h.remote.handOver(access.id, agent.id, name);
+    }
     const desk = new Map<string, AgentWatch>();
     for (const watch of h.watches) if (order.includes(watch.agentId) && !desk.has(watch.threadId)) desk.set(watch.threadId, { ...structuredClone(watch), agentId: agent.id });
     h.watches.push(...desk.values());
@@ -263,7 +274,7 @@ export class FakeAgentMerges {
     }
     this.#merges.set(agent.id, {
       at, agentId: agent.id, into: into.id, from: layout.olds.map(old => ({ agentId: old.id, name: old.name, status: old.status === 'paused' ? 'paused' : 'active' })),
-      triggers, mailboxes, entrusted, follows: [...desk.keys()],
+      triggers, mailboxes, remote, entrusted, follows: [...desk.keys()],
     });
     if (agent.status === 'active') h.wake(agent.id, MERGE_PROMPT, 'event', 'Just merged');
     h.bump();
@@ -306,6 +317,10 @@ export class FakeAgentMerges {
       const owner = record.mailboxes.find(entry => entry.id === box.id)?.agentId ?? record.into;
       h.mail.handOver(box.id, owner);
       owners.set(box.id, owner);
+    }
+    for (const access of h.remote.list(null).filter(entry => entry.agentId === agentId)) {
+      const before = record.remote.find(entry => entry.id === access.id);
+      h.remote.handOver(access.id, before?.agentId ?? record.into, before?.name ?? access.name);
     }
     for (const trigger of h.triggers.list().filter(entry => entry.agentId === agentId)) {
       const before = record.triggers.find(entry => entry.id === trigger.id);

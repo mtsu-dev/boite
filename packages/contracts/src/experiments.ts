@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'panel-apps', 'dexter-pointer'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'session-import', 'device-stream', 'work-details', 'design', 'codex-computer-use', 'raw-audio', 'decisions-note', 'project-categories', 'incidents', 'panel-apps', 'remote-access', 'dexter-pointer'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -71,6 +71,8 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   // A private register of incidents per project, off until the owner turns it on (docs/internals/incidents.md).
   incidents: 'nightly',
   'panel-apps': 'nightly',
+  // An outside agent reaches one mochi over MCP and hears back by webhook (docs/internals/mochis.md#remote-access).
+  'remote-access': 'nightly',
   'dexter-pointer': 'dev',
   'project-categories': 'nightly',
 };
@@ -91,6 +93,7 @@ export const EXPERIMENT_SETTINGS = {
   'codex-computer-use': 'codexComputerUse',
   incidents: 'incidents',
   'panel-apps': 'panelApps',
+  'remote-access': 'remoteAccess',
   'dexter-pointer': 'dexterPointer',
   'decisions-note': 'decisionsNote',
 } as const satisfies Partial<Record<ExperimentId, keyof Settings>>;

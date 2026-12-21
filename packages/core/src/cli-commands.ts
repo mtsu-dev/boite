@@ -127,6 +127,8 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
   mochi trigger-test <trigger-id>
                                  wake once with a sample event
   mochi mail [<action>]          its mailboxes, Mail plans (boite mochi mail help)
+  mochi notice <text> [--access <name>]
+                                 a note its remote accesses' outside agents read
   mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled, check (a command: wake only when it prints something new) and apart (true: a pass apart prepares it, you hear only what it found)
   mochi checkpoints [routine]    what the passes of routines run apart left: the
                                  last of each, or the last few of one routine
