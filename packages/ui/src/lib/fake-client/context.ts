@@ -32,6 +32,7 @@ import {
   type CoreInfo,
   type CoreLogRecord,
   type DelegationConfig,
+  type DelegationDefaultRoute,
   type DelegationWorktree,
   type HarnessUpdate,
   type HooksStatus,
@@ -92,7 +93,7 @@ import { activityMethods, finishActivityTurn } from './activity';
 import { FakeBus } from './bus';
 import { FAKE_TREE } from './files';
 import { seedHooks } from './hooks';
-import { delegationConfig, watchSubagentParents, workflowAnswer, workflowAgain, workflowChild } from './delegation';
+import { delegationConfig, unnamedRoute, watchSubagentParents, workflowAnswer, workflowAgain, workflowChild } from './delegation';
 import { FakePlugins } from './plugins';
 import { initialHarnessUpdates } from './provider-installs';
 import { DATA_DIR, T0, toSummary } from './shared';
@@ -325,6 +326,8 @@ export class FakeContext {
   readonly delegationAgents = new Map<ThreadId, DelegationRow[]>();
   readonly delegationLetters = new Map<ThreadId, AgentLetter[]>();
   readonly delegationTurns = new Map<ThreadId, number>();
+  /** The owner's `delegation.defaultRoute.set`, for every conversation. */
+  delegationDefaultRoute: DelegationDefaultRoute | null = null;
   /** `coreId` names the member a child on another machine runs on. */
   readonly delegationRequests = new Map<string, { fingerprint: string; threadId: ThreadId; coreId?: string }>();
   /** A child's own worktree, as `delegation.spawn` with `worktree` records it. */
@@ -612,6 +615,7 @@ export class FakeContext {
     this.workflows = new FakeWorkflows({
       thread: threadId => this.thread(threadId),
       config: rootId => delegationConfig(this, rootId),
+      unnamedRoute: root => unnamedRoute(this, root),
       resumeTeam: rootId => {
         this.delegationConfigs.set(rootId, { ...delegationConfig(this, rootId), paused: false });
         this.emit('delegation.changed', { threadId: rootId });

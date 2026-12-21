@@ -22,6 +22,12 @@ export const strings = {
     anyModelHint: 'For each task the agent picks a model and how hard it thinks, for example Codex for a code review. Off, subagents use this conversation\'s model or the models below.',
     profiles: 'Suggested models',
     profilesHint: 'The agent sees these by name. Add one to suggest a model and reasoning level for a kind of task.',
+    /** The owner's one route for every conversation and mochi, when a spawn or a workflow step names no model. */
+    defaultModel: 'Default subagent model',
+    defaultModelHint: 'For every conversation and mochi: subagents and workflow steps run on it when the agent names neither a model nor a profile, a mochi\'s only if its subagent settings allow this model. Otherwise they run on their conversation\'s own model.',
+    defaultModelUnset: 'Each conversation\'s own model',
+    defaultModelChoose: 'Choose a model',
+    defaultModelClear: 'Clear',
     empty: 'No subagents yet. The agent can hand parts of a task to subagents or run a workflow, a plan of steps: ask it to split the work. Each subagent and each run appears here: open one to follow it.',
     /** Under the empty list, when the conversation started a council: its members are not listed here. */
     councilElsewhere: 'The council members of this conversation answer in its salon.',

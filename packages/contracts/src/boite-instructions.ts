@@ -82,7 +82,7 @@ export const OWN_SETTINGS = 'Your settings are the user\'s, and keeping them rig
 export const OWN_ROUTE = 'Your model and effort are the user\'s choice: never comment on them or propose changing them unless the user asks.';
 
 /** The workflow line of the subagents guide, also given when subagents are off. */
-const WORKFLOW_LINE = 'Workflow (steps with dependencies): boite workflow help, then boite workflow check plan.json and boite workflow run plan.json. "forEach" runs a step per item, "when" skips one, "repeat" reruns steps until a condition holds, boite workflow extend <run-id> <steps> adds steps. Steps run on this conversation\'s model unless they set "model"/"effort". Report the run ID; results return in one message.';
+const WORKFLOW_LINE = 'Workflow (steps with dependencies): boite workflow help, then boite workflow check plan.json and boite workflow run plan.json. "forEach" runs a step per item, "when" skips one, "repeat" reruns steps until a condition holds, boite workflow extend <run-id> <steps> adds steps. Steps run on the owner\'s default model, else yours, unless they set "model"/"effort". Report the run ID; results return in one message.';
 /** The council (`docs/internals/council.md`). */
 const COUNCIL_LINE = 'Council (several models answer one request alone and read-only, each with a score; code or anything else, with or without git): when the user says council, read the boite-council skill, then boite delegate council "<request>". The answers return in one message.';
 
@@ -92,7 +92,7 @@ const lines = (...text: string[]) => text.join('\n');
 const SPAWN = {
   command: '- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree]',
   machineOption: ' [--machine <name> [--project <name>]]',
-  defaults: ': one bounded job each, on this conversation\'s model by default, standard speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing only its brief and file/shell tools, not the user\'s instructions or MCP. ',
+  defaults: ': one bounded job each, on the owner\'s default model, else yours, standard speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing only its brief and file/shell tools, not the user\'s instructions or MCP. ',
   anyModel: 'Any model of boite delegate models works, any harness (Claude can run codex/<model>).',
   onlyModel: 'The owner allows only this model.',
   onlyModelProfiles: 'The owner allows only this model and the profiles.',

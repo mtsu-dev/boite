@@ -1,11 +1,11 @@
 import { markStartFailed } from './threads/lifecycle.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { CONVERSATION_PROFILE_ID, delegationAnswerable as answerable, delegationReply, nativeAgentsOfTool, processAgentCommand, type RpcEvents } from '@boite/contracts';
-import type { AgentLetter, DelegatedAgent, DelegationConfig, DelegationModels, DelegationResumed, DelegationView, PauseOrigin, PermissionRequest, Principal, QuestionRequest, RequestId, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
+import type { AgentLetter, DelegatedAgent, DelegationConfig, DelegationDefaultRoute, DelegationModels, DelegationResumed, DelegationView, PauseOrigin, PermissionRequest, Principal, QuestionRequest, RequestId, RpcParams, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused, requiredText as text } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
-import { anyModel, catalog, conversationRoute, discover, PROBE_TIMEOUT_MS, readNamed, resolveRoute, type ChildRoute, type RouteRequest } from './delegation/routes.ts';
+import { anyModel, catalog, conversationRoute, discover, PROBE_TIMEOUT_MS, readNamed, resolveRoute, savedDefaultRoute, setDefaultRoute, unnamedRoute, type ChildRoute, type RouteRequest } from './delegation/routes.ts';
 import { memberModels, memberNamed } from './threads/group-spawn.ts';
 import type { ProviderProbe } from './providers/probe.ts';
 import { assertDriverRunnable } from './drivers/index.ts';
@@ -218,7 +218,7 @@ export class Delegation {
       ? this.#core.journal.db.query('SELECT data FROM delegation_messages WHERE root_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100').all(root.id)
       : this.#core.journal.db.query('SELECT data FROM delegation_messages WHERE root_id = ? AND (sender_id = ? OR recipient_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT 100').all(root.id, threadId, threadId)) as LetterRow[];
     const waiting = this.remote.busy(root.id) || agents.some(agent => awaitingChildResult(this.#core, agent));
-    return { rootThreadId: root.id, settlement: waiting ? 'waiting_for_children' : 'settled', config: this.config(root.id), agents, nativeAgents: nativeAgents(this.#core.journal, threadId, this.#core.threads.agentState.background.get(threadId), this.#core.procs.liveOf(threadId)), messages: letters.reverse().map(row => JSON.parse(row.data) as AgentLetter), turnsUsed: this.#used(root.id), usage };
+    return { rootThreadId: root.id, settlement: waiting ? 'waiting_for_children' : 'settled', config: this.config(root.id), defaultRoute: savedDefaultRoute(this.#core), defaultApplies: this.unnamedRoute(root) !== null, agents, nativeAgents: nativeAgents(this.#core.journal, threadId, this.#core.threads.agentState.background.get(threadId), this.#core.procs.liveOf(threadId)), messages: letters.reverse().map(row => JSON.parse(row.data) as AgentLetter), turnsUsed: this.#used(root.id), usage };
   }
   resultPage(params: RpcParams<'delegation.result'>) { return delegatedResultPage(this.#core, params); }
   wait(params: RpcParams<'delegation.wait'>, connection?: Connection) { return this.waits.wait(params, connection); }
@@ -279,7 +279,7 @@ export class Delegation {
     }
     if (this.remote.holds(parent.id, requestId)) throw refused('requestId already used for different content');
     const config = this.#available(parent);
-    const profile = resolveRoute(this.#core, parent, config, request);
+    const profile = resolveRoute(this.#core, parent, config, request, 'inherit', this.unnamedRoute(parent));
     const persistentOwner = this.#core.workforce.resident.ownerOf(parent.id);
     if (persistentOwner && !this.#core.workforce.resident.allowed(persistentOwner, { ...profile, permissionMode: parent.permissionMode }, true)) throw refused('account/model access was withdrawn from this mochi');
     const provider = this.#core.providers.require(profile.providerId);
@@ -318,13 +318,16 @@ export class Delegation {
   route(parent: ThreadSummary, config: DelegationConfig, profileId: string | null): ChildRoute | undefined {
     const named = profileId === null ? undefined : config.profiles.find(p => p.id === profileId);
     if (named) return named;
-    if (profileId === null || profileId === CONVERSATION_PROFILE_ID) return conversationRoute(parent);
+    if (profileId === null) return this.unnamedRoute(parent) ?? conversationRoute(parent);
+    if (profileId === CONVERSATION_PROFILE_ID) return conversationRoute(parent);
     return undefined;
   }
+  unnamedRoute(parent: ThreadSummary): ChildRoute | null { return unnamedRoute(this.#core, parent); }
+  setDefaultRoute(route: DelegationDefaultRoute | null): { route: DelegationDefaultRoute | null } { return { route: setDefaultRoute(this.#core, route) }; }
   /** A profile, a free model choice or this conversation's model, checked; what a workflow step or a spawn runs on. */
   resolve(parentId: string, request: RouteRequest): ChildRoute {
     const parent = this.#root(parentId);
-    return resolveRoute(this.#core, parent, this.config(parent.id), request);
+    return resolveRoute(this.#core, parent, this.config(parent.id), request, 'inherit', this.unnamedRoute(parent));
   }
   /** Read the model lists a spawn or a plan names before the synchronous checks run. */
   async prepareRoutes(parentId: string, probe: ProviderProbe, models: (string | undefined)[]): Promise<void> {
