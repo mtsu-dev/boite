@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SubscriptionProxy } from '@boite/contracts';
 import { checkSettingsPatch, subscriptionProxyServes } from '@boite/contracts';
@@ -391,6 +391,47 @@ for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerI
   expect(switched[collection].cliproxyapi.models).toEqual(catalog);
   expect(switched[collection].douane).toBeUndefined();
   expect(subscriptionProxyEnv(harness.core, harness.core.providers.require('antigravity'))).toEqual({});
+});
+
+for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerId} reads a gateway catalog too large for one environment string from a file`, async () => {
+  gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ data: [] }) });
+  const url = `http://127.0.0.1:${gateway.port}/v1`;
+  harness = await startTestCore({ settings: { subscriptionProxy: config(url) } });
+  const owner = await harness.connect();
+  await owner.call('subscriptionProxy.configure', { subscriptionProxy: config(url), key: 'gateway-key' });
+  await owner.call('providers.setEnabled', { providerId, enabled: true });
+  const account = await owner.call('accounts.add', { providerId, label: 'Gateway OpenCode' });
+  const provider = harness.core.providers.require(providerId);
+  const collection = providerId === 'opencode' ? 'provider' : 'providers';
+  const original = JSON.parse(Object.values(provider.profiles)[0]!.env!['OPENCODE_CONFIG_CONTENT']!);
+  // A real gateway's size: hundreds of models, each with its efforts and a twin per speed tier.
+  harness.core.journal.setSetting('subscription-proxy-opencode-models', Array.from({ length: 800 }, (_, i) => ({
+    id: `openrouter/vendor-${i}/model-${i}`, name: `Model ${i}`, reasoning: true, efforts: ['low', 'medium', 'high'],
+    speeds: ['priority', 'flex'], limit: { context: 200_000, output: 32_000 },
+  })));
+  const env = harness.core.accounts.accountEnv(harness.core.accounts.require(account.id), provider);
+  // Linux refuses to start a program with one environment string over 128 KiB (E2BIG).
+  for (const value of Object.values(env)) expect(value.length).toBeLessThan(128 * 1024);
+  if (process.platform !== 'win32') expect(Bun.spawnSync(['true'], { env }).exitCode).toBe(0);
+  // The catalog sits where the account's OpenCode reads its configuration, under a name it never loads unasked.
+  const file = env['OPENCODE_CONFIG']!;
+  expect(env['XDG_CONFIG_HOME']).toStartWith(harness.core.dataDir);
+  expect(file).toBe(join(env['XDG_CONFIG_HOME']!, 'opencode', `boite-gateway-${providerId}-douane.json`));
+  const text = readFileSync(file, 'utf8');
+  expect(text).not.toContain('gateway-key');
+  const integration = JSON.parse(text)[collection].douane;
+  expect(integration.name).toBe('Douane');
+  expect(Object.keys(integration.models)).toHaveLength(2400);
+  expect(integration.models['openrouter/vendor-7/model-7@flex']).toMatchObject(providerId === 'opencode'
+    ? { id: 'openrouter/vendor-7/model-7', options: { service_tier: 'flex' } }
+    : { modelID: 'openrouter/vendor-7/model-7', body: { service_tier: 'flex' } });
+  // The rest stays inline, where the drivers still edit it.
+  expect(JSON.parse(env['OPENCODE_CONFIG_CONTENT']!)).toEqual(providerId === 'opencode' ? original : { ...original, experimental: { background_compaction: false } });
+  // An unchanged catalog is not written again.
+  const written = statSync(file).mtimeMs;
+  await Bun.sleep(20);
+  expect(harness.core.accounts.accountEnv(harness.core.accounts.require(account.id), provider)['OPENCODE_CONFIG']).toBe(file);
+  expect(statSync(file).mtimeMs).toBe(written);
 });
 
 for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerId} preserves gateway thinking and token limits without inventing legacy capabilities`, async () => {

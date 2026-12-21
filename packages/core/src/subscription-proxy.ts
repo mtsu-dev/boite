@@ -48,12 +48,13 @@ function grokGatewayEnv(core: Core, proxy: SubscriptionProxy, key: string): Reco
   };
 }
 
-export function subscriptionProxyEnv(core: Core, provider: ProviderDescriptor): Record<string, string> {
+/** `accountEnv` is the account's environment without the gateway: OpenCode's configuration folder is in it. */
+export function subscriptionProxyEnv(core: Core, provider: ProviderDescriptor, accountEnv: Record<string, string> = {}): Record<string, string> {
   const proxy = activeSubscriptionProxy(core, provider);
   if (!proxy) return {};
   const key = proxyKey(core);
   if (provider.id === 'muse') return museGatewayEnv(core, proxy, key);
-  if (isOpenCode(provider.id)) return openCodeGatewayEnv(core, provider, proxy, key);
+  if (isOpenCode(provider.id)) return openCodeGatewayEnv(core, provider, proxy, key, accountEnv);
   if (provider.id === GROK) return grokGatewayEnv(core, proxy, key);
   if (provider.id === ANTIGRAVITY) return antigravityGatewayEnv(core, provider, proxy, key);
   // DeepSeek Harness never sees the gateway: these two are for the relay its driver runs in the core, which
