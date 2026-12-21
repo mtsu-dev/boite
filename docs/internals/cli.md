@@ -779,9 +779,13 @@ active tab of `boite browser`. A client watching the conversation brings it
 forward; one that opens the conversation later finds it among the tabs without
 the panel opening on it.
 
-`boite thread model [provider/model] [--effort <level>] [--thread <local-id>]`
+`boite thread model [provider/model] [--effort <level>] [--thread <local-id>] [--now]`
 reads the target selection with no model or effort. During a turn it requests
 a change for future turns. Use the exact provider/model from `boite delegate models`.
+`--now` (`now: true`) is for the agent's own subagent: after any owner approval
+its running turn stops and continues on the new model, or an idle one switches
+at once. The answer says when the change applies and, while the target's turn
+runs, what that turn runs on until then.
 The MCP tool `boite_thread_model` takes optional `model`, `effort` and `target`.
 Both use `agent.model` with the authenticated thread as source. Only this
 command interprets the agent's `--thread` as a target. During the same turn,

@@ -85,8 +85,31 @@ A restart drops requests and grants.
 
 At settlement and again at approval, the core checks reach, account,
 selection revision, latest turn and last user message on both sides.
-A later conversation turn (including compaction), a correction within the
-same turn or a stop cancels the request. A cache keepalive leaves the
+A later conversation turn (including compaction) or a correction within the
+same turn cancels the request. A direct delegate that stops or fails after
+the request keeps it: the change then applies at once after any approval,
+before `delegate resume` continues the delegate (`AgentModelRequests.resuming`
+holds that continuation until the card is answered; a Stop of the delegate
+meanwhile cancels that held continuation). A delegate whose turn is stopping
+accepts a request; a source whose own turn is stopping is refused.
+
+`now: true` (`boite thread model --thread <child> --now`) is only for a direct
+delegate. It does not wait for the source's turn: approval comes first, then
+the delegate's running turn is stopped (`ModelSwitches` in
+`packages/core/src/delegation/model-switch.ts`). A queued turn carries someone's
+input: it runs, and the change waits for it. That stop is no result for the
+parent. Once the turn ends the change applies, and the parent sends the
+delegate a continuation note naming the model it now runs on; the note does not
+count toward the hourly message limit. A refused or dropped change still sends
+the note once the stopped turn has ended, naming the unchanged model; a request
+the parent files meanwhile takes that note over and applies first. A stop the
+scheduler cannot send yet is tried again when the change next settles. A Stop by
+the owner or the parent stays final: the delegate gets no note, and a request
+on a turn already stopping waits for that turn to end (the answer carries
+`stopping`). An idle delegate switches at once. A switch that could not apply
+is refused with the reason.
+
+A cache keepalive leaves the
 conversation snapshot intact. An approval during a ping waits for settlement
 and goes through the checks again. A failed or stopped ping, including one
 interrupted to deliver a result, cancels the pending change before settlement.

@@ -11,7 +11,7 @@ const page = { offset: z.number().int().min(0).max(100_000).default(0), limit: z
 
 /** Fixed inventory: caller input never selects an RPC name or the authenticated source thread. */
 export const MCP_TOOLS = {
-  boite_thread_model: { method: 'agent.model', description: 'Read or request a future provider/model or effort here or on a reachable local target. Same account. Respect user picks. Never wait for approval.', schema: z.strictObject({ target: id.optional(), model: z.string().min(1).max(512).optional(), effort: id.optional() }), readOnly: false },
+  boite_thread_model: { method: 'agent.model', description: 'Read or request a future provider/model or effort here or on a reachable local target. Same account. Respect user picks. Never wait for approval. now: your own subagent switches without waiting, its running turn stopped and continued.', schema: z.strictObject({ target: id.optional(), model: z.string().min(1).max(512).optional(), effort: id.optional(), now: z.boolean().optional() }), readOnly: false },
   boite_where: { method: 'agent.where', description: 'Read this authenticated thread, project and working directory.', schema: z.strictObject({}), readOnly: true },
   boite_projects: { method: 'agent.projects', description: 'List registered projects.', schema: z.strictObject(page), readOnly: true },
   boite_capabilities: { method: 'threads.capabilities', description: 'Read implemented and currently available controls for this thread.', schema: z.strictObject({}), readOnly: true },

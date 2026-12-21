@@ -12,8 +12,9 @@ export const USAGE = `usage: boite <command> [args] [--json]
 
   mcp                            serve bounded thread-scoped tools over MCP stdio
   where                          this thread, project, cwd, branch
-  thread model [provider/model] [--effort <level>] [--thread <local-id>]
-                                 read or request a change after this turn, same account
+  thread model [provider/model] [--effort <level>] [--thread <local-id>] [--now]
+                                 read or request a change after this turn, same account;
+                                 --now stops your own subagent's turn and continues it switched
   thread move <project>          move after this turn (name, id or folder)
   thread propose-move <reason>   ask to move to another machine
   thread new <project> <brief>   start and get its first answer

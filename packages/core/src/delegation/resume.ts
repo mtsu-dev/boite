@@ -24,3 +24,20 @@ export function continuation(core: Core, rootId: string, childId: string): { req
     text: `Continue your task from where your last turn stopped (${why}). Check what is already done before redoing anything, then finish and end with your result.`.slice(0, 4000),
   };
 }
+
+/**
+ * Sends each listed child its continuation and returns the ids it went to. A
+ * model change waiting for this resume applies first
+ * (`AgentModelRequests.resuming`), then the continuation goes.
+ */
+export function resumeChildren(core: Core, rootId: string, childIds: string[], send: (childId: string, next: { requestId: string; text: string }) => void): string[] {
+  const resumed: string[] = [];
+  for (const childId of childIds) {
+    const next = continuation(core, rootId, childId);
+    if (!next) continue;
+    const deliver = () => send(childId, next);
+    if (!core.threads.agentState.models.resuming(childId, deliver)) deliver();
+    resumed.push(childId);
+  }
+  return resumed;
+}
