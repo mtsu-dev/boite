@@ -401,6 +401,21 @@ test('a video mounted again keeps the size it loaded at while its metadata comes
   } finally { canPlayType.mockRestore(); }
 });
 
+test('a snapshot from an older core learns its portrait size for later mounts', async () => {
+  const file = { type: 'artifact' as const, id: 'legacy', name: 'portrait.png', mimeType: 'image/png', bytes: 42_000 };
+  const readArtifact = vi.fn(async () => ({ ok: true, value: { ...file, url: 'blob:portrait' } }));
+  const props = { file, store: { readArtifact } as unknown as Store, threadId: 'old', messageId: 'picture', partIndex: 0 };
+  running = mount(ChatFile, { target: document.body, props });
+  const image = await vi.waitFor(() => query<HTMLImageElement>('[data-testid=artifact-copy]'));
+  Object.defineProperties(image, { naturalWidth: { value: 160 }, naturalHeight: { value: 480 } });
+  image.dispatchEvent(new Event('load'));
+  flushSync();
+  unmount(running!, { outro: false });
+  running = mount(ChatFile, { target: document.body, props });
+  flushSync();
+  expect(query<HTMLElement>('[data-testid=artifact-open-original]').style.aspectRatio).toBe('160 / 480');
+});
+
 test('a tall card intersecting before layout uses its scaled long edge', () => {
   const readArtifact = vi.fn(() => new Promise(() => {}));
   running = mount(ChatFile, { target: document.body, props: {

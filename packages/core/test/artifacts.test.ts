@@ -110,6 +110,22 @@ test('a gallery finishes while placeholder decoding is suspended and only compac
       const read = client.call('artifacts.read', { threadId, messageId: protectedImage.id, artifactId: part.id, previewMax: 704 });
       expect(await thrown(read)).toThrow('no captured source authority');
       expect(permit).toHaveBeenCalledTimes(1);
+      const scope = spyOn(harness.core.sharedAccess, 'bound');
+      try {
+        const lookup = harness.core.media.lookup(threadId);
+        for (const { id, parts } of images) {
+          const image = parts[0];
+          if (image?.type !== 'artifact') throw new Error('missing snapshot');
+          expect(lookup(id, 0, image) !== null).toBe(id !== protectedImage.id);
+        }
+        expect(scope).toHaveBeenCalledTimes(1);
+        // A later projection must see a new history restriction, including on an already cached blur.
+        harness.core.journal.setSetting(`shared-file-letters:${threadId}`, { bindings: [], legacy: true, peers: [] });
+        const other = images[1]!;
+        const image = other.parts[0];
+        if (image?.type !== 'artifact') throw new Error('missing snapshot');
+        expect(harness.core.media.lookup(threadId)(other.id, 0, image)).toBeNull();
+      } finally { scope.mockRestore(); }
     } finally { permit.mockRestore(); }
   } finally { gate.resolve(); decode.mockRestore(); }
 });
@@ -532,6 +548,25 @@ test('a journal write during the reference scan leads to a rescan, not to a pass
     expect(await pruneArtifactSnapshots(core, later)).toBe(false);
     expect(readdirSync(directory)).toContain('cccccccc-cccc-cccc-cccc-cccccccccccc');
   } finally { journal.db.query = query; journal.close(); }
+});
+
+test('a transient snapshot read failure leaves the blur eligible for the next page', async () => {
+  const { snapshotWindowCapture } = await import('../src/artifacts.ts');
+  const { part, discard } = await snapshotWindowCapture(harness.core, 'window.png', png);
+  const message: Message = { id: 'msg_retry', threadId, turnId: 'trn_capture', role: 'assistant', state: 'complete',
+    createdAt: Date.now(), parts: [part] };
+  const decode = spyOn(Bun.Image.prototype, 'placeholder').mockRejectedValueOnce(Object.assign(new Error('read failed'), { code: 'EIO' }));
+  try {
+    harness.core.journal.putMessage(message);
+    const page = () => client.call('threads.get', { threadId, compactImages: true });
+    await page();
+    await waitFor(() => decode.mock.calls.length === 1);
+    await client.call('settings.get', {});
+    expect(mediaPreviews(harness.core.journal.db, message.id).has(0)).toBe(false);
+    await page();
+    await waitFor(() => !!mediaPreviews(harness.core.journal.db, message.id).get(0));
+    expect(decode).toHaveBeenCalledTimes(2);
+  } finally { decode.mockRestore(); await discard(); }
 });
 
 test('a window capture carries dimensions and warms its blur only once committed', async () => {

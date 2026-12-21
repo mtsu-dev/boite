@@ -144,7 +144,7 @@ export class DisplayImages {
     const ticket = !(desktopShell() && endpoint !== null && parseGroupRelayUrl(endpoint) !== null);
     const { data, mimeType: type, url } = await client.call('messages.attachment', { ...params, ...(ticket ? { ticket } : {}) });
     if (!url) {
-      if (!data) throw new Error(strings.chat.imageUnavailable);
+      if (!data) throw new Error(mimeType.startsWith('image/') ? strings.chat.imageUnavailable : strings.artifacts.mediaFailed);
       return `data:${type ?? mimeType};base64,${data}`;
     }
     return url.startsWith('/') && endpoint !== null ? coreHref(endpoint, url) : url;

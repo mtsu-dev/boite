@@ -101,7 +101,9 @@ async function makePreview(data: ImageSource): Promise<string | null> {
   try {
     const source = typeof data === 'string' ? Buffer.from(data, 'base64') : data;
     return await new Bun.Image(source, { maxPixels: PREVIEW_MAX_PIXELS }).placeholder();
-  } catch {
+  } catch (error) {
+    // Bun reports file I/O with syscall codes. Leave those uncached so the next page can retry.
+    if (data instanceof Blob && !(error as NodeJS.ErrnoException)?.code?.startsWith('ERR_IMAGE_')) throw error;
     return null;
   }
 }
@@ -130,12 +132,9 @@ export class MediaPreviews {
   }
 
   /** Keep disk snapshots lazy. Permission-gated files stay behind artifacts.read. */
-  #snapshot(threadId: string, messageId: string, part: PreviewArtifact): PreviewSource | null {
+  #snapshot(part: PreviewArtifact): PreviewSource | null {
     if (part.preview || !CHAT_PREVIEW_IMAGES.test(part.mimeType) || !/^[a-f0-9-]{36}$/.test(part.id)
       || part.bytes <= 0 || part.bytes > 32 * 1024 * 1024) return null;
-    try {
-      if (this.#core.sharedAccess.publicationRequiresPermit(threadId, messageId)) return null;
-    } catch { return null; }
     return {
       chars: part.bytes,
       read: () => {
@@ -173,9 +172,17 @@ export class MediaPreviews {
   /** What a projection of `threadId`'s messages asks for each deferred picture. */
   lookup(threadId: string): AttachmentPreviewLookup {
     let known: { messageId: string; parts: Map<number, string | null> } | null = null;
+    let canPreview: ((messageId: string) => boolean) | undefined;
     return (messageId, partIndex, source) => {
-      const data = typeof source !== 'string' && 'type' in source ? this.#snapshot(threadId, messageId, source) : source;
-      if (data === null) return null;
+      let data: PreviewSource | null;
+      if (typeof source !== 'string' && 'type' in source) {
+        data = this.#snapshot(source);
+        if (!data) return null;
+        try {
+          canPreview ??= this.#core.sharedAccess.publicationPreviews(threadId);
+          if (!canPreview(messageId)) return null;
+        } catch { return null; }
+      } else data = source;
       if (known?.messageId !== messageId) {
         try {
           known = { messageId, parts: mediaPreviews(this.#core.journal.db, messageId) };

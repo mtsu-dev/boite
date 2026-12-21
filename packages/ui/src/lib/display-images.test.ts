@@ -122,6 +122,7 @@ test('an original picture without data or a ticket is unavailable', async () => 
   const images = new DisplayImages({ client: { call } } as unknown as StoreContext);
   await expect(images.original('t', 'm', 0, 'image/png')).rejects.toThrow();
   await expect(images.original('t', 'm', 1, 'image/png')).rejects.toThrow();
+  await expect(images.original('t', 'm', 2, 'video/mp4')).rejects.toThrow('This media could not be previewed');
 });
 
 test('artifact preview reads are cached per preview size and re-fetched after forgetArtifactPreview', async () => {
