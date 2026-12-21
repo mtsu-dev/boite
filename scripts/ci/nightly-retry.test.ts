@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { confirmRerun, decide, DRY_RUN_TITLE, failedStepLog, INFRA_PATTERNS, type Job, MAX_ATTEMPTS, type Step } from './nightly-retry.ts';
+import { confirmRerun, decide, DRY_RUN_TITLE, failedStepLog, INFRA_PATTERNS, type Job, MAX_ATTEMPTS, missingArtifacts, nowServed, type Step } from './nightly-retry.ts';
 
 // Desktop / macOS x64 as the API returned it for run 42806494714 (job
 // 129797415964, 2026-11-10): no runner picked it up, GitHub ended it
@@ -26,6 +26,29 @@ const maven429: Job = {
     '> Could not resolve all artifacts for configuration \'classpath\'.',
     '         > Could not get resource \'https://plugins.gradle.org/m2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom\'.',
     '            > Could not GET \'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom\'. Received status code 429 from server: Too Many Requests',
+  ].join('\n'),
+};
+// The same job in run 50873412861 attempt 1 (job 157026235750, 2026-12-21):
+// the registry could not find versions it served again within the half hour.
+const PORTAL = 'https://plugins.gradle.org/m2/org/jetbrains/kotlin';
+const missing: Job = {
+  name: 'Android app / Native Android app',
+  conclusion: 'failure',
+  annotations: ['Process completed with exit code 1.'],
+  log: [
+    'FAILURE: Build failed with an exception.',
+    '> Could not resolve all artifacts for configuration \'classpath\'.',
+    '   > Could not find org.jetbrains.kotlin:kotlin-stdlib:2.0.21.',
+    '     Searched in the following locations:',
+    `       - ${PORTAL}/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom`,
+    '     Required by:',
+    '         project :buildSrc',
+    '   > Could not resolve org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21.',
+    `         > Could not parse POM ${PORTAL}/kotlin-gradle-plugin/2.0.21/kotlin-gradle-plugin-2.0.21.pom`,
+    '            > Could not find org.jetbrains.kotlin:kotlin-gradle-plugins-bom:2.0.21.',
+    '              Searched in the following locations:',
+    `                - ${PORTAL}/kotlin-gradle-plugins-bom/2.0.21/kotlin-gradle-plugins-bom-2.0.21.pom`,
+    '> There are 2 more failures with identical causes.',
   ].join('\n'),
 };
 const realFailure: Job = {
@@ -64,6 +87,141 @@ test('a 429 that is not a dependency download is a real failure', () => {
   expect(decide({ ...first, jobs: [mixed] })).toMatchObject({ rerun: false });
   // A cancelled job's log never makes it infrastructure: only the runner annotation does.
   expect(decide({ ...first, jobs: [{ ...maven429, conclusion: 'cancelled', annotations: [] }] })).toMatchObject({ rerun: false });
+});
+
+test('an artifact Gradle could not find is an outage only once its registry serves it', () => {
+  // Alone, the message is also what a version that does not exist prints.
+  expect(decide({ ...first, jobs: [green, missing] })).toMatchObject({ rerun: false });
+  expect(decide({ ...first, jobs: [green, { ...missing, nowServed: false }] })).toMatchObject({ rerun: false });
+  expect(decide({ ...first, jobs: [green, { ...missing, nowServed: true }] })).toMatchObject({ rerun: true });
+  expect(decide({ ...first, jobs: [{ ...missing, nowServed: true }, realFailure] })).toMatchObject({ rerun: false });
+});
+
+test('each missing artifact is read with the addresses it was searched at', () => {
+  expect(missingArtifacts(missing.log!)).toEqual([
+    [`${PORTAL}/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom`],
+    [`${PORTAL}/kotlin-gradle-plugins-bom/2.0.21/kotlin-gradle-plugins-bom-2.0.21.pom`],
+  ]);
+  // Several repositories, a file rather than a module (no dash), and one with no address at all.
+  expect(missingArtifacts([
+    '> Could not find com.example:one:1.0.',
+    '  Searched in the following locations:',
+    '    - https://dl.google.com/dl/android/maven2/one.pom',
+    '    - https://repo.maven.apache.org/maven2/one.pom',
+    '> Could not find two-1.0.jar (com.example:two:1.0).',
+    '  Searched in the following locations:',
+    '      https://repo.maven.apache.org/maven2/two-1.0.jar',
+    '> Could not find com.example:three:1.0.',
+    '  Required by:',
+    '      https://example.com/not-an-address-of-three',
+  ].join('\n'))).toEqual([
+    ['https://dl.google.com/dl/android/maven2/one.pom', 'https://repo.maven.apache.org/maven2/one.pom'],
+    ['https://repo.maven.apache.org/maven2/two-1.0.jar'],
+    [],
+  ]);
+  expect(missingArtifacts(realFailure.log!)).toEqual([]);
+});
+
+test('every missing artifact must be served by one of its registries', async () => {
+  const has = (...urls: string[]) => (url: string) => Promise.resolve(urls.includes(url));
+  const once = { rounds: 1, wait: () => Promise.resolve() };
+  expect(await nowServed([['google', 'central'], ['two']], { ...once, probe: has('central', 'two') })).toBe(true);
+  expect(await nowServed([['google', 'central'], ['two']], { ...once, probe: has('central') })).toBe(false);
+  // Nothing missing, or nowhere to look, proves no outage.
+  expect(await nowServed([], { ...once, probe: has() })).toBe(false);
+  expect(await nowServed([['one'], []], { ...once, probe: has('one') })).toBe(false);
+});
+
+test('a registry still down is asked again, and an address it served is not', async () => {
+  const asked: string[] = [];
+  let waits = 0;
+  const probe = (url: string) => { asked.push(url); return Promise.resolve(url === 'one' || waits === 2); };
+  expect(await nowServed([['one'], ['two']], { rounds: 4, probe, wait: () => { waits++; return Promise.resolve(); } })).toBe(true);
+  expect(asked).toEqual(['one', 'two', 'two', 'two']);
+  waits = 10;
+  expect(await nowServed([['two']], { rounds: 3, probe: () => Promise.resolve(false), wait: () => { waits++; return Promise.resolve(); } })).toBe(false);
+  expect(waits).toBe(12);
+});
+
+test('a registry or connection failure is rerun, a refusal of the request is not', () => {
+  const failed = (log: string) => decide({ ...first, jobs: [{ ...realFailure, log }] }).rerun;
+  const get = "> Could not GET 'https://repo.maven.apache.org/maven2/x.pom'.";
+  for (const log of [
+    `${get} Received status code 503 from server: Service Unavailable`,
+    `   ${get}\n      > Read timed out`,
+    // Gradle 9 puts the status on a line of its own.
+    `   ${get}\n      > Received status code 503 from server: `,
+    // The connection was lost while the file was downloading.
+    "> Could not get resource 'https://repo.maven.apache.org/maven2/x.jar'.\n   > Premature end of Content-Length delimited body (expected: 5,242; received: 1,024)",
+    "> Could not get resource 'https://repo.maven.apache.org/maven2/x.jar'.\n   > Read timed out",
+    `   ${get}\n      > repo.maven.apache.org:443 failed to respond`,
+    `   ${get}\n      > Connect to repo.maven.apache.org:443 [repo.maven.apache.org/199.232.196.215] failed: Connection timed out`,
+    `   ${get}\n      > repo.maven.apache.org: Temporary failure in name resolution`,
+    'Exception in thread "main" java.io.IOException: Downloading from https://services.gradle.org/distributions/gradle-8.14.3-bin.zip failed: timeout (10000ms)',
+    'Exception in thread "main" java.io.IOException: Server returned HTTP response code: 502 for URL: https://services.gradle.org/distributions/gradle-8.14.3-bin.zip',
+    `   ${get}\n      > Got socket exception during request. It might be caused by SSL misconfiguration\n         > Connection reset`,
+    `   ${get}\n      > The server may not support the client's requested TLS protocol versions: (TLSv1.2, TLSv1.3).\n         > Remote host terminated the handshake`,
+    'Exception in thread "main" java.io.IOException: Server returned HTTP response code: 502 for URL: https://github.com/gradle/gradle-distributions/releases/download/v8.14.3/gradle-8.14.3-bin.zip',
+    'Downloading https://services.gradle.org/distributions/gradle-8.14.3-bin.zip\n\nException in thread "main" java.net.UnknownHostException: services.gradle.org',
+    // Gradle 9's wrapper logs each attempt before it gives up.
+    'Downloading https://services.gradle.org/distributions/gradle-9.8.1-bin.zip\n\nAttempt 1/1 failed. Reason: services.gradle.org\n\nException in thread "main" java.net.UnknownHostException: services.gradle.org',
+    'received unexpected HTTP status: 503 Service Unavailable',
+    'npm error 503 Service Unavailable - GET https://registry.npmjs.org/left-pad',
+    'error: GET https://registry.npmjs.org/left-pad - 502',
+    'failed to get successful HTTP response from `https://index.crates.io/config.json` (151.101.1.137), got 503',
+    // Server image (arm64) in run 49822070840 (job 153508204368, 2026-12-16).
+    'c261741c116c: Pushed\n1fab0c5208c9: Pushed\nunknown blob\n##[error]Process completed with exit code 1.',
+  ]) expect([log, failed(log)]).toEqual([log, true]);
+  for (const log of [
+    `${get} Received status code 401 from server: Unauthorized`,
+    `${get} Received status code 403 from server: Forbidden`,
+    `${get}\n   > Received status code 403 from server: `,
+    'error: GET https://registry.npmjs.org/left-pad - 404',
+    'npm error 404 Not Found - GET https://registry.npmjs.org/left-pad',
+    'error: expected the store to answer unknown blob',
+  ]) expect([log, failed(log)]).toEqual([log, false]);
+});
+
+test('an outage in the log does not hide a real failure beside it', () => {
+  const failed = (log: string, nowServed?: boolean) => decide({ ...first, jobs: [{ ...realFailure, log, ...(nowServed === undefined ? {} : { nowServed }) }] }).rerun;
+  const get = "> Could not GET 'https://repo.maven.apache.org/maven2/x.pom'.";
+  const down = `${get} Received status code 503 from server: Service Unavailable`;
+  // A version that does not exist, beside a 503: the registries decide.
+  expect(failed(`${down}\n${missing.log}`)).toBe(false);
+  expect(failed(`${down}\n${missing.log}`, true)).toBe(true);
+  // A refused request is never an outage, whatever else the log holds.
+  const refused = `${get} Received status code 403 from server: Forbidden`;
+  expect(failed(`${refused}\n${missing.log}`, true)).toBe(false);
+  expect(failed(`${refused}\n${down}`)).toBe(false);
+  expect(failed(`${get}\n   > Received status code 403 from server: \n${down}`)).toBe(false);
+  // The Gradle wrapper tried again, or did without the checksum: the step failed later, on its own.
+  const timeout = 'Downloading from https://services.gradle.org/distributions/gradle-9.8.1-bin.zip failed: timeout (10000ms)';
+  expect(failed(`Attempt 1/3 failed. Reason: ${timeout}\n(fail) installer keeps the data directory`)).toBe(false);
+  expect(failed(`Reason: ${timeout}\n(fail) installer keeps the data directory`)).toBe(false);
+  // Cargo retried and went on: the step failed later, on its own.
+  const warning = 'warning: spurious network error (3 tries remaining): failed to get successful HTTP response from `https://index.crates.io/x` (151.101.1.137), got 503';
+  expect(failed(`${warning}\n(fail) installer keeps the data directory`)).toBe(false);
+  expect(failed('Caused by:\n  failed to get successful HTTP response from `https://index.crates.io/x` (151.101.1.137), got 503')).toBe(true);
+});
+
+test('a missing plugin is looked up at its marker, a dynamic version nowhere', () => {
+  expect(missingArtifacts([
+    "Plugin [id: 'org.gradle.kotlin.kotlin-dsl', version: '5.2.0'] was not found in any of the following sources:",
+    "Plugin [id: 'com.android.application', version: '8.11.0', apply: false] was not found in any of the following sources:",
+    "Plugin [id: 'local'] was not found in any of the following sources:",
+    '> Could not find com.example:one:1.0.',
+    '  Searched in the following locations:',
+    '    - https://repo.maven.apache.org/maven2/one.pom',
+    '> Could not find any version that matches com.example:two:9.+.',
+    '  Searched in the following locations:',
+    '    - https://repo.maven.apache.org/maven2/two/maven-metadata.xml',
+  ].join('\n'))).toEqual([
+    ['https://plugins.gradle.org/m2/org/gradle/kotlin/kotlin-dsl/org.gradle.kotlin.kotlin-dsl.gradle.plugin/5.2.0/org.gradle.kotlin.kotlin-dsl.gradle.plugin-5.2.0.pom', 'https://dl.google.com/dl/android/maven2/org/gradle/kotlin/kotlin-dsl/org.gradle.kotlin.kotlin-dsl.gradle.plugin/5.2.0/org.gradle.kotlin.kotlin-dsl.gradle.plugin-5.2.0.pom'],
+    ['https://plugins.gradle.org/m2/com/android/application/com.android.application.gradle.plugin/8.11.0/com.android.application.gradle.plugin-8.11.0.pom', 'https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/8.11.0/com.android.application.gradle.plugin-8.11.0.pom'],
+    [],
+    ['https://repo.maven.apache.org/maven2/one.pom'],
+    [],
+  ]);
 });
 
 test('only the failed step of a job is read', () => {
@@ -168,6 +326,10 @@ test('every pattern recognises the message it was written for', () => {
     npm: 'npm error 429 Too Many Requests - GET https://registry.npmjs.org/left-pad',
     bun: 'error: GET https://registry.npmjs.org/left-pad - 429',
     cargo: 'failed to get successful HTTP response from `https://index.crates.io/config.json` (151.101.1.137), got 429',
+    'gradle connection': "> Could not GET 'https://repo.maven.apache.org/maven2/x.pom'.\n   > Read timed out",
+    'gradle wrapper': 'Exception in thread "main" java.io.IOException: Downloading from https://services.gradle.org/distributions/gradle-8.14.3-bin.zip failed: timeout (10000ms)',
+    docker: 'unknown blob',
+    'docker push': 'received unexpected HTTP status: 503 Service Unavailable',
   };
   for (const { tool, pattern } of INFRA_PATTERNS) expect([tool, pattern.test(samples[tool] ?? '')]).toEqual([tool, true]);
 });

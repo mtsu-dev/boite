@@ -1052,15 +1052,30 @@ ends `cancelled`, with "The job was not acquired by Runner of type hosted" in
 its annotations and no log (job 129797415964 of run 42806494714): that
 annotation is the one thing that makes a cancelled job infrastructure. A failed
 job is infrastructure when it has that annotation or when its failed step's
-log holds a
-dependency download refused with 429: Gradle's `Could not GET ... Received
-status code 429`, npm's `429 Too Many Requests`, bun's `error: GET ... - 429`
-or cargo's `got 429` (`INFRA_PATTERNS`). A test that names a 429, or a request
-retried in a step that passed, is not one. The step's lines are cut from the
-job log by its start and end times, which are whole seconds. A second it
-shares with another step that ran is left out, since a step's marks cannot be
-told from its neighbour's (an action step may start without a `##[group]Run`
-line). The one exception is the last second of a step spanning several: its
+log holds a registry's failure (`INFRA_PATTERNS`): a 429 or a 5xx answered to
+Gradle, its wrapper, npm, bun or cargo, a 5xx answered to docker push, a
+connection Gradle could not open or lost, or docker push's `unknown blob` (job
+153508204368 of run 49822070840, 2026-12-16). A 401, 403 or 404 is not one, nor
+is a test that names a 429, a request retried in a step that passed, or cargo's
+warning that it is trying again. A request a Maven registry refused (`REFUSED`)
+makes the failure real even when the same log holds an outage.
+
+Gradle's `Could not find <module>` is judged apart, since an outage prints it
+exactly as a version that does not exist does: on 2026-12-21 (job 157026235750
+of run 50873412861) plugins.gradle.org had no Kotlin 2.0.21, which it served
+again within the half hour. The script reads the addresses listed under each missing
+artifact (`missingArtifacts`) and asks for them, up to four times a minute
+apart (`nowServed`). The job is infrastructure only when every missing artifact
+is served by one of its addresses, whatever else its log holds; a wrong version
+stays a 404 and leaves the run failed, and so does a dynamic version, whose
+version list is served whether or not one matches. A missing plugin's log lists no address, so its marker is
+looked up on plugins.gradle.org and Google's repository. The registries are not
+asked when another job failed for real.
+
+The step's lines are cut from the job log by its start and end times, which are
+whole seconds. A second it shares with another step that ran is left out, since
+a step's marks cannot be told from its neighbour's (an action step may start
+without a `##[group]Run` line). The one exception is the last second of a step spanning several: its
 lines up to the first `##[error]` line, the runner's "Process completed with
 exit code", are its own, and that is where a build prints the 429 that ended
 it. When every judged job is infrastructure, the script reads the run
