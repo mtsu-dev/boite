@@ -51,6 +51,9 @@ test('Grok effort increases from left to right without changing the saved effort
 }, 30_000);
 
 test('phone effort options keep the same ascending Grok scale', async () => {
+  // The first test leaves the menu open: a second click would shut it instead of opening the phone's sheet.
+  await page.click('[data-testid=composer] [data-testid=composer-effort][aria-expanded=true]');
+  await page.waitFor(`!document.querySelector('[data-testid=composer-effort-menu]')`);
   await page.evaluate(`(() => {
     const s = globalThis.__boiteTest.workspace.active;
     s.page = 'chat';
