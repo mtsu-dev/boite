@@ -535,19 +535,45 @@ export class AgentRuntime {
   /** The facts still waiting for an agent, oldest first. */
   facts(agentId: string): readonly HeldFact[] { return this.pending.get(agentId)?.facts ?? []; }
 
-  /**
-   * What waits for `from` waits for `agentId` too (`agents/merge.ts`): one of
-   * each key, the latest written. Saved with the write around it, held in
-   * memory once that commits; theirs stay as they are until they are archived.
-   */
+  /** What waits for `from` waits for `agentId` too (`agents/merge.ts`); theirs stays as it is until they are archived. */
   gather(agentId: string, from: readonly string[]): void {
+    const held = from.map(id => this.#held(id));
+    this.#join(agentId, held.flatMap(pending => pending.facts), held.flatMap(pending => pending.events));
+  }
+
+  /**
+   * A merge undone: each fact waiting for `from` goes to the agents `to`
+   * names. It wakes only those whose follow of its threads does. The turns
+   * held for `from` were about itself and go with it.
+   */
+  handBack(from: string, to: (fact: HeldFact) => readonly string[]): void {
+    const shares = new Map<string, HeldFact[]>();
+    for (const fact of this.#held(from).facts) {
+      const threads = this.factThreads(fact);
+      for (const id of to(fact)) {
+        const wakes = threads.length === 0 || threads.some(thread => this.#store.projects.urgent(id, thread));
+        const { urgent: _urgent, ...rest } = fact;
+        shares.set(id, [...(shares.get(id) ?? []), wakes ? fact : { ...rest, deferred: true }]);
+      }
+    }
+    for (const [id, facts] of shares) this.#join(id, facts, []);
+  }
+
+  /**
+   * Adds to what waits for an agent, one of each key: the one that wakes it
+   * before the one left for a routine, then the latest written. Saved with
+   * the write around it, held in memory once that commits.
+   */
+  #join(agentId: string, more: readonly HeldFact[], turns: readonly HeldEvent[]): void {
+    const own = this.#held(agentId);
     const facts = new Map<string, HeldFact>();
     const events = new Map<string, HeldEvent>();
-    for (const id of [agentId, ...from]) {
-      const held = this.pending.get(id);
-      for (const fact of held?.facts ?? []) if ((facts.get(fact.key)?.written ?? -1) <= (fact.written ?? fact.at)) facts.set(fact.key, fact);
-      for (const event of held?.events ?? []) if ((events.get(event.key)?.at ?? -1) <= event.at) events.set(event.key, event);
+    const wins = (fact: HeldFact, before: HeldFact) => !fact.deferred === !before.deferred ? (fact.written ?? fact.at) >= (before.written ?? before.at) : !fact.deferred;
+    for (const fact of [...own.facts, ...more]) {
+      const before = facts.get(fact.key);
+      if (!before || wins(fact, before)) facts.set(fact.key, fact);
     }
+    for (const event of [...own.events, ...turns]) if ((events.get(event.key)?.at ?? -1) <= event.at) events.set(event.key, event);
     if (!facts.size && !events.size) return;
     const pending: Pending = { facts: [...facts.values()].sort((a, b) => a.at - b.at), events: [...events.values()].sort((a, b) => a.at - b.at) };
     this.#core.journal.setSetting(`${PENDING}${agentId}`, pending);

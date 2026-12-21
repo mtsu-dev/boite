@@ -558,8 +558,14 @@ test('an archived mochi keeps its remote desk for its return, and a merge undone
   for (const target of [later, memo]) await group.watch(records.get('profile', merged), machine, target, true);
   await group.sync(pcId);
   expect(watched(merged)!.toSorted()).toEqual([letter, ledger, later, memo].sort());
+  pc.core.threads.update({ threadId: letter, title: 'Letter, signed' });
+  await group.sync(pcId);
+  const titled = (agentId: string) => group.desk(records.get('profile', agentId)).find(entry => entry.threadId === letter)?.title;
+  expect(titled(merged)).toBe('Letter, signed');
 
   await owner.call('agents.merge.undo', { agentId: merged });
+  // The desk given back reads as that machine last sent it, before it answers again.
+  expect(titled(bob)).toBe('Letter, signed');
   await group.sync(pcId);
   // What it took on since, and what it follows more firmly than they did, stays with the mochi it continued.
   expect(origins(agent().id)).toEqual({ [ledger]: 'followed', [later]: 'followed', [memo]: 'followed' });

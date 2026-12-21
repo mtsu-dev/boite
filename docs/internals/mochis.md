@@ -2539,13 +2539,17 @@ old mochi back its status, its triggers with their switch, its mailboxes, its
 remote accesses under their names and its entrusted threads. What the merged
 mochi took on since (a trigger, a mailbox, a remote access, an entrusted
 thread, a desk row or a follow on another machine that none of them had or
-that it now holds more firmly) and every fact still waiting for it go to
-`into`, except a Mail trigger, which stays with the mailbox it reads. An
-entrustment that ended since, or went to another mochi, leaves the desk of the
-old mochi that had it as a take-back does. The merged
-mochi is archived with its brain and conversation, `undoneAt` is set and
-`agents.merge.undone` appended. The row menu offers it as Undo the merge,
-greyed with the reason (`merge-undo`), after a confirmation.
+that it now holds more firmly) goes to `into`, except a Mail trigger, which
+stays with the mailbox it reads. An entrustment that ended since, or went to
+another mochi, leaves the desk of the old mochi that had it as a take-back
+does. Each fact still waiting goes to the old mochis whose desk holds its
+threads, and wakes only those whose follow does (`handBack` in
+`agents/runtime.ts`). One about no thread goes with its mailbox, trigger or
+entrusted thread, else to `into`. A turn still held for the merged mochi
+itself, its introduction for one, ends with it. The merged mochi is archived
+with its brain and conversation, `undoneAt` is set and `agents.merge.undone`
+appended. The row menu offers it as Undo the merge, greyed with the reason
+(`merge-undo`), after a confirmation.
 
 ### Domains in a merged mochi's settings
 

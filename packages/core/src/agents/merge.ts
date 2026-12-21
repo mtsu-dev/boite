@@ -814,7 +814,7 @@ export class BotMerges {
     const run = (): RpcResult<'agents.merge.undo'> => {
       const records = this.#store.records;
       for (const old of record.from) this.#store.setStatus(records.get('profile', old.agentId), old.status);
-      // Mailboxes go back; one connected since goes to `into`.
+      // Mailboxes go back; one connected since goes to `into`. `owners`: who each one, each trigger and each entrusted thread went back to.
       const owners = new Map<string, string>();
       for (const mailbox of records.list('mailbox').filter(entry => entry.agentId === agentId)) {
         const { id, revision, createdAt: _created, updatedAt: _updated, ...kept } = mailbox;
@@ -828,6 +828,7 @@ export class BotMerges {
         const { id, revision, createdAt: _created, updatedAt: _updated, ...kept } = trigger;
         const owner = (trigger.source.kind === 'mail' ? owners.get(trigger.source.mailboxId) : undefined) ?? before?.agentId ?? record.into;
         records.update('trigger', id, revision, { ...kept, agentId: owner, enabled: before?.enabled ?? trigger.enabled, configRevision: revision + 1 });
+        owners.set(id, owner);
       }
       // Remote accesses go back under their names; one added since goes to `into`.
       for (const access of records.list('remote').filter(entry => entry.agentId === agentId)) {
@@ -852,7 +853,15 @@ export class BotMerges {
         if (desk[threadId] && !this.#store.projects.saved(record.into)[threadId]?.owner) this.#store.projects.follow(record.into, threadId, 'entrusted');
       }
       this.#store.group.returnFollows(agentId, record.into, oldIds);
-      this.#core.agentRuntime.gather(record.into, [agentId]);
+      // News that waits goes to each old mochi whose desk holds its threads, else to the one its mailbox, trigger or entrusted thread went back to, else to `into`.
+      for (const before of record.entrusted) owners.set(before.threadId, before.agentId);
+      const olds = oldIds.map(id => records.get('profile', id));
+      this.#core.agentRuntime.handBack(agentId, fact => {
+        const threads = this.#core.agentRuntime.factThreads(fact);
+        const hearers = threads.length === 0 ? [] : olds.filter(old => threads.every(thread => this.#store.projects.mayHear(old, thread)));
+        if (hearers.length > 0) return hearers.map(old => old.id);
+        return [fact.key.split(':').map(part => owners.get(part)).find(owner => owner !== undefined) ?? record.into];
+      });
       this.#store.setStatus(records.get('profile', agentId), 'archived');
       for (const old of record.from) this.#core.journal.deleteSetting(`${MERGED_INTO}${old.agentId}`);
       this.#core.journal.append({ type: 'agents.merge.undone', threadId: null, version: 1, payload: { agentId } }, () => this.#core.journal.setSetting(`${MERGE}${agentId}`, { ...record, undoneAt: Date.now() }));

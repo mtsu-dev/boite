@@ -46,8 +46,10 @@ function deskRow(row: ProjectThreadRow, machine: ProjectThreadRow['machine'], pr
   const seenAt = previous?.row.archived && archived ? previous.seenAt : Date.now();
   return { row: { ...row, machine, archived }, seenAt };
 }
-/** Two bots' follows of one thread as one: the newest, with the firmest origin of either. */
-const joinRemote = (a: RemoteFollow, b: RemoteFollow): RemoteFollow => ({ ...(b.at > a.at ? b : a), origin: firmerWatch(b.origin, a.origin) ? b.origin : a.origin });
+/** Whether `follow` holds a row its machine sent after the one `than` holds. */
+const newerRow = (follow: RemoteFollow, than: RemoteFollow): boolean => (follow.revision ?? -1) > (than.revision ?? -1);
+/** Two bots' follows of one thread as one: the row sent last, with the newest date and the firmest origin of either. */
+const joinRemote = (a: RemoteFollow, b: RemoteFollow): RemoteFollow => ({ ...(newerRow(b, a) || (!newerRow(a, b) && b.at > a.at) ? b : a), at: Math.max(a.at, b.at), origin: firmerWatch(b.origin, a.origin) ? b.origin : a.origin });
 interface DeskUpdate { row: ProjectThreadRow; purged?: boolean }
 interface LeaseAnswer { projects?: unknown; revision?: unknown; deskCursor?: unknown; deskRows?: unknown; started?: unknown }
 const revisionOf = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
@@ -187,10 +189,16 @@ export class GroupBots {
     for (const id of agentIds) for (const [key, follow] of Object.entries(this.#follows(id))) joined[key] = joined[key] ? joinRemote(joined[key], follow) : follow;
     return joined;
   }
-  /** A merge undone: what the merged bot followed that none of `olds` did, or more firmly than they do, goes to `into`; theirs were never changed. */
+  /** A merge undone: what the merged bot followed that none of `olds` did, or more firmly than they do, goes to `into`; theirs only take the rows sent since. */
   returnFollows(agentId: string, into: string, olds: readonly string[]): void {
+    const merged = this.#follows(agentId);
+    for (const id of olds) {
+      const own = this.#follows(id);
+      const sent = Object.entries(own).filter(([key, follow]) => merged[key] && newerRow(merged[key], follow));
+      if (sent.length) this.#writeFollows(id, { ...own, ...Object.fromEntries(sent.map(([key, { at, origin }]) => [key, { ...merged[key]!, at, origin }])) });
+    }
     const held = this.#joined(olds);
-    const gained = Object.entries(this.#follows(agentId)).filter(([key, follow]) => !held[key] || firmerWatch(follow.origin, held[key].origin));
+    const gained = Object.entries(merged).filter(([key, follow]) => !held[key] || firmerWatch(follow.origin, held[key].origin));
     if (gained.length === 0) return;
     const keys = new Set(gained.map(([key]) => key));
     this.#writeDropped(into, this.#dropped(into).filter(key => !keys.has(key)));

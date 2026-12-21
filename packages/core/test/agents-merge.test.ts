@@ -619,6 +619,38 @@ test('an entrustment that ended during a merge is gone from the old mochi\'s des
   expect(projects.saved(ops.id)[given]).toBeUndefined();
 });
 
+test('news that waits follows its thread: an ask keeps waking the merged mochi, and the undo hands each one back to the mochi that hears it', async () => {
+  const { h, owner } = await start();
+  const ops = await mochi(h, owner, 'Ops');
+  const docs = await mochi(h, owner, 'Docs');
+  const { projects, records } = h.core.workforce;
+  const runtime = h.core.agentRuntime;
+  const project = await testProject(h, owner);
+  const thread = async (title: string) => (await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: echoAccount(h), title })).id;
+  const [shared, guide, handed] = [await thread('Shared'), await thread('Guide'), await thread('Handed')];
+  projects.follow(ops.id, shared, 'started');
+  projects.follow(docs.id, shared, 'touched');
+  projects.follow(docs.id, guide, 'started');
+  await owner.call('agents.entrust', { threadId: handed, agentId: docs.id });
+  const waiting = (agentId: string) => Object.fromEntries(runtime.facts(agentId).map(fact => [fact.key, fact.urgent === true]));
+  const ask = (agentId: string, key: string, threadId: string) => projects.notify(records.get('profile', agentId), key, 'Which branch?', 0, [threadId], undefined, true);
+  // Docs only wrote to that thread: the ask waits for its routine, while it wakes Ops.
+  ask(ops.id, 'ask:shared', shared);
+  ask(docs.id, 'ask:shared', shared);
+  expect([waiting(ops.id), waiting(docs.id)]).toEqual([{ 'ask:shared': true }, { 'ask:shared': false }]);
+
+  const { agentId } = await owner.call('agents.merge', { agentIds: [ops.id, docs.id], into: ops.id, name: 'Both' });
+  expect(waiting(agentId)).toEqual({ 'ask:shared': true });
+  ask(agentId, 'ask:guide', guide);
+  runtime.fact(agentId, { key: `goal:${handed}:complete:1`, text: 'The goal is met.', urgent: true, threadIds: [] });
+  runtime.fact(agentId, { key: 'external:build', text: 'The build is green.', urgent: true, threadIds: [] });
+  await owner.call('agents.merge.undo', { agentId });
+  expect(waiting(ops.id)).toEqual({ 'ask:shared': true, 'external:build': true });
+  expect(waiting(docs.id)).toEqual({ 'ask:shared': false, 'ask:guide': true, [`goal:${handed}:complete:1`]: true });
+  // Its own introduction was never theirs to give.
+  for (const id of [ops.id, docs.id]) expect(h.core.journal.getSetting(`agents:pending:${id}`)).toMatchObject({ events: [] });
+});
+
 test('remote accesses change hands with their token, a shared name takes its old mochi\'s name, more than four refuse the merge, and the undo gives them back', async () => {
   const { h, owner } = await start();
   await owner.call('settings.set', { remoteAccess: true });
