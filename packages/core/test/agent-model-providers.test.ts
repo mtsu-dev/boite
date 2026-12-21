@@ -128,6 +128,22 @@ test('an unknown provider or a signed-out account is refused, and a per-token ac
   expect(read()).toMatchObject({ providerId: 'echo', accountId: echoAccount });
 });
 
+test('a disabled provider is not offered before approval or applied if disabled after the card appears', async () => {
+  await addProvider('echo-b');
+  await onlyAccount('echo-b');
+  await start();
+  const ask = () => agent.call('agent.model', { threadId, model: 'echo-b/beta' });
+  h.core.providers.setSwitch('echo-b', false);
+  expect(await thrown(ask())).toThrow('provider');
+  h.core.providers.setSwitch('echo-b', true);
+  await ask();
+  await finish();
+  expect(card()).toBeDefined();
+  h.core.providers.setSwitch('echo-b', false);
+  await answer('once');
+  expect(read().accountId).toBe(echoAccount);
+});
+
 test('a manual account change before settlement drops the cross-provider request', async () => {
   await addProvider('echo-b');
   await onlyAccount('echo-b');

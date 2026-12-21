@@ -939,8 +939,8 @@ own project refuse it. There is no hourly limit. A thread an agent started
 adds none until the user has written in it, and delegated children and
 workflow steps are refused.
 
-A personal mochi may register a local folder unless the owner has turned
-off `addProjects`. Communication settings still apply. The command returns
+A personal mochi may register a local folder once the owner enables
+`addProjects`. Communication settings still apply. The command returns
 `added: false` for a known folder and never edits the mochi's profile.
 
 With `--machine <name>`, the folder is one of another machine of the group,
@@ -1158,7 +1158,7 @@ thread. The MCP tool takes it as `boite_settings_request` with `page:
 `domain` (its role), `instructions`, `avatar`, `status` (`active`, `paused`,
 `archived`), `model`, `effort`,
 `autoMemory` (the memory pass), `nightlyTidy` (the nightly tidy, on by default),
-`addProjects` (the mochi may add a folder of its machine as a project, on by
+`addProjects` (the mochi may add a folder of its machine as a project, off by
 default), `subagents`, `dailyBudget` (dollars a day,
 or `null` for none), and when it writes to the user: `notify`, `watch` and
 `morningBrief` ([mochis](mochis.md)). It prints the mochi's name, each value and, for status,

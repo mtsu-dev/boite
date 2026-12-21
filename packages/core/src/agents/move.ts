@@ -517,7 +517,7 @@ export class BotMoves {
     const projectIds: string[] = [];
     const saved = this.#core.journal.getSetting(`agents:runtime:${agent.id}`) as AgentRuntimeConfig | undefined;
     const settings: MovedSettings | null = saved === undefined ? null : {
-      autoMemory: saved.autoMemory !== false, nightlyTidy: saved.nightlyTidy !== false, eventWakes: false, addProjects: saved.addProjects !== false, dailyBudgetUsd: saved.dailyBudgetUsd ?? null,
+      autoMemory: saved.autoMemory !== false, nightlyTidy: saved.nightlyTidy !== false, eventWakes: false, addProjects: saved.addProjects === true, dailyBudgetUsd: saved.dailyBudgetUsd ?? null,
       subagents: { enabled: saved.subagents.enabled, paused: saved.subagents.paused, anyModel: saved.subagents.anyModel !== false },
     };
     // The whole brain folder, read once: its blobs go before the payload, which names its manifest.

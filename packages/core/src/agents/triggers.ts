@@ -143,7 +143,7 @@ export class AgentTriggers {
     const projectId = 'projectId' in value.source ? value.source.projectId : null;
     if (projectId !== null && (value.enabled || !previous || previous.source.kind !== value.source.kind || projectOf(previous) !== projectId)) {
       const project = this.#core.projects.require(projectId);
-      if (agent.builtin || project.archived || project.kind === 'drafts') {
+      if (agent.builtin || !this.#core.projects.isMochiProject(project)) {
         throw refused('source.projectId: expected an active local project outside drafts');
       }
     }
@@ -437,7 +437,7 @@ export class AgentTriggers {
     const { patterns, debounceMs, projectId } = trigger.source;
     const project = this.#core.journal.getProject(projectId);
     const held = this.#watches.get(trigger.id);
-    if (!trigger.enabled || agent?.status !== 'active' || agent.builtin || !project || project.archived || project.kind === 'drafts') {
+    if (!trigger.enabled || agent?.status !== 'active' || agent.builtin || !project || !this.#core.projects.isMochiProject(project)) {
       this.#stopWatch(trigger.id);
       if (trigger.watchUnavailable) this.#watchStatus(trigger.id, undefined, undefined);
       return;
@@ -618,7 +618,7 @@ export class AgentTriggers {
     if (!agent || agent.status !== 'active' || this.#core.stopping || this.#shutdown.signal.aborted) return null;
     if (trigger.source.kind === 'file' || trigger.source.kind === 'pr' || trigger.source.kind === 'incidents') {
       const project = this.#core.journal.getProject(trigger.source.projectId);
-      if (agent.builtin || !project || project.archived || project.kind === 'drafts') return null;
+      if (agent.builtin || !project || !this.#core.projects.isMochiProject(project)) return null;
     }
     if (trigger.source.kind === 'mail' && this.#records.find('mailbox', trigger.source.mailboxId)?.agentId !== agent.id) return null;
     return agent;

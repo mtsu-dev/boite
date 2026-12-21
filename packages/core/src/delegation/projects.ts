@@ -15,7 +15,7 @@ export function childProject(core: Core, parent: ThreadSummary, explicit?: strin
     if (project.id !== parent.projectId) throw refused('delegation.spawn.project: ordinary conversations delegate only in their own project', { field: 'project', expected: 'the parent conversation project' });
     return parent;
   }
-  if (bot.builtin || project.archived || project.kind === 'drafts') {
+  if (bot.builtin || !core.projects.isMochiProject(project)) {
     throw refused(`delegation.spawn.project: ${explicit} is unavailable to this mochi`, { field: 'project', expected: 'an active project outside drafts' });
   }
   return { projectId: project.id, cwd: project.path, branch: null };

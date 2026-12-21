@@ -100,7 +100,9 @@ export class GroupBots {
   /** Every machine of the group, and every machine last given a lease. */
   #machines(): string[] {
     const ids = new Set<string>((this.#core.journal.getSetting(LEASED) as string[] | undefined) ?? []);
-    for (const peer of this.#core.group.peers()) ids.add(peer.coreId);
+    if (this.#store.records.list('profile').some(agent => !agent.builtin && agent.status !== 'archived' && this.#store.sessionOf(agent.id)?.threadId)) {
+      for (const peer of this.#core.group.peers()) ids.add(peer.coreId);
+    }
     return [...ids];
   }
   #member(coreId: string): CoordinationPeer | null { return this.#core.group.peers().find(peer => peer.coreId === coreId) ?? null; }
@@ -109,11 +111,14 @@ export class GroupBots {
   #leaseOf(agent: AgentProfile, coreId: string, v: number): BotLease | null {
     const threadId = this.#store.sessionOf(agent.id)?.threadId;
     if (!threadId || !this.reaches(agent, coreId)) return null;
-    // A follow is kept as `<core-id>/<thread-id>`; one it only touched subscribes to nothing there.
-    const watched = Object.entries(this.#follows(agent.id)).flatMap(([key, follow]) => { const pair = remoteGrant(key); return pair?.coreId === coreId && follow.origin !== 'touched' ? [pair.projectId] : []; });
+    const watched: string[] = [], touched: string[] = [];
+    for (const [key, follow] of Object.entries(this.#follows(agent.id))) {
+      const pair = remoteGrant(key);
+      if (pair?.coreId === coreId) (follow.origin === 'touched' ? touched : watched).push(pair.projectId);
+    }
     // Taken off the desk on purpose: a thread it started there that machine still holds for it stays off.
     const dropped = this.#dropped(agent.id).flatMap(key => { const pair = remoteGrant(key); return pair?.coreId === coreId ? [pair.projectId] : []; });
-    return { agentId: agent.id, threadId, name: agent.name, projectIds: [], all: true, watched: [...new Set(watched)].slice(-200), ...(dropped.length ? { dropped } : {}), v };
+    return { agentId: agent.id, threadId, name: agent.name, projectIds: [], all: true, watched: watched.slice(-200), ...(touched.length ? { touched: touched.slice(-200) } : {}), ...(dropped.length ? { dropped } : {}), v };
   }
 
   /** Send new and retired leases and name changes to group members. */
@@ -277,7 +282,7 @@ export class GroupBots {
 
   /** A sync of a member's leases; a sooner one replaces a later retry, so a revocation never waits behind a backoff. */
   #schedule(coreId: string, delay: number): void {
-    if (this.#closed) return;
+    if (this.#closed || !this.#machines().includes(coreId)) return;
     const at = Date.now() + delay;
     const held = this.#timers.get(coreId);
     if (held !== undefined) {
@@ -404,8 +409,7 @@ export class GroupBots {
     const ref = `${machine}/${row.id}`;
     // No implicit subscription: only a thread it started or watches wakes it, never one it only touched.
     const origin = this.#follows(agent.id)[`${peer.coreId}/${row.id}`]?.origin;
-    if (origin === undefined || origin === 'touched') return;
-    const follows = true;
+    if (origin === undefined || (origin === 'touched' && event.kind !== 'turn')) return;
     const about = `thread ${ref} on ${peer.name}, titled ${quoted(row.title)}`;
     const threadIds = [`${peer.coreId}/${row.projectId}/${row.id}`];
     const key = `remote:${peer.coreId}:${event.key}`;
@@ -420,7 +424,7 @@ export class GroupBots {
       const question = event.question;
       const options = Array.isArray(question.options) && question.options.length ? `\nOptions, by id: ${JSON.stringify(Object.fromEntries(question.options.map(option => [option.id, option.label])))}` : '';
       this.#store.projects.notify(agent, key, `The ${about} asks the user, ask ${question.id} (still pending when you read this only if boite thread show ${ref} lists it).\nQuestion: ${quoted(cut(String(question.text)))}${options}`,
-        follows ? NOTICE_BATCH_MS : QUESTION_GRACE_MS, threadIds, undefined, true);
+        NOTICE_BATCH_MS, threadIds, undefined, true);
     } else if (event.kind === 'permission' && event.permission) {
       const permission = event.permission;
       this.#store.projects.notify(agent, key, `The ${about} waits on the user's permission for the tool ${quoted(String(permission.tool))}${permission.description ? `, described as ${quoted(String(permission.description))}` : ''}. Only the user can allow it, on ${peer.name}.`, QUESTION_GRACE_MS, threadIds, undefined, true);
@@ -452,6 +456,12 @@ export class GroupBots {
   }
 
   #withMachine(peer: CoordinationPeer, row: ProjectThreadRow): ProjectThreadRow { return { ...row, machine: machineArg(this.#core, peer) }; }
+
+  /** Refresh the lease and verify the host understands personal mochis before sending a task. */
+  async checkProject(threadId: ThreadId, machine: string, project: string): Promise<void> {
+    const { result } = await this.#ask(threadId, machine, 'delegation.spawn', 'bot.threads', { project, checkOnly: true });
+    if (result !== true) throw refused('delegation.spawn.machine: update Boite on that machine before delegating there');
+  }
 
   async threads(params: RpcParams<'resident.threads'>): Promise<ProjectThreadRow[]> {
     const { peer, result } = await this.#ask(params.threadId, params.machine!, 'resident.threads', 'bot.threads', { ...(params.project === undefined ? {} : { project: params.project }), archived: params.archived === true });
@@ -492,7 +502,7 @@ export class GroupBots {
     const agent = this.#store.projects.botOf(params.threadId);
     // The same request sends the same letter: that machine takes it once.
     const id = `gb-${createHash('sha256').update(`${agent?.id ?? params.threadId}\n${params.requestId}`).digest('hex').slice(0, 40)}`;
-    // The thread goes on the desk as touched: shown there, but subscribed to nothing on that machine.
+    // The thread goes on the desk as touched: its reply waits for a routine.
     const { agent: bot, peer, result } = await this.#ask(params.threadId, params.machine, 'resident.send', 'bot.send', { target: params.target, text: params.text, id });
     const row = rowOf((result as { thread?: unknown } | null)?.thread);
     if (row !== null) this.follow(bot.id, peer, row, 'touched');

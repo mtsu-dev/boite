@@ -11,13 +11,11 @@
  * contracts/agent-setting-requests.ts, where the in-memory client reads them.
  */
 import {
-  agentModelRoute, agentMorningRoutine, agentMorningTime, agentSettingAnswerText, agentSettingProposal, agentSettingValue, AGENT_SETTING_KEYS, AGENT_STATUSES, builtinSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
+  agentModelRoute, agentMorningRoutine, agentMorningTime, agentSettingAnswerText, agentSettingProposal, agentSettingValue, AGENT_SETTING_KEYS, AGENT_STATUSES, builtinSettingRefusal, isAgentSettingKey, retiredAgentSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
   type AgentProfile, type AgentSettingApplyParams, type AgentSettingAsk, type AgentSettingContext, type AgentSettingKey, type AgentSettingReading,
   type AccountId, type AgentSettingChoice, type AgentSettingRequestParams, type AgentSettingsReading, type AgentSettingsReadParams,
   type ProviderId, type QuestionAnswer, type RequestId,
 } from '@boite/contracts';
-// Not in the package index yet: the retired keys' guard.
-import { isAgentSettingKey, retiredAgentSettingRefusal } from '../../../contracts/src/agent-setting-requests.ts';
 import type { Core } from '../core.ts';
 import { loggedInAccount } from '../delegation/routes.ts';
 import { messageOf, notFound, refused, RpcFailure } from '../errors.ts';

@@ -308,7 +308,7 @@ export {
 } from './experiments.ts';
 export {
   AGENT_DAILY_BUDGET, AGENT_NAME_MAX, AGENT_NOTIFY, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES,
-  AGENT_SETTING_KEYS, retiredAgentSettingRefusal, AGENT_STATUSES, AGENT_WATCH_MINUTES, isAgentPicture, type AgentNotify,
+  AGENT_SETTING_KEYS, isAgentSettingKey, retiredAgentSettingRefusal, AGENT_STATUSES, AGENT_WATCH_MINUTES, isAgentPicture, type AgentNotify,
   agentModelRoute, agentSettingAnswerText, agentSettingProposal, agentSettingValue, builtinSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
   type AgentSettingApplyParams, type AgentSettingAsk, type AgentSettingChoice, type AgentSettingContext, type AgentSettingKey, type AgentSettingReading,
   type AgentSettingRequestParams, type AgentSettingsReading, type AgentSettingsReadParams,

@@ -30,17 +30,13 @@ test('fake retired settings: projects and eventWakes are neither read nor asked 
   expect((await client.call('agents.snapshot', {})).profiles.find(profile => profile.id === mira.id)?.projectIds).toEqual([]);
 });
 
-test('fake agent.addProject for a mochi: allowed by default, refused once addProjects is false, then added again; nothing is entrusted', async ({ createClient }) => {
+test('fake agent.addProject for a mochi: requires an explicit grant; nothing is entrusted', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const mira = await agent(client);
   const { threadId } = await client.call('agents.open', { agentId: mira.id });
   await client.call('turns.start', { threadId, prompt: 'Set the site up.' });
   await client.settled();
-  expect((await client.call('agents.runtime.get', { agentId: mira.id })).addProjects).toBe(true);
-
-  const off = await client.call('agents.settings.request', { threadId, key: 'addProjects', value: false, reason: 'No more projects' });
-  expect(off.setting.previous).toBe(true);
-  await client.call('agents.settings.apply', { threadId, questionId: off.questionId });
+  expect((await client.call('agents.runtime.get', { agentId: mira.id })).addProjects).toBe(false);
   await expect(client.call('agent.addProject', { threadId, path: '/workspace/site' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'addProjects' } });
   expect((await client.call('projects.list', {})).some(p => p.path === '/workspace/site')).toBe(false);
 

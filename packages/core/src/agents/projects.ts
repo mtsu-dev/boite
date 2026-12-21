@@ -124,7 +124,7 @@ export class AgentProjects {
   /** Read live membership at the time of each request. Built-ins keep their dedicated operations. */
   projectsOf(agent: Pick<AgentProfile, 'builtin'>): ProjectId[] {
     return agent.builtin ? [] : this.#core.journal.listProjects()
-      .filter(project => !project.archived && project.kind !== 'drafts').map(project => project.id);
+      .filter(project => this.#core.projects.isMochiProject(project)).map(project => project.id);
   }
 
   residentOf(threadId: ThreadId): { agent: AgentProfile; projectIds: ProjectId[] } | null {

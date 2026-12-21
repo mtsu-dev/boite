@@ -394,7 +394,7 @@ export const fr: Translation = {
     machineUnreachable: '{name} n’est pas connectée. Reconnectez-la, puis créez le mochi à nouveau.', whatItDoesHint: 'Ses instructions permanentes. Il les lit, met en place ses routines et vous annonce son plan juste après.',
     namePlaceholder: 'Mira, Scout, Pixel', whatItDoes: 'Ce qu’il fait', instructionsPlaceholder: 'Par exemple : chaque matin, lis les nouveaux tickets et résume-les en cinq lignes.',
     openAgent: 'Ouvrir {name}',
-    addProjects: 'Ajouter des projets', addProjectsHint: 'Le mochi peut enregistrer un dossier de cette machine comme projet. Activé sauf si vous le désactivez.',
+    addProjects: 'Ajouter des projets', addProjectsHint: 'Le mochi peut enregistrer un dossier de cette machine comme projet si vous l’autorisez.',
     autoMemory: 'Mettre à jour la mémoire après chaque réponse', autoMemoryHint: 'Un petit assistant réécrit sa mémoire à partir de ce que vous avez demandé et de ce qu’il a répondu.',
     brainFolder: 'Dossier des cerveaux', brainFolderHint: 'Où chaque mochi garde ses instructions et ses notes sur cette machine. Le changer les déplace tous.', brainDefault: 'Par défaut, dans le dossier de données de Boite',
     brainChange: 'Changer', brainUseDefault: 'Utiliser le dossier par défaut', brainMove: 'Déplacer les cerveaux ici', brainPath: 'Dossier sur cette machine', brainBrowse: 'Parcourir', brainParent: 'Dossier parent', brainUseFolder: 'Utiliser ce dossier',

@@ -433,7 +433,7 @@ export const strings = {
     machineUnreachable: '{name} is not connected. Reconnect it, then create the mochi again.', whatItDoesHint: 'Its standing instructions. It reads them, sets up its routines and tells you its plan right after.',
     namePlaceholder: 'Mira, Scout, Pixel', whatItDoes: 'What it does', instructionsPlaceholder: 'For example: every morning, read the new issues and sum them up in five lines.',
     openAgent: 'Open {name}',
-    addProjects: 'Add projects', addProjectsHint: 'The mochi can register a folder of this machine as a project. On unless you turn it off.',
+    addProjects: 'Add projects', addProjectsHint: 'The mochi can register a folder of this machine as a project when you allow it.',
     autoMemory: 'Update memory after each answer', autoMemoryHint: 'A small helper rewrites its memory from what you asked and what it answered.',
     brainFolder: 'Brain folder', brainFolderHint: 'Where every mochi keeps its instructions and notes on this machine. Changing it moves them all.', brainDefault: 'Default, in Boite’s data folder',
     brainChange: 'Change', brainUseDefault: 'Use default', brainMove: 'Move brains here', brainPath: 'Folder on this machine', brainBrowse: 'Browse', brainParent: 'Parent folder', brainUseFolder: 'Use this folder',

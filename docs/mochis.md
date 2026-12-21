@@ -49,7 +49,6 @@ Review opens the mochi for a command too long to read there.
 
 ## Create a mochi
 
-
 [See its Desk on a phone](images/mochis-phone.png).
 
 1. On the desktop, press the `+` beside Mochis at the head of the sidebar and
@@ -232,7 +231,7 @@ the event that should wake it and say what to do when it wakes.
   to their cooldown and daily budget).
   The trigger shows when Boite cannot watch the project (for example, if it
   has more than 512 watchable folders) and is retrying.
-- Pull requests listens to pull requests that Boite already watches in a
+- Pull requests listens to pull requests that Boite already watches in an
   active project. Choose failed CI, review requests, requests for changes,
   merge conflicts or merges.
 - Mail wakes the mochi on each new mail of a Gmail or Google Workspace
@@ -392,7 +391,6 @@ and opens on the note.
 - A conversation wakes the mochi when it started it, you gave it the work,
   or it watches the conversation. Reading a project does not subscribe the
   mochi to every conversation in it.
-  without a name, such as one at the root of a disk, shows its folder.
 - To hand one conversation over, open its menu and pick Give to a mochi. The mochi
   takes the work where it stands and carries it to a verified result. Take it
   back ends it.
@@ -460,7 +458,7 @@ mochi never sees your password.
 | Setting | What it does |
 | --- | --- |
 | Daily budget for its own wakes, in dollars | Past it, routines and events wait until tomorrow. Your messages always run |
-| Add projects | Lets it register an existing local folder as a project. You can turn this off |
+| Add projects | Lets it register an existing local folder as a project. Off until you allow it |
 | Allow subagents | Lets it hand work to [subagents](subagents.md), on the models listed under Subagent models |
 | Pause | No routine or event wakes it. You can still write to it |
 | Pause every mochi | The same for every mochi on this machine |

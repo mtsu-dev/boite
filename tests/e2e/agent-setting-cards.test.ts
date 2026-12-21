@@ -199,7 +199,7 @@ test('a mochi asks to change its name, picture and instructions; Apply renames i
   expect(await page.evaluate(`window.__boiteTest.workspace.active.client.call('agents.snapshot', {}).then(s => s.profiles.find(p => p.id === ${JSON.stringify(agent)}).name)`)).toBe('Gargouille (Sécurité)');
 }, 60000);
 
-test('the add projects switch starts on and a card turning it off works at desktop and phone widths', async () => {
+test('the add projects switch starts off and a card turning it on works at desktop and phone widths', async () => {
   await page.navigate(`http://127.0.0.1:${port}/?fake=1`);
   await page.waitFor(`document.querySelector('[data-testid="sidebar-mochis-add"], [data-testid="mobile-agents"]')`);
   await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
@@ -210,7 +210,7 @@ test('the add projects switch starts on and a card turning it off works at deskt
     await window.__boiteTest.workspace.select(store, thread.id);
     await store.client.call('turns.start', { threadId: thread.id, prompt: 'Configure the mochi.' });
     await store.client.settled();
-    await store.client.call('agents.settings.request', { threadId: thread.id, agent: agent.id, key: 'addProjects', value: false, reason: 'I work in the projects you already have.' });
+    await store.client.call('agents.settings.request', { threadId: thread.id, agent: agent.id, key: 'addProjects', value: true, reason: 'Register the new site folder.' });
     return agent.id;
   })()`) as string;
   const card = '[data-testid="agent-setting-card"][data-key="addProjects"][data-state="pending"]';
@@ -222,10 +222,10 @@ test('the add projects switch starts on and a card turning it off works at deskt
   await capture('add-projects-card-phone.png');
   await page.click(`${card} [data-testid="agent-setting-show"]`);
 
-  // In its settings: on until the owner turns it off, and no event wakes switch beside it.
+  // In its settings: off until the owner turns it on, and no event wakes switch beside it.
   const addProjects = '[data-testid="agent-add-projects"]';
   await page.waitFor(`document.querySelector('${addProjects}')`);
-  expect(await page.evaluate(`document.querySelector('${addProjects}').checked && !document.querySelector('[data-testid="agent-event-wakes"]')`)).toBe(true);
+  expect(await page.evaluate(`!document.querySelector('${addProjects}').checked && !document.querySelector('[data-testid="agent-event-wakes"]')`)).toBe(true);
   expect(await page.text(`label:has(${addProjects})`)).toContain('Add projects');
   await page.evaluate(`document.querySelector('${addProjects}').scrollIntoView({ block: 'center' })`);
   expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
@@ -234,6 +234,6 @@ test('the add projects switch starts on and a card turning it off works at deskt
   await page.evaluate(`document.querySelector('${addProjects}').scrollIntoView({ block: 'center' })`);
   await capture('add-projects-settings-desktop.png');
   await page.click(addProjects);
-  await page.waitFor(`window.__boiteTest.workspace.active.client.call('agents.runtime.get', { agentId: ${JSON.stringify(agentId)} }).then(c => c.addProjects === false)`);
+  await page.waitFor(`window.__boiteTest.workspace.active.client.call('agents.runtime.get', { agentId: ${JSON.stringify(agentId)} }).then(c => c.addProjects === true)`);
   expect(await page.evaluate(`window.__boiteTest.workspace.active.client.call('agents.snapshot', {}).then(s => s.profiles.find(p => p.id === ${JSON.stringify(agentId)}).status)`)).toBe('active');
 }, 60_000);

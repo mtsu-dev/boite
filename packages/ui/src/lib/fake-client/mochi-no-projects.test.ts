@@ -22,13 +22,15 @@ test('fake mochis hold no projects: a profile\'s projectIds are ignored and the 
   expect(keys).toContain('addProjects');
 });
 
-test('fake agent.addProject: a mochi registers by default, an explicit false refuses, nothing is entrusted and no limit', async ({ createClient }) => {
+test('fake agent.addProject: a mochi registers with permission, revocation refuses, nothing is entrusted and no limit', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const bot = await mochi(client);
   const { threadId } = await client.call('agents.open', { agentId: bot.id });
   await client.call('turns.start', { threadId, prompt: 'Set the sites up.' });
   await client.settled();
-  expect((await client.call('agents.runtime.get', { agentId: bot.id })).addProjects).toBe(true);
+  const initial = await client.call('agents.runtime.get', { agentId: bot.id });
+  expect(initial.addProjects).toBe(false);
+  await client.call('agents.runtime.configure', { agentId: bot.id, expectedRevision: bot.revision, config: { ...initial, addProjects: true } });
   for (let n = 0; n < 52; n++) {
     const added = await client.call('agent.addProject', { threadId, path: `/workspace/site-${n}` });
     expect(added.added).toBe(true);
@@ -49,8 +51,11 @@ test('fake mochi subagent: its own folder by default, any named active project, 
   const spawn = (requestId: string, project?: string) => client.call('delegation.spawn', { threadId, task: 'Inspect files', requestId, ...(project ? { project } : {}) });
   expect((await spawn('own')).thread.projectId).toBeNull();
   expect((await spawn('named', 'notes')).thread).toMatchObject({ projectId: 'p-notes', cwd: 'C:\\src\\notes' });
+  const start = (project: string) => client.call('agent.spawn', { threadId, requestId: project, project, prompt: 'Check the notes' });
+  expect((await start('notes')).thread.projectId).toBe('p-notes');
   const drafts = (await client.call('projects.list', {})).find(project => project.kind === 'drafts');
   if (drafts) await expect(spawn('drafts', drafts.id)).rejects.toMatchObject({ code: RpcErrorCode.Refused });
   await client.call('projects.archive', { projectId: 'p-notes' });
+  await expect(start('p-notes')).rejects.toThrow('open project');
   await expect(spawn('archived', 'p-notes')).rejects.toMatchObject({ code: RpcErrorCode.Refused });
 });

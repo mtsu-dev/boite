@@ -117,6 +117,12 @@ export class ThreadSpawns {
       }
       if (machine !== null) return this.#elsewhere(caller, machine, { project: params.project, prompt, title, worktree, requestId, fingerprint, ...(params.context === undefined ? {} : { context: params.context }) }, choice);
       const target = this.#core.projects.find(params.project, 'agent.spawn', 'project', { threadId });
+      const checkProject = () => {
+        if (bot && !bot.builtin && !this.#core.projects.isMochiProject(this.#core.projects.require(target.id))) {
+          throw refused('agent.spawn.project: expected an open project other than Drafts', { field: 'project', threadId });
+        }
+      };
+      checkProject();
       // A bot starts threads whatever its communication settings say.
       if (bot === null) this.#gate(threadId, target.id !== caller.projectId);
       else this.#firstGeneration(threadId, 'start another');
@@ -142,6 +148,7 @@ export class ThreadSpawns {
       // Worktree preparation can outlive the caller's agent socket and its archive, and the owner's contacts switch.
       }, () => {
         if (this.#threads.require(threadId).archived) throw refused('an archived thread cannot start threads', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
+        checkProject();
         if (fromContact) assertContacts(this.#core);
       });
       this.#record(threadId, { at: now, requestId, fingerprint, threadId: created.id, turnId: turn.id });

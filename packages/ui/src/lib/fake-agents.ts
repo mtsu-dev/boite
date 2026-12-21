@@ -118,8 +118,8 @@ export class FakeAgents {
   private runtime(id: string): AgentRuntimeConfig {
     const agent = this.profile(id), saved = this.configs.get(id);
     // As on the core, the profile owns the default route: a profile save is what the runtime reads next.
-    if (saved) return structuredClone({ ...withoutWakes(saved), nightlyTidy: saved.nightlyTidy !== false, addProjects: saved.addProjects !== false, defaultRoute: agent.selection });
-    return structuredClone({ defaultRoute: agent.selection, allowedRoutes: [{ ...agent.selection, model: agent.selection.model ?? 'default', id: 'default', name: 'Default' }], subagents: { enabled: true, paused: false, profiles: [], anyModel: true }, autoMemory: true, nightlyTidy: true, addProjects: true, dailyBudgetUsd: null });
+    if (saved) return structuredClone({ ...withoutWakes(saved), nightlyTidy: saved.nightlyTidy !== false, addProjects: !agent.builtin && saved.addProjects === true, defaultRoute: agent.selection });
+    return structuredClone({ defaultRoute: agent.selection, allowedRoutes: [{ ...agent.selection, model: agent.selection.model ?? 'default', id: 'default', name: 'Default' }], subagents: { enabled: true, paused: false, profiles: [], anyModel: true }, autoMemory: true, nightlyTidy: true, addProjects: false, dailyBudgetUsd: null });
   }
   private threadOf(agentId: string): string | null { return [...this.sessions.values()].find(s => s.agentId === agentId)?.threadId ?? null; }
 
@@ -669,7 +669,7 @@ export class FakeAgents {
     // The core reads a bot's problem from its route: a new account or provider is a new start.
     if (p.config.defaultRoute.accountId !== agent.selection.accountId || p.config.defaultRoute.providerId !== agent.selection.providerId) this.problems.delete(agent.id);
     const saved = this.saveProfile({ id: agent.id, expectedRevision: p.expectedRevision, value: { ...agent, selection: p.config.defaultRoute } }, false);
-    this.configs.set(agent.id, structuredClone({ ...withoutWakes(p.config), addProjects: p.config.addProjects ?? previous.addProjects ?? true, nightlyTidy: p.config.nightlyTidy ?? previous.nightlyTidy ?? true, allowedRoutes: p.config.allowedRoutes.map(route => ({ ...route, name: route.name.trim() })) }));
+    this.configs.set(agent.id, structuredClone({ ...withoutWakes(p.config), addProjects: !agent.builtin && (p.config.addProjects ?? previous.addProjects ?? false), nightlyTidy: p.config.nightlyTidy ?? previous.nightlyTidy ?? true, allowedRoutes: p.config.allowedRoutes.map(route => ({ ...route, name: route.name.trim() })) }));
     return saved;
   }
   private setAccounts(p: RpcParams<'agents.accounts.set'>): RpcResult<'agents.accounts.set'> {

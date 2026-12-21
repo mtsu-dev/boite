@@ -47,8 +47,7 @@ test('addProjects stays a boolean card only the owner applies; turned off, the m
   const site = join(h.dataDir, 'site');
   mkdirSync(site, { recursive: true });
 
-  // Turned off by the owner: refused with how to ask, nothing added.
-  await owner.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: profile().revision, config: { ...h.core.workforce.resident.config(agent.id), addProjects: false } });
+  // Registering a new folder needs the owner's permission.
   expect((await run(['settings', 'bot', 'addProjects'], self)).out).toContain('addProjects false');
   const off = await run(['projects', 'add', site, '--name', 'Website'], self);
   expect(off.code).toBe(1);

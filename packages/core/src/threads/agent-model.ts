@@ -1,5 +1,6 @@
 import { AgentModelRequests, type Account, type RpcEvents, type ThreadSummary } from '@boite/contracts';
 import { recordKey } from '../composer-storage.ts';
+import { checkContextOn } from '../context-mode.ts';
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
@@ -39,9 +40,9 @@ export function agentModelRequests(core: Core): AgentModelRequests {
       return { thread, turn, pinging, user: user ?? null, stopping };
     },
     reachable: (source, target) => core.coordination.localReach(source).some(contact => contact.threadId === target),
-    providers: () => core.providers.list().loaded.map(provider => provider.id),
+    providers: () => core.providers.available().map(provider => provider.id),
     accounts(thread, providerId, model) {
-      if (!core.providers.get(providerId)) return [];
+      if (!core.providers.available().some(p => p.id === providerId)) return [];
       return core.accounts.list().filter(account => account.providerId === providerId && connected(account.status) && allows(core, thread, {
         providerId, accountId: account.id, model,
       })).map(({ id, label }) => ({ id, label }));
@@ -52,6 +53,10 @@ export function agentModelRequests(core: Core): AgentModelRequests {
     },
     validate(thread, pick, route) {
       const { id } = thread;
+      if (route.providerId !== thread.providerId) {
+        if (!core.providers.available().some(p => p.id === route.providerId)) throw refused('providerId: provider is unavailable');
+        checkContextOn(core.providers.require(route.providerId), thread.contextMode, core.providers.get(thread.providerId)?.name ?? thread.providerId);
+      }
       const account = core.accounts.require(route.accountId);
       if (account.providerId !== route.providerId) throw refused('accountId: the selected provider changed');
       if (route.accountId !== thread.accountId && !connected(account.status)) throw refused(`account: ${account.id} is no longer connected`);

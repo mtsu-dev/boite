@@ -327,7 +327,7 @@ export class BotArrivals {
     if (applied.settings !== settingsPrint || rerouted) {
       // The runtime policy names the route: a new route rewrites it even when the other settings stayed.
       const current = this.#store.resident.config(agent.id);
-      const settings = payload.settings ?? { autoMemory: current.autoMemory !== false, nightlyTidy: current.nightlyTidy !== false, eventWakes: false, addProjects: current.addProjects !== false, dailyBudgetUsd: current.dailyBudgetUsd ?? null,
+      const settings = payload.settings ?? { autoMemory: current.autoMemory !== false, nightlyTidy: current.nightlyTidy !== false, eventWakes: false, addProjects: current.addProjects === true, dailyBudgetUsd: current.dailyBudgetUsd ?? null,
         subagents: { enabled: current.subagents.enabled, paused: current.subagents.paused, anyModel: current.subagents.anyModel !== false } };
       this.#settings(agent.id, agent.selection, settings);
       applied.settings = settingsPrint;

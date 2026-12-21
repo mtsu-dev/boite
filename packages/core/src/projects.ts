@@ -152,6 +152,11 @@ export class ProjectStore {
     return pathKey(project.path) === pathKey(this.draftsPath());
   }
 
+  /** Journal rows lack the display-only `kind` field. Check the drafts folder itself. */
+  isMochiProject(project: Project): boolean {
+    return !project.archived && !this.isDrafts(project) && !this.isRemoving(project.id);
+  }
+
   /** The files a mention can name, ranked on the query. */
   listFiles(projectId: ProjectId, query: string, limit?: number): Promise<FilesPage> {
     const project = this.require(projectId);

@@ -1,6 +1,6 @@
 /** `boite delegate spawn --machine`. The sealed, retryable protocol is in docs/internals/delegation.md. */
 import { createHash, randomUUID } from 'node:crypto';
-import { CONVERSATION_PROFILE_ID, delegationReply, remoteMochiModelAllowed, tierOf } from '@boite/contracts';
+import { CONVERSATION_PROFILE_ID, delegationReply, remoteMochiModelAllowed } from '@boite/contracts';
 import type { AgentLetter, CoordinationPeer, ContextPreset, ContextRequest, DelegatedAgent, DelegationConfig, DelegationResultPage, RpcParams, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
@@ -9,8 +9,7 @@ import { invalidParams, messageOf, refused, requiredText as text, unavailable } 
 import { newId } from '../ids.ts';
 import type { ProviderProbe } from '../providers/probe.ts';
 import { GROUP_THREADS_OFF, machineArg, memberModels, memberNamed, peerRefusal } from '../threads/group-spawn.ts';
-import { selectionFor } from '../threads/selection.ts';
-import { catalog, checkModelAllowed, chooseModel, discover, loggedInAccount } from './routes.ts';
+import { checkModelAllowed, chooseModel, remoteRoute } from './routes.ts';
 import { Outbox, receiveOutboxBatch, risingClock } from './outbox.ts';
 import { restartContinues } from './restart-cut.ts';
 import { subagentRole } from './guide.ts';
@@ -27,8 +26,6 @@ const REPORTS = 'remote-delegation-reports:';
 const STOPS = 'remote-delegation-stops:';
 /** Children elsewhere of a parent deleted here before their machine named them: retired once a report names them. */
 const RETIRING = 'remote-retiring:';
-/** How long a member reads a model list nobody read yet before it starts, under the caller's 5 s per request. */
-const READ_MS = 3000;
 const LETTER_MS = 15 * 60_000;
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -225,8 +222,18 @@ export class RemoteDelegation {
 
   async #startThere(parent: ThreadSummary, peer: CoordinationPeer, ask: { requestId: string; fingerprint: string; task: string; title: string; worktree: boolean; project?: string; context?: unknown; request: { profileId: string | null; model?: string; effort?: string; speed?: string }; mochi?: boolean },
     retry: boolean, workflow: boolean): Promise<DelegatedAgent> {
-    // A start asked before whose answer was lost passed these gates then: it is only asked again.
-    const config = retry ? this.#core.delegation.config(parent.id) : workflow ? this.#unpaused(parent.id) : this.#host.available(parent);
+    if (retry && ask.mochi) {
+      // No task or route in a receipt lookup. Even an old host cannot mistake this for a new start.
+      const receipt = { lookup: true, parentId: parent.id, requestId: ask.requestId, fingerprint: ask.fingerprint };
+      let answer: unknown;
+      try { answer = await this.#core.coordination.request(peer, 'delegation.start', receipt); }
+      catch (error) {
+        if (error instanceof PeerRefusal) throw peerRefusal(this.#core, peer, error, 'recover a subagent');
+        throw unavailable(`${peer.name} did not answer: ${messageOf(error)}`, { field: 'machine' });
+      }
+      if (answer !== null) return this.#acceptStart(parent, peer, ask.requestId, answer);
+    }
+    const config = retry && !ask.mochi ? this.#core.delegation.config(parent.id) : workflow ? this.#unpaused(parent.id) : this.#host.available(parent);
     const { request } = ask;
     const base = this.#core.delegation.route(parent, config, request.profileId);
     if (!base) throw invalidParams(`profileId: expected ${[...new Set([CONVERSATION_PROFILE_ID, ...config.profiles.map(p => p.id)])].join(', ')}`);
@@ -242,10 +249,11 @@ export class RemoteDelegation {
     }
     if (ask.mochi) {
       // Older hosts refuse the empty legacy scope. Refresh the lease before sending the brief.
-      await this.#core.workforce.group.threads({ threadId: parent.id, machine: machineArg(this.#core, peer), project: ask.project! });
+      await this.#core.workforce.group.checkProject(parent.id, machineArg(this.#core, peer), ask.project!);
       const agent = this.#core.workforce.projects.botOf(parent.id);
       if (!agent || agent.builtin || !remoteMochiModelAllowed(this.#core.workforce.resident.config(agent.id).subagents, route)) throw refused('account/model access was withdrawn from this mochi');
-      if (!retry && !workflow) this.#host.available(this.#core.threads.require(parent.id));
+      if (workflow) this.#unpaused(parent.id);
+      else this.#host.available(this.#core.threads.require(parent.id));
     }
     const from = parent.projectId === null ? null : this.#core.journal.getProject(parent.projectId);
     const start: Start = {
@@ -272,29 +280,34 @@ export class RemoteDelegation {
       }
       throw unavailable(`${peer.name} did not answer: ${messageOf(error)}; if the subagent started there, boite delegate list shows it once ${peer.name} reports it, and the same --request-id answers it`, { field: 'machine' });
     }
+    const member = this.#acceptStart(parent, peer, ask.requestId, answer);
+    // It started there, so the setting was on: a card still asking for it is settled.
+    this.#core.threads.cards.settle(card => (card.setting?.kind === 'change' && card.setting.key === 'groupThreads' && card.setting.machine?.coreId === peer.coreId && card.setting.previous !== true
+      ? { optionIds: [card.setting.value === true ? 'applied' : 'changed'], value: true } : null), `${peer.name}'s settings`);
+    if (!retry) {
+      this.#core.logs.info(`Subagent ${member.thread.id} spawned by ${parent.id} on ${peer.name} with ${route.providerId} ${route.model ?? 'default model'}${route.effort ? ` at ${route.effort}` : ''}`, {
+        source: 'delegation', event: 'delegation.spawned', threadId: parent.id, data: { parent: parent.id, machine: peer.coreId, child: member.thread.id, providerId: route.providerId, model: route.model, effort: route.effort, profile: profileId, taskChars: ask.task.length, worktree: ask.worktree },
+      });
+    }
+    return member;
+  }
+
+  #acceptStart(parent: ThreadSummary, peer: CoordinationPeer, requestId: string, answer: unknown): DelegatedAgent {
     const started = answer as Started | null;
     if (typeof started?.childId !== 'string' || typeof started.at !== 'number' || !readableState(started.state)) throw unavailable(`${peer.name} gave an answer this machine does not read; update Boite on both machines`, { field: 'machine' });
     const records = this.#records(parent.id);
-    const index = records.findIndex(record => record.requestId === ask.requestId);
+    const index = records.findIndex(record => record.requestId === requestId);
     // Deleted while the request was out: the child there is retired with it.
     if (index < 0) {
       this.#stopThere(peer.coreId, parent.id, started.childId, { retire: true });
-      this.#orphaned(peer.coreId, parent.id, ask.requestId, null);
+      this.#orphaned(peer.coreId, parent.id, requestId, null);
       throw refused(`this thread was deleted while ${peer.name} started its subagent; that subagent is stopped`);
     }
     const record = this.#named(parent.id, records[index]!, started.childId);
     records[index] = started.at >= record.at ? { ...record, state: started.state, at: started.at } : record;
     this.#save(parent.id, records);
-    // It started there, so the setting was on: a card still asking for it is settled.
-    this.#core.threads.cards.settle(card => (card.setting?.kind === 'change' && card.setting.key === 'groupThreads' && card.setting.machine?.coreId === peer.coreId && card.setting.previous !== true
-      ? { optionIds: [card.setting.value === true ? 'applied' : 'changed'], value: true } : null), `${peer.name}'s settings`);
     if (this.#core.journal.getThread(parent.id)?.archived) this.retire(parent.id);
     this.#host.changed(parent.id);
-    if (!retry) {
-      this.#core.logs.info(`Subagent ${started.childId} spawned by ${parent.id} on ${peer.name} with ${route.providerId} ${route.model ?? 'default model'}${route.effort ? ` at ${route.effort}` : ''}`, {
-        source: 'delegation', event: 'delegation.spawned', threadId: parent.id, data: { parent: parent.id, machine: peer.coreId, child: started.childId, providerId: route.providerId, model: route.model, effort: route.effort, profile: profileId, taskChars: ask.task.length, worktree: ask.worktree },
-      });
-    }
     return remoteMember(parent.id, records[index]!);
   }
 
@@ -665,13 +678,18 @@ export class RemoteDelegation {
   }
 
   /** `delegation.start`, the member's side. Asked again with the same request, it answers the child it started, whatever its settings say now. */
-  async #startFor(peer: CoordinationPeer, payload: unknown): Promise<Started> {
-    const start = checkStart(payload);
+  async #startFor(peer: CoordinationPeer, payload: unknown): Promise<Started | null> {
+    const raw = (payload ?? {}) as Record<string, unknown>;
+    const start = raw.lookup === true ? null : checkStart(payload);
+    const parentId = start?.parent.threadId ?? text(raw.parentId, 'delegation.start.parentId', 128);
+    const requestId = start?.requestId ?? text(raw.requestId, 'delegation.start.requestId', 128);
+    const fingerprint = start?.fingerprint ?? text(raw.fingerprint, 'delegation.start.fingerprint', 128);
     for (const [childId, link] of this.#parents) {
-      if (link.coreId !== peer.coreId || link.parentId !== start.parent.threadId || link.requestId !== start.requestId) continue;
-      if (link.fingerprint !== start.fingerprint) throw refused('delegation.start.requestId was already used for different content', { field: 'requestId' });
+      if (link.coreId !== peer.coreId || link.parentId !== parentId || link.requestId !== requestId) continue;
+      if (link.fingerprint !== fingerprint) throw refused('delegation.start.requestId was already used for different content', { field: 'requestId' });
       return { childId, at: this.#reportAt(), state: this.#snapshot(childId) };
     }
+    if (!start) return null;
     if (this.#core.settings.get().groupThreads !== true) throw refused(GROUP_THREADS_OFF);
     if (start.mochi === true) this.#core.workforce.groupHost.mochiProject(peer, start.parent.threadId, start.project);
     const key = JSON.stringify([peer.coreId, start.parent.threadId, start.requestId]);
@@ -691,7 +709,7 @@ export class RemoteDelegation {
     // A mochi's child: only the open project it named here, by id or exact name, never one named like its own.
     const mochiProject = (accountId?: string) => this.#core.projects.require(this.#core.workforce.groupHost.mochiProject(peer, start.parent.threadId, start.project, accountId));
     const target = start.mochi === true ? mochiProject() : start.project !== undefined ? this.#core.projects.find(start.project, 'delegation.start', 'project') : this.#projectNamed(start.parent.project, here);
-    const route = await this.#routeHere(start.route, here);
+    const route = await remoteRoute(this.#core, this.#probe, start.route, here);
     // The owner may have turned this off, or that machine left the group, while the models were read.
     if (this.#core.settings.get().groupThreads !== true) throw refused(GROUP_THREADS_OFF);
     if (start.mochi === true && mochiProject(route.accountId).id !== target.id) throw refused(`delegation.start.project: ${start.project} changed here meanwhile; ask again`, { field: 'project' });
@@ -746,37 +764,6 @@ export class RemoteDelegation {
     throw refused(found.length > 1
       ? `delegation.start.project: ${found.length} projects are named ${name} on ${here}; name one with --project`
       : `delegation.start.project: ${here} has no project named ${name || 'like the parent\'s'}; name one of its projects with --project: ${names.join(', ') || 'none'}`, { field: 'project', expected: names });
-  }
-
-  /**
-   * The model a child starts on here: exactly the one named, never another.
-   * A strict route takes its level and speed too, or is refused; otherwise a
-   * level this model lacks gives way to its default, and the speed is standard.
-   */
-  async #routeHere(wire: WireRoute, here: string): Promise<{ providerId: string; accountId: string; model: string | null; effort: string | null; speed: string | null }> {
-    const { providerId, model, effort, speed, strict } = wire;
-    const provider = this.#core.providers.available().some(summary => summary.id === providerId) ? this.#core.providers.require(providerId) : null;
-    const account = provider === null ? undefined : loggedInAccount(this.#core.accounts.list().filter(entry => entry.providerId === providerId));
-    if (this.#probe !== null && provider !== null && account !== undefined && model !== null && !selectionFor(provider, account.id, model)) {
-      await discover(this.#core, this.#probe, { providerId, accountId: account.id, model }, [providerId], READ_MS).catch(() => []);
-    }
-    const labels = () => catalog(this.#core, { providerId, accountId: account?.id ?? '', model }).choices.map(choice => `${choice.providerId}/${choice.model}`);
-    if (provider === null || account === undefined) {
-      const expected = labels();
-      throw refused(`${providerId} is not signed in on ${here}; name a model of ${here} with --model: ${expected.join(', ') || 'none'}`, { field: 'model', expected });
-    }
-    if (model === null) return { providerId, accountId: account.id, model: null, effort: null, speed: null };
-    const selection = selectionFor(provider, account.id, model, effort); const listed = selection?.model;
-    const name = `${providerId}/${model}`;
-    if (listed === undefined) {
-      const expected = labels();
-      throw refused(`${name} is not a model of ${here}; name one with --model: ${expected.join(', ') || 'none'}`, { field: 'model', expected });
-    }
-    const levels = listed.effort?.levels.map(level => level.id) ?? [];
-    if (strict && effort !== null && !levels.includes(effort)) throw refused(`${name} has no "${effort}" level on ${here}; expected ${levels.join(', ') || 'none'}`, { field: 'effort', expected: levels });
-    const tiers = listed.speeds?.map(tier => tier.id) ?? [], tier = tierOf(listed.speeds, speed);
-    if (strict && speed !== null && tier === null) throw refused(`${name} has no "${speed}" tier on ${here}; expected ${tiers.join(', ') || 'none'}`, { field: 'speed', expected: tiers });
-    return { providerId, accountId: account.id, model: listed.id, effort: selection?.effort && levels.includes(selection.effort) ? selection.effort : listed.effort?.default ?? null, speed: strict ? tier : null };
   }
 
   /** `delegation.letter`: the parent on another machine steers its child here or answers its question. */

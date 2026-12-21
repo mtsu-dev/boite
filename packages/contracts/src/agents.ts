@@ -41,7 +41,7 @@ export interface AgentRuntimeConfig {
   nightlyTidy?: boolean;
   /** Legacy input. Only explicit thread follows can wake a mochi for thread activity. */
   eventWakes?: boolean;
-  /** Register local folders as projects. Off for built-ins and when explicitly disabled. */
+  /** Register local folders as projects. Requires owner approval and is unavailable to built-ins. */
   addProjects?: boolean;
   /**
    * What the agent may spend in a day in API-equivalent dollars, counted from

@@ -154,16 +154,16 @@ test('a model picked after another writer changed the agent keeps that writer\'s
   expect(document.querySelector<HTMLInputElement>('[data-testid=agent-add-projects]')!.checked).toBe(false);
 });
 
-test('the add projects switch starts on, saves off with the engine settings, and no event wakes switch is left', async () => {
+test('the add projects switch starts off, saves on with the engine settings, and no event wakes switch is left', async () => {
   const { client, agent } = await open();
   const input = document.querySelector<HTMLInputElement>('[data-testid=agent-add-projects]')!;
-  expect(input.checked).toBe(true);
+  expect(input.checked).toBe(false);
   expect(input.closest('label')!.textContent).toContain('Add projects');
   expect(document.querySelector('[data-testid=agent-event-wakes]')).toBeNull();
   input.click();
   await idle();
   expect(status()?.dataset.state).toBe('saved');
-  expect((await client.call('agents.runtime.get', { agentId: agent().id })).addProjects).toBe(false);
+  expect((await client.call('agents.runtime.get', { agentId: agent().id })).addProjects).toBe(true);
 });
 
 test('the mochi\'s model reads as its model, with no word of a default, and its picker still changes it', async () => {

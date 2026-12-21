@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { AgentLetter, AgentProfile, AgentWatch, ProjectThreadRow } from '@boite/contracts';
+import { thrown } from './settle.ts';
 import { runCli } from '../src/cli.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
@@ -79,6 +80,15 @@ async function setup(entrusted: ('test' | 'Other' | 'Notes')[] = ['test', 'Other
 function lines(threadId: string, h: TestCore): string[] {
   return h.core.journal.listMessages(threadId).filter(m => m.role === 'system').flatMap(m => m.parts.flatMap(p => p.type === 'text' ? [p.text] : []));
 }
+
+test('a mochi cannot start a conversation in an inactive project or bring it back by starting there', async () => {
+  const { h, owner, self, notes } = await setup([]);
+  await owner.call('projects.archive', { projectId: notes.id, archived: true });
+  const spawn = (project: string) => owner.call('agent.spawn', { threadId: self, project, prompt: 'Read this', requestId: project });
+  expect(await thrown(spawn(notes.id))).toThrow('open project');
+  expect(h.core.projects.require(notes.id).archived).toBe(true);
+  expect(await thrown(spawn(h.core.projects.drafts().id))).toThrow('open project');
+});
 
 test('stale assignments do not block profile edits or direct thread access and never subscribe to unrelated failures', async () => {
   answering();

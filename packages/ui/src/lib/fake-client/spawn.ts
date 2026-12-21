@@ -29,14 +29,14 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
       const caller = ctx.thread(params.threadId);
       if (caller.parentThreadId) throw refuse('a delegated agent or workflow step cannot add projects; ask its parent', { threadId: caller.id, field: 'threadId' });
       if (caller.archived) throw refuse('an archived thread cannot add projects', { threadId: caller.id, field: 'threadId', expected: 'a thread that is not archived' });
-      // The core's rule for a bot: its `addProjects` right, on unless the owner turned it off, its own machine only; it registers, never attributes.
+      // The core's rule for a bot: its `addProjects` right, granted by the owner, its own machine only; it registers, never attributes.
       let bot: AgentProfile | null = null;
       if (caller.agentSessionId || caller.projectId === null) {
         const owner = ctx.agents.ownerOf(caller.id);
         bot = owner === null ? null : ctx.agents.profileOf(owner);
         if (bot?.status === 'archived') bot = null;
         if (bot === null) throw refuse('this thread has no project and is no mochi\'s own conversation: it cannot add projects', { threadId: caller.id, field: 'threadId' });
-        if (ctx.agents.configOf(bot.id).addProjects === false) {
+        if (ctx.agents.configOf(bot.id).addProjects !== true) {
           throw refuse(`the owner has not let ${bot.name} add projects; ask with boite settings mochi request addProjects true --why <reason>`, { threadId: caller.id, field: 'addProjects', expected: true });
         }
         if (params.machine !== undefined) {
@@ -93,7 +93,9 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
     },
     'agent.spawn': async (params): Promise<AgentSpawn> => {
       const caller = ctx.thread(params.threadId);
-      if (caller.agentSessionId || caller.projectId === null) throw refuse('a persistent agent session takes its work through Agents and cannot start threads', { threadId: caller.id, field: 'threadId' });
+      const owner = caller.agentSessionId ? ctx.agents.ownerOf(caller.id) : null;
+      const bot = owner ? ctx.agents.profileOf(owner) : null;
+      if (bot?.status === 'archived' || (!bot && (caller.agentSessionId || caller.projectId === null))) throw refuse('an archived mochi starts no thread', { threadId: caller.id, field: 'threadId' });
       if (caller.parentThreadId) throw refuse('a delegated agent or workflow step cannot start threads; ask its parent', { threadId: caller.id, field: 'threadId' });
       if (caller.archived) throw refuse('an archived thread cannot start threads', { threadId: caller.id, field: 'threadId', expected: 'a thread that is not archived' });
       const prompt = params.prompt.trim();
@@ -129,10 +131,11 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
       const result = Promise.resolve().then(async () => {
         if (ctx.thread(caller.id).archived) throw refuse('an archived thread cannot start threads', { threadId: caller.id, field: 'threadId', expected: 'a thread that is not archived' });
         const target = resolveProject(ctx, caller.id, params.project, 'agent.spawn');
+        if (bot && !bot.builtin && (target.archived || target.kind === 'drafts')) throw refuse('agent.spawn.project: expected an open project other than Drafts', { field: 'project', threadId: caller.id });
         const config = coordinationConfig(ctx, caller.id);
-        if (config.mode === 'off') throw refuse('agent.spawn: communication is off for this thread; the owner turns it on in Communication settings', { threadId: caller.id, field: 'coordination' });
-        if (config.paused) throw refuse('agent.spawn: communication is paused for this thread; only the owner resumes it', { threadId: caller.id, field: 'coordination' });
-        if (target.id !== caller.projectId && !config.remote) throw refuse('agent.spawn: this thread may only reach its own project; the owner allows other projects in Communication settings', { threadId: caller.id, field: 'project' });
+        if (!bot && config.mode === 'off') throw refuse('agent.spawn: communication is off for this thread; the owner turns it on in Communication settings', { threadId: caller.id, field: 'coordination' });
+        if (!bot && config.paused) throw refuse('agent.spawn: communication is paused for this thread; only the owner resumes it', { threadId: caller.id, field: 'coordination' });
+        if (!bot && target.id !== caller.projectId && !config.remote) throw refuse('agent.spawn: this thread may only reach its own project; the owner allows other projects in Communication settings', { threadId: caller.id, field: 'project' });
         if (origins.has(caller.id) && caller.messages.filter(m => m.role === 'user').length <= 1) throw refuse('a thread an agent started cannot start another until the user writes in it', { threadId: caller.id, field: 'threadId' });
         const title = params.title?.trim() || prompt.split('\n')[0]!.slice(0, 80);
         const picked = choice === null ? null : await chooseHere(ctx, caller, choice);
@@ -147,8 +150,8 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
         if (ctx.thread(caller.id).archived) throw refuse('an archived thread cannot start threads', { threadId: caller.id, field: 'threadId', expected: 'a thread that is not archived' });
         const thread = ctx.thread(created.id);
         thread.titleSource = 'user';
-        const from = ctx.projects.find(project => project.id === caller.projectId)!;
-        const origin: ThreadLink = { threadId: caller.id, title: caller.title, projectId: from.id, project: from.name };
+        const from = bot ? target : ctx.projects.find(project => project.id === caller.projectId)!;
+        const origin: ThreadLink = { threadId: caller.id, title: bot?.name ?? caller.title, projectId: from.id, project: from.name };
         origins.set(thread.id, origin);
         const turn = ctx.startTurn(thread.id, prompt);
         const first = thread.messages.find(message => message.turnId === turn.id && message.role === 'user');

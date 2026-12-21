@@ -47,8 +47,10 @@ export interface BotLease {
    * sends no attribution; an older core sends `projectIds` alone.
    */
   all?: true;
-  /** The threads here the bot started or watches on purpose: only their events go back. */
+  /** The threads here the bot started or watches on purpose: their events can wake it. */
   watched: ThreadId[];
+  /** A message or action alone sends final answers to the next routine. */
+  touched?: ThreadId[];
   /**
    * Threads `bot.start` made here that the bot's core has not listed among its
    * own yet, kept only here: a lost answer or a restart of either side must not
@@ -118,6 +120,7 @@ function checkLease(value: unknown, field = 'lease'): BotLease {
     projectIds: list(raw.projectIds, 'projectIds', 50),
     ...(raw.all === true ? { all: true as const } : {}),
     watched: list(raw.watched, 'watched', 200),
+    ...(raw.touched === undefined ? {} : { touched: list(raw.touched, 'touched', 200) }),
     // A bot's core older than this field sends none.
     ...(raw.dropped === undefined ? {} : { dropped: list(raw.dropped, 'dropped', 200) }),
     v: raw.v,
@@ -203,10 +206,10 @@ export class GroupBotHost {
 
   /** The projects of a lease that are still here, open and not drafts; every such project for a personal mochi. */
   scope(lease: Pick<BotLease, 'projectIds' | 'all'>): ProjectId[] {
-    if (lease.all === true) return this.#core.journal.listProjects().filter(project => project.archived !== true && project.kind !== 'drafts').map(project => project.id);
+    if (lease.all === true) return this.#core.journal.listProjects().filter(project => this.#core.projects.isMochiProject(project)).map(project => project.id);
     return lease.projectIds.filter(id => {
       const project = this.#core.journal.getProject(id);
-      return project !== null && project.archived !== true && project.kind !== 'drafts';
+      return project !== null && this.#core.projects.isMochiProject(project);
     });
   }
 
@@ -256,12 +259,20 @@ export class GroupBotHost {
       agentId: lease.agentId, name: lease.name, projectIds: this.scope(lease),
       by: () => `${lease.name}, a personal mochi on ${peer.name}`,
       log: { residentAgentId: lease.agentId, machine: peer.name },
-      // Writing to a thread, answering it or acting on it subscribes to nothing: only a start or a watch does.
-      follow: () => undefined,
+      follow: threadId => this.#touch(peer.coreId, lease.agentId, threadId),
     };
   }
 
-  /** A thread the bot wrote to, answered for or `started` goes on its desk here as on its own machine. */
+  /** Keep even an immediate reply, before the next lease arrives from the sender. */
+  #touch(coreId: string, agentId: string, threadId: ThreadId): void {
+    const leases = this.leases(coreId);
+    const lease = leases[agentId];
+    if (!lease?.all || lease.watched.includes(threadId) || lease.touched?.includes(threadId)) return;
+    const touched = [...(lease.touched ?? []), threadId].slice(-200);
+    this.#saveLeases(coreId, { ...leases, [agentId]: { ...lease, touched } });
+  }
+
+  /** A thread the bot started goes on its desk here as on its own machine. */
   #watch(coreId: string, agentId: string, threadId: ThreadId, started = false): void {
     const leases = this.leases(coreId);
     const lease = leases[agentId];
@@ -313,11 +324,12 @@ export class GroupBotHost {
         const lease = this.#take(peer, raw.lease);
         let scope = this.scope(lease);
         if (raw.project !== undefined) {
-          const wanted = textOf(raw.project, 'bot.threads.project', 4096).trim().toLowerCase();
-          const found = scope.filter(id => id === wanted || this.#core.journal.getProject(id)?.name.toLowerCase() === wanted);
+          const wanted = textOf(raw.project, 'bot.threads.project', 4096).trim();
+          const found = scope.includes(wanted) ? [wanted] : scope.filter(id => this.#core.journal.getProject(id)?.name.trim().toLowerCase() === wanted.toLowerCase());
           if (found.length === 0) throw refused(`bot.threads.project: ${String(raw.project)} is not an open project available to ${lease.name} here`, { field: 'project' });
           scope = found;
         }
+        if (raw.checkOnly === true) return lease.all === true;
         return this.#core.workforce.projects.rows(scope, raw.archived === true);
       }
       case 'bot.thread': {
@@ -350,6 +362,7 @@ export class GroupBotHost {
         const target = this.#target(peer, lease, raw.target, 'bot.send');
         if (target.parentThreadId) throw refused(`bot.send.target: ${target.id} is a delegated agent; write to its parent ${target.parentThreadId}`, { field: 'target' });
         const letter = this.#letter(peer, lease, target, textOf(raw.text, 'bot.send.text', 12_000), textOf(raw.id, 'bot.send.id', 100));
+        this.#touch(peer.coreId, lease.agentId, target.id);
         return { id: letter.id, status: 'received' as const, thread: this.#core.workforce.projects.row(this.#core.threads.require(target.id)) };
       }
       case 'bot.start': return this.#start(peer, this.#take(peer, raw.lease), raw);
@@ -419,7 +432,7 @@ export class GroupBotHost {
     this.#saveLeases(peer.coreId, next);
     const leased = Object.values(next);
     this.#core.coordination.residentRevoked();
-    const projects = this.#core.journal.listProjects().filter(project => project.archived !== true && project.kind !== 'drafts').map(project => ({ id: project.id, name: project.name }));
+    const projects = this.#core.journal.listProjects().filter(project => this.#core.projects.isMochiProject(project)).map(project => ({ id: project.id, name: project.name }));
     const watched = new Set(leased.flatMap(lease => lease.watched));
     const rows = [...watched].flatMap(id => {
       const thread = this.#core.journal.getThread(id);
@@ -439,10 +452,10 @@ export class GroupBotHost {
    * The leases of every machine that a thread's event concerns: only the bots
    * that started or watch it, never every bot whose scope holds it.
    */
-  #concerned(thread: ThreadSummary): { coreId: string; lease: BotLease; follows: boolean; started: boolean }[] {
+  #concerned(thread: ThreadSummary, includeTouched = false): { coreId: string; lease: BotLease; follows: boolean; started: boolean }[] {
     if (!this.allowed() || thread.agentSessionId || thread.parentThreadId || thread.projectId === null) return [];
     return this.#coreIds().flatMap(coreId => Object.values(this.leases(coreId))
-      .filter(lease => lease.watched.includes(thread.id) && this.#inScope(lease, thread))
+      .filter(lease => (lease.watched.includes(thread.id) || (includeTouched && lease.touched?.includes(thread.id))) && this.#inScope(lease, thread))
       .map(lease => ({ coreId, lease, follows: lease.watched.includes(thread.id), started: (lease.started ?? []).includes(thread.id) })));
   }
 
@@ -451,8 +464,8 @@ export class GroupBotHost {
     if (turn.status === 'queued' || turn.status === 'running') return;
     const thread = this.#core.journal.getThread(turn.threadId);
     if (thread === null || thread.archived) return;
-    // Only a thread the bot started or watches reports its turns, failed ones included.
-    const concerned = this.#concerned(thread);
+    // Touched threads report turns only. Their answers wait for a routine.
+    const concerned = this.#concerned(thread, true);
     if (concerned.length === 0) return;
     // Read once every listener of `turn.finished` ran, and not at all when the thread goes on by itself (`restartsAlone`).
     queueMicrotask(() => {

@@ -64,6 +64,10 @@ test('a thread a mochi only wrote to there never wakes it; one it watches does',
   await desk.core.workforce.group.send({ threadId: self, machine, target: ledger, text: 'Check the totals', requestId: 'totals-1' });
   await desk.core.workforce.group.sync(pcId);
   expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toEqual([]);
+  await waitFor(() => pc.core.journal.lastTurn(ledger)?.status === 'done');
+  const turn = pc.core.journal.lastTurn(ledger)!;
+  await waitFor(() => facts().some(fact => fact.key === `remote:${pcId}:turn:${turn.id}`));
+  expect(facts().find(fact => fact.key.endsWith(turn.id))?.deferred).toBe(true);
   const asker = await connect(pc.url, pc.core.agents.tokenFor(ledger));
   try {
     await asker.call('questions.ask', { threadId: ledger, text: 'Round the totals?', options: ['Yes', 'No'] });
@@ -113,6 +117,30 @@ async function subagentsOn(owner: Awaited<ReturnType<TestCore['connect']>>, agen
   await owner.call('agents.runtime.configure', { agentId: agent().id, expectedRevision: agent().revision, config: { ...runtime, subagents: { ...runtime.subagents, enabled: true, paused: false } } });
 }
 
+test('a lost mochi start reply can be recovered after revocation, but a lost request cannot start a child', async () => {
+  const { desk, pc, owner, self, agent, machine } = await setup();
+  await subagentsOn(owner, agent);
+  await pc.core.settings.set({ groupBots: true, groupThreads: true });
+  const spawn = (requestId: string) => desk.core.delegation.remote.spawn({ threadId: self, machine, project: 'Notes', task: 'Review', requestId });
+  const send = desk.core.coordination.request.bind(desk.core.coordination);
+  const report = pc.core.coordination.request.bind(pc.core.coordination);
+  pc.core.coordination.request = ((peer, op, args) => op === 'delegation.report' ? Promise.reject(new Error('offline')) : report(peer, op, args)) as typeof pc.core.coordination.request;
+  let child: string | undefined;
+  desk.core.coordination.request = (async (peer, op, args) => {
+    if (op !== 'delegation.start') return send(peer, op, args);
+    if ((args as { requestId: string }).requestId === 'delivered') child = (await send(peer, op, args) as { childId: string }).childId;
+    throw new Error('offline');
+  }) as typeof desk.core.coordination.request;
+  for (const id of ['delivered', 'missed']) expect(await thrown(spawn(id))).toThrow('offline');
+  expect(child).toBeDefined();
+  const count = pc.core.journal.listThreads().length;
+  desk.core.coordination.request = send;
+  await pc.core.settings.set({ groupBots: false });
+  expect((await spawn('delivered')).thread.id).toBe(child!);
+  expect(await thrown(spawn('missed'))).toThrow('groupBots');
+  expect(pc.core.journal.listThreads().length).toBe(count);
+}, 30_000);
+
 test('a built-in bot reaches no project of another machine: no lease, no list, no subagent there', async () => {
   const { desk, pc, owner, deskId, machine } = await setup();
   await pc.core.settings.set({ groupBots: true, groupThreads: true });
@@ -142,7 +170,8 @@ test('only a member of the group, never a contact, and only open projects that a
     mkdirSync(path, { recursive: true });
     await pcOwner.call('projects.add', { path, name: `P${index}` });
   }
-  const open = () => pc.core.journal.listProjects().filter(project => project.archived !== true && project.kind !== 'drafts').map(project => project.id).sort();
+  const drafts = pc.core.projects.drafts();
+  const open = () => pc.core.journal.listProjects().filter(project => project.archived !== true && project.id !== drafts.id).map(project => project.id).sort();
   expect(open().length).toBeGreaterThan(60);
   expect(host.scope(lease).sort()).toEqual(open());
   expect(host.mochiProject(peer, lease.threadId, 'P59')).toBe(pc.core.journal.listProjects().find(project => project.name === 'P59')!.id);
@@ -151,7 +180,8 @@ test('only a member of the group, never a contact, and only open projects that a
   // An archived project leaves its reach at once; drafts never were in it.
   await pcOwner.call('projects.archive', { projectId: accounts.id, archived: true });
   expect(host.scope(lease)).not.toContain(accounts.id);
-  expect(pc.core.journal.listProjects().filter(project => project.kind === 'drafts').some(project => host.scope(lease).includes(project.id))).toBe(false);
+  expect(host.scope(lease)).not.toContain(drafts.id);
+  expect(() => host.mochiProject(peer, lease.threadId, drafts.id)).toThrow('not an open project');
   expect(await thrown(desk.core.workforce.group.detail({ threadId: self, machine, target: ledger }))).toThrow(ledger);
   expect(() => host.mochiProject(peer, lease.threadId, 'Accounts')).toThrow('Accounts is not an open project here');
 }, 60_000);

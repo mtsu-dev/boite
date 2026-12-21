@@ -898,7 +898,7 @@ threads (`boite threads ...`) without the owner turning it on, and other
 threads can reach it the same way; its letters to the threads of its projects
 still go as its own whatever their settings. What stays out of reach: a
 worktree, a checkout and todos in its personal workspace, deleting a thread,
-and allowing a tool permission. The owner can disable local folder registration
+and allowing a tool permission. The owner can enable local folder registration
 with `addProjects`.
 
 Captures: [the Add projects switch on desktop](../images/bot-add-projects-desktop.png) · [the same on a phone](../images/bot-add-projects-phone.png)
@@ -1269,18 +1269,23 @@ as it is now.
 
 The group link carries a lease for the mochi's own conversation. New leases
 use `all: true` and an empty legacy list. The host resolves eligible projects
-on each request and sends thread events only for the watched ids. Legacy
+on each request. Watched threads report questions and turns. Threads the
+mochi only wrote to report turns for its next routine. Legacy
 leases remain restricted to their original project ids.
 
 Use `boite thread new <machine>/<project> <brief>` for a conversation.
 Address it as `<machine>/<thread-id>`. Use `boite mochi watch` or `unwatch`
 to change which conversations wake the mochi. Sending a message alone
-does not subscribe it.
+does not wake it when the answer comes back.
 
 A delegated child or workflow step must name both the machine and the project.
 The destination checks the parent lease, active project and both `groupBots`
 and `groupThreads`. An unavailable machine or ambiguous project name stops
 the request. The source machine retains the mochi's model and spending rules.
+The destination applies its account restrictions to the sending mochi's ID.
+A grant naming only local mochis does not grant access to a remote one.
+If a reply is lost, the source first checks for an existing child by parent,
+request ID and fingerprint. A missing child needs a fresh permission check.
 
 ## Entrusting a thread
 
@@ -1309,7 +1314,7 @@ instructions (`--instructions-file <path>` for a long text), its picture
 (`avatar`: one or two characters, a robot code, a picture the owner imported (`img:<hash>`), or `""`), its `status`
 (`active`, `paused` or `archived`), its model and reasoning effort, the memory
 pass (`autoMemory`), nightly tidy (`nightlyTidy`), local folder registration
-(`addProjects`, on unless disabled), subagents, daily budget (`dailyBudget`, dollars a
+(`addProjects`, off until enabled), subagents, daily budget (`dailyBudget`, dollars a
 day or `null`), when it writes to the user (`notify`: `when-needed`,
 `each-step` or `morning-only`), its watch pace (`watch`: minutes from 5 to
 1,440, or `null` for each routine's own) and its morning brief (`morningBrief`:
