@@ -7,6 +7,8 @@ import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { snoozeThread } from '../lib/snooze';
 import { workspace } from '../lib/workspace.svelte';
+import { recentPreferences } from '../lib/recent.svelte';
+import { projectThreadView } from '../lib/project-threads.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
 import { NARROW } from './MobileThreadRow.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
@@ -764,6 +766,38 @@ test('a phone\'s Recent heads its rows by day as the sidebar does; a project car
   await bump(older.id, 8 * 3_600_000);
   expect(document.querySelector<HTMLElement>('[data-testid=mobile-row]')?.dataset.threadId).toBe(older.id);
   expect(measure).toHaveBeenCalled();
+});
+
+test('a phone\'s project card slides its rows when one joins or leaves its Working group or its quiet fold', async () => {
+  await onPhone();
+  const now = Date.now(), source = store.threadsOf('p-boite').find(t => !t.parentThreadId)!;
+  const card = Array.from({ length: 8 }, (_, index) => ({ ...source, id: `slide-${index}` as ThreadSummary['id'], title: `Slide ${index}`, pinned: false, unread: false,
+    openQuestions: 0, backgroundWork: null, backgroundWait: null, pullRequestWatches: [], status: index < 2 ? 'running' as const : 'idle' as const, createdAt: now - index * 60_000, updatedAt: now - index * 60_000, lastUserMessageAt: now - index * 60_000 }));
+  store.threads = [...store.threads.filter(t => t.projectId !== source.projectId), ...card];
+  const change = async (id: string, patch: Partial<ThreadSummary>) => { store.threads = store.threads.map(t => t.id === id ? { ...t, ...patch } : t); await settle(); };
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[data-project-id=p-boite] [data-testid=mobile-row]')].map(row => row.dataset.threadId);
+  const grouping = recentPreferences.groupWorking;
+  try {
+    recentPreferences.groupWorking = true;
+    projectThreadView.quiet = [];
+    workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+    workspace.setView('projects');
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+    await settle();
+    expect(rows()).toEqual(['slide-2', 'slide-3', 'slide-4']);
+    const measure = vi.spyOn(ListFlip.prototype, 'measure');
+    // A turn that streams on moves nothing.
+    await change('slide-0', { updatedAt: now + 1000 });
+    expect(measure).not.toHaveBeenCalled();
+    // The other turn keeps the project at work and the order as it was: only the row's group changes.
+    await change('slide-1', { status: 'idle' });
+    expect(rows()).toEqual(['slide-1', 'slide-2', 'slide-3']);
+    expect(measure).toHaveBeenCalled();
+    measure.mockClear();
+    await change('slide-5', { unread: true });
+    expect(rows()).toEqual(['slide-1', 'slide-2', 'slide-3', 'slide-4', 'slide-5']);
+    expect(measure).toHaveBeenCalled();
+  } finally { recentPreferences.groupWorking = grouping; }
 });
 
 test('on a phone a thread hidden until later leaves Recent and Activity for the Recent fold, until it is shown again', async () => {

@@ -239,11 +239,16 @@
   $effect(() => { if (atWorkOnly && listShown && inRecent && !query && atWorkRows.length === 0) atWorkOnly = false; });
   const working = $derived(groupWorking && !atWorkShown ? rows.filter(row => groupWorkingThread(row.machine.store, row.thread)) : []);
   const attention = $derived(atWorkShown ? atWorkRows : groupWorking ? rows.filter(row => !groupWorkingThread(row.machine.store, row.thread)) : rows);
-  /** Slide rows when their order or section changes, skipping streaming updates that leave them in place. */
+  /** A project card never folds a pinned row, or one whose state says something. */
+  const keptOnCard = (row: typeof rows[number]) => row.thread.pinned === true || threadState(row.thread, rowAsks(row.machine.store, row.thread.id)) !== null;
+  /** What moves a row inside its card while the order stands: its Working group and the fold of quiet threads. */
+  const cardPlaces = $derived(!inRecent && !query ? rows.map(row => [keptOnCard(row), recentPreferences.groupWorking && workingThread(row.machine.store, row.thread),
+    recentPreferences.groupWorking && groupWorkingThread(row.machine.store, row.thread)]) : []);
+  /** Slide rows when their order, section or place in a card changes, skipping streaming updates that leave them in place. */
   const flipActive = $derived(listShown && !leaving && !query);
   const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, listScreen,
     [sections.working, sections.open, sections.paused].map(list => list.map(projectKey)),
-    atWorkShown, [attention, working].map(list => list.map(({ machine, thread }) => [machine.id, thread.projectId, thread.id]))
+    atWorkShown, [attention, working].map(list => list.map(({ machine, thread }) => [machine.id, thread.projectId, thread.id])), cardPlaces
   ]));
   const flip = new ListFlip();
   $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
@@ -530,7 +535,7 @@
         {@const needsHere = needsCount(group)}
         {@const waitingHere = needsHere.count}
         {@const attentionAll = query || !recentPreferences.groupWorking ? groupRows : groupRows.filter(row => workingOpen ? !workingThread(row.machine.store, row.thread) : !groupWorkingThread(group.machine.store, row.thread))}
-        {@const fold = query ? { shown: attentionAll, folded: [] } : foldQuiet(attentionAll, row => row.thread.pinned === true || threadState(row.thread, rowAsks(row.machine.store, row.thread.id)) !== null)}
+        {@const fold = query ? { shown: attentionAll, folded: [] } : foldQuiet(attentionAll, keptOnCard)}
         {@const foldOpen = projectGroupOpen(group, 'quiet') && fold.folded.length > 0}
         {@const attentionRows = foldOpen ? attentionAll : fold.shown}
         {@const controls = `mobile-project-${encodeURIComponent(projectKey(group))}`}
