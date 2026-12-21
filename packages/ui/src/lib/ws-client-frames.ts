@@ -1,5 +1,5 @@
 // Owns RPC reply and event decoding, including chunked answer assembly.
-import { RPC_CHUNK_MARK, RpcErrorCode, type RpcEventName, type RpcMethodName } from '@boite/contracts';
+import { RPC_CHUNK_MARK, RpcErrorCode, type RpcEventName, type RpcEvents, type RpcMethodName } from '@boite/contracts';
 import type { EventHandler } from './client';
 import { RpcFailure } from './rpc-error';
 import { pageHidden } from './ws-client-utils';
@@ -32,15 +32,21 @@ function chunkHeader(raw: string): { id: number; bytes: number; total: number; b
   }
 }
 
+type Sample =
+  | { method: 'message.delta'; payload: RpcEvents['message.delta'] }
+  | { method: 'thread.load'; payload: RpcEvents['thread.load'] };
+
 /**
  * Each socket message gets its own browser task. During a burst that meant sorting and
- * rendering the sidebar between every two rows. Deliver adjacent row and turn changes
- * together, retaining every transition in order. A reply or another event must see all
- * preceding changes, even when it arrives before the timer gets a turn.
+ * rendering the sidebar or timeline between every two frames. Deliver adjacent row, load,
+ * delta and turn changes together, coalescing consecutive deltas for the same part and
+ * load samples for the same thread while retaining every transition in order. A reply or
+ * another event must see all preceding changes, even when it arrives before the timer runs.
  */
 export class ClientEvents {
   #handlers = new Map<string, Set<(payload: unknown) => void>>();
   #rows: (() => void)[] = [];
+  #tail: Sample | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #visibility = () => { if (pageHidden()) this.flush(); };
 
@@ -48,31 +54,67 @@ export class ClientEvents {
     let set = this.#handlers.get(event);
     if (!set) this.#handlers.set(event, set = new Set());
     const erased = handler as (payload: unknown) => void;
+    // A listener joining mid-burst must only see the frames that follow its subscription.
+    this.#tail = undefined;
     set.add(erased);
-    return () => { set.delete(erased); };
+    return () => { this.#tail = undefined; set.delete(erased); };
   }
 
   emit(method: string, payload: unknown): void {
+    const previous = this.#tail;
+    this.#tail = undefined;
     const set = this.#handlers.get(method);
     if (!set?.size) return;
-    const followsRow = this.#rows.length > 0 && (method === 'turn.started' || method === 'thread.commands'
-      || method === 'thread.progress' || method === 'turn.toolCompleted');
     // A hidden page may have its timers suspended. Keep delivering there immediately.
-    if ((method === 'thread.updated' || followsRow) && !pageHidden()) {
-      const listeners = [...set];
-      this.#rows.push(() => { for (const listener of listeners) if (set.has(listener)) listener(payload); });
-      // Bound the work of one render even when the stream outpaces the timer.
-      if (this.#rows.length >= 64) this.flush();
-      else if (this.#timer === undefined) {
-        // The tab can go into the background before the timer gets its turn.
-        globalThis.document?.addEventListener('visibilitychange', this.#visibility);
-        // Half a frame at 60 Hz. A zero-delay timer can run between every pair of messages.
-        this.#timer = setTimeout(() => this.flush(), 8);
+    if (!pageHidden()) {
+      if (method === 'message.delta' && payload && typeof payload === 'object') {
+        const chunk = payload as RpcEvents['message.delta'];
+        if (previous?.method === method && previous.payload.threadId === chunk.threadId
+          && previous.payload.messageId === chunk.messageId && previous.payload.partIndex === chunk.partIndex) {
+          previous.payload.text += chunk.text;
+          this.#tail = previous;
+          return;
+        }
+        const sample = this.#tail = { method, payload: { ...chunk } } as const;
+        this.#enqueue(set, () => sample.payload);
+        return;
       }
-      return;
+      if (method === 'thread.load' && payload && typeof payload === 'object') {
+        const load = payload as RpcEvents['thread.load'];
+        if (previous?.method === method && previous.payload.threadId === load.threadId) {
+          previous.payload = load;
+          this.#tail = previous;
+          return;
+        }
+        const sample = this.#tail = { method, payload: load } as const;
+        this.#enqueue(set, () => sample.payload);
+        return;
+      }
+      const followsRow = this.#rows.length > 0 && (method === 'turn.started' || method === 'thread.commands'
+        || method === 'thread.progress' || method === 'turn.toolCompleted');
+      if (method === 'thread.updated' || followsRow) {
+        this.#enqueue(set, () => payload);
+        return;
+      }
     }
     this.flush();
     for (const handler of [...set]) handler(payload);
+  }
+
+  #enqueue(set: Set<(payload: unknown) => void>, readPayload: () => unknown): void {
+    const listeners = [...set];
+    this.#rows.push(() => {
+      const value = readPayload();
+      for (const listener of listeners) if (set.has(listener)) listener(value);
+    });
+    // Bound the work of one render even when the stream outpaces the timer.
+    if (this.#rows.length >= 64) this.flush();
+    else if (this.#timer === undefined) {
+      // The tab can go into the background before the timer gets its turn.
+      globalThis.document?.addEventListener('visibilitychange', this.#visibility);
+      // Half a frame at 60 Hz. A zero-delay timer can run between every pair of messages.
+      this.#timer = setTimeout(() => this.flush(), 8);
+    }
   }
 
   flush(): void {
@@ -80,6 +122,7 @@ export class ClientEvents {
     globalThis.document?.removeEventListener('visibilitychange', this.#visibility);
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#tail = undefined;
     for (const deliver of this.#rows.splice(0)) {
       // A throwing listener must not swallow later frames or the reply that drained them.
       try { deliver(); } catch (error) { queueMicrotask(() => { throw error; }); }

@@ -594,8 +594,10 @@ export interface ProvidersRpcMethods {
      * effort scale per model and only once the session is on it, so the list a
      * plain probe reads carries none; the picker names the model it landed on
      * and the answer comes back with that model's `effort` filled in.
+     * `revalidate` returns the cached list while a new read runs in the background.
+     * `refresh` waits for that read, even when the cache can answer.
      */
-    params: { providerId: ProviderId; accountId: AccountId; refresh?: boolean; model?: string };
+    params: { providerId: ProviderId; accountId: AccountId; refresh?: boolean; revalidate?: boolean; model?: string };
     result: { models: ModelInfo[]; probedAt: Timestamp };
   };
   /**

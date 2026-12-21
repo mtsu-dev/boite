@@ -53,7 +53,7 @@
   import { glides } from '../lib/motion';
   import { BottomEdge, BottomGlide, PointerHold, keysUp, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
   import { selectionClicks } from '../lib/selection-clicks';
-  import { editWhole, fillShort, pullNewer, pullOlder } from '../lib/reading-window';
+  import { editWhole, fillBelow, fillShort, pullNewer, pullOlder } from '../lib/reading-window';
   import { ReadingAnchor, type RowAnchor } from '../lib/reading-anchor';
   import { MediaQuery } from 'svelte/reactivity';
   import { MessageReveal } from '../lib/message-reveal.svelte';
@@ -513,7 +513,7 @@
     const rose = moved < -1, descended = moved > 1 && top > scrollTop + 1;
     scrollTop = top;
     if (viewHeight !== client) viewHeight = client;
-    if (navigationTarget) return;
+    if (navigationTarget) { pullNewer(store, box, LOAD_AT); return; }
     if (glide.active) {
       if (distance > 1) return;
       endGlide(false);
@@ -582,6 +582,10 @@
       loadKeepingReader(landing => store.loadRange(from, limit, landing, below), () => pinned ? undefined : viewport, kept => { const total = totals(rows), at = slots.indexOf(rows, kept.id); if (at >= 0) scrollTop = Math.max(0, (total[at] ?? 0) - kept.offset); anchors.hold({ ...kept, message: anchors.nodes.get(kept.id)?.dataset['message'] ?? kept.id }); }, tick, top => { scrollTop = top; })); });
   // A list too short to scroll asks for the pages beside it, again after each lands (`fillShort`).
   $effect(() => { void rows.length; void viewHeight; fillShort(viewport, store.openThread?.id === threadId, () => !!navigationTarget, LOAD_AT, box => { loadAbove(box); pullNewer(store, box, LOAD_AT); }); });
+  // Follow cursor progress even without a scroll event. Loading ending alone must not retry a failed page.
+  $effect(() => {
+    if (store.messagesAfter && store.openThread?.id === threadId) fillBelow(store, viewport, viewHeight, LOAD_AT);
+  });
 
   function jump() {
     releaseNavigation();
@@ -677,6 +681,8 @@
   /** The last row of each turn: a later message of the same turn replaces an earlier one. A command the user ran is not the agent's: its line closes no turn. */
   const lastInTurn = $derived(new Map(timeline.filter(message => !newConversationOf(message) && !userRunOf(message)).map((message): [string, string] => [message.turnId, message.id])));
   const firstInTurn = $derived(order?.first ?? firstByTurn(messages));
+  const turnsById = $derived(new Map((store.openThread?.turns ?? []).map((turn): [string, typeof turn] => [turn.id, turn])));
+  const lastMessageByTurn = $derived(new Map(messages.map((message): [string, Message] => [message.turnId, message])));
   /** Each turn end's files and the tool line its count joins (`lib/turn-changes.svelte.ts`). */
   const turnChanges = new TurnChanges(() => store, () => threadId, () => messages,
     () => timeline.filter(message => !cards.has(message.id) && !grouped.groups.has(message.id) && !shaped.folds.has(message.id) && !isMarker(message)));
@@ -722,8 +728,8 @@
         {#if row.gap}<TimelineGap {...row.gap} />{:else}
         {@const message = row.message}
         {@const group = grouped.groups.get(message.id)}
-        {@const turn = store.openThread?.turns.find(turn => turn.id === message.turnId)}
-        {@const source = group || viewPart(message) || publishedFile(message) ? messages.findLast(current => current.turnId === message.turnId) : message}
+        {@const turn = turnsById.get(message.turnId)}
+        {@const source = group || viewPart(message) || publishedFile(message) ? lastMessageByTurn.get(message.turnId) : message}
         {@const quietFold = shaped.folds.get(message.id)}
         {@const closes = row.last && !quietFold && turn !== undefined && turn.execution?.operation !== 'keepalive' && lastInTurn.get(turn.id) === message.id}
         {@const joined = seam(rows[view.start + index - 1], row)}

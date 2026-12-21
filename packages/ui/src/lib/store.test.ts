@@ -1670,7 +1670,7 @@ describe('Store', () => {
     } finally { gate.resolve(); await refresh; spy.mockRestore(); }
   });
 
-  test('cached models survive reload and remain visible during a forced refresh', async ({ ready }) => {
+  test('reloading checks cached models with the core and only a manual refresh forces a read', async ({ ready }) => {
     // The same machine both times: another core behind the address has catalogs of its own.
     const first = await ready({ coreId: 'core-reload' });
     await first.store.probeModels('opencode', 'a-opencode');
@@ -1693,7 +1693,9 @@ describe('Store', () => {
     const second = store.probeModels('opencode', 'a-opencode');
     expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(1);
     release(); await Promise.all([request, second]);
-    expect(calls).toHaveBeenCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', refresh: true });
+    expect(calls).toHaveBeenCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode' });
+    await store.probeModels('opencode', 'a-opencode', true);
+    expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', refresh: true });
   });
 
   test('opening a stale catalog refreshes its models without changing saved defaults', async ({ store, client }) => {
@@ -1714,7 +1716,7 @@ describe('Store', () => {
     expect(store.modelsOf('opencode', 'a-opencode')[0]?.legacy).toBe(true);
     clock.mockReturnValue(now + 5 * 60_000);
     await store.probeModels('opencode', 'a-opencode');
-    expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', refresh: true });
+    expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', revalidate: true });
     expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(2);
     expect(store.modelsOf('opencode', 'a-opencode')).toEqual([{ id: 'vendor/new-model', name: 'New model' }]);
     expect(store.modelDefaults).toEqual(defaults);

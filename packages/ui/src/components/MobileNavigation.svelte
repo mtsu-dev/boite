@@ -181,7 +181,7 @@
   /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search or hidden/leaving list excepted. */
   const flipActive = $derived(listShown && !leaving && !query);
   const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
-    projectKey(group), group.machine.store.threadsOf(group.project.id).map(thread => [thread.id, thread.status, thread.pinned, thread.unread, lastActivity(thread)])
+    projectKey(group), group.machine.store.threadsOf(group.project.id).map(thread => thread.id)
   ]))]));
   const flip = new ListFlip();
   $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });

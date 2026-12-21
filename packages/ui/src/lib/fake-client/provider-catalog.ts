@@ -185,6 +185,11 @@ export function providerCatalogMethods(ctx: FakeContext) {
       if (params.model !== undefined && (typeof params.model !== 'string' || params.model.length === 0)) {
         throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'model must be a non-empty string when given', data: { field: 'model', expected: 'a non-empty string' } });
       }
+      const cached = ctx.modelCatalogs.get(params.providerId + '::' + params.accountId);
+      if (params.revalidate && !params.refresh && cached) {
+        void probe(ctx, params.providerId, params.accountId).catch(() => undefined);
+        return { models: structuredClone(cached), probedAt: ctx.now() };
+      }
       return probe(ctx, params.providerId, params.accountId);
     },
     // The core's `providers/local-command.ts`, on a Windows machine where every

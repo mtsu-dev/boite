@@ -70,6 +70,19 @@ const previews = (threadId: string) =>
   (harness.core.journal.db.query('SELECT COUNT(*) AS n FROM media_previews WHERE thread_id = ?').get(threadId) as { n: number }).n;
 
 describe('deferred pictures', () => {
+  test('a committed picture has a blur before the first page read', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const message: Message = {
+      id: 'msg_early', threadId, turnId: 'trn_seed', role: 'assistant', state: 'complete', createdAt: 1_000,
+      parts: [{ type: 'file', name: 'shot.png', mimeType: 'image/png', data: SHOT }]
+    };
+    harness.core.journal.putMessage(message);
+    harness.core.bus.emit('message.started', message);
+    await waitFor(() => previews(threadId) === 1);
+    expect(harness.core.media.lookup(threadId)(message.id, 0, SHOT)).toStartWith('data:image/png;base64,');
+  });
+
   test.each([
     ['image/avif', 'media-preview.avif', 96, 54],
     ['image/avif', 'media-preview-padded.avif', 96, 54],
@@ -323,7 +336,7 @@ describe('deferred pictures', () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);
     const { core } = harness;
-    const ids = ['copy-first', 'copy-second', 'copy-queued'];
+    const ids = ['copy-first', 'copy-second', 'copy-third', 'copy-fourth', 'copy-queued'];
     for (const [createdAt, id] of ids.entries()) core.journal.putMessage({
       id, threadId, turnId: 'trn_seed', role: 'assistant', state: 'complete', createdAt,
       parts: [{ type: 'image', mimeType: 'image/png', data: SHOT, alt: null }],
@@ -337,8 +350,8 @@ describe('deferred pictures', () => {
     const part = spyOn(core.journal, 'messagePart');
     const requests = ids.map(messageId => readMessageAttachment(core, { threadId, messageId, partIndex: 0, display: true }));
     try {
-      expect(encode).toHaveBeenCalledTimes(2);
-      expect(part.mock.calls.map(([messageId]) => messageId)).toEqual(ids.slice(0, 2));
+      expect(encode).toHaveBeenCalledTimes(4);
+      expect(part.mock.calls.map(([messageId]) => messageId)).toEqual(ids.slice(0, 4));
       paused.resolve();
       expect((await Promise.all(requests)).every(result => result.data.length > 0)).toBe(true);
       expect(part.mock.calls.map(([messageId]) => messageId)).toEqual(ids);

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { chatPreviewSize, imageSize, type ChatPreviewSize, type Message } from '@boite/contracts';
   import { onView } from '../lib/on-view';
+  import ImageSkeleton from './ImageSkeleton.svelte';
   import { fill, strings } from '../lib/strings';
   import { transferBytes } from '../lib/format';
   import type { Store } from '../lib/store.svelte';
@@ -92,8 +93,12 @@
   use:onView={load}
 >
   {#if image.preview && !shown}
-    <img class="blur" src={image.preview} alt="" aria-hidden="true" data-testid="image-preview" />
-  {:else if !src && !shown}
+    <img class="blur" src={image.preview} alt="" aria-hidden="true" decoding="sync" data-testid="image-preview" />
+  {/if}
+  {#if !shown && !failed}
+    <ImageSkeleton overBlur={!!image.preview} />
+  {/if}
+  {#if !image.preview && !src && !shown}
     <span class="waiting" aria-hidden="true">{image.bytes ? fill(strings.chat.partLoading, { size: transferBytes(image.bytes) }) : ''}</span>
   {/if}
   {#if src}
@@ -120,6 +125,7 @@
     height: 100%;
     object-fit: cover;
   }
+
 
   .waiting {
     position: absolute;

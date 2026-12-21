@@ -400,3 +400,32 @@ test('a video mounted again keeps the size it loaded at while its metadata comes
     expect(query('[data-testid=chat-file]').classList.contains('inline-media')).toBe(true);
   } finally { canPlayType.mockRestore(); }
 });
+
+test('an image artifact shows its blur preview and loading skeleton until the copy loads', async () => {
+  const url = `https://core.example/file/${'c'.repeat(64)}`;
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const readArtifact = vi.fn(() => pending);
+  const file = {
+    type: 'artifact' as const,
+    id: 'art-img',
+    name: 'capture.png',
+    mimeType: 'image/png',
+    bytes: 4_800_000,
+    width: 1200,
+    height: 800,
+    preview: 'data:image/png;base64,THUMB'
+  };
+  running = mount(ChatFile, { target: document.body, props: { file, store: { readArtifact } as unknown as Store, threadId: 't-1', messageId: 'm-1', partIndex: 0 } });
+  flushSync();
+  const box = query<HTMLElement>('[data-testid=artifact-open-original]');
+  expect(box.style.aspectRatio).toBe('1200 / 800');
+  expect(query('[data-testid=artifact-blur]').getAttribute('src')).toBe('data:image/png;base64,THUMB');
+  expect(document.querySelector('[data-testid=image-skeleton]')).not.toBeNull();
+  finish({ ok: true, value: { ...file, url } });
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=artifact-copy]')?.getAttribute('src')).toBe(url));
+  query('[data-testid=artifact-copy]').dispatchEvent(new Event('load'));
+  flushSync();
+  expect(document.querySelector('[data-testid=image-skeleton]')).toBeNull();
+  expect(document.querySelector('[data-testid=artifact-blur]')).toBeNull();
+});

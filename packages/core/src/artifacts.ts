@@ -26,7 +26,8 @@ export async function snapshotWindowCapture(core: Core, name: string, bytes: Uin
     await discard();
     throw error;
   }
-  return { part: { type: 'artifact', id, mimeType: 'image/png', name, bytes: bytes.length, windowCapture: true }, discard };
+  const meta = await core.media.artifactMeta(bytes);
+  return { part: { type: 'artifact', id, mimeType: 'image/png', name, bytes: bytes.length, ...meta, windowCapture: true }, discard };
 }
 
 // The extension selects a preview renderer, but cannot by itself authorize an implicit copy.
@@ -115,9 +116,11 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
       const data = (await readFile(temporary)).toString('base64');
       return { part: { type: 'file', name, mimeType, data, source: found.relative }, stored: null };
     }
+    const meta = CHAT_PREVIEW_IMAGES.test(mimeType) ? await core.media.artifactMeta(Bun.file(temporary)) : {};
+    permit?.check();
     await rename(temporary, destination);
     completed = true;
-    return { part: { type: 'artifact', id, name, mimeType, bytes: total, source: found.relative }, stored: destination };
+    return { part: { type: 'artifact', id, name, mimeType, bytes: total, ...meta, source: found.relative }, stored: destination };
   } finally {
     await source.close();
     if (!completed) await unlink(temporary).catch(() => {});

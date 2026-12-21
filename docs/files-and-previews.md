@@ -52,6 +52,8 @@ most 512 MB.
 - Images, videos and sounds show in the conversation. A video never plays on
   its own and has seek and full screen controls.
 - Images, including those over 5 MB, load a small preview as you scroll.
+  A placeholder keeps the space for the picture. When a blurred preview is
+  available, you can see the outline before the details arrive.
   Click the preview to load the original. Animated images play in the viewer.
   If a preview is unavailable, open the image from its card.
 - Roll the wheel over a detail to zoom in or out, then drag to move around.

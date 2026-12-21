@@ -1091,6 +1091,23 @@ test('a window opened around the reader pages down as they reach its bottom, and
   expect(thread.messages.some((message) => message.id === 'm-long-100')).toBe(false);
 });
 
+test('a short reading window fetches the next page without scrolling and waits after a failed read', async ({ ready }) => {
+  const { store: live, client } = await ready({ delayMs: 0, long: true });
+  live.readingPositions.set('t-long', { top: 0, pinned: false, heights: new Map(), anchor: { id: 'm-long-100', offset: 0 } });
+  await live.open('t-long');
+  // The reader is within one screen of the bottom but outside the 400 px scroll threshold.
+  stubLayout(VIEW_HEIGHT + 500);
+  const call = client.call.bind(client);
+  const page = vi.spyOn(live, 'loadNewer');
+  vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'messages.list'
+    ? Promise.reject(new Error('offline')) : call(method, params));
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages: live.openThread!.messages } });
+  await settle();
+  await settle();
+  expect(page).toHaveBeenCalledTimes(1);
+  expect(live.messagesAfter).toBe('m-long-119');
+});
+
 test('opening an unread thread beyond the last page loads the first unread reply', async ({ ready }) => {
   const { store: live } = await ready({ delayMs: 0, long: true });
   await live.open('t-long');

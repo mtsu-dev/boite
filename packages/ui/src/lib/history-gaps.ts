@@ -253,6 +253,8 @@ export class RangeAsk {
 
   /** Drops the ask waiting for its frame: the list is gone. */
   stop(): void {
+    this.#wanted = undefined;
+    this.#load = undefined;
     clearTimeout(this.#timer);
     cancelAnimationFrame(this.#frame);
     this.#timer = undefined;
@@ -260,9 +262,12 @@ export class RangeAsk {
   }
 
   #run(): void {
-    const next = this.#wanted?.();
-    const load = this.#load;
-    if (!next?.range || !load) return;
+    const wanted = this.#wanted, load = this.#load;
+    if (!wanted || !load) return;
+    // A scroll or layout may have queued this frame before a miss set the deadline.
+    if (performance.now() < this.#quietUntil) { this.soon(wanted, load); return; }
+    const next = wanted();
+    if (!next?.range) return;
     const key = `${next.range.from}:${next.range.limit}:${next.range.below ?? ''}:${Math.round(next.top)}`;
     if (key === this.#last) return;
     this.#last = key;
@@ -270,6 +275,8 @@ export class RangeAsk {
       if (added > 0) { this.#misses = 0; return; }
       this.#quietUntil = performance.now() + Math.min(30_000, 1_000 * 2 ** this.#misses++);
       this.#last = '';
+      // A standing reader still looking at the gap gets the retry once backoff elapses.
+      if (this.#wanted && this.#load) this.soon(this.#wanted, this.#load);
     });
   }
 }

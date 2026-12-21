@@ -1,6 +1,6 @@
 import { accountProvider, isAgyCli, requireAgy } from './antigravity-cli.ts';
 import { providerOffFailure } from '../policy.ts';
-import { subscriptionProxyOnly, subscriptionProxyName, SUBSCRIPTION_PROXY_KIND_PROVIDERS, type AccountId, type ModelInfo, type ProviderId, type RpcEvents, type RpcParams, type RpcResult, type ThreadId } from '@boite/contracts';
+import { resolveModelSelection, subscriptionProxyOnly, subscriptionProxyName, SUBSCRIPTION_PROXY_KIND_PROVIDERS, type AccountId, type ModelInfo, type ProviderId, type RpcEvents, type RpcParams, type RpcResult, type ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { discardProbes, forgetProbes, getDriver, holdModels, probedModelsOf, probeModels, readModelsOf, refreshProbes, rememberExternalModels, settleRefresh } from '../drivers/index.ts';
 import { launchTemp, type LaunchTemp } from '../drivers/launch-temp.ts';
@@ -399,13 +399,18 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const keyOf = (forModel: string | null, kind: boolean | 'behind') => JSON.stringify([providerId, accountId, forModel, kind]);
     const key = keyOf(model ?? null, behind ? 'behind' : refresh === true);
     const due = () => Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane);
-    if (!refresh && model === undefined) {
+    if (!refresh && (model === undefined || !changedSinceRead(providerId, accountId, lane))) {
       const cached = cachedCatalog(providerId, accountId, lane);
-      if (cached !== null) {
+      if (cached !== null && (model === undefined || resolveModelSelection(cached.models, model)?.model.effort !== undefined)) {
         // A stale list answers immediately while one background refresh reads the new one.
         // So does a list read under another program or configuration than stands now.
-        const refreshing = joinable(keyOf(null, true)) !== undefined || joinable(keyOf(null, 'behind')) !== undefined;
-        if (!refreshing && due()) void read({ providerId, accountId, refresh: true }, true).catch(() => undefined);
+        if (!joinable(keyOf(null, true))) {
+          // A picker reopening after five minutes requests a read even before the core's own deadline.
+          if (params.revalidate) asked.add(lane);
+          if (!joinable(keyOf(null, 'behind')) && (params.revalidate || due())) {
+            void read({ providerId, accountId, refresh: true }, true).catch(() => undefined);
+          }
+        }
         return Promise.resolve(cached);
       }
     }

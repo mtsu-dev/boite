@@ -1,4 +1,5 @@
-import { DISPLAY_IMAGE_MAX, DISPLAY_THUMB_MAX, FILE_ROUTE, IMAGE_INLINE_CHARS, decodedBytes, imageSize, type ChatPreviewSize, type ImageAttachment } from '@boite/contracts';
+import { CHAT_PREVIEW_IMAGES, DISPLAY_IMAGE_MAX, DISPLAY_THUMB_MAX, FILE_ROUTE, IMAGE_INLINE_CHARS, decodedBytes, imageSize, type ChatPreviewSize, type ImageAttachment, type Message } from '@boite/contracts';
+import type { Bus } from './bus.ts';
 import type { Core } from './core.ts';
 import { messageOf } from './errors.ts';
 import { mediaDisplay, mediaPreviews, putMediaDisplay, putMediaPreview } from './journal/media-previews.ts';
@@ -12,7 +13,7 @@ const PREVIEW_CONCURRENCY = 3;
 const PREVIEW_QUEUE_CHARS = 64 * 1024 * 1024;
 
 /** WebP copies made at once. Each decodes one picture on Bun's image worker, about 130 ms for a 1920 by 1080 screenshot. */
-const DISPLAY_CONCURRENCY = 2;
+const DISPLAY_CONCURRENCY = 4;
 /** What `messages.attachment` with `display` converts. A GIF keeps its frames by staying as it is. */
 export const DISPLAY_TYPES = /^image\/(png|jpeg|webp)$/;
 
@@ -92,11 +93,12 @@ interface Job {
   chars: number;
 }
 
-/** A ThumbHash render of the picture as a PNG data URL, or null when Bun cannot decode it or refuses its size. */
-async function makePreview(data: string): Promise<string | null> {
+/** A ThumbHash render as a PNG data URL, or null when Bun cannot decode it or refuses its size. */
+async function makePreview(data: ImageSource): Promise<string | null> {
   if (typeof Bun.Image !== 'function') return null;
   try {
-    return await new Bun.Image(Buffer.from(data, 'base64'), { maxPixels: PREVIEW_MAX_PIXELS }).placeholder();
+    const source = typeof data === 'string' ? Buffer.from(data, 'base64') : data;
+    return await new Bun.Image(source, { maxPixels: PREVIEW_MAX_PIXELS }).placeholder();
   } catch {
     return null;
   }
@@ -122,7 +124,43 @@ export class MediaPreviews {
   readonly #core: Core;
 
   constructor(core: Core) {
-    this.#core = core;}
+    this.#core = core;
+  }
+
+  /** Bound artifact decodes together with display conversions. A bad preview never prevents a download. */
+  async artifactMeta(source: Uint8Array | Blob): Promise<{ width?: number; height?: number; preview?: string }> {
+    try {
+      return await this.#displayTurn(async () => {
+        const limit = 256 * 1024;
+        const header = source instanceof Blob ? new Uint8Array(await source.slice(0, limit).arrayBuffer()) : source.subarray(0, limit);
+        const size = imageSize(Buffer.from(header).toString('base64'));
+        const bytes = source instanceof Blob ? source.size : source.length;
+        const preview = bytes <= 32 * 1024 * 1024 ? await makePreview(source) : null;
+        return { ...size, ...(preview ? { preview } : {}) };
+      });
+    } catch {
+      return {};
+    }
+  }
+
+  /** Prepare blurs after commit so a later first read can already show them. */
+  attach(bus: Bus): void {
+    bus.onCommitted((name, payload) => {
+      if (name === 'message.started') this.#warmMessage(payload as Message);
+    });
+  }
+
+  /** Enqueue blur generation for any large inline image or picture file on `message`. */
+  #warmMessage(message: Message): void {
+    for (let index = 0; index < message.parts.length; index += 1) {
+      const part = message.parts[index]!;
+      if (part.type === 'image' && part.data.length > IMAGE_INLINE_CHARS) {
+        this.enqueue(message.threadId, message.id, index, part.data);
+      } else if (part.type === 'file' && part.data.length > IMAGE_INLINE_CHARS && CHAT_PREVIEW_IMAGES.test(part.mimeType)) {
+        this.enqueue(message.threadId, message.id, index, part.data);
+      }
+    }
+  }
 
   /** What a projection of `threadId`'s messages asks for each deferred picture. */
   lookup(threadId: string): AttachmentPreviewLookup {

@@ -99,11 +99,29 @@
   const ownerId = $derived(machines.find(machine => machine.store === store)?.id);
   const retainKey = $derived(openId && ownerId ? JSON.stringify([ownerId, openId]) : null);
   // A thread just opened, a first message's new one included, brings its row into view: at the narrowest window it
-  // could land under the fold. A row already in sight does not move.
+  // could land under the fold. Defer past the main timeline's mount paint and skip when already inside scrollRoot.
   $effect(() => {
     const id = openId, owner = ownerId;
     if (!id || !owner) return;
-    void tick().then(() => scrollRoot?.querySelector(`[data-testid=thread-row][data-machine-id="${CSS.escape(owner)}"][data-thread-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: 'nearest' }));
+    let frame = 0;
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (cancelled || !scrollRoot) return;
+        const row = scrollRoot.querySelector<HTMLElement>(`[data-testid=thread-row][data-machine-id="${CSS.escape(owner)}"][data-thread-id="${CSS.escape(id)}"]`);
+        if (!row) return;
+        const rootBox = scrollRoot.getBoundingClientRect();
+        const rowBox = row.getBoundingClientRect();
+        if (rootBox.height > 0 && rowBox.top >= rootBox.top && rowBox.bottom <= rootBox.bottom) return;
+        row.scrollIntoView?.({ block: 'nearest' });
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (frame) cancelAnimationFrame(frame);
+    };
   });
   /** The clock the rows' times read: a minute's precision is all they show. */
   const now = $derived(minuteClock.now);

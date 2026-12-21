@@ -560,12 +560,11 @@ export class Models {
   }
 
   /**
-   * Ask the agent what it can run. Reopening after five minutes forces a fresh
-   * catalog; cached rows stay visible while it reads, including after a failure.
-   * `look` is the user opening the picker: before five minutes it still asks
-   * the core, which answers from its cache and reads again behind the answer
-   * only when the agent was updated or reconfigured outside Boite; the new list
-   * then arrives as `providers.probed`.
+   * Ask the agent what it can run. Reopening after five minutes or after a
+   * reload asks the core without forcing a blocking refresh: the core answers
+   * immediately from its warm/saved catalog and refreshes behind the answer
+   * when stale or changed outside Boite, pushing updates via `providers.probed`.
+   * Only an explicit user refresh (`refresh = true`) forces a blocking re-read.
    */
   probeModels(providerId: ProviderId, accountId: string, refresh = false, options: { validate?: boolean; model?: string; look?: boolean } = {}): Promise<void> {
     const client = this.ctx.client;
@@ -591,15 +590,16 @@ export class Models {
     if (!refresh && (account?.status === 'unauthenticated' || account?.status === 'error')) return Promise.resolve();
     this.probeAttempts.add(key);
     this.probeTimes.set(key, Date.now());
-    // A list cached on this device is refreshed on its first look; the saved copy's is not: the machine answers with
-    // its own catalog, and a forced read would drop the one the agent holds (ACP) for a general list without its scales.
-    const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined && !this.keeps(key))));
+    const revalidate = stale && !options.validate && !refresh;
     const epoch = this.epochOf(providerId, accountId);
     if (!this.probingModels.includes(key)) this.probingModels = [...this.probingModels, key];
     const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: refresh, epoch };
     pending.request = (async () => {
       try {
-        const { models } = await client.call('providers.probe', { providerId, accountId, ...(force ? { refresh: true } : {}), ...(options.model ? { model: options.model } : {}) });
+        const { models } = await client.call('providers.probe', {
+          providerId, accountId, ...(refresh ? { refresh } : {}), ...(revalidate ? { revalidate } : {}),
+          ...(options.model ? { model: options.model } : {})
+        });
         if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
         this.takeProbed(key, models, options.model);
         this.confirmed.add(key);

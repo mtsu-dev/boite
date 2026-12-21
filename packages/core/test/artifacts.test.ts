@@ -54,6 +54,8 @@ test('standalone project images in a completed answer survive source removal wit
   expect(viewAt(cards, 'a.png')).toBeNull();
   const image = images[0]!;
   if (image.type !== 'artifact') throw new Error('missing snapshot');
+  expect(image).toMatchObject({ width: 1, height: 1 });
+  expect(image.preview).toStartWith('data:image/png;base64,');
   const messageId = messages.find(m => m.parts.includes(image))!.id;
   const content = await client.call('artifacts.read', { threadId, messageId, artifactId: image.id });
   const response = await fetch(new URL(content.url, harness.url.replace(/^ws/, 'http')));
@@ -478,4 +480,18 @@ test('a journal write during the reference scan leads to a rescan, not to a pass
     expect(await pruneArtifactSnapshots(core, later)).toBe(false);
     expect(readdirSync(directory)).toContain('cccccccc-cccc-cccc-cccc-cccccccccccc');
   } finally { journal.db.query = query; journal.close(); }
+});
+
+test('image artifact snapshots carry dimensions and a ThumbHash preview placeholder', async () => {
+  const { snapshotWindowCapture } = await import('../src/artifacts.ts');
+  const { noisyPng } = await import('./fixtures/noisy-png.ts');
+  const bytes = Buffer.from(noisyPng(64, 48), 'base64');
+  const { part, discard } = await snapshotWindowCapture(harness.core, 'window.png', bytes);
+  try {
+    expect(part.width).toBe(64);
+    expect(part.height).toBe(48);
+    expect(part.preview).toStartWith('data:image/png;base64,');
+  } finally {
+    await discard();
+  }
 });

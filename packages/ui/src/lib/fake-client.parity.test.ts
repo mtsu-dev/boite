@@ -390,6 +390,24 @@ test('a provider turned off refuses a turn and reports provider-disabled, as dri
   await client.call('turns.stop', { threadId: thread.id });
 });
 
+test('revalidating a warm catalog answers before the new list is published', async () => {
+  const client = await fake();
+  const account = { providerId: 'codex', accountId: 'a-codex' };
+  const saved = await client.call('providers.probe', account);
+  let published = false;
+  const fresh = new Promise<void>(resolve => {
+    client.on('providers.probed', event => {
+      if (event.accountId !== account.accountId) return;
+      published = true;
+      resolve();
+    });
+  });
+  const reply = await client.call('providers.probe', { ...account, revalidate: true });
+  expect(reply.models).toEqual(saved.models);
+  expect(published).toBe(false);
+  await fresh;
+});
+
 test('a read under way when its provider is switched off and on again is neither published nor kept, as the core refuses it', async () => {
   const client = await fake();
   const published: string[] = [];

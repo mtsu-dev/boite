@@ -76,8 +76,10 @@
   <button type="button" class="ghost small label" aria-expanded={prompt ? open : undefined} disabled={!prompt} title={prompt ? (open ? strings.chat.wakeHide : strings.chat.wakeShow) : undefined} onclick={() => (open = !open)}>
     <!-- One run of text, so a reader and a copy read "origin · result" with no stray spaces. -->
     <span class="origin ui-label" data-testid="wake-origin"><Icon size={13} strokeWidth={1.75} />{line.origin}</span>{#if line.result || part?.byPlugin}<span class="visually-hidden">{' · '}</span><span class="ui-label text" class:attributed={part?.byPlugin} data-testid="wake-result">{line.result}{#if part?.byPlugin}{line.result ? ' · ' : ''}{fill(strings.plugins.byPlugin, { name: part.byPlugin.pluginName })}{/if}</span>{/if}
-    <time datetime={new Date(message.createdAt).toISOString()} title={fullTime(message.createdAt)}>{clockTime(message.createdAt)}</time>
-    {#if prompt}<span class="fold-caret" class:open aria-hidden="true"><ChevronRight size={12} /></span>{/if}
+    <span class="when">
+      <time datetime={new Date(message.createdAt).toISOString()} title={fullTime(message.createdAt)}>{clockTime(message.createdAt)}</time>
+      {#if prompt}<span class="fold-caret" class:open aria-hidden="true"><ChevronRight size={12} /></span>{/if}
+    </span>
   </button>
   {#if council && store}
     <button type="button" class="small salon" onclick={() => store.panel.openCouncil(council.councilId, council.topic)} data-testid="wake-council-open">{strings.council.open}</button>
@@ -94,7 +96,9 @@
   .wake {
     align-self: stretch;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    gap: 4px 8px;
     min-width: 0;
     margin: 4px 0;
     font-size: var(--text-xs);
@@ -135,9 +139,9 @@
   }
   .origin :global(svg) { flex: none; color: var(--color-subtle); }
   .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); transition: color var(--dur-2) var(--ease-out-quint); }
-  .text.attributed { white-space: normal; overflow-wrap: anywhere; }
+  .text.attributed { white-space: normal; overflow-wrap: break-word; }
   .salon { flex: none; }
-  time { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
+  .when { display: inline-flex; flex: none; align-items: center; gap: 8px; color: var(--color-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-3) var(--ease-out-quint); }
   .fold.open { grid-template-rows: 1fr; }
   .inner { min-height: 0; overflow: hidden; }
@@ -152,9 +156,21 @@
     overflow-wrap: anywhere;
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
-    /* A finger's target: the line is the button that unfolds what the agent read. */
-    .label { min-height: var(--touch-target); justify-content: flex-start; text-align: left; }
-    /* No hover to read a cut result: it wraps under its origin instead. */
-    .text { white-space: normal; overflow-wrap: anywhere; }
+    /* A finger's target: the line wraps cleanly so the origin, time and salon button never crush the result into a 0px column. */
+    .label {
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      min-height: var(--touch-target);
+      justify-content: flex-start;
+      text-align: left;
+    }
+    /* No hover to read a cut result: it wraps under its origin with room to read. */
+    .text {
+      order: 1;
+      flex: 1 1 100%;
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: break-word;
+    }
   }
 </style>

@@ -5,6 +5,7 @@
   import { Check, Download, FileText, FolderOpen, Image, Film, Music2, Maximize2, RefreshCw } from '@lucide/svelte';
   import { ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_TICKET_TTL_MS, chatPreviewSize, decodedBytes, imageSize, type ChatPreviewSize, type MessagePart } from '@boite/contracts';
   import { onView } from '../lib/on-view';
+  import ImageSkeleton from './ImageSkeleton.svelte';
   import type { Store } from '../lib/store.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { fill, strings } from '../lib/strings';
@@ -67,9 +68,9 @@
    * nothing below moves when the picture decodes.
    */
   const box = $derived.by(() => {
-    if (file?.type !== 'file' || !file.mimeType.startsWith('image/')) return null;
+    if (!file || !file.mimeType.startsWith('image/')) return null;
     if (file.width && file.height) return { width: file.width, height: file.height };
-    return file.data ? imageSize(file.data) : null;
+    return file.type === 'file' && file.data ? imageSize(file.data) : null;
   });
   /** The size this attachment loaded at, here or in an earlier mount of its row (lib/media-size.ts). */
   const sizeKey = $derived(mediaKey({ threadId, messageId, partIndex, artifactId: file?.type === 'artifact' ? file.id : undefined }));
@@ -103,12 +104,13 @@
     return result.value.url;
   }
 
-  /** Near the screen, request the physical pixel size of the box. */
+  /** Near the screen, request the physical pixel size of the box (capped at 2x so 3x phones stay fast; tapping still opens the full original). */
   function near(): void {
     if (!timelineImage || !file || !shot || copy || copyAsked) return;
     copyAsked = true;
     error = '';
-    requested = chatPreviewSize(Math.max(shot.clientWidth, shot.clientHeight) * (window.devicePixelRatio || 1));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    requested = chatPreviewSize(Math.max(shot.clientWidth, shot.clientHeight) * dpr);
     const pending = file.type === 'artifact' ? artifactUrl(requested) : store!.loadDisplayImage(threadId!, messageId!, partIndex!, file.mimeType, requested);
     pending.then((value) => { if (!disposed) copy = value; }, (reason: unknown) => {
       copyAsked = false;
@@ -126,8 +128,9 @@
     copy = '';
     copyShown = false;
     copyAsked = false;
-    if (store && threadId && messageId && partIndex !== undefined) {
-      store.forgetDisplayImage(threadId, messageId, partIndex, requested);
+    if (store && threadId && messageId) {
+      if (file?.type === 'artifact') store.forgetArtifactPreview?.(threadId, messageId, file.id, requested);
+      else if (partIndex !== undefined) store.forgetDisplayImage?.(threadId, messageId, partIndex, requested);
     }
     if (copyRetried) { error = strings.artifacts.mediaFailed; return; }
     copyRetried = true;
@@ -391,16 +394,17 @@
 <section class="chat-file" class:inline-media={inlineMedia} class:sound={inlineMedia && audio} data-testid="chat-file" aria-busy={loading || saving} use:onView={nearMedia}>
   {#if timelineImage}
     <div class="preview" data-testid="artifact-content">
-      <button type="button" class="shot boxed" style:width={boxWidth ?? '560px'} style:aspect-ratio={boxRatio ?? '16 / 9'} bind:this={shot} use:onView={near}
+      <button type="button" class="shot boxed" class:shown={copyShown} style:width={boxWidth ?? '560px'} style:aspect-ratio={boxRatio ?? '16 / 9'} bind:this={shot} use:onView={near}
         use:media={previewItem} onclick={openOriginal} title={strings.artifacts.enlarge} aria-label={strings.artifacts.enlarge} data-testid="artifact-open-original">
-        {#if file?.type === 'file' && file.preview && !copyShown}<img class="blur" src={file.preview} alt="" aria-hidden="true" data-testid="artifact-blur" />{/if}
-        {#if copy}<img src={copy} alt={name} decoding="async" onload={previewLoaded} onerror={copyFailed} data-testid="artifact-copy" />{/if}
+        {#if file?.preview && !copyShown}<img class="blur" src={file.preview} alt="" aria-hidden="true" decoding="sync" data-testid="artifact-blur" />{/if}
+        {#if !copyShown && !error}<ImageSkeleton overBlur={!!file?.preview} />{/if}
+        {#if copy}<img class="copy" src={copy} alt={name} decoding="async" onload={previewLoaded} onerror={copyFailed} data-testid="artifact-copy" />{/if}
         <span class="enlarge"><Maximize2 size={16} /></span>
       </button>
     </div>
   {:else if reserved}
     <!-- Mounted again, the file keeps the size it loaded at while its bytes come back. -->
-    <div class="preview" data-testid="artifact-reserved"><div class="clip boxed" style:width={boxWidth} style:aspect-ratio={boxRatio}></div></div>
+    <div class="preview" data-testid="artifact-reserved"><div class="clip boxed" style:width={boxWidth} style:aspect-ratio={boxRatio}><ImageSkeleton /></div></div>
   {:else if showPreview && url}
     <div class="preview" data-testid="artifact-content">
       {#if previewError || unplayable}
@@ -412,7 +416,7 @@
         </div>
       {:else}
         {#key attempt}
-          {#if image}<button type="button" class="shot" class:boxed={frame !== null} style:width={boxWidth} style:aspect-ratio={boxRatio} bind:this={shot} use:media={mediaItem} onclick={() => view(shot)} title={strings.artifacts.enlarge} aria-label={strings.artifacts.enlarge} data-testid="artifact-enlarge">{#if box !== null && !dimensions && file?.type === 'file' && file.preview}<img class="blur" src={file.preview} alt="" aria-hidden="true" />{/if}<img src={url} alt={name} loading="lazy" decoding="async" onload={imageLoaded} onerror={() => previewError = true} /><span class="enlarge"><Maximize2 size={16} /></span></button>
+          {#if image}<button type="button" class="shot" class:boxed={frame !== null} class:shown={!!dimensions} style:width={boxWidth} style:aspect-ratio={boxRatio} bind:this={shot} use:media={mediaItem} onclick={() => view(shot)} title={strings.artifacts.enlarge} aria-label={strings.artifacts.enlarge} data-testid="artifact-enlarge">{#if box !== null && !dimensions && file?.preview}<img class="blur" src={file.preview} alt="" aria-hidden="true" />{/if}{#if frame !== null && !dimensions}<ImageSkeleton overBlur={!!file?.preview} />{/if}<img class:copy={frame !== null} src={url} alt={name} loading="lazy" decoding="async" onload={imageLoaded} onerror={() => previewError = true} /><span class="enlarge"><Maximize2 size={16} /></span></button>
           {:else if pdf && file}
             <!-- Only signature-checked PDF content reaches the built-in viewer. -->
             <iframe title={name} src={url} referrerpolicy="no-referrer"></iframe>
@@ -469,6 +473,8 @@
   /* Sized from the picture, the box keeps its height while the bytes load and decode. */
   .shot.boxed { max-width: 100%; margin: auto; overflow: hidden; background: var(--color-surface-2); }
   .shot.boxed img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; min-height: 0; max-height: none; object-fit: cover; }
+  .shot.boxed .copy { opacity: 0; transition: opacity var(--dur-2) var(--ease-out-quint); }
+  .shot.boxed.shown .copy { opacity: 1; }
   .enlarge { position: absolute; right: 10px; top: 10px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-sm); background: var(--color-surface); box-shadow: var(--shadow-e1); opacity: 0; transition: opacity var(--dur-1); }
   .shot:hover .enlarge, .shot:focus-visible .enlarge, .shot.boxed:hover .enlarge, .clip:hover .enlarge, .clip .enlarge:focus-visible { opacity: 1; }
   .clip { position: relative; }

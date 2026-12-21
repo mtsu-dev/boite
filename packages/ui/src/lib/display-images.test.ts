@@ -116,3 +116,24 @@ test('a copy comes as a file route address at the machine it was asked of, by si
     images.clear();
   }
 });
+
+test('artifact preview reads are cached per preview size and re-fetched after forgetArtifactPreview', async () => {
+  let ticket = 0;
+  const call = vi.fn(async () => ({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: `/file/t-${++ticket}` }));
+  const images = new DisplayImages({ client: { call }, store: { endpointUrl: 'http://core.test:7777' } } as unknown as StoreContext);
+  try {
+    const first = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
+    const cached = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
+    const wider = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 1536);
+    expect(first).toEqual({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: 'http://core.test:7777/file/t-1' });
+    expect(cached).toEqual(first);
+    expect(wider).toEqual({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: 'http://core.test:7777/file/t-2' });
+    expect(call).toHaveBeenCalledTimes(2);
+    images.forgetArtifactPreview('t-1', 'm-1', 'a-1', 704);
+    const refreshed = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
+    expect(refreshed).toEqual({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: 'http://core.test:7777/file/t-3' });
+    expect(call).toHaveBeenCalledTimes(3);
+  } finally {
+    images.clear();
+  }
+});

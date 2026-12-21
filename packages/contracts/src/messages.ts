@@ -218,12 +218,14 @@ export type MessagePart =
   | { type: 'file'; mimeType: string; data: string; name: string | null; dataDeferred?: true; bytes?: number; width?: number; height?: number; preview?: string; source?: string }
   /**
    * An immutable published file; resolve its bytes with artifacts.read, never as a disk path.
+   * Image artifacts may carry `width`, `height` and a ThumbHash `preview` data URL so clients
+   * reserve their box and draw a blurry placeholder before the WebP copy lands.
    * With `view` it is a page the agent published with `boite view`: a client draws it at the
    * end of its turn instead of a file card, and one that does not know the field still offers
    * the download. `source` is as on a `file` part. Automatic image copies carry only
    * the paths in the answer that resolved to this file in `answerPaths`.
    */
-  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true; source?: string; answerPaths?: string[] }
+  | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; width?: number; height?: number; preview?: string; view?: InlineView; windowCapture?: true; source?: string; answerPaths?: string[] }
   /**
    * The model's reasoning as the provider streams it, folded in the UI. A page
    * asked with `compactThinking` sends a finished step past

@@ -98,6 +98,45 @@ describe('history gaps', () => {
     }
   });
 
+  test('a layout pass queued during a missed read respects its backoff', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+    const ask = new RangeAsk();
+    try {
+      let finish!: (added: number) => void;
+      const first = new Promise<number>(resolve => { finish = resolve; });
+      const load = vi.fn(() => first);
+      const view = () => ({ top: 0, range: { from: 0, limit: 120 } });
+      ask.soon(view, load);
+      await vi.advanceTimersByTimeAsync(20);
+      ask.soon(view, load);
+      finish(0);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(load).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally { ask.stop(); vi.useRealTimers(); }
+  });
+
+  test('a standing reader retries a missed gap after backoff without needing another scroll, and stops on unmount', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+    try {
+      const ask = new RangeAsk();
+      const load = vi.fn(async () => 0);
+      const view = () => ({ top: 0, range: { from: 0, limit: 120 } });
+      ask.soon(view, load);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(load).toHaveBeenCalledTimes(1);
+      // No second soon() call: backoff timer reschedules automatically once.
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(load).toHaveBeenCalledTimes(2);
+      ask.stop();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('two stretches around a message that draws no row keep a row each', () => {
     const held = [message('m-10', 10), message('m-20', 20), message('m-30', 30)];
     // m-20 draws nothing of its own (folded into a group): its rows are those of m-10 and m-30 only.

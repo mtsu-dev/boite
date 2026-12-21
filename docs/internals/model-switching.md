@@ -204,8 +204,9 @@ the first answer lands. Claude ships no model catalog and never offers descripto
 placeholders after a failed read. An empty catalog offers a refresh instead.
 Paired phones can discover and refresh the same account models and ACP effort
 metadata as desktop clients, without access to provider or account configuration.
-Reopening the picker after five minutes refreshes that account's catalog, and a
-catalog restored from storage is also revalidated. These reads replace the
+Reopening the picker after five minutes asks the core to revalidate that
+account's catalog in the background. After a reload, the core can confirm
+a list from its own cache while the picker shows the local copy. These reads replace the
 displayed models and their legacy flags without changing per-provider defaults.
 Before creating a thread with a named model, the composer awaits the owning
 core's catalog even when the client already has cached rows. A restarted remote
