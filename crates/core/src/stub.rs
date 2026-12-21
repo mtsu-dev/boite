@@ -65,10 +65,43 @@ const ANSWERS: &[(&str, &str)] = &[
 ];
 
 /// What a client expects of a conversation's row and this core does not keep yet.
-pub const THREAD: &str = r#"{"incognitoParent":false,"branchNamingPending":false,"promptCache":null,"worktreeRemoved":null,"folderGone":null,"requestSince":null,"waited":null,"backgroundWork":null,"backgroundWait":null,"agentDoneAt":null,"pendingMove":null,"machineMove":null,"moveNote":null,"pendingAnswers":[],"subagentQuestions":[],"retry":null,"recovery":null,"activityControls":null,"pullRequestWatches":[],"wake":null,"snoozedUntil":null}"#;
+pub const THREAD: &str = concat!(
+    r#"{"incognitoParent":false"#,
+    r#","branchNamingPending":false"#,
+    r#","promptCache":null"#,
+    r#","worktreeRemoved":null"#,
+    r#","folderGone":null"#,
+    r#","requestSince":null"#,
+    r#","waited":null"#,
+    r#","backgroundWork":null"#,
+    r#","backgroundWait":null"#,
+    r#","agentDoneAt":null"#,
+    r#","pendingMove":null"#,
+    r#","machineMove":null"#,
+    r#","moveNote":null"#,
+    r#","pendingAnswers":[]"#,
+    r#","subagentQuestions":[]"#,
+    r#","retry":null"#,
+    r#","recovery":null"#,
+    r#","activityControls":null"#,
+    r#","pullRequestWatches":[]"#,
+    r#","wake":null"#,
+    r#","snoozedUntil":null"#,
+    "}"
+);
 
 /// The same, of one that it opens.
-pub const SNAPSHOT: &str = r#"{"memoryEvents":[],"background":[],"suggestion":null,"backgroundHistory":[],"activity":{"goal":null,"loop":null,"tasks":[]},"messageOffset":0,"contactHold":null,"contactToolsHeld":false}"#;
+pub const SNAPSHOT: &str = concat!(
+    r#"{"memoryEvents":[]"#,
+    r#","background":[]"#,
+    r#","suggestion":null"#,
+    r#","backgroundHistory":[]"#,
+    r#","activity":{"goal":null,"loop":null,"tasks":[]}"#,
+    r#","messageOffset":0"#,
+    r#","contactHold":null"#,
+    r#","contactToolsHeld":false"#,
+    "}"
+);
 
 pub fn answer(method: &str) -> Result<&'static RawValue> {
     let known = ANSWERS.iter().find(|(name, _)| *name == method);

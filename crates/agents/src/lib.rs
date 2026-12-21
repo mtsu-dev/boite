@@ -4,9 +4,11 @@
 //! agent. It starts no process, reads no file and knows no clock: the same input always gives the same output.
 //! A test replays a recorded conversation through it, and a core that restarted replays what it had not saved.
 //!
-//! A new agent is one file here: `launch`, `open` and a [`Codec`], added to [`Protocol`].
+//! A new agent is one file here: `launch`, `open` and a [`Codec`], added to [`Protocol`]. Those that speak JSON-RPC
+//! share [`rpc`].
 
 pub mod echo;
+pub mod rpc;
 
 use api::{
     accounts::Limits,
