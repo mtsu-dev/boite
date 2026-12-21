@@ -168,7 +168,7 @@
       flex: 1 1 100%;
       max-width: 100%;
       white-space: normal;
-      overflow-wrap: break-word;
+      overflow-wrap: anywhere;
     }
   }
 </style>

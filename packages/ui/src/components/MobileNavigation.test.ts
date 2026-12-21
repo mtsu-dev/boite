@@ -350,12 +350,14 @@ test('a parent on another machine shows its working sub-agents, counted, and Rec
     const chip = () => document.querySelector<HTMLButtonElement>('[data-testid=mobile-at-work]');
     expect(chip()?.textContent?.trim()).toBe('1 at work');
     expect(chip()?.getAttribute('aria-checked')).toBe('false');
+    const measure = vi.spyOn(ListFlip.prototype, 'measure');
     chip()!.click(); await settle();
     expect(chip()?.getAttribute('aria-checked')).toBe('true');
     expect(count()).toBe('Working');
     expect(document.querySelector('[data-testid=mobile-filter-name]')).toBeNull();
     expect(document.querySelector('[data-testid=mobile-filter-count]')).not.toBeNull();
     expect(rows()).toEqual([parent.id]);
+    expect(measure).toHaveBeenCalled();
 
     // Opening the parent and coming Back finds the list still filtered.
     document.querySelector<HTMLButtonElement>(`[data-testid="mobile-thread-${parent.id}"]`)!.click(); await settle();

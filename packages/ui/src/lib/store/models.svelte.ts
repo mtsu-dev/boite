@@ -55,12 +55,19 @@ function droppedBy(scope: string, key: string): boolean {
 
 /** A scale drawn over a list that names none (`Models.#lent`), and whether the copy showed it. */
 interface LentScale { effort: NonNullable<ModelInfo['effort']>; kept: boolean }
-interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown; mayReturnCache?: boolean; replacedBy?: ProbeRequest }
+interface ProbeRequest {
+  request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown; mayReturnCache?: boolean;
+  winner?: Promise<ProbeRequest>; replace?: (next: ProbeRequest) => void;
+}
 
 /** A draft needs the result of the winning read, even if a refresh replaced the lookup it joined. */
 async function validateProbe(probe: ProbeRequest): Promise<void> {
-  await probe.request;
-  if (probe.replacedBy) return validateProbe(probe.replacedBy);
+  probe.winner ??= new Promise((resolve, reject) => {
+    probe.replace = resolve;
+    void probe.request.then(() => resolve(probe), reject);
+  });
+  const winner = await probe.winner;
+  if (winner !== probe) return validateProbe(winner);
   if (probe.error !== undefined) throw probe.error;
 }
 
@@ -535,10 +542,7 @@ export class Models {
     return pending.request;
   }
 
-  /**
-   * The core already listed this model for this account: a pick can land at
-   * once, and a refresh running behind it keeps that list until it answers.
-   */
+  /** A model the core listed on this connection can be picked during a background refresh. */
   catalogHas(providerId: ProviderId, accountId: string, model: string): boolean {
     const key = probeKey(providerId, accountId);
     return this.confirmed.has(key) && resolveModelSelection(this.probedModels[key] ?? [], model) !== undefined;
@@ -634,7 +638,7 @@ export class Models {
         }
       }
     })();
-    if (existing?.epoch === epoch) existing.replacedBy = pending;
+    if (existing?.epoch === epoch) existing.replace?.(pending);
     this.probeRequests.set(key, pending);
     return options.validate ? validateProbe(pending) : pending.request;
   }
@@ -832,7 +836,6 @@ export class Models {
           await s.probeModelEffort(choice.providerId, choice.accountId, choice.model);
           if (!unchanged()) return null;
         }
-
       } catch (error) {
         const current = unchanged();
         // An effort probe can fail for a model the catalog already lists. The

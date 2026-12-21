@@ -1746,7 +1746,7 @@ describe('Store', () => {
     } finally { release(); clock.mockRestore(); }
   });
 
-  test('a draft validating a saved model follows a manual refresh that replaces the pending lookup', async ({ ready }) => {
+  test.for(['lookup', 'refresh'])('a draft follows the manual refresh even if %s finishes first', async (firstReply, { ready }) => {
     const key = ['opencode', 'a-opencode'] as const;
     const first = await ready({ coreId: 'core-refresh' });
     await first.store.probeModels(...key);
@@ -1757,17 +1757,24 @@ describe('Store', () => {
     expect(store.catalogHas(...key, model)).toBe(false);
     const gate = deferred();
     vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
-      const manual = (params as { refresh?: boolean }).refresh;
-      if (manual) await gate.promise;
+      const manual = (params as { refresh?: boolean }).refresh === true;
+      if (manual === (firstReply === 'lookup')) await gate.promise;
       const id = manual ? 'replacement' : model;
       return { models: [{ id, name: id }], probedAt: Date.now() } as never;
     });
     const look = store.probeModels(...key);
     const draft = store.prepareDraftChoice({ providerId: key[0], accountId: key[1], permissionMode: 'default', model, effort: null, speed: null });
     const refresh = store.probeModels(...key, true);
-    await look;
-    gate.resolve();
-    await refresh;
+    try {
+      if (firstReply === 'lookup') await look;
+      else {
+        await refresh;
+        const validated = vi.fn();
+        void draft.then(validated);
+        await vi.waitFor(() => expect(validated).toHaveBeenCalledWith(null));
+      }
+    } finally { gate.resolve(); }
+    await Promise.all([look, refresh]);
     expect(await draft).toBeNull();
     expect(store.modelsOf(...key)[0]?.id).toBe('replacement');
   });

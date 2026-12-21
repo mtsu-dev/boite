@@ -197,15 +197,6 @@
     : entries.filter(e => matches(e) && !e.thread.parentThreadId && !e.project?.archived && (workspace.view !== 'recent' || !selected || (e.machine.id === selected.machine.id && e.thread.projectId === selected.project.id)))
       // Recent is a flat history, newest first under the pins, as on the desktop; the cards rank by status.
       .sort(listScreen === 'threads' && workspace.view === 'recent' ? compareRecent : compareEntries));
-  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search or hidden/leaving list excepted. */
-  const flipActive = $derived(listShown && !leaving && !query);
-  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, listScreen,
-    [sections.working, sections.open, sections.paused].map(list => list.map(projectKey)),
-    rows.map(({ machine, thread }) => [machine.id, thread.projectId, thread.id])
-  ]));
-  const flip = new ListFlip();
-  $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
-  $effect(() => { void layout; const active = flipActive; untrack(() => flip.play(active ? scrollRoot : undefined)); });
   const inRecent = $derived(listScreen === 'threads' && workspace.view === 'recent');
   const rowsByProject = $derived.by(() => {
     const machines = new Map<string, Map<string, typeof rows>>();
@@ -248,6 +239,15 @@
   $effect(() => { if (atWorkOnly && listShown && inRecent && !query && atWorkRows.length === 0) atWorkOnly = false; });
   const working = $derived(groupWorking && !atWorkShown ? rows.filter(row => groupWorkingThread(row.machine.store, row.thread)) : []);
   const attention = $derived(atWorkShown ? atWorkRows : groupWorking ? rows.filter(row => !groupWorkingThread(row.machine.store, row.thread)) : rows);
+  /** Slide rows when their order or section changes, skipping streaming updates that leave them in place. */
+  const flipActive = $derived(listShown && !leaving && !query);
+  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, listScreen,
+    [sections.working, sections.open, sections.paused].map(list => list.map(projectKey)),
+    atWorkShown, [attention, working].map(list => list.map(({ machine, thread }) => [machine.id, thread.projectId, thread.id]))
+  ]));
+  const flip = new ListFlip();
+  $effect.pre(() => { void layout; const active = flipActive; untrack(() => flip.measure(active ? scrollRoot : undefined)); });
+  $effect(() => { void layout; const active = flipActive; untrack(() => flip.play(active ? scrollRoot : undefined)); });
   /** Hidden until later: Recent's threads put off until a time, soonest back first, in their own fold. */
   const snoozed = $derived(inRecent && !atWorkShown
     ? machines.flatMap(machine => machine.store.projects.flatMap(project => machine.store.threadsOf(project.id, true).map(thread => ({ machine, thread, project }))))

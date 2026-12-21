@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { on } from 'svelte/events';
   import { glides } from '../lib/motion';
 
   let { preview, previewId, shown = false, failed = false }: {
@@ -10,11 +11,13 @@
 
   // Only fade a blur that loaded first. A late placeholder must never cover a sharp copy.
   let visible = $state(false);
+  function clearBlur() { visible = false; }
 </script>
 
 {#if preview && (!shown || (visible && glides()))}
   <img class="blur" class:leaving={shown} src={preview} alt="" aria-hidden="true" decoding="sync"
-    data-testid={previewId} onload={() => (visible = !shown)} onanimationend={() => (visible = false)} />
+    data-testid={previewId} onload={() => (visible = !shown)} onanimationend={clearBlur}
+    {@attach node => on(node, 'animationcancel', clearBlur)} />
 {/if}
 {#if !shown && !failed}
   <span class="skeleton" class:over-blur={!!preview} aria-hidden="true" data-testid="image-skeleton"></span>
