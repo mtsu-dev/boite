@@ -209,8 +209,9 @@ account's catalog in the background. After a reload, the core can confirm
 a list from its own cache while the picker shows the local copy. A manual
 refresh waits for discovery. A draft validating a saved choice follows that
 refresh if it supersedes the lookup. A late lookup cannot replace a newer
-catalog. A saved list alone cannot confirm the effort scale for a resumed turn. These reads update the
-displayed models and their legacy flags without changing per-provider defaults.
+catalog. A saved list alone cannot confirm the effort scale for a resumed turn.
+These reads update the displayed models and their legacy flags without changing
+per-provider defaults.
 Before creating a thread with a named model, the composer awaits the owning
 core's catalog even when the client already has cached rows. A restarted remote
 core reads the agent's models first; a core with a catalog reuses it. The selected
