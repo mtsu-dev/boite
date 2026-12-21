@@ -14,8 +14,8 @@ import { firmerWatch, watchOrigin, type AgentProfile, type AgentSpawn, type Agen
 import type { Core } from '../core.ts';
 import { PeerGone, PeerRefusal, type BotOperation } from '../coordination-wire.ts';
 import { invalidParams, messageOf, refused, RpcFailure, unavailable } from '../errors.ts';
-import { machineArg, memberNamed, type StartFields } from '../threads/group-spawn.ts';
-import { DESK_PAGE, GROUP_BOTS_OFF, LEASES_BYTES, LEASES_MAX, leasesOf, nextBotVersion, OUTBOX_MAX, type BotEvent, type BotLease } from './group-host.ts';
+import { GROUP_BOTS_OFF, machineArg, memberNamed, mochisOff, type StartFields } from '../threads/group-spawn.ts';
+import { DESK_PAGE, LEASES_BYTES, LEASES_MAX, leasesOf, nextBotVersion, OUTBOX_MAX, type BotEvent, type BotLease } from './group-host.ts';
 import { QUESTION_GRACE_MS } from './projects.ts';
 import { NOTICE_BATCH_MS } from './runtime.ts';
 import { cutAnswer } from './wake-pace.ts';
@@ -848,9 +848,7 @@ function startWords(peer: CoordinationPeer): Words {
 function failure(core: Core, peer: CoordinationPeer, error: unknown, words: Words = {}): RpcFailure {
   const machine = machineArg(core, peer);
   if (error instanceof PeerRefusal) {
-    if (error.message === GROUP_BOTS_OFF) {
-      return refused(`${peer.name} does not let the mochis of the other machines of its group look after its projects; propose the switch to the user with boite settings request groupBots true --machine ${machine} --why "<what you look after there>"`, { field: 'machine', machine, setting: 'groupBots' });
-    }
+    if (error.message === GROUP_BOTS_OFF) return mochisOff(peer, machine);
     if (error.message.startsWith('operation: expected')) return refused(words.old ?? `Boite on ${peer.name} is too old to let a mochi of another machine look after its projects; the owner updates it in Settings, Machines and updates`, { field: 'machine', machine });
     return refused(`${machine}: ${error.message}`, { field: 'machine', machine });
   }

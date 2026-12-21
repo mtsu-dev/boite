@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { AgentProfile, AgentWatch } from '@boite/contracts';
 import { LEASES_BYTES, LEASES_MAX, leasesOf, type BotLease } from '../src/agents/group-host.ts';
 import { connect } from '../src/client.ts';
+import { childMayRetry } from '../src/delegation/interruption.ts';
 import { makeAgent } from './agent-fixture.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -630,19 +631,24 @@ test('a mochi delegates to another machine only with an explicit project there, 
   const child = await spawn('notes', 'Notes');
   expect(pc.core.journal.getThread(child.thread.id)?.projectId).toBe(notes.id);
 
-  // The same rule holds for every instruction it sends its subagent there, never for its stop.
+  // The same rule holds for every instruction it sends its subagent there and for a retry of its own after a usage limit.
+  const retries = () => childMayRetry(pc.core, pc.core.threads.require(child.thread.id));
   const letter = (requestId: string) => desk.core.delegation.remote.send({ threadId: self, toThreadId: child.thread.id, requestId, text: 'Read the rest' }, 'agent');
   const filed = () => (pc.core.journal.db.query('SELECT count(*) AS n FROM delegation_messages WHERE recipient_id = ?').get(child.thread.id) as { n: number }).n;
   expect((await letter('open')).status).toBe('delivered');
+  expect(retries()).toBe(true);
   const before = filed();
   await pc.core.settings.set({ groupBots: false });
-  expect(await thrown(letter('letter-bots-off'))).toThrow('groupBots');
+  expect(await thrown(letter('letter-bots-off'))).toThrow('boite settings request groupBots true --machine');
+  expect(retries()).toBe(false);
   await pc.core.settings.set({ groupBots: true });
   await pcOwner.call('agents.accounts.set', { grants: [{ accountId, agentIds: [] }] });
   expect(await thrown(letter('letter-restricted'))).toThrow('account');
+  expect(retries()).toBe(false);
   await pcOwner.call('agents.accounts.set', { grants: [] });
   await pcOwner.call('projects.archive', { projectId: notes.id });
   expect(await thrown(letter('letter-archived'))).toThrow('not an open project');
+  expect(retries()).toBe(false);
   expect(filed()).toBe(before);
 }, 30_000);
 

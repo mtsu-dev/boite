@@ -561,6 +561,22 @@ export class RemoteDelegation {
   /** The parent on another machine of a child here. */
   parentOf(childId: string): ParentLink | undefined { return this.#parents.get(childId); }
 
+  /**
+   * Refuses more work of a child here for its parent on another machine, a
+   * letter or a retry after a usage limit, once the owner turned that off, the
+   * machine left the group, or its mochi lost what the start asked for.
+   */
+  requireAdmitted(childId: string): void {
+    const link = this.#parents.get(childId);
+    if (!link) return;
+    if (this.#core.settings.get().groupThreads !== true) throw refused(GROUP_THREADS_OFF);
+    const peer = this.#core.group.peers().find(member => member.coreId === link.coreId);
+    if (!peer) throw refused(`delegation: ${link.machine} is no longer in this group`);
+    if (!link.mochi) return;
+    const { projectId, accountId } = this.#core.threads.require(childId);
+    this.#core.workforce.groupHost.mochiProject(peer, link.parentId, projectId ?? undefined, accountId);
+  }
+
   /** A final stop here, from either owner: pending older instructions must not resume the child. */
   halted(childId: string): void {
     if (this.#parents.has(childId)) this.#stopGenerations.set(childId, (this.#stopGenerations.get(childId) ?? 0) + 1);
@@ -783,13 +799,8 @@ export class RemoteDelegation {
     // Filed once the turn a stop ended is over: that turn's end would take this instruction for the stop.
     await this.#ending.get(childId);
     // Admitted on what holds now: the owner may have turned this off, that machine left, or a stop asked after this letter landed.
-    if (this.#core.settings.get().groupThreads !== true) throw refused(GROUP_THREADS_OFF);
-    if (!this.#core.group.peers().some(member => member.coreId === peer.coreId)) throw refused(`delegation.letter: ${peer.name} is no longer in this group`);
+    this.requireAdmitted(childId);
     const current = this.#linked(peer, raw.parentId, raw.childId, 'delegation.letter').link;
-    if (link.mochi) {
-      const { projectId, accountId } = this.#core.threads.require(childId);
-      this.#core.workforce.groupHost.mochiProject(peer, link.parentId, projectId ?? undefined, accountId);
-    }
     const sender = `${peer.coreId}:${link.parentId}`;
     const fingerprint = hash([childId, body, origin]);
     const existing = this.#core.journal.db.query('SELECT data, fingerprint FROM delegation_messages WHERE sender_id = ? AND request_id = ?').get(sender, requestId) as { data: string; fingerprint: string } | null;

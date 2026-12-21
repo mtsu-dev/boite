@@ -366,9 +366,10 @@ any-model rule.
 
 A personal mochi also needs **Mochis from other machines** (`groupBots`) on
 there, and names an open project of that machine with `--project`. That machine
-checks both, and its account grants, at the start and on every letter to the
-subagent (`GroupBotHost.mochiProject`), so turning the switch off, archiving the
-project or withdrawing the account ends its instructions at once.
+checks both, and its account grants, at the start, on every letter to the
+subagent and before a retry after a usage limit
+(`RemoteDelegation.requireAdmitted`), so turning the switch off, archiving the
+project or withdrawing the account ends its instructions and retries at once.
 
 Without `--model`, `--effort` or `--speed`, the child runs on the parent's
 provider and model (or the named `--profile`) there, at the parent's level when

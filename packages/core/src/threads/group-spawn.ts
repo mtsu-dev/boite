@@ -22,6 +22,8 @@ import { modelsFor } from './selection.ts';
 
 /** What a member answers while its owner has not let the group start threads there; the caller words it for its agent. */
 export const GROUP_THREADS_OFF = 'groupThreads is off on this machine';
+/** The same while its owner has not let the mochis of the group look after its projects. */
+export const GROUP_BOTS_OFF = 'groupBots is off on this machine';
 
 /** What the caller's core sends with `thread.start`. */
 export interface GroupStart {
@@ -156,6 +158,11 @@ export function agentHere(core: Core, start: Pick<GroupStart, 'agent'>, machine:
   return { providerId, accountId: account.id, ...(kept ? { model: listed.id } : {}), effort: kept ? effort : null, speed: kept ? speed : null, permissionMode };
 }
 
+/** `GROUP_BOTS_OFF` as a mochi reads it, with the card to propose. */
+export function mochisOff(peer: CoordinationPeer, machine: string) {
+  return refused(`${peer.name} does not let the mochis of the other machines of its group look after its projects; propose the switch to the user with boite settings request groupBots true --machine ${machine} --why "<what you look after there>"`, { field: 'machine', machine, setting: 'groupBots' });
+}
+
 /**
  * Why a member did not do what this machine asked, in words the calling
  * agent can act on: the switch its owner keeps off, a Boite too old to
@@ -168,6 +175,7 @@ export function peerRefusal(core: Core, peer: CoordinationPeer, error: unknown, 
     if (error.message === GROUP_THREADS_OFF) {
       return refused(`${peer.name} does not let the other machines of its group ${off.lets}; propose the switch to the user with boite settings request groupThreads true --machine ${name} --why "<${off.why}>"`, { field: 'machine', setting: 'groupThreads' });
     }
+    if (error.message === GROUP_BOTS_OFF) return mochisOff(peer, name);
     if (error.message.startsWith('operation: expected')) return refused(`Boite on ${peer.name} is too old to ${what}; the owner updates it in Settings, Machines and updates`, { field: 'machine' });
     return refused(`${peer.name}: ${error.message}`, { field: 'machine' });
   }

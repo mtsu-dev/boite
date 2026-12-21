@@ -20,12 +20,10 @@ import type { Core } from '../core.ts';
 import { RESIDENT_LETTER_TTL_MS } from '../coordination-letter.ts';
 import { MAX_ANSWER, MAX_BODY, PeerRefusal, type BotOperation } from '../coordination-wire.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
-import { checkStartFields } from '../threads/group-spawn.ts';
+import { checkStartFields, GROUP_BOTS_OFF } from '../threads/group-spawn.ts';
 import type { Steward } from './projects.ts';
 import { answersMochi, restartsAlone } from './wake-pace.ts';
 
-/** What this machine answers while its owner has not let the bots of the group look after its projects. */
-export const GROUP_BOTS_OFF = 'groupBots is off on this machine';
 const LEASE = 'group-bots:lease:';
 const OUTBOX = 'group-bots:outbox:';
 /** Events kept per machine while it is away; the oldest leave first. */
@@ -386,7 +384,7 @@ export class GroupBotHost {
   /**
    * The project here a personal mochi of `peer` delegates a subagent to
    * (`delegation.start` with `mochi`), checked when the request arrives, again
-   * before the thread is made and on each letter to it: `groupBots` on,
+   * before the thread is made and before any more work of it: `groupBots` on,
    * `peer` in the group, the mochi's lease from its own thread, and `project`
    * an open project here by its id or its exact name, never a fallback.
    */
