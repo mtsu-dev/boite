@@ -111,8 +111,12 @@
     error = '';
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     // An early intersection can precede layout. Fall back to the card's long edge.
-    const edge = Math.max(shot.clientWidth, shot.clientHeight)
-      || (frame ? Math.max(frame.width, frame.height) * Math.min(1, 560 / frame.width, 480 / frame.height) : 560);
+    let edge = Math.max(shot.clientWidth, shot.clientHeight);
+    if (!edge) {
+      const width = Math.min(560, shot.parentElement?.clientWidth || window.innerWidth || 560);
+      const height = Math.min(480, window.innerHeight * 0.65 || 480);
+      edge = frame ? Math.max(frame.width, frame.height) * Math.min(1, width / frame.width, height / frame.height) : width;
+    }
     requested = chatPreviewSize(edge * dpr);
     const pending = file.type === 'artifact' ? artifactUrl(requested) : store!.loadDisplayImage(threadId!, messageId!, partIndex!, file.mimeType, requested);
     pending.then((value) => { if (!disposed) copy = value; }, (reason: unknown) => {

@@ -1934,6 +1934,10 @@ describe('Store', () => {
     expect(await store.loadNewer()).toBe(0);
     expect(calls.mock.calls.filter(([method]) => method === 'messages.list')).toHaveLength(0);
     expect(store.error).toBeNull();
+    // An explicit jump should report the offline connection without trying a dead socket.
+    await store.loadLatest();
+    expect(store.errorOffline).toBe(true);
+    expect(calls.mock.calls.filter(([method]) => method === 'threads.get')).toHaveLength(0);
   });
 
   test('a long thread is placed whole on open, and any stretch of it fills by position', async ({ createStore }) => {

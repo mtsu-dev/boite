@@ -416,6 +416,26 @@ test('a snapshot from an older core learns its portrait size for later mounts', 
   expect(query<HTMLElement>('[data-testid=artifact-open-original]').style.aspectRatio).toBe('160 / 480');
 });
 
+test('a phone card intersecting before layout limits its preview to the available width', () => {
+  const readArtifact = vi.fn(() => new Promise(() => {}));
+  const ratio = window.devicePixelRatio;
+  Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+  const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+    return this.classList.contains('preview') ? 330 : 0;
+  });
+  try {
+    running = mount(ChatFile, { target: document.body, props: {
+      file: { type: 'artifact', id: 'wide', name: 'wide.png', mimeType: 'image/png', bytes: 42000, width: 1920, height: 1080 },
+      store: { readArtifact } as unknown as Store, threadId: 't-1', messageId: 'm-1', partIndex: 0
+    } });
+    flushSync();
+    expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', 'wide', undefined, false, 704);
+  } finally {
+    width.mockRestore();
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: ratio });
+  }
+});
+
 test('a tall card intersecting before layout uses its scaled long edge', () => {
   const readArtifact = vi.fn(() => new Promise(() => {}));
   running = mount(ChatFile, { target: document.body, props: {

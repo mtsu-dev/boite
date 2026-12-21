@@ -1,4 +1,5 @@
 import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, READING_PAGE_BYTES, lightPageFlags, type Message, type MessageId, type Thread, type ThreadId } from '@boite/contracts';
+import { closedFailure } from '../rpc-error';
 import type { StoreContext } from './context';
 import type { SlotIndex } from '../message-window';
 import type { readingOrder } from '../message-order';
@@ -140,6 +141,10 @@ export class NewerPages {
    * latest" goes, and what a message sent meanwhile needs to be seen.
    */
   async loadLatest(): Promise<void> {
+    if (this.ctx.threads.openThread?.messagesAfter && this.ctx.client?.state !== 'ready') {
+      this.ctx.fail(closedFailure());
+      return;
+    }
     const run = this.#begin();
     if (!run) return;
     const { client, open, current } = run;
