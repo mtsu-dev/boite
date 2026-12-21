@@ -255,6 +255,8 @@ export class Journal {
 
   /** Startup reads: only the threads each recovery acts on, not every thread's JSON. */
   listChildThreads(): ThreadSummary[] { return threadsWhere(this.db, "AND parent_thread_id IS NOT NULL AND parent_thread_id <> ''"); }
+  /** Subagents that may still have work to stop: not archived, or at work again in the archive. */
+  listOpenChildThreads(): ThreadSummary[] { return threadsWhere(this.db, "AND parent_thread_id IS NOT NULL AND parent_thread_id <> '' AND (archived = 0 OR status IN ('running', 'queued', 'waiting'))"); }
   listThreadsIn(ids: Iterable<string>): ThreadSummary[] { return threadsWhere(this.db, 'AND id IN (SELECT value FROM json_each(?))', JSON.stringify([...ids])); }
   listThreadsWithStatus(statuses: readonly ThreadSummary['status'][]): ThreadSummary[] { return threadsWhere(this.db, 'AND status IN (SELECT value FROM json_each(?))', JSON.stringify(statuses)); }
   /** Threads whose title state may ask for a refinement; the caller reads the flag. */

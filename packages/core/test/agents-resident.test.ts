@@ -88,6 +88,32 @@ test('the main model and helper model have independent allowlists', async () => 
   await waitFor(() => !['running', 'queued'].includes(h.core.threads.require(child.thread.id).status), 15_000);
 });
 
+test('a settings change stops the subagents at work on a withdrawn route, and leaves the finished ones put away', async () => {
+  const provider = h.core.providers.require('echo');
+  provider.models.push({ ...provider.models[0]!, id: 'helper', name: 'Helper', default: false });
+  const withHelper = policy();
+  withHelper.subagents = { ...withHelper.subagents, enabled: true, profiles: [{ ...withHelper.allowedRoutes[0]!, id: 'helper', model: 'helper' }] };
+  await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: current().revision, config: withHelper });
+  const echo = scripted(ctx => ctx.prompt.includes('Hold this task') ? { hold: true } : { text: 'Checked' });
+  const stop = h.core.delegation.stop.bind(h.core.delegation), stopped: string[] = [];
+  h.core.delegation.stop = (id, ...rest) => { stopped.push(id); return stop(id, ...rest); };
+  try {
+    const spawn = async (task: string, requestId: string) => (await client.call('delegation.spawn', { threadId, profileId: 'helper', task, requestId })).thread.id;
+    const finished = await spawn('Check one fact', 'helper-finished-001');
+    await waitFor(() => settled(h, finished));
+    if (!h.core.threads.require(finished).archived) h.core.threads.archive(finished, true);
+    const working = await spawn('Hold this task', 'helper-working-001');
+    await waitFor(() => h.core.threads.require(working).status === 'running');
+    // The subagents move to another model: nothing may run on the old one.
+    const moved = { ...withHelper, subagents: { ...withHelper.subagents, profiles: [{ ...withHelper.allowedRoutes[0]!, id: 'main' }] } };
+    stopped.length = 0;
+    await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: current().revision, config: moved });
+    expect(stopped).toEqual([working]);
+    await waitFor(() => settled(h, working));
+    expect(turnsOf(h, working).at(-1)!.status).toBe('stopped');
+  } finally { echo.restore(); }
+});
+
 test('Run now starts a routine turn once per request, and refuses while the thread is at work', async () => {
   const echo = scripted(ctx => ctx.prompt === 'Hold this turn' ? { hold: true } : { text: 'Routine done' });
   try {
