@@ -304,7 +304,7 @@ test('a mochi reads its memory, notes facts, keeps its routines and its desk fro
   const elsewhere = await client.call('projects.add', { path: join(harness.dataDir, 'elsewhere'), name: 'Elsewhere' });
   const outside = await client.call('threads.create', { projectId: elsewhere.id, providerId: 'echo', accountId: harness.core.threads.require(worker).accountId, title: 'Outside' });
   expect((await boite(['bot', 'watch', outside.id])).err).toContain('is not in a project entrusted to Ada');
-  expect((await boite(['bot', 'inbox'])).err).toContain('mochi expects memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, untrigger, trigger-test, mail, schedule, unschedule, watch, unwatch or new-session');
+  expect((await boite(['bot', 'inbox'])).err).toContain('mochi expects memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, untrigger, trigger-test, mail, notice, schedule, unschedule, watch, unwatch or new-session');
   // An ordinary thread is no agent's.
   threadId = worker;
   expect((await boite(['bot', 'routines'])).err).toContain("no mochi's thread");
@@ -385,8 +385,9 @@ describe('usage', () => {
     // The mochi card keys notify, watch and morningBrief take one more line; mochi recall, the notebook flags, mochi open and mochi tidy a few; thread recover two;
     // a mochi's decision card (ask --decide) takes five (371 bytes); a mochi's own triggers and its Mail commands, whose detail is in boite mochi mail help, six (399 bytes);
     // changing a workflow on its way (workflow edit|skip|continue, detailed in boite workflow help) one (42 bytes);
-    // the project categories two (132 bytes), whose arguments the category command's usage error names.
-    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(21_088);
+    // the project categories two (132 bytes), whose arguments the category command's usage error names;
+    // a mochi's notice to the outside agents of its remote accesses two (112 bytes).
+    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(21_200);
     expect(help.err).not.toContain('mochi mail client');
     expect(help.out).toBe('');
     // Help names bots and threads; the old spellings still run but are not shown.
