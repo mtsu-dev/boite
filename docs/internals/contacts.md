@@ -649,7 +649,13 @@ which passes it on to the asking member, a refusal the contact's core made
 itself (a model tier, a full queue) included. An ask the holder has not
 taken when the contact moves to the Mochis host is sent from there at once,
 whether the holder answers or not. When the holder refuses, left, or joined
-the group again, the ask is refused with the reason. A contact
+the group again, the ask is refused with the reason. A holder whose roster
+still names another Mochis host (`route.held`, a roster changed while it was
+away) is the one exception while the asking core reads itself as the host:
+that core keeps the ask, offers its roster to the holder at the next group
+round, and refuses the ask only if the holder still refuses it 10 minutes
+after its first refusal. A core that is not the host in its own roster takes
+the refusal at once. A contact
 that moves to the Mochis host while the holder still had to send an ask brings
 the holder's copy of it: the host's record takes what the copy knows, still
 to send or the contact's answer. An ask whose holder stays
@@ -1326,6 +1332,24 @@ waits from it. Held mail expires like any letter: 15 minutes for agent and
 human mail (7 days from a contact whose group has a Mochis host,
 [Group to group](#group-to-group)), 6 hours for a request answer. A tool-free thread (echo in default
 mode) reads it at once and takes the hold below.
+
+The asking thread's own core can end an ask before any contact decided: the
+Mochis host stayed unreachable for 7 days, no machine of the group hosts the
+Contacts mochi, the member that holds the contact refused it, left or joined
+the group again, the ask failed the core's own checks, or it stayed undelivered
+for 7 days. That notice, "Your request <id> was not sent: <reason>" (or
+"<name>'s Boite refused your request: <reason>" when a machine of the group
+relays it), holds only the words of Boite and of the owner's own machines. It
+carries no `contact`, so its thread reads it at once like any notice: it is
+never held mail, lists nowhere for the owner and holds no tool. The core
+decides this from its own request record only: `ownEnd`, set where `host-asks.ts`
+`#refuse` or `requests.ts` `expire` ended the ask, or taken from the sealed
+`contact.hand` answer of the group machine that ended it, for a refusal with no
+decider. A letter from another core, whatever it claims, still carries
+`contact`, and `ownsAnswer` admits a letter without it only for such a record.
+The notice still waits while contacts are off. A refusal the contact's core
+made itself (a model tier, a full queue) and the contact's own decision keep
+the rule above, as does an answer relayed by a machine on an older Boite.
 
 Legacy correspondence and pre-policy consumed history have no captured file
 authority: they use the no-tools route and deny file/tool/upload/publication

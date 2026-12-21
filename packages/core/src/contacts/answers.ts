@@ -32,7 +32,10 @@ export function contactNotice(core: Core, coreId: string, name: string, requestI
   if (!thread || thread.archived) return;
   const now = Date.now();
   const from: AgentContact = { coreId, threadId: requestId, title: title.slice(0, 200), machine: name, resources: '', status: 'idle', mode: 'brief' };
-  const letter: AgentLetter = { origin: 'contact', contact: { coreId, name }, id: randomUUID(), from, to: { coreId: core.coordination.card().coreId, threadId }, toTitle: thread.title.slice(0, 200), toProject: projectName(core, threadId),
+  // Boite's own words about an ask its record says it ended itself carry no contact, so no owner hold (`letter-scopes.ts`).
+  // Decided on this core's request registry alone: neither a contact nor another core's letter writes it (`ContactRequests.endedItself`).
+  const own = core.contacts.requests.endedItself(coreId, requestId, threadId);
+  const letter: AgentLetter = { origin: 'contact', ...(own ? {} : { contact: { coreId, name } }), id: randomUUID(), from, to: { coreId: core.coordination.card().coreId, threadId }, toTitle: thread.title.slice(0, 200), toProject: projectName(core, threadId),
     toMachine: core.info().hostname ?? 'Boite', text: body.slice(0, 4000), replyTo: null, createdAt: now, expiresAt: now + RESIDENT_LETTER_TTL_MS, status: 'received', error: null };
   core.coordination.acceptLetter(letter);
 }
