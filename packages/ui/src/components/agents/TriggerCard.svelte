@@ -37,7 +37,7 @@
   const projectId = $derived(trigger.source.kind === 'file' || trigger.source.kind === 'pr' || trigger.source.kind === 'incidents' ? trigger.source.projectId : null);
   const project = $derived(view.store.projects.find(candidate => candidate.id === projectId));
   const agent = $derived(view.snapshot?.profiles.find(candidate => candidate.id === trigger.agentId));
-  const projectUnavailable = $derived(projectId !== null && trigger.enabled && (!project || project.archived || !agent?.projectIds?.includes(projectId)));
+  const projectUnavailable = $derived(projectId !== null && trigger.enabled && (!project || project.archived || project.kind === 'drafts' || agent?.builtin !== undefined));
   const endpoint = $derived(trigger.webhookPath
     ? triggerWebhookUrl(trigger.webhookPath, view.store.endpointUrl, view.store.settings?.publicUrl ?? null, view.store.group, location.origin)
     : null);

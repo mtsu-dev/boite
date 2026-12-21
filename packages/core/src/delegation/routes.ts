@@ -5,12 +5,13 @@
  * provider's usable login. A child runs on a speed tier only when the request
  * names one: it never inherits the parent's.
  */
-import { CONVERSATION_PROFILE_ID, loggedInAccount, matchSpeed, OWNER_DEFAULT_PROFILE_ID, resolveModelId, SPEED_NEEDS_MODEL, speedRefusal, tierOf } from '@boite/contracts';
-import type { Account, DelegationConfig, DelegationDefaultRoute, DelegationModelChoice, DelegationModels, DelegationProfile, ProviderId, ThreadSummary } from '@boite/contracts';
+import { CONVERSATION_PROFILE_ID, loggedInAccount, matchSpeed, resolveModelId, SPEED_NEEDS_MODEL, speedRefusal, tierOf } from '@boite/contracts';
+import type { Account, DelegationConfig, DelegationModelChoice, DelegationModels, DelegationProfile, ProviderId, ThreadSummary } from '@boite/contracts';
+import type { WireRoute } from './remote-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { probedModelsOf } from '../drivers/index.ts';
-import { checkEffort, checkSavedSelection, modelsFor, PROBED_PROTOCOLS, selectionFor } from '../threads/selection.ts';
+import { checkEffort, modelsFor, PROBED_PROTOCOLS, selectionFor } from '../threads/selection.ts';
 import type { ProviderProbe } from '../providers/probe.ts';
 
 /** A profile, or a conversation's own route, whose model may be the provider's default. */
@@ -253,74 +254,16 @@ export function chooseModel(choices: DelegationModelChoice[], caller: Pick<Threa
   return { providerId: choice.providerId, accountId: choice.accountId, model: choice.model, effort, speed };
 }
 
-/** Where the owner's default subagent route is kept; outside `delegation:<root>`, which names one team's config. */
-const DEFAULT_ROUTE_SETTING = 'delegation-default-route';
-
-/** The owner's default subagent route as saved, or null when unset. */
-export function savedDefaultRoute(core: Core): DelegationDefaultRoute | null {
-  return (core.journal.getSetting(DEFAULT_ROUTE_SETTING) as DelegationDefaultRoute | undefined) ?? null;
-}
-
-/** Saves or clears the owner's default subagent route, checked against what is installed. */
-export function setDefaultRoute(core: Core, value: DelegationDefaultRoute | null): DelegationDefaultRoute | null {
-  if (value === null) {
-    core.journal.deleteSetting(DEFAULT_ROUTE_SETTING);
-    core.bus.emit('delegation.defaultRoute.changed', { route: null });
-    return null;
-  }
-  if (!value || typeof value !== 'object') throw invalidParams('route: expected providerId, accountId, model and effort, or null');
-  const field = (name: 'providerId' | 'accountId' | 'model', max: number): string => {
-    const raw = value[name];
-    if (typeof raw !== 'string' || !raw.trim() || raw.length > max) throw invalidParams(`route.${name}: expected 1 to ${max} characters`, { field: `route.${name}` });
-    return raw;
-  };
-  const provider = core.providers.require(field('providerId', 128));
-  const account = core.accounts.require(field('accountId', 128));
-  if (account.providerId !== provider.id) throw refused('route.accountId must belong to route.providerId', { field: 'route.accountId', expected: 'an account of route.providerId' });
-  if (value.effort !== null && (typeof value.effort !== 'string' || value.effort.length > 32)) throw invalidParams('route.effort: expected a level of the model or null', { field: 'route.effort' });
-  const model = field('model', 256);
-  const previous = savedDefaultRoute(core) ?? undefined;
-  checkSavedSelection(provider, account.id, { model, effort: value.effort }, previous);
-  const selected = selectionFor(provider, account.id, model, value.effort);
-  const route: DelegationDefaultRoute = { providerId: provider.id, accountId: account.id, model: selected?.model.id ?? model, effort: selected?.effort ?? value.effort };
-  core.journal.setSetting(DEFAULT_ROUTE_SETTING, route);
-  core.bus.emit('delegation.defaultRoute.changed', { route });
-  return route;
-}
-
-/**
- * The owner's default subagent route under its built-in id, or null when it
- * is unset or names a provider or an account no longer installed.
- */
-function ownerDefaultRoute(core: Core): ChildRoute | null {
-  const saved = savedDefaultRoute(core);
-  if (!saved || !core.providers.get(saved.providerId) || !core.accounts.list().some(account => account.id === saved.accountId && account.providerId === saved.providerId)) return null;
-  return { id: OWNER_DEFAULT_PROFILE_ID, name: saved.model, providerId: saved.providerId, accountId: saved.accountId, model: saved.model, effort: saved.effort };
-}
-
-/**
- * The route of a child that names neither a model nor a profile: the owner's
- * default (`delegation.defaultRoute.set`), or null for the conversation's
- * own, also when this parent is a mochi that may not use that route.
- */
-export function unnamedRoute(core: Core, parent: ThreadSummary): ChildRoute | null {
-  const route = ownerDefaultRoute(core);
-  if (!route) return null;
-  const mochi = core.workforce.resident.ownerOf(parent.id);
-  return mochi && !core.workforce.resident.allowed(mochi, { ...route, permissionMode: parent.permissionMode }, true) ? null : route;
-}
-
-/** The parent's own route, under the built-in id. A profile an owner named `conversation` keeps its route. */
+/** The parent's own route for an unnamed child. Only an explicit profile ID selects a saved profile. */
 export function conversationRoute(parent: ThreadSummary): ChildRoute {
   return { id: CONVERSATION_PROFILE_ID, name: parent.model ?? parent.providerId, providerId: parent.providerId, accountId: parent.accountId, model: parent.model, effort: parent.effort ?? null };
 }
 
 /**
  * The route a request names, checked against what is installed and what the owner allows.
- * `unnamed` is the route of a request naming neither a model nor a profile: the
- * owner's default for a child, else the conversation's own.
+ * Unnamed children inherit the conversation even if a saved profile shares its id.
  */
-export function resolveRoute(core: Core, parent: ThreadSummary, config: DelegationConfig, request: RouteRequest, defaultNamedEffort: 'inherit' | 'automatic' = 'inherit', unnamed: ChildRoute | null = null): ChildRoute {
+export function resolveRoute(core: Core, parent: ThreadSummary, config: DelegationConfig, request: RouteRequest, defaultNamedEffort: 'inherit' | 'automatic' = 'inherit'): ChildRoute {
   const profiles = config.profiles;
   const named = (id: string) => profiles.find(p => p.id === id) ?? (id === CONVERSATION_PROFILE_ID ? conversationRoute(parent) : undefined);
   let route: ChildRoute;
@@ -334,7 +277,7 @@ export function resolveRoute(core: Core, parent: ThreadSummary, config: Delegati
     };
   } else {
     const id = request.profileId ?? CONVERSATION_PROFILE_ID;
-    const found = request.profileId == null && unnamed ? unnamed : named(id);
+    const found = request.profileId == null ? conversationRoute(parent) : named(id);
     if (!found) throw invalidParams(`profileId: expected ${[...new Set([CONVERSATION_PROFILE_ID, ...profiles.map(p => p.id)])].join(', ')}`);
     route = found;
   }
@@ -356,4 +299,38 @@ export function resolveRoute(core: Core, parent: ThreadSummary, config: Delegati
   const unread = listed === undefined && PROBED_PROTOCOLS.includes(provider.protocol) && probedModelsOf(provider.protocol, provider.id, route.accountId) === null;
   // Unread tiers are unknown, not empty: no `expected` list then.
   throw refused(speedRefusal(`${route.providerId}/${route.model}`, unread ? null : listed ?? [], request.speed), unread ? { field: 'speed' } : { field: 'speed', expected: (listed ?? []).map(option => option.id) });
+}
+
+/** Allow model discovery within the requesting peer's five-second deadline. */
+const READ_MS = 3000;
+
+/**
+ * The model a child starts on here: exactly the one named, never another.
+ * A strict route takes its level and speed too, or is refused; otherwise a
+ * level this model lacks gives way to its default, and the speed is standard.
+ */
+export async function remoteRoute(core: Core, probe: ProviderProbe | null, wire: WireRoute, here: string): Promise<{ providerId: string; accountId: string; model: string | null; effort: string | null; speed: string | null }> {
+  const { providerId, model, effort, speed, strict } = wire;
+  const provider = core.providers.available().some(summary => summary.id === providerId) ? core.providers.require(providerId) : null;
+  const account = provider === null ? undefined : loggedInAccount(core.accounts.list().filter(entry => entry.providerId === providerId));
+  if (probe !== null && provider !== null && account !== undefined && model !== null && !selectionFor(provider, account.id, model)) {
+    await discover(core, probe, { providerId, accountId: account.id, model }, [providerId], READ_MS).catch(() => []);
+  }
+  const labels = () => catalog(core, { providerId, accountId: account?.id ?? '', model }).choices.map(choice => `${choice.providerId}/${choice.model}`);
+  if (provider === null || account === undefined) {
+    const expected = labels();
+    throw refused(`${providerId} is not signed in on ${here}; name a model of ${here} with --model: ${expected.join(', ') || 'none'}`, { field: 'model', expected });
+  }
+  if (model === null) return { providerId, accountId: account.id, model: null, effort: null, speed: null };
+  const selection = selectionFor(provider, account.id, model, effort); const listed = selection?.model;
+  const name = `${providerId}/${model}`;
+  if (listed === undefined) {
+    const expected = labels();
+    throw refused(`${name} is not a model of ${here}; name one with --model: ${expected.join(', ') || 'none'}`, { field: 'model', expected });
+  }
+  const levels = listed.effort?.levels.map(level => level.id) ?? [];
+  if (strict && effort !== null && !levels.includes(effort)) throw refused(`${name} has no "${effort}" level on ${here}; expected ${levels.join(', ') || 'none'}`, { field: 'effort', expected: levels });
+  const tiers = listed.speeds?.map(tier => tier.id) ?? [], tier = tierOf(listed.speeds, speed);
+  if (strict && speed !== null && tier === null) throw refused(`${name} has no "${speed}" tier on ${here}; expected ${tiers.join(', ') || 'none'}`, { field: 'speed', expected: tiers });
+  return { providerId, accountId: account.id, model: listed.id, effort: selection?.effort && levels.includes(selection.effort) ? selection.effort : listed.effort?.default ?? null, speed: strict ? tier : null };
 }

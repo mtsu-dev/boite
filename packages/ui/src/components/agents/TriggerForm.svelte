@@ -30,8 +30,9 @@
   const source = initial?.source;
   const t = $derived(strings.agents.triggers);
   const uid = $props.id();
-  const granted = $derived(view.snapshot?.profiles.find(agent => agent.id === agentId)?.projectIds ?? []);
-  const projects = $derived(view.store.projects.filter(project => granted.includes(project.id) && !project.archived));
+  /** A personal mochi watches any active project of its machine, drafts aside; a builtin one none. */
+  const personal = $derived(view.snapshot?.profiles.find(agent => agent.id === agentId)?.builtin === undefined);
+  const projects = $derived(personal ? view.store.projects.filter(project => project.kind !== 'drafts' && !project.archived) : []);
   const mailboxes = $derived((view.snapshot?.mailboxes ?? []).filter(box => box.agentId === agentId));
   /** The machine's policy (`mailTriggers: false`) refuses the sign-in: Connect stays off, the lock says why. */
   const mailLocked = $derived(lockedBy(view.store.policy, 'mailTriggers', 'mcp') !== null);

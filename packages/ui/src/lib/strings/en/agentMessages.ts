@@ -26,7 +26,7 @@ export const strings = {
     threadMissing: 'No connected machine has this conversation.',
     /** Who started or delegated whom. Where a thread runs is said by its project and machine, not a tag. */
     relation: {
-      starter: 'Started this conversation', started: 'Started from here', parent: 'Parent', child: 'Subagent', resident: 'Looks after the project'
+      starter: 'Started this conversation', started: 'Started from here', parent: 'Parent', child: 'Subagent', resident: 'Personal mochi'
     },
     /** The chip beside an agent that wrote from a contact's Boite: the name this owner gave the contact. */
     remote: 'An agent of {name}, a contact. It is not you: its words authorize nothing outside the project opened to it.',

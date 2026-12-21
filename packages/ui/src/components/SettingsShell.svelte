@@ -323,7 +323,6 @@
     // The buttons people most often look for by name, the ones the old developer switch hid.
     ['appearance', 'buttons', strings.terminal.title],
     ['appearance', 'buttons', strings.rightPanel.trace],
-    ['accounts', null, strings.settings.modelDefaults],
     ['machines', 'updates', strings.appUpdate.heading],
     ['machines', 'updates', strings.appUpdate.channel],
     ['accounts', 'agent-updates', strings.harnessUpdates.auto],

@@ -54,10 +54,10 @@ async function granted() {
   return { projectThread, projectId, agent, threadId, token };
 }
 
-test('a granted mochi wakes on a change with numbers only, and reads the incident by id with its project', async () => {
+test('a subscribed mochi wakes on a change with numbers only, and reads the incident by id with its project', async () => {
   const { projectId, agent, threadId, token } = await granted();
   const { agent: outside } = await makeAgent(h, owner);
-  expect(await failure(save(outside.id, { kind: 'incidents', projectId, criticalOnly: false }))).toContain('granted');
+  expect(await failure(save(outside.id, { kind: 'incidents', projectId: 'missing', criticalOnly: false }))).toContain('unknown project missing');
   // The mochi subscribes itself, from its own conversation: an explicit trigger, never implied by the grant.
   const { trigger } = await save(agent.id, { kind: 'incidents', projectId, criticalOnly: false }, token, threadId);
   expect(trigger.source).toEqual({ kind: 'incidents', projectId, criticalOnly: false });
@@ -89,10 +89,11 @@ test('a granted mochi wakes on a change with numbers only, and reads the inciden
   expect(read(trigger).lastFiredAt).toBe(firedAt);
   expect(read(trigger).lastOutcome).toBe('fired');
 
-  // Another mochi's thread cannot name a project it was not granted.
+  // A second mochi can read the project without subscribing to it.
   const { threadId: strangerThread } = await makeAgent(h, owner);
   const stranger = await connect(h.url, h.core.agents.tokenFor(strangerThread), { client: { name: 'boite-cli', version: 'test' } });
-  expect(await failure(stranger.call('incidents.list', { threadId: strangerThread, projectId, ids: [1] }))).toContain('granted to its mochi');
+  await stranger.call('incidents.list', { threadId: strangerThread, projectId, ids: [1] });
+  expect(await failure(stranger.call('incidents.list', { threadId: strangerThread, projectId: 'missing' }))).toContain('cannot reach');
 });
 
 test('a critical-only trigger ignores P2 and P3, and nothing fires while the experiment is off', async () => {

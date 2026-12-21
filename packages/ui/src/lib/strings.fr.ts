@@ -67,7 +67,6 @@ import { fr as thread } from './strings/fr/thread';
 import { fr as chat } from './strings/fr/chat';
 import { fr as agentMessages } from './strings/fr/agentMessages';
 import { fr as coordination } from './strings/fr/coordination';
-import { fr as resident } from './strings/fr/resident';
 import { fr as contextMode } from './strings/fr/contextMode';
 import { fr as delegation } from './strings/fr/delegation';
 import { fr as workflow } from './strings/fr/workflow';
@@ -177,7 +176,6 @@ export const fr: Translation = {
   ...chat,
   ...agentMessages,
   ...coordination,
-  ...resident,
   ...contextMode,
   ...delegation,
   ...workflow,

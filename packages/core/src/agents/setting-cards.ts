@@ -1,7 +1,8 @@
 /**
  * Agent setting cards: a thread, or a persistent agent about itself or another
  * bot, asks the user to change one of a bot's settings, such as its name or
- * a project entrusted to it.
+ * its model. A card drawn with a key since retired (`projects`, `eventWakes`)
+ * grants nothing: Apply refuses it and it closes unanswered.
  * The card is a question asked without stopping (threads/cards.ts); Apply is
  * the owner's `agents.settings.apply`, and any change to the agent, from the
  * card or from its settings page, settles the cards it answers. The outcome
@@ -10,8 +11,8 @@
  * contracts/agent-setting-requests.ts, where the in-memory client reads them.
  */
 import {
-  agentModelRoute, agentMorningRoutine, agentMorningTime, agentSettingAnswerText, agentSettingProposal, agentSettingValue, AGENT_PROJECTS_MAX, AGENT_SETTING_KEYS, AGENT_STATUSES, builtinSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
-  type AgentProfile, type AgentSettingApplyParams, type AgentSettingAsk, type AgentSettingContext, type AgentSettingReading,
+  agentModelRoute, agentMorningRoutine, agentMorningTime, agentSettingAnswerText, agentSettingProposal, agentSettingValue, AGENT_SETTING_KEYS, AGENT_STATUSES, builtinSettingRefusal, isAgentSettingKey, retiredAgentSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
+  type AgentProfile, type AgentSettingApplyParams, type AgentSettingAsk, type AgentSettingContext, type AgentSettingKey, type AgentSettingReading,
   type AccountId, type AgentSettingChoice, type AgentSettingRequestParams, type AgentSettingsReading, type AgentSettingsReadParams,
   type ProviderId, type QuestionAnswer, type RequestId,
 } from '@boite/contracts';
@@ -19,7 +20,6 @@ import type { Core } from '../core.ts';
 import { loggedInAccount } from '../delegation/routes.ts';
 import { messageOf, notFound, refused, RpcFailure } from '../errors.ts';
 import { agentProvider, checkEffort, checkModel, modelsFor } from '../threads/selection.ts';
-import { remoteGrant } from './group-bots.ts';
 import { sameRoute } from './resident.ts';
 import type { AgentStore } from './store.ts';
 
@@ -76,7 +76,6 @@ export class AgentSettingCards {
     return {
       profile: agent,
       config: this.#store.resident.config(agent.id),
-      projects: this.#projectChoices(agent),
       bots: this.#store.records.list('profile').filter(bot => bot.status !== 'archived'),
       model: model => checked(() => {
         const route = this.#modelRoute(agent, model, refs);
@@ -141,30 +140,14 @@ export class AgentSettingCards {
     }).filter(choice => ctx.model(choice.id).ok);
   }
 
-  /**
-   * The projects of this machine, then those of the other machines of the
-   * group as `<machine>/<name>`. One the bot holds stays a choice after its
-   * machine left, so a card can take it away.
-   */
-  #projectChoices(agent: AgentProfile): AgentSettingContext['projects'] {
-    const here = this.#core.projects.list().filter(project => project.kind !== 'drafts').map(project => ({ id: project.id, label: project.name }));
-    const group = this.#store.group.choices();
-    const held = (agent.projectIds ?? []).filter(id => remoteGrant(id) !== null && !group.some(choice => choice.id === id)).map(id => ({ id, label: this.#store.group.label(id) }));
-    return [...here, ...group, ...held];
-  }
-
   async read(params: AgentSettingsReadParams): Promise<AgentSettingsReading> {
     this.#core.threads.require(params.threadId);
-    this.#agentFor(params.threadId, params.agent);
-    // The other machines' projects, read fresh; one away keeps the names it gave last.
-    await this.#store.group.refresh();
     const agent = this.#agentFor(params.threadId, params.agent);
     const ctx = this.#context(agent);
     const model = modelsFor(agentProvider(this.#core, agent), agent.selection.accountId).find(m => m.id === agent.selection.model);
     const settings = AGENT_SETTING_KEYS.map((key): AgentSettingReading => {
       const value = agentSettingValue(agent, ctx.config, key, ctx.morning);
       if (key === 'status') return { key, value, choices: AGENT_STATUSES.map(status => ({ id: status, label: status })) };
-      if (key === 'projects') return { key, value, choices: [...ctx.projects] };
       if (key === 'model') return { key, value, choices: this.#modelChoices(agent, ctx) };
       if (key === 'effort' && model?.effort?.levels.length) return { key, value, choices: model.effort.levels.map(level => ({ id: level.id, label: level.label })) };
       return { key, value };
@@ -181,9 +164,7 @@ export class AgentSettingCards {
     const thread = this.#core.threads.require(params.threadId);
     if (thread.archived) throw refused('cannot ask on an archived thread', { threadId: thread.id });
     const agent = this.#agentFor(thread.id, params.agent);
-    if (params.key === 'projects') await this.#store.group.refresh();
-    // The card is drawn against the profile as it stands now: the owner may have changed it while the machines answered.
-    const checked = checkAgentSettingRequest(params, this.#context(params.key === 'projects' ? this.#agentFor(thread.id, params.agent) : agent), this.#openOn(thread.id));
+    const checked = checkAgentSettingRequest(params, this.#context(agent), this.#openOn(thread.id));
     if (!checked.ok) throw refused(checked.message, checked.data);
     const { reason, setting, options } = checked;
     // A line for Alone is the mochi's own proposal, once per Go on a decision card (decisions.ts).
@@ -200,19 +181,25 @@ export class AgentSettingCards {
     if (ask === undefined) throw notFound(`agents.settings.apply: ${String(params.questionId)} is no open agent setting card of thread ${String(params.threadId)}`, { field: 'questionId' });
     const agent = this.#store.records.get('profile', ask.agentId);
     if (agent.status === 'archived') throw refused(`agents.settings.apply: ${agent.name} is archived`, { field: 'questionId' });
+    // A card drawn with a key since retired grants nothing, the owner's edit included: it closes unanswered.
+    if (!isAgentSettingKey(ask.key)) {
+      this.settle(agent.id);
+      throw refused(retiredAgentSettingRefusal(ask.key) ?? `${String(ask.key)} is no longer a mochi setting`, { field: 'questionId', key: ask.key });
+    }
+    const key = ask.key;
     const ctx = this.#context(agent, true);
     let value = ask.value;
     // A name is checked again: another card may have given it to a bot since this one was drawn.
     // A model too: its provider may have signed out or been turned off. An Alone line too: the owner may have put it on Never since.
-    if (params.value !== undefined || ask.key === 'name' || ask.key === 'model' || ask.key === 'alone') {
-      const normalized = normalizeAgentSetting(ask.key, params.value ?? agentSettingProposal(ask, agent), ctx);
-      if (!normalized.ok) throw refused(normalized.message, { field: 'value', key: ask.key });
+    if (params.value !== undefined || key === 'name' || key === 'model' || key === 'alone') {
+      const normalized = normalizeAgentSetting(key, params.value ?? agentSettingProposal(ask, agent), ctx);
+      if (!normalized.ok) throw refused(normalized.message, { field: 'value', key });
       value = normalized.value;
     }
     // A card drawn before the bot was Boite's, or edited on Apply: a built-in bot's text and archive stay locked, read as they would be saved.
-    const locked = builtinSettingRefusal(agent, ask.key, value);
-    if (locked !== null) throw refused(locked, { field: 'questionId', key: ask.key });
-    const saved = this.#write(agent, ctx, ask.key, value);
+    const locked = builtinSettingRefusal(agent, key, value);
+    if (locked !== null) throw refused(locked, { field: 'questionId', key });
+    const saved = this.#write(agent, ctx, key, value);
     this.settle(agent.id);
     return saved;
   }
@@ -234,29 +221,7 @@ export class AgentSettingCards {
     return saved;
   }
 
-  /** Why the bot can hold no project more, or null: asked before a folder is added for it (`agent.addProject`). */
-  entrustRefusal(agent: AgentProfile): string | null {
-    return new Set(agent.projectIds ?? []).size >= AGENT_PROJECTS_MAX
-      ? `projects: ${agent.name} holds ${AGENT_PROJECTS_MAX} projects already, the most an agent holds; ask for one to be taken away with boite settings mochi request projects -<name> --why <reason>` : null;
-  }
-
-  /**
-   * A project the bot just added while its `addProjects` setting was on
-   * (`agent.addProject`) joins those entrusted to it, the way an applied
-   * `projects` card does: the same checks, the same write, and the cards it
-   * answers settle.
-   */
-  entrust(agentId: string, projectId: string): AgentProfile {
-    const agent = this.#store.records.get('profile', agentId);
-    const ctx = this.#context(agent);
-    const normalized = normalizeAgentSetting('projects', { add: [projectId] }, ctx);
-    if (!normalized.ok) throw refused(normalized.message, { field: 'projects' });
-    const saved = this.#write(agent, ctx, 'projects', normalized.value);
-    this.settle(agent.id);
-    return saved;
-  }
-
-  #write(agent: AgentProfile, ctx: AgentSettingContext, key: AgentSettingAsk['key'], value: unknown): AgentProfile {
+  #write(agent: AgentProfile, ctx: AgentSettingContext, key: AgentSettingKey, value: unknown): AgentProfile {
     const save = (next: AgentProfile) => this.#store.saveProfile({ id: agent.id, expectedRevision: agent.revision, value: next });
     const configure = (config: AgentSettingContext['config']) => this.#store.resident.configure({ agentId: agent.id, expectedRevision: agent.revision, config });
     switch (key) {
@@ -265,7 +230,6 @@ export class AgentSettingCards {
       case 'instructions':
       case 'avatar': return save({ ...agent, [key]: value as string });
       case 'status': return save({ ...agent, status: value as AgentProfile['status'] });
-      case 'projects': return save({ ...agent, projectIds: value as string[] });
       case 'model': {
         // Another provider runs on its signed-in default login; the agent keeps its own on its provider.
         const { providerId, model } = agentModelRoute(value as string);
@@ -289,7 +253,6 @@ export class AgentSettingCards {
       case 'effort': return save({ ...agent, selection: { ...agent.selection, effort: value as string | null } });
       case 'autoMemory': return configure({ ...ctx.config, autoMemory: value as boolean });
       case 'nightlyTidy': return configure({ ...ctx.config, nightlyTidy: value as boolean });
-      case 'eventWakes': return configure({ ...ctx.config, eventWakes: value as boolean });
       case 'addProjects': return configure({ ...ctx.config, addProjects: value as boolean });
       case 'subagents': return configure({ ...ctx.config, subagents: { ...ctx.config.subagents, enabled: value as boolean } });
       case 'dailyBudget': return configure({ ...ctx.config, dailyBudgetUsd: value as number | null });
@@ -313,10 +276,10 @@ export class AgentSettingCards {
     }, "a change to the agent's settings");
   }
 
-  /** What the asking thread reads, projects by name. */
+  /** What the asking thread reads; a retired `projects` card names its projects. */
   answerText(setting: AgentSettingAsk, answer: QuestionAnswer): string {
     const names = new Map(this.#core.projects.list().map(project => [project.id, project.name]));
-    const label = (id: string): string => names.get(id) ?? setting.labels?.[id] ?? this.#store.group.label(id);
+    const label = (id: string): string => names.get(id) ?? setting.labels?.[id] ?? id;
     return agentSettingAnswerText(setting, answer, value => JSON.stringify(setting.key === 'projects' && Array.isArray(value) ? value.map(id => label(String(id))) : value ?? null));
   }
 }

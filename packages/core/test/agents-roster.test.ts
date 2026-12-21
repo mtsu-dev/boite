@@ -42,7 +42,7 @@ test('a mochi reads every other mochi in one line, its own block changes only in
   const papers = await client.call('projects.add', { path, name: 'Papers' });
   const iris = await makeAgent(h, client, { name: 'Iris', domain: 'Keeps the household\npaperwork', projectIds: [papers.id] });
 
-  const line = `- Iris (${iris.threadId}): Keeps the household paperwork. Projects: Papers.`;
+  const line = `- Iris (${iris.threadId}): Keeps the household paperwork.`;
   const adaBlock = agentContext(h.core, profileOf(ada.agent.id)).text;
   expect(adaBlock).toContain(`${HEAD}`);
   expect(adaBlock).toContain(line);

@@ -2,15 +2,15 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { AgentLetter, AgentProfile, AgentWatch, ProjectThreadRow } from '@boite/contracts';
+import { thrown } from './settle.ts';
 import { runCli } from '../src/cli.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { connect } from '../src/client.ts';
-import { QUESTION_GRACE_MS } from '../src/agents/projects.ts';
+import { NOTICE_BATCH_MS } from '../src/agents/runtime.ts';
 import { EVENT_HEADER } from '../src/agents/runtime.ts';
 import { makeAgent, settled } from './agent-fixture.ts';
 import { echoThread, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
-import { thrown } from './settle.ts';
 
 const cores: TestCore[] = [];
 const restores: (() => void)[] = [];
@@ -81,6 +81,39 @@ function lines(threadId: string, h: TestCore): string[] {
   return h.core.journal.listMessages(threadId).filter(m => m.role === 'system').flatMap(m => m.parts.flatMap(p => p.type === 'text' ? [p.text] : []));
 }
 
+test('a mochi cannot start a conversation in an inactive project or bring it back by starting there', async () => {
+  const { h, owner, self, notes } = await setup([]);
+  await owner.call('projects.archive', { projectId: notes.id, archived: true });
+  const spawn = (project: string) => owner.call('agent.spawn', { threadId: self, project, prompt: 'Read this', requestId: project });
+  expect(await thrown(spawn(notes.id))).toThrow('open project');
+  expect(h.core.projects.require(notes.id).archived).toBe(true);
+  expect(await thrown(spawn(h.core.projects.drafts().id))).toThrow('open project');
+});
+
+test('a thread the mochi started locally only reports from an active project', async () => {
+  const { h, owner, agent, worker, project } = await setup([]);
+  const projects = h.core.workforce.projects;
+  projects.follow(agent().id, worker, 'started');
+  expect(projects.urgent(agent().id, worker)).toBe(true);
+  await owner.call('threads.move', { threadId: worker, projectId: h.core.projects.drafts().id });
+  expect(projects.mayHear(agent(), worker)).toBe(false);
+  await owner.call('threads.move', { threadId: worker, projectId: project });
+  expect(projects.urgent(agent().id, worker)).toBe(true);
+});
+
+test('stale assignments do not block profile edits or direct thread access and never subscribe to unrelated failures', async () => {
+  answering();
+  const { h, owner, agent, outside, self, worker, facts } = await setup(['test']);
+  const saved = await owner.call('agents.profile.save', { id: agent().id, expectedRevision: agent().revision,
+    value: { ...agent(), projectIds: Array.from({ length: 54 }, (_, i) => 'missing-' + i) } });
+  expect(saved.projectIds ?? []).toEqual([]);
+  expect(h.core.workforce.projects.over(self, outside)?.id).toBe(saved.id);
+  h.core.workforce.setLimits({ paused: true });
+  await owner.call('turns.start', { threadId: worker, prompt: 'FAIL-ME' });
+  await waitFor(() => h.core.journal.lastTurn(worker)?.status === 'error');
+  expect(facts()).toEqual([]);
+});
+
 test('a mochi gets a thread whose folder is gone out of waiting with the choices the owner has', async () => {
   answering(); const { h, notes, other, cli, thread } = await setup(['Notes', 'Other']);
   const worker = (await thread('Worker', notes.id)).id;
@@ -92,30 +125,29 @@ test('a mochi gets a thread whose folder is gone out of waiting with the choices
   expect(still.out).toContain(`folder-gone=${JSON.stringify(gone)}`);
   expect(still.out).toContain(`folder still gone: ${gone}`);
   expect((await cli(['thread', 'show', worker])).out).toContain(`folder-gone=${JSON.stringify(gone)}`);
-  expect((await cli(['thread', 'recover', worker, 'folder', 'test'])).err).toContain('test is not entrusted to this mochi');
+  expect((await cli(['thread', 'recover', worker, 'folder', 'missing-project'])).code).not.toBe(0);
 
   const moved = await cli(['thread', 'recover', worker, 'folder', 'Other']);
   expect(moved).toMatchObject({ code: 0, err: '' });
   expect(moved.out).not.toContain('folder-gone=');
   expect(h.core.threads.require(worker)).toMatchObject({ projectId: other.id, cwd: other.path });
-  expect(lines(worker, h)).toContain(`Moved to ${other.path} by Ada, the mochi the user entrusted this project to: its folder was gone.`);
+  expect(lines(worker, h)).toContain(`Moved to ${other.path} by Ada, a mochi: its folder was gone.`);
 });
 
-test('an agent reads and drives only the threads of the projects entrusted to it; deleting and permissions stay the owner\'s', async () => {
+test('a personal mochi drives active project threads; deleting and permissions stay the owner\'s', async () => {
   answering(); const { h, owner, self, worker, outside, notes, cli, entrust, agent } = await setup();
   const listed = JSON.parse((await cli(['threads', '--json'])).out) as { rows: ProjectThreadRow[]; desk: AgentWatch[] };
-  expect(listed.rows.map(row => row.id)).toEqual([worker]);
+  expect(listed.rows.map(row => row.id).sort()).toEqual([worker, outside].sort());
   expect(listed.desk).toEqual([]);
-  // A thread the owner put on its desk lists after its projects' threads, marked as the desk's, with its machine.
+  // An explicitly followed thread appears once, including when filtered by project.
   h.core.workforce.watch({ agentId: agent().id, watchThreadId: outside, watched: true });
   const rowsOut = (await cli(['threads', 'list'])).out.trim().split('\n');
-  expect(rowsOut[0]).toStartWith(`${worker} idle "Worker"`);
-  expect(rowsOut[0]).toEndWith('machine=here');
-  expect(rowsOut[1]).toBe(`${outside} idle "Outside" desk=followed machine=here`);
-  expect((await cli(['threads', '--project', 'Notes'])).out.trim()).toBe(rowsOut[1]!);
+  expect(rowsOut).toContain(`${worker} idle "Worker" project="test" machine=here`);
+  expect(rowsOut).toHaveLength(2);
+  expect((await cli(['threads', '--project', 'Notes'])).out.trim()).toBe(rowsOut.find(line => line.startsWith(outside))!);
   h.core.workforce.watch({ agentId: agent().id, watchThreadId: outside, watched: false });
-  expect((await cli(['thread', 'show', outside])).err).toContain('is not a thread of the projects entrusted to this mochi');
-  expect((await cli(['thread', 'show', self])).err).toContain('is not a thread of the projects entrusted to this mochi');
+  expect((await cli(['thread', 'show', outside])).err).toBe('');
+  expect((await cli(['thread', 'show', self])).err).toContain('is not an accessible project conversation');
 
   expect((await cli(['thread', 'archive', worker])).code).toBe(0);
   expect(h.core.threads.require(worker).archived).toBe(true);
@@ -127,21 +159,20 @@ test('an agent reads and drives only the threads of the projects entrusted to it
   expect(h.core.threads.require(worker).title).toBe('Ship the release');
   expect((await cli(['thread', 'move', 'Other', worker])).code).toBe(0);
   await waitFor(() => h.core.journal.getProject(h.core.threads.require(worker).projectId!)?.name === 'Other');
-  expect((await cli(['thread', 'move', 'Notes', worker])).err).toContain('Notes is not entrusted to this mochi');
-  expect(lines(worker, h).some(text => text === 'Archived by Ada, the mochi the user entrusted this project to.')).toBe(true);
+  expect((await cli(['thread', 'move', 'Notes', worker])).err).toBe('');
+  expect(lines(worker, h).some(text => text === 'Archived by Ada, a mochi.')).toBe(true);
   expect(lines(worker, h).some(text => text.startsWith('Renamed "Ship the release" by Ada'))).toBe(true);
 
   expect((await cli(['thread', 'remove', worker])).err).toContain("deleting a thread is the owner's");
   expect((await cli(['allow', worker, 'perm_x'])).err).toContain("deciding a tool permission is the owner's");
   expect(h.core.journal.getThread(worker)).not.toBeNull();
 
-  // Drafts and unknown folders cannot be entrusted; taking the projects back closes every door.
-  const drafts = h.core.journal.listProjects().find(project => project.kind === 'drafts');
-  if (drafts) expect(await thrown(owner.call('agents.profile.save', { id: agent().id, expectedRevision: agent().revision, value: { ...agent(), projectIds: [drafts.id] } }))).toThrow('drafts');
-  expect(await thrown(owner.call('agents.profile.save', { id: agent().id, expectedRevision: agent().revision, value: { ...agent(), projectIds: ['prj_missing'] } }))).toThrow();
+  // Clearing legacy assignments has no effect. Archived projects stop being accessible.
   await entrust([]);
-  // A bot with no project still lists its desk, empty here.
-  expect(await cli(['threads'])).toEqual({ code: 0, out: 'threads: none\n', err: '' });
+  expect((await cli(['threads'])).out).toContain(outside);
+  await owner.call('projects.archive', { projectId: notes.id });
+  expect((await cli(['thread', 'show', outside])).code).not.toBe(0);
+  await owner.call('projects.archive', { projectId: notes.id, archived: false });
   // An ordinary thread lists what coordination lets it reach, the bot's own thread among them now that it starts on.
   const reached = await cli(['threads'], outside);
   expect([reached.code, reached.err]).toEqual([0, '']);
@@ -189,10 +220,8 @@ test('an ordinary agent sorts local Done and archived threads without starting w
 });
 
 test('its messages reach a thread as the agent\'s whatever that thread\'s settings, and the thread\'s turns come back as events', async () => {
-  const prompts = answering(); const { h, owner, self, worker, cli, off, facts, hurry, events, agent } = await setup();
-  // A thread it only wrote to wakes it with project-wide wakes on.
-  const config = await owner.call('agents.runtime.get', { agentId: agent().id });
-  await owner.call('agents.runtime.configure', { agentId: agent().id, expectedRevision: agent().revision, config: { ...config, eventWakes: true } });
+  const prompts = answering(); const { h, self, worker, cli, off, facts, hurry, events, agent } = await setup();
+  h.core.workforce.watch({ agentId: agent().id, watchThreadId: worker, watched: true });
   await off(worker);
   const sent = await cli(['thread', 'send', worker, 'Finish, verify and open the pull request', '--json']);
   expect(sent.err).toBe('');
@@ -212,7 +241,7 @@ test('its messages reach a thread as the agent\'s whatever that thread\'s settin
   // The thread is on the agent's desk now: its turn's answer waits as a fact, a short while for more.
   await waitFor(() => facts().some(f => f.text.includes(`Turn done in thread ${worker}, titled "Worker".`)));
   expect(facts().find(f => f.text.includes(worker))!.text).toContain('Its final answer: "Done in');
-  expect((await h.connect().then(c => c.call('agents.snapshot', {}))).watches.map(w => [w.threadId, w.origin])).toContainEqual([worker, 'touched']);
+  expect((await h.connect().then(c => c.call('agents.snapshot', {}))).watches.map(w => [w.threadId, w.origin])).toContainEqual([worker, 'followed']);
   await Bun.sleep(700);
   expect(events()).toHaveLength(1);
   hurry();
@@ -222,8 +251,62 @@ test('its messages reach a thread as the agent\'s whatever that thread\'s settin
   expect(facts()).toEqual([]);
 });
 
-test('a held backlog never hides the mochi\'s letter behind it, and revoking the project keeps that letter away', async () => {
-  const prompts = answering(); const { h, owner, self, worker, project, thread, entrust } = await setup();
+test('restoring a watched thread refreshes its local desk', async () => {
+  const { h, owner, agent, worker } = await setup();
+  h.core.workforce.projects.follow(agent().id, worker);
+  await owner.call('threads.remove', { threadId: worker });
+  const changed = spyOn(h.core.workforce, 'changed');
+  try {
+    await owner.call('threads.restore', { threadId: worker });
+    expect(changed).toHaveBeenCalled();
+    expect(h.core.workforce.projects.follows(agent().id, worker)).toBe(true);
+  } finally { changed.mockRestore(); }
+});
+
+test('a local turn queued just before an unwatch produces no fact', async () => {
+  answering();
+  const { h, owner, agent, worker, facts } = await setup();
+  h.core.workforce.setLimits({ paused: true });
+  await owner.call('turns.start', { threadId: worker, prompt: 'Check the totals' });
+  await waitFor(() => h.core.journal.lastTurn(worker)?.status === 'done');
+  const projects = h.core.workforce.projects;
+  projects.follow(agent().id, worker);
+  const turn = h.core.journal.lastTurn(worker)!;
+  h.core.bus.emit('turn.finished', turn);
+  projects.unfollow(agent().id, worker);
+  await Promise.resolve();
+  expect(facts().some(fact => fact.key === `turn:${turn.id}`)).toBe(false);
+});
+
+test('a local mochi receipt and follow commit together and a retry respects an unwatch', async () => {
+  const { h, self, worker, agent } = await setup();
+  const to = h.core.coordination.get(worker).self;
+  const send = (requestId: string) => h.core.coordination.send({ threadId: self, to, text: 'Review', requestId });
+  const db = h.core.journal.db;
+  db.exec("CREATE TRIGGER fail_follow BEFORE INSERT ON settings WHEN NEW.key LIKE 'resident-follow:%' BEGIN SELECT RAISE(ABORT, 'no room'); END");
+  const failed = await send('failed');
+  expect(failed.status).toBe('rejected');
+  expect(db.query("SELECT 1 FROM coordination_letters WHERE direction = 'in' AND id = ?").get(failed.id)).toBeNull();
+  db.exec('DROP TRIGGER fail_follow');
+  const sent = await send('retry');
+  const projects = h.core.workforce.projects;
+  expect(projects.unfollow(agent().id, worker)).toBe(true);
+  expect((await send('retry')).id).toBe(sent.id);
+  expect(projects.follows(agent().id, worker)).toBe(false);
+});
+
+test('a local letter rejected during delivery leaves no follow after the project reopens', async () => {
+  const { h, self, worker, project, agent } = await setup();
+  const to = h.core.coordination.get(worker).self;
+  const sending = h.core.coordination.send({ threadId: self, to, text: 'Review', requestId: 'race' });
+  h.core.projects.archive(project, true);
+  expect((await sending).status).toBe('rejected');
+  h.core.projects.archive(project, false);
+  expect(h.core.workforce.projects.follows(agent().id, worker)).toBe(false);
+});
+
+test('a held backlog never hides the mochi\'s letter behind it, and archiving the project keeps that letter away', async () => {
+  const prompts = answering(); const { h, owner, self, worker, project, thread } = await setup();
   const peer = (await thread('Peer', project)).id;
   await owner.call('collaboration.configure', { threadId: worker, config: { ...h.core.coordination.config(worker), paused: true } });
   const to = h.core.coordination.get(worker).self;
@@ -242,7 +325,7 @@ test('a held backlog never hides the mochi\'s letter behind it, and revoking the
   // Received while nothing delivers, then the project leaves the bot's care: it never reaches the thread.
   const deliver = spyOn(h.core.coordination as unknown as { deliver(threadId: string): Promise<void> }, 'deliver').mockResolvedValue(undefined);
   const late = await h.core.coordination.send({ threadId: self, to, text: 'Instruction after revocation', requestId: 'late' }).finally(() => undefined);
-  await entrust(['Other']);
+  await owner.call('projects.archive', { projectId: project });
   deliver.mockRestore();
   await h.core.coordination.wait(worker, undefined, 0);
   await Bun.sleep(100);
@@ -251,8 +334,8 @@ test('a held backlog never hides the mochi\'s letter behind it, and revoking the
   expect(held.map(letter => status(letter.id))).toEqual(held.map(() => 'received'));
 });
 
-test('events: failures and asks from any thread, finished turns only from followed ones, gathered for one turn', async () => {
-  answering(); const { h, owner, worker, outside, project, thread, facts, entrust, agent } = await setup(['test']);
+test('failures, questions and results arrive only for followed threads, and unwatch drops pending facts', async () => {
+  answering(); const { h, owner, worker, outside, project, thread, facts, agent } = await setup(['test']);
   // Held, so the facts stay waiting where the test can read them.
   h.core.workforce.setLimits({ paused: true });
   const quiet = (await thread('Quiet', project)).id;
@@ -261,6 +344,10 @@ test('events: failures and asks from any thread, finished turns only from follow
   await waitFor(() => h.core.journal.lastCompletedAt(quiet) !== null && h.core.threads.require(outside).status !== 'running');
   expect(facts()).toHaveLength(0);
 
+  const watch = (watched: boolean) => {
+    for (const watchThreadId of [worker, quiet]) h.core.workforce.watch({ agentId: agent().id, watchThreadId, watched });
+  };
+  watch(true);
   await owner.call('turns.start', { threadId: worker, prompt: 'FAIL-ME please' });
   await waitFor(() => facts().length === 1);
   const asker = await connect(h.url, h.core.agents.tokenFor(quiet));
@@ -270,12 +357,11 @@ test('events: failures and asks from any thread, finished turns only from follow
     expect(facts().map(f => f.key)).toEqual([expect.stringMatching(/^turn:/), `ask:${questionId}`]);
     expect(facts()[0]!.text).toContain(`Turn error in thread ${worker}, titled "Worker"`);
     expect(facts()[1]!.text).toContain('Question: "Merge now?"');
-    // The ask waits for the user first: its fact is due only past the grace delay.
+    // The ask follows the batch delay on a watched thread.
     const pending = (h.core.agentRuntime as unknown as { pending: Map<string, { facts: { key: string; at: number; notBefore: number }[] }> }).pending.get(agent().id)!;
     const ask = pending.facts.find(f => f.key === `ask:${questionId}`)!;
-    expect(ask.notBefore - ask.at).toBe(QUESTION_GRACE_MS);
-    // Taking the project back drops what the facts say about its threads, here all of it.
-    await entrust(['Other']);
+    expect(ask.notBefore - ask.at).toBe(NOTICE_BATCH_MS);
+    watch(false);
     expect(facts()).toEqual([]);
   } finally { asker.close(); }
 });
@@ -288,7 +374,7 @@ test('a mochi with default settings wakes for a thread it started or watches, an
   const asker = await connect(h.url, h.core.agents.tokenFor(worker));
   try {
     const { questionId } = await asker.call('questions.ask', { threadId: worker, text: 'Merge now?', options: ['Yes', 'No'] });
-    await waitFor(() => facts().some(f => f.key === `ask:${questionId}`));
+    expect(facts().some(f => f.key === `ask:${questionId}`)).toBe(false);
     expect((await cli(['answer', worker, questionId, 'Yes'])).err).toBe('');
   } finally { asker.close(); }
   expect((await owner.call('agents.snapshot', {})).watches.find(w => w.threadId === worker)?.origin).toBe('touched');
@@ -335,7 +421,7 @@ test('it starts threads in its projects, and the thread\'s first answer comes ba
   await waitFor(() => facts().some(f => f.text.includes(id)));
 });
 
-test('a mochi starts a thread in any project and drives what it started; threads it did not start stay out of reach outside its projects', async () => {
+test('a mochi starts and drives threads without subscribing to their neighbors', async () => {
   const prompts = answering(); const { h, owner, notes, outside, cli, entrust, agent } = await setup(['Other']);
   const started = await cli(['thread', 'new', 'Notes', 'Write the notes']);
   expect(started.err).toBe('');
@@ -353,10 +439,10 @@ test('a mochi starts a thread in any project and drives what it started; threads
   await waitFor(() => (prompts.get(id) ?? []).some(p => p.includes('Add the changelog')));
   await waitFor(() => h.core.threads.require(id).status === 'idle');
   expect((await cli(['thread', 'rename', id, 'Notes, written'])).err).toBe('');
-  expect((await cli(['threads'])).out).toContain(`${id} idle "Notes, written" desk=started machine=here`);
-  // A thread of the same project it did not start stays the owner's.
-  expect((await cli(['thread', 'show', outside])).err).toContain('is not a thread of the projects entrusted to this mochi');
-  // With no project at all it still starts threads, and keeps what it started.
+  expect((await cli(['threads'])).out).toContain(`${id} idle "Notes, written" project="Notes" machine=here`);
+  expect(h.core.workforce.projects.follows(agent().id, outside)).toBe(false);
+  expect((await cli(['thread', 'show', outside])).err).toBe('');
+  // Legacy saves do not change the watch.
   await entrust([]);
   const again = await cli(['thread', 'new', 'Notes', 'Write more notes']);
   expect(again.err).toBe('');
@@ -376,7 +462,7 @@ test('the agent wakes a thread whose turn failed and puts it in Done once it is'
   expect(done.err).toBe('');
   expect(done.out).toContain(`${worker} idle,done`);
   expect(h.core.threads.require(worker).doneAt).toBeNumber();
-  expect(lines(worker, h)).toContain('Marked done by Ada, the mochi the user entrusted this project to.');
+  expect(lines(worker, h)).toContain('Marked done by Ada, a mochi.');
   // The owner's terminal marks done too; a plain archive stays out of the Done list.
   await terminal(['thread', 'unarchive', worker]);
   await terminal(['thread', 'archive', worker]);

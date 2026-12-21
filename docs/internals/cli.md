@@ -521,16 +521,14 @@ level and service tier. Repeating the original arguments with the same
 creation receipt's lifetime, up to one hour on the same running core. From a
 terminal, use `--core` to reach another machine. `--machine` is for an agent
 inside a thread.
-Inside the thread of
-a [mochi](mochis.md#projects-entrusted-to-a-mochi) the same words
-reach the threads of the projects the owner entrusted to it and the threads
-it started in any project, through `resident.*`, and its messages reach them as that mochi's letters, never as the
-user's. Deleting a thread and deciding a tool permission stay the owner's.
+In a personal [mochi](mochis.md#project-access) conversation, the same commands
+reach top-level threads in active projects through `resident.*`. Messages name
+the mochi as the sender. Deletion and permission decisions stay with the owner.
 
 `boite threads` (or `boite threads list`) is one listing of the threads the
 caller may see, with `--project <p>`, `--archived` and the machine of each.
 The owner sees every top-level thread of this core. A mochi sees the threads of
-the projects entrusted to it, then the threads on its desk that are not among
+the active projects, then the threads on its desk that are not among
 them; each of those desk lines ends with `desk=started` (the mochi started it),
 `desk=entrusted` (the owner entrusted that thread to it) or `desk=followed`
 (it wrote to it, answered for it or watches it). With `--archived`, the owner
@@ -539,7 +537,9 @@ thread lists open contacts here and on linked machines by default. With
 `--archived` it lists reachable local conversations marked `done` or
 `archived`. Read one with `boite threads read '@thread-id'` and reopen it
 with `boite thread unarchive <id>`. This clears its Done expiry without
-sending a message or restoring a deleted conversation.
+sending a message or restoring a deleted conversation. The Contacts mochi
+reopens the threads it started, and no other; its `questions` and
+`permissions` with no thread named list what those threads ask.
 
 The old spellings still work and print nothing more: `boite agents <x>` is
 `boite threads <x>`; `boite bot <x>` and `boite agent <x>` are `boite mochi
@@ -574,7 +574,7 @@ boite projects category add <name> | rename <category> <name> | remove <category
 boite projects category order <category>... | set <project> <category> | clear <project>
                                  make, rename, delete or reorder categories, place
                                  a project in one or take it out; a mochi moves
-                                 only its entrusted projects. Writes need a
+                                 only active projects outside drafts. Writes need a
                                  Nightly or Dev core
 boite projects recoveries        files kept after a worktree removal, owner only
 boite projects cleanup [apply]   what the worktree and scratch cleanup would
@@ -782,14 +782,17 @@ active tab of `boite browser`. A client watching the conversation brings it
 forward; one that opens the conversation later finds it among the tabs without
 the panel opening on it.
 
-`boite thread model [provider/model] [--effort <level>] [--thread <local-id>] [--now]`
+`boite thread model [provider/model] [--effort <level>] [--account <id>] [--thread <local-id>] [--now]`
 reads the target selection with no model or effort. During a turn it requests
 a change for future turns. Use the exact provider/model from `boite delegate models`.
 `--now` (`now: true`) is for the agent's own subagent: after any owner approval
 its running turn stops and continues on the new model, or an idle one switches
 at once. The answer says when the change applies and, while the target's turn
 runs, what that turn runs on until then.
-The MCP tool `boite_thread_model` takes optional `model`, `effort`, `target` and `now`.
+The MCP tool `boite_thread_model` takes optional `model`, `effort`, `account`, `target` and `now`.
+Changing provider requires a connected account the target can use. Name it
+with `--account` when several qualify. Switching accounts requires a fresh
+owner approval. The card identifies the account and flags per-token billing.
 Both use `agent.model` with the authenticated thread as source. Only this
 command interprets the agent's `--thread` as a target. During the same turn,
 a valid new request from the same agent replaces its previous request for that
@@ -889,14 +892,13 @@ of its own machine, except that another machine is always "elsewhere": a thread
 restricted to its own project cannot use it. The started thread obeys its own
 machine's rule: it starts nothing until the user writes in it. A mochi's thread
 takes another path: it starts threads on another machine only in a project
-there entrusted to it, named `<machine>/<project>` as `threads` lists it, or
+there named `<machine>/<project>` as `threads` lists it, or
 by its name there with `--machine`. That machine starts it while its
 `groupBots` switch is on, and the thread goes
 on the mochi's desk, where its first answer arrives as an event; `machine:` in
 the output names the machine and `thread send <machine>/<id>` steers it
-([mochis](mochis.md#projects-of-the-other-machines-of-the-group)). A project of
-that machine not entrusted to the mochi is refused with the ones it may use
-there. Without explicit model, effort or speed, this path does not require
+([mochis](mochis.md#projects-of-the-other-machines-of-the-group)).
+Without explicit model, effort or speed, this path does not require
 `groupThreads`; choosing them reads the destination's model list, which
 requires `groupThreads` too.
 
@@ -913,7 +915,7 @@ terminal, `--machine` is refused; `--core` reaches the other machine instead.
 
 In a mochi's thread, `threads`, `thread show|send|done|archive|unarchive|rename|stop|move`,
 `questions` and `answer` also reach the projects of another machine of the
-group entrusted to the mochi ([mochis](mochis.md#projects-of-the-other-machines-of-the-group)).
+group ([mochis](mochis.md#projects-of-the-other-machines-of-the-group)).
 Their threads are `<machine>/<thread-id>`, their rows end with
 `machine=<name>`, and `--project <machine>/<name>` narrows the list to one of
 them. A machine whose `groupBots` switch is off, or that does not answer, adds
@@ -942,20 +944,11 @@ own project refuse it. There is no hourly limit. A thread an agent started
 adds none until the user has written in it, and delegated children and
 workflow steps are refused.
 
-A mochi adds a project from its own conversation only while its `addProjects`
-setting is on (`AgentSettingCards.entrust` in `agents/setting-cards.ts`). It
-is off by default: the refusal tells the mochi to ask with
-`boite settings mochi request addProjects true --why <reason>`, a card only the
-owner applies. With it on, the same checks and Communication settings apply,
-the folder is one of the mochi's own machine (`--machine` is refused for a
-mochi), and the new project joins those entrusted to it at once, through the
-code that writes its `projects` setting: the line reads "Added and entrusted
-to you." and `--json` carries `entrusted: true`. A folder that was already a
-project is answered with `added: false` and changes nothing: `entrusted`
-tells whether the mochi already held it, and the mochi gains no project by naming
-its folder. Only for one it does not hold, the line says to ask with
-`boite settings mochi request projects +<name> --why <reason>`. A mochi that
-already holds 50 projects is refused before the folder is added.
+A personal mochi may register a local folder once the owner enables
+`addProjects`. Communication settings still apply. The command returns
+`added: false` for a known folder and never edits the mochi's profile. It
+refuses the folder of an archived project and the Drafts folder, where a mochi
+starts no thread, and names the reason.
 
 With `--machine <name>`, the folder is one of another machine of the group,
 given by its absolute path there (`/home/me/site` from a Windows machine): it
@@ -1170,23 +1163,19 @@ thread. The MCP tool takes it as `boite_settings_request` with `page:
 
 `settings mochi [key]` reads a mochi's settings a card may change: `name`,
 `domain` (its role), `instructions`, `avatar`, `status` (`active`, `paused`,
-`archived`), `projects` (those entrusted to it), `model`, `effort`,
+`archived`), `model`, `effort`,
 `autoMemory` (the memory pass), `nightlyTidy` (the nightly tidy, on by default),
-`eventWakes` (automatic project and desk wakes),
 `addProjects` (the mochi may add a folder of its machine as a project, off by
 default), `subagents`, `dailyBudget` (dollars a day,
 or `null` for none), and when it writes to the user: `notify`, `watch` and
 `morningBrief` ([mochis](mochis.md)). It prints the mochi's name, each value and, for status,
-projects, models and efforts, the choices; a model reads `<provider>/<model>`,
+models and efforts, the choices. A model reads `<provider>/<model>`
 and its choices span every provider signed in on the machine. The listing cuts
 long instructions and choice lists to their start, one key or `--json` prints
 them whole. `--mochi <name or id>`
 names the mochi; in a mochi's own conversation it defaults to that mochi.
-`eventWakes` defaults to `false`: a mochi wakes at once only for threads it
-started, was entrusted or watches, and for outside events, while the other
-project and desk facts wait durably for the next admitted routine. Setting it
-to `true` wakes the mochi for every fact. User messages and routines run either
-way. Permission checks run again before delivery. Facts are
+A mochi wakes for threads it started, was handed or watches, and for
+outside events. Other desk facts wait for its next routine. Facts are
 journaled with that routine once, including after a restart; failed admission
 keeps them queued. Creation and instruction-change wakes keep their behavior.
 
@@ -1194,11 +1183,7 @@ keeps them queued. Creation and instruction-change wakes keep their behavior.
 `domain`, `instructions`, `avatar` and `status` take the words as typed
 (`name Gargouille (Sécurité)`), and `instructions --instructions-file <path>`
 reads a file, as `avatar --picture <path>` imports an image file for the card
-to propose; `projects` takes `+name -name` edits or a whole list
-(`Notes,Other`, or JSON), resolved by name or id and stored as ids; a project
-of another machine of the group is `<machine>/<name>` (`+skoll/Hearthfall`),
-offered once that machine lets mochis in (`groupBots`) and stored as
-`<core-id>/<project-id>`; `model` takes `<provider>/<model>`
+to propose. `model` takes `<provider>/<model>`
 (`codex/gpt-6.3-astra`), or a model id of the mochi's own provider; the other
 keys read their value as `settings request` does. The refusals are the same, plus an unknown or ambiguous mochi
 (the refusal lists them) and a model on an account the owner granted only to
@@ -1230,10 +1215,9 @@ route unless `--model <provider/model>` names another (resolved as `delegate
 spawn --model` does, from every installed model), at its model's default
 effort unless `--effort` names one, with full access like a mochi made on the
 Mochis page. `--domain <text>` is its role, `--instructions-file <path>` its
-instructions (32,000 characters at most) and `--project a,b` the projects
-entrusted to it, by name or id. A name a live mochi already has, any case, is
-refused with that mochi's id, as are an unknown model or project. Created at once, it prints
-`created: <name> (<id>)`, its route, its projects and its conversation, to
+instructions (32,000 characters at most). A name a live mochi already has is
+refused with that mochi's id. Creation reports
+`created: <name> (<id>)`, its route and its conversation, to
 reach it with `boite threads send`; the mochi then introduces itself there. The
 MCP tool `boite_bot_create` does the same.
 

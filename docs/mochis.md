@@ -1,7 +1,7 @@
 # Mochis
 
-Create a mochi for work that repeats. Give it a role, a model and access to
-specific projects. It keeps its identity and memory across conversations. A
+Create a mochi for work that repeats. Give it a role and a model. Name the
+projects in its instructions or in the conversation. A mochi keeps its memory across conversations. A
 routine runs on a schedule. A [trigger](#triggers) wakes it when an event
 occurs.
 
@@ -49,8 +49,6 @@ Review opens the mochi for a command too long to read there.
 
 ## Create a mochi
 
-![A mochi with a name, role and one assigned project in its settings](images/mochis.png)
-
 [See its Desk on a phone](images/mochis-phone.png).
 
 1. On the desktop, press the `+` beside Mochis at the head of the sidebar and
@@ -65,20 +63,18 @@ Review opens the mochi for a command too long to read there.
    example "every morning, read the new issues and sum them up in five lines".
    Its settings keep that field under the same name. Escape leaves the form,
    as Cancel does.
-3. Its robot and model come filled in; change them if you like. Tick the
-   projects it should look after: none is ticked at first, and a mochi with
-   no project still works and can get projects later. It starts on Auto,
+3. Check its robot, model and permissions. It starts on Auto,
    which runs everything without asking (the line under Permissions says
    what the chosen mode allows); pick another permission mode before Create
    if you want it to ask.
 4. Press Create. Its conversation opens: it introduces itself, reads its
    instructions, sets up the routines they call for and tells you its plan.
-   It also looks at the last four weeks of its projects (conversations, pull
+   It also reviews the last four weeks in the projects you named (conversations, pull
    requests, CI) and proposes one to three routines; it sets up none of those until you say which. A mochi
    you create starts with its morning brief on.
 
 You can also ask the agent of any conversation to set a mochi up for you. A
-card then appears in that conversation with the mochi's name, role, projects and
+card then appears in that conversation with the mochi's name, role and
 model, and the line "This mochi runs with full access to this machine". Approve
 creates it; Decline creates nothing, and the agent is told either way. To let
 agents create mochis without that card, turn on Create mochis without asking in
@@ -225,7 +221,7 @@ the event that should wake it and say what to do when it wakes.
   Boite's built-in Tailscale Funnel routes expose contacts and coordination
   only; to receive webhooks from the internet, configure a public URL or a
   Tailscale Funnel route to Boite's server.
-- Project files watches a project you granted to the mochi on this
+- Project files watches an active project on this
   machine. Enter comma-separated paths or patterns such as `src/**/*.{ts,tsx}`,
   or leave them blank for all source paths. Boite groups changes before
   waking the mochi, skips ignored, dependency, build and Git folders, and
@@ -235,8 +231,8 @@ the event that should wake it and say what to do when it wakes.
   to their cooldown and daily budget).
   The trigger shows when Boite cannot watch the project (for example, if it
   has more than 512 watchable folders) and is retrying.
-- Pull requests listens to pull requests that Boite already watches in a
-  granted project. Choose failed CI, review requests, requests for changes,
+- Pull requests listens to pull requests that Boite already watches in an
+  active project. Choose failed CI, review requests, requests for changes,
   merge conflicts or merges.
 - Mail wakes the mochi on each new mail of a Gmail or Google Workspace
   mailbox, read through the Gmail server of MCP Servers, read-only.
@@ -434,16 +430,13 @@ and opens on the note.
 
 ## Projects and conversations
 
-- In its settings, Projects shows the projects it looks after, by machine,
-  with their count. It follows their conversations, starts new ones, steers them,
-  answers their questions and tells you what matters. The cross on a project
-  takes it off, even on a machine that is offline or left the group. Add
-  projects opens the full list, and Close the list folds it again; a new mochi
-  starts with it open. Type in Filter projects to find one by name or folder.
-  Each machine is a row that says how many of its projects are checked; the
-  rows holding a checked project start open, and a click opens or closes one.
-  Select all and None only change the projects the filter shows. A project
-  without a name, such as one at the root of a disk, shows its folder.
+- Personal mochis can work in any active project outside Drafts. Tell a mochi
+  which project to use for the task. Its helpers stay in its own folder unless
+  it names a project. Another machine in your group must allow mochis, and
+  must also allow remote conversations for a helper to run there.
+- A conversation wakes the mochi when it started it, you gave it the work,
+  or it watches the conversation. Reading a project does not subscribe the
+  mochi to every conversation in it.
 - To hand one conversation over, open its menu and pick Give to a mochi. The mochi
   takes the work where it stands and carries it to a verified result. Take it
   back ends it.
@@ -511,8 +504,7 @@ mochi never sees your password.
 | Setting | What it does |
 | --- | --- |
 | Daily budget for its own wakes, in dollars | Past it, routines and events wait until tomorrow. Your messages always run |
-| Automatic project and desk wakes | Off by default: only conversations it started, was entrusted or watches wake it. Other events wait for the next routine |
-| Add projects | Off by default: lets it add a folder on its own machine as a project and entrusts the new project to it |
+| Add projects | Lets it register an existing local folder as a project. Off until you allow it. The Contacts mochi does not have it |
 | Allow subagents | Lets it hand work to [subagents](subagents.md), on the models listed under Subagent models |
 | Pause | No routine or event wakes it. You can still write to it |
 | Pause every mochi | The same for every mochi on this machine |
@@ -587,7 +579,7 @@ mochi on the machine the entry stays greyed: a merge takes two or more.
   notebook of its domain, nothing is cut, and the merged mochi proposes short
   common rules for you to approve. Only when the rules they share are too long
   on their own does the merge stop, the reason in red under the plan.
-- It keeps every project, routine, event trigger (same address and secret),
+- It keeps every routine, event trigger (same address and secret),
   connected mailbox and conversation on their desks. A Mail trigger keeps
   its mailbox and reads on from where it was, so no mail is lost or comes
   twice. Remote accesses keep their address and token. A mochi keeps at most 3

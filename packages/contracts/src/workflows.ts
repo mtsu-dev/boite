@@ -85,7 +85,7 @@ export interface WorkflowStepPlan {
    * the step runs there as a subagent of the run's conversation. Not with `compute`.
    */
   machine?: string;
-  /** With `machine`: one of that machine's projects. Left out, the one named like this conversation's project. */
+  /** A named local project or a project on the selected machine. */
   project?: string;
 }
 

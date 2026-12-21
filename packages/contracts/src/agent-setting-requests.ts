@@ -6,8 +6,7 @@ import { AGENT_RIGHT_MAX, AGENT_RIGHTS_LINES_MAX, rightLine, sameRight } from '.
 /*
  * A thread, or a persistent agent about itself or another bot, asking the user
  * to change one of a bot's settings: rename it, rewrite its instructions,
- * pause it, entrust it a project, run it on another model or provider, give it a daily
- * budget. The same flow as a settings card (setting-requests.ts): a card asked
+ * pause it, run it on another model or provider, give it a daily budget. The same flow as a settings card (setting-requests.ts): a card asked
  * without stopping, whose Apply is the owner's (`agents.settings.apply`). The
  * core settles the card once the value moves, from the card or from the
  * agent's own settings, and the outcome reaches the thread that asked as a
@@ -21,11 +20,28 @@ import { AGENT_RIGHT_MAX, AGENT_RIGHTS_LINES_MAX, rightLine, sameRight } from '.
  * `alone` is its Alone list (`AgentProfile.rights`): a card adds one line to it, asked by the mochi
  * itself after a Go on a decision card (agents/decisions.ts).
  */
-export const AGENT_SETTING_KEYS = ['name', 'domain', 'instructions', 'avatar', 'status', 'projects', 'model', 'effort', 'autoMemory', 'nightlyTidy', 'eventWakes', 'addProjects', 'subagents', 'dailyBudget', 'notify', 'watch', 'morningBrief', 'alone'] as const;
+export const AGENT_SETTING_KEYS = ['name', 'domain', 'instructions', 'avatar', 'status', 'model', 'effort', 'autoMemory', 'nightlyTidy', 'addProjects', 'subagents', 'dailyBudget', 'notify', 'watch', 'morningBrief', 'alone'] as const;
 export type AgentSettingKey = (typeof AGENT_SETTING_KEYS)[number];
 
 export function isAgentSettingKey(key: unknown): key is AgentSettingKey {
   return typeof key === 'string' && (AGENT_SETTING_KEYS as readonly string[]).includes(key);
+}
+
+/**
+ * Keys cards once proposed that no longer are settings. A mochi holds no
+ * projects: a personal one reaches every active project, drafts aside, and
+ * wakes only for the threads it started, was handed or watches. A card drawn
+ * with one stays readable in its thread; Apply refuses it and it closes
+ * unanswered, granting nothing.
+ */
+export const AGENT_RETIRED_SETTING_KEYS = ['projects', 'eventWakes'] as const;
+export type AgentRetiredSettingKey = (typeof AGENT_RETIRED_SETTING_KEYS)[number];
+
+/** Why a retired key is no setting any more, or null for any other key. */
+export function retiredAgentSettingRefusal(key: unknown): string | null {
+  if (key === 'projects') return 'projects: no longer a mochi setting; a personal mochi reaches every active project, drafts aside, with no card';
+  if (key === 'eventWakes') return 'eventWakes: no longer a mochi setting; a mochi wakes only for the threads it started, was handed or watches';
+  return null;
 }
 
 /** When a mochi writes to the user on its own (`AgentProfile.notify`); the first is the default. */
@@ -61,8 +77,6 @@ export function isAgentPicture(avatar: string): boolean {
   return AGENT_PICTURE_CODE.test(avatar.trim());
 }
 
-/** The most projects one agent holds, as `agents.profile.save` allows. */
-export const AGENT_PROJECTS_MAX = 50;
 /** The bounds `agents.runtime.configure` puts on `dailyBudgetUsd`, in API-equivalent dollars; null is no cap. */
 export const AGENT_DAILY_BUDGET = { min: 0.01, max: 10_000 } as const;
 
@@ -71,15 +85,16 @@ export interface AgentSettingAsk {
   agentId: string;
   /** The agent's name when the card was asked: a thread has no agents snapshot to read it from. */
   agentName: string;
-  key: AgentSettingKey;
-  /** The proposed value: text, a status, project ids sorted, a model as `<provider>/<model>`, an effort or null, a boolean, dollars a day or null. */
+  /** A retired key only on a card drawn before it was retired (`AGENT_RETIRED_SETTING_KEYS`). */
+  key: AgentSettingKey | AgentRetiredSettingKey;
+  /** The proposed value: text, a status, a model as `<provider>/<model>`, an effort or null, a boolean, dollars a day or null; project ids sorted on a retired `projects` card. */
   value: unknown;
   /** The value when the card was asked. It settles once the setting leaves it. */
   previous: unknown;
   /**
-   * For `projects`, the names of the projects of other machines the card
-   * names (`<core-id>/<project-id>` to `<machine>/<name>`), as the asking
-   * core knew them: the client lists only its own machine's projects.
+   * Only on a retired `projects` card: the names of the projects of other
+   * machines it names (`<core-id>/<project-id>` to `<machine>/<name>`), as
+   * the asking core knew them.
    */
   labels?: Record<string, string>;
   /**
@@ -109,13 +124,10 @@ export interface AgentSettingsReading {
 /** `agent` names the agent by id or name; omitted, it is the agent whose conversation the thread is. */
 export interface AgentSettingsReadParams { threadId: ThreadId; agent?: string }
 
-/**
- * A change of one key. `projects` takes a list of project names or ids, which
- * replaces the agent's, or `{ add, remove }`, which edits it.
- */
+/** A change of one key of `AGENT_SETTING_KEYS`. */
 export interface AgentSettingRequestParams { threadId: ThreadId; agent?: string; key: string; value: unknown; reason: string }
 
-/** Apply a card, with `value` when the user changed the proposal on it (unticked a project). Owner only. */
+/** Apply a card, with `value` when the user changed the proposal on it. Owner only. */
 export interface AgentSettingApplyParams { threadId: ThreadId; questionId: RequestId; value?: unknown }
 
 type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -124,12 +136,6 @@ type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
 export interface AgentSettingContext {
   profile: AgentProfile;
   config: AgentRuntimeConfig;
-  /**
-   * The projects an agent may be entrusted: not drafts. Those of the other
-   * machines of the group come as `<core-id>/<project-id>`, labelled
-   * `<machine>/<name>`.
-   */
-  projects: readonly AgentSettingChoice[];
   /** The bots not archived: a name is taken while another of them holds it. */
   bots: readonly Pick<AgentProfile, 'id' | 'name'>[];
   /**
@@ -157,7 +163,7 @@ export function agentModelRoute(ref: string): { providerId: string; model: strin
 }
 
 /**
- * The value a setting has now; projects sorted, so two lists compare by their ids.
+ * The value a setting has now.
  * `morning`: the time its morning brief runs at, which lives in its routines.
  */
 export function agentSettingValue(profile: AgentProfile, config: AgentRuntimeConfig, key: AgentSettingKey, morning: string | null = null): unknown {
@@ -167,12 +173,10 @@ export function agentSettingValue(profile: AgentProfile, config: AgentRuntimeCon
     case 'instructions':
     case 'avatar':
     case 'status': return profile[key];
-    case 'projects': return [...(profile.projectIds ?? [])].sort();
     case 'model': return agentModelRef(profile.selection);
     case 'effort': return profile.selection.effort;
     case 'autoMemory': return config.autoMemory !== false;
     case 'nightlyTidy': return config.nightlyTidy !== false;
-    case 'eventWakes': return config.eventWakes === true;
     case 'addProjects': return config.addProjects === true;
     case 'subagents': return config.subagents.enabled;
     case 'dailyBudget': return config.dailyBudgetUsd ?? null;
@@ -181,47 +185,6 @@ export function agentSettingValue(profile: AgentProfile, config: AgentRuntimeCon
     case 'morningBrief': return morning;
     case 'alone': return [...(profile.rights?.alone ?? [])];
   }
-}
-
-/** Project names or ids as ids, sorted: a list replaces `current`, `{ add, remove }` edits it. */
-export function agentProjectIds(raw: unknown, current: readonly string[], projects: readonly AgentSettingChoice[]): Checked<string[]> {
-  const resolve = (name: unknown): Checked<string> => {
-    if (typeof name !== 'string' || name.trim().length === 0) return { ok: false, message: 'projects: expected project names or ids' };
-    const wanted = name.trim();
-    const byId = projects.find(p => p.id === wanted);
-    if (byId !== undefined) return { ok: true, value: byId.id };
-    const named = projects.filter(p => p.label.toLowerCase() === wanted.toLowerCase());
-    if (named.length === 1) return { ok: true, value: named[0]!.id };
-    if (named.length > 1) return { ok: false, message: `projects: ${named.length} projects are named ${JSON.stringify(wanted)}; name it by id: ${named.map(p => p.id).join(', ')}` };
-    return { ok: false, message: `projects: no project ${JSON.stringify(wanted)}; the projects are ${projects.map(p => p.label).join(', ') || 'none yet'}` };
-  };
-  const all = (names: unknown): Checked<string[]> => {
-    if (!Array.isArray(names)) return { ok: false, message: 'projects: expected a list of project names' };
-    const out: string[] = [];
-    for (const name of names) {
-      const id = resolve(name);
-      if (!id.ok) return id;
-      out.push(id.value);
-    }
-    return { ok: true, value: out };
-  };
-  let next: string[];
-  if (Array.isArray(raw)) {
-    const listed = all(raw);
-    if (!listed.ok) return listed;
-    next = listed.value;
-  } else if (raw !== null && typeof raw === 'object') {
-    const { add = [], remove = [] } = raw as { add?: unknown; remove?: unknown };
-    const added = all(add), removed = all(remove);
-    if (!added.ok) return added;
-    if (!removed.ok) return removed;
-    next = [...current, ...added.value].filter(id => !removed.value.includes(id));
-  } else {
-    return { ok: false, message: 'projects: expected a list of project names, or { add, remove }' };
-  }
-  const unique = [...new Set(next)].sort();
-  if (unique.length > AGENT_PROJECTS_MAX) return { ok: false, message: `projects: an agent holds at most ${AGENT_PROJECTS_MAX} projects` };
-  return { ok: true, value: unique };
 }
 
 /** A bot's name, trimmed, unless another bot holds it. */
@@ -257,12 +220,10 @@ export function normalizeAgentSetting(key: AgentSettingKey, raw: unknown, ctx: A
     case 'avatar': return agentAvatar(raw, ctx);
     case 'status':
       return typeof raw === 'string' && (AGENT_STATUSES as readonly string[]).includes(raw.trim()) ? { ok: true, value: raw.trim() } : { ok: false, message: `status: expected ${AGENT_STATUSES.join(', ')}` };
-    case 'projects': return agentProjectIds(raw, ctx.profile.projectIds ?? [], ctx.projects);
     case 'model': return typeof raw === 'string' && raw.trim() ? ctx.model(raw.trim()) : { ok: false, message: 'model: expected a model id' };
     case 'effort': return raw === null || typeof raw === 'string' ? ctx.effort(raw === null ? null : raw.trim() || null) : { ok: false, message: 'effort: expected a reasoning level or null' };
     case 'autoMemory':
     case 'nightlyTidy':
-    case 'eventWakes':
     case 'addProjects':
     case 'subagents': return typeof raw === 'boolean' ? { ok: true, value: raw } : { ok: false, message: `${key}: expected true or false` };
     case 'dailyBudget':
@@ -297,13 +258,14 @@ function aloneLine(raw: unknown, ctx: AgentSettingContext): Checked<string[]> {
 
 /**
  * Why no card may change this key of a built-in bot (`AgentProfile.builtin`),
- * or null: its domain and instructions are Boite's, and it is never archived,
- * only reset. The core's save refuses the same with the same words.
+ * or null: its domain and instructions are Boite's, it adds no projects, and it
+ * is never archived, only reset. The core's save refuses the same with the same words.
  */
 export function builtinSettingRefusal(profile: Pick<AgentProfile, 'builtin'>, key: AgentSettingKey, value: unknown): string | null {
   if (profile.builtin === undefined) return null;
   if (key === 'domain') return 'domain: a built-in mochi\'s domain is Boite\'s; reset it instead';
   if (key === 'instructions') return 'instructions: a built-in mochi\'s instructions are Boite\'s; reset it instead';
+  if (key === 'addProjects') return 'addProjects: a built-in mochi adds no projects';
   if (key === 'status' && value === 'archived') return 'status: a built-in mochi is never archived; pause or reset it';
   return null;
 }
@@ -320,6 +282,8 @@ export type AgentSettingRequestCheck =
 export function checkAgentSettingRequest(params: Pick<AgentSettingRequestParams, 'key' | 'value' | 'reason'>, ctx: AgentSettingContext, open: readonly AgentSettingAsk[]): AgentSettingRequestCheck {
   const reason = typeof params.reason === 'string' ? params.reason.trim() : '';
   if (reason.length === 0 || reason.length > SETTING_REASON_MAX) return { ok: false, message: `reason must hold 1 to ${SETTING_REASON_MAX} characters`, data: { field: 'reason' } };
+  const retired = retiredAgentSettingRefusal(params.key);
+  if (retired !== null) return { ok: false, message: retired, data: { field: 'key', expected: AGENT_SETTING_KEYS } };
   if (!isAgentSettingKey(params.key)) return { ok: false, message: `${String(params.key)} is not an agent setting a card may change; the keys are ${AGENT_SETTING_KEYS.join(', ')}`, data: { field: 'key', expected: AGENT_SETTING_KEYS } };
   const key = params.key;
   if (params.value === undefined) return { ok: false, message: 'a change needs a value', data: { field: 'value' } };
@@ -330,10 +294,8 @@ export function checkAgentSettingRequest(params: Pick<AgentSettingRequestParams,
   const previous = agentSettingValue(ctx.profile, ctx.config, key, ctx.morning);
   if (sameSetting(normalized.value, previous)) return { ok: false, message: `${ctx.profile.name}'s ${key} is already ${capped(JSON.stringify(previous))}`, data: { field: 'value', key } };
   if (open.some(card => card.agentId === ctx.profile.id && card.key === key)) return { ok: false, message: `a card asking about ${ctx.profile.name}'s ${key} is already open in this thread`, data: { field: 'key', key } };
-  const remote = key === 'projects' ? [...new Set([...(normalized.value as string[]), ...(previous as string[])])].filter(id => id.includes('/')) : [];
-  const labels = Object.fromEntries(remote.map(id => [id, ctx.projects.find(project => project.id === id)?.label ?? id]));
   return {
-    ok: true, reason, setting: { agentId: ctx.profile.id, agentName: ctx.profile.name, key, value: normalized.value, previous, ...(remote.length ? { labels } : {}), ...(key === 'model' ? { modelRefs: true as const } : {}) },
+    ok: true, reason, setting: { agentId: ctx.profile.id, agentName: ctx.profile.name, key, value: normalized.value, previous, ...(key === 'model' ? { modelRefs: true as const } : {}) },
     // Applied is never an answer: the core says it when the value moves.
     options: [{ id: 'refuse', label: 'Refuse' }],
   };
@@ -346,7 +308,7 @@ export function checkAgentSettingRequest(params: Pick<AgentSettingRequestParams,
  * `morning`: the time its morning brief runs at now (`agentMorningTime`).
  */
 export function settledAgentSetting(setting: AgentSettingAsk, profile: AgentProfile | null, config: AgentRuntimeConfig | null, morning: string | null = null): QuestionAnswer | 'close' | null {
-  // A card asked about a key this core no longer has (`maxRunMinutes`) closes unanswered.
+  // A card asked about a key this core no longer has (`maxRunMinutes`, `projects`, `eventWakes`) closes unanswered.
   if (profile === null || !isAgentSettingKey(setting.key)) return 'close';
   const archiving = setting.key === 'status' && setting.value === 'archived';
   if (!archiving && (config === null || profile.status === 'archived')) return 'close';
@@ -371,7 +333,7 @@ export function agentSettingProposal(setting: AgentSettingAsk, profile: AgentPro
 const SHOWN_MAX = 200;
 const capped = (text: string) => (text.length > SHOWN_MAX ? `${text.slice(0, SHOWN_MAX - 1)}… (${text.length} characters)` : text);
 
-/** What the asking thread reads once its card settles; `show` writes a value, project names included. */
+/** What the asking thread reads once its card settles; `show` writes a value, project names included on a retired `projects` card. */
 export function agentSettingAnswerText(setting: AgentSettingAsk, answer: QuestionAnswer, write: (value: unknown) => string = value => JSON.stringify(value ?? null)): string {
   const show = (value: unknown) => capped(write(value));
   const what = `${setting.agentName}'s ${setting.key}`;

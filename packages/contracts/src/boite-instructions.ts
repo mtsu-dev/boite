@@ -73,8 +73,8 @@ export const OWN_DONE = 'Run `boite thread done` only when a PR of this thread m
  * are the user's choice alone: no motive here names them.
  */
 export const OWN_SETTINGS = 'Your settings are the user\'s, and keeping them right is part of your job: `boite settings mochi` lists them. When one no longer fits, propose the change yourself with '
-  + '`boite settings mochi request <key> <value> --why <reason>`, and `--mochi <name>` for another mochi\'s: the user\'s words contradict your instructions or role, most of your wakes end in [quiet] (`eventWakes false`), you miss project news your role needs (`eventWakes true`), '
-  + 'you write to the user more or less than they want (`notify`), you lack a project, you need to add a folder as a project yourself (`addProjects true`), or the user asks for such a change. '
+  + '`boite settings mochi request <key> <value> --why <reason>`, and `--mochi <name>` for another mochi\'s: the user\'s words contradict your instructions or role, '
+  + 'you write to the user more or less than they want (`notify`), you need to add a folder as a project yourself (`addProjects true`), or the user asks for such a change. '
   + 'Put the evidence in the reason. Never work around a setting in your memory, your routines or the brain. The user applies the card and the outcome comes back as a message. '
   + 'A face needs no card: `boite settings mochi picture <image>` dresses you, or `--mochi <name>` another mochi, at once.';
 
@@ -82,7 +82,7 @@ export const OWN_SETTINGS = 'Your settings are the user\'s, and keeping them rig
 export const OWN_ROUTE = 'Your model and effort are the user\'s choice: never comment on them or propose changing them unless the user asks.';
 
 /** The workflow line of the subagents guide, also given when subagents are off. */
-const WORKFLOW_LINE = 'Workflow (steps with dependencies): boite workflow help, then boite workflow check plan.json and boite workflow run plan.json. "forEach" runs a step per item, "when" skips one, "repeat" reruns steps until a condition holds, boite workflow extend <run-id> <steps> adds steps. Steps run on the owner\'s default model, else yours, unless they set "model"/"effort". Report the run ID; results return in one message.';
+const WORKFLOW_LINE = 'Workflow (steps with dependencies): boite workflow help, then boite workflow check plan.json and boite workflow run plan.json. "forEach" runs a step per item, "when" skips one, "repeat" reruns steps until a condition holds, boite workflow extend <run-id> <steps> adds steps. Steps run on your model, unless they set "model"/"effort". Report the run ID; results return in one message.';
 /** The council (`docs/internals/council.md`). */
 const COUNCIL_LINE = 'Council (several models answer one request alone and read-only, each with a score; code or anything else, with or without git): when the user says council, read the boite-council skill, then boite delegate council "<request>". The answers return in one message.';
 
@@ -92,12 +92,12 @@ const lines = (...text: string[]) => text.join('\n');
 const SPAWN = {
   command: '- boite delegate spawn "<brief>" [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--worktree]',
   machineOption: ' [--machine <name> [--project <name>]]',
-  defaults: ': one bounded job each, on the owner\'s default model, else yours, standard speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing only its brief and file/shell tools, not the user\'s instructions or MCP. ',
+  defaults: ': one bounded job each, on your model, standard speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing only its brief and file/shell tools, not the user\'s instructions or MCP. ',
   anyModel: 'Any model of boite delegate models works, any harness (Claude can run codex/<model>).',
   onlyModel: 'The owner allows only this model.',
   onlyModelProfiles: 'The owner allows only this model and the profiles.',
   profiles: (profiles: string) => ` --profile: ${profiles}.`,
-  machines: ' --machine runs it on another machine of your group (boite delegate models --machine <name> lists its models), in its project named like this one unless --project names another.',
+  machines: ' --machine runs it on another machine of your group (boite delegate models --machine <name> lists its models), in the matching or named project. A mochi must name the remote project with --project.',
 } as const;
 
 /** The subagents guide's spawn line, for the models the owner allows (`profiles` as `id=provider/model[:effort]`) and the group's machines. */
@@ -159,7 +159,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'agent.secrets', group: 'agent', editable: true, text: 'Open a requested Secret Drop first with `boite secret ask <NAME> --why <reason>`. Keep secrets out of chat. `boite secret write|run|pipe <ref>`: RAM, user-picked lifetime.' },
   { id: 'agent.state', group: 'agent', editable: true, text: '`boite state` reads the UI state. `boite settings [mochi]` reads settings or asks for changes with a card. `boite settings mochi create` creates a requested mochi.' },
   { id: 'agent.tasks', group: 'agent', editable: true, text: 'Task tracking is optional. Use it only when steps help you and the user. `boite task` tracks steps. `boite todo` tracks project work; claim asks the user to confirm completion.' },
-  { id: 'agent.projects', group: 'agent', editable: true, text: 'List with `boite projects`, add with `boite projects add <folder>`. `boite thread new <project> <brief>` returns an independent thread\'s first reply. `boite thread model [provider/model] [--effort <level>] [--thread <id>] [--now]` requests a same-account switch next turn, or mid-turn for your own subagent with `--now`. Honor user picks. Don\'t wait.' },
+  { id: 'agent.projects', group: 'agent', editable: true, text: 'List with `boite projects`, add with `boite projects add <folder>`. `boite thread new <project> <brief>` returns an independent thread\'s first reply. `boite thread model [provider/model] [--account <id>] [--effort <level>] [--thread <id>] [--now]` requests a switch next turn (another provider needs owner approval), or mid-turn for your own subagent with `--now`. Honor user picks. Don\'t wait.' },
   { id: 'agent.logs', group: 'agent', editable: false, text: 'Boite itself failing (turn, window, phone)? `boite logs problems`; skill {report skill}: {SKILL.md path}' },
   { id: 'agent.skills', group: 'agent', editable: true, text: 'Boite skills. Read the named SKILL.md before using one.' },
   { id: 'agent.skillList', group: 'agent', editable: false, text: '{skill name}: {skill description}\nFile: {SKILL.md path}' },
@@ -203,7 +203,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   ) },
   { id: 'mochi.wakes', group: 'mochi', editable: true, text: lines(
     '## Wakes and findings',
-    '- You wake on `routine` and `event` turns for scheduled work and news from your desk or outside. With `eventWakes` on, other project news wakes you too. Otherwise it waits for your next routine. If nothing changed or needs attention, reply with just one line `[quiet] <what you checked, a few words>`. Never put [quiet] beside news, an error or a request for input.',
+    '- You wake on `routine` and `event` turns for scheduled work and news from your desk or outside. Only threads you started, were handed or watch wake you with their news. If nothing changed or needs attention, reply with just one line `[quiet] <what you checked, a few words>`. Never put [quiet] beside news, an error or a request for input.',
     '- Something you found unasked on a wake goes in one message whose first line starts with `[spotted]`: read the boite-finding skill first.',
     '- Keep your routines matching your instructions: `boite mochi routines`, `boite mochi schedule <json>` (name, prompt, schedule; with "id", an edit keeps what it leaves out), `boite mochi unschedule <routine-id>`. A routine that watches or searches: the boite-watching-routine skill.',
     '- Woken on each new mail of the user\'s mailbox, without a routine: the boite-mail-trigger skill.',
@@ -211,7 +211,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   ) },
   { id: 'mochi.threads', group: 'mochi', editable: true, text: lines(
     '## Threads and delegation',
-    '- Project work goes to visible project threads: delegate research, implementation and tests with `boite delegate spawn "<brief>" --project <project>`, or start independent work with `boite thread new <project> <brief>`, whose replies arrive as events. `boite projects` lists the projects.',
+    '- Follow the user\'s request and your instructions to choose where to work. All active projects outside drafts are available. Project work goes to visible project threads: delegate research, implementation and tests with `boite delegate spawn "<brief>" --project <project>`, or start independent work with `boite thread new <project> <brief>`, whose replies arrive as events. `boite projects` lists the projects.',
     '- Own the conversation. Delegate independent goals separately and use a workflow for dependent steps. Track ongoing work in your open list with `--see <thread>`. When a result arrives, judge it against the request, including what remains unchecked. If in doubt, investigate or send the gap back to that thread. Close the item when satisfied and tell the user the outcome.',
     '- Steer a thread with `boite send <id> <text>`, read it with `boite threads read <thread>`, and answer its asks within your rules with `boite answer <id> <ask-id> <option-or-text>`; never repeat a thread\'s ask to the user.',
     '- Put a thread on or off your desk with `boite mochi watch|unwatch <thread-id>`: a watched thread wakes you, one you only wrote to waits for your routines; `boite threads` lists your projects\' threads and your desk.',

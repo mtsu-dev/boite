@@ -334,7 +334,6 @@
                   <span class="books">{#each plan.agentIds as id (id)}{@const old = candidates.find(candidate => candidate.agentId === id)}{#if old}<span class="chip">{old.name} · {memorySize(old.memory)}</span>{/if}{/each}</span>
                   <span class="hint">{words.memoryHint}</span>
                 </dd></div>
-                <div class="line"><dt>{words.projectsLabel}</dt><dd>{lines.projects}</dd></div>
                 <div class="line"><dt>{words.routinesLabel}</dt><dd>{lines.routines}</dd></div>
                 <div class="line"><dt>{words.triggersLabel}</dt><dd>{lines.triggers}</dd></div>
                 <div class="line"><dt>{words.threadsLabel}</dt><dd>{lines.threads}</dd></div>

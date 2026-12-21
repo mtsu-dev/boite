@@ -30,7 +30,7 @@ async function capture(name: string) {
 const card = id('settings-agents-alone');
 const show = () => page.evaluate(`document.querySelector('${card}').scrollIntoView({ block: 'center' })`);
 
-test('an agent asking for a mochi draws a card with its name, role, projects, model and the full access line; Approve creates it', async () => {
+test('an agent asking for a mochi draws a card with its name, role, model and the full access line; Approve creates it', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
   const DOCKED = `${id('activity-question')} ${id('bot-request-card')}[data-state="pending"]`;
   const threadId = await page.evaluate(`(async () => {
@@ -38,7 +38,7 @@ test('an agent asking for a mochi draws a card with its name, role, projects, mo
     const thread = await store.client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
     await window.__boiteTest.workspace.select(store, thread.id);
     await store.client.call('turns.start', { threadId: thread.id, prompt: 'set up a mochi for my notes' });
-    await store.client.call('agents.create', { threadId: thread.id, name: 'Scribe', domain: 'Keeps the notes in order', projects: ['notes'] });
+    await store.client.call('agents.create', { threadId: thread.id, name: 'Scribe', domain: 'Keeps the notes in order' });
     return thread.id;
   })()`) as string;
   await page.waitFor(`document.querySelector('${DOCKED}')?.getBoundingClientRect().width > 0`);

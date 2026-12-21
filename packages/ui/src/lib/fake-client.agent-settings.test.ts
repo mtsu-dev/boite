@@ -12,50 +12,46 @@ async function agent(client: FakeClient, name = 'Mira'): Promise<AgentProfile> {
 const prompts = async (client: FakeClient, threadId: string) => (await client.call('threads.get', { threadId })).messages
   .filter((message) => message.role === 'user').map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''));
 
-test('fake eventWakes settings use the same boolean card and preserve the active mochi', async ({ createClient }) => {
+test('fake retired settings: projects and eventWakes are neither read nor asked for, and grant nothing', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const mira = await agent(client);
   const { id: threadId } = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
   await client.call('turns.start', { threadId, prompt: 'Configure the mochi.' });
   await client.settled();
-  const read = await client.call('agents.settings.read', { threadId, agent: mira.id });
-  expect(read.settings.find(s => s.key === 'eventWakes')?.value).toBe(false);
-  for (const value of [true, false]) {
-    const card = await client.call('agents.settings.request', { threadId, agent: mira.id, key: 'eventWakes', value, reason: 'Batch project news' });
-    expect(card.setting.previous).toBe(!value);
-    const saved = await client.call('agents.settings.apply', { threadId, questionId: card.questionId });
-    expect(saved.status).toBe('active');
-    expect((await client.call('agents.runtime.get', { agentId: mira.id })).eventWakes).toBe(value);
+  const keys = (await client.call('agents.settings.read', { threadId, agent: mira.id })).settings.map(s => s.key as string);
+  expect(keys).not.toContain('eventWakes');
+  expect(keys).not.toContain('projects');
+  for (const [key, value] of [['eventWakes', true], ['projects', ['boite']]] as const) {
+    await expect(client.call('agents.settings.request', { threadId, agent: mira.id, key: key as never, value, reason: 'Batch project news' }))
+      .rejects.toMatchObject({ code: RpcErrorCode.Refused, message: expect.stringContaining(`${key}: no longer a mochi setting`), data: { field: 'key' } });
   }
+  expect(await client.call('questions.list', { threadId })).toEqual([]);
+  expect((await client.call('agents.runtime.get', { agentId: mira.id })) as unknown as Record<string, unknown>).not.toHaveProperty('eventWakes');
+  expect((await client.call('agents.snapshot', {})).profiles.find(profile => profile.id === mira.id)?.projectIds).toEqual([]);
 });
 
-test('fake agent.addProject for a mochi: refused until addProjects is on, then added and entrusted; an existing project is not', async ({ createClient }) => {
+test('fake agent.addProject for a mochi: requires an explicit grant; nothing is entrusted', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const mira = await agent(client);
   const { threadId } = await client.call('agents.open', { agentId: mira.id });
   await client.call('turns.start', { threadId, prompt: 'Set the site up.' });
   await client.settled();
-  const held = async () => (await client.call('agents.settings.read', { threadId })).settings.find(s => s.key === 'projects')?.value;
-
-  await expect(client.call('agent.addProject', { threadId, path: '/workspace/site' })).rejects.toMatchObject({
-    code: RpcErrorCode.Refused, message: 'the owner has not let Mira add projects; ask with boite settings mochi request addProjects true --why <reason>', data: { field: 'addProjects' } });
+  expect((await client.call('agents.runtime.get', { agentId: mira.id })).addProjects).toBe(false);
+  await expect(client.call('agent.addProject', { threadId, path: '/workspace/site' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'addProjects' } });
   expect((await client.call('projects.list', {})).some(p => p.path === '/workspace/site')).toBe(false);
 
-  const card = await client.call('agents.settings.request', { threadId, key: 'addProjects', value: true, reason: 'The user asked for a site' });
-  expect(card.setting.previous).toBe(false);
-  await client.call('agents.settings.apply', { threadId, questionId: card.questionId });
-  expect((await client.call('agents.runtime.get', { agentId: mira.id })).addProjects).toBe(true);
-
+  const on = await client.call('agents.settings.request', { threadId, key: 'addProjects', value: true, reason: 'The user asked for a site' });
+  await client.call('agents.settings.apply', { threadId, questionId: on.questionId });
   const added = await client.call('agent.addProject', { threadId, path: '/workspace/site', name: 'Website' });
-  expect(added).toMatchObject({ name: 'Website', added: true, entrusted: true });
-  expect(await held()).toEqual([added.id]);
+  expect(added).toMatchObject({ name: 'Website', added: true });
+  expect(added).not.toHaveProperty('entrusted');
   expect((await client.call('threads.get', { threadId })).messages.at(-1)).toMatchObject({ role: 'system', parts: [{ text: 'The agent added the project Website (/workspace/site).' }] });
 
-  // Already a project: answered as it is, and the bot does not gain it.
+  // Already a project: answered as it is.
   const known = (await client.call('projects.list', {})).find(p => p.id === 'p-notes')!;
-  expect(await client.call('agent.addProject', { threadId, path: known.path })).toMatchObject({ id: 'p-notes', added: false, entrusted: false });
-  expect(await client.call('agent.addProject', { threadId, path: '/workspace/site' })).toMatchObject({ id: added.id, added: false, entrusted: true });
-  expect(await held()).toEqual([added.id]);
+  expect(await client.call('agent.addProject', { threadId, path: known.path })).toMatchObject({ id: 'p-notes', added: false });
+  expect(await client.call('agent.addProject', { threadId, path: '/workspace/site' })).toMatchObject({ id: added.id, added: false });
+  expect((await client.call('agents.snapshot', {})).profiles.find(profile => profile.id === mira.id)?.projectIds).toEqual([]);
   await expect(client.call('agent.addProject', { threadId, path: '/srv/site', machine: 'pc' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'machine' } });
 
   await client.call('threads.archive', { threadId });
@@ -71,32 +67,32 @@ test('fake agent setting cards: read, request, refusals, apply with an edit and 
 
   const read = await client.call('agents.settings.read', { threadId, agent: 'mira' });
   expect(read.agentName).toBe('Mira');
-  expect(read.settings.find((setting) => setting.key === 'projects')).toEqual({ key: 'projects', value: [], choices: [{ id: 'p-boite', label: 'boite' }, { id: 'p-notes', label: 'notes' }] });
+  expect(read.settings.some((setting) => (setting.key as string) === 'projects')).toBe(false);
   expect(read.settings.find((setting) => setting.key === 'effort')?.choices?.map((choice) => choice.id)).toEqual(['low', 'high']);
 
   // Unknown agent, a value its settings refuse, an unnamed agent from an ordinary thread.
-  await expect(client.call('agents.settings.request', { threadId, agent: 'Nobody', key: 'projects', value: ['boite'], reason: 'r' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'agent' } });
+  await expect(client.call('agents.settings.request', { threadId, agent: 'Nobody', key: 'domain', value: 'Research', reason: 'r' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'agent' } });
   await expect(client.call('agents.settings.request', { threadId, agent: 'Mira', key: 'model', value: 'gpt-9', reason: 'r' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'value', key: 'model' } });
-  await expect(client.call('agents.settings.request', { threadId, key: 'projects', value: ['boite'], reason: 'r' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'agent' } });
+  await expect(client.call('agents.settings.request', { threadId, key: 'domain', value: 'Research', reason: 'r' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'agent' } });
 
-  const { questionId, setting } = await client.call('agents.settings.request', { threadId, agent: 'Mira', key: 'projects', value: { add: ['boite', 'notes'] }, reason: 'Two projects to follow' });
-  expect(setting).toEqual({ agentId: mira.id, agentName: 'Mira', key: 'projects', value: ['p-boite', 'p-notes'], previous: [] });
+  const { questionId, setting } = await client.call('agents.settings.request', { threadId, agent: 'Mira', key: 'domain', value: 'Research', reason: 'A domain to say what it does' });
+  expect(setting).toEqual({ agentId: mira.id, agentName: 'Mira', key: 'domain', value: 'Research', previous: '' });
   const [question] = await client.call('questions.list', { threadId });
-  expect(question).toMatchObject({ id: questionId, async: true, text: 'Two projects to follow', options: [{ id: 'refuse', label: 'Refuse' }], agentSetting: setting });
+  expect(question).toMatchObject({ id: questionId, async: true, text: 'A domain to say what it does', options: [{ id: 'refuse', label: 'Refuse' }], agentSetting: setting });
   // One card per agent and key on a thread.
-  await expect(client.call('agents.settings.request', { threadId, agent: 'Mira', key: 'projects', value: ['notes'], reason: 'again' })).rejects.toMatchObject({ data: { field: 'key' } });
+  await expect(client.call('agents.settings.request', { threadId, agent: 'Mira', key: 'domain', value: 'Papers', reason: 'again' })).rejects.toMatchObject({ data: { field: 'key' } });
   // A paired device cannot apply it.
   const phone = await createClient({ delayMs: 0, principal: 'session' });
   await expect(phone.call('agents.settings.apply', { threadId, questionId })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
 
-  await expect(client.call('agents.settings.apply', { threadId, questionId, value: ['nowhere'] })).rejects.toMatchObject({ data: { field: 'value' } });
-  const saved = await client.call('agents.settings.apply', { threadId, questionId, value: ['p-notes'] });
-  expect(saved.projectIds).toEqual(['p-notes']);
+  await expect(client.call('agents.settings.apply', { threadId, questionId, value: 42 })).rejects.toMatchObject({ data: { field: 'value' } });
+  const saved = await client.call('agents.settings.apply', { threadId, questionId, value: 'Papers' });
+  expect(saved.domain).toBe('Papers');
   await client.settled();
   expect(await client.call('questions.list', { threadId })).toEqual([]);
   const part = (await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts).find((entry) => entry.type === 'question');
-  expect(part).toMatchObject({ agentSetting: setting, answer: { optionIds: ['changed'], value: ['p-notes'] } });
-  expect((await prompts(client, threadId)).at(-1)).toBe('> Two projects to follow\n\nchanged: the user set Mira\'s projects to ["notes"], not ["boite","notes"]');
+  expect(part).toMatchObject({ agentSetting: setting, answer: { optionIds: ['changed'], value: 'Papers' } });
+  expect((await prompts(client, threadId)).at(-1)).toBe('> A domain to say what it does\n\nchanged: the user set Mira\'s domain to "Papers", not "Research"');
   await expect(client.call('agents.settings.apply', { threadId, questionId })).rejects.toMatchObject({ code: RpcErrorCode.NotFound });
 });
 
@@ -124,26 +120,29 @@ test('a mochi may propose a robot with every shared part, or a four-part code, a
   expect((await client.call('agents.avatar.set', { threadId, agent: 'Mira', avatar: '' })).avatar).toBe('');
 });
 
-test('fake agent setting cards settle from the agent\'s own settings, and the [agent-settings] marker asks for a project', async ({ createClient }) => {
+test('fake agent setting cards settle from the agent\'s own settings, and the [agent-settings] marker asks for its nightly tidy', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const mira = await agent(client);
   const { id: threadId } = await client.call('threads.create', { projectId: 'p-notes', providerId: 'echo', accountId: 'a-echo' });
   await client.call('turns.start', { threadId, prompt: 'look after this [agent-settings]' });
   await client.settled();
   const [card] = await client.call('questions.list', { threadId });
-  expect(card?.agentSetting).toEqual({ agentId: mira.id, agentName: 'Mira', key: 'projects', value: ['p-notes'], previous: [] });
+  expect(card?.agentSetting).toEqual({ agentId: mira.id, agentName: 'Mira', key: 'nightlyTidy', value: false, previous: true });
 
   const effort = await client.call('agents.settings.request', { threadId, agent: mira.id, key: 'effort', value: 'low', reason: 'Quicker answers' });
-  // The settings page saves the same projects the card proposed and another effort than it asked.
-  const now = (await client.call('agents.snapshot', {})).profiles.find((profile) => profile.id === mira.id)!;
-  await client.call('agents.profile.save', { id: mira.id, expectedRevision: now.revision, value: { ...now, projectIds: ['p-notes'], selection: { ...now.selection, effort: 'high' } } });
+  // The settings page saves the same tidy the card proposed, then another effort than it asked.
+  const config = await client.call('agents.runtime.get', { agentId: mira.id });
+  let now = (await client.call('agents.snapshot', {})).profiles.find((profile) => profile.id === mira.id)!;
+  await client.call('agents.runtime.configure', { agentId: mira.id, expectedRevision: now.revision, config: { ...config, nightlyTidy: false } });
+  now = (await client.call('agents.snapshot', {})).profiles.find((profile) => profile.id === mira.id)!;
+  await client.call('agents.profile.save', { id: mira.id, expectedRevision: now.revision, value: { ...now, selection: { ...now.selection, effort: 'high' } } });
   await client.settled();
   expect(await client.call('questions.list', { threadId })).toEqual([]);
   const parts = (await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts).filter((entry) => entry.type === 'question');
   expect(parts.map((entry) => entry.type === 'question' && [entry.questionId, entry.answer?.optionIds[0]])).toEqual([[card!.id, 'applied'], [effort.questionId, 'changed']]);
-  // One change settles both cards; the answers reach the thread as prompts.
+  // Each change settles its card; the answers reach the thread as prompts.
   const read = (await prompts(client, threadId)).join('\n\n');
-  expect(read).toContain(`> ${card!.text}\n\napplied: Mira's projects are now ["notes"]`);
+  expect(read).toContain(`> ${card!.text}\n\napplied:`);
   expect(read).toContain('> Quicker answers\n\nchanged: the user set Mira\'s effort to "high", not "low"');
 });
 
@@ -154,15 +153,16 @@ test("fake agents.create: the core's refusals, then the mochi made at once on th
   const live = async () => (await client.call('agents.snapshot', {})).profiles.map((profile) => profile.name);
 
   await expect(client.call('agents.create', { threadId, name: 'mira' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'name' } });
-  await expect(client.call('agents.create', { threadId, name: 'Scribe', projects: ['nowhere'] })).rejects.toMatchObject({ data: { field: 'projects' } });
+  // As the core: a mochi is created without projects; a list names none it could hold.
+  for (const projects of [['nowhere'], ['notes']]) await expect(client.call('agents.create', { threadId, name: 'Scribe', projects })).rejects.toMatchObject({ data: { field: 'projects' } });
   await expect(client.call('agents.create', { threadId, name: 'Scribe', model: 'gpt-9' })).rejects.toMatchObject({ data: { field: 'model' } });
   // A model that is not text is refused, not read as omitted (which would take the thread's route).
   await expect(client.call('agents.create', { threadId, name: 'Scribe', model: 123 as unknown as string })).rejects.toMatchObject({ data: { field: 'model' } });
   expect(await live()).not.toContain('Scribe');
 
   // Bounds hold on the trimmed text, as the name's do.
-  const { agent: scribe, threadId: conversation } = await client.call('agents.create', { threadId, name: 'Scribe', domain: ` ${'d'.repeat(500)} `, effort: 'high', projects: ['notes'] }) as AgentCreated;
-  expect(scribe).toMatchObject({ name: 'Scribe', domain: 'd'.repeat(500), status: 'active', projectIds: ['p-notes'], selection: { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: 'high', permissionMode: 'bypassPermissions' } });
+  const { agent: scribe, threadId: conversation } = await client.call('agents.create', { threadId, name: 'Scribe', domain: ` ${'d'.repeat(500)} `, effort: 'high', projects: [] }) as AgentCreated;
+  expect(scribe).toMatchObject({ name: 'Scribe', domain: 'd'.repeat(500), status: 'active', projectIds: [], selection: { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: 'high', permissionMode: 'bypassPermissions' } });
   expect(conversation).not.toBeNull();
   expect(await client.call('questions.list', { threadId })).toEqual([]);
 
@@ -242,7 +242,7 @@ test('where mochi creation asks first, a thread gets a card: Approve creates the
   await client.call('turns.start', { threadId, prompt: 'make me a mochi' });
   const names = async () => (await client.call('agents.snapshot', {})).profiles.map((profile) => profile.name);
 
-  const asked = await client.call('agents.create', { threadId, name: 'Scribe', domain: 'Notes', projects: ['notes'] });
+  const asked = await client.call('agents.create', { threadId, name: 'Scribe', domain: 'Notes' });
   expect('agent' in asked).toBe(false);
   expect(asked).toMatchObject({ setting: { kind: 'bot', bot: { name: 'Scribe', domain: 'Notes' } } });
   expect(await names()).not.toContain('Scribe');
@@ -250,7 +250,7 @@ test('where mochi creation asks first, a thread gets a card: Approve creates the
   await expect(client.call('agents.create', { threadId, name: 'scribe' })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
 
   const made = await client.call('agents.create.approve', { threadId, questionId: (asked as { questionId: string }).questionId });
-  expect(made.agent).toMatchObject({ name: 'Scribe', selection: { permissionMode: 'bypassPermissions' } });
+  expect(made.agent).toMatchObject({ name: 'Scribe', projectIds: [], selection: { permissionMode: 'bypassPermissions' } });
   expect(await names()).toContain('Scribe');
   expect(await client.call('questions.list', { threadId })).toEqual([]);
 

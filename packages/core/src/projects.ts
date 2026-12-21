@@ -148,9 +148,21 @@ export class ProjectStore {
   }
 
   /** Compared the way `add` dedupes: the drafts folder registered in another case is still the drafts. */
-  isDrafts(project: Project): boolean {
+  isDrafts(project: Pick<Project, 'path'>): boolean {
     return pathKey(project.path) === pathKey(this.draftsPath());
   }
+
+  /**
+   * Why no mochi works in a project, null when one can. A folder that is no
+   * project yet is asked by its path. Journal rows lack the display-only
+   * `kind` field, so Drafts is told by its folder.
+   */
+  mochiRefusal(project: Pick<Project, 'path'> & Partial<Project>): string | null {
+    if (this.isDrafts(project)) return `${project.path} is the Drafts folder: a mochi starts no thread there`;
+    if (project.archived) return `the project ${project.name} is archived: a mochi starts threads there once the owner restores it`;
+    return this.isRemoving(project.id ?? null) ? `the project ${project.name} is being removed` : null;
+  }
+  isMochiProject(project: Project): boolean { return this.mochiRefusal(project) === null; }
 
   /** The files a mention can name, ranked on the query. */
   listFiles(projectId: ProjectId, query: string, limit?: number): Promise<FilesPage> {

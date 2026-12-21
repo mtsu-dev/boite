@@ -139,12 +139,12 @@ export class AgentTriggers {
     // A webhook's secret shows once, to whoever creates it: never to a mochi.
     if (createsSecret && mochi !== null) throw refused('source.kind: only the user creates a webhook trigger, in the mochi\'s settings, as its secret shows once', { field: 'source.kind' });
     if (createsSecret && !encrypted) throw refused('source.kind: create webhook secrets over HTTPS, Tailscale or the local app');
-    // A grant can disappear while a trigger is disabled. Its settings can still be turned off or replaced.
+    // A project can be archived while a trigger is disabled. Its settings can still be turned off or replaced.
     const projectId = 'projectId' in value.source ? value.source.projectId : null;
     if (projectId !== null && (value.enabled || !previous || previous.source.kind !== value.source.kind || projectOf(previous) !== projectId)) {
-      if (!agent.projectIds?.includes(projectId)) throw refused('source.projectId: expected a local project granted to this mochi');
-      if (this.#core.projects.require(projectId).archived) {
-        throw refused('source.projectId: expected a local project granted to this mochi');
+      const project = this.#core.projects.require(projectId);
+      if (agent.builtin || !this.#core.projects.isMochiProject(project)) {
+        throw refused('source.projectId: expected an active local project outside drafts');
       }
     }
     // A mochi's new Mail trigger, or one pointed at another mailbox, is the one its plan card named, once (mailboxes.ts).
@@ -437,7 +437,7 @@ export class AgentTriggers {
     const { patterns, debounceMs, projectId } = trigger.source;
     const project = this.#core.journal.getProject(projectId);
     const held = this.#watches.get(trigger.id);
-    if (!trigger.enabled || agent?.status !== 'active' || !agent.projectIds?.includes(projectId) || !project || project.archived) {
+    if (!trigger.enabled || agent?.status !== 'active' || agent.builtin || !project || !this.#core.projects.isMochiProject(project)) {
       this.#stopWatch(trigger.id);
       if (trigger.watchUnavailable) this.#watchStatus(trigger.id, undefined, undefined);
       return;
@@ -618,7 +618,7 @@ export class AgentTriggers {
     if (!agent || agent.status !== 'active' || this.#core.stopping || this.#shutdown.signal.aborted) return null;
     if (trigger.source.kind === 'file' || trigger.source.kind === 'pr' || trigger.source.kind === 'incidents') {
       const project = this.#core.journal.getProject(trigger.source.projectId);
-      if (!agent.projectIds?.includes(trigger.source.projectId) || !project || project.archived) return null;
+      if (agent.builtin || !project || !this.#core.projects.isMochiProject(project)) return null;
     }
     if (trigger.source.kind === 'mail' && this.#records.find('mailbox', trigger.source.mailboxId)?.agentId !== agent.id) return null;
     return agent;

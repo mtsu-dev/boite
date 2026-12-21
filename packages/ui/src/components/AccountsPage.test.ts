@@ -79,7 +79,7 @@ test('an added account is named after its provider, numbered from the second', (
   expect(nextAccountLabel(provider({}), [account({ label: 'Claude' })])).toBe('Claude 2');
 });
 
-test('the account default saves the effort encoded by the picked old model ID', async ({ ready }) => {
+test('provider settings leave model selection to the composer', async ({ ready }) => {
   const { store } = await ready({ delayMs: 0 });
   const model = {
     id: 'gemini-4-neon', name: 'Gemini 4 Neon', aliases: [{ id: 'gemini-4-neon-xhigh', effort: 'xhigh' }],
@@ -93,23 +93,10 @@ test('the account default saves the effort encoded by the picked old model ID', 
   flushSync();
   row('antigravity')!.querySelector<HTMLButtonElement>('[data-testid=provider-details-toggle]')!.click();
   flushSync();
-  document.querySelector<HTMLButtonElement>('[data-testid=model-default] [data-testid=composer-picker]')!.click();
-  const search = () => document.querySelector<HTMLInputElement>('[data-testid=picker-search]');
-  await vi.waitFor(() => expect(search()).not.toBeNull());
-  search()!.value = 'gemini-4-neon-xhigh';
-  search()!.dispatchEvent(new Event('input', { bubbles: true }));
+  row('antigravity')!.querySelector<HTMLButtonElement>('[data-testid=provider-advanced]')!.click();
   flushSync();
-  document.querySelector<HTMLButtonElement>('[data-model="gemini-4-neon"]')!.click();
-  await vi.waitFor(() => expect(store.modelDefaults['antigravity']).toEqual({ model: model.id, effort: 'xhigh' }));
-
-  // A level chip under the current model sends only its effort: the default keeps its model and takes the level.
-  flushSync();
-  if (!document.querySelector('[data-testid=model-levels]')) document.querySelector<HTMLButtonElement>('[data-testid=model-default] [data-testid=composer-picker]')!.click();
-  const chip = await vi.waitFor(() => document.querySelector<HTMLButtonElement>('[data-testid=model-levels] [data-level=low]')!);
-  chip.click();
-  await vi.waitFor(() => expect(store.modelDefaults['antigravity']).toEqual({ model: model.id, effort: 'low' }));
+  expect(document.querySelector('[data-testid=model-default]')).toBeNull();
 });
-
 
 test('checking a signed-out account reports its connection without probing models', async ({ ready }) => {
   const { store, client } = await ready({ delayMs: 0 });

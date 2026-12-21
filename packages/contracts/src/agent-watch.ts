@@ -42,3 +42,18 @@ export interface AgentWatch {
   /** Why that machine did not answer the last time it was asked; its events arrive once it is back. */
   unreachable?: string;
 }
+
+/**
+ * How firmly an origin holds a thread on a desk, weakest first. An entrustment
+ * holds by its grant, which ends with it, so the origin alone is the weakest.
+ */
+const FIRMNESS: Record<AgentWatch['origin'], number> = { entrusted: 0, touched: 1, followed: 2, started: 3 };
+/** Whether `origin` holds a thread more firmly than `than`. */
+export const firmerWatch = (origin: AgentWatch['origin'], than: AgentWatch['origin']): boolean => FIRMNESS[origin] > FIRMNESS[than];
+/**
+ * The origin of a thread followed again: the first one stays, except that a
+ * watch turns a `touched` follow into `followed`, and the owner's watch an
+ * `entrusted` one, which then outlives the entrustment.
+ */
+export const watchOrigin = (first: AgentWatch['origin'] | undefined, origin: AgentWatch['origin'], owner = false): AgentWatch['origin'] =>
+  first === undefined ? origin : (first === 'touched' && origin === 'followed') || (first === 'entrusted' && owner) ? 'followed' : first;

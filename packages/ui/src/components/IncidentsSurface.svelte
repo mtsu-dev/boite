@@ -15,8 +15,8 @@
     return () => view?.pause();
   });
   const mochi = $derived(view && agentOfThread(view.snapshot, thread.id));
-  const projects = $derived(mochi && mochi.status !== 'archived'
-    ? store.projects.filter(p => !p.archived && mochi.projectIds?.includes(p.id))
+  const projects = $derived(mochi && !mochi.builtin && mochi.status !== 'archived'
+    ? store.projects.filter(p => !p.archived && p.kind !== 'drafts')
     : []);
 </script>
 

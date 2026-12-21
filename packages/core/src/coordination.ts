@@ -365,7 +365,7 @@ export class Coordination {
     let from = this.#contact(params.threadId, resident !== null);
     const id = answerId ?? randomUUID(), config = this.scope(params.threadId, { id, to });
     const returnAnswer = answerId !== undefined && this.#core.threads.spawns.answers(params.threadId, to, answerId);
-    const paused = () => this.config(params.threadId).paused && !(returnAnswer && this.#wakesForAgent(params.threadId));
+    const paused = () => this.heldByUser(params.threadId);
     if (paused()) throw refused('coordination paused by the owner');
     const body = text(params.text, 'text');
     const requestId = text(params.requestId, 'requestId', 128);
@@ -416,14 +416,15 @@ export class Coordination {
     const letter: AgentLetter = { ...(resident ? { origin: 'resident' as const } : {}), id, from, to, toTitle, toProject, toMachine, text: body, replyTo: params.replyTo ?? null, createdAt, expiresAt: createdAt + (resident ? RESIDENT_LETTER_TTL_MS : this.#core.contacts.letterTtl(to.coreId, to.threadId) ?? LETTER_TTL_MS), status: 'queued', error: null,
       ...(contact ? { contact: { coreId: contact.coreId, name: contact.name } } : {}), ...provenance };
     this.#core.journal.append({ type: 'coordination.sent', threadId: from.threadId, version: 1, payload: letter }, () => this.#put(letter, 'out', from.threadId, requestId, fingerprint));
+    // A fresh, authorized send shows the sender recovered. Stop and explicit
+    // pauses were checked again after the last await above.
+    this.#resumeForAgent(params.threadId);
     // It may hear back from that contact for a while, even outside the projects opened to it.
     if (contact) {
       this.#core.contacts.reach.noteSent(from.threadId, contact.coreId);
       this.#core.contacts.changed();
     }
     this.#core.threads.runner.noteMail(from.threadId, letter.createdAt);
-    // The thread's turns now report back to the agent that wrote to it, waking it only once it watches the thread.
-    if (resident) this.#core.workforce.projects.follow(resident.id, to.threadId, 'touched');
     this.#changed(from.threadId);
     if (local) this.#deliverLocal(letter);
     else queueMicrotask(() => { void this.tick(); });
@@ -450,9 +451,10 @@ export class Coordination {
     text(letter.id, 'letter.id', 100);
     address(letter.to, 'letter.to');
     if (letter.to.coreId !== this.#self('').coreId) throw refused('message belongs to another core');
-    // Only this core marks a letter as a persistent agent's, and only while the project is entrusted to it. A remote origin is never believed.
-    const resident = !peer && this.#core.workforce.projects.over(letter.from.threadId, letter.to.threadId) !== null;
-    if (!peer && letter.origin === 'resident' && !resident) throw refused('the project is no longer entrusted to this mochi');
+    // Only this core marks a letter as a persistent agent's, and only while the mochi may reach the project. A remote origin is never believed.
+    const mochi = peer ? null : this.#core.workforce.projects.over(letter.from.threadId, letter.to.threadId);
+    const resident = mochi !== null;
+    if (!peer && letter.origin === 'resident' && !resident) throw refused('the project is no longer available to this mochi');
     // A contact reaches the projects opened to it and the threads that wrote to it, nothing else: an unknown thread reads the same.
     const contact = routed ?? (peer ? this.#core.contacts.known(peer.coreId) : undefined);
     if (contact && !routed && !this.#core.contacts.mayReach(contact.coreId, letter.to.threadId, letter.from?.threadId)) throw refused('letter.to: not a thread of a project opened to you');
@@ -478,13 +480,20 @@ export class Coordination {
       ...(contact ? { contact: { coreId: contact.coreId, name: contact.name } } : {}), ...provenance };
     // The antivirus reads it before any agent here: a match holds it for the Contacts bot.
     if (accepted.contact) this.#core.contacts.flags.scan(accepted);
-    return this.acceptLetter(accepted);
+    return this.acceptLetter(accepted, mochi ? () => this.#core.workforce.projects.follow(mochi.id, target.threadId, 'touched') : undefined);
   }
-  /** Keeps a letter this core wrote or checked itself, once by its id, then hands it to a thread waiting for it or wakes its thread. */
-  acceptLetter(letter: AgentLetter): AgentLetter {
+  /**
+   * Keeps a letter this core wrote or checked itself, once by its id, then hands it to a thread waiting for it or wakes its thread.
+   * `onKept` writes the sender's follow in the same transaction, for a new letter only.
+   */
+  acceptLetter(letter: AgentLetter, onKept?: () => void): AgentLetter {
     const threadId = letter.to.threadId, known = this.#find(letter.id, 'in');
     if (known) return known;
-    this.#core.journal.append({ type: 'coordination.received', threadId, version: 1, payload: letter }, () => this.#put(letter, 'in', threadId));
+    // A retry never replays a follow the owner has since removed.
+    this.#core.bus.afterCommit(() => this.#core.journal.append({ type: 'coordination.received', threadId, version: 1, payload: letter }, () => {
+      this.#put(letter, 'in', threadId);
+      onKept?.();
+    }));
     this.#core.threads.runner.noteMail(threadId, letter.createdAt);
     this.#resumeForAgent(threadId);
     this.update(letter, 'received');
@@ -518,7 +527,7 @@ export class Coordination {
   #changed(threadId: string): void { this.#core.bus.emit('collaboration.changed', { threadId }); }
 
   /** Letters a bot wrote to threads it no longer looks after go nowhere: this bot thread's, or with none those of other machines' bots (`agents/group-host.ts`). */
-  residentRevoked(agentThreadId?: string, reason = 'The project is no longer entrusted to this mochi'): void {
+  residentRevoked(agentThreadId?: string, reason = 'The project is no longer available to this mochi'): void {
     const pending = this.rows("status IN ('queued', 'received') AND json_extract(data, '$.origin') = 'resident'").map(row => JSON.parse(row.data) as AgentLetter);
     const self = this.#self('').coreId;
     for (const letter of pending.filter(l => (agentThreadId === undefined ? l.from.coreId !== self : l.from.threadId === agentThreadId) && this.#core.workforce.projects.mayReceive(l, l.from.coreId === self) === false)) this.update(letter, 'rejected', reason);
@@ -557,7 +566,7 @@ export class Coordination {
     // A member whose bot lives on the group's Bots host asks through it, like the host's own threads.
     const role = bot !== null ? (bot.threadId === threadId ? 'self' : 'other') : this.#core.contacts.hostAsks.relays() ? 'other' : 'none';
     // Contacts held off (`contacts/switch.ts`) leave the guide without them.
-    return coordinationGuide(config.paused, config.remote && !contactsOff(this.#core) && (this.#core.contacts.list().length > 0 || this.#core.contacts.members.relayed().length > 0 || this.#core.group.peers().length > 0), role, this.#core.settings.get().boiteInstructions);
+    return coordinationGuide(this.heldByUser(threadId), config.remote && !contactsOff(this.#core) && (this.#core.contacts.list().length > 0 || this.#core.contacts.members.relayed().length > 0 || this.#core.group.peers().length > 0), role, this.#core.settings.get().boiteInstructions);
   }
 
   /** What a batch of letters reads as in the agent's prompt. */

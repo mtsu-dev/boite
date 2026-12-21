@@ -60,18 +60,10 @@ test('fake wait timeout leaves accepted child work active', async ({ createClien
   expect(snapshot.turns.at(-1)!.status).toBe('running');
 });
 
-test('fake spawns naming no model follow the owner default subagent route until it is cleared', async ({ createClient }) => {
+test('fake spawns naming no model inherit the conversation', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   await client.call('delegation.configure', { threadId: 't-trace', config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
-  const route = { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null };
-  expect(await client.call('delegation.defaultRoute.set', { route })).toEqual({ route });
-  expect(await client.call('delegation.get', { threadId: 't-trace' })).toMatchObject({ defaultRoute: route, defaultApplies: true });
-  // As the core: a level the model lacks is refused and keeps the saved route.
-  await expect(client.call('delegation.defaultRoute.set', { route: { ...route, effort: 'nonexistent' } })).rejects.toThrow();
-  expect((await client.call('delegation.get', { threadId: 't-trace' })).defaultRoute).toEqual(route);
-  const child = await client.call('delegation.spawn', { threadId: 't-trace', task: 'Inspect source', requestId: 'default-route' });
-  expect(child).toMatchObject({ profileId: 'owner-default', thread: { providerId: 'echo', model: 'echo-1' } });
-  expect(await client.call('delegation.defaultRoute.set', { route: null })).toEqual({ route: null });
+  expect(await client.call('delegation.get', { threadId: 't-trace' })).not.toHaveProperty('defaultRoute');
   const own = await client.call('delegation.spawn', { threadId: 't-trace', task: 'Inspect tests', requestId: 'own-route' });
   expect(own.profileId).toBe(CONVERSATION_PROFILE_ID);
 });

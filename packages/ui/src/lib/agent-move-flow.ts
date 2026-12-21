@@ -1,10 +1,10 @@
 import { SvelteSet } from 'svelte/reactivity';
-import { moveThreadTitles, type AgentMovePreview, type AgentProfile, type AgentQueuedMove, type Os, type Project } from '@boite/contracts';
+import { moveThreadTitles, type AgentMovePreview, type AgentProfile, type AgentQueuedMove, type Os } from '@boite/contracts';
 import { moveEnded, moveRefusedForGood, moveRequestId, moveResumable } from './agent-move';
 import { openAgent, statusOf, type AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { errorText } from './errors';
-import { bytes, count, listNames, projectName } from './format';
+import { bytes, count, listNames } from './format';
 import { GroupLinks } from './group-links.svelte';
 import type { MenuItem } from './menu';
 import { RpcFailure } from './rpc-error';
@@ -17,9 +17,8 @@ import { workFolderWords } from './work-folder';
  * The Bots page's one way to move a bot, from the Machine row of its settings
  * or from its row's menu: the other members of its group, each a menu row
  * shut with why while it cannot take the bot, then the app's dialog, which
- * names the bot's projects the target does not have and, where its machine
- * counts the move (`agents.move.preview`), what goes and what does not,
- * `agents.move` on the machine that holds the bot, and the page following it
+ * says, where its machine counts the move (`agents.move.preview`), what goes
+ * and what does not, `agents.move` on the machine that holds the bot, and the page following it
  * to its new machine.
  * A bot at work leaves once its turn ends (`agents.move.queue`): its row says
  * where it goes until then, and the move can be cancelled. A refusal is told
@@ -110,42 +109,6 @@ function reasonOf(error: unknown): unknown {
 }
 
 /**
- * The dialog's lines on the bot's projects, read as its machine hands them
- * over (`BotMoves` in the core): one of the machine it leaves stays there,
- * even when the target lists one of the same name (ids are each machine's),
- * and is reached from the target only while that machine lets the group's
- * bots in; one it had from the target goes back there, or is left when the
- * target no longer has it. Other machines' projects stay as they are.
- */
-function projectsReport(store: Store, target: Machine, coreId: string, projectIds: readonly string[], names: Record<string, string>): string[] {
-  const labels = strings.agents.move;
-  const listed = (projects: readonly Project[], id: string) => projects.find(project => project.id === id && project.kind !== 'drafts');
-  const twinOf = (project: Project) => target.store.projects.some(entry => entry.kind !== 'drafts' && (entry.path === project.path || entry.name.toLowerCase() === project.name.toLowerCase()));
-  const absent: string[] = [];
-  const twins: string[] = [];
-  const lost: string[] = [];
-  for (const id of projectIds) {
-    const slash = id.indexOf('/');
-    if (slash <= 0 || slash === id.length - 1) {
-      const project = listed(store.projects, id);
-      if (project) (twinOf(project) ? twins : absent).push(projectName(project));
-    } else if (id.slice(0, slash) === coreId) {
-      const there = id.slice(slash + 1);
-      if (!listed(target.store.projects, there)) lost.push(there);
-    }
-  }
-  const lines: string[] = [];
-  if (absent.length) lines.push(fill(labels.projectsAbsent, { ...names, projects: listNames(absent) }));
-  if (twins.length) lines.push(fill(labels.projectsTwin, { ...names, projects: listNames(twins) }));
-  if (absent.length || twins.length) {
-    const words = store.settings?.groupBots === true ? labels.projectsReach : labels.projectsReachOff;
-    lines.push(fill(words, { ...names, setting: strings.machines.groupBots, page: strings.settings.tabs.machines }));
-  }
-  if (lost.length) lines.push(fill(labels.projectsLost, { ...names, projects: listNames(lost) }));
-  return lines;
-}
-
-/**
  * What the move would take and leave (`agents.move.preview`), asked of the
  * machine that holds the bot when it counts it (`features.botMoveBrain`);
  * null from an older machine or when the count fails, and the dialog says
@@ -166,10 +129,10 @@ function counted(n: number, one: string, many: string, slots: Record<string, str
  * The dialog's lines once its machine counted the move: the whole brain and
  * its size, what does not follow, its routines whose command to check there,
  * the merge the move ends, and where its earlier conversations stay.
- * `projects` sit after what goes. `os`: the system each machine runs, when
+ * `os`: the system each machine runs, when
  * known, named beside those routines only when they differ.
  */
-function countedReport(preview: AgentMovePreview, names: { name: string; machine: string; source: string }, projects: string[], os: { here?: Os; there?: Os } = {}): string[] {
+function countedReport(preview: AgentMovePreview, names: { name: string; machine: string; source: string }, os: { here?: Os; there?: Os } = {}): string[] {
   const labels = strings.agents.move;
   const parts = labels.brain;
   const { brain, left } = preview;
@@ -202,7 +165,6 @@ function countedReport(preview: AgentMovePreview, names: { name: string; machine
     ? ` ${fill(labels.checksOs, { ...names, here: labels.os[os.here], there: labels.os[os.there] })}` : '';
   return [
     fill(labels.whole, { ...names, brain: held.join(', '), size: bytes(brain.bytes) }),
-    ...projects,
     ...(items.length ? [fill(labels.stays, { items: items.join(', ') })] : []),
     ...counted(checks, labels.checksOne, labels.checksMany, names).map(line => `${line}${differ}`),
     ...(left.merged.length ? [fill(labels.merged, { ...names, names: listNames(left.merged) })] : []),
@@ -220,7 +182,7 @@ function countedReport(preview: AgentMovePreview, names: { name: string; machine
  * that a target taking only memory and rules would refuse, is told in the
  * toast with no dialog.
  */
-export async function moveBot(view: AgentsView, agent: Pick<AgentProfile, 'id' | 'name' | 'projectIds'>, machineId: string, report: Store = view.store): Promise<boolean> {
+export async function moveBot(view: AgentsView, agent: Pick<AgentProfile, 'id' | 'name'>, machineId: string, report: Store = view.store): Promise<boolean> {
   const store = view.store;
   const labels = strings.agents.move;
   const { here, others } = moveMachines(store);
@@ -234,9 +196,8 @@ export async function moveBot(view: AgentsView, agent: Pick<AgentProfile, 'id' |
   if (preview?.problem) { report.error = fill(labels.brainProblem, { name: agent.name, problem: preview.problem }); return false; }
   const whole = target.store.core?.features?.botMoveBrain === true;
   if (preview && !preview.plain && !whole) { report.error = fill(labels.brainOlder, names); return false; }
-  const projects = projectsReport(store, target, coreId, agent.projectIds ?? [], names);
-  const lines = preview && whole ? countedReport(preview, names, projects, { here: here?.store.core?.os, there: target.store.core?.os })
-    : [fill(labels.body, names), ...projects, ...(holdsTriggers(view, agent.id) ? [fill(labels.triggers, names)] : [])];
+  const lines = preview && whole ? countedReport(preview, names, { here: here?.store.core?.os, there: target.store.core?.os })
+    : [fill(labels.body, names), ...(holdsTriggers(view, agent.id) ? [fill(labels.triggers, names)] : [])];
   const ok = await confirm.ask({
     title: fill(labels.title, names),
     body: [...(later ? [fill(labels.later, names)] : []), ...lines].join('\n\n'),

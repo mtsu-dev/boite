@@ -52,7 +52,7 @@ beforeEach(async () => {
   ({ threadId: worker, accountId } = await echoThread(h, owner, 'Worker'));
   project = h.core.threads.require(worker).projectId!;
   drive();
-  ({ agent, threadId: self } = await makeAgent(h, owner, { projectIds: [project] }));
+  ({ agent, threadId: self } = await makeAgent(h, owner));
 });
 afterEach(async () => {
   release();
@@ -417,7 +417,7 @@ test('the last answer stays on the agent\'s row after many quiet wakes', async (
   expect(h.core.workforce.snapshot().status[0]!.last?.text).toBe('Tests pass.');
 });
 
-test('a project taken back takes the follows the agent made through it, their facts and their desk rows; the owner\'s grants stay', async () => {
+test('a project archived takes the follows the agent made through it, their facts and their desk rows; the owner\'s grants stay', async () => {
   h.core.workforce.setLimits({ paused: true });
   const own = await connect(h.url, h.core.agents.tokenFor(self));
   const entrusted = (await thread('Fix the login')).id;
@@ -430,9 +430,10 @@ test('a project taken back takes the follows the agent made through it, their fa
     await owner.call('turns.start', { threadId: worker, prompt: 'Before' });
     await waitFor(() => facts().some(f => f.text.includes(worker)));
 
-    const profile = h.core.workforce.records.get('profile', agent.id);
-    agent = await owner.call('agents.profile.save', { id: profile.id, expectedRevision: profile.revision, value: { ...profile, projectIds: [] } });
-    expect(await thrown(own.call('resident.thread', { threadId: self, target: worker }))).toThrow('is not a thread of the projects entrusted to this mochi, nor one it started');
+    // A personal mochi reaches the live projects only: archiving one is how it goes back.
+    await owner.call('projects.archive', { projectId: project, archived: true });
+    agent = h.core.workforce.records.get('profile', agent.id);
+    expect(await thrown(own.call('resident.thread', { threadId: self, target: worker }))).toThrow('is not an accessible project conversation');
     h.core.threads.update({ threadId: worker, title: 'PRIVATE_AFTER_REVOCATION' });
     // Its own snapshot and its context block no longer show the thread; the owner's grants are still there.
     const desk = (await own.call('agents.snapshot', { threadId: self })).watches.map(w => w.threadId);

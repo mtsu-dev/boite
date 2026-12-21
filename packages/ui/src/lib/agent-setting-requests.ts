@@ -4,7 +4,7 @@
  * `components/AgentSettingCard.svelte`; the checks it shares with the core are
  * in `packages/contracts/src/agent-setting-requests.ts`.
  */
-import type { AgentSettingAsk, AgentSettingKey, ProviderSummary } from '@boite/contracts';
+import type { AgentSettingAsk, ProviderSummary } from '@boite/contracts';
 import { fill, strings } from './strings';
 
 /** What the card reads names from: the owning machine's projects and providers. */
@@ -13,8 +13,9 @@ export interface AgentSettingNames {
   providers: readonly ProviderSummary[];
 }
 
-export function agentSettingLabel(key: AgentSettingKey): string {
-  return strings.agentSettingRequest.keys[key] ?? key;
+export function agentSettingLabel(key: AgentSettingAsk['key']): string {
+  const keys: Partial<Record<AgentSettingAsk['key'], string>> = strings.agentSettingRequest.keys;
+  return keys[key] ?? key;
 }
 
 /** A watch pace as the settings say it: `Every 30 min`, `Every 2 h`, `Once a day`; null is each routine's own. */
@@ -33,7 +34,7 @@ export function projectName(id: string, names: AgentSettingNames): string {
  * `On`, `Paused`, `Claude · Claude Opus 5.5`, `High`, `boite, notes`; instructions by their length, the card shows their text.
  * `bare`: a model is an id of the agent's own provider, as a card drawn before cards named the provider holds it.
  */
-export function agentSettingValueText(key: AgentSettingKey, value: unknown, names: AgentSettingNames, bare = false): string {
+export function agentSettingValueText(key: AgentSettingAsk['key'], value: unknown, names: AgentSettingNames, bare = false): string {
   const words = strings.agentSettingRequest;
   if (key === 'projects') {
     const ids = Array.isArray(value) ? value.map(String) : [];

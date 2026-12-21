@@ -210,20 +210,21 @@ test('entrusting a thread keeps the other mochis\' desks; archiving it ends the 
   expect((await client.call('agents.snapshot', {})).entrusted).toEqual([]);
 });
 
-test('taking a thread back takes the grant in the fake as in the core: the watch stays only where the mochi reaches the thread another way', async ({ ready }) => {
+test('taking a thread back takes the grant in the fake as in the core: the watch it made goes, a historical project list keeps nothing', async ({ ready }) => {
   const { client } = await ready({ delayMs: 0 });
   const ada = await client.call('agents.profile.save', { value: { name: 'Ada', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
   const desk = async () => (await client.call('agents.snapshot', {})).watches.find(w => w.agentId === ada.id && w.threadId === 't-trace')?.origin ?? null;
   await client.call('agents.entrust', { threadId: 't-trace', agentId: ada.id });
   await client.call('agents.entrust', { threadId: 't-trace', agentId: null });
   expect(await desk()).toBeNull();
-  // Its project entrusted to the bot: the thread stays on its desk as one it follows there.
+  // A profile saved with the thread's project by an older client holds no projects: the watch goes all the same.
   const { projectId } = await client.call('threads.get', { threadId: 't-trace' });
   const current = (await client.call('agents.snapshot', {})).profiles.find(a => a.id === ada.id)!;
-  await client.call('agents.profile.save', { id: ada.id, expectedRevision: current.revision, value: { ...current, projectIds: [projectId!] } });
+  const saved = await client.call('agents.profile.save', { id: ada.id, expectedRevision: current.revision, value: { ...current, projectIds: [projectId!] } });
+  expect(saved.projectIds).toEqual([]);
   await client.call('agents.entrust', { threadId: 't-trace', agentId: ada.id });
   await client.call('agents.entrust', { threadId: 't-trace', agentId: null });
-  expect(await desk()).toBe('followed');
+  expect(await desk()).toBeNull();
 });
 
 test('in the fake as in the core, a watch the mochi had before an entrustment survives its end, and an archive ends it like a take-back', async ({ ready }) => {

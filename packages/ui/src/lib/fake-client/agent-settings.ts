@@ -8,8 +8,8 @@
  * `agentBotCreation` is `free`.
  */
 import {
-  AGENT_SETTING_KEYS, AGENT_STATUSES, RpcErrorCode, agentMorningRoutine, agentMorningTime, agentBotCreation, agentModelRoute, botCard, agentSettingProposal, agentSettingValue, providerEnabled, checkAgentCreate, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
-  type AgentCreateContext, type AgentCreated, type AgentCreation, type AgentProfile, type AgentSelection, type AgentSettingAsk, type AgentSettingContext, type AgentSettingReading, type AgentSettingRequestParams,
+  AGENT_SETTING_KEYS, retiredAgentSettingRefusal, AGENT_STATUSES, RpcErrorCode, agentMorningRoutine, agentMorningTime, agentBotCreation, agentModelRoute, botCard, agentSettingProposal, agentSettingValue, providerEnabled, checkAgentCreate, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
+  type AgentCreateContext, type AgentCreated, type AgentCreation, type AgentProfile, type AgentSelection, type AgentSettingAsk, type AgentSettingContext, type AgentSettingKey, type AgentSettingReading, type AgentSettingRequestParams,
   type DelegationConfig, type RpcParams, type RpcResult, type Thread, type Turn,
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
@@ -76,7 +76,6 @@ function context(ctx: FakeContext, agent: AgentProfile, refs = false): AgentSett
   return {
     profile: agent,
     config,
-    projects: ctx.projects.filter(project => project.kind !== 'drafts').map(project => ({ id: project.id, label: project.name })),
     bots: ctx.agents.liveProfiles(),
     model: model => {
       const route = modelRoute(ctx, agent, model, refs);
@@ -109,6 +108,8 @@ function openOn(ctx: FakeContext, threadId: string): AgentSettingAsk[] {
 /** `agents.settings.request` on a thread whose turn is known; the fake agent's `[agent-settings]` marker comes here too. */
 export function requestAgentSetting(ctx: FakeContext, thread: Thread, turn: Turn, params: AgentSettingRequestParams): { questionId: string; setting: AgentSettingAsk } {
   const agent = agentFor(ctx, thread.id, params.agent);
+  const retired = retiredAgentSettingRefusal(params.key);
+  if (retired !== null) throw refused(retired, { field: 'key', key: params.key });
   // As the core: a built-in bot's domain and instructions are Boite's, and it is never archived.
   if (agent.builtin && (params.key === 'domain' || params.key === 'instructions')) throw refused(BUILTIN_LOCKED(params.key), { field: 'key', key: params.key });
   if (agent.builtin && params.key === 'status' && params.value === 'archived') throw refused(BUILTIN_NEVER_ARCHIVED, { field: 'value', key: 'status' });
@@ -134,7 +135,7 @@ export function settleAgentSettings(ctx: FakeContext, agentId?: string): void {
   }
 }
 
-function write(ctx: FakeContext, agent: AgentProfile, key: AgentSettingAsk['key'], value: unknown): AgentProfile {
+function write(ctx: FakeContext, agent: AgentProfile, key: AgentSettingKey, value: unknown): AgentProfile {
   const config = ctx.agents.configOf(agent.id);
   switch (key) {
     case 'name':
@@ -142,7 +143,6 @@ function write(ctx: FakeContext, agent: AgentProfile, key: AgentSettingAsk['key'
     case 'instructions':
     case 'avatar': return ctx.agents.writeSetting(agent.id, { profile: { [key]: value as string } });
     case 'status': return ctx.agents.writeSetting(agent.id, { profile: { status: value as AgentProfile['status'] } });
-    case 'projects': return ctx.agents.writeSetting(agent.id, { projectIds: value as string[] });
     case 'model': {
       const { providerId, model } = agentModelRoute(value as string);
       const accountId = accountOn(ctx, agent, providerId);
@@ -164,7 +164,6 @@ function write(ctx: FakeContext, agent: AgentProfile, key: AgentSettingAsk['key'
     }
     case 'effort': return ctx.agents.writeSetting(agent.id, { selection: { ...agent.selection, effort: value as string | null } });
     case 'autoMemory': return ctx.agents.writeSetting(agent.id, { config: { ...config, autoMemory: value as boolean } });
-    case 'eventWakes': return ctx.agents.writeSetting(agent.id, { config: { ...config, eventWakes: value as boolean } });
     case 'addProjects': return ctx.agents.writeSetting(agent.id, { config: { ...config, addProjects: value as boolean } });
     case 'nightlyTidy': return ctx.agents.writeSetting(agent.id, { config: { ...config, nightlyTidy: value as boolean } });
     case 'subagents': return ctx.agents.writeSetting(agent.id, { config: { ...config, subagents: { ...config.subagents, enabled: value as boolean } } });
@@ -178,15 +177,6 @@ function write(ctx: FakeContext, agent: AgentProfile, key: AgentSettingAsk['key'
 }
 
 type Handlers = { [M in AgentSettingMethod]: (params: RpcParams<M>) => RpcResult<M> };
-
-/** The core's `AgentSettingCards.entrust`: a project the bot just added joins those entrusted to it, as an applied `projects` card writes it. */
-export function entrustProject(ctx: FakeContext, agent: AgentProfile, projectId: string): AgentProfile {
-  const normalized = normalizeAgentSetting('projects', { add: [projectId] }, context(ctx, agent));
-  if (!normalized.ok) throw refused(normalized.message, { field: 'projects' });
-  const saved = write(ctx, agent, 'projects', normalized.value);
-  settleAgentSettings(ctx, agent.id);
-  return saved;
-}
 
 /** As the core's creation route: the calling thread's own, or the model named; effort only when asked, permissions as the Bots page. */
 function createRoute(ctx: FakeContext, thread: Thread): AgentCreateContext['route'] {
@@ -211,8 +201,8 @@ function createRoute(ctx: FakeContext, thread: Thread): AgentCreateContext['rout
 }
 
 function saveBot(ctx: FakeContext, bot: AgentCreation): AgentCreated {
-  const { name, domain, instructions, projectIds, selection } = bot;
-  const agent = ctx.agents.create({ name, domain, instructions, avatar: '', status: 'active', projectIds, selection });
+  const { name, domain, instructions, selection } = bot;
+  const agent = ctx.agents.create({ name, domain, instructions, avatar: '', status: 'active', selection });
   return { agent, threadId: ctx.agents.conversationOf(agent.id) };
 }
 
@@ -225,7 +215,6 @@ export function agentSettingMethods(ctx: FakeContext): Handlers {
       if (thread.archived) throw refused('an archived thread cannot create a mochi', { threadId: thread.id });
       const checked = checkAgentCreate(params, {
         bots: ctx.agents.liveProfiles(),
-        projects: ctx.projects.filter(project => project.kind !== 'drafts').map(project => ({ id: project.id, label: project.name })),
         route: createRoute(ctx, thread),
       });
       if (!checked.ok) throw refused(checked.message, checked.data);
@@ -238,7 +227,7 @@ export function agentSettingMethods(ctx: FakeContext): Handlers {
       const turn = thread.turns.find(entry => entry.status === 'running') ?? thread.turns.at(-1);
       if (!turn) throw refused('the thread has no turn to ask in yet', { threadId: thread.id });
       const model = modelsOf(ctx, bot.selection.providerId, bot.selection.accountId).find(entry => entry.id === bot.selection.model)?.name ?? bot.selection.model ?? '';
-      const card = botCard(bot, bot.projectIds.map(id => ctx.projects.find(project => project.id === id)?.name ?? id), model);
+      const card = botCard(bot, [], model);
       return { questionId: askSetting(ctx, thread, turn, card.text, card.options, card.setting), setting: card.setting };
     },
     'agents.create.approve': params => {
@@ -247,11 +236,10 @@ export function agentSettingMethods(ctx: FakeContext): Handlers {
       if (pending?.request.threadId !== params.threadId || ask?.kind !== 'bot') {
         throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `agents.create.approve: ${String(params.questionId)} is no open mochi card of thread ${String(params.threadId)}`, data: { field: 'questionId' } });
       }
-      const { name, domain, instructions, projectIds, selection } = ask.bot;
-      // As the core: checked again, the name may have been taken since the card was drawn.
-      const checked = checkAgentCreate({ name, domain, instructions, projects: projectIds }, {
+      // As the core: checked again, the name may have been taken since the card was drawn. A card drawn when bots held projects grants none.
+      const { name, domain, instructions, selection } = ask.bot;
+      const checked = checkAgentCreate({ name, domain, instructions }, {
         bots: ctx.agents.liveProfiles(),
-        projects: ctx.projects.filter(project => project.kind !== 'drafts').map(project => ({ id: project.id, label: project.name })),
         route: () => ({ ok: true, value: selection }),
       });
       if (!checked.ok) throw refused(checked.message, checked.data);
@@ -276,7 +264,6 @@ export function agentSettingMethods(ctx: FakeContext): Handlers {
       const settings = AGENT_SETTING_KEYS.map((key): AgentSettingReading => {
         const value = agentSettingValue(agent, checks.config, key, checks.morning);
         if (key === 'status') return { key, value, choices: AGENT_STATUSES.map(status => ({ id: status, label: status })) };
-        if (key === 'projects') return { key, value, choices: [...checks.projects] };
         if (key === 'model') return { key, value, choices: models.filter(entry => checks.model(entry.id).ok) };
         if (key === 'effort' && model?.effort?.levels.length) return { key, value, choices: model.effort.levels.map(level => ({ id: level.id, label: level.label })) };
         return { key, value };
@@ -299,14 +286,21 @@ export function agentSettingMethods(ctx: FakeContext): Handlers {
       const agent = ctx.agents.profileOf(setting.agentId);
       if (!agent) throw refused(`unknown profile ${setting.agentId}`);
       if (agent.status === 'archived') throw refused(`agents.settings.apply: ${agent.name} is archived`, { field: 'questionId' });
+      // As the core: a card drawn with a key since retired grants nothing, the owner's edit included; it closes unanswered.
+      const retired = retiredAgentSettingRefusal(setting.key);
+      if (retired !== null) {
+        settleAgentSettings(ctx, agent.id);
+        throw refused(retired, { field: 'questionId', key: setting.key });
+      }
+      const key = setting.key as AgentSettingKey;
       let value = setting.value;
       // As the core: a name is checked again, another card may have given it away since; a model and an Alone line too.
-      if (params.value !== undefined || setting.key === 'name' || setting.key === 'model' || setting.key === 'alone') {
-        const normalized = normalizeAgentSetting(setting.key, params.value ?? agentSettingProposal(setting, agent), context(ctx, agent, true));
-        if (!normalized.ok) throw refused(normalized.message, { field: 'value', key: setting.key });
+      if (params.value !== undefined || key === 'name' || key === 'model' || key === 'alone') {
+        const normalized = normalizeAgentSetting(key, params.value ?? agentSettingProposal(setting, agent), context(ctx, agent, true));
+        if (!normalized.ok) throw refused(normalized.message, { field: 'value', key });
         value = normalized.value;
       }
-      const saved = write(ctx, agent, setting.key, value);
+      const saved = write(ctx, agent, key, value);
       settleAgentSettings(ctx, agent.id);
       return saved;
     },
