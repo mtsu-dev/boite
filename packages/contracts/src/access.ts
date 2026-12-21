@@ -462,6 +462,9 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   // The Contacts bot's own thread only (contacts/bot.ts refuses every other thread): it settles the requests
   // between this owner's agents and contacts'. Opening a project, and any request of a contact not trusted, takes the owner's card.
   ['contacts.bot.view', 'the requests, relations, flags, contacts and project names the Contacts mochi settles; never keys, addresses or transcripts'],
+  ['contacts.bot.chat', 'delivered shared chat messages for the local Operator, excluding private mail'],
+  ['contacts.bot.reply', 'the Operator replies to a mention in that same contact chat'],
+  ['contacts.bot.work', 'a mentioned Operator can start work in an open project with trust or owner approval'],
   ['contacts.bot.forward', 'sending a request one of this owner\'s threads made to the contact the mochi picked'],
   ['contacts.bot.connect', 'putting a contact\'s asking thread in relation with one thread here: letters only, no files or reads'],
   ['contacts.bot.start', 'starting one thread on a project here for a contact\'s request, in relation with the asking thread, as boite thread new would'],

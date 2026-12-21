@@ -217,9 +217,28 @@ A local contact stays on the member with access to that network.
 
 ## Direct messages
 
-The owners exchange `contact.message` after both ends advertise
-`directMessages: 1`. The owner methods in `contacts/rpc.ts` never wake
-a thread. `contacts/messages.ts` stores a local inbox and outbox in SQLite.
+The owners exchange private `contact.message` mail with `directMessages: 1`.
+With `operatorChat: 1` the chat uses `contact.chat`. The SQLite `chat` column
+holds `human`, `mention` or `operator`. NULL keeps older rows private.
+The sender chooses human or mention explicitly. Only the local Contacts
+mochi can send an Operator reply, against a specific incoming mention.
+An incoming mention wakes it once with recent context and a cursor command
+to retrieve earlier pages. Reading the delivered shared chat never clears
+the owner's unread count. Neither ordinary chat nor a reply wakes a mochi.
+
+`contacts.bot.work` checks the incoming mention, the local project grant
+and trust on the receiving side. Without trust, the owner sees the project
+and brief on an approval card. A worker reports back to the Operator.
+No relation to another thread is created. The Operator decides what to
+send back with `contacts.bot.reply`.
+
+The UI caches direct messages and scroll position per Store, peer and
+contact lifetime. `contacts.history` takes `after` to return the next 40
+messages in ascending sequence order, plus status updates for the outgoing
+sequences in `pending`. An older core omits `updates` and returns its
+latest page. `before` still pages back through the conversation.
+
+`contacts/messages.ts` stores a local inbox and outbox in SQLite.
 Peer, direction and request id identify one message. A pending send may
 be cancelled until transmission starts. An interrupted send retains its
 id on reconnect. A receipt acknowledges storage, independently of reading.

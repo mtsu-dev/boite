@@ -449,6 +449,34 @@ test.each(['sender', 'recipient'])('a queued message waits while the %s policy d
   expect((await gateway.call('contacts.history', { coreId })).messages[0]?.status).toBe('delivered');
 });
 
+test('only delivered shared chat reaches the Operator, who replies to the mention without consuming unread mail', async () => {
+  const { gateway, outside } = await routedClients();
+  await outside.call('agents.builtin.ensure', { kind: 'contacts' });
+  const threadId = (await outside.call('contacts.get', {})).bot!.threadId;
+  const target = { threadId, coreId: 'core-gateway' };
+  const coreId = 'core-outside';
+  await gateway.call('contacts.message', { coreId, requestId: 'old', text: 'Private' });
+  const first = await gateway.call('contacts.message', { coreId, requestId: 'context', text: 'Check the docs', chat: 'human' });
+  await gateway.call('contacts.message', { coreId, requestId: 'mention', text: 'OK?', chat: 'mention' });
+  const page = await outside.call('contacts.bot.chat', target);
+  expect(page.messages.map(m => m.text)).toEqual(['Check the docs', 'OK?']);
+  expect((await outside.call('contacts.get', {})).contacts.find(c => c.coreId === target.coreId)?.latest?.unread).toBe(3);
+  await expect(outside.call('contacts.bot.chat', { ...target, threadId: 't-trace' })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  const mention = page.messages[1]!.seq;
+  const reply = { ...target, mention, text: 'Yes' };
+  await outside.call('contacts.bot.reply', reply);
+  await outside.call('contacts.bot.reply', reply);
+  const delta = await gateway.call('contacts.history', { coreId, after: first.seq, pending: [first.seq] });
+  expect(delta.messages.map(m => m.chat)).toEqual(['mention', 'operator']);
+  expect(delta.updates).toEqual([{ seq: first.seq, status: 'delivered' }]);
+  const work = { ...target, mention, project: 'p-boite', brief: 'Check docs' };
+  expect(await outside.call('contacts.bot.work', work)).toHaveProperty('questionId');
+  await outside.call('contacts.update', { coreId: target.coreId, trusted: true });
+  const started = await outside.call('contacts.bot.work', work);
+  expect(started).toHaveProperty('threadId');
+  expect(await outside.call('contacts.bot.work', work)).toEqual(started);
+});
+
 test('a full inbox explains the pending send until the recipient reads', async () => {
   const { gateway, outside } = await routedClients();
   const coreId = 'core-outside';

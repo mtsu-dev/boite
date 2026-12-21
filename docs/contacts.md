@@ -1,6 +1,6 @@
 # Contacts
 
-Link your Boite with another owner to exchange private messages. You decide
+Link your Boite with another owner to chat with them and their Operator. You decide
 separately whether to let agents talk or share a project. Your other
 projects, devices and contacts stay private.
 
@@ -64,8 +64,23 @@ projects, devices and contacts stay private.
 
 ## Talk to a contact
 
-Open the person's name. Direct messages go to the other owner. They
-never enter an agent conversation or open a project. If your contact is
+Open the person's name. When the chat says both Operators can read it,
+they can look back through the entire shared conversation at any time.
+Ordinary messages go to the person without waking an Operator. Choose
+**`@Operator`**, type `@Operator` or `@Standardiste`, or reply to their
+Operator to ask it something in context. Its answer appears in the same chat.
+
+For example, agree on a test with your contact, then ask
+`@Operator Can you run it?` Their Operator can start a thread in a project
+they opened to you. If they marked you Trusted, it can start right away.
+Otherwise they get a card to approve the exact task. This never grants access
+to another project or permission to read its threads.
+
+Messages marked **Private** stay between the two people. This includes
+messages sent before the upgrade and direct messages exchanged with an
+older Boite. Neither Operator can retrieve them through chat.
+
+If your contact is
 offline, Boite keeps the message on your machine, even across a restart.
 Cancel sending is available until delivery starts. Delivered means the
 other Boite stored the message. Delivery unconfirmed means Boite will
@@ -84,8 +99,9 @@ Choose a conversation beside Direct messages to read what the two agents
 exchanged. Write there to join in under your own name. The receiving agent
 can read your reply. Each conversation keeps its own draft while you stay on
 the contact's page. End conversation closes the connection between those
-two threads. Use Requests for pending decisions, Projects for sharing and
-Details to rename, check the link or change trust.
+two threads. Open the side panel from the contact header with Requests for
+pending decisions, Projects for sharing or Details to check the link and
+change trust. Select the contact's name to rename them.
 
 ## Share a project
 

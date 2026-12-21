@@ -21,10 +21,13 @@ export function grantKey(coreId: string, projectId: ProjectId, machine?: string)
 
 // A draft lives only while its contact page is open. Keep the retry id with
 // the text, even when switching topics while a send is still in flight.
+// A retry keeps its id only while both the text and who it calls stay the same.
 export class ContactDraft {
   text = $state('');
   busy = $state(false);
-  attempt?: { requestId: string; text: string };
+  /** The owner picked @Operator or replies to the contact's Operator: the next message wakes it. */
+  mention = $state(false);
+  attempt?: { requestId: string; text: string; chat?: 'human' | 'mention' };
 }
 
 export class ContactsView {

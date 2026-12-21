@@ -57,6 +57,71 @@ async function linked(dirs: { host?: string; guest?: string } = {}) {
 const lettersOf = (h: TestCore, threadId: string): AgentLetter[] => h.core.coordination.get(threadId).messages;
 const incomingOf = (h: TestCore, remoteId: string) => h.core.contacts.requests.list().find(request => request.direction === 'in' && request.remoteId === remoteId);
 
+test('only a fresh mention wakes the other Operator, with shared context, and replies return to the same chat', async () => {
+  const { host, guest, hostClient, guestClient, hostId, guestId, hostBot, guestBot, hostFacts, guestFacts, hostThread } = await linked();
+  const target = { threadId: hostBot.threadId, coreId: guestId };
+  await guestClient.call('contacts.message', { coreId: hostId, requestId: 'old', text: 'private before upgrade' });
+  const first = await guestClient.call('contacts.message', { coreId: hostId, requestId: 'context', text: 'Check the release notes', chat: 'human' });
+  await waitFor(() => host.core.contacts.messages.shared(guestId).messages.length === 1);
+  expect(hostFacts.filter(f => f.key.startsWith('contact-chat-'))).toHaveLength(0);
+  expect((await hostClient.call('contacts.bot.chat', target)).messages.map(row => row.text)).toEqual([first.text]);
+  expect(await thrown(hostClient.call('contacts.bot.chat', { ...target, threadId: hostThread }))).toThrow('only the Contacts mochi');
+  await hostClient.call('contacts.message', { coreId: guestId, requestId: 'answer', text: 'Focus on spelling', chat: 'human' });
+  await waitFor(() => host.core.contacts.messages.shared(guestId).messages.length === 2);
+  const ask = { coreId: hostId, requestId: 'ask', text: 'Does that work?', chat: 'mention' as const };
+  await guestClient.call('contacts.message', ask);
+  await waitFor(() => hostFacts.some(f => f.key.startsWith('contact-chat-')));
+  const mention = (await hostClient.call('contacts.bot.chat', target)).messages.at(-1)!.seq;
+  const wake = hostFacts.find(f => f.key === `contact-chat-${mention}`)!;
+  expect(wake.text).toContain(first.text);
+  expect(wake.text).toContain('Focus on spelling');
+  expect(wake.text).toContain(ask.text);
+  expect(wake.text).not.toContain('private before upgrade');
+  host.core.contacts.messages.receive(guestId, { id: ask.requestId, text: ask.text, chat: ask.chat }, true);
+  expect(hostFacts.filter(f => f.key === wake.key)).toHaveLength(1);
+  expect(await thrown(guestClient.call('contacts.message', { ...ask, chat: 'human' }))).toThrow('requestId');
+  expect(await thrown(hostClient.call('contacts.bot.reply', { ...target, mention: mention - 1, text: 'wrong' }))).toThrow('mention');
+  const answer = { ...target, mention, text: 'On it' };
+  await hostClient.call('contacts.bot.reply', answer);
+  await hostClient.call('contacts.bot.reply', answer);
+  await waitFor(() => guest.core.contacts.messages.shared(hostId).messages.some(row => row.chat === 'operator'));
+  const replies = (await guestClient.call('contacts.bot.chat', { coreId: hostId, threadId: guestBot.threadId })).messages.filter(row => row.chat === 'operator');
+  expect(replies).toMatchObject([{ direction: 'in', text: 'On it' }]);
+  expect(guestFacts.filter(f => f.key.startsWith('contact-chat-'))).toHaveLength(0);
+  const delta = await guestClient.call('contacts.history', { coreId: hostId, after: first.seq, pending: [first.seq] });
+  expect(delta.messages.map(row => row.chat)).toEqual(['human', 'mention', 'operator']);
+  expect(delta.updates).toEqual([{ seq: first.seq, status: 'delivered' }]);
+  expect(guest.core.contacts.messages.preview(hostId)?.unread).toBe(2);
+}, 60000);
+
+test('chat work needs a current grant and an owner decision unless the receiving owner trusts the sender', async () => {
+  const { host, hostClient, guestClient, guestId, hostId, hostBot, hostThread, hostFacts } = await linked();
+  const project = host.core.threads.require(hostThread).projectId!;
+  const work = { threadId: hostBot.threadId, coreId: guestId, project, brief: 'Check the docs' };
+  const ask = async (id: string) => {
+    await guestClient.call('contacts.message', { coreId: hostId, requestId: id, text: 'Can you check this?', chat: 'mention' });
+    await waitFor(() => host.core.contacts.messages.shared(guestId).messages.some(row => row.id === id));
+    return host.core.contacts.messages.shared(guestId).messages.at(-1)!.seq;
+  };
+  const mention = await ask('first');
+  expect(await thrown(hostClient.call('contacts.bot.work', { ...work, mention }))).toThrow('not open');
+  host.core.contacts.grant({ coreId: guestId, projectId: project });
+  await guestClient.call('contacts.update', { coreId: hostId, trusted: true });
+  const card = await hostClient.call('contacts.bot.work', { ...work, mention });
+  if (!('questionId' in card)) throw Error('expected owner approval');
+  expect(await hostClient.call('contacts.bot.work', { ...work, mention })).toEqual(card);
+  host.core.contacts.revoke({ coreId: guestId, projectId: project });
+  await hostClient.call('questions.answer', { threadId: hostBot.threadId, questionId: card.questionId, optionIds: ['accept'] });
+  await waitFor(() => hostFacts.some(f => f.key === `chat-work-${card.questionId}` && f.text.includes('not open')));
+  host.core.contacts.grant({ coreId: guestId, projectId: project });
+  await hostClient.call('contacts.update', { coreId: guestId, trusted: true });
+  const next = { ...work, mention: await ask('second') };
+  const started = await hostClient.call('contacts.bot.work', next);
+  if (!('threadId' in started)) throw Error('expected a thread');
+  expect(host.core.threads.require(started.threadId).projectId).toBe(project);
+  expect(await hostClient.call('contacts.bot.work', next)).toEqual(started);
+}, 60000);
+
 test('an ask wakes the mochi, which forwards it; an untrusted contact waits for the owner\'s Yes; connect puts both threads in touch, in a project opened to the contact, and the relation outlives the grant; cut ends both sides', async () => {
   const { host, guest, hostClient, guestClient, hostId, guestId, hostBot, guestBot, hostFacts, guestFacts, hostName, guestName, hostThread, guestThread } = await linked();
 
@@ -445,6 +510,9 @@ test('boite contacts sends each command\'s words to its method, as the mochi typ
   const client = { call: async (method: string, params: unknown) => {
     calls.push([method, params]);
     if (method === 'contacts.bot.view') return { requests: [], relations: [], flags: [], contacts: [], projects: [] };
+    if (method === 'contacts.bot.chat') return { messages: [{ seq: 12, chat: 'mention', direction: 'in', text: 'Ready?' }], more: true };
+    if (method === 'contacts.bot.reply') return { seq: 13, status: 'pending' };
+    if (method === 'contacts.bot.work') return { threadId: 'thr_chat' };
     if (method === 'contacts.bot.start') return { request: {}, threadId: 'thr_new' };
     if (method === 'contacts.bot.share' || method === 'contacts.bot.askOwner') return { questionId: 'q1' };
     if (method === 'contacts.bot.cut') return { relations: 1, projects: 0 };
@@ -454,6 +522,9 @@ test('boite contacts sends each command\'s words to its method, as the mochi typ
   const printed: string[] = [];
   const run = (words: string[], options = { worktree: false }) => contactsCommand(client, 'thr_bot', words, options, lines => { printed.push(...lines); });
   await run([]);
+  await run(['chat', 'core-b', '14']);
+  await run(['reply', 'core-b', '12', 'All', 'set']);
+  await run(['work', 'core-b', '12', 'docs', 'Check', 'spelling']);
   await run(['forward', 'creq_1', 'Studio-B/thr_x', 'Please', 'look']);
   await run(['connect', 'creq_2', 'thr_here']);
   await run(['start', 'creq_3', 'docs', 'Review', 'the', 'notes'], { worktree: true, model: 'echo', effort: 'high' } as never);
@@ -464,6 +535,9 @@ test('boite contacts sends each command\'s words to its method, as the mochi typ
   await run(['block', 'cflag_1', 'Not', 'ours']);
   expect(calls).toEqual([
     ['contacts.bot.view', { threadId: 'thr_bot' }],
+    ['contacts.bot.chat', { threadId: 'thr_bot', coreId: 'core-b', before: 14 }],
+    ['contacts.bot.reply', { threadId: 'thr_bot', coreId: 'core-b', mention: 12, text: 'All set' }],
+    ['contacts.bot.work', { threadId: 'thr_bot', coreId: 'core-b', mention: 12, project: 'docs', brief: 'Check spelling' }],
     ['contacts.bot.forward', { threadId: 'thr_bot', id: 'creq_1', contact: 'Studio-B', target: 'thr_x', text: 'Please look' }],
     ['contacts.bot.connect', { threadId: 'thr_bot', id: 'creq_2', target: 'thr_here' }],
     ['contacts.bot.start', { threadId: 'thr_bot', id: 'creq_3', project: 'docs', brief: 'Review the notes', model: 'echo', effort: 'high', worktree: true }],
@@ -475,5 +549,6 @@ test('boite contacts sends each command\'s words to its method, as the mochi typ
   ]);
   expect(printed[0]).toBe('requests (0):');
   expect(await thrown(run(['refuse', 'creq_1']))).toThrow('contacts refuse needs the reason');
-  expect(await thrown(run(['dance']))).toThrow('contacts expects forward');
+  expect(printed).toContain('Earlier messages: boite contacts chat core-b 12');
+  expect(await thrown(run(['dance']))).toThrow('contacts expects chat, reply, work, forward');
 });

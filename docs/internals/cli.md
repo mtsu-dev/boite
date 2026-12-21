@@ -637,6 +637,9 @@ boite threads wait [thread] [--timeout <s>]
 boite threads contacts
 boite threads ask [--to <contact>/<thread-id>] [--contact <name>] [--new] [--share] [--wait] [--timeout <s>] [--] <text>
 boite contacts [view]|forward|connect|start|share|ask-owner|refuse|cut|deliver|block
+boite contacts chat <core-id> [before-seq]
+boite contacts reply <core-id> <mention-seq> <text>
+boite contacts work <core-id> <mention-seq> <project> <brief>
 boite mochi memory [--domain <name>]
 boite mochi remember [--domain <name> [--about <text>]] [--section <title>] [--replace <start>] <fact>
 boite mochi recall [--limit <n>] <words>

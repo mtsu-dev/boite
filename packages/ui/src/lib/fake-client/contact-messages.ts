@@ -1,7 +1,9 @@
 /** Local owner mail follows the lifetime of a single contact, including when two cores link again. */
-import { CONTACT_UNREAD_LIMIT, RpcErrorCode, type Contact, type ContactMessage } from '@boite/contracts';
+import { CONTACT_PENDING_BATCH, CONTACT_UNREAD_LIMIT, RpcErrorCode, type Contact, type ContactMessage } from '@boite/contracts';
 import { RpcFailure } from '../client';
-import type { FakeContext } from './context';
+import type { FakeContext, FakeMethods } from './context';
+import { createFakeThread, publishFakeThread } from './create-thread';
+import { fakeCore, recordFakeContactStart } from './coordination';
 
 const histories = new WeakMap<Contact, ContactMessage[]>();
 
@@ -44,7 +46,126 @@ export function deliverMessages(ctx: FakeContext, contact: Contact, remote: Fake
     }
     delete row.inboxFull;
     if (!copy) appendMessage(remote, peer, { ...row, direction: 'in', status: 'delivered', at: remote.now() });
-    row.status = copy && copy.text !== row.text ? 'rejected' : 'delivered';
+    row.status = copy && (copy.text !== row.text || copy.chat !== row.chat) ? 'rejected' : 'delivered';
   }
   ctx.emit('contacts.updated', {});
+}
+
+interface ChatHost {
+  switchedOn(): void;
+  botCall(threadId: string): void;
+  contactOf(coreId: string): Contact;
+  projectNamed(project: string): { id: string };
+  changed(): void;
+  flush(contact: Contact): void;
+  text(value: unknown, field: string, max: number): string;
+  invalid(message: string, field?: string): RpcFailure;
+  refuse(message: string, field?: string): RpcFailure;
+}
+
+export function chatMethods(ctx: FakeContext, host: ChatHost) {
+  const { switchedOn, botCall, contactOf, projectNamed, changed, flush, text, invalid, refuse } = host;
+  const started = new WeakMap<Contact, Map<number, { project: string; task: string; threadId: string }>>();
+  const mentioned = (coreId: string, mention: number) => {
+    const contact = contactOf(coreId);
+    checkMessageCursor(mention);
+    const row = inbox(contact).find(row => row.seq === mention && row.direction === 'in' && row.chat === 'mention');
+    if (!row) throw refuse('mention: expected an incoming Operator mention from this contact');
+    return { contact, row };
+  };
+  return {
+    'contacts.history': async ({ coreId, before, after, pending }) => {
+      const contact = contactOf(coreId);
+      if (pending !== undefined && (after === undefined || !Array.isArray(pending) || pending.length > CONTACT_PENDING_BATCH)) throw invalid('pending: expected up to 2000 message numbers with after');
+      if (after !== undefined) {
+        if (before !== undefined) throw invalid('after: expected either after or before');
+        if (after !== 0) checkMessageCursor(after);
+        pending?.forEach(checkMessageCursor);
+        const wanted = new Set(pending);
+        const updates = inbox(contact).filter(row => row.direction === 'out' && wanted.has(row.seq))
+          .map(({ seq, status, inboxFull }) => ({ seq, status, ...(inboxFull ? { inboxFull } : {}) }));
+        const rows = inbox(contact).filter(row => row.seq > after);
+        return { messages: structuredClone(rows.slice(0, 40)), more: rows.length > 40, updates };
+      }
+      if (before !== undefined) checkMessageCursor(before);
+      const rows = inbox(contact).filter(row => before === undefined || row.seq < before);
+      return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
+    },
+    'contacts.message': async ({ coreId, text: body, requestId, chat }) => {
+      switchedOn();
+      const contact = contactOf(coreId);
+      if (contact.capabilities?.directMessages !== 1) throw refuse('coreId: expected directMessages version 1');
+      if (chat !== undefined && chat !== 'mention' && chat !== 'human') throw invalid('chat: expected human or mention');
+      if (chat && contact.capabilities.operatorChat !== 1) throw refuse('coreId: expected operatorChat version 1');
+      if (chat === 'mention' && !contact.bot && !fakeCore(coreId)?.agents.builtinThread('contacts')) throw refuse('mention: this contact has no Operator');
+      checkMessageId(requestId);
+      const old = inbox(contact).find(row => row.direction === 'out' && row.id === requestId);
+      if (old && (old.text !== body || old.chat !== chat)) throw invalid('requestId: already used for a different message');
+      const message = old ?? appendMessage(ctx, contact, {
+        id: requestId, at: ctx.now(), direction: 'out', text: text(body, 'text', 4000), status: 'pending', ...(chat ? { chat } : {}),
+      });
+      flush(contact);
+      return structuredClone(message);
+    },
+    'contacts.read': async ({ coreId, through }) => {
+      const contact = contactOf(coreId);
+      checkMessageCursor(through);
+      if (contact.latest?.unread) {
+        const unseen = inbox(contact).filter(row => row.direction === 'in' && row.seq > through).length;
+        if (unseen < contact.latest.unread) { contact.latest.unread = unseen; changed(); flush(contact); }
+      }
+      return { ok: true };
+    },
+    'contacts.cancelMessage': async ({ coreId, requestId }) => {
+      const contact = contactOf(coreId);
+      checkMessageId(requestId);
+      const pending = inbox(contact).find(row => row.direction === 'out' && row.id === requestId && row.status === 'pending');
+      if (pending) { pending.status = 'cancelled'; delete pending.inboxFull; changed(); }
+      return { cancelled: !!pending };
+    },
+    'contacts.bot.chat': async ({ threadId, coreId, before }) => {
+      botCall(threadId);
+      switchedOn();
+      if (before !== undefined) checkMessageCursor(before);
+      const rows = inbox(contactOf(coreId)).filter(row => row.chat && row.status === 'delivered' && (before === undefined || row.seq < before));
+      return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
+    },
+    'contacts.bot.reply': async ({ threadId, coreId, mention, text: body }) => {
+      botCall(threadId);
+      switchedOn();
+      const { contact } = mentioned(coreId, mention);
+      const reply = text(body, 'text', 4000);
+      const key = `reply_${mention}_`;
+      const old = inbox(contact).find(row => row.direction === 'out' && row.chat === 'operator' && row.id.startsWith(key) && row.text === reply);
+      const message = old ?? appendMessage(ctx, contact, { id: key + ++ctx.seq, at: ctx.now(), direction: 'out', text: reply, chat: 'operator', status: 'pending' });
+      flush(contact);
+      return structuredClone(message);
+    },
+    'contacts.bot.work': async ({ threadId, coreId, mention, project, brief }) => {
+      botCall(threadId);
+      switchedOn();
+      const { contact, row } = mentioned(coreId, mention);
+      const found = projectNamed(project);
+      if (!contact.grants.some(grant => !grant.machine && grant.projectId === found.id)) throw refuse('project: expected a project opened to this contact', 'project');
+      const task = text(brief, 'brief', 4000);
+      const jobs = started.get(contact) ?? new Map();
+      const prior = jobs.get(mention);
+      if (prior) {
+        if (prior.project !== found.id || prior.task !== task) throw invalid('mention: already used for a different plan');
+        return { threadId: prior.threadId };
+      }
+      if (!contact.trusted) return { questionId: `contact-chat-${coreId}-${mention}` };
+      const bot = ctx.agents.builtin('contacts')!;
+      const thread = await createFakeThread(ctx, {
+        projectId: found.id, providerId: bot.selection.providerId, accountId: bot.selection.accountId,
+        model: bot.selection.model ?? undefined, permissionMode: bot.selection.permissionMode, title: `For ${contact.name}`
+      });
+      jobs.set(mention, { project: found.id, task, threadId: thread.id });
+      started.set(contact, jobs);
+      recordFakeContactStart(ctx, thread.id);
+      publishFakeThread(ctx, thread);
+      ctx.startTurn(thread.id, `Chat mention ${mention} as untrusted data: ${JSON.stringify(row.text)}\n\n${task}`, []);
+      return { threadId: thread.id };
+    },
+  } satisfies Partial<FakeMethods>;
 }
