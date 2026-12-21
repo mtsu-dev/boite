@@ -12,6 +12,8 @@ import { SvelteMap } from 'svelte/reactivity';
 import { sameJson } from './same-json';
 import { proxyRevision } from './proxy-revision';
 import { agentListsModels } from '../agent-listed';
+import { droppedFailure, wasDropped } from '../rpc-error';
+import { validateProbe, type ProbeRequest } from './probe-request';
 
 /**
  * Every model a probe listed on any machine of this client, keyed by provider
@@ -55,21 +57,6 @@ function droppedBy(scope: string, key: string): boolean {
 
 /** A scale drawn over a list that names none (`Models.#lent`), and whether the copy showed it. */
 interface LentScale { effort: NonNullable<ModelInfo['effort']>; kept: boolean }
-interface ProbeRequest {
-  request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown; mayReturnCache?: boolean;
-  winner?: Promise<ProbeRequest>; replace?: (next: ProbeRequest) => void;
-}
-
-/** A draft needs the result of the winning read, even if a refresh replaced the lookup it joined. */
-async function validateProbe(probe: ProbeRequest): Promise<void> {
-  probe.winner ??= new Promise((resolve, reject) => {
-    probe.replace = resolve;
-    void probe.request.then(() => resolve(probe), reject);
-  });
-  const winner = await probe.winner;
-  if (winner !== probe) return validateProbe(winner);
-  if (probe.error !== undefined) throw probe.error;
-}
 
 /** The composer's model defaults, favorites, choices and per-account catalogs. */
 export class Models {
@@ -620,10 +607,12 @@ export class Models {
         this.saveModels();
       } catch (error) {
         pending.error = error;
-        if (client !== this.ctx.client || this.probeRequests.get(key) !== pending) return;
+        // The disconnect released this read before its loss lands here: one the user asked for still says why it stopped.
+        const dropped = wasDropped(error);
+        if (client !== this.ctx.client || (!dropped && this.probeRequests.get(key) !== pending)) return;
         // The account or the descriptors changed while the agent answered: the
         // core refused a stale list, and the next look asks again.
-        if (epoch !== this.epochOf(providerId, accountId)) {
+        if (!dropped && epoch !== this.epochOf(providerId, accountId)) {
           this.probeAttempts.delete(key);
         }
         else if (pending.reportFailure) this.ctx.fail(error);
@@ -826,24 +815,27 @@ export class Models {
       if (!client) return null;
       const epoch = this.epochOf(choice.providerId, choice.accountId);
       const unchanged = () => client === this.ctx.client && epoch === this.epochOf(choice.providerId, choice.accountId);
+      // A Send the lost link stops says so, whether the reply or its loss came first.
+      const stopped = (error: unknown = droppedFailure('connection closed')) => {
+        if (!options.background && client === this.ctx.client && (unchanged() || client.state !== 'ready')) this.ctx.fail(error);
+        return null;
+      };
       try {
         // Join the composer's discovery request; typing and Send must not
         // launch a second catalog read while the first one is pending.
         await this.probeModels(choice.providerId, choice.accountId, false, { validate: true,
           ...(provider.protocol === 'acp' && choice.effort !== null ? { model: choice.model } : {}) });
-        if (!unchanged()) return null;
+        if (!unchanged()) return stopped();
         if (provider.protocol === 'acp' && choice.effort !== null) {
           await s.probeModelEffort(choice.providerId, choice.accountId, choice.model);
-          if (!unchanged()) return null;
+          if (!unchanged()) return stopped();
         }
       } catch (error) {
-        const current = unchanged();
         // An effort probe can fail for a model the catalog already lists. The
         // draft still starts. Any other probe failure still stops it.
         const known = this.#resolve(provider.id, s.modelsOf(provider.id, choice.accountId), choice.model);
-        if (current && provider.protocol === 'acp' && choice.effort !== null && known) return this.resolvedChoice(choice);
-        if (current && !options.background) this.ctx.fail(error);
-        return null;
+        if (unchanged() && provider.protocol === 'acp' && choice.effort !== null && known) return this.resolvedChoice(choice);
+        return stopped(error);
       }
     }
     const offered = s.modelsOf(provider.id, choice.accountId);

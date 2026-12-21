@@ -1825,6 +1825,51 @@ describe('Store', () => {
     const draft = store.prepareDraftChoice({ providerId: key[0], accountId: key[1], permissionMode: 'default', model, effort: null, speed: null });
     client.drop();
     expect(await draft).toBeNull();
+    expect(store.errorOffline).toBe(true);
+  });
+
+  test('a Send the disconnect stops while its model is checked says so until the link is back', async ({ store, client }) => {
+    const choice = { providerId: 'opencode', accountId: 'a-opencode', permissionMode: 'default' as const, model: 'opencode/unlisted', effort: null, speed: null };
+    const lost = () => vi.spyOn(client, 'call').mockImplementationOnce(() => new Promise((_, reject) => { lose = () => reject(droppedFailure('connection closed')); }));
+    let lose!: () => void;
+    const drop = () => { lose(); client.drop(); };
+    // Nobody waits on a draft started in the background, so its loss says nothing.
+    lost();
+    const background = store.prepareDraftChoice(choice, { background: true });
+    drop();
+    expect(await background).toBeNull();
+    expect(store.error).toBeNull();
+    await client.restore();
+
+    lost();
+    const draft = store.prepareDraftChoice(choice);
+    drop();
+    expect(await draft).toBeNull();
+    expect(store.errorOffline).toBe(true);
+    await client.restore();
+    expect(store.error).toBeNull();
+
+    // The user asked for this read: its loss is named too, and the spinner goes.
+    lost();
+    const refresh = store.probeModels('opencode', 'a-opencode', true);
+    drop();
+    await refresh;
+    expect(store.errorOffline).toBe(true);
+    expect(store.isProbing('opencode', 'a-opencode')).toBe(false);
+    await client.restore();
+    expect(store.error).toBeNull();
+  });
+
+  test('a Send the disconnect stops while the effort of its model is read says so', async ({ store, client }) => {
+    const model = 'opencode/plain';
+    let lose!: () => void;
+    // The list names no effort for the model, so the Send reads it on its own.
+    vi.spyOn(client, 'call').mockResolvedValueOnce({ models: [{ id: model, name: 'Plain' }], probedAt: Date.now() } as never).mockImplementationOnce(() => new Promise((_, reject) => { lose = () => reject(droppedFailure('connection closed')); }));
+    const draft = store.prepareDraftChoice({ providerId: 'opencode', accountId: 'a-opencode', permissionMode: 'default', model, effort: 'high', speed: null });
+    await vi.waitFor(() => expect(lose).toBeTypeOf('function'));
+    lose(); client.drop();
+    expect(await draft).toBeNull();
+    expect(store.errorOffline).toBe(true);
   });
 
   test('a disconnect releases the pending model spinner and a picker waits for hello', async ({ store, client }) => {
