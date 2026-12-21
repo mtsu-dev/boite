@@ -19,7 +19,7 @@ import { ChildWorktrees } from './delegation/worktrees.ts';
 import { checkConfig, createChild, readConfig, type ChildRequest } from './delegation/children.ts';
 import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
-import { continuation } from './delegation/resume.ts';
+import { resumeChildren } from './delegation/resume.ts';
 import { ModelSwitches } from './delegation/model-switch.ts';
 import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
@@ -806,16 +806,8 @@ export class Delegation {
     }
     if (!this.config(root.id).enabled) throw refused('subagents are off for this conversation; tell the user the owner turns them back on in Subagents > Settings');
     const unpaused = this.unpause(root.id, principal);
-    const agents: string[] = [];
-    for (const row of this.#rows(root.id)) {
-      if (agentId !== undefined && row.thread_id !== agentId) continue;
-      const next = continuation(this.#core, root.id, row.thread_id);
-      if (!next) continue;
-      // A model change waiting for this resume applies first (`AgentModelRequests.resuming`).
-      const deliver = () => void this.send({ threadId: root.id, toThreadId: row.thread_id, ...next }, principal === 'agent' ? 'agent' : 'user', carriesOn ? { carriesOn } : {});
-      if (!this.#core.threads.agentState.models.resuming(row.thread_id, deliver)) deliver();
-      agents.push(row.thread_id);
-    }
+    const children = this.#rows(root.id).map(row => row.thread_id).filter(id => agentId === undefined || id === agentId);
+    const agents = resumeChildren(this.#core, root.id, children, (id, next) => void this.send({ threadId: root.id, toThreadId: id, ...next }, principal === 'agent' ? 'agent' : 'user', carriesOn ? { carriesOn } : {}));
     const runs = agentId === undefined ? this.#core.workflows.resumePaused(root.id, principal) : [];
     this.#changed(root.id);
     return { unpaused, agents, runs };
