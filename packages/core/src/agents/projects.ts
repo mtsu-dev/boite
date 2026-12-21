@@ -712,15 +712,15 @@ export class AgentProjects {
   #noticeTurn(turn: Turn): void {
     if (turn.execution?.operation === 'compact' || turn.execution?.operation === 'keepalive') return;
     if (turn.status === 'queued' || turn.status === 'running') return;
-    const thread = this.#core.journal.getThread(turn.threadId);
-    if (!this.#watched(thread)) return;
-    const concerned = this.#followers(thread.id);
-    if (concerned.length === 0) return;
     // Read once every listener of `turn.finished` ran: a goal's end or the next turn already queued.
     queueMicrotask(() => {
       if (this.#closed || this.#core.journal.isClosed()) return;
-      try { this.#tellTurn(turn, thread, concerned); }
-      catch (error) { this.#core.log('warn', `mochi turn event ${turn.id}: ${messageOf(error)}`); }
+      try {
+        const thread = this.#core.journal.getThread(turn.threadId);
+        if (!this.#watched(thread)) return;
+        const concerned = this.#followers(thread.id);
+        if (concerned.length) this.#tellTurn(turn, thread, concerned);
+      } catch (error) { this.#core.log('warn', `mochi turn event ${turn.id}: ${messageOf(error)}`); }
     });
   }
 

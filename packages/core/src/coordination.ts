@@ -413,12 +413,12 @@ export class Coordination {
     if (raced) { if (raced.fingerprint !== fingerprint) throw refused('requestId already used for different content'); return JSON.parse(raced.data) as AgentLetter; }
     const createdAt = Date.now();
     const contact = this.#core.contacts.known(to.coreId) ?? this.mailboxes.route(params.threadId, to.coreId);
-    // A fresh, authorized send shows the sender recovered. Stop and explicit
-    // pauses were checked again after the last await above.
-    this.#resumeForAgent(params.threadId);
     const letter: AgentLetter = { ...(resident ? { origin: 'resident' as const } : {}), id, from, to, toTitle, toProject, toMachine, text: body, replyTo: params.replyTo ?? null, createdAt, expiresAt: createdAt + (resident ? RESIDENT_LETTER_TTL_MS : this.#core.contacts.letterTtl(to.coreId, to.threadId) ?? LETTER_TTL_MS), status: 'queued', error: null,
       ...(contact ? { contact: { coreId: contact.coreId, name: contact.name } } : {}), ...provenance };
     this.#core.journal.append({ type: 'coordination.sent', threadId: from.threadId, version: 1, payload: letter }, () => this.#put(letter, 'out', from.threadId, requestId, fingerprint));
+    // A fresh, authorized send shows the sender recovered. Stop and explicit
+    // pauses were checked again after the last await above.
+    this.#resumeForAgent(params.threadId);
     // It may hear back from that contact for a while, even outside the projects opened to it.
     if (contact) {
       this.#core.contacts.reach.noteSent(from.threadId, contact.coreId);

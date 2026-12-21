@@ -251,6 +251,21 @@ test('its messages reach a thread as the agent\'s whatever that thread\'s settin
   expect(facts()).toEqual([]);
 });
 
+test('a local turn queued just before an unwatch produces no fact', async () => {
+  answering();
+  const { h, owner, agent, worker, facts } = await setup();
+  h.core.workforce.setLimits({ paused: true });
+  await owner.call('turns.start', { threadId: worker, prompt: 'Check the totals' });
+  await waitFor(() => h.core.journal.lastTurn(worker)?.status === 'done');
+  const projects = h.core.workforce.projects;
+  projects.follow(agent().id, worker);
+  const turn = h.core.journal.lastTurn(worker)!;
+  h.core.bus.emit('turn.finished', turn);
+  projects.unfollow(agent().id, worker);
+  await Promise.resolve();
+  expect(facts().some(fact => fact.key === `turn:${turn.id}`)).toBe(false);
+});
+
 test('a local mochi receipt and follow commit together and a retry respects an unwatch', async () => {
   const { h, self, worker, agent } = await setup();
   const to = h.core.coordination.get(worker).self;

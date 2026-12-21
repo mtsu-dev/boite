@@ -246,6 +246,53 @@ test('a turn queued just before project archival sends no stale title or answer'
   expect(waiting.map(event => [event.kind, event.row.projectId])).toEqual([['row', null]]);
 }, 30_000);
 
+test('after a day on the desk an archived thread stays hidden but can still reopen', async () => {
+  const { desk, pc, pcId, deskId, accounts, ledger, machine, agent } = await setup();
+  const group = desk.core.workforce.group;
+  await pc.core.settings.set({ groupBots: true });
+  await group.watch(agent(), machine, ledger, true);
+  await group.sync(pcId);
+  pc.core.threads.archive(ledger, true);
+  await group.sync(pcId);
+  const key = `group-bots:follow:${agent().id}`;
+  const follows = desk.core.journal.getSetting(key) as Record<string, { seenAt: number }>;
+  follows[`${pcId}/${ledger}`]!.seenAt = Date.now() - 25 * 3_600_000;
+  desk.core.journal.setSetting(key, follows);
+  await group.sync(pcId);
+  expect(group.desk(agent())).toEqual([]);
+  pc.core.threads.archive(ledger, false);
+  await pc.core.workforce.groupHost.flush(deskId);
+  await waitFor(() => group.urgent(agent().id, `${pcId}/${accounts.id}/${ledger}`), 3_000);
+}, 30_000);
+
+test('late request replies cannot restore hidden or purged rows', async () => {
+  const { desk, pc, pcId, ledger, letter, machine, agent, self } = await setup();
+  const group = desk.core.workforce.group;
+  await pc.core.settings.set({ groupBots: true });
+  await group.watch(agent(), machine, ledger, true);
+  await group.sync(pcId);
+  const send = desk.core.coordination.request.bind(desk.core.coordination);
+  let purged = false;
+  desk.core.coordination.request = (async (peer, op, args) => {
+    const reply = await send(peer, op, args);
+    if (op === 'bot.thread' && (args as { target: string }).target === letter) {
+      group.unfollow(agent().id, pcId, letter);
+    } else if (op === 'bot.thread') {
+      const row = pc.core.workforce.projects.row(pc.core.threads.require(ledger));
+      await group.peer(peer, 'bot.event', { revision: Date.now() + 60_000, events: [
+        { agentId: agent().id, key: 'row:change', kind: 'row', row: { ...row, projectId: null, title: '' }, purged },
+      ] });
+    }
+    return reply;
+  }) as typeof desk.core.coordination.request;
+  await group.detail({ threadId: self, machine, target: ledger });
+  expect(group.desk(agent())).toEqual([]);
+  expect(await group.watch(agent(), machine, letter, true)).toBeNull();
+  purged = true;
+  await group.watch(agent(), machine, ledger, true);
+  expect(desk.core.journal.getSetting(`group-bots:follow:${agent().id}`) ?? {}).toEqual({});
+}, 30_000);
+
 test('the owner can undo a deletion and recover a remote follow without activity or a lease refresh', async () => {
   const { desk, pc, pcOwner, pcId, deskId, ledger, machine, agent } = await setup();
   await pc.core.settings.set({ groupBots: true });

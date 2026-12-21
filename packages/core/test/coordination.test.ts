@@ -313,6 +313,12 @@ test('local messages remain valid when the clock advances between timestamp read
 
 test('a technical pause allows a fresh send while Stop and an owner pause still hold it', async () => {
   const { h, a, b } = await setup(); enable(h, a, b);
+  h.core.coordination.pause(a, 'restart');
+  const db = h.core.journal.db;
+  db.exec("CREATE TRIGGER fail_letter BEFORE INSERT ON coordination_letters BEGIN SELECT RAISE(ABORT, 'no room'); END");
+  expect(await thrown(send(h, a, dest(h, b)))).toThrow('no room');
+  db.exec('DROP TRIGGER fail_letter');
+  expect(h.core.coordination.config(a).paused).toBe(true);
   for (const reason of ['restart', 'failure'] as const) {
     h.core.coordination.pause(a, reason);
     await send(h, a, dest(h, b), reason);

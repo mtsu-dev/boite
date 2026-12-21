@@ -312,6 +312,13 @@ export class GroupBotHost {
     return thread;
   }
 
+  #currentTarget(peer: CoordinationPeer, lease: BotLease, id: ThreadId, method: string): ThreadSummary {
+    if (!this.allowed()) throw refused(GROUP_BOTS_OFF);
+    const now = this.leases(peer.coreId)[lease.agentId];
+    if (!this.#member(peer.coreId) || !now || now.threadId !== lease.threadId) throw refused(`${method}: this mochi no longer has a lease here`);
+    return this.#target(peer, now, id, method);
+  }
+
   #steward(peer: CoordinationPeer, lease: BotLease): Steward {
     return {
       agentId: lease.agentId, name: lease.name, projectIds: this.scope(lease),
@@ -394,18 +401,21 @@ export class GroupBotHost {
       }
       case 'bot.thread': {
         const lease = this.#take(peer, raw.lease);
-        return this.#core.workforce.projects.detailOf(this.#target(peer, lease, raw.target, 'bot.thread'));
+        const detail = this.#core.workforce.projects.detailOf(this.#target(peer, lease, raw.target, 'bot.thread'));
+        return { ...detail, revision: nextBotVersion(this.#core) };
       }
       case 'bot.act': {
         const lease = this.#take(peer, raw.lease);
         const target = this.#target(peer, lease, raw.target, 'bot.act');
-        const result = await this.#core.workforce.projects.perform(this.#steward(peer, lease), target, {
+        await this.#core.workforce.projects.perform(this.#steward(peer, lease), target, {
           action: raw.action as never,
           ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
           ...(typeof raw.project === 'string' ? { project: raw.project } : {}),
           ...(raw.recovery === 'check' || raw.recovery === 'folder' || raw.recovery === 'worktree' ? { recovery: raw.recovery } : {}),
         }, 'bot.act');
-        return result;
+        // A move or folder recovery can finish after the project has been withdrawn.
+        const thread = this.#currentTarget(peer, lease, target.id, 'bot.act');
+        return { thread: this.#core.workforce.projects.row(thread), revision: nextBotVersion(this.#core) };
       }
       case 'bot.answer': {
         const lease = this.#take(peer, raw.lease);
@@ -416,14 +426,14 @@ export class GroupBotHost {
           ...(raw.text === undefined || raw.text === '' ? {} : { text: textOf(raw.text, 'bot.answer.text', 12_000) }),
           ...(raw.skip === true ? { skip: true } : {}),
         }, 'bot.answer');
-        return { ok: true, thread: this.#core.workforce.projects.row(this.#core.threads.require(target.id)) };
+        return { ok: true, thread: this.#core.workforce.projects.row(this.#core.threads.require(target.id)), revision: nextBotVersion(this.#core) };
       }
       case 'bot.send': {
         const lease = this.#take(peer, raw.lease);
         const target = this.#target(peer, lease, raw.target, 'bot.send');
         const letter = this.#letter(peer, lease, target, textOf(raw.text, 'bot.send.text', 12_000), textOf(raw.id, 'bot.send.id', 100));
         this.#touch(peer.coreId, lease.agentId, target.id);
-        return { id: letter.id, status: 'received' as const, thread: this.#core.workforce.projects.row(this.#core.threads.require(target.id)) };
+        return { id: letter.id, status: 'received' as const, thread: this.#core.workforce.projects.row(this.#core.threads.require(target.id)), revision: nextBotVersion(this.#core) };
       }
       case 'bot.start': return this.#start(peer, this.#take(peer, raw.lease), raw);
     }
@@ -435,12 +445,12 @@ export class GroupBotHost {
    * goes on the bot's desk before its first turn, so that turn's answer goes
    * back as an event of the desk. The answer carries the thread's row.
    */
-  async #start(peer: CoordinationPeer, lease: BotLease, raw: Record<string, unknown>): Promise<AgentSpawn & { row: ProjectThreadRow }> {
+  async #start(peer: CoordinationPeer, lease: BotLease, raw: Record<string, unknown>): Promise<AgentSpawn & { row: ProjectThreadRow; revision: number }> {
     const start = checkStartFields(raw, 'bot.start');
     const trimmed = start.project.trim();
     const wanted = trimmed.toLowerCase();
     const scope = this.scope(lease);
-    const found = scope.includes(trimmed) ? [trimmed] : scope.filter(id => this.#core.journal.getProject(id)?.name.toLowerCase() === wanted);
+    const found = scope.includes(trimmed) ? [trimmed] : scope.filter(id => this.#core.journal.getProject(id)?.name.trim().toLowerCase() === wanted);
     if (found.length === 0) {
       const names = scope.map(id => this.#core.journal.getProject(id)?.name ?? id);
       throw refused(`bot.start.project: ${start.project} is not an open project available to ${lease.name} here${names.length ? `; its projects here are ${names.join(', ')}` : ''}`, { field: 'project', expected: names });
@@ -456,8 +466,9 @@ export class GroupBotHost {
       this.#watch(peer.coreId, lease.agentId, created.id, true);
     });
     // A retry puts it back on the desk, whatever a lease sync did meanwhile.
-    this.#watch(peer.coreId, lease.agentId, spawned.thread.id, true);
-    return { ...spawned, row: this.#core.workforce.projects.row(this.#core.threads.require(spawned.thread.id)) };
+    const thread = this.#currentTarget(peer, lease, spawned.thread.id, 'bot.start');
+    this.#watch(peer.coreId, lease.agentId, thread.id, true);
+    return { ...spawned, thread, row: this.#core.workforce.projects.row(thread), revision: nextBotVersion(this.#core) };
   }
 
   /**
