@@ -244,7 +244,7 @@ test('the owner can send privately and changing to an agent conversation never r
   expect(editor().value).toBe('For this thread');
 });
 
-test('after a long disconnection the earlier page fills the gap before the latest messages', async ({ ready }) => {
+test('after a long disconnection chat catches up across pages and can still load older messages', async ({ ready }) => {
   const { store, client } = await ready({ delayMs: 0 });
   workspace.active = store;
   const view = contactsOf(store);
@@ -253,18 +253,22 @@ test('after a long disconnection the earlier page fills the gap before the lates
   const send = (index: number) => client.call('contacts.message', {
     coreId: contact.coreId, requestId: `note-${index}`, text: `Note #${index}.`
   });
-  await send(1);
+  for (let index = 1; index <= 41; index++) await send(index);
   component = mount(ContactPage, { target: document.body, props: { view, contact, now: Date.now() } });
+  await settle();
+  button('[data-testid=contact-drawer-close]').click();
   const history = () => document.querySelector('[data-testid="contact-chat"] [role="log"]')!;
-  await vi.waitFor(() => expect(history().textContent).toContain('Note #1.'));
+  await vi.waitFor(() => expect(history().textContent).toContain('Note #2.'));
+  expect(history().textContent).not.toContain('Note #1.');
   store.connection = 'closed';
   await settle();
-  for (let index = 2; index <= 45; index++) await send(index);
+  for (let index = 42; index <= 85; index++) await send(index);
   store.connection = 'ready';
-  await vi.waitFor(() => expect(history().textContent).toContain('Note #45.'));
-  const earlier = history().querySelector('button');
+  await vi.waitFor(() => expect(history().textContent).toContain('Note #85.'));
+  expect(history().textContent?.match(/Note #\d+\./g)).toHaveLength(84);
+  const earlier = history().querySelector<HTMLButtonElement>('button.earlier');
   expect(earlier).not.toBeNull();
   earlier!.click();
-  await vi.waitFor(() => expect(history().textContent).toContain('Note #2.'));
-  expect(history().textContent?.match(/Note #\d+\./g)).toHaveLength(45);
+  await vi.waitFor(() => expect(history().textContent).toContain('Note #1.'));
+  expect(history().textContent?.match(/Note #\d+\./g)).toHaveLength(85);
 });

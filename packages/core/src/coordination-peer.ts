@@ -272,6 +272,7 @@ export class PeerDesk {
       return members.receipt(peer.coreId, payload);
     }
     if (!relayed && operation === 'contact.message') return this.#core.contacts.messages.receive(peer.coreId, payload);
+    if (!relayed && operation === 'contact.chat') return this.#core.contacts.messages.receive(peer.coreId, payload, true);
     if (!relayed && operation === 'contact.sync') return this.#core.contacts.synced(peer.coreId, payload);
     if (!relayed && operation === 'contact.ask') {
       const ask = payload as { from?: AgentContact } | null;
@@ -287,7 +288,7 @@ export class PeerDesk {
     if (!relayed && operation === 'contact.relation') return this.#core.contacts.relations.endedByContact(peer.coreId, payload);
     if (!relayed && operation === 'contact.cancel') return this.#core.contacts.requests.cancelled(peer.coreId, payload);
     if (!relayed && operation === 'contact.move') return this.#core.contacts.groupLink.moved(peer, payload);
-    throw invalidParams(relayed ? 'operation: expected directory, deliver, receipt, search or read' : 'operation: expected directory, deliver, receipt, search, read, contact.sync, contact.message, contact.ask, contact.answer, contact.relation, contact.cancel or contact.move');
+    throw invalidParams(relayed ? 'operation: expected directory, deliver, receipt, search or read' : 'operation: expected directory, deliver, receipt, search, read, contact.sync, contact.message, contact.chat, contact.ask, contact.answer, contact.relation, contact.cancel or contact.move');
   }
   /** The answer, signed, and sealed back to the asker when its request came sealed. */
   #signed(reply: { nonce: string; result?: unknown; error?: string | undefined; gone?: true; now?: number; retryMs?: number }, status: number, sealing: Sealing | null = null): Response {

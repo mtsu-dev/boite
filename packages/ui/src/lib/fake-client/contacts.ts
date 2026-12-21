@@ -4,7 +4,7 @@ import { RpcFailure } from '../client';
 import { encodeInvite, INVITE_PREFIX, inviteShare, readInvite } from '../contact-link';
 import type { FakeContext, FakeMethods } from './context';
 import { createFakeThread, publishFakeThread } from './create-thread';
-import { appendMessage, checkMessageCursor, checkMessageId, deliverMessages, inbox } from './contact-messages';
+import { chatMethods, checkMessageCursor, deliverMessages } from './contact-messages';
 import { seed, tailscale } from './contact-seed';
 import { policyRefusal } from './policy';
 import { assertLocalContact, repairContactOrigin } from './contact-network';
@@ -385,43 +385,20 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
           [letter.from, letter.to].some(end => end.coreId === coreId && end.threadId === remoteThreadId));
       return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
     },
-    'contacts.history': async ({ coreId, before }) => {
-      const contact = contactOf(contactState(ctx), coreId);
-      if (before !== undefined) checkMessageCursor(before);
-      const rows = inbox(contact).filter(row => before === undefined || row.seq < before);
-      return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
-    },
-    'contacts.message': async ({ coreId, text: body, requestId }) => {
-      switchedOn();
-      const contact = contactOf(contactState(ctx), coreId);
-      if (contact.capabilities?.directMessages !== 1) throw refuse('coreId: expected directMessages version 1');
-      checkMessageId(requestId);
-      const old = inbox(contact).find(row => row.direction === 'out' && row.id === requestId);
-      if (old && old.text !== body) throw invalid('requestId: already used for a different message');
-      const message = old ?? appendMessage(ctx, contact, {
-        id: requestId, at: ctx.now(), direction: 'out', text: text(body, 'text', 4000), status: 'pending',
-      });
-      flushFakeMessages(ctx, contact);
-      return structuredClone(message);
-    },
-    'contacts.read': async ({ coreId, through }) => {
-      const contact = contactOf(contactState(ctx), coreId);
-      checkMessageCursor(through);
-      if (contact.latest?.unread) {
-        const unseen = inbox(contact).filter(row => row.direction === 'in' && row.seq > through).length;
-        if (unseen < contact.latest.unread) { contact.latest.unread = unseen; changed(); flushFakeMessages(ctx, contact); }
-      }
-      return { ok: true };
-    },
-    'contacts.cancelMessage': async ({ coreId, requestId }) => {
-      const contact = contactOf(contactState(ctx), coreId);
-      checkMessageId(requestId);
-      const pending = inbox(contact).find(row => row.direction === 'out' && row.id === requestId && row.status === 'pending');
-      if (pending) { pending.status = 'cancelled'; delete pending.inboxFull; changed(); }
-      return { cancelled: !!pending };
-    },
+    ...chatMethods(ctx, {
+      switchedOn, botCall, projectNamed, changed, text, invalid, refuse,
+      contactOf: id => contactOf(contactState(ctx), id),
+      flush: contact => flushFakeMessages(ctx, contact),
+    }),
     'contacts.get': async () => {
       const state = structuredClone({ ...contactState(ctx), bot: botOf(ctx), mail: fakeHeldMail(ctx) });
+      for (const contact of state.contacts) {
+        const remote = fakeCore(contact.coreId);
+        if (!remote) continue;
+        const bot = botOf(remote);
+        if (bot) contact.bot = { threadId: bot.threadId, title: 'Operator' };
+        else delete contact.bot;
+      }
       if (ctx.policy.values.network?.lan === false) {
         state.lan = { url: null, blocked: 'policy' };
         for (const contact of state.contacts) if (contact.lan) contact.link = 'offline';
@@ -519,7 +496,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
       const contact: Contact = {
         coreId, name, machine, fingerprint: words(seq), role: 'guest',
         url: typeof card.u === 'string' ? card.u : `http://${machine}.tail4f2a.ts.net:8777`, ...(card.n === 'lan' ? { lan: true as const } : {}), trusted: false, grants: [], offers: [],
-        capabilities: {sharedProjects:1,humanLetters:1,directMessages:1,contactsBot:1}, link: 'connected', lastSeenAt: ctx.now(), addedAt: ctx.now()
+        capabilities: {sharedProjects:1,humanLetters:1,directMessages:1,operatorChat:1,contactsBot:1}, link: 'connected', lastSeenAt: ctx.now(), addedAt: ctx.now()
       };
       state.contacts.push(contact);
       if (inviter) {

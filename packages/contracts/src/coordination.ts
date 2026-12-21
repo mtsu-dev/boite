@@ -566,8 +566,9 @@ export interface ContactFunnelState {
   repaired: boolean;
 }
 export const CONTACT_UNREAD_LIMIT = 2000;
-/** A private message between the two owners. Never part of an agent transcript. */
+/** Only explicitly shared messages enter Operator history. Older messages stay private. */
 export interface ContactMessage {
+  chat?: 'human' | 'mention' | 'operator';
   seq: number;
   id: string;
   direction: 'in' | 'out';
@@ -734,8 +735,11 @@ export interface CoordinationRpcMethods {
     params: { threadId: ThreadId; coreId: string; remoteThreadId: ThreadId; before?: number };
     result: { messages: { seq: number; letter: AgentLetter }[]; more: boolean };
   };
-  'contacts.history': { params: { coreId: string; before?: number }; result: { messages: ContactMessage[]; more: boolean } };
-  'contacts.message': { params: { coreId: string; requestId: string; text: string }; result: ContactMessage };
+  'contacts.history': {
+    params: { coreId: string; before?: number; after?: number; pending?: number[] };
+    result: { messages: ContactMessage[]; more: boolean; updates?: Pick<ContactMessage, 'seq' | 'status' | 'inboxFull'>[] };
+  };
+  'contacts.message': { params: { coreId: string; requestId: string; text: string; chat?: 'human' | 'mention' }; result: ContactMessage };
   'contacts.read': { params: { coreId: string; through: number }; result: { ok: true } };
   'contacts.cancelMessage': { params: { coreId: string; requestId: string }; result: { cancelled: boolean } };
   /** Contacts, requests, settings and the Tailscale state. Owner only. */
@@ -811,6 +815,12 @@ export interface CoordinationRpcMethods {
   'collaboration.ask': { params: { threadId: ThreadId; contact?: string; text: string; target?: string; want?: ContactRequestWant }; result: ContactRequest };
   /** What the Contacts bot reads: requests, relations, flags, contacts and projects. Its own thread only. */
   'contacts.bot.view': { params: { threadId: ThreadId }; result: ContactsBotView };
+  'contacts.bot.chat': { params: { threadId: ThreadId; coreId: string; before?: number }; result: { messages: ContactMessage[]; more: boolean } };
+  'contacts.bot.reply': { params: { threadId: ThreadId; coreId: string; mention: number; text: string }; result: ContactMessage };
+  'contacts.bot.work': {
+    params: { threadId: ThreadId; coreId: string; mention: number; project: string; brief: string };
+    result: { threadId: ThreadId } | { questionId: RequestId };
+  };
   /** The bot sends an outgoing request (`stage: 'bot'`) to `contact`, rewording `text` or naming `target` when it found better. */
   'contacts.bot.forward': { params: { threadId: ThreadId; id: string; contact: string; text?: string; target?: ThreadId; want?: ContactRequestWant }; result: ContactRequest };
   /** The bot accepts an incoming request by putting its asking thread in relation with `target`, a thread of this core. */

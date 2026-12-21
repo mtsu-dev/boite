@@ -151,6 +151,8 @@ test('the shared project picker searches every linked machine on desktop and pho
     await page.waitFor(`globalThis.__boiteTest?.workspace.machines.length === 2`);
     await page.evaluate(`globalThis.__boiteTest.setTheme('dark'); globalThis.__boiteTest.workspace.active.showHome('core-chris')`);
     await page.waitFor(`document.querySelector('${picker}')`);
+    await page.click(id('contact-show-projects'));
+    await page.settleAnimations();
     await page.click(picker);
     await page.waitFor(`document.querySelector('${search}')`);
     await page.settleAnimations();
