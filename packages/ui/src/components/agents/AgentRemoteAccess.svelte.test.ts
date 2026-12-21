@@ -129,3 +129,41 @@ test('a remote access edit goes through a notice stamped since, and refuses to o
     followDesktopOf(null);
   }
 });
+
+test('the switch keeps the conflict of a header saved elsewhere, and Cancel shows what was saved elsewhere', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  followDesktopOf(store);
+  await client.call('settings.set', { remoteAccess: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const { access } = await client.call('agents.remote.save', { value: { agentId: nova.id, name: 'Juniper', enabled: true, notifyUrl: 'https://hooks.example/wake', onReply: true } });
+  await view.refresh();
+  const component = mount(AgentRemoteAccess, { target: document.body, props: { view, agentId: nova.id } });
+  const latest = async () => (await client.call('agents.snapshot', {})).remoteAccesses!.find(row => row.id === access.id)!;
+  try {
+    await vi.waitFor(() => expect(element(`remote-${access.id}`)).not.toBeNull());
+    type('remote-notify-url', 'https://hooks.example/other');
+    // Only the write-only header changes elsewhere: every field the card shows stays the same.
+    const now = await latest();
+    await client.call('agents.remote.save', { id: access.id, expectedRevision: now.revision, value: { agentId: nova.id, name: 'Juniper', enabled: true, notifyUrl: now.notify.url, onReply: true, notifyHeader: 'X-Key: elsewhere' } });
+    await view.refresh();
+    click('remote-enabled');
+    await vi.waitFor(async () => expect((await latest()).enabled).toBe(false));
+    await view.refresh();
+    click('remote-save');
+    await vi.waitFor(() => expect(element('remote-error').textContent).toBe('This remote access changed elsewhere. Reopen the settings to see the latest.'));
+    expect((await latest()).notify.url).toBe('https://hooks.example/wake');
+
+    const renamed = await latest();
+    await client.call('agents.remote.save', { id: access.id, expectedRevision: renamed.revision, value: { agentId: nova.id, name: 'Renamed', enabled: false, notifyUrl: renamed.notify.url, onReply: true } });
+    await view.refresh();
+    click('remote-cancel');
+    expect(element<HTMLInputElement>('remote-name-edit').value).toBe('Renamed');
+    expect(element<HTMLInputElement>('remote-notify-url').value).toBe('https://hooks.example/wake');
+  } finally {
+    await unmount(component);
+    view.close();
+    followDesktopOf(null);
+  }
+});

@@ -319,6 +319,7 @@ export const strings = {
         routines: 'They have {count} routines, past the {max} a mochi keeps.',
         triggers: 'They have {count} triggers, past the {max} a mochi keeps.',
         mailboxes: 'They have {count} mailboxes, past the {max} a mochi keeps.',
+        remote: 'They have {count} remote accesses, past the {max} a mochi keeps.',
         projects: 'They have {count} projects, past the {max} a mochi keeps.',
         rules: 'Their rules come to {count} characters, past the {max} a mochi reads.',
       },

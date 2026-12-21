@@ -59,6 +59,14 @@ export class FakeAgentTriggers {
 
   constructor(private readonly host: FakeTriggerHost) {}
 
+  /** FakeAgents' handlers for these methods. */
+  readonly handlers = {
+    'agents.trigger.save': (p: RpcParams<'agents.trigger.save'>) => this.save(p),
+    'agents.trigger.remove': (p: RpcParams<'agents.trigger.remove'>) => this.remove(p),
+    'agents.trigger.test': (p: RpcParams<'agents.trigger.test'>) => this.test(p),
+    'agents.trigger.rotateSecret': (p: RpcParams<'agents.trigger.rotateSecret'>) => this.rotateSecret(p),
+  };
+
   list(): AgentTrigger[] { return [...this.#triggers.values()]; }
 
   save(params: RpcParams<'agents.trigger.save'>): RpcResult<'agents.trigger.save'> {

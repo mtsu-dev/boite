@@ -46,16 +46,14 @@
   let tokenField = $state<HTMLInputElement>();
 
   function read(from: AgentRemoteAccess) {
-    return { name: from.name, url: from.notify.url ?? '', onReply: from.notify.onReply, revision: from.revision };
+    return { name: from.name, url: from.notify.url ?? '', onReply: from.notify.onReply, revision: from.revision, config: from.configRevision ?? from.revision };
   }
   const dirty = $derived(name.trim() !== base.name || url.trim() !== base.url || onReply !== base.onReply || header.trim() !== '' || clearHeader);
   // A save elsewhere moves the fields along, unless the owner is typing in them.
   $effect(() => {
     const next = read(access);
-    void access.configRevision;
     untrack(() => {
-      if (dirty) return;
-      if (next.name === base.name && next.url === base.url && next.onReply === base.onReply) return;
+      if (dirty || next.config === base.config) return;
       base = next; name = next.name; url = next.url; onReply = next.onReply;
     });
   });
@@ -91,6 +89,7 @@
   }
 
   function revert() {
+    base = read(access);
     name = base.name; url = base.url; onReply = base.onReply; header = ''; clearHeader = false; error = '';
   }
 
@@ -102,8 +101,8 @@
       const result = await view.save('agents.remote.save', () => ({ id: access.id, expectedRevision: access.revision, value: {
         agentId: access.agentId, name: access.name, enabled: !access.enabled, notifyUrl: access.notify.url, onReply: access.notify.onReply,
       } }));
-      // Fields saved elsewhere since the form opened keep their conflict on the next Save.
-      if (stored.name === base.name && (stored.notify.url ?? '') === base.url && stored.notify.onReply === base.onReply) base = { ...base, revision: result.access.revision };
+      // A save elsewhere since the form opened, the header included, keeps its conflict on the next Save.
+      if ((stored.configRevision ?? stored.revision) === base.config) base = { ...base, revision: result.access.revision, config: result.access.configRevision ?? result.access.revision };
     } catch (cause) { error = failure(cause); }
   }
 
@@ -189,7 +188,7 @@
         {#if dirty}
           <div class="agent-actions">
             <button type="submit" class="primary small" disabled={saving || !name.trim()} data-testid="remote-save">{strings.common.save}</button>
-            <button type="button" class="ghost small" disabled={saving} onclick={revert}>{strings.common.cancel}</button>
+            <button type="button" class="ghost small" disabled={saving} onclick={revert} data-testid="remote-cancel">{strings.common.cancel}</button>
           </div>
         {/if}
       </form>

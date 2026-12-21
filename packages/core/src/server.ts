@@ -3,7 +3,6 @@ import type { Channel, RpcEventName, RpcEvents, ThreadId } from '@boite/contract
 import { AGENT_REMOTE_ROUTE, AGENT_TRIGGER_WEBHOOK_ROUTE, FILE_ROUTE, RPC_MAX_FRAME_BYTES, RPC_PATH, RpcCloseCode, VIEW_ROUTE, SUBSCRIBED_EVENTS, agentHearsEvent } from '@boite/contracts';
 import { timingSafeEqual } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import type { BlockList } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { eventThreadId, type BroadcastOptions, type EventPayload } from './bus.ts';
@@ -33,11 +32,12 @@ import { externalAddresses, NetworkWatch, ownerPresent } from './network-watch.t
 import { extraNetwork } from './server/extra-listeners.ts';
 import { staticFile } from './server/static-ui.ts';
 import { Refusals } from './server/refusals.ts';
-import { forwardedSender, TrustedProxies } from './server/trusted-proxies.ts';
+import { strangerAddress, TrustedProxies } from './server/trusted-proxies.ts';
 import { ticketedFile, viewPage } from './server/tickets.ts';
 export { ServerConnection } from './server/connection.ts';
 export { isAllowedOrigin } from './server/origin.ts';
 export { encryptedLink, isLoopbackAddress, isLoopbackHost } from './server/peer.ts';
+export { strangerAddress } from './server/trusted-proxies.ts';
 
 const DEFAULT_HELLO_TIMEOUT_MS = 5000;
 /** A hello is a few hundred bytes; nothing larger is parsed from a socket nobody has authenticated. */
@@ -145,26 +145,6 @@ function linkEncrypted(core: Core, address: string | null, headers: Headers): bo
     if (url.protocol === 'https:') hosts.push(hostName(url.host));
   } catch { /* No address, or not one: nothing to trust. */ }
   return encryptedLink(address, headers.get('host'), headers.get('origin'), headers.get(RELAYED_LINK_HEADER), tailnet !== null, hosts, externalAddresses(() => interfaces).filter((own) => own !== tailnet));
-}
-
-/**
- * Who a stranger's request to a peer route is counted under, or null for one
- * never counted. Tailscale Funnel hands what it receives from the internet
- * over from loopback, marked `Tailscale-Funnel-Request` and with the sender in
- * `X-Forwarded-For`, both set by tailscaled whatever the sender wrote
- * (`contacts/funnel.ts`): those count under the sender. Other loopback
- * requests are this machine's own.
- *
- * `trusted`: the owner's reverse proxies (`server/trusted-proxies.ts`), passed
- * by the trigger webhook and remote MCP routes only. A request from one counts
- * under the right-most `X-Forwarded-For` entry that is not itself a trusted proxy.
- */
-export function strangerAddress(address: string | null, headers: Pick<Headers, 'get'>, trusted: BlockList | null = null): string | null {
-  const forwarded = forwardedSender(trusted, address, headers);
-  if (forwarded !== null) return forwarded;
-  if (address === null || !isLoopbackAddress(address)) return address;
-  if (headers.get('tailscale-funnel-request') !== '?1') return null;
-  return headers.get('x-forwarded-for')?.split(',').pop()?.trim() || 'funnel';
 }
 
 /**

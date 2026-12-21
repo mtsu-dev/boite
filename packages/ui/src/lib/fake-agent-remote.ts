@@ -1,6 +1,6 @@
 import {
   AGENT_REMOTE_ACCESSES_MAX, AGENT_REMOTE_NAME_MAX, AGENT_REMOTE_NOTICE_MAX, AGENT_REMOTE_ROUTE, RpcErrorCode,
-  type AgentProfile, type AgentRemoteAccess, type RpcParams, type RpcResult,
+  type AgentProfile, type AgentRemoteAccess, type AgentRemoteRpcMethods, type RpcParams, type RpcResult,
 } from '@boite/contracts';
 import { RpcFailure } from './client';
 
@@ -26,6 +26,23 @@ export class FakeAgentRemote {
   #seq = 0;
 
   constructor(private readonly host: FakeRemoteHost) {}
+
+  /** FakeAgents' handlers for these methods. */
+  readonly handlers: { [M in keyof AgentRemoteRpcMethods]: (params: RpcParams<M>) => RpcResult<M> } = {
+    'agents.remote.save': p => this.save(p),
+    'agents.remote.rotateToken': p => this.rotateToken(p),
+    'agents.remote.remove': p => this.remove(p),
+    'agents.remote.testNotice': p => this.testNotice(p),
+    'agents.remote.notice': p => this.notice(p),
+  };
+
+  /** A merge or its undo moves an access to another mochi, its token kept, as the core's `merge.ts` does. */
+  handOver(id: string, agentId: string, name: string): void {
+    const access = this.#accesses.get(id);
+    if (!access) return;
+    const revision = access.revision + 1;
+    this.#accesses.set(id, { ...access, agentId, name, revision, configRevision: revision, updatedAt: Date.now() });
+  }
 
   list(agentId?: string | null): AgentRemoteAccess[] {
     const all = [...this.#accesses.values()];

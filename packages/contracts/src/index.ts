@@ -24,6 +24,7 @@ export * from './codex-computer-use';
 export * from './agents';
 export { moveThreadTitles } from './agent-move';
 export * from './agent-mail';
+export * from './agent-remote';
 export { nextAgentOccurrence } from './agent-schedule';
 export * from './agent-memory';
 export * from './agent-domains';

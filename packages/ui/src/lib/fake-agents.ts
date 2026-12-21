@@ -386,15 +386,8 @@ export class FakeAgents {
     'agents.routine.remove': p => this.removeRoutine(p),
     'agents.routine.run': p => this.runRoutine(p),
     'agents.checkpoints': () => [],
-    'agents.trigger.save': p => this.triggers.save(p),
-    'agents.trigger.remove': p => this.triggers.remove(p),
-    'agents.trigger.test': p => this.triggers.test(p),
-    'agents.trigger.rotateSecret': p => this.triggers.rotateSecret(p),
-    'agents.remote.save': p => this.remote.save(p),
-    'agents.remote.rotateToken': p => this.remote.rotateToken(p),
-    'agents.remote.remove': p => this.remote.remove(p),
-    'agents.remote.testNotice': p => this.remote.testNotice(p),
-    'agents.remote.notice': p => this.remote.notice(p),
+    ...this.triggers.handlers,
+    ...this.remote.handlers,
     'agents.watch': p => this.watch(p),
     'agents.event': p => this.outsideEvent(p),
     'agents.limits.set': p => { this.limits = { paused: p.paused === true }; this.bump(); return { ...this.limits }; },
@@ -637,9 +630,7 @@ export class FakeAgents {
       this.sessions.delete(id);
     }
     for (const [id, routine] of [...this.routines]) if (routine.agentId === agent.id) this.routines.delete(id);
-    this.triggers.removeForAgent(agent.id);
-    this.mail.removeForAgent(agent.id);
-    this.remote.removeForAgent(agent.id);
+    for (const store of [this.triggers, this.mail, this.remote]) store.removeForAgent(agent.id);
     const brain = this.brains.get(agent.id);
     this.brains.set(agent.id, { path: '', instructions: shipped.instructions, memory: '', revision: String(Number(brain?.revision ?? 0) + 1) });
     this.problems.delete(agent.id);
@@ -867,8 +858,7 @@ export class FakeAgents {
       get domains() { return agents.domains; },
       get routines() { return agents.routines; },
       workFolder: (agentId, budget) => this.workFolders.read(agentId, budget),
-      get triggers() { return agents.triggers; },
-      get mail() { return agents.mail; },
+      triggers: agents.triggers, mail: agents.mail, remote: agents.remote,
       get configs() { return agents.configs; },
       get watches() { return agents.watches; },
       set watches(value) { agents.watches = value; },

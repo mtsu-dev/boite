@@ -590,7 +590,8 @@ mochi on the machine the entry stays greyed: a merge takes two or more.
 - It keeps every project, routine, event trigger (same address and secret),
   connected mailbox and conversation on their desks. A Mail trigger keeps
   its mailbox and reads on from where it was, so no mail is lost or comes
-  twice. A mochi keeps at most 3 mailboxes. Its rights and permission mode are the
+  twice. Remote accesses keep their address and token. A mochi keeps at most 3
+  mailboxes and 4 remote accesses. Its rights and permission mode are the
   strictest of theirs; its daily budget is the sum of theirs, or none if one of
   them had no cap.
 - Their work folders stay where they are and nothing is copied: the merged

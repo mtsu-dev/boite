@@ -8,6 +8,7 @@ import { strangerAddress } from '../src/server.ts';
 import { forwardedSender, TrustedProxies } from '../src/server/trusted-proxies.ts';
 import { makeAgent, scripted, settled } from './agent-fixture.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 let h: TestCore;
 let owner: CoreClient;
@@ -274,7 +275,7 @@ test('boite mochi notice works only from the mochi\'s own conversation and lands
     const stranger = await cli(['mochi', 'notice', 'hello'], plain);
     expect(stranger.code).not.toBe(0);
     // An agent token reaches only its own thread.
-    await expect(owner.call('agents.remote.notice', { threadId: plain, text: 'hello' })).rejects.toThrow('only a mochi');
+    expect(await thrown(owner.call('agents.remote.notice', { threadId: plain, text: 'hello' }))).toThrow('only a mochi');
   } finally { notify.stop(); }
 });
 
@@ -352,4 +353,49 @@ test('behind a trusted proxy, one sender\'s refused calls turn away that sender,
   expect(blocked.status).toBe(429);
   expect(await blocked.text()).toContain('too many refused');
   expect((await call('203.0.113.10', token)).status).toBe(200);
+});
+
+test('a message whose method or id has the wrong type is an invalid request, not a notification', async () => {
+  const { access, token } = await setup();
+  const post = (body: Record<string, unknown>) => fetch(endpoint(access), { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', ...body }) });
+  for (const body of [{ id: 1, method: 42 }, { id: { a: 1 }, method: 'ping' }, { id: null, method: 'ping' }, { id: true, method: 'ping' }]) {
+    const response = await post(body);
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: { code: number } }).error.code).toBe(-32600);
+  }
+  expect((await post({ id: 7, result: {} })).status).toBe(202);
+  expect((await post({ id: 'p', method: 'ping' })).status).toBe(200);
+});
+
+test('sending again a request its turned-off access ended answers refused, never started', async () => {
+  const { access, token, threadId } = await setup();
+  expect((await tool(access, token, 'send_to_mochi', { message: 'HOLD this', request_id: 'a' })).structuredContent).toMatchObject({ state: 'started' });
+  await waitFor(() => driver.held.length === 1);
+  expect((await tool(access, token, 'send_to_mochi', { message: 'second', request_id: 'b' })).structuredContent).toMatchObject({ state: 'queued' });
+  const off = h.core.workforce.records.get('remote', access.id);
+  await owner.call('agents.remote.save', { id: access.id, expectedRevision: off.revision, value: config(access.agentId, { enabled: false }) });
+  h.core.workforce.remote.tick();
+  const on = h.core.workforce.records.get('remote', access.id);
+  await owner.call('agents.remote.save', { id: access.id, expectedRevision: on.revision, value: config(access.agentId) });
+  expect((await tool(access, token, 'send_to_mochi', { message: 'second', request_id: 'b' })).structuredContent).toMatchObject({ requestId: 'b', state: 'refused' });
+  expect((await tool(access, token, 'send_to_mochi', { message: 'HOLD this', request_id: 'a' })).structuredContent).toMatchObject({ requestId: 'a', state: 'started' });
+  driver.release();
+  await waitFor(() => settled(h, threadId));
+});
+
+test('a call whose body comes slowly never stamps over a refusal made meanwhile', async () => {
+  const { access, token } = await setup();
+  let finish!: () => void;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0","id":1,'));
+      finish = () => { controller.enqueue(new TextEncoder().encode('"method":"ping"}')); controller.close(); };
+    },
+  });
+  const slow = fetch(endpoint(access), { method: 'POST', headers: { authorization: `Bearer ${token}` }, body, duplex: 'half' } as RequestInit);
+  await Bun.sleep(50);
+  expect((await fetch(endpoint(access), { method: 'POST', headers: { authorization: 'Bearer wrong' }, body: '{}' })).status).toBe(401);
+  finish();
+  expect((await slow).status).toBe(200);
+  expect(h.core.workforce.records.get('remote', access.id).lastCall?.outcome).toBe('refused');
 });

@@ -354,9 +354,14 @@ export class AgentRemote {
     if (Array.isArray(message)) return json(failure(null, -32600, 'Batches are not supported'), 400);
     if (!isRecord(message) || message.jsonrpc !== '2.0') return json(failure(null, -32600, 'Invalid request'), 400);
     this.#stamp(id, 'lastCall', { at: now, outcome: 'ok' });
-    const rpc = message as McpMessage;
-    if (typeof rpc.method !== 'string' || rpc.id === undefined || rpc.id === null) return new Response(null, { status: 202 });
-    return json(this.#answer(current, rpc));
+    // MCP ids are strings or numbers, never null; a message without a method is a response the client sends back.
+    const rpcId = message.id;
+    const validId = typeof rpcId === 'string' || (typeof rpcId === 'number' && Number.isFinite(rpcId));
+    if (rpcId !== undefined && !validId) return json(failure(null, -32600, 'Invalid request: id must be a string or a number'), 400);
+    if (message.method === undefined) return new Response(null, { status: 202 });
+    if (typeof message.method !== 'string') return json(failure(validId ? rpcId : null, -32600, 'Invalid request: method must be a string'), 400);
+    if (rpcId === undefined) return new Response(null, { status: 202 });
+    return json(this.#answer(current, message as McpMessage));
   }
 
   /** An enabled access of a mochi that is not archived, with the feature on, or null for a 404. */
@@ -426,7 +431,11 @@ export class AgentRemote {
     catch { return { error: `request_id ${requestId} was already used with a different message` }; }
     if (held) {
       const known = this.#log(access.id).requests.find(request => request.requestId === requestId);
-      return { structured: known ? { requestId, state: known.state === 'queued' ? 'queued' : 'started' } : held };
+      if (!known) return { structured: held };
+      if (known.state === 'queued') return { structured: { requestId, state: 'queued' } };
+      // Ended before its turn started (its access was turned off): never report it as started.
+      if (known.turnId === null) return { structured: { requestId, state: 'refused', reason: 'This request ended before the mochi took it; send it again with a new request_id.' } };
+      return { structured: { requestId, state: 'started' } };
     }
     const log = this.#log(access.id);
     const now = Date.now();
@@ -558,6 +567,8 @@ export class AgentRemote {
     const current = this.#records.find('remote', id);
     if (!current) return;
     const last = current[field];
+    // A slow request stamps the time it arrived: never over a newer outcome.
+    if (last && outcome.at < last.at) return;
     if (!always && last && last.outcome === outcome.outcome && last.status === outcome.status && outcome.at - last.at < STAMP_MS) return;
     const value: AgentRemoteOutcome = outcome.status === undefined ? { at: outcome.at, outcome: outcome.outcome } : { at: outcome.at, outcome: outcome.outcome, status: outcome.status };
     try {

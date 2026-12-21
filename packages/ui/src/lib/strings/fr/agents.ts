@@ -279,6 +279,7 @@ export const fr: Translation = {
         routines: 'Ils ont {count} routines, au-delà des {max} qu\'un mochi garde.',
         triggers: 'Ils ont {count} déclencheurs, au-delà des {max} qu\'un mochi garde.',
         mailboxes: 'Ils ont {count} boîtes mail, au-delà des {max} qu\'un mochi garde.',
+        remote: 'Ils ont {count} accès à distance, au-delà des {max} qu\'un mochi garde.',
         projects: 'Ils ont {count} projets, au-delà des {max} qu\'un mochi garde.',
         rules: 'Leurs règles font {count} caractères, au-delà des {max} qu\'un mochi lit.',
       },

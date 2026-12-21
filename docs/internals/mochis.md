@@ -2561,7 +2561,10 @@ its own id, thread and conversation:
   triggers are off. Triggers change hands with their id, address and secret;
   mailboxes with their id and reading state (`MergeRecord.mailboxes`), so a
   Mail trigger reads on with no mail lost or repeated, and a lost connection,
-  `agents.mail.*` and `checkMailSource` go to the merged mochi.
+  `agents.mail.*` and `checkMailSource` go to the merged mochi. Remote
+  accesses change hands with their id and token (`MergeRecord.remote`); a name
+  two of them share gets its old mochi's name after it, and more than
+  `AGENT_REMOTE_ACCESSES_MAX` together refuse the merge (`remote`).
 
 The brain is new (`reserveBrain`):
 
@@ -2623,9 +2626,9 @@ undo. `agents.merge.undo` (`{agentId, requestId?}`) is refused with the reason
 in `undo`: an old or the merged mochi was deleted (`gone`), an old one was
 restored by hand (`restored`), the merged one went into another merge
 (`merged-again`), or it is busy, waits on the user or moves (`busy`). Otherwise one transaction gives each
-old mochi back its status, its triggers with their switch, its mailboxes and its
-entrusted threads. What the merged mochi took on since (a
-trigger, a mailbox, an entrusted thread, a desk row) and every fact still
+old mochi back its status, its triggers with their switch, its mailboxes, its
+remote accesses under their names and its entrusted threads. What the merged
+mochi took on since (a trigger, a mailbox, a remote access, an entrusted thread, a desk row) and every fact still
 waiting for it go to `into`, except a Mail trigger, which stays with the
 mailbox it reads. The merged
 mochi is archived with its brain and conversation, `undoneAt` is set and

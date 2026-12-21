@@ -336,3 +336,24 @@ test('a greyed mochi says why under its name with the way out at its right; repl
     await unmount(component);
   }
 });
+
+test('the fake core merges remote accesses as the core does: a shared name takes its old mochi\'s, more than four refuse, the undo gives them back', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  await client.call('settings.set', { remoteAccess: true });
+  const mochi = (name: string) => client.call('agents.profile.save', { value: { name, domain: name, instructions: `Look after ${name}.`, avatar: '', selection, status: 'active' } });
+  const ada = await mochi('Ada');
+  const bea = await mochi('Bea');
+  const add = (agentId: string, name: string) => client.call('agents.remote.save', { value: { agentId, name, enabled: true, notifyUrl: null, onReply: false } });
+  const adaBot = (await add(ada.id, 'Bot')).access;
+  const beaBot = (await add(bea.id, 'Bot')).access;
+  const extra = [];
+  for (const name of ['Two', 'Three', 'Four']) extra.push((await add(ada.id, name)).access);
+  expect((await client.call('agents.merge.preview', { agentIds: [ada.id, bea.id], into: ada.id })).plan!.problems).toEqual([{ kind: 'remote', count: 5, max: 4 }]);
+  await client.call('agents.remote.remove', { accessId: extra[2]!.id });
+  const merged = await client.call('agents.merge', { agentIds: [ada.id, bea.id], into: ada.id, name: 'Duo' });
+  const owned = async () => Object.fromEntries((await client.call('agents.snapshot', {})).remoteAccesses!.map(access => [access.id, [access.agentId, access.name]]));
+  expect((await owned())[adaBot.id]).toEqual([merged.agentId, 'Bot']);
+  expect((await owned())[beaBot.id]).toEqual([merged.agentId, 'Bot (Bea)']);
+  await client.call('agents.merge.undo', { agentId: merged.agentId });
+  expect((await owned())[beaBot.id]).toEqual([bea.id, 'Bot']);
+});
