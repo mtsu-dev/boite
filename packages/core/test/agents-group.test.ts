@@ -476,6 +476,9 @@ test('a thread a mochi started on another machine whose answer was lost comes ba
   const { desk, pc, pcOwner, pcId, deskId, cli, facts, agent, machine } = await setup();
   await pcOwner.call('settings.set', { groupBots: true });
   await desk.core.workforce.group.sync(pcId);
+  // Also lose the initial row so only the lease can recover the start in this scenario.
+  const forward = pc.core.coordination.request.bind(pc.core.coordination);
+  pc.core.coordination.request = async (peer, op, payload) => op === 'bot.event' ? { ok: true } : forward(peer, op, payload);
   // That machine starts the thread, then its answer is lost on the way back.
   const request = desk.core.coordination.request.bind(desk.core.coordination);
   desk.core.coordination.request = async (peer, op, payload) => {
@@ -489,6 +492,7 @@ test('a thread a mochi started on another machine whose answer was lost comes ba
   const id = pc.core.journal.listThreads().find(t => t.title === 'Sort')!.id;
   expect(desk.core.workforce.group.desk(agent())).toEqual([]);
 
+  pc.core.coordination.request = forward;
   // A lease sync that does not list it keeps it watched there, and the desk takes it back.
   await desk.core.workforce.group.sync(pcId);
   expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toContain(id);

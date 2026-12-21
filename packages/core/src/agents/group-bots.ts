@@ -183,7 +183,16 @@ export class GroupBots {
   #dropped(agentId: string): string[] { return (this.#core.journal.getSetting(`${DROPPED}${agentId}`) as string[] | undefined) ?? []; }
   #writeDropped(agentId: string, keys: string[]): void {
     if (keys.length === 0) this.#core.journal.deleteSetting(`${DROPPED}${agentId}`);
-    else this.#core.journal.setSetting(`${DROPPED}${agentId}`, keys.slice(-200));
+    else {
+      const counts = new Map<string, number>();
+      const kept = keys.toReversed().filter(key => {
+        const machine = key.split('/')[0]!;
+        const count = (counts.get(machine) ?? 0) + 1;
+        counts.set(machine, count);
+        return count <= 200;
+      });
+      this.#core.journal.setSetting(`${DROPPED}${agentId}`, kept.reverse());
+    }
   }
 
   #follow(agentId: string, peer: CoordinationPeer, row: ProjectThreadRow, origin: AgentWatch['origin'] = 'followed', revision?: number): void {
@@ -268,11 +277,12 @@ export class GroupBots {
         dirty = notify = true;
         continue;
       }
-      const next = { ...row, machine: follow.row.machine };
+      // A hidden row says nothing about archive state. Retain the last visible state and its age.
+      const next = { ...row, archived: row.projectId === null ? follow.row.archived : row.archived, machine: follow.row.machine };
       const changed = JSON.stringify(follow.row) !== JSON.stringify(next);
       if (!changed && revision === undefined) continue;
       // A repeated snapshot does not extend an archived thread's time on the desk.
-      const seenAt = changed && !(follow.row.archived && row.archived) ? Date.now() : follow.seenAt;
+      const seenAt = changed && !(follow.row.archived && next.archived) ? Date.now() : follow.seenAt;
       follows[key] = { ...follow, row: next, revision: revision ?? follow.revision, seenAt };
       dirty = true;
       notify ||= changed;
@@ -522,8 +532,9 @@ export class GroupBots {
     const agent = this.#store.records.find('profile', event.agentId);
     if (!agent || !this.reaches(agent, peer.coreId)) return;
     this.#applyRows(peer.coreId, agent.id, [{ row, purged: event.kind === 'row' && event.purged === true }], revision);
-    if (event.kind === 'row' || agent.status !== 'active' || row.projectId === null) return;
+    if (agent.status !== 'active' || row.projectId === null) return;
     if (event.started === true) this.#adopt(peer, agent.id, row, revision);
+    if (event.kind === 'row') return;
     const machine = machineArg(this.#core, peer);
     const ref = `${machine}/${row.id}`;
     // A message alone leaves a fact for a routine. Only an explicit follow wakes the mochi.
@@ -576,7 +587,7 @@ export class GroupBots {
       }
       const follow = (row: ProjectThreadRow, origin: AgentWatch['origin']) => {
         // An unwatch while this request was in flight wins over its answer.
-        if (pending.removed.has(row.id)) return;
+        if (pending.removed.has(row.id) || (!lease.dropped?.includes(row.id) && this.#dropped(agent.id).includes(`${peer.coreId}/${row.id}`))) return;
         this.#follow(agent.id, peer, row, origin, revision);
       };
       return { agent, peer, result, revision, follow };
@@ -698,7 +709,7 @@ export class GroupBots {
     const job = (async () => {
       const { result, follow } = await this.#ask(threadId, machineArg(this.#core, peer), 'agent.spawn', 'bot.start', { ...start }, startWords(peer));
       if (result && typeof result === 'object' && 'withdrawn' in result && result.withdrawn === true) {
-        throw unavailable(`The thread already started on ${peer.name} before access changed. Do not start it again.`, { field: 'machine', started: true });
+        throw refused(`The thread already started on ${peer.name} before access changed. Do not start it again.`, { field: 'machine', started: true });
       }
       const spawned = result as (AgentSpawn & { row?: unknown }) | null;
       const row = rowOf(spawned?.row);

@@ -260,6 +260,11 @@ test('after a day on the desk an archived thread stays hidden but can still reop
   desk.core.journal.setSetting(key, follows);
   await group.sync(pcId);
   expect(group.desk(agent())).toEqual([]);
+  pc.core.projects.archive(accounts.id, true);
+  await group.sync(pcId);
+  pc.core.projects.archive(accounts.id, false);
+  await group.sync(pcId);
+  expect(group.desk(agent())).toEqual([]);
   pc.core.threads.archive(ledger, false);
   await pc.core.workforce.groupHost.flush(deskId);
   await waitFor(() => group.urgent(agent().id, `${pcId}/${accounts.id}/${ledger}`), 3_000);
@@ -312,7 +317,7 @@ test('a project archived while groupBots is off notifies the desk when reopened'
 }, 30_000);
 
 test('a project withdrawn after starting reports completion without exposing the thread', async () => {
-  const { desk, pc, pcId, self, notes } = await setup();
+  const { desk, pc, pcId, deskId, self, notes, agent } = await setup();
   await pc.core.settings.set({ groupBots: true });
   const group = desk.core.workforce.group;
   const peer = desk.core.group.peers().find(p => p.coreId === pcId)!;
@@ -329,7 +334,43 @@ test('a project withdrawn after starting reports completion without exposing the
   }));
   expect(error).toThrow('already started');
   expect(error).not.toThrow('Private');
-  expect(pc.core.journal.listThreads(notes.id).filter(t => t.title === 'Private')).toHaveLength(1);
+  const made = pc.core.journal.listThreads(notes.id).filter(t => t.title === 'Private');
+  expect(made).toHaveLength(1);
+  const id = made[0]!.id;
+  await waitFor(() => pc.core.journal.lastTurn(id)?.status === 'done');
+  expect(group.desk(agent())).toEqual([]);
+  pc.core.projects.archive(notes.id, false);
+  await pc.core.workforce.groupHost.flush(deskId);
+  await waitFor(() => group.desk(agent()).some(w => w.threadId === id && w.origin === 'started'), 3_000);
+}, 30_000);
+
+test('unconfirmed subscriptions survive a lease sync during an undoable deletion', async () => {
+  const { desk, pc, pcOwner, deskId, pcId, ledger, letter, agent } = await setup();
+  const group = desk.core.workforce.group;
+  await pc.core.settings.set({ groupBots: true });
+  await group.sync(pcId);
+  const host = pc.core.workforce.groupHost;
+  const lease = host.leases(deskId)[agent().id]!;
+  pc.core.journal.setSetting(`group-bots:lease:${deskId}`, { [agent().id]: {
+    ...lease, watched: [ledger], started: [ledger], touched: [letter], pendingTouches: [{ id: letter, until: Date.now() + 60_000 }],
+  } });
+  for (const threadId of [ledger, letter]) await pcOwner.call('threads.remove', { threadId });
+  await group.sync(pcId);
+  expect(host.leases(deskId)[agent().id]).toMatchObject({ watched: [ledger], started: [ledger], touched: [letter] });
+  for (const threadId of [ledger, letter]) await pcOwner.call('threads.restore', { threadId });
+  await group.sync(pcId);
+  expect(group.desk(agent())).toMatchObject([{ threadId: ledger, origin: 'started' }]);
+}, 30_000);
+
+test('unwatches on a second machine never displace withdrawals on the first', async () => {
+  const { desk, pc, pcId, deskId, ledger, agent } = await setup();
+  const group = desk.core.workforce.group;
+  await pc.core.settings.set({ groupBots: true });
+  const key = `group-bots:dropped:${agent().id}`;
+  desk.core.journal.setSetting(key, [`${pcId}/${ledger}`, ...Array.from({ length: 199 }, (_, i) => `other/thread-${i}`)]);
+  group.unfollow(agent().id, 'other', 'last');
+  await group.sync(pcId);
+  expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.dropped).toEqual([ledger]);
 }, 30_000);
 
 test('the oldest archive gives way to a fresh watch when the lease is full', async () => {

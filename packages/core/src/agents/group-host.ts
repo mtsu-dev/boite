@@ -294,9 +294,9 @@ export class GroupBotHost {
 
   /** A lease the bot's core sent, still watching the threads it started here that the bot does not list yet. */
   #kept(saved: BotLease | undefined, sent: BotLease): BotLease {
-    const started = (saved?.started ?? []).filter(id => !sent.watched.includes(id) && !(sent.dropped ?? []).includes(id) && this.#core.journal.getThread(id) !== null);
+    const started = (saved?.started ?? []).filter(id => !sent.watched.includes(id) && !(sent.dropped ?? []).includes(id) && !this.#purged(id));
     const unconfirmed = sent.all && saved?.pendingTouches?.filter(({ id }) => !sent.watched.includes(id) && !sent.touched?.includes(id)
-      && !sent.dropped?.includes(id) && this.#core.journal.getThread(id) !== null);
+      && !sent.dropped?.includes(id) && !this.#purged(id));
     return {
       ...sent,
       ...(started.length ? { watched: [...sent.watched, ...started].slice(-200), started } : {}),
@@ -702,8 +702,9 @@ export class GroupBotHost {
         ...(!thread && this.#purged(id) ? { purged: true } : {}) };
     }
     if (thread.archived && event.kind !== 'row') return null;
-    const { purged: _purged, ...current } = event;
-    return { ...current, row: this.#core.workforce.projects.row(thread) };
+    // A restore may be the first visible row after a lost or redacted start receipt.
+    const { purged: _purged, started: _started, ...current } = event;
+    return { ...current, row: this.#core.workforce.projects.row(thread), ...(lease.started?.includes(id) ? { started: true } : {}) };
   }
 
   /** Sends what waits for a machine; it stays until that machine took it, and is tried again later when it is away. */
