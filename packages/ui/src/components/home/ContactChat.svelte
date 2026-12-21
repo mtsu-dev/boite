@@ -99,6 +99,12 @@
   /** Close enough to the top that the reader wants what came before. */
   const EARLIER_REACH = 80;
 
+  function reachTop() {
+    // The browser scrolls the button into view when the keyboard reaches it: only a press loads then.
+    if (!log || log.scrollTop >= EARLIER_REACH || log.querySelector('.earlier:focus-visible')) return;
+    void loadEarlier();
+  }
+
   async function read(older: boolean) {
     // A send may complete after a topic switch. Never mark a hidden inbox read.
     if (closed) return;
@@ -253,8 +259,8 @@
       current.attempt = undefined;
       current.text = '';
       current.mention = false;
-      await load();
-      if (log) log.scrollTop = log.scrollHeight;
+      // The composer is free as soon as the core took the message, whatever read is still ahead.
+      void load().then(() => { if (log) log.scrollTop = log.scrollHeight; });
     } catch (e) { error = errorText(e); }
     finally { current.busy = false; await tick(); field?.focus({ preventScroll: true }); }
   }
@@ -290,12 +296,9 @@
   const retry = $derived(draft.attempt?.message.text === draft.text.trim() && draft.attempt.explicit === draft.mention
     ? draft.attempt.message : undefined);
   const calling = $derived(retry ? retry.chat === 'mention' : shared && (draft.mention || mentions(draft.text)));
-  /** The last delivered mention their Operator has not answered yet: Delivered alone would read as nothing left to come. */
-  const awaited = $derived.by(() => {
-    if (!shared || !contact.bot) return undefined;
-    const last = rows.findLast(row => row.chat === 'mention' ? row.direction === 'out' && row.status === 'delivered' : row.chat === 'operator' && row.direction === 'in');
-    return last?.chat === 'mention' ? last.seq : undefined;
-  });
+  /** Their Operator's latest answer. A delivered mention after it still waits: Delivered alone would read as nothing left to come. */
+  const answered = $derived(rows.findLast(row => row.chat === 'operator' && row.direction === 'in')?.seq ?? 0);
+  const waits = (row: Row) => shared && !!contact.bot && row.chat === 'mention' && row.seq > answered;
   const operatorName = $derived(fill(labels.operator.theirs, { name: contact.name }));
   const prompt = $derived(calling ? fill(labels.operator.ask, { name: contact.name }) : target);
 
@@ -346,7 +349,7 @@
         <span>{shared ? fill(labels.operator.shared, { name: contact.name }) : labels.operator.fallback}{#if rows.some(row => !row.chat)} {labels.operator.sharedLegacy}{/if}</span>
       </p>
     {/if}
-    <div class="history" bind:this={log} role="log" aria-label={target} onscroll={event => { if (event.currentTarget.scrollTop < EARLIER_REACH) void loadEarlier(); }}>
+    <div class="history" bind:this={log} role="log" aria-label={target} onscroll={reachTop}>
       {#if more}<button type="button" class="ghost earlier" aria-busy={earlier} onclick={() => void loadEarlier()}>{labels.earlier}</button>{/if}
       {#each rows as row (row.direction + row.id)}
         <!-- Handed to the contact's core, whose receipt the dropped link lost: it may have arrived. -->
@@ -364,7 +367,7 @@
             <time datetime={new Date(row.at).toISOString()}>{clockTime(row.at, now)}</time>
             {#if row.direction === 'out'}
               {#if status === 'delivered'}<CheckCheck size={14} />{:else if failed}<CircleAlert size={13} />{:else if status !== 'cancelled'}<Clock size={12} />{/if}
-              {row.inboxFull ? labels.status.inboxFull : row.seq === awaited ? labels.operator.waiting : labels.status[status]}
+              {row.inboxFull ? labels.status.inboxFull : status === 'delivered' && waits(row) ? labels.operator.waiting : labels.status[status]}
               {#if row.status === 'pending'}<button class="ghost" type="button" onclick={() => void cancel(row.id)}>{labels.stop}</button>{/if}
             {:else if operator && supported && shared && contact.bot}
               <button class="ghost reply" type="button" title={fill(labels.operator.replyTip, { name: contact.name })} onclick={replyToOperator} data-testid="contact-operator-reply"><Reply size={13} aria-hidden="true" />{labels.operator.reply}</button>

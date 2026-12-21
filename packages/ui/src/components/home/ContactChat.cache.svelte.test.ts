@@ -394,3 +394,25 @@ test('a failed read leaves the reason a send was refused', async ({ ready }) => 
   await settle();
   expect(alert()).toBe(refused);
 });
+
+test('the composer is free once the core took the message, even behind an earlier page still loading', async ({ ready }) => {
+  const { client, open } = await opened(ready);
+  const all = Array.from({ length: 60 }, (_, index) => note(index + 1));
+  inboxOf(client, all);
+  open();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(40); });
+  await settle();
+  const held = inboxOf(client, all, { hold: new Promise(() => {}) });
+  history().scrollTop = 20;
+  history().dispatchEvent(new Event('scroll'));
+  await settle();
+  expect(held.reads).toEqual([{ before: 21 }]);
+  const field = chat().querySelector('textarea')!;
+  field.value = 'Hello';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  chat().querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+  await vi.waitFor(() => { flushSync(); expect(field.value).toBe(''); });
+  await settle();
+  expect(field.readOnly).toBe(false);
+});

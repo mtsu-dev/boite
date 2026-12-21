@@ -366,9 +366,15 @@ test('a delivered mention says it waits for their Operator until that Operator a
   expect(stamp(), 'a later mention that never left changes nothing').toContain(labels.operator.waiting);
 
   await unmount(component!, { outro: false });
-  messages.push({ seq: 4, id: 'op-1', direction: 'in', text: 'Started.', at, status: 'delivered', chat: 'operator' });
+  messages.push({ ...asked, seq: 4, id: 'ask-3' });
   open();
   await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(4); });
+  expect(stamp(), 'a second mention leaves the first one waiting too').toContain(labels.operator.waiting);
+
+  await unmount(component!, { outro: false });
+  messages.push({ seq: 5, id: 'op-1', direction: 'in', text: 'Started.', at, status: 'delivered', chat: 'operator' });
+  open();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(5); });
   expect(stamp()).toContain(labels.status.delivered);
   expect(stamp()).not.toContain(labels.operator.waiting);
 });
