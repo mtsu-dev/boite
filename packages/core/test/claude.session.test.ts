@@ -648,12 +648,42 @@ describe('claude driver', () => {
    * The Stop hook as CLI 2.1.325 calls it: `session_crons` lists the jobs
    * CronCreate, ScheduleWakeup and `/loop` armed inside the process.
    */
-  const stopHook = (fake: FakeQuery, sessionId: string, crons: unknown[]): Promise<unknown> => {
+  const stopHook = (fake: FakeQuery, sessionId: string, crons: unknown[], answer = '', active = false): Promise<unknown> => {
     const callback = calls[queries.indexOf(fake)]!.options.hooks?.Stop?.[0]?.hooks[0];
     if (callback === undefined) return Promise.resolve('no hook');
-    return callback({ hook_event_name: 'Stop', session_id: sessionId, transcript_path: '', cwd: harness.dataDir, stop_hook_active: false,
+    return callback({ hook_event_name: 'Stop', session_id: sessionId, transcript_path: '', cwd: harness.dataDir, stop_hook_active: active, last_assistant_message: answer,
       background_tasks: [], session_crons: crons } as never, undefined, { signal: new AbortController().signal });
   };
+  test.each(['path', 'file URI'])('an outside screenshot (%s) gets one chance to be attached before Claude finishes', async format => {
+    harness.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
+    const { client, threadId } = await openClaudeThread();
+    const session = 'sess-screens';
+    await client.call('threads.update', { threadId, model: 'claude-opus-5', effort: 'low' });
+    scripted(fake => fake.emit(init(session)));
+    const { finished } = await startTurn(client, threadId, 'Show the screenshots');
+    await waitFor(() => calls[0]?.prompts.length === 1);
+    const fake = queries[0]!;
+    const stop = (text: string, active = false) => stopHook(fake, session, [], text, active);
+    fake.emit(assistant(session, [{ type: 'text', text: 'Preparing the screenshots.' }]));
+    await waitFor(() => harness.core.threads.require(threadId).sessionId === session);
+    const updated = await client.call('threads.update', { threadId, effort: 'high' });
+    await waitFor(() => harness.core.journal.lastTurn(threadId)?.execution?.selectionVersion === updated.selectionVersion);
+    const outside = format === 'path' ? join(harness.dataDir, '..', 'scratch', 'desktop-208.png') : 'file:///tmp/desktop-208.png';
+    const line = `![Desktop](${outside})`;
+    const valid = [`![Panel](${join(harness.dataDir, 'panel.png')})`, '![](https://example.org/a.png)', '![](//server/share/a.png)', '```md', line, '```'].join('\n');
+    expect(await stop(valid)).toEqual({});
+    writeFileSync(join(harness.dataDir, 'attached.png'), 'sent');
+    await client.call('artifacts.publish', { threadId, path: 'attached.png' });
+    expect(await stop(`![Published](${join(harness.dataDir, '..', 'scratch', 'attached.png')})`)).toEqual({});
+    expect(await stop(line, true)).toEqual({});
+    const decision = await stop(line);
+    expect(decision).toMatchObject({ decision: 'block', reason: expect.stringContaining('boite attach') });
+    expect(JSON.stringify(decision)).not.toContain(outside);
+    expect(await stop(line)).toEqual({});
+    fake.emit(success(session));
+    expect((await finished).status).toBe('done');
+  });
+
   const cron = { id: 'cron-1', schedule: '*/5 * * * *', recurring: true, prompt: 'check the build' };
   const ended = (index: number): boolean => (queries[index] as unknown as { ended: boolean }).ended;
 
