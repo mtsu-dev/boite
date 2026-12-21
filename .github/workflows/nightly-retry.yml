@@ -3,8 +3,9 @@ name: boite (de nuit) retry
 # Reruns the failed jobs of a failed nightly when GitHub or a registry failed
 # them, not the code: a job no hosted runner picked up (macOS x64 on 2026-11-08,
 # 11-10, 11-12 and 11-16, ended cancelled with that annotation), or a failed
-# step whose dependency download a registry refused with 429 (Maven Central on
-# 2026-11-16). scripts/ci/nightly-retry.ts decides: it reruns attempts 1 and 2
+# step a registry failed: a 429 (Maven Central on 2026-11-16), a server error, a
+# lost connection, or an artifact it could not find and serves again
+# (plugins.gradle.org on 2026-12-21). scripts/ci/nightly-retry.ts decides: it reruns attempts 1 and 2
 # only, drops an event older than the run's current attempt, and never reruns a
 # dry run, an ordinary cancel or a real step failure. workflow_run runs this
 # file from main, never the failed run's code, and no pull request reports its
