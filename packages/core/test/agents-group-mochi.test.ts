@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentProfile } from '@boite/contracts';
+import { LEASES_BYTES, LEASES_MAX, leasesOf, type BotLease } from '../src/agents/group-host.ts';
 import { connect } from '../src/client.ts';
 import { makeAgent } from './agent-fixture.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -9,6 +10,7 @@ import { thrown } from './settle.ts';
 
 /* A personal mochi of one machine looks after every active project of another machine of the same owner's group, with no attribution. */
 
+const draftOf = ({ id: _id, revision: _revision, createdAt: _createdAt, updatedAt: _updatedAt, ...value }: AgentProfile) => value;
 const cores: TestCore[] = [];
 afterEach(async () => { for (const h of cores.splice(0)) await h.stop(); });
 
@@ -518,6 +520,75 @@ test('a letter to another machine and its follow commit together, and a retry re
   await group.sync(pcId);
   expect(lease().touched ?? []).not.toContain(ledger);
   expect(group.desk(agent())).toEqual([]);
+}, 30_000);
+
+test('an archived mochi keeps its remote desk for its return, and a merge undone gives each mochi its own back', async () => {
+  const { desk, pc, owner, pcId, deskId, notes, letter, ledger, agent, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  const records = desk.core.workforce.records;
+  const ids = (agentId: string) => group.desk(records.get('profile', agentId)).map(entry => entry.threadId).sort();
+  const watched = (agentId: string) => pc.core.workforce.groupHost.leases(deskId)[agentId]?.watched;
+  await group.watch(agent(), machine, ledger, true);
+  await group.sync(pcId);
+  expect(watched(agent().id)).toEqual([ledger]);
+
+  await owner.call('agents.profile.save', { id: agent().id, expectedRevision: agent().revision, value: { ...draftOf(agent()), status: 'archived' } });
+  await group.sync(pcId);
+  expect(group.desk(agent())).toEqual([]);
+  expect(watched(agent().id)).toBeUndefined();
+  await owner.call('agents.profile.save', { id: agent().id, expectedRevision: agent().revision, value: { ...draftOf(agent()), status: 'active' } });
+  await group.sync(pcId);
+  expect(ids(agent().id)).toEqual([ledger]);
+  expect(watched(agent().id)).toEqual([ledger]);
+
+  const bob = (await makeAgent(desk, owner, { name: 'Bob' })).agent.id;
+  await group.watch(records.get('profile', bob), machine, letter, true);
+  const merged = (await owner.call('agents.merge', { agentIds: [agent().id, bob], into: agent().id, name: 'Both' })).agentId;
+  expect(ids(merged)).toEqual([letter, ledger].sort());
+  const later = (await pc.core.threads.create({ projectId: notes.id, providerId: 'echo', accountId: pc.core.threads.require(letter).accountId, title: 'Later' })).id;
+  await group.watch(records.get('profile', merged), machine, later, true);
+  await group.sync(pcId);
+  expect(watched(merged)!.toSorted()).toEqual([letter, ledger, later].sort());
+
+  await owner.call('agents.merge.undo', { agentId: merged });
+  await group.sync(pcId);
+  expect(ids(agent().id)).toEqual([ledger, later].sort());
+  expect(ids(bob)).toEqual([letter]);
+  expect(watched(agent().id)!.toSorted()).toEqual([ledger, later].sort());
+  expect(watched(bob)).toEqual([letter]);
+  expect(watched(merged)).toBeUndefined();
+}, 30_000);
+
+test('more than 50 mochis hold a lease on one machine, those that follow threads there first', async () => {
+  const { desk, pc, pcId, deskId, ledger, agent, machine } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  await group.watch(agent(), machine, ledger, true);
+  const records = desk.core.workforce.records;
+  const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, ...profile } = agent();
+  const session = desk.core.workforce.sessionOf(agent().id)!;
+  const { id: _session, revision: _sessionRevision, createdAt: _sessionCreated, updatedAt: _sessionUpdated, ...kept } = session;
+  for (let i = 0; i < LEASES_MAX; i++) {
+    const made = records.create('profile', { ...profile, name: `Mochi ${i}` });
+    records.create('session', { ...kept, agentId: made.id, threadId: `thr_mochi${i}` });
+  }
+  await group.sync(pcId);
+  expect(group.unreachable(pcId)).toBeNull();
+  const leases = pc.core.workforce.groupHost.leases(deskId);
+  expect(Object.keys(leases)).toHaveLength(LEASES_MAX);
+  expect(leases[agent().id]?.watched).toEqual([ledger]);
+
+  // Full windows on many mochis: what is left out keeps the request under the body the other machine accepts.
+  const ids = (prefix: string) => Array.from({ length: 200 }, (_, i) => `thr_${prefix}${String(i).padStart(18, '0')}`);
+  const v = Date.now() + 60_000;
+  const full = Array.from({ length: 30 }, (_, i): BotLease => ({ agentId: `agt_full${i}`, threadId: `thr_full${i}`, name: `Full ${i}`, projectIds: [], all: true, watched: ids('w'), touched: ids('t'), dropped: ids('d'), droppedAt: ids('d').map(() => v), v }));
+  const fit = leasesOf(full);
+  expect(fit.length).toBeGreaterThan(1);
+  expect(fit.length).toBeLessThan(full.length);
+  expect(Buffer.byteLength(JSON.stringify(fit))).toBeGreaterThan(LEASES_BYTES * 0.8);
+  await desk.core.coordination.request(desk.core.group.peers().find(peer => peer.coreId === pcId)!, 'bot.lease', { v, leases: fit });
+  expect(Object.keys(pc.core.workforce.groupHost.leases(deskId))).toHaveLength(fit.length);
 }, 30_000);
 
 test('a mochi delegates to another machine only with an explicit project there, checked by that machine against groupBots and groupThreads', async () => {

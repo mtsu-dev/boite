@@ -1283,6 +1283,12 @@ request came with, and each unwatch its own (`droppedAt`), so the later of the
 two wins even when the answer to the letter was lost. Legacy leases remain
 restricted to their original project ids.
 
+One request carries at most 200 leases (`LEASES_MAX`) and half the body a
+member accepts (`LEASES_BYTES`), which leaves room for the seal. Mochis that follow threads there go first. The core logs how
+many it left out; those still reach the machine, since each of their requests
+carries its own lease. Archiving a mochi withdraws its lease and keeps its
+follows, so restoring it brings its remote desk back.
+
 Use `boite thread new <machine>/<project> <brief>` for a conversation.
 Address it as `<machine>/<thread-id>`. Use `boite mochi watch` or `unwatch`
 to change which conversations wake the mochi. Sending a message alone
@@ -2525,7 +2531,8 @@ restored by hand (`restored`), the merged one went into another merge
 (`merged-again`), or it is busy, waits on the user or moves (`busy`). Otherwise one transaction gives each
 old mochi back its status, its triggers with their switch, its mailboxes, its
 remote accesses under their names and its entrusted threads. What the merged
-mochi took on since (a trigger, a mailbox, a remote access, an entrusted thread, a desk row) and every fact still
+mochi took on since (a trigger, a mailbox, a remote access, an entrusted thread, a desk row, a
+follow on another machine) and every fact still
 waiting for it go to `into`, except a Mail trigger, which stays with the
 mailbox it reads. The merged
 mochi is archived with its brain and conversation, `undoneAt` is set and
@@ -2585,7 +2592,8 @@ own models (Claude's descriptor names none), ensure and reset read that list
 first when nothing has read it since the core started. Its row and header carry a Built-in badge. Its domain and instructions
 are Boite's: the settings show them read-only, `agents.profile.save` and
 setting cards refuse a change to them, and a new Boite version rewrites them
-in place. The owner renames it, picks its robot, model, effort and permission
+in place. It adds no projects: its settings hide `addProjects` and a card
+refuses it. The owner renames it, picks its robot, model, effort and permission
 mode, and pauses it. Reset (`agents.builtin.reset`)
 archives its thread and starts a new one, empties its memory, removes its
 routines and gives back its default name, robot and route (or the route the

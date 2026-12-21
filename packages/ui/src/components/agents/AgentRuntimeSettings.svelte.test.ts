@@ -166,6 +166,18 @@ test('the add projects switch starts off, saves on with the engine settings, and
   expect((await client.call('agents.runtime.get', { agentId: agent().id })).addProjects).toBe(true);
 });
 
+test('a built-in mochi has no add projects switch, only the rest of the engine settings', async () => {
+  const { client, view } = await open();
+  const builtin = await client.call('agents.builtin.ensure', { kind: 'contacts' });
+  await view.refresh();
+  document.body.innerHTML = '';
+  const card = mount(AgentRuntimeSettings, { target: document.body, props: { view, agent: builtin } });
+  await idle();
+  expect(document.querySelector('[data-testid=agent-auto-memory]')).not.toBeNull();
+  expect(document.querySelector('[data-testid=agent-add-projects]')).toBeNull();
+  await unmount(card);
+});
+
 test('the mochi\'s model reads as its model, with no word of a default, and its picker still changes it', async () => {
   const { client, agent } = await open();
   const heading = document.querySelector<HTMLElement>('[data-testid=agent-runtime] h2')!;

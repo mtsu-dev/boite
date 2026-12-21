@@ -391,6 +391,7 @@ export class ThreadSpawns {
     if (caller.agentSessionId || caller.projectId === null) {
       const bot = workforce.projects.botOf(threadId);
       if (bot === null) throw refused('this thread has no project and is no mochi\'s own conversation: it cannot add projects', { threadId, field: 'threadId', expected: 'a conversation thread' });
+      if (bot.builtin !== undefined) throw refused(`${bot.name} is a built-in mochi: it adds no projects`, { threadId, field: 'threadId', expected: 'a personal mochi' });
       if (workforce.resident.config(bot.id).addProjects !== true) {
         throw refused(`the owner has not let ${bot.name} add projects; ask with boite settings mochi request addProjects true --why <reason>`, { threadId, field: 'addProjects', expected: true });
       }

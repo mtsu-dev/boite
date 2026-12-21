@@ -206,7 +206,9 @@
 
     <fieldset class="card" disabled={locked}>
       <h2>{labels.engine}<SaveStatus {save} at="engine" /></h2>
-      <label class="switch-row"><span class="text">{labels.addProjects}<span class="hint">{labels.addProjectsHint}</span></span><input type="checkbox" role="switch" checked={config.addProjects === true} onchange={event => { if (config) { config.addProjects = event.currentTarget.checked; save.change('engine'); } }} data-testid="agent-add-projects" /></label>
+      {#if agent.builtin === undefined}
+        <label class="switch-row"><span class="text">{labels.addProjects}<span class="hint">{labels.addProjectsHint}</span></span><input type="checkbox" role="switch" checked={config.addProjects === true} onchange={event => { if (config) { config.addProjects = event.currentTarget.checked; save.change('engine'); } }} data-testid="agent-add-projects" /></label>
+      {/if}
       <!-- Missing on configurations saved before it existed: on. -->
       <label class="switch-row"><span class="text">{labels.autoMemory}<span class="hint">{labels.autoMemoryHint}</span></span><input type="checkbox" role="switch" checked={config.autoMemory !== false} onchange={event => { if (config) { config.autoMemory = event.currentTarget.checked; save.change('engine'); } }} data-testid="agent-auto-memory" /></label>
       <!-- Blank is no cap: the user's own messages always run, only its wakes stop for the day. -->

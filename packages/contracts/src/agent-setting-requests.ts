@@ -258,13 +258,14 @@ function aloneLine(raw: unknown, ctx: AgentSettingContext): Checked<string[]> {
 
 /**
  * Why no card may change this key of a built-in bot (`AgentProfile.builtin`),
- * or null: its domain and instructions are Boite's, and it is never archived,
- * only reset. The core's save refuses the same with the same words.
+ * or null: its domain and instructions are Boite's, it adds no projects, and it
+ * is never archived, only reset. The core's save refuses the same with the same words.
  */
 export function builtinSettingRefusal(profile: Pick<AgentProfile, 'builtin'>, key: AgentSettingKey, value: unknown): string | null {
   if (profile.builtin === undefined) return null;
   if (key === 'domain') return 'domain: a built-in mochi\'s domain is Boite\'s; reset it instead';
   if (key === 'instructions') return 'instructions: a built-in mochi\'s instructions are Boite\'s; reset it instead';
+  if (key === 'addProjects') return 'addProjects: a built-in mochi adds no projects';
   if (key === 'status' && value === 'archived') return 'status: a built-in mochi is never archived; pause or reset it';
   return null;
 }

@@ -36,6 +36,7 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
         bot = owner === null ? null : ctx.agents.profileOf(owner);
         if (bot?.status === 'archived') bot = null;
         if (bot === null) throw refuse('this thread has no project and is no mochi\'s own conversation: it cannot add projects', { threadId: caller.id, field: 'threadId' });
+        if (bot.builtin !== undefined) throw refuse(`${bot.name} is a built-in mochi: it adds no projects`, { threadId: caller.id, field: 'threadId', expected: 'a personal mochi' });
         if (ctx.agents.configOf(bot.id).addProjects !== true) {
           throw refuse(`the owner has not let ${bot.name} add projects; ask with boite settings mochi request addProjects true --why <reason>`, { threadId: caller.id, field: 'addProjects', expected: true });
         }

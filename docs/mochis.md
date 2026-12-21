@@ -504,7 +504,7 @@ mochi never sees your password.
 | Setting | What it does |
 | --- | --- |
 | Daily budget for its own wakes, in dollars | Past it, routines and events wait until tomorrow. Your messages always run |
-| Add projects | Lets it register an existing local folder as a project. Off until you allow it |
+| Add projects | Lets it register an existing local folder as a project. Off until you allow it. The Contacts mochi does not have it |
 | Allow subagents | Lets it hand work to [subagents](subagents.md), on the models listed under Subagent models |
 | Pause | No routine or event wakes it. You can still write to it |
 | Pause every mochi | The same for every mochi on this machine |

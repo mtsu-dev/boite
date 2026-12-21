@@ -77,6 +77,10 @@ export function nextBotVersion(core: Core): number {
 }
 
 export const DESK_PAGE = 500;
+/** The most mochis of one machine another machine keeps a lease for. */
+export const LEASES_MAX = 200;
+/** Their bytes in one request: sealed, they stay under the body a member accepts. */
+export const LEASES_BYTES = Math.floor(MAX_BODY / 2);
 interface DeskPage {
   revision: number;
   deskCursor?: string;
@@ -119,6 +123,20 @@ export function batchOf(events: BotEvent[]): BotEvent[] {
     size += bytes;
   }
   return batch;
+}
+/** The leases one request carries: those that follow threads there first, within `LEASES_MAX` and `LEASES_BYTES`. */
+export function leasesOf(leases: BotLease[]): BotLease[] {
+  const follows = (lease: BotLease): number => subscriptions(lease).length > 0 ? 1 : 0;
+  const kept: BotLease[] = [];
+  let size = 0;
+  for (const lease of leases.toSorted((a, b) => follows(b) - follows(a))) {
+    const bytes = Buffer.byteLength(JSON.stringify(lease));
+    if (kept.length >= LEASES_MAX) break;
+    if (size + bytes > LEASES_BYTES) continue;
+    kept.push(lease);
+    size += bytes;
+  }
+  return kept;
 }
 const textOf = (value: unknown, field: string, max: number): string => {
   if (typeof value !== 'string' || value.length === 0 || value.length > max) throw invalidParams(`${field}: expected 1 to ${max} characters`);
@@ -516,7 +534,7 @@ export class GroupBotHost {
       const cursor = textOf(raw.deskCursor, 'bot.lease.deskCursor', 128);
       return this.#page(Object.values(this.leases(peer.coreId)), cursor);
     }
-    if (!Array.isArray(raw.leases) || raw.leases.length > 50) throw invalidParams('bot.lease.leases: expected at most 50 leases');
+    if (!Array.isArray(raw.leases) || raw.leases.length > LEASES_MAX) throw invalidParams(`bot.lease.leases: expected at most ${LEASES_MAX} leases`);
     const sent = raw.leases.map((entry, index) => checkLease(entry, `bot.lease.leases[${index}]`));
     const saved = this.leases(peer.coreId);
     const next: Record<string, BotLease> = {};

@@ -4,12 +4,13 @@ import { pathKey } from './checks';
 import type { FakeContext } from './context';
 
 /**
- * The checkout a subagent runs in. A mochi's runs in the mochi's own folder unless it names an active project, any of
- * them but drafts; an ordinary thread's stays in its own project.
+ * The checkout a subagent runs in, by the core's rule (`delegation/projects.ts`). A personal mochi's runs in the mochi's
+ * own folder unless it names an active project, any of them but drafts; an ordinary thread's stays in its own project.
  */
 export function delegationProject(ctx: FakeContext, parent: Thread, wanted?: string): Thread {
   if (wanted === undefined) return parent;
-  const agent = ctx.agents.ownerOf(parent.id) !== null;
+  const owner = ctx.agents.ownerOf(parent.id);
+  const agent = owner === null ? null : ctx.agents.profileOf(owner);
   if (typeof wanted !== 'string' || !wanted.trim()) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'project: expected a project id, name or path' });
   const query = wanted.trim();
   const byId = ctx.projects.find(entry => entry.id === query);
@@ -17,8 +18,13 @@ export function delegationProject(ctx: FakeContext, parent: Thread, wanted?: str
   const byName = ctx.projects.filter(entry => entry.name.toLowerCase() === query.toLowerCase());
   if (!byId && !byPath && byName.length > 1) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `project: ${byName.length} projects are named ${query}; name one by its id or folder` });
   const project = byId ?? byPath ?? byName[0];
-  if (!project || project.archived || project.kind === 'drafts' || (!agent && parent.projectId !== project.id)) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'project: expected an active project that is not drafts for a mochi, or this conversation\'s own project' });
+  if (!project) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `no project ${query} in Boite` });
+  if (agent === null) {
+    if (project.id !== parent.projectId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.project: ordinary conversations delegate only in their own project' });
+    return parent;
   }
-  return parent.projectId === null ? { ...parent, projectId: project.id, cwd: project.path, branch: null } : parent;
+  if (agent.builtin !== undefined || project.archived || project.kind === 'drafts') {
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `delegation.spawn.project: ${query} is unavailable to this mochi` });
+  }
+  return { ...parent, projectId: project.id, cwd: project.path, branch: null };
 }

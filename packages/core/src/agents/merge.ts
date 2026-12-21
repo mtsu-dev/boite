@@ -844,6 +844,7 @@ export class BotMerges {
       // What its desk took on since the merge goes to `into`; theirs were never changed.
       const gained = Object.entries(this.#store.projects.saved(agentId)).filter(([threadId]) => !record.follows.includes(threadId));
       if (gained.length) this.#store.projects.setSaved(record.into, { ...this.#store.projects.saved(record.into), ...Object.fromEntries(gained) });
+      this.#store.group.returnFollows(agentId, record.into, record.from.map(old => old.agentId));
       this.#core.agentRuntime.gather(record.into, [agentId]);
       this.#store.setStatus(records.get('profile', agentId), 'archived');
       for (const old of record.from) this.#core.journal.deleteSetting(`${MERGED_INTO}${old.agentId}`);

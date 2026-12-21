@@ -53,9 +53,30 @@ test('fake mochi subagent: its own folder by default, any named active project, 
   expect((await spawn('named', 'notes')).thread).toMatchObject({ projectId: 'p-notes', cwd: 'C:\\src\\notes' });
   const start = (project: string) => client.call('agent.spawn', { threadId, requestId: project, project, prompt: 'Check the notes' });
   expect((await start('notes')).thread.projectId).toBe('p-notes');
-  const drafts = (await client.call('projects.list', {})).find(project => project.kind === 'drafts');
-  if (drafts) await expect(spawn('drafts', drafts.id)).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  const drafts = await client.call('projects.drafts', {});
+  await expect(spawn('drafts', drafts.id)).rejects.toMatchObject({ code: RpcErrorCode.Refused });
   await client.call('projects.archive', { projectId: 'p-notes' });
   await expect(start('p-notes')).rejects.toThrow('open project');
   await expect(spawn('archived', 'p-notes')).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+});
+
+test('fake built-in mochi: no named project for its subagent, and no way to add one', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const bot = await client.call('agents.builtin.ensure', { kind: 'contacts' });
+  const { threadId } = await client.call('agents.open', { agentId: bot.id });
+  await client.settled();
+  await expect(client.call('delegation.spawn', { threadId, task: 'Inspect files', requestId: 'named', project: 'notes' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, message: expect.stringContaining('unavailable to this mochi') });
+  await expect(client.call('agents.settings.request', { threadId, key: 'addProjects', value: true, reason: 'A site' })).rejects.toThrow('addProjects: a built-in mochi adds no projects');
+  await expect(client.call('agent.addProject', { threadId, path: '/workspace/other' })).rejects.toThrow('is a built-in mochi: it adds no projects');
+});
+
+test('fake conversation in drafts: its subagent may name drafts, its own project, and no other', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const drafts = await client.call('projects.drafts', {});
+  const thread = await client.call('threads.create', { projectId: drafts.id, providerId: 'echo', accountId: 'a-echo', title: 'Loose idea' });
+  await client.call('turns.start', { threadId: thread.id, prompt: 'Think.' });
+  await client.settled();
+  const spawn = (project: string) => client.call('delegation.spawn', { threadId: thread.id, task: 'Inspect files', requestId: project, project });
+  expect((await spawn(drafts.id)).thread).toMatchObject({ projectId: drafts.id, cwd: thread.cwd });
+  await expect(spawn('notes')).rejects.toMatchObject({ code: RpcErrorCode.Refused });
 });

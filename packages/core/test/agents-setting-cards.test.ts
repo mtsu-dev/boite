@@ -75,6 +75,16 @@ test('addProjects stays a boolean card only the owner applies; turned off, the m
   expect(profile().projectIds ?? []).toEqual([]);
 });
 
+test('a built-in mochi never adds a project: no card asks for it and the refusal suggests none', async () => {
+  const { h, owner } = await setup();
+  const bot = await owner.call('agents.builtin.ensure', { kind: 'contacts' });
+  const threadId = h.core.workforce.builtinThread('contacts')!;
+  await waitFor(() => settled(h, threadId), 10_000);
+  expect(await thrown(owner.call('agents.settings.request', { threadId, key: 'addProjects', value: true, reason: 'A site.' }))).toThrow('addProjects: a built-in mochi adds no projects');
+  const refusal = await h.core.threads.spawns.addProject({ threadId, path: h.dataDir }).then(() => '', (error: Error) => error.message);
+  expect(refusal).toBe(`${bot.name} is a built-in mochi: it adds no projects`);
+});
+
 /** An echo driver that records every prompt per thread and answers in one line. */
 function recording(): Map<string, string[]> {
   const prompts = new Map<string, string[]>();

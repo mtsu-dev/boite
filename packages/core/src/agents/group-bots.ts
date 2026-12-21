@@ -15,7 +15,7 @@ import type { Core } from '../core.ts';
 import { PeerGone, PeerRefusal, type BotOperation } from '../coordination-wire.ts';
 import { invalidParams, messageOf, refused, RpcFailure, unavailable } from '../errors.ts';
 import { machineArg, memberNamed, type StartFields } from '../threads/group-spawn.ts';
-import { DESK_PAGE, GROUP_BOTS_OFF, nextBotVersion, OUTBOX_MAX, type BotEvent, type BotLease } from './group-host.ts';
+import { DESK_PAGE, GROUP_BOTS_OFF, LEASES_BYTES, LEASES_MAX, leasesOf, nextBotVersion, OUTBOX_MAX, type BotEvent, type BotLease } from './group-host.ts';
 import { QUESTION_GRACE_MS } from './projects.ts';
 import { NOTICE_BATCH_MS } from './runtime.ts';
 import { cutAnswer } from './wake-pace.ts';
@@ -143,7 +143,8 @@ export class GroupBots {
   profileChanged(previous: AgentProfile | null, saved: AgentProfile): void {
     const changed = !previous || previous.status !== saved.status || previous.builtin !== saved.builtin || previous.name !== saved.name;
     const follows = this.#follows(saved.id);
-    const kept = Object.fromEntries(Object.entries(follows).filter(([key]) => this.reaches(saved, key.split('/')[0]!)));
+    // An archived mochi keeps its desk for its return, or for the undo of the merge that archived it; its lease and rows stop meanwhile.
+    const kept = Object.fromEntries(Object.entries(follows).filter(([key]) => saved.builtin === undefined && this.#member(key.split('/')[0]!) !== null));
     if (Object.keys(kept).length !== Object.keys(follows).length) this.#writeFollows(saved.id, kept);
     if (changed) this.refreshLeases();
     this.#store.roster.changed(previous, saved);
@@ -181,6 +182,15 @@ export class GroupBots {
       for (const [key, follow] of Object.entries(this.#follows(id))) if ((gathered[key]?.at ?? -1) < follow.at) gathered[key] = follow;
     }
     if (Object.keys(gathered).length) this.#writeFollows(agentId, gathered);
+  }
+  /** A merge undone: what the merged bot followed that none of `olds` did goes to `into`; theirs were never changed. */
+  returnFollows(agentId: string, into: string, olds: readonly string[]): void {
+    const held = new Set(olds.flatMap(id => Object.keys(this.#follows(id))));
+    const gained = Object.entries(this.#follows(agentId)).filter(([key]) => !held.has(key));
+    if (gained.length === 0) return;
+    const keys = new Set(gained.map(([key]) => key));
+    this.#writeDropped(into, this.#dropped(into).filter(key => !keys.has(key)));
+    this.#writeFollows(into, { ...this.#follows(into), ...Object.fromEntries(gained) });
   }
   /** A follow holds while the bot still reaches that machine, and a day past the thread's archive. */
   #holds(agent: Pick<AgentProfile, 'builtin' | 'status'>, key: string, follow: RemoteFollow, now = Date.now()): boolean {
@@ -428,7 +438,9 @@ export class GroupBots {
     const peer = this.#member(coreId);
     if (peer === null) return;
     const v = nextBotVersion(this.#core);
-    const leases = this.#store.records.list('profile').flatMap(agent => { const lease = this.#leaseOf(agent, coreId, v); return lease ? [lease] : []; });
+    const held = this.#store.records.list('profile').flatMap(agent => { const lease = this.#leaseOf(agent, coreId, v); return lease ? [lease] : []; });
+    const leases = leasesOf(held);
+    if (leases.length < held.length) this.#core.log('warn', `${peer.name}: ${held.length - leases.length} of ${held.length} mochis hold no lease there, a request takes ${LEASES_MAX} and ${LEASES_BYTES} bytes at most; each still reaches it by its own requests`);
     try {
       const read = async (payload: object) => await within(this.#core.coordination.request(peer, 'bot.lease', payload), REQUEST_MS, peer.name) as LeaseAnswer;
       let answer = await read({ v, leases });
@@ -471,7 +483,7 @@ export class GroupBots {
       for (const entry of answer.deskRows.slice(0, DESK_PAGE)) {
         const row = rowOf(entry?.row);
         if (!row || !Array.isArray(entry.agents)) continue;
-        for (const id of entry.agents.slice(0, 50)) {
+        for (const id of entry.agents.slice(0, LEASES_MAX)) {
           if (!subscribers.get(id)?.has(row.id)) continue;
           const rows = updates.get(id) ?? [];
           rows.push({ row, purged: entry.purged === true });
