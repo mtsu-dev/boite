@@ -1695,6 +1695,25 @@ describe('acp driver', () => {
     expect(logs.filter((line) => line.startsWith('warn acp:'))).toEqual([]);
   }, 20000);
 
+  test('an agent that lists no model is still asked for one while its list loads, and the refusal names the empty list', async () => {
+    // Both threads start while the agent still lists its models, as they did when the model was picked.
+    const { client, threadId } = await startThread(undefined, 'fake-smart');
+    const other = await acpThread(client, 'fake-smart');
+    process.env['ACP_FAKE_EMPTY_MODELS'] = '2';
+    // Refused twice while the list loads, taken the third time, and the prompt runs on it.
+    await runTurn(client, threadId, 'first');
+    expect(configCount('model fake-smart')).toBe(3);
+
+    process.env['ACP_FAKE_EMPTY_MODELS'] = '99';
+    const prompts = countLogLines(fakeLog(), 'session/prompt');
+    const refused = await finishTurn(client, other, 'second');
+    expect(refused.status).toBe('error');
+    // Whatever model is picked, the agent listed none: the error says so instead of blaming the model.
+    expect(refused.error).toStartWith('thread.model: Fake ACP agent lists no models at all, so its model list did not load');
+    expect(refused.error).toContain('Asking for fake-smart anyway failed: Invalid params: model not found: fake-smart');
+    expect(countLogLines(fakeLog(), 'session/prompt')).toBe(prompts);
+  }, 20000);
+
   test('a listed model the agent refuses on a warm session fails the turn, and the same model runs once it is taken', async () => {
     process.env['ACP_FAKE_REFUSE_SMART'] = '1';
     const { client, threadId } = await startThread({ warmProcessMinutes: 5 });

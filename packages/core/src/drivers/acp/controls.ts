@@ -69,6 +69,11 @@ const MODE_CANDIDATES: Record<PermissionMode, readonly string[]> = {
 /** How long to wait before each new try of a model the agent takes without listing it: 3.25 s in all. */
 const INJECTED_MODEL_RETRY_MS: readonly number[] = [250, 500, 1000, 1500];
 
+/** Why a model could not be set on an agent that lists none: its model list is empty, whatever model was picked. */
+function emptyCatalog(wanted: string, error: unknown): string {
+  return `lists no models at all, so its model list did not load: check its configuration or reinstall it in Settings, Providers. Asking for ${wanted} anyway failed: ${messageOf(error)}`;
+}
+
 /** Mode ids are spelled every way there is: match without case, `_` or `-`. */
 function normalizeModeId(id: string): string {
   return id.toLowerCase().replace(/[_-]/g, '');
@@ -495,6 +500,17 @@ export class SessionControls {
   }
 
   /**
+   * The model option of an agent that lists no model at all: OpenCode 2 when
+   * its model list did not load, every model it knows included, or has not
+   * loaded yet. The wanted model is asked for anyway, as an injected one is,
+   * and the refusal says the list was empty rather than naming the model.
+   */
+  #emptyModelOption(category: SessionConfigOptionCategory): SessionConfigOption | undefined {
+    const offered = category === 'model' ? categoryOption(this.#configOptions, 'model') : null;
+    return offered !== null && selectValues(offered).length === 0 ? offered : undefined;
+  }
+
+  /**
    * The category the session files its effort under: the protocol's
    * `thought_level`, or Mistral Vibe's `thinking` when that is the one listed.
    */
@@ -550,7 +566,8 @@ export class SessionControls {
     if (this.#ownOptions && listed?.type === 'select' && String(listed.currentValue) === wanted) return null;
     const refusal = `${category}\0${wanted}`;
     if (category !== 'model' && this.#refused.has(refusal)) return { kind: 'refused', detail: `refused the ${category} ${wanted}` };
-    const option = listed ?? this.#injectedModelOption(ctx, category, wanted);
+    const empty = listed === undefined ? this.#emptyModelOption(category) : undefined;
+    const option = listed ?? this.#injectedModelOption(ctx, category, wanted) ?? empty;
     if (option === undefined) return this.#missingOption(ctx, category, wanted);
     // OpenCode 2 answers `session/new` a moment before it has loaded a provider
     // injected into its configuration: asked at once, it does not know the
@@ -565,6 +582,7 @@ export class SessionControls {
         return null;
       } catch (error) {
         const wait = waits[attempt];
+        if (wait === undefined && empty !== undefined && !strictModel) return { kind: 'unlisted', detail: emptyCatalog(wanted, error) };
         if (wait === undefined) return this.#refusedOption(ctx, category, wanted, refusal, error, strictModel);
         await new Promise<void>((resolve) => { setTimeout(resolve, wait); });
       }
@@ -584,7 +602,7 @@ export class SessionControls {
   #missingOption(ctx: SessionContext, category: SessionConfigOptionCategory, wanted: string): Unapplied {
     const offered = categoryOption(this.#configOptions, category);
     if (offered !== null && category === 'model') {
-      return { kind: 'unlisted', detail: `offers no model ${wanted}; it offers ${selectValues(offered).join(', ') || 'none'}` };
+      return { kind: 'unlisted', detail: `offers no model ${wanted}; it offers ${selectValues(offered).join(', ')}` };
     }
     if (!this.#configWarned) {
       this.#configWarned = true;

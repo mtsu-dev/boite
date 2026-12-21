@@ -12,6 +12,29 @@ import { accountCatalogIdentity } from './catalog-identity.ts';
 import { candidatePrograms, pendingCommandVersion, profileFor } from './resolve.ts';
 import { catalogDropsOf, countCatalogDrop, forgetSavedCatalog, readLegacyNativeList, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
 
+/** Per core, the accounts whose sign-in asked for their list, each under the token of that request. */
+const signInReads = new WeakMap<Core, Map<string, symbol>>();
+
+/**
+ * Marks the account's next list read as the one its sign-in asked for:
+ * `providers.probed` says so (`signIn`), and clients open the composer on the
+ * provider's default model. The read that answers takes the mark; the returned
+ * call drops it if none did.
+ */
+export function markSignInRead(core: Core, providerId: ProviderId, accountId: AccountId): () => void {
+  const key = JSON.stringify([providerId, accountId]);
+  const token = Symbol(key);
+  let marks = signInReads.get(core);
+  if (marks === undefined) signInReads.set(core, marks = new Map());
+  marks.set(key, token);
+  return () => { if (marks.get(key) === token) marks.delete(key); };
+}
+
+/** True once for the read that answers a sign-in (`markSignInRead`). */
+function takeSignInRead(core: Core, providerId: ProviderId, accountId: AccountId): boolean {
+  return signInReads.get(core)?.delete(JSON.stringify([providerId, accountId])) ?? false;
+}
+
 /** The synthetic thread a probe process runs under, so the trace shows it like a login. */
 export function probeThreadId(providerId: ProviderId, accountId: AccountId): ThreadId {
   return `probe:${providerId}:${accountId}`;
@@ -77,7 +100,9 @@ async function probeProvider(
       try { saveCatalog(core, provider.id, accountId, { models, probedAt }, true, piContext.key); }
       catch (error) { core.log('warn', `saving the ${provider.id} model list: ${logMessageOf(error)}`); }
     }
-    core.bus.emit('providers.probed', { providerId: provider.id, accountId: account.id, models, probedAt });
+    // Read under the new login (`isCurrent`), so it answers a sign-in that asked for it.
+    const signIn = takeSignInRead(core, provider.id, account.id);
+    core.bus.emit('providers.probed', { providerId: provider.id, accountId: account.id, models, probedAt, ...(signIn ? { signIn } : {}) });
     return { result: { models, probedAt }, partial: false };
   } catch (error) {
     if (!(error instanceof CatalogMoved)) core.logs.record('warn', logMessageOf(error), { source: provider.id, event: 'provider.probeFailed', threadId: probeThreadId(provider.id, account.id) });

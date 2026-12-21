@@ -126,7 +126,11 @@ How each one does it:
   version 2 `mcp.servers.<name>` gets `disabled` beside its definition, since
   OpenCode 2 drops an entry without one. Hooks run as plugins: version 1
   `OPENCODE_PURE` and `OPENCODE_DISABLE_DEFAULT_PLUGINS`, version 2
-  `plugins: ["-*"]`. Tools, version 1 only: a `deny` permission for each
+  `plugins: ["-*", "opencode.*"]`. Version 2 reads that list in order after
+  the plugins it found: `-*` turns every one of them off, including its own
+  providers, tools and model list, which are plugins named `opencode.*`, and
+  `opencode.*` turns those built-ins back on. Without it the agent has no
+  model at all. Tools, version 1 only: a `deny` permission for each
   built-in left out, which removes its schema from the model request
   (`PermissionNext.disabled`). OpenCode takes the last rule that matches a
   tool, a merge keeps a key where it first came, and an agent's own rules come

@@ -20,6 +20,7 @@ import { desktopHeard, heardBuild, heardDesktop } from '../experiments';
 import { lightPage } from './reading-pages.svelte';
 import type { StoreContext } from './context';
 import { probeKey } from './models.svelte';
+import { openOnDefaultModel } from './sign-in-default';
 import { sameProcess } from './workbench.svelte';
 import { linkRecovered, networkChanged } from '../network-change';
 import { appendText } from '../text-revisions';
@@ -476,12 +477,13 @@ export function listen(ctx: StoreContext, client: Client): void {
   on('providers.catalogsDropped', ({ providerIds }) => {
     models.dropProviderProbes(providerIds);
   });
-  on('providers.probed', ({ providerId, accountId, models: probed }) => {
+  on('providers.probed', ({ providerId, accountId, models: probed, signIn }) => {
     models.takeProbed(probeKey(providerId, accountId), probed);
     models.probeAttempts.add(probeKey(providerId, accountId));
     models.confirmed.add(probeKey(providerId, accountId));
     models.probeTimes.set(probeKey(providerId, accountId), Date.now());
     models.saveModels();
+    if (signIn) openOnDefaultModel(ctx, providerId, accountId);
   });
   on('project.added', (project) => ctx.projects.upsertProject(project));
   // Archived or restored anywhere, or its count of archived threads moved.

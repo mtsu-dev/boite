@@ -17,7 +17,9 @@
  *   `mcp.servers.<name>.disabled` beside its definition, without which
  *   version 2 drops the entry. Boite's own are never registered (`sessionMcp`).
  * - Hooks, which OpenCode runs through plugins: version 1 `OPENCODE_PURE` and
- *   `OPENCODE_DISABLE_DEFAULT_PLUGINS`; version 2 `plugins: ["-*"]`.
+ *   `OPENCODE_DISABLE_DEFAULT_PLUGINS`; version 2 `plugins: ["-*", "opencode.*"]`:
+ *   its providers, tools and model list are built-in plugins named `opencode.*`,
+ *   which `-*` turns off with the rest and the second entry turns back on.
  * - Tools, version 1 only: a `deny` permission for each built-in left out,
  *   which removes its schema from the model request (`PermissionNext.disabled`).
  *   OpenCode takes the last rule matching a tool, a merge keeps a key where it
@@ -80,7 +82,7 @@ export function openCodeContext(providerId: string, mode: ThreadContextMode | nu
   const plugins = !mode.hooks && v2;
   const edited = !plugins && !servers.size && !denying ? next : editInlineConfig(next, config => ({
     ...config,
-    ...(plugins ? { plugins: ['-*'] } : {}),
+    ...(plugins ? { plugins: ['-*', 'opencode.*'] } : {}),
     ...(servers.size ? { mcp: withServersOff(config['mcp'], servers, v2) } : {}),
     ...(denying ? { permission: { ...rulesOf(config['permission']), ...denied } } : {}),
     ...(agents.size ? { agent: withDenials(config['agent'], agents, denied) } : {}),

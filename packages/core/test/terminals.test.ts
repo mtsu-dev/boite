@@ -446,7 +446,7 @@ describe('terminals', () => {
     expect(records(other)).toBeGreaterThan(0);
   }, 30_000);
 
-  test('a terminal login runs its command, and closing the shell rechecks the account', async () => {
+  test('a terminal login runs its command, closing the shell rechecks the account and reads its models, cancelling signs nobody in', async () => {
     const client = await harness.connect();
     await addTerminalLoginProvider(harness, client);
     const account = await client.call('accounts.add', { providerId: 'echo-menu', label: 'Menu', useDefaultLocation: false });
@@ -471,9 +471,25 @@ describe('terminals', () => {
     await client.call('terminals.write', { id, data: 'fake-code\r' });
     await waitFor(() => existsSync(join(account.isolationDir ?? '', '.credentials.json')), SHELL_MS);
     expect(updates).toEqual([]);
+    // The new login's models reach every client without a picker asking for them.
+    const probed = client.next('providers.probed', (event) => event.accountId === account.id, SHELL_MS);
     await client.call('terminals.close', { id });
     await waitFor(() => updates.includes('ok'), SHELL_MS);
     expect(accountLoginRevision(harness.core, account.id)).toEqual(expect.any(String));
+    const read = await probed;
+    expect(read.signIn).toBe(true);
+    expect(read.models.map((model) => model.id)).toContain('echo');
+
+    // A sign-in opened again and cancelled leaves the login as it was: no new one, no list read for it.
+    const revision = accountLoginRevision(harness.core, account.id);
+    const reads: unknown[] = [];
+    client.on('providers.probed', (event) => { if (event.accountId === account.id) reads.push(event); });
+    await client.call('accounts.loginTerminal', { accountId: account.id, cols: 120, rows: 30 });
+    const checks = updates.length;
+    await client.call('accounts.loginCancel', { accountId: account.id });
+    await waitFor(() => updates.length > checks, SHELL_MS);
+    expect(accountLoginRevision(harness.core, account.id)).toBe(revision);
+    expect(reads).toEqual([]);
   }, 40_000);
 
   test('a login that is not a terminal one refuses a terminal, and the shipped menu logins are', async () => {

@@ -776,6 +776,10 @@ test('a signed-in Claude seat is probed before its model and account are applied
   await client.call('accounts.login', { accountId: 'a-claude-side' });
   await client.call('accounts.loginInput', { accountId: 'a-claude-side', text: 'test-code' });
   await waitFor(() => store.accountOf('a-claude-side')?.status === 'ok');
+  // The sign-in read the seat's list; a change to its row drops it again, so the pick below has to read it.
+  await waitFor(() => store.probedModels['claude::a-claude-side'] !== undefined);
+  await client.call('accounts.rename', { accountId: 'a-claude-side', label: 'Side' });
+  await waitFor(() => store.probedModels['claude::a-claude-side'] === undefined);
   await store.probeModels('claude', 'a-claude-main');
   const thread = await client.call('threads.create', {
     projectId: 'p-boite', providerId: 'claude', accountId: 'a-claude-main', model: 'claude-sonnet-5-5', title: 'Second seat picker'

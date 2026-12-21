@@ -39,6 +39,7 @@ export async function closeAcpCore(): Promise<void> {
   delete process.env['ACP_FAKE_REFUSE_MODES'];
   delete process.env['ACP_FAKE_MODE_OPTION'];
   delete process.env['ACP_FAKE_LATE_MODEL'];
+  delete process.env['ACP_FAKE_EMPTY_MODELS'];
   delete process.env['ACP_FAKE_REFUSE_SMART'];
   delete process.env['ACP_FAKE_HANG_SMART'];
   delete process.env['ACP_FAKE_NO_IMAGES'];
