@@ -13,7 +13,7 @@ const PREVIEW_CONCURRENCY = 3;
 const PREVIEW_QUEUE_CHARS = 64 * 1024 * 1024;
 
 /** WebP copies made at once. Each decodes one picture on Bun's image worker, about 130 ms for a 1920 by 1080 screenshot. */
-const DISPLAY_CONCURRENCY = 4;
+const DISPLAY_CONCURRENCY = 2;
 /** What `messages.attachment` with `display` converts. A GIF keeps its frames by staying as it is. */
 export const DISPLAY_TYPES = /^image\/(png|jpeg|webp)$/;
 

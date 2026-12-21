@@ -139,6 +139,15 @@ test('artifact preview reads are cached per preview size and re-fetched after fo
     const refreshed = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
     expect(refreshed).toEqual({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: 'http://core.test:7777/file/t-3' });
     expect(call).toHaveBeenCalledTimes(3);
+    window.__TAURI_INTERNALS__ = {} as never;
+    try {
+      const store = { endpointUrl: `http://core.test:7777/group/relay/${'a'.repeat(64)}` };
+      const relay = new DisplayImages({ client: { call }, store } as unknown as StoreContext);
+      try {
+        await relay.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
+        expect(call).toHaveBeenLastCalledWith('artifacts.read', expect.objectContaining({ ticket: false }));
+      } finally { relay.clear(); }
+    } finally { delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; }
   } finally {
     images.clear();
   }

@@ -394,18 +394,15 @@ test('revalidating a warm catalog answers before the new list is published', asy
   const client = await fake();
   const account = { providerId: 'codex', accountId: 'a-codex' };
   const saved = await client.call('providers.probe', account);
-  let published = false;
-  const fresh = new Promise<void>(resolve => {
-    client.on('providers.probed', event => {
-      if (event.accountId !== account.accountId) return;
-      published = true;
-      resolve();
-    });
-  });
-  const reply = await client.call('providers.probe', { ...account, revalidate: true });
-  expect(reply.models).toEqual(saved.models);
-  expect(published).toBe(false);
-  await fresh;
+  let published = 0;
+  client.on('providers.probed', event => { if (event.accountId === account.accountId) published++; });
+  const look = () => client.call('providers.probe', { ...account, revalidate: true });
+  const [first, second] = await Promise.all([look(), look()]);
+  expect(first.models).toEqual(saved.models);
+  expect(second.models).toEqual(saved.models);
+  expect(published).toBe(0);
+  await client.call('providers.probe', { ...account, refresh: true });
+  expect(published).toBe(1);
 });
 
 test('a read under way when its provider is switched off and on again is neither published nor kept, as the core refuses it', async () => {

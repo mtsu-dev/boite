@@ -599,12 +599,19 @@ export class Models {
     };
     pending.request = (async () => {
       try {
-        const { models } = await client.call('providers.probe', {
+        const before = this.probedModels[key];
+        const current = () => client === this.ctx.client && epoch === this.epochOf(providerId, accountId) && this.probeRequests.get(key) === pending;
+        let { models } = await client.call('providers.probe', {
           providerId, accountId, ...(refresh ? { refresh } : {}), ...(revalidate ? { revalidate } : {}),
           ...(options.model ? { model: options.model } : {})
         });
-        // A manual refresh or disconnect can supersede this request before its cached reply arrives.
-        if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId) || this.probeRequests.get(key) !== pending) return;
+        if (!current()) return;
+        // A genuine discovery publishes providers.probed before it answers. A first lookup can instead
+        // hit a core-only cache. Honor a manual refresh that joined it even on an empty client.
+        if (!refresh && pending.reportFailure && this.probedModels[key] === before) {
+          ({ models } = await client.call('providers.probe', { providerId, accountId, refresh: true }));
+          if (!current()) return;
+        } else if (!refresh && !options.model && this.probedModels[key] !== before) return;
         this.takeProbed(key, models, options.model);
         this.confirmed.add(key);
         this.saveModels();
@@ -649,8 +656,10 @@ export class Models {
     if (status === 'unauthenticated' || status === 'error') return;
     // A newer list follows as `providers.probed`; an older core answers it here alone.
     const epoch = this.epochOf(providerId, accountId);
+    const before = this.probedModels[key];
     void client.call('providers.probe', { providerId, accountId }).then(({ models }) => {
-      if (client === this.ctx.client && epoch === this.epochOf(providerId, accountId)) this.takeProbed(key, models);
+      if (client === this.ctx.client && epoch === this.epochOf(providerId, accountId)
+        && this.probedModels[key] === before && !this.probeRequests.has(key)) this.takeProbed(key, models);
     }).catch(() => undefined);
   }
 

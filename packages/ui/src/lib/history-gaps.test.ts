@@ -93,6 +93,12 @@ describe('history gaps', () => {
       expect(load).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(200);
       expect(load).toHaveBeenCalledTimes(3);
+      // The old connection went away. A new one must not wait for its backoff.
+      ask.stop();
+      ask.soon(view, load);
+      await vi.advanceTimersByTimeAsync(40);
+      expect(load).toHaveBeenCalledTimes(4);
+      ask.stop();
     } finally {
       vi.useRealTimers();
     }

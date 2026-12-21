@@ -96,7 +96,6 @@
   .wake {
     align-self: stretch;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
     min-width: 0;
@@ -157,6 +156,7 @@
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* A finger's target: the line wraps cleanly so the origin, time and salon button never crush the result into a 0px column. */
+    .wake { flex-wrap: wrap; }
     .label {
       flex-wrap: wrap;
       gap: 4px 8px;

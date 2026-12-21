@@ -84,7 +84,7 @@ export class NewerPages {
   #begin(): { client: NonNullable<StoreContext['client']>; open: Thread; current: () => boolean } | null {
     const client = this.ctx.client;
     const open = this.ctx.threads.openThread;
-    if (!client || !open || (open.messagesAfter ?? null) === null) return null;
+    if (client?.state !== 'ready' || !open || (open.messagesAfter ?? null) === null) return null;
     const generation = ++this.#generation;
     const navigation = this.ctx.threads.openGeneration;
     this.loading = true;

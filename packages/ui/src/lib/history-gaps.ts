@@ -251,8 +251,13 @@ export class RangeAsk {
     }, Math.max(0, wait));
   }
 
-  /** Drops the ask waiting for its frame: the list is gone. */
+  #generation = 0;
+
+  /** Disconnects and unmounts cancel retries, including a miss that has not landed yet. */
   stop(): void {
+    this.#generation++;
+    this.#last = '';
+    this.#misses = this.#quietUntil = 0;
     this.#wanted = undefined;
     this.#load = undefined;
     clearTimeout(this.#timer);
@@ -271,7 +276,9 @@ export class RangeAsk {
     const key = `${next.range.from}:${next.range.limit}:${next.range.below ?? ''}:${Math.round(next.top)}`;
     if (key === this.#last) return;
     this.#last = key;
+    const generation = this.#generation;
     void load(next.range).then((added) => {
+      if (generation !== this.#generation) return;
       if (added > 0) { this.#misses = 0; return; }
       this.#quietUntil = performance.now() + Math.min(30_000, 1_000 * 2 ** this.#misses++);
       this.#last = '';

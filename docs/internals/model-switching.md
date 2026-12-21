@@ -206,7 +206,9 @@ Paired phones can discover and refresh the same account models and ACP effort
 metadata as desktop clients, without access to provider or account configuration.
 Reopening the picker after five minutes asks the core to revalidate that
 account's catalog in the background. After a reload, the core can confirm
-a list from its own cache while the picker shows the local copy. These reads replace the
+a list from its own cache while the picker shows the local copy. A manual
+refresh waits for discovery, even when it joins a lookup that returns a
+cached list. A late lookup cannot replace a newer catalog. These reads update the
 displayed models and their legacy flags without changing per-provider defaults.
 Before creating a thread with a named model, the composer awaits the owning
 core's catalog even when the client already has cached rows. A restarted remote

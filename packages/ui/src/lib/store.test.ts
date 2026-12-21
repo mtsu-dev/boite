@@ -1746,6 +1746,39 @@ describe('Store', () => {
     } finally { release(); clock.mockRestore(); }
   });
 
+  test('a refresh joining the first lookup waits for a new list even when only the core has a cache', async ({ store, client }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    expect(store.probedModels).toEqual({});
+    const calls = vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
+      const id = (params as { refresh?: boolean }).refresh ? 'new' : 'saved';
+      return { models: [{ id, name: id }], probedAt: Date.now() } as never;
+    });
+    const first = store.probeModels(...key);
+    await store.probeModels(...key, true);
+    await first;
+    expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: key[0], accountId: key[1], refresh: true });
+    expect(store.modelsOf(...key)[0]?.id).toBe('new');
+  });
+
+  test('a late look cannot overwrite a manual model refresh', async ({ store, client }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    await store.probeModels(...key);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
+      const manual = (params as { refresh?: boolean }).refresh;
+      if (!manual) await gate;
+      const id = manual ? 'new' : 'old';
+      return { models: [{ id, name: id }], probedAt: Date.now() } as never;
+    });
+    store.lookModels(...key);
+    await store.probeModels(...key, true);
+    release();
+    await gate;
+    await Promise.resolve();
+    expect(store.modelsOf(...key)[0]?.id).toBe('new');
+  });
+
   test('a disconnect releases the pending model spinner and a picker waits for hello', async ({ store, client }) => {
     const key = ['opencode', 'a-opencode'] as const;
     const calls = vi.spyOn(client, 'call');
@@ -1846,9 +1879,11 @@ describe('Store', () => {
     store.attach(client);
     await store.connect();
     await store.open('t-long');
+    store.openThread!.messagesAfter = 'm-long-119';
     client.drop();
     const calls = vi.spyOn(client, 'call');
     expect(await store.loadRange(0, 120)).toBe(0);
+    expect(await store.loadNewer()).toBe(0);
     expect(calls.mock.calls.filter(([method]) => method === 'messages.list')).toHaveLength(0);
     expect(store.error).toBeNull();
   });

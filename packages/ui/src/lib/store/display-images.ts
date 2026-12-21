@@ -85,7 +85,8 @@ export class DisplayImages {
     const key = JSON.stringify(['artifact', threadId, messageId, artifactId, previewMax]);
     return this.#hold(key, async () => {
       const endpoint = this.ctx.store?.endpointUrl ?? null;
-      const value = await client.call('artifacts.read', { threadId, messageId, artifactId, previewMax });
+      const relay = desktopShell() && endpoint !== null && parseGroupRelayUrl(endpoint) !== null;
+      const value = await client.call('artifacts.read', { threadId, messageId, artifactId, previewMax, ...(relay ? { ticket: false } : {}) });
       if (!value.url) throw new Error(strings.chat.imageUnavailable);
       return { ...value, url: value.url.startsWith('/') && endpoint ? coreHref(endpoint, value.url) : value.url };
     }, value => value.url.length);

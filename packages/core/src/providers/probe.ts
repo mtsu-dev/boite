@@ -399,7 +399,10 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const keyOf = (forModel: string | null, kind: boolean | 'behind') => JSON.stringify([providerId, accountId, forModel, kind]);
     const key = keyOf(model ?? null, behind ? 'behind' : refresh === true);
     const due = () => Date.now() >= (nextReadAt.get(lane) ?? 0) || changedSinceRead(providerId, accountId, lane);
-    if (!refresh && (model === undefined || !changedSinceRead(providerId, accountId, lane))) {
+    // A model-specific read can reuse an already held list. Loading a saved list here
+    // would skip the cold driver's effort discovery for a resumed goal, loop or draft.
+    const offered = () => probedModelsOf(core.providers.require(providerId).protocol, providerId, accountId);
+    if (!refresh && (model === undefined || (!changedSinceRead(providerId, accountId, lane) && offered() !== null))) {
       const cached = cachedCatalog(providerId, accountId, lane);
       if (cached !== null && (model === undefined || resolveModelSelection(cached.models, model)?.model.effort !== undefined)) {
         // A stale list answers immediately while one background refresh reads the new one.

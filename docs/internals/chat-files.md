@@ -95,7 +95,9 @@ WebP preview sized for the card and the device's pixel ratio, capped at 2x
 for file cards. Image snapshots carry dimensions when their headers give them
 and a ThumbHash placeholder when the file is at most 32 MB and decodes within
 the pixel limit. The client keeps preview URLs in a bounded cache and requests
-a fresh ticket once if an image fails to load. The core caches
+a fresh ticket once if an image fails to load. Through a group relay the desktop
+shell requests inline preview bytes for both attachments and artifacts, since
+it cannot load file tickets through that route. The core caches
 each preset for the message until the message is removed. If the encoder cannot
 convert the image, the browser can draw its original when the header fits the
 requested size and its base64 stays within 8 KiB. Larger images that could

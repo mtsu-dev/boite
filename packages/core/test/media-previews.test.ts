@@ -336,7 +336,7 @@ describe('deferred pictures', () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);
     const { core } = harness;
-    const ids = ['copy-first', 'copy-second', 'copy-third', 'copy-fourth', 'copy-queued'];
+    const ids = ['copy-first', 'copy-second', 'copy-queued'];
     for (const [createdAt, id] of ids.entries()) core.journal.putMessage({
       id, threadId, turnId: 'trn_seed', role: 'assistant', state: 'complete', createdAt,
       parts: [{ type: 'image', mimeType: 'image/png', data: SHOT, alt: null }],
@@ -350,8 +350,8 @@ describe('deferred pictures', () => {
     const part = spyOn(core.journal, 'messagePart');
     const requests = ids.map(messageId => readMessageAttachment(core, { threadId, messageId, partIndex: 0, display: true }));
     try {
-      expect(encode).toHaveBeenCalledTimes(4);
-      expect(part.mock.calls.map(([messageId]) => messageId)).toEqual(ids.slice(0, 4));
+      expect(encode).toHaveBeenCalledTimes(2);
+      expect(part.mock.calls.map(([messageId]) => messageId)).toEqual(ids.slice(0, 2));
       paused.resolve();
       expect((await Promise.all(requests)).every(result => result.data.length > 0)).toBe(true);
       expect(part.mock.calls.map(([messageId]) => messageId)).toEqual(ids);

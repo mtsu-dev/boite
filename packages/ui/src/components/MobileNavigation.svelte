@@ -199,7 +199,7 @@
       .sort(listScreen === 'threads' && workspace.view === 'recent' ? compareRecent : compareEntries));
   /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search or hidden/leaving list excepted. */
   const flipActive = $derived(listShown && !leaving && !query);
-  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view,
+  const layout = $derived(!flipActive ? '' : JSON.stringify([workspace.view, listScreen,
     [sections.working, sections.open, sections.paused].map(list => list.map(projectKey)),
     rows.map(({ machine, thread }) => [machine.id, thread.projectId, thread.id])
   ]));

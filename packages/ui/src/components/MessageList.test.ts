@@ -1099,9 +1099,13 @@ test('a short reading window fetches the next page without scrolling and waits a
   stubLayout(VIEW_HEIGHT + 500);
   const call = client.call.bind(client);
   const page = vi.spyOn(live, 'loadNewer');
+  live.connection = 'connecting';
   vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'messages.list'
     ? Promise.reject(new Error('offline')) : call(method, params));
   running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages: live.openThread!.messages } });
+  await settle();
+  expect(page).not.toHaveBeenCalled();
+  live.connection = 'ready';
   await settle();
   await settle();
   expect(page).toHaveBeenCalledTimes(1);

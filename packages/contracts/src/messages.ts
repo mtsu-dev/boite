@@ -586,9 +586,10 @@ export interface MessagesRpcMethods {
    * `view: true` asks for the address a published view opens as a page at
    * (`VIEW_ROUTE`), which only an artifact carrying `view` has; without it the
    * address downloads. `previewMax` asks for the cached chat image at that
-   * maximum long edge. A source that cannot be rendered has no preview URL.
+   * maximum long edge. Use `ticket: false` for an inline preview on a relay.
+   * A source that cannot be rendered has no preview URL.
    */
-  'artifacts.read': { params: { threadId: ThreadId; messageId: MessageId; artifactId: string; renew?: string; view?: true; previewMax?: ChatPreviewSize }; result: ArtifactContent };
+  'artifacts.read': { params: { threadId: ThreadId; messageId: MessageId; artifactId: string; renew?: string; view?: true; previewMax?: ChatPreviewSize; ticket?: boolean }; result: ArtifactContent };
   /**
    * Publish an HTML page of this thread's working directory as an inline view
    * (`boite view`). Local files it names are embedded, a remote resource or a

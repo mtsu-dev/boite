@@ -57,6 +57,8 @@ test('standalone project images in a completed answer survive source removal wit
   expect(image).toMatchObject({ width: 1, height: 1 });
   expect(image.preview).toStartWith('data:image/png;base64,');
   const messageId = messages.find(m => m.parts.includes(image))!.id;
+  const preview = await client.call('artifacts.read', { threadId, messageId, artifactId: image.id, previewMax: 704, ticket: false });
+  expect(preview.url).toStartWith('data:image/');
   const content = await client.call('artifacts.read', { threadId, messageId, artifactId: image.id });
   const response = await fetch(new URL(content.url, harness.url.replace(/^ws/, 'http')));
   expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
