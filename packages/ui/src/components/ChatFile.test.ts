@@ -446,6 +446,25 @@ test('a tall card intersecting before layout uses its scaled long edge', () => {
   expect(readArtifact).toHaveBeenCalledWith('t-1', 'm-1', 'portrait', undefined, false, 480);
 });
 
+test('the blur fades over the loaded copy and is removed when the animation finishes', async () => {
+  const file = { type: 'artifact' as const, id: 'blur', name: 'shot.png', mimeType: 'image/png', bytes: 42, preview: 'data:image/png;base64,THUMB' };
+  const readArtifact = async () => ({ ok: true, value: { ...file, url: 'https://core.example/shot.png' } });
+  running = mount(ChatFile, { target: document.body, props: {
+    file, store: { readArtifact } as unknown as Store, threadId: 't', messageId: 'm', partIndex: 0
+  } });
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=artifact-copy]')).not.toBeNull());
+  const blur = query('[data-testid=artifact-blur]');
+  blur.dispatchEvent(new Event('load'));
+  query('[data-testid=artifact-copy]').dispatchEvent(new Event('load'));
+  flushSync();
+  expect(query('[data-testid=artifact-open-original]').classList.contains('shown')).toBe(true);
+  expect(document.querySelector('[data-testid=image-skeleton]')).toBeNull();
+  expect(blur.isConnected).toBe(true);
+  blur.dispatchEvent(new Event('animationend'));
+  flushSync();
+  expect(blur.isConnected).toBe(false);
+});
+
 test('an image artifact shows its blur preview and loading skeleton until the copy loads', async () => {
   const url = `https://core.example/file/${'c'.repeat(64)}`;
   let finish!: (value: unknown) => void;

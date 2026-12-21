@@ -404,9 +404,8 @@
     <div class="preview" data-testid="artifact-content">
       <button type="button" class="shot boxed" class:shown={copyShown} style:width={boxWidth ?? '560px'} style:aspect-ratio={boxRatio ?? '16 / 9'} bind:this={shot} use:onView={near}
         use:media={previewItem} onclick={openOriginal} title={strings.artifacts.enlarge} aria-label={fill(strings.artifacts.enlargeFile, { name })} data-testid="artifact-open-original">
-        {#if file?.preview && !copyShown}<img class="blur" src={file.preview} alt="" aria-hidden="true" decoding="sync" data-testid="artifact-blur" />{/if}
-        {#if !copyShown && !error}<ImageSkeleton overBlur={!!file?.preview} />{/if}
         {#if copy}<img class="copy" src={copy} alt={name} decoding="async" onload={previewLoaded} onerror={copyFailed} data-testid="artifact-copy" />{/if}
+        <ImageSkeleton preview={file?.preview} previewId="artifact-blur" shown={copyShown} failed={!!error} />
         <span class="enlarge"><Maximize2 size={16} /></span>
       </button>
     </div>
@@ -424,7 +423,10 @@
         </div>
       {:else}
         {#key attempt}
-          {#if image}<button type="button" class="shot" class:boxed={frame !== null} class:shown={!!dimensions} style:width={boxWidth} style:aspect-ratio={boxRatio} bind:this={shot} use:media={mediaItem} onclick={() => view(shot)} title={strings.artifacts.enlarge} aria-label={fill(strings.artifacts.enlargeFile, { name })} data-testid="artifact-enlarge">{#if box !== null && !dimensions && file?.preview}<img class="blur" src={file.preview} alt="" aria-hidden="true" />{/if}{#if frame !== null && !dimensions}<ImageSkeleton overBlur={box !== null && !!file?.preview} />{/if}<img class:copy={frame !== null} src={url} alt={name} loading="lazy" decoding="async" onload={imageLoaded} onerror={() => previewError = true} /><span class="enlarge"><Maximize2 size={16} /></span></button>
+          {#if image}<button type="button" class="shot" class:boxed={frame !== null} class:shown={!!dimensions} style:width={boxWidth} style:aspect-ratio={boxRatio} bind:this={shot} use:media={mediaItem} onclick={() => view(shot)} title={strings.artifacts.enlarge} aria-label={fill(strings.artifacts.enlargeFile, { name })} data-testid="artifact-enlarge">
+            <img class:copy={frame !== null} src={url} alt={name} loading="lazy" decoding="async" onload={imageLoaded} onerror={() => previewError = true} />
+            {#if frame !== null}<ImageSkeleton preview={box !== null ? file?.preview : undefined} shown={!!dimensions} />{/if}
+            <span class="enlarge"><Maximize2 size={16} /></span></button>
           {:else if pdf && file}
             <!-- Only signature-checked PDF content reaches the built-in viewer. -->
             <iframe title={name} src={url} referrerpolicy="no-referrer"></iframe>
@@ -481,7 +483,7 @@
   /* Sized from the picture, the box keeps its height while the bytes load and decode. */
   .shot.boxed { max-width: 100%; margin: auto; overflow: hidden; background: var(--color-surface-2); }
   .shot.boxed img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; min-height: 0; max-height: none; object-fit: cover; }
-  .shot.boxed .copy { opacity: 0; transition: opacity var(--dur-2) var(--ease-out-quint); }
+  .shot.boxed .copy { opacity: 0; }
   .shot.boxed.shown .copy { opacity: 1; }
   .enlarge { position: absolute; right: 10px; top: 10px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-sm); background: var(--color-surface); box-shadow: var(--shadow-e1); opacity: 0; transition: opacity var(--dur-1); }
   .shot:hover .enlarge, .shot:focus-visible .enlarge, .shot.boxed:hover .enlarge, .clip:hover .enlarge, .clip .enlarge:focus-visible { opacity: 1; }

@@ -53,15 +53,18 @@ function droppedBy(scope: string, key: string): boolean {
   return scope.startsWith('p:') ? key.startsWith(`${id}::`) : key.endsWith(`::${id}`);
 }
 
-/**
- * What the composer runs on: the remembered choice, the per-provider model
- * defaults, the favorites, and what each agent answered `providers.probe` with.
- */
-
-/** A model read in flight, with the drops it was asked under (`epochOf`). */
 /** A scale drawn over a list that names none (`Models.#lent`), and whether the copy showed it. */
 interface LentScale { effort: NonNullable<ModelInfo['effort']>; kept: boolean }
-interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown; mayReturnCache?: boolean }
+interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown; mayReturnCache?: boolean; replacedBy?: ProbeRequest }
+
+/** A draft needs the result of the winning read, even if a refresh replaced the lookup it joined. */
+async function validateProbe(probe: ProbeRequest): Promise<void> {
+  await probe.request;
+  if (probe.replacedBy) return validateProbe(probe.replacedBy);
+  if (probe.error !== undefined) throw probe.error;
+}
+
+/** The composer's model defaults, favorites, choices and per-account catalogs. */
 export class Models {
   prefs = $state<ComposerPrefs>(defaultPrefs());
   modelDefaults = $state<ModelDefaults>({});
@@ -559,13 +562,7 @@ export class Models {
     return accountId !== null && !this.probedModels[probeKey(providerId, accountId)] && this.isProbing(providerId, accountId);
   }
 
-  /**
-   * Ask the agent what it can run. Reopening after five minutes or after a
-   * reload asks the core without forcing a blocking refresh: the core answers
-   * immediately from its warm/saved catalog and refreshes behind the answer
-   * when stale or changed outside Boite, pushing updates via `providers.probed`.
-   * Only an explicit user refresh (`refresh = true`) forces a blocking re-read.
-   */
+  /** Reopening a stale picker asks for background revalidation. Only a manual refresh forces discovery. */
   probeModels(providerId: ProviderId, accountId: string, refresh = false, options: { validate?: boolean; model?: string; look?: boolean } = {}): Promise<void> {
     const client = this.ctx.client;
     const key = probeKey(providerId, accountId);
@@ -574,7 +571,7 @@ export class Models {
     // A manual refresh can join cold discovery, but a warm look may answer before the agent does.
     if (existing && existing.epoch === this.epochOf(providerId, accountId) && !(refresh && existing.mayReturnCache)) {
       if (refresh) existing.reportFailure = true;
-      return options.validate ? existing.request.then(() => { if (existing.error !== undefined) throw existing.error; }) : existing.request;
+      return options.validate ? validateProbe(existing) : existing.request;
     }
     const attempted = this.probeAttempts.has(key);
     const stale = attempted && Date.now() - (this.probeTimes.get(key) ?? 0) >= MODEL_CATALOG_MAX_AGE_MS;
@@ -637,8 +634,9 @@ export class Models {
         }
       }
     })();
+    if (existing?.epoch === epoch) existing.replacedBy = pending;
     this.probeRequests.set(key, pending);
-    return options.validate ? pending.request.then(() => { if (pending.error !== undefined) throw pending.error; }) : pending.request;
+    return options.validate ? validateProbe(pending) : pending.request;
   }
 
   /**

@@ -1746,6 +1746,32 @@ describe('Store', () => {
     } finally { release(); clock.mockRestore(); }
   });
 
+  test('a draft validating a saved model follows a manual refresh that replaces the pending lookup', async ({ ready }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    const first = await ready({ coreId: 'core-refresh' });
+    await first.store.probeModels(...key);
+    const model = first.store.modelsOf(...key)[0]!.id;
+    first.store.detach();
+    const { store, client } = await ready({ coreId: 'core-refresh' });
+    expect(store.modelsOf(...key)[0]?.id).toBe(model);
+    expect(store.catalogHas(...key, model)).toBe(false);
+    const gate = deferred();
+    vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
+      const manual = (params as { refresh?: boolean }).refresh;
+      if (manual) await gate.promise;
+      const id = manual ? 'replacement' : model;
+      return { models: [{ id, name: id }], probedAt: Date.now() } as never;
+    });
+    const look = store.probeModels(...key);
+    const draft = store.prepareDraftChoice({ providerId: key[0], accountId: key[1], permissionMode: 'default', model, effort: null, speed: null });
+    const refresh = store.probeModels(...key, true);
+    await look;
+    gate.resolve();
+    await refresh;
+    expect(await draft).toBeNull();
+    expect(store.modelsOf(...key)[0]?.id).toBe('replacement');
+  });
+
   test('a refresh joining the first lookup waits for a new list even when only the core has a cache', async ({ store, client }) => {
     const key = ['opencode', 'a-opencode'] as const;
     expect(store.probedModels).toEqual({});
