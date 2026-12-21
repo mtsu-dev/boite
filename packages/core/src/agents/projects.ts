@@ -332,7 +332,8 @@ export class AgentProjects {
    * compared with what its agents were last told.
    */
   #onDesk(name: string, payload: unknown): void {
-    const threadId = name === 'thread.updated' ? (payload as { id?: unknown }).id : (payload as { threadId?: unknown } | null)?.threadId;
+    const refreshed = name === 'thread.updated' || name === 'thread.created';
+    const threadId = refreshed ? (payload as { id?: unknown }).id : (payload as { threadId?: unknown } | null)?.threadId;
     if (typeof threadId !== 'string') return;
     if (name === 'threads.pullRequestsChanged') this.#compareBelow(threadId);
     if (!this.#deskIndex().has(threadId)) return;
@@ -348,7 +349,7 @@ export class AgentProjects {
       if (name === 'turn.finished' && this.#stalls.has(threadId)) this.#setStall(threadId, null);
     }
     if (name === 'thread.updated' || name === 'threads.pullRequestsChanged') this.#comparePullRequest(threadId);
-    if (name === 'thread.updated' || name === 'thread.removed' || name.startsWith('turn.') || name.startsWith('question.') || name.startsWith('permission.') || name === 'threads.pullRequestsChanged') this.#store.changed();
+    if (refreshed || name === 'thread.removed' || name.startsWith('turn.') || name.startsWith('question.') || name.startsWith('permission.') || name === 'threads.pullRequestsChanged') this.#store.changed();
   }
 
   #setStall(threadId: ThreadId, stall: Stall | null): void {

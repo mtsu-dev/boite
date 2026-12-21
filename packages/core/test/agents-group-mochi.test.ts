@@ -288,9 +288,66 @@ test('late request replies cannot restore hidden or purged rows', async () => {
   await group.detail({ threadId: self, machine, target: ledger });
   expect(group.desk(agent())).toEqual([]);
   expect(await group.watch(agent(), machine, letter, true)).toBeNull();
+  // Even a second unwatch, while that id is still listed among earlier withdrawals, wins.
+  expect(await group.watch(agent(), machine, letter, true)).toBeNull();
   purged = true;
   await group.watch(agent(), machine, ledger, true);
   expect(desk.core.journal.getSetting(`group-bots:follow:${agent().id}`) ?? {}).toEqual({});
+}, 30_000);
+
+test('a project archived while groupBots is off notifies the desk when reopened', async () => {
+  const { desk, pc, deskId, pcId, accounts, ledger, machine, agent } = await setup();
+  const group = desk.core.workforce.group;
+  await pc.core.settings.set({ groupBots: true });
+  await group.watch(agent(), machine, ledger, true);
+  await group.sync(pcId);
+  pc.core.bus.emit('project.updated', accounts);
+  await pc.core.settings.set({ groupBots: false });
+  pc.core.projects.archive(accounts.id, true);
+  await pc.core.settings.set({ groupBots: true });
+  await group.sync(pcId);
+  expect(group.desk(agent())).toEqual([]);
+  pc.core.projects.archive(accounts.id, false);
+  expect(pc.core.workforce.groupHost.outbox(deskId).some(e => e.row.id === ledger && e.row.projectId === accounts.id)).toBe(true);
+}, 30_000);
+
+test('a project withdrawn after starting reports completion without exposing the thread', async () => {
+  const { desk, pc, pcId, self, notes } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  const peer = desk.core.group.peers().find(p => p.coreId === pcId)!;
+  const spawns = pc.core.threads.spawns;
+  const start = spawns.startForBot.bind(spawns);
+  spawns.startForBot = async (...args) => {
+    const spawned = await start(...args);
+    pc.core.projects.archive(notes.id, true);
+    return spawned;
+  };
+  const error = await thrown(group.start(self, peer, {
+    project: notes.id, requestId: 'start-once', prompt: 'Check the notes', title: 'Private', worktree: false,
+    agent: { providerId: 'echo', model: null, effort: null, speed: null, permissionMode: 'default' },
+  }));
+  expect(error).toThrow('already started');
+  expect(error).not.toThrow('Private');
+  expect(pc.core.journal.listThreads(notes.id).filter(t => t.title === 'Private')).toHaveLength(1);
+}, 30_000);
+
+test('the oldest archive gives way to a fresh watch when the lease is full', async () => {
+  const { desk, pc, pcId, ledger, machine, agent } = await setup();
+  await pc.core.settings.set({ groupBots: true });
+  const group = desk.core.workforce.group;
+  await group.sync(pcId);
+  const key = `group-bots:follow:${agent().id}`;
+  const row = pc.core.workforce.projects.row(pc.core.threads.require(ledger));
+  desk.core.journal.setSetting(key, Object.fromEntries(Array.from({ length: 200 }, (_, j) => {
+    const id = `archive-${j}`;
+    return [`${pcId}/${id}`, { at: j, seenAt: j, origin: 'followed', row: { ...row, id, archived: true } }];
+  })));
+  await group.watch(agent(), machine, ledger, true);
+  const ids = Object.keys(desk.core.journal.getSetting(key) ?? {});
+  expect(ids).toHaveLength(200);
+  expect(ids).not.toContain(`${pcId}/archive-0`);
+  expect(ids).toContain(`${pcId}/${ledger}`);
 }, 30_000);
 
 test('the owner can undo a deletion and recover a remote follow without activity or a lease refresh', async () => {

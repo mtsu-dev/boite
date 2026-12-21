@@ -251,6 +251,18 @@ test('its messages reach a thread as the agent\'s whatever that thread\'s settin
   expect(facts()).toEqual([]);
 });
 
+test('restoring a watched thread refreshes its local desk', async () => {
+  const { h, owner, agent, worker } = await setup();
+  h.core.workforce.projects.follow(agent().id, worker);
+  await owner.call('threads.remove', { threadId: worker });
+  const changed = spyOn(h.core.workforce, 'changed');
+  try {
+    await owner.call('threads.restore', { threadId: worker });
+    expect(changed).toHaveBeenCalled();
+    expect(h.core.workforce.projects.follows(agent().id, worker)).toBe(true);
+  } finally { changed.mockRestore(); }
+});
+
 test('a local turn queued just before an unwatch produces no fact', async () => {
   answering();
   const { h, owner, agent, worker, facts } = await setup();

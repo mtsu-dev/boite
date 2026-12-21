@@ -17,8 +17,8 @@ import type { IncidentAction, IncidentPriority, IncidentStatus } from './inciden
  * permissions, subagents and the side panel all work there. What the agent adds
  * is a persona, a brain folder (AGENTS.md, MEMORY.md, skills/), a clock
  * (routines), a desk of the threads it runs or watches, and wakes: turns the
- * core starts on its thread when a routine is due or something happens in its
- * projects. A wake with nothing new answers with a single line
+ * core starts on its thread when a routine is due or a thread it watches
+ * needs attention. A wake with nothing new answers with a single line
  * `[quiet] <what it checked>`; clients fold that turn and nothing is unread.
  */
 export interface AgentRuntimeConfig {

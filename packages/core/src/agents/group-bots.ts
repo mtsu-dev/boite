@@ -41,6 +41,13 @@ interface RemoteFollow { revision?: number; at: number; origin: AgentWatch['orig
 interface DeskUpdate { row: ProjectThreadRow; purged?: boolean }
 interface LeaseAnswer { projects?: unknown; revision?: unknown; deskCursor?: unknown; deskRows?: unknown; started?: unknown }
 const revisionOf = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
+// A lease has separate windows for watches and contacts. Keep old archives last in priority so they can reopen.
+function orderedFollows(follows: Record<string, RemoteFollow>): [string, RemoteFollow][] {
+  const cutoff = Date.now() - DAY;
+  const rank = (follow: RemoteFollow) => follow.row.archived && follow.seenAt <= cutoff ? 0 : 1;
+  return Object.entries(follows).sort(([, a], [, b]) => rank(a) - rank(b) || a.seenAt - b.seenAt);
+}
+
 /** How the last request to a machine went. */
 interface Reach { error: string | null; at: number }
 
@@ -61,6 +68,7 @@ export class GroupBots {
   readonly #timers = new Map<string, { timer: ReturnType<typeof setTimeout>; at: number }>();
   readonly #attempts = new Map<string, number>();
   // A withdrawal can arrive before a reply that creates the first follow.
+  readonly #pendingFollows = new Set<{ agentId: string; coreId: string; removed: Set<string> }>();
   readonly #withdrawals = new Map<string, { revision: number; until: number; row: ProjectThreadRow; purged?: boolean }>();
   readonly #running = new Map<string, Promise<void>>();
   readonly #queued = new Map<string, Promise<void>>();
@@ -113,11 +121,7 @@ export class GroupBots {
     const threadId = this.#store.sessionOf(agent.id)?.threadId;
     if (!threadId || !this.reaches(agent, coreId)) return null;
     const watched: string[] = [], touched: string[] = [];
-    // Keep old archives eligible for a reopen, behind active subscriptions at the limit.
-    const cutoff = Date.now() - DAY;
-    const rank = (follow: RemoteFollow) => follow.row.archived && follow.seenAt <= cutoff ? 0 : 1;
-    const entries = Object.entries(this.#follows(agent.id)).sort(([, a], [, b]) => rank(a) - rank(b) || a.seenAt - b.seenAt);
-    for (const [key, follow] of entries) {
+    for (const [key, follow] of orderedFollows(this.#follows(agent.id))) {
       const pair = remoteGrant(key);
       if (pair?.coreId === coreId) (follow.origin === 'touched' ? touched : watched).push(pair.projectId);
     }
@@ -145,6 +149,18 @@ export class GroupBots {
 
   #follows(agentId: string): Record<string, RemoteFollow> { return (this.#core.journal.getSetting(`${FOLLOW}${agentId}`) as Record<string, RemoteFollow> | undefined) ?? {}; }
   #writeFollows(agentId: string, follows: Record<string, RemoteFollow>, notify = true): void {
+    // Do not keep stale rows beyond the window that the host can refresh.
+    if (Object.keys(follows).length > 200) {
+      const counts = new Map<string, number>();
+      for (const [key, follow] of orderedFollows(follows).reverse()) {
+        const grant = remoteGrant(key);
+        if (!grant) continue;
+        const bucket = `${grant.coreId}/${follow.origin === 'touched' ? 'touched' : 'watched'}`;
+        const count = (counts.get(bucket) ?? 0) + 1;
+        counts.set(bucket, count);
+        if (count > 200) this.#forget(agentId, grant.coreId, grant.projectId, follows);
+      }
+    }
     if (Object.keys(follows).length === 0) this.#core.journal.deleteSetting(`${FOLLOW}${agentId}`);
     else this.#core.journal.setSetting(`${FOLLOW}${agentId}`, follows);
     if (notify) this.#store.changed();
@@ -196,6 +212,9 @@ export class GroupBots {
     if (fresh || was === 'touched') this.#schedule(peer.coreId, SYNC_MS);
   }
   unfollow(agentId: string, coreId: string, threadId: ThreadId): boolean {
+    for (const pending of this.#pendingFollows) {
+      if (pending.agentId === agentId && pending.coreId === coreId) pending.removed.add(threadId);
+    }
     const key = `${coreId}/${threadId}`;
     const dropped = this.#dropped(agentId);
     if (!dropped.includes(key)) { this.#writeDropped(agentId, [...dropped, key]); this.#schedule(coreId, SYNC_MS); }
@@ -228,13 +247,16 @@ export class GroupBots {
       const key = `${coreId}/${row.id}`;
       const follow = follows[key];
       if (revision !== undefined && follow?.revision !== undefined && revision < follow.revision) continue;
+      const id = `${agentId}/${key}`;
+      if (revision !== undefined && row.projectId !== null && (this.#withdrawals.get(id)?.revision ?? Infinity) < revision) {
+        this.#withdrawals.delete(id);
+      }
       if (revision !== undefined && row.projectId === null) {
         const now = performance.now();
         for (const [id, held] of this.#withdrawals) {
           if (held.until > now) break;
           this.#withdrawals.delete(id);
         }
-        const id = `${agentId}/${key}`;
         if ((this.#withdrawals.get(id)?.revision ?? -1) <= revision) {
           this.#withdrawals.delete(id);
           this.#withdrawals.set(id, { revision, until: now + REQUEST_MS, row, purged });
@@ -541,6 +563,8 @@ export class GroupBots {
     const peer = memberNamed(this.#core, machine, method);
     const lease = this.#leaseOf(agent, peer.coreId, nextBotVersion(this.#core));
     if (lease === null) throw refused(`${method}.machine: ${agent.name} is not a personal mochi, so it does not look after the projects of ${peer.name}`, { field: 'machine', machine: machineArg(this.#core, peer) });
+    const pending = { agentId: agent.id, coreId: peer.coreId, removed: new Set<string>() };
+    this.#pendingFollows.add(pending);
     try {
       const reply = await within(this.#core.coordination.request(peer, operation, { ...payload, lease }), REQUEST_MS, peer.name);
       this.#reached(peer.coreId, null);
@@ -552,14 +576,14 @@ export class GroupBots {
       }
       const follow = (row: ProjectThreadRow, origin: AgentWatch['origin']) => {
         // An unwatch while this request was in flight wins over its answer.
-        if (!lease.dropped?.includes(row.id) && this.#dropped(agent.id).includes(`${peer.coreId}/${row.id}`)) return;
+        if (pending.removed.has(row.id)) return;
         this.#follow(agent.id, peer, row, origin, revision);
       };
       return { agent, peer, result, revision, follow };
     } catch (error) {
       this.#reached(peer.coreId, describe(peer, error));
       throw error instanceof RpcFailure ? error : failure(this.#core, peer, error, words);
-    }
+    } finally { this.#pendingFollows.delete(pending); }
   }
 
   #withMachine(peer: CoordinationPeer, row: ProjectThreadRow): ProjectThreadRow { return { ...row, machine: machineArg(this.#core, peer) }; }
@@ -644,7 +668,7 @@ export class GroupBots {
     const match = () => {
       granted = this.grants(agent, peer.coreId);
       if (granted.includes(name)) return name;
-      const found = granted.filter(id => this.#names(peer.coreId).find(entry => entry.id === id)?.name.toLowerCase() === name.toLowerCase());
+      const found = granted.filter(id => this.#names(peer.coreId).find(entry => entry.id === id)?.name.trim().toLowerCase() === name.toLowerCase());
       if (found.length > 1) throw refused(`agent.spawn.project: ${found.length} projects are named ${name} on ${peer.name}; name one by id: ${found.join(', ')}`, { field: 'project', expected: found });
       return found[0];
     };
@@ -673,6 +697,9 @@ export class GroupBots {
     for (let running = this.#running.get(peer.coreId); running !== undefined; running = this.#running.get(peer.coreId)) await running.catch(() => undefined);
     const job = (async () => {
       const { result, follow } = await this.#ask(threadId, machineArg(this.#core, peer), 'agent.spawn', 'bot.start', { ...start }, startWords(peer));
+      if (result && typeof result === 'object' && 'withdrawn' in result && result.withdrawn === true) {
+        throw unavailable(`The thread already started on ${peer.name} before access changed. Do not start it again.`, { field: 'machine', started: true });
+      }
       const spawned = result as (AgentSpawn & { row?: unknown }) | null;
       const row = rowOf(spawned?.row);
       if (typeof spawned?.thread?.id !== 'string' || typeof spawned.turnId !== 'string' || spawned.address?.coreId !== peer.coreId || row === null || row.id !== spawned.thread.id) {
