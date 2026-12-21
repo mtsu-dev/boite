@@ -1130,6 +1130,58 @@ test('a short reading window fetches the next page without scrolling and waits a
   expect(live.openThread!.messages.at(-1)?.id).toBe('m-long-399');
 });
 
+test('a search jump near the last loaded row keeps its target through a slow page, failure and reconnect', async ({ ready }) => {
+  const { store: live, client } = await ready({ delayMs: 0, long: true });
+  live.readingPositions.set('t-long', { top: 0, pinned: false, heights: new Map(), anchor: { id: 'm-long-100', offset: 0 } });
+  await live.open('t-long');
+  const thread = live.openThread!;
+  expect(live.messagesAfter).toBe('m-long-119');
+  stubLayout(200 * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', get messages() { return thread.messages; } } });
+  await settle();
+  const box = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  const target = () => document.querySelector('[data-mid="m-long-118"]');
+  const call = client.call.bind(client);
+  let attempts = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'messages.list' && 'after' in params && params.after === 'm-long-119') {
+      attempts++;
+      if (attempts === 1) {
+        await gate;
+        throw new Error('page interrupted');
+      }
+    }
+    return call(method, params);
+  });
+  live.messageSearchJump = { threadId: 't-long', messageId: 'm-long-118', query: 'scheduler' };
+  await settle();
+  expect(live.messageSearchJump).toBeNull();
+  // jsdom does not clamp the jump to the last two rows or fire its scroll event.
+  scrollHeight = box.scrollTop + 2 * ESTIMATE;
+  box.scrollTop = scrollHeight - VIEW_HEIGHT;
+  box.dispatchEvent(new Event('scroll'));
+  await settle();
+  expect(attempts).toBe(1);
+  expect(target()).not.toBeNull();
+  release();
+  await vi.waitFor(() => expect(live.loadingNewer).toBe(false));
+  expect(live.messagesAfter).toBe('m-long-119');
+  expect(attempts).toBe(1);
+  expect(target()).not.toBeNull();
+
+  live.connection = 'connecting';
+  await settle();
+  live.connection = 'ready';
+  await settle();
+  scrollHeight += 40 * ESTIMATE;
+  await vi.waitFor(() => expect(thread.messages[40]?.id).toBe('m-long-120'));
+  expect(attempts).toBe(2);
+  expect(target()).not.toBeNull();
+  expect(box.scrollTop).toBeLessThan(scrollHeight - VIEW_HEIGHT - 100);
+});
+
 test('opening an unread thread beyond the last page loads the first unread reply', async ({ ready }) => {
   const { store: live } = await ready({ delayMs: 0, long: true });
   await live.open('t-long');
