@@ -419,14 +419,27 @@ for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerI
   expect(file).toBe(join(env['XDG_CONFIG_HOME']!, 'opencode', `boite-gateway-${providerId}-douane.json`));
   const text = readFileSync(file, 'utf8');
   expect(text).not.toContain('gateway-key');
-  const integration = JSON.parse(text)[collection].douane;
-  expect(integration.name).toBe('Douane');
-  expect(Object.keys(integration.models)).toHaveLength(2400);
-  expect(integration.models['openrouter/vendor-7/model-7@flex']).toMatchObject(providerId === 'opencode'
+  // Only the models move: OpenCode merges them into the gateway's block.
+  const spilled = JSON.parse(text);
+  expect(Object.keys(spilled)).toEqual([collection]);
+  expect(Object.keys(spilled[collection])).toEqual(['douane']);
+  expect(Object.keys(spilled[collection].douane)).toEqual(['models']);
+  const models = spilled[collection].douane.models;
+  expect(Object.keys(models)).toHaveLength(2400);
+  expect(models['openrouter/vendor-7/model-7@flex']).toMatchObject(providerId === 'opencode'
     ? { id: 'openrouter/vendor-7/model-7', options: { service_tier: 'flex' } }
     : { modelID: 'openrouter/vendor-7/model-7', body: { service_tier: 'flex' } });
-  // The rest stays inline, where the drivers still edit it.
-  expect(JSON.parse(env['OPENCODE_CONFIG_CONTENT']!)).toEqual(providerId === 'opencode' ? original : { ...original, experimental: { background_compaction: false } });
+  // The gateway's address and key stay inline, above anything a project's opencode.json could set, with the rest the drivers still edit.
+  const inline = JSON.parse(env['OPENCODE_CONFIG_CONTENT']!);
+  expect(inline[collection].douane).toEqual(providerId === 'opencode'
+    ? { npm: '@ai-sdk/openai-compatible', name: 'Douane', options: { baseURL: url, apiKey: '{env:BOITE_SUBSCRIPTION_PROXY_KEY}' } }
+    : { package: '@opencode/ai/providers/openai-compatible', name: 'Douane', settings: { baseURL: url }, env: ['BOITE_SUBSCRIPTION_PROXY_KEY'] });
+  const { [collection]: gatewayless, ...rest } = inline;
+  const { [collection]: declared, ...declaredRest } = original;
+  expect(rest).toEqual(providerId === 'opencode' ? declaredRest : { ...declaredRest, experimental: { background_compaction: false } });
+  expect(Object.keys(gatewayless).filter(name => name !== 'douane')).toEqual(Object.keys(declared ?? {}));
+  // A thread's speed still finds its twin in the file.
+  expect(openCodeSpeedModel(env, 'douane/openrouter/vendor-7/model-7', 'flex')).toBe('douane/openrouter/vendor-7/model-7@flex');
   // An unchanged catalog is not written again.
   const written = statSync(file).mtimeMs;
   await Bun.sleep(20);

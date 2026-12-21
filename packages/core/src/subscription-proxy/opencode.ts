@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { subscriptionProxyName, type ModelFamily, type ModelInfo, type ProviderDescriptor, type SubscriptionProxy } from '@boite/contracts';
@@ -124,27 +124,21 @@ export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, pro
       : { ...entry, id: model.id, options: { service_tier: tier } }] as const);
     return [[model.id, entry] as const, ...twins];
   }));
-  const integration = v2 ? {
+  const connection = v2 ? {
     package: '@opencode/ai/providers/openai-compatible', name: subscriptionProxyName(proxy.kind),
-    settings: { baseURL: proxyApiUrl(proxy) }, env: [PROXY_KEY_ENV], models,
+    settings: { baseURL: proxyApiUrl(proxy) }, env: [PROXY_KEY_ENV],
   } : {
     npm: '@ai-sdk/openai-compatible', name: subscriptionProxyName(proxy.kind),
-    options: { baseURL: proxyApiUrl(proxy), apiKey: `{env:${PROXY_KEY_ENV}}` }, models,
+    options: { baseURL: proxyApiUrl(proxy), apiKey: `{env:${PROXY_KEY_ENV}}` },
   };
-  const content = {
-    ...base,
-    [collection]: {
-      ...others,
-      [proxy.kind]: integration,
-    },
-  };
+  const withGateway = (integration: Record<string, unknown>) => JSON.stringify({ ...base, [collection]: { ...others, [proxy.kind]: integration } });
   const env = { [PROXY_KEY_ENV]: key, [PROXY_PREFIX_ENV]: `${proxy.kind}/` };
-  const inline = JSON.stringify(content);
+  const inline = withGateway({ ...connection, models });
   if (Buffer.byteLength(inline) <= INLINE_CONFIG_LIMIT) return { OPENCODE_CONFIG_CONTENT: inline, ...env };
-  const file = spilledGatewayConfig(core, provider, proxy, accountEnv, { [collection]: { [proxy.kind]: integration } });
+  // Only the models move: OpenCode merges them into the block, and the gateway's address keeps the inline precedence a project's opencode.json cannot override.
+  const file = spilledGatewayConfig(core, provider, proxy, accountEnv, { [collection]: { [proxy.kind]: { models } } });
   if (file === null) return { OPENCODE_CONFIG_CONTENT: inline, ...env };
-  const rest = Object.keys(others).length > 0 ? { ...base, [collection]: others } : Object.fromEntries(Object.entries(base).filter(([name]) => name !== collection));
-  return { OPENCODE_CONFIG_CONTENT: JSON.stringify(rest), OPENCODE_CONFIG: file, ...env };
+  return { OPENCODE_CONFIG_CONTENT: withGateway(connection), OPENCODE_CONFIG: file, ...env };
 }
 
 /**
@@ -154,9 +148,9 @@ export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, pro
  * hundred models, each speed tier a twin, passes both in
  * `OPENCODE_CONFIG_CONTENT`. Over this many UTF-8 bytes, which leaves room for
  * what the drivers add later (MCP servers, compaction, context-mode switches),
- * the gateway's provider block goes to a file OpenCode reads through
- * `OPENCODE_CONFIG` instead; the rest stays inline and keeps its precedence
- * over the file.
+ * the gateway's models go to a file OpenCode reads through `OPENCODE_CONFIG`
+ * instead; the rest, the gateway's address and key included, stays inline and
+ * keeps its precedence over the file and over a project's own configuration.
  */
 export const INLINE_CONFIG_LIMIT = 24 * 1024;
 
@@ -168,11 +162,13 @@ export const INLINE_CONFIG_LIMIT = 24 * 1024;
  * it, and an unwritable folder leaves the catalog inline.
  */
 function spilledGatewayConfig(core: Core, provider: ProviderDescriptor, proxy: SubscriptionProxy, accountEnv: Record<string, string>, config: Record<string, unknown>): string | null {
-  if (accountEnv['OPENCODE_CONFIG'] || profileFor(provider)?.env?.['OPENCODE_CONFIG']) {
+  // The account's environment is laid over Boite's own when the agent starts, so a variable it leaves unset comes from there.
+  const inherited = (name: string) => accountEnv[name] ?? process.env[name];
+  if (inherited('OPENCODE_CONFIG') || profileFor(provider)?.env?.['OPENCODE_CONFIG']) {
     warnOnce(core, `${provider.id}:declared`, `subscription proxy: the ${provider.id} profile names its own OPENCODE_CONFIG, so the gateway catalog stays inline, where it may be too large to start the agent`);
     return null;
   }
-  const folder = join(resolve(accountEnv['XDG_CONFIG_HOME'] || join(accountEnv['HOME'] || homedir(), '.config')), 'opencode');
+  const folder = join(resolve(inherited('XDG_CONFIG_HOME') || join(inherited('HOME') || homedir(), '.config')), 'opencode');
   const file = join(folder, `boite-gateway-${provider.id}-${proxy.kind}.json`);
   const text = JSON.stringify(config);
   try {
@@ -187,7 +183,12 @@ function spilledGatewayConfig(core: Core, provider: ProviderDescriptor, proxy: S
       // Renamed into place: a process starting meanwhile reads the old catalog or the new one, never half of it.
       const temp = `${file}.${process.pid}.tmp`;
       writeFileSync(temp, text);
-      renameSync(temp, file);
+      try {
+        renameSync(temp, file);
+      } catch (error) {
+        try { unlinkSync(temp); } catch { /* Already gone. */ }
+        throw error;
+      }
     }
     return file;
   } catch (error) {
@@ -248,11 +249,21 @@ export function openCodeSpeedModel(env: Record<string, string>, model: string | 
   let config: unknown;
   try { config = JSON.parse(env['OPENCODE_CONFIG_CONTENT'] ?? 'null'); }
   catch { return model; }
-  const root = config !== null && typeof config === 'object' ? config as Record<string, Record<string, { models?: Record<string, unknown> }> | undefined> : {};
   const kind = prefix.slice(0, -1);
-  const models = (root['providers'] ?? root['provider'])?.[kind]?.models;
+  // A catalog too large for the environment sits in the file OPENCODE_CONFIG names.
+  const models = gatewayModelsIn(config, kind) ?? (env['OPENCODE_CONFIG'] ? gatewayModelsIn(configFile(env['OPENCODE_CONFIG']), kind) : undefined);
   const twin = `${model.slice(prefix.length)}${SPEED_MARK}${speed}`;
   return models && Object.hasOwn(models, twin) ? `${prefix}${twin}` : model;
+}
+
+function gatewayModelsIn(config: unknown, kind: string): Record<string, unknown> | undefined {
+  const root = config !== null && typeof config === 'object' ? config as Record<string, Record<string, { models?: Record<string, unknown> }> | undefined> : {};
+  return (root['providers'] ?? root['provider'])?.[kind]?.models;
+}
+
+function configFile(path: string): unknown {
+  try { return JSON.parse(readFileSync(path, 'utf8')); }
+  catch { return null; }
 }
 
 /** The ids of the twins of `models` at their speeds: a picker shows each as its model's Speed row, not as a model. */
