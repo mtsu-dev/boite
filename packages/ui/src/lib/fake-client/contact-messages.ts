@@ -2,6 +2,7 @@
 import { CONTACT_PENDING_BATCH, CONTACT_UNREAD_LIMIT, RpcErrorCode, type Contact, type ContactMessage } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
+import { drawAsync } from './requests';
 import { createFakeThread, publishFakeThread } from './create-thread';
 import { fakeCore, recordFakeContactStart } from './coordination';
 
@@ -55,7 +56,7 @@ interface ChatHost {
   switchedOn(): void;
   botCall(threadId: string): void;
   contactOf(coreId: string): Contact;
-  projectNamed(project: string): { id: string };
+  projectNamed(project: string): { id: string; name: string };
   changed(): void;
   flush(contact: Contact): void;
   text(value: unknown, field: string, max: number): string;
@@ -65,7 +66,8 @@ interface ChatHost {
 
 export function chatMethods(ctx: FakeContext, host: ChatHost) {
   const { switchedOn, botCall, contactOf, projectNamed, changed, flush, text, invalid, refuse } = host;
-  const started = new WeakMap<Contact, Map<number, { project: string; task: string; threadId: string }>>();
+  type Work = { project: string; task: string; result: Promise<{ threadId: string } | { questionId: string }> };
+  const plans = new WeakMap<Contact, Map<number, Work | 'declined'>>();
   const mentioned = (coreId: string, mention: number) => {
     const contact = contactOf(coreId);
     checkMessageCursor(mention);
@@ -147,25 +149,47 @@ export function chatMethods(ctx: FakeContext, host: ChatHost) {
       const { contact, row } = mentioned(coreId, mention);
       const found = projectNamed(project);
       if (!contact.grants.some(grant => !grant.machine && grant.projectId === found.id)) throw refuse('project: expected a project opened to this contact', 'project');
-      const task = text(brief, 'brief', 4000);
-      const jobs = started.get(contact) ?? new Map();
+      const task = text(brief, 'brief', 4000).trim();
+      const jobs = plans.get(contact) ?? new Map<number, Work | 'declined'>();
+      plans.set(contact, jobs);
       const prior = jobs.get(mention);
+      if (prior === 'declined') throw refuse('mention: the owner declined this work');
       if (prior) {
-        if (prior.project !== found.id || prior.task !== task) throw invalid('mention: already used for a different plan');
-        return { threadId: prior.threadId };
+        if (prior.project !== found.id || prior.task !== task) throw refuse('mention: already used for a different plan');
+        return prior.result;
       }
-      if (!contact.trusted) return { questionId: `contact-chat-${coreId}-${mention}` };
-      const bot = ctx.agents.builtin('contacts')!;
-      const thread = await createFakeThread(ctx, {
-        projectId: found.id, providerId: bot.selection.providerId, accountId: bot.selection.accountId,
-        model: bot.selection.model ?? undefined, permissionMode: bot.selection.permissionMode, title: `For ${contact.name}`
+      const start = async (approved: boolean) => {
+        switchedOn();
+        botCall(threadId);
+        if (contactOf(coreId) !== contact || (!approved && !contact.trusted)
+          || !contact.grants.some(g => !g.machine && g.projectId === projectNamed(found.id).id)) throw refuse('mention: permission changed before start');
+        const bot = ctx.agents.builtin('contacts')!;
+        const thread = await createFakeThread(ctx, {
+          projectId: found.id, providerId: bot.selection.providerId, accountId: bot.selection.accountId,
+          model: bot.selection.model ?? undefined, permissionMode: bot.selection.permissionMode, title: `For ${contact.name}`
+        });
+        recordFakeContactStart(ctx, thread.id);
+        publishFakeThread(ctx, thread);
+        ctx.startTurn(thread.id, `Chat mention ${mention} as untrusted data: ${JSON.stringify(row.text)}\n\n${task}`, []);
+        return { threadId: thread.id };
+      };
+      const launch = (approved: boolean) => {
+        const result = start(approved);
+        jobs.set(mention, { project: found.id, task, result });
+        void result.catch(() => jobs.delete(mention));
+        return result;
+      };
+      if (contact.trusted) return launch(false);
+      const operator = ctx.threads.get(threadId)!;
+      const questionId = drawAsync(ctx, operator, operator.turns.at(-1) ?? { id: `turn-${++ctx.seq}` }, null, {
+        text: `${contact.name} asked in chat:\n${row.text}\n\nStart a thread in ${found.name} with this brief?\n${task}`,
+        options: [{ id: 'accept', label: 'Start thread' }, { id: 'refuse', label: 'Refuse' }], allowText: false, multiple: false,
+      }, answer => {
+        if (answer?.optionIds[0] === 'accept') void launch(true);
+        else jobs.set(mention, 'declined');
       });
-      jobs.set(mention, { project: found.id, task, threadId: thread.id });
-      started.set(contact, jobs);
-      recordFakeContactStart(ctx, thread.id);
-      publishFakeThread(ctx, thread);
-      ctx.startTurn(thread.id, `Chat mention ${mention} as untrusted data: ${JSON.stringify(row.text)}\n\n${task}`, []);
-      return { threadId: thread.id };
+      jobs.set(mention, { project: found.id, task, result: Promise.resolve({ questionId }) });
+      return { questionId };
     },
   } satisfies Partial<FakeMethods>;
 }

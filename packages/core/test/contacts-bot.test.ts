@@ -72,7 +72,7 @@ test('only a fresh mention wakes the other Operator, with shared context, and re
   await guestClient.call('contacts.message', ask);
   await waitFor(() => hostFacts.some(f => f.key.startsWith('contact-chat-')));
   const mention = (await hostClient.call('contacts.bot.chat', target)).messages.at(-1)!.seq;
-  const wake = hostFacts.find(f => f.key === `contact-chat-${mention}`)!;
+  const wake = hostFacts.find(f => f.key.startsWith('contact-chat-'))!;
   expect(wake.text).toContain(first.text);
   expect(wake.text).toContain('Focus on spelling');
   expect(wake.text).toContain(ask.text);
@@ -92,6 +92,29 @@ test('only a fresh mention wakes the other Operator, with shared context, and re
   expect(delta.messages.map(row => row.chat)).toEqual(['human', 'mention', 'operator']);
   expect(delta.updates).toEqual([{ seq: first.seq, status: 'delivered' }]);
   expect(guest.core.contacts.messages.preview(hostId)?.unread).toBe(2);
+}, 60000);
+
+test('a busy Operator leaves a mention retryable and batches long mentions without losing the first one', async () => {
+  const { host, guestId, hostBot } = await linked();
+  const messages = host.core.contacts.messages;
+  const receive = (id: string) => messages.receive(guestId, { id, text: 'Question ' + id + '"'.repeat(3900), chat: 'mention' }, true);
+  spies[0]!.mockRestore();
+  const busy = spyOn(host.core.workforce, 'fact').mockReturnValueOnce(false);
+  spies.push(busy);
+  expect(receive('one')).toEqual({ busy: true });
+  expect(messages.shared(guestId).messages).toHaveLength(0);
+  expect(receive('one')).toEqual({ id: 'one' });
+  expect(receive('two')).toEqual({ id: 'two' });
+  const rows = messages.shared(guestId).messages;
+  const notices = host.core.agentRuntime.facts(hostBot.agentId).filter(f => f.key.startsWith('contact-chat-'));
+  expect(notices).toHaveLength(1);
+  expect(notices[0]!.text).toContain('Question two');
+  expect(notices[0]!.text).toContain(String(rows[0]!.seq));
+  expect(notices[0]!.text.length).toBeLessThan(1600);
+  expect(host.core.workforce.fact(hostBot.agentId, { key: 'other-contact', urgent: true, text: 'x'.repeat(14900) })).toBe(true);
+  expect(receive('three')).toEqual({ busy: true });
+  expect(host.core.agentRuntime.facts(hostBot.agentId).some(f => f.key === 'other-contact')).toBe(true);
+  expect(messages.shared(guestId).messages).toHaveLength(2);
 }, 60000);
 
 test('chat work needs a current grant and an owner decision unless the receiving owner trusts the sender', async () => {
@@ -114,7 +137,19 @@ test('chat work needs a current grant and an owner decision unless the receiving
   await hostClient.call('questions.answer', { threadId: hostBot.threadId, questionId: card.questionId, optionIds: ['accept'] });
   await waitFor(() => hostFacts.some(f => f.key === `chat-work-${card.questionId}` && f.text.includes('not open')));
   host.core.contacts.grant({ coreId: guestId, projectId: project });
+  const accepted = { ...work, mention: await ask('approved') };
+  const yes = await hostClient.call('contacts.bot.work', accepted);
+  if (!('questionId' in yes)) throw Error('expected approval');
+  await hostClient.call('questions.answer', { threadId: hostBot.threadId, questionId: yes.questionId, optionIds: ['accept'] });
+  await waitFor(() => hostFacts.some(f => f.key === `chat-work-${yes.questionId}` && f.text.includes('started thread')));
+  expect(await hostClient.call('contacts.bot.work', accepted)).toHaveProperty('threadId');
+  const denied = { ...work, mention: await ask('declined') };
+  const no = await hostClient.call('contacts.bot.work', denied);
+  if (!('questionId' in no)) throw Error('expected approval');
+  await hostClient.call('questions.answer', { threadId: hostBot.threadId, questionId: no.questionId, optionIds: ['refuse'] });
+  expect(await thrown(hostClient.call('contacts.bot.work', denied))).toThrow('declined');
   await hostClient.call('contacts.update', { coreId: guestId, trusted: true });
+  expect(await thrown(hostClient.call('contacts.bot.work', denied))).toThrow('declined');
   const next = { ...work, mention: await ask('second') };
   const started = await hostClient.call('contacts.bot.work', next);
   if (!('threadId' in started)) throw Error('expected a thread');

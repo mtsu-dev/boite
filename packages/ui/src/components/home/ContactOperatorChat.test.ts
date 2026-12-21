@@ -227,6 +227,7 @@ test('the header opens the drawer at each section, Escape and Close give the foc
   projects.click();
   await settle();
   expect(drawer.inert).toBe(false);
+  expect(drawer.querySelector('.drawer-head h2')?.textContent).toBe(labels.projects);
   expect(projects.getAttribute('aria-pressed')).toBe('true');
   expect(drawer.contains(document.activeElement)).toBe(true);
   drawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

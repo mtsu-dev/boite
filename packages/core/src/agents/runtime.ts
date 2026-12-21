@@ -65,6 +65,8 @@ export interface AgentFact {
   urgent: boolean;
   /** One already waiting under the key gives way to it, keeping its place and its time, instead of this one being refused. */
   replace?: boolean;
+  /** A sender that can retry must not displace another pending event. */
+  retryIfFull?: boolean;
   /** How long it waits for more before it wakes the agent. */
   delay?: number;
   /** The threads it tells of: checked again against what the agent may still see when it is delivered. Absent, the ids its text names; empty, none. */
@@ -486,11 +488,12 @@ export class AgentRuntime {
     // A replacement adds no wake: it takes the place of one already counted.
     const counted = wakes && !(previous && !previous.deferred);
     if (counted && sent.at.length >= NOTICES_PER_HOUR) {
+      if (fact.retryIfFull) return false;
       this.#core.log('warn', `agent ${agentId}: more than ${NOTICES_PER_HOUR} events this hour; dropped ${fact.key}`);
       this.#dropped(agentId, sent, `Event dropped: more than ${NOTICES_PER_HOUR} arrived this hour. ${about(fact.text)}`);
       return false;
     }
-    if (counted) sent.at.push(now);
+
     const due = now + (fact.delay ?? (fact.paced ? this.#pace.delay(agentId, fact.paced) : NOTICE_BATCH_MS));
     const held: HeldFact = {
       key: fact.key, text: !wakes && fact.brief ? fact.brief : fact.text, at: previous?.at ?? now,
@@ -503,6 +506,8 @@ export class AgentRuntime {
     let facts = previous ? pending.facts.map(f => f.key === previous.key ? held : f) : [...pending.facts, held];
     // Deferred facts remain protected through re-enable and restart; only automatic arrivals compete for their cap.
     const automatic = facts.filter(f => !f.deferred);
+    if (fact.retryIfFull && this.#eventPrompt(automatic).length > EVENT_PROMPT_MAX) return false;
+    if (counted) sent.at.push(now);
     while (wakes && automatic.length > 1 && this.#eventPrompt(automatic).length > EVENT_PROMPT_MAX) {
       const dropped = automatic.shift()!;
       this.#dropped(agentId, sent, `Event dropped to keep the next wake under ${EVENT_PROMPT_MAX} characters. ${about(dropped.text)}`);

@@ -326,7 +326,7 @@
             <time datetime={new Date(row.at).toISOString()}>{clockTime(row.at, now)}</time>
             {#if row.direction === 'out'}
               {#if status === 'delivered'}<CheckCheck size={14} />{:else if failed}<CircleAlert size={13} />{:else if status !== 'cancelled'}<Clock size={12} />{/if}
-              {row.inboxFull ? labels.status.inboxFull : labels.status[status]}
+              {row.inboxFull ? (row.chat === 'mention' ? labels.status.operatorBusy : labels.status.inboxFull) : labels.status[status]}
               {#if row.status === 'pending'}<button class="ghost" type="button" onclick={() => void cancel(row.id)}>{labels.stop}</button>{/if}
             {:else if operator && supported && shared && contact.bot}
               <button class="ghost reply" type="button" title={fill(labels.operator.replyTip, { name: contact.name })} onclick={replyToOperator} data-testid="contact-operator-reply"><Reply size={13} aria-hidden="true" />{labels.operator.reply}</button>

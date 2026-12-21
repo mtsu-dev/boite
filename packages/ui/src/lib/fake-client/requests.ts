@@ -3,7 +3,7 @@ import { RpcErrorCode, ROOT_COMMAND_TOOL, DECISION_OPTIONS, decisionAnswerText, 
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
-import { checkDecision, ownerAnswers, recordDecision, settledDecision, type SurfaceCheck } from './decisions';
+import { checkDecision, ownerAnswers, ownerCards, recordDecision, settledDecision, type SurfaceCheck } from './decisions';
 import { QUESTION_OPTIONS, QUESTION_TEXT } from './conversation';
 import type { FakeContext, FakeMethods } from './context';
 
@@ -250,9 +250,10 @@ export function requestSetting(ctx: FakeContext, thread: Thread, turn: Turn, par
 export function drawAsync(
   ctx: FakeContext,
   thread: Thread,
-  turn: Turn,
+  turn: Pick<Turn, 'id'>,
   running: Message | null,
-  asked: { modelSwitch?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk }
+  asked: { modelSwitch?: true; text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk },
+  ownerDecision?: (answer: QuestionAnswer | null) => void,
 ): string {
   const questionId = `qst-${++ctx.seq}`;
   const text = asked.text;
@@ -268,12 +269,14 @@ export function drawAsync(
   host.parts.push(part);
   ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: host.id, partIndex, part: structuredClone(part) });
   const request: QuestionRequest = { id: questionId, threadId: thread.id, turnId: turn.id, ...asked, async: true, createdAt: ctx.now() };
+  if (ownerDecision) ownerCards.add(request);
   ctx.emit('question.asked', structuredClone(request));
   ctx.pendingQuestions.set(questionId, {
     request,
     resolve: (answer) => {
       settleQuestion(ctx, thread, host, partIndex, request, answer);
       countOpenQuestions(ctx, thread);
+      if (ownerDecision) { ownerDecision(answer); return; }
       if (asked.modelSwitch) { ctx.agentModels.answer(questionId, answer?.optionIds[0]); return; }
       if (answer === null) return;
       settledDecision(ctx, request, answer);

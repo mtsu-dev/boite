@@ -297,7 +297,7 @@
     onkeydown={event => { if (event.key === 'Escape' && chatShown && !event.defaultPrevented) { event.preventDefault(); void hide(); } }}>
     {#if chatShown}
       <div class="drawer-head">
-        <h2 id="{uid}-drawer-title" tabindex="-1" bind:this={drawerHead}>{labels.chat.settings}</h2>
+        <h2 id="{uid}-drawer-title" tabindex="-1" bind:this={drawerHead}>{section === 'projects' ? labels.chat.projects : section === 'requests' ? labels.chat.requests : labels.chat.settings}</h2>
         <button type="button" class="ghost icon" title={labels.chat.close} aria-label={labels.chat.close} onclick={() => void hide()} data-testid="contact-drawer-close"><X size={16} /></button>
       </div>
     {:else}
