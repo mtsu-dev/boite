@@ -44,7 +44,7 @@ import { checkCard, contactUrl } from './invite.ts';
 import { ContactRefused, dialContact, dialDated, dialProven } from './link-hello.ts';
 import { memberThreadId } from './member-address.ts';
 import { MAX_RELATIONS } from './relations.ts';
-import type { StoredRequest } from './requests.ts';
+import { relayedEnd, type StoredRequest } from './requests.ts';
 import type { ContactStore, StoredContact } from './store.ts';
 import { fingerprintWords } from './words.ts';
 import { contactAnswer } from './answers.ts';
@@ -394,7 +394,7 @@ export class ContactGroupLink {
     if (this.#store.requests.list().some(entry => entry.id === id && entry.direction === 'out' && entry.status !== 'pending')) return { ok: true };
     // Kept as decided: the letter below is this core's answer to its own thread (`ContactRequests.ownsAnswer`).
     const requests = this.#store.requests.list().filter(entry => !(entry.id === id && entry.direction === 'out'));
-    this.#store.requests.save([...requests, { ...request, coreId, id, direction: 'out' }]);
+    this.#store.requests.save([...requests, { ...request, coreId, id, direction: 'out', ...relayedEnd(raw, request) }]);
     this.#store.changed();
     contactAnswer(this.#core, request, text(raw?.name, 'hand.name', 100), threads);
     return { ok: true };

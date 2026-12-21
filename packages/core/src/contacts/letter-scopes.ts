@@ -76,12 +76,13 @@ type ToolHold = {threadId: string; kind: 'contacts-mochi' | 'started-for-contact
 /** Why this thread's history may not use the owner's tools, or null. */
 function contactToolHold(core: Core, threadId: string): ToolHold | null {
   const bot = core.workforce.builtinThread('contacts');
-  // A letter held for review can reach the agent well after its receipt.
+  // A letter held for review can reach the agent well after its receipt. A notice of an ask this core ended itself
+  // names no contact and holds none of a contact's words (`answers.ts`), so it holds no tool.
   const recent = core.journal.db.query(`WITH last_turn AS (
       SELECT coalesce(max(finished_at),0) AS at FROM turns WHERE thread_id=?1
     ) SELECT id FROM coordination_letters, last_turn
     WHERE thread_id=?1 AND direction='in' AND status IN ('received','delivered','uncertain')
-      AND (json_type(data,'$.contact')='object' OR json_extract(data,'$.origin')='contact')
+      AND json_type(data,'$.contact')='object'
       AND (status <> 'received' OR json_extract(data,'$.expiresAt') > ?2)
       AND (created_at >= last_turn.at OR EXISTS (SELECT 1 FROM events
         WHERE thread_id=?1 AND ts >= last_turn.at AND type='coordination.status'

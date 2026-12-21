@@ -338,7 +338,17 @@ shared prompt hash or a process-wide session value.
 A custom provider only knows the models its configuration names, so the core
 keeps the last catalog it read (the journal setting
 `subscription-proxy-opencode-models`) and writes it into that block at every
-spawn; a restart starts a turn on a gateway model without probing first. While
+spawn; a restart starts a turn on a gateway model without probing first. Linux
+starts no program with one environment string over 128 KiB (E2BIG), which a
+catalog of a few hundred models and their speed twins passes. Once the inline
+configuration would exceed 24 KiB (Windows takes 32,767 characters per
+variable), the block's `models` go to
+`<XDG_CONFIG_HOME>/opencode/boite-gateway-<provider>-<kind>.json`, the
+account's own configuration folder (BoiteOS maps it into a thread's sandbox),
+named by `OPENCODE_CONFIG`. OpenCode merges them into the block, whose address
+and key stay inline, above a project's own `opencode.json`; the driver finds a
+speed twin in that file too. A profile that names its own `OPENCODE_CONFIG`
+keeps the catalog inline, with a warning. While
 the proxy is on, either OpenCode account reads `ok` with no native sign-in.
 OpenCode 2 lists none of an injected provider's models in its ACP model option
 and still takes them, and for about half a second after `session/new` it refuses

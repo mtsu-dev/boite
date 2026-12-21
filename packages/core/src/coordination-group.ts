@@ -63,7 +63,8 @@ export function policedRoutes(core: Core, peer: CoordinationPeer, operation?: st
 /** Queued direct and relayed contact mail must not outlive a policy reload. */
 export function policyAllowsLetter(core: Core, letter: AgentLetter): boolean {
   if (letter.from.coreId === core.coordination.card().coreId) return true;
-  if (letter.contact && contactsOff(core)) return false;
+  // A notice of an ask this core ended itself names no contact (`answers.ts`), and waits as well while contacts are off.
+  if ((letter.contact || letter.origin === 'contact') && contactsOff(core)) return false;
   const peer = core.coordination.trusted().find(peer => peer.coreId === letter.from.coreId);
   try { if (peer) policedRoutes(core, peer); return true; }
   catch { return false; }
