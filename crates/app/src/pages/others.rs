@@ -15,8 +15,8 @@ use crate::{
 use api::{
     Method, Time,
     brain::{self, Config},
-    group, installs,
-    keybindings::{self, Key, Keys},
+    installs,
+    keybindings,
     logs::{self, Level},
     resources,
     update::{self, Phase, StatusParams},
