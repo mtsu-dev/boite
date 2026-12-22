@@ -518,6 +518,47 @@ async fn a_council_comes_in_with_what_was_said_and_its_round_is_over() {
 }
 
 #[tokio::test]
+async fn a_child_on_another_machine_and_its_parent_still_know_each_other() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let (parent, guest) = (before.thread(1, 2), before.thread(2, 1));
+    let child: ThreadId = "thr_00000000000000000009".parse().unwrap();
+    let mut row = json!({ "id": child, "status": "running", "runningSince": 5, "title": "There", "createdAt": 5 });
+    let turn = json!({ "id": "trn_00000000000000000009", "threadId": child, "status": "running", "queuedAt": 5,
+        "startedAt": 5, "finishedAt": null, "usage": null, "error": null, "execution": { "providerId": "echo",
+        "accountId": "acc_00000000000000000001", "model": null, "effort": null, "permissionMode": "default",
+        "sessionId": null, "sessionGeneration": 0, "selectionVersion": 0 } });
+    let shape = json!({ "projectId": null, "parentThreadId": null, "titleSource": "user", "providerId": "echo",
+        "accountId": "acc_00000000000000000001", "model": null, "effort": null, "permissionMode": "default", "cwd": "/",
+        "branch": null, "sessionId": null, "context": null, "unread": false, "archived": false, "pinned": false,
+        "updatedAt": 5 });
+    row.as_object_mut().unwrap().extend(shape.as_object().unwrap().clone());
+    let state = json!({ "thread": row, "lastTurn": turn, "result": null, "reportsWatchChanges": true });
+    let there = |more: Value| {
+        let mut there = json!({ "coreId": "c".repeat(64), "machine": "Attic", "requestId": "one", "fingerprint": "f",
+            "at": 5, "title": "There", "project": "shed", "projectId": "prj_00000000000000000009" });
+        there.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        there
+    };
+    let known = there(json!({ "childId": child, "task": "paint", "profileId": "conversation", "state": state,
+        "createdAt": 4 }));
+    let unseen = there(json!({ "childId": null, "requestId": "two", "task": "dry", "profileId": "conversation",
+        "state": null, "createdAt": 4 }));
+    before.keep(&format!("remote-delegates:{parent}"), &json!([known, unseen]));
+    before.keep(&format!("remote-parent:{guest}"), &there(json!({ "parentId": child, "stop": 3 })));
+
+    let core = before.taken_over(&folder, guest).await;
+    let team = core.call::<team::Get>(team::GetParams { thread_id: parent }).await;
+    let [found] = &team.agents[..] else { panic!("{:?}", team.agents) };
+    assert_eq!((&*found.task, &*found.machine.as_ref().unwrap().name), ("paint", "Attic"));
+    let last = found.last_turn.as_ref().unwrap();
+    assert!(last.error.as_ref().unwrap().starts_with("This was under way in the Boite before this one"));
+    let more = json!({ "threadId": guest, "task": "more", "requestId": "3" });
+    let why = core.client.call::<team::Spawn>(&serde_json::from_value(more).unwrap()).await.unwrap_err();
+    assert!(why.message.contains("one level"), "{}", why.message);
+}
+
+#[tokio::test]
 async fn nothing_goes_on_by_itself() {
     let folder = Folder::new();
     let before = Before::new(&folder);
@@ -663,4 +704,27 @@ async fn nothing_goes_on_by_itself() {
     }
     assert!(idle(&folder));
     core.stop().await;
+}
+
+#[tokio::test]
+async fn a_conversation_that_left_leads_where_it_went() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let (gone, going, came) = (before.thread(1, 900), before.thread(2, 800), before.thread(3, 700));
+    let target = json!({ "coreId": "core_far", "machine": "Far", "projectId": "prj_far", "project": "here" });
+    let link = json!({ "threadId": "thr_far", "title": "Before 1", "projectId": "prj_far", "project": "here",
+        "machine": "Far" });
+    let left = json!({ "status": "moved", "target": target, "thread": link });
+    before.keep(&format!("thread-machine-out:{gone}"), &json!({ "id": "tm_1", "view": left }));
+    let asked = json!({ "status": "confirming", "target": target, "reason": "it is off" });
+    before.keep(&format!("thread-machine-out:{going}"), &json!({ "id": "tm_2", "view": asked }));
+    let end = |name: &str| json!({ "projectId": "prj", "name": name, "cwd": "/" });
+    let note = json!({ "from": end("Far"), "to": end("here"), "note": "You came from Far.\n\n", "at": 1 });
+    before.keep(&format!("move-note:{came}"), &note);
+    let core = before.taken_over(&folder, came).await;
+    let rows = core.threads().await;
+    let row = |id: ThreadId| json!(rows.iter().find(|row| row.id == id).unwrap());
+    assert_eq!(row(gone)["machineMove"], left);
+    assert_eq!(row(going)["machineMove"]["status"], "failed");
+    assert_eq!(row(came)["moveNote"], note);
 }

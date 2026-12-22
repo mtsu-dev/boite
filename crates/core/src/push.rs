@@ -15,7 +15,7 @@ use crate::{
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Row, Tx},
-    web,
+    team, web,
 };
 use api::{
     DONE, Done, SessionId, ThreadId, Time,
@@ -205,7 +205,7 @@ pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let busy = "SELECT 1 FROM threads WHERE parent = ?1 AND data ->> 'status' IN ('queued', 'running', 'waiting')";
     if !(failed || turn.status == TurnStatus::Done)
         || turn.execution.operation == Some(Operation::Compact)
-        || tx.get::<Thread>(thread)?.parent_thread_id.is_some()
+        || team::is_child(tx, &tx.get(thread)?)?
         || !failed && tx.one::<i64>(busy, [thread])?.is_some()
         || !is_heard(tx)?
     {

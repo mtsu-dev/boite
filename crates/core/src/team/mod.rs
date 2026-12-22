@@ -2,14 +2,17 @@
 //!
 //! A child is a conversation like any other whose row names its parent. All that is kept beside it is what it was
 //! [`Given`]; what it does is read from its row and its last turn, and a list of children is a query. What one tells
-//! the other is a [letter](crate::letters). There is one level: a child has no children.
+//! the other is a [letter](crate::letters). There is one level: a child has no children. One can work on [another
+//! machine](far), and [`far::of`] and [`Parent`] are where that is decided.
 //!
 //! [`ended`] is where a turn that is over becomes news for its parent.
 
 mod asking;
 mod ends;
+pub mod far;
 mod guide;
 mod models;
+mod parent;
 mod pause;
 mod spawn;
 mod view;
@@ -32,13 +35,14 @@ use crate::{
 use api::{
     CouncilId, ThreadId, Time,
     accounts::Account,
-    letters::Letter,
+    letters::{HERE, Letter},
     team::{
         Changed, Config, Configure, Get, ListModels, OWNER_DEFAULT, PauseOrigin, Profile, ReadResult, ResumeTeam, Send,
         Spawn, StopTeam, Wait,
     },
     threads::{BackgroundWait, Thread, ThreadStatus},
 };
+use parent::Parent;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -52,10 +56,20 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.call::<Spawn, _>(spawn::spawn);
     routes.call::<ListModels, _>(models::list);
-    routes.write::<Send>(send);
+    routes.call::<Send, _>(|ctx, asked| async move {
+        match ctx.app.read(|view| far::of(view, asked.thread_id, asked.to_thread_id))? {
+            Some(away) => far::there::say(ctx, away, asked).await,
+            None => ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| send(tx, asked)),
+        }
+    });
     routes.write::<StopTeam>(pause::stop);
     routes.write::<ResumeTeam>(pause::resume);
-    routes.read::<ReadResult>(view::result);
+    routes.call::<ReadResult, _>(|ctx, asked| async move {
+        match ctx.app.read(|view| far::of(view, asked.thread_id, asked.agent_id))? {
+            Some(away) => far::there::read(ctx.app, away, asked).await,
+            None => ctx.app.read(|view| view::result(view, asked)),
+        }
+    });
     routes.call::<Wait, _>(view::wait);
 }
 
@@ -144,8 +158,14 @@ pub fn changed(tx: &mut Tx, root: ThreadId) {
     tx.then(|app| app.stirred.notify_waiters());
 }
 
-/// Those that work for `root`. Who sits on its councils is not among them, nor is a pass of a mochi.
+/// Those that work for `root`, on this machine and on others. Who sits on its councils is not among them, nor is a pass
+/// of a mochi.
 fn children(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
+    Ok([near(db, root)?, far::children(db, root)?].concat())
+}
+
+/// Those of them that work here.
+fn near(db: &Db, root: ThreadId) -> Result<Vec<Thread>> {
     let filter = "WHERE parent = ?1 AND NOT archived AND data ->> 'councilId' IS NULL AND NOT EXISTS
                     (SELECT 1 FROM documents WHERE id = 'child/' || threads.id
                        AND (documents.data ->> 'council' IS NOT NULL OR documents.data ->> 'pass'))
@@ -158,10 +178,18 @@ fn child(db: &Db, root: ThreadId, id: ThreadId) -> Result<Thread> {
     match db.find::<Thread>(id)? {
         Some(child) if child.parent_thread_id == Some(root) => Ok(child),
         found => {
+            if let Some(child) = far::of(db, root, id)?.and_then(|away| away.thread()) {
+                return child;
+            }
             let what = if found.is_some() { "is not a direct child of this thread" } else { "matches no conversation" };
             refuse!("agentId: {id} {what}; boite delegate list shows the ids of this thread's subagents")
         }
     }
+}
+
+/// Whether a conversation works for another one, here or elsewhere.
+pub fn is_child(db: &Db, thread: &Thread) -> Result<bool> {
+    Ok(thread.parent_thread_id.is_some() || far::guest(db, thread.id)?.is_some())
 }
 
 /// Whether a child has something left to do, be it to wait for what it left running.
@@ -186,12 +214,16 @@ pub fn is_held(db: &Db, reader: &Thread) -> Result<bool> {
 /// Writes a letter and has it read, as soon as its reader can.
 fn post(tx: &mut Tx, letter: &Letter) -> Result<()> {
     letters::write(tx, letter)?;
-    crate::turns::read_letters(tx, letter.to.thread_id)
+    if letter.to.core_id == HERE {
+        crate::turns::read_letters(tx, letter.to.thread_id)
+    } else {
+        far::stir(tx, letter.from.thread_id)
+    }
 }
 
 pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
     let thread = tx.get::<Thread>(root)?;
-    if thread.archived || thread.parent_thread_id.is_some() {
+    if thread.archived || is_child(tx, &thread)? {
         refuse!("delegation.configure requires an unarchived parent thread");
     }
     if asked.profiles.len() > PROFILES {

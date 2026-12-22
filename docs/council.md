@@ -27,7 +27,8 @@ to run and what you want it to do with the results.
 Unless you or your instructions name others, the members are one model each
 from Claude Code, Codex and Antigravity, at the Xhigh reasoning level. A model
 without that level runs at its strongest level below it, or at its default
-when it has no levels. A level named for one member must exist on its model,
+when it has no levels. When an agent no longer offers the model Boite picks,
+its newest similar model takes the seat, and the conversation is told. A level named for one member must exist on its model,
 or the council does not start.
 
 A council needs no Git, no pull request and no code: it works on a plan, an
@@ -92,7 +93,7 @@ plan mode.
   ([technical reference](internals/council.md#start-a-council)).
 - The request and each update hold up to 12,000 characters.
 - A member that is not installed or cannot run refuses the whole council.
-  Boite never swaps in another model.
+  Boite never swaps in another model for one you named.
 - A member past the time loses the reply it was still writing and keeps only
   the replies it finished in that round. One with none is absent from that
   round and asked again in the next.

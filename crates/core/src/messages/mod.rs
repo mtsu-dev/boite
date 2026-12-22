@@ -7,7 +7,7 @@ mod light;
 mod moves;
 pub mod pages;
 
-pub use history::so_far;
+pub use history::{excerpt, so_far};
 pub use moves::{copy_through, move_from, remove_all};
 
 use crate::{
@@ -285,7 +285,7 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     text = brain::expand(tx, head.thread_id, text)?;
     // A command of the agent has to come first.
     if !text.starts_with('/') {
-        text = origin::note(tx, message, is_new)? + &text;
+        text = crate::moves::note(tx, message)? + &origin::note(tx, message, is_new)? + &text;
     }
     if is_new {
         text = history::tell(tx, head.thread_id, message, text)?;
@@ -303,7 +303,8 @@ pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
     Ok(so_far(tx, thread, message)?.map(|(_, handover)| handover))
 }
 
-fn opening(db: &Db, turn: TurnId) -> Result<i64> {
+/// The message a turn begins with.
+pub fn opening(db: &Db, turn: TurnId) -> Result<i64> {
     Ok(db.one("SELECT min(seq) FROM messages WHERE turn = ?1", [turn])?.unwrap_or_default())
 }
 

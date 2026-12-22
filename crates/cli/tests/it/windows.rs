@@ -194,10 +194,13 @@ async fn a_window_is_shown_to_an_agent_once_a_person_allows_its_program() {
     assert!(said.contains("path: "), "it asks no more: {said}");
 
     // Until the owner takes it back.
+    let watch = WatchParams { thread_id: thread.id, target: Target::Id(id) };
+    assert_eq!(core.call::<Watch>(watch).await.watch.title.as_deref(), Some(TITLE));
     let project_id = thread.project_id.unwrap();
     let apps = core.call::<Allowlist>(AllowlistParams { project_id }).await.apps;
     let path = apps[0].path.clone();
     assert!(core.call::<Revoke>(RevokeParams { project_id, path }).await.apps.is_empty());
+    assert_eq!(windows(&core, thread.id).await.watch.unwrap().title, None, "the panel tells no more than the list");
     let turn = core.prompt(thread.id, &format!("/run boite window screenshot --id {id}")).await;
     let card = asked(&mut core).await;
     answer(&core, thread.id, &card, Answer::Refuse).await;

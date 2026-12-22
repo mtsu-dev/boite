@@ -20,6 +20,7 @@ mod desktop;
 mod devices;
 mod drafts;
 mod echo;
+mod far;
 mod gateway;
 mod goals;
 mod group;
@@ -40,7 +41,11 @@ mod mochis_cards;
 #[cfg(unix)]
 mod mochis_passes;
 #[cfg(unix)]
+mod moves;
+mod moves_mochis;
+#[cfg(unix)]
 mod muse;
+mod outside;
 mod policy;
 mod projects;
 mod providers;
@@ -60,6 +65,7 @@ mod terminals;
 mod threads;
 mod titles;
 mod todos;
+mod transcripts;
 mod turns;
 #[cfg(unix)]
 mod update;

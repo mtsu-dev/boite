@@ -10,6 +10,7 @@ use api::{
     ThreadId, Time,
     agent::{Applies, Finish, FinishParams, Leaves, ModelSet, SetModel, SpawnThread},
     letters::{Address, Correspondent, HERE, Letter, LetterStatus},
+    moves::{AgentMove, AgentMoveParams, Propose, ProposeParams, When},
     talk::{
         Archived, Contact, Get, ListArchived, ListContacts, Of, Page, Read, ReadParams, Search, SearchParams, Seen,
         Send, SendParams, Unarchive, UnarchiveParams, Wait, WaitParams,
@@ -86,6 +87,7 @@ pub async fn new(boite: Boite) -> Result<Said> {
         "title": boite.args.text("--title"), "worktree": boite.args.has("--worktree"),
         "model": boite.args.text("--model"), "effort": boite.args.text("--effort"),
         "speed": boite.args.text("--speed"), "context": context(&boite.args)?,
+        "machine": boite.args.text("--machine"),
     });
     let spawned = boite.call::<SpawnThread>(serde_json::from_value(params)?).await?;
     let thread = spawned.thread.read()?;
@@ -93,12 +95,14 @@ pub async fn new(boite: Boite) -> Result<Said> {
         format!("thread: {}", thread.id),
         format!("title: {}", thread.title),
         format!("project: {}", spawned.project),
-        format!("cwd: {}", thread.cwd),
     ];
+    lines.extend(spawned.machine.iter().map(|machine| format!("machine: {machine}")));
+    lines.push(format!("cwd: {}", thread.cwd));
     lines.extend(thread.branch.as_ref().map(|branch| format!("branch: {branch}")));
     lines.push(format!("agent: {} {}", thread.provider_id, thread.model.as_deref().unwrap_or("default")));
+    let there = spawned.machine.as_ref().map(|machine| format!("{machine}/")).unwrap_or_default();
     lines.push(format!(
-        "Its first answer comes back to you as a message; do not poll. boite send {} <text> steers it.",
+        "Its first answer comes back to you as a message; do not poll. boite send {there}{} <text> steers it.",
         thread.id
     ));
     Said::new(lines, &spawned)
@@ -124,6 +128,26 @@ pub async fn model(boite: Boite) -> Result<Said> {
         or(&pick.speed, "standard")
     );
     Said::new([line, applies(&set, source)], &set)
+}
+
+pub async fn go(boite: Boite) -> Result<Said> {
+    let Some(own) = boite.agent else { bail!("thread move is for an agent: the owner moves a thread in the app") };
+    let moved =
+        boite.call::<AgentMove>(AgentMoveParams { thread_id: own, project: boite.rest(0, "a project")? }).await?;
+    let place = format!("{} ({})", moved.project, moved.project_path);
+    let folder = moved.cwd.clone().unwrap_or_else(|| format!("a new folder of {}", moved.project_path));
+    let background = if moved.stops_background { " Background work stops then." } else { "" };
+    let line = match moved.when {
+        When::TurnEnd => format!("Moves to {place} when this turn ends; the next turn starts in {folder}.{background}"),
+        When::Done => format!("Moved to {place}; the next turn starts in {folder}.{background}"),
+    };
+    Said::new([line], &moved)
+}
+
+pub async fn propose_move(boite: Boite) -> Result<Said> {
+    let params = ProposeParams { thread_id: boite.thread()?, reason: boite.rest(0, "a reason")? };
+    let done = boite.call::<Propose>(params).await?;
+    Said::new(["Move proposed. The owner chooses the destination in the thread.".into()], &done)
 }
 
 fn applies(set: &ModelSet, source: ThreadId) -> String {

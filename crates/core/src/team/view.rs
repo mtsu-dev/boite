@@ -1,6 +1,6 @@
 //! A team as it is read: whole, one child, one result, or what there is to wait for.
 
-use super::{Left, asking::need, child, children, config, ends::LONGEST, given, is_at_work};
+use super::{Left, asking::need, child, children, config, ends::LONGEST, far, given, is_at_work};
 use crate::{
     asks, council,
     error::{Result, refuse},
@@ -10,7 +10,7 @@ use crate::{
     threads, turns,
 };
 use api::{
-    ThreadId,
+    ThreadId, TurnId,
     team::{
         Child, FolderState, Need, OwnFolder, ResultPage, ResultParams, ResultRef, Settlement, Team, WaitParams, Waited,
     },
@@ -90,6 +90,11 @@ pub fn used(db: &Db, by: &str, rest: &str, params: impl Params) -> Result<Vec<Us
 
 /// A child, as its parent sees it.
 pub fn member(view: &View, thread: &Thread) -> Result<Child> {
+    if let Some(parent) = thread.parent_thread_id
+        && let Some(away) = far::of(view, parent, thread.id)?
+    {
+        return away.shown();
+    }
     let given = given(view, thread.id)?;
     let last_turn = turns::last(view, thread.id)?;
     let over = last_turn.as_ref().filter(|_| !is_at_work(thread));
@@ -116,12 +121,13 @@ pub fn member(view: &View, thread: &Thread) -> Result<Child> {
         needs_input: needs.into_iter().map(|(_, need)| need).collect(),
         worktree: folder(thread, given.left),
         last_turn,
+        machine: None,
     })
 }
 
 /// The worktree of a child, if it has its own: one that shares the folder of its parent has the name of no branch.
-pub fn folder(thread: &Thread, left: Option<Left>) -> Option<OwnFolder> {
-    let branch = thread.branch.clone().filter(|_| thread.parent_thread_id.is_some())?;
+pub fn folder(child: &Thread, left: Option<Left>) -> Option<OwnFolder> {
+    let (thread, branch) = (child, child.branch.clone()?);
     let state = match &thread.worktree_start {
         _ if thread.worktree_removed.is_some() => FolderState::Removed,
         None => FolderState::Pending,
@@ -167,6 +173,17 @@ pub fn cut(text: &str, most: usize) -> String {
 pub fn result(view: &View, asked: ResultParams) -> Result<ResultPage> {
     let ResultParams { thread_id, agent_id, turn_id, offset, limit } = asked;
     child(view, thread_id, agent_id)?;
+    page(view, agent_id, turn_id, offset, limit)
+}
+
+/// A part of what a turn of a child here answered.
+pub fn page(
+    view: &View,
+    agent_id: ThreadId,
+    turn_id: TurnId,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<ResultPage> {
     let turn = view.find::<Turn>(turn_id)?.filter(|turn| turn.thread_id == agent_id && turn.finished_at.is_some());
     let Some(turn) = turn else { refuse!("turnId: expected a terminal turn of the named direct child") };
     let result = result_of(view, &turn)?.unwrap_or_else(|| "No text result was returned.".into());

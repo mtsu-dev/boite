@@ -56,6 +56,11 @@ pub fn runs(setting: &str) -> bool {
     EXPERIMENTS.iter().all(|(_, first, name)| *name != setting || build(&VERSION) >= *first)
 }
 
+/// Whether this build has an experiment.
+pub fn has(id: &str) -> bool {
+    EXPERIMENTS.iter().all(|(name, first, _)| *name != id || build(&VERSION) >= *first)
+}
+
 pub fn build(version: &str) -> Build {
     match version.split_once('-') {
         None => Release,

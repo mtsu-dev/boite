@@ -1,11 +1,11 @@
 //! What a child asks, brought to its parent, and what the two write to each other.
 
-use super::{changed, config, ends::LONGEST, post, view::cut};
+use super::{Parent, changed, config, ends::LONGEST, far, post, view::cut};
 use crate::{
     Caller, asks,
     error::{Result, refuse},
     letters,
-    store::Tx,
+    store::{Db, Tx},
     timers::{self, Timer},
     turns,
 };
@@ -16,6 +16,7 @@ use api::{
     team::{Need, SendParams, answer_form},
     threads::{Asking, Thread},
 };
+use rusqlite::Row;
 use serde_json::json;
 use std::time::Duration;
 
@@ -56,10 +57,9 @@ pub fn asked(tx: &mut Tx, question: &Question) -> Result<()> {
         cut(&question.text, 2500),
         cut(&options, 800),
     );
-    let letter = letters::new(tx, letter_id(question.id), Origin::Question, &child, &parent, text);
+    let letter = parent.letter(tx, letter_id(question.id), Origin::Question, &child, text);
     post(tx, &letter)?;
-    changed(tx, parent.id);
-    Ok(())
+    parent.sees(tx, id)
 }
 
 /// A permission is still open a while after it was asked for: only a person can give it, and the parent may see one.
@@ -72,7 +72,7 @@ pub fn permission_waits(tx: &mut Tx, id: RequestId) -> Result<()> {
          conversation; tell them if your work depends on it. Your messages reach it once it runs again.",
         child.title, child.id, asked.tool_name
     );
-    let letter = letters::new(tx, letter_id(id), Origin::Question, &child, &parent, text);
+    let letter = parent.letter(tx, letter_id(id), Origin::Question, &child, text);
     post(tx, &letter)
 }
 
@@ -81,7 +81,7 @@ pub fn permission(tx: &mut Tx, thread: ThreadId, id: RequestId) -> Result<()> {
     if let Some((_, parent)) = pair(tx, thread)? {
         let at = tx.now + PROMPT;
         timers::set(tx, &Timer::Permission(id), at)?;
-        changed(tx, parent.id);
+        parent.sees(tx, thread)?;
     }
     Ok(())
 }
@@ -90,25 +90,28 @@ pub fn permission(tx: &mut Tx, thread: ThreadId, id: RequestId) -> Result<()> {
 pub fn closed(tx: &mut Tx, thread: ThreadId, asked: impl std::fmt::Display) -> Result<()> {
     if let Some((_, parent)) = pair(tx, thread)? {
         letters::withdraw(tx, &letter_id(asked), "The question closed before it was delivered")?;
-        changed(tx, parent.id);
+        parent.sees(tx, thread)?;
     }
     Ok(())
 }
 
 /// A child and its parent.
-fn pair(tx: &Tx, child: ThreadId) -> Result<Option<(Thread, Thread)>> {
+fn pair(tx: &Tx, child: ThreadId) -> Result<Option<(Thread, Parent)>> {
     let Some(child) = tx.find::<Thread>(child)? else { return Ok(None) };
-    let Some(parent) = child.parent_thread_id else { return Ok(None) };
-    Ok(tx.find::<Thread>(parent)?.map(|parent| (child, parent)))
+    Ok(Parent::of(tx, &child)?.map(|parent| (child, parent)))
 }
 
-/// The row of a parent names its children that ask something.
+/// The row of a parent names its children that ask something, and counts those that a client cannot see for itself.
 pub fn count(tx: &mut Tx, parent: ThreadId) -> Result<()> {
     let sql = "SELECT id, data ->> 'title' FROM threads
                 WHERE parent = ?1 AND NOT archived AND data ->> 'openQuestions' > 0 ORDER BY rowid";
-    let asking = tx.all(sql, [parent], |row| Ok(Asking { thread_id: row.get(0)?, title: row.get(1)? }))?;
-    if tx.find::<Thread>(parent)?.is_some_and(|parent| parent.subagent_questions != asking) {
-        tx.edit(parent, |parent: &mut Thread| parent.subagent_questions = asking)?;
+    let near = |row: &Row| Ok(Asking { thread_id: row.get(0)?, title: row.get(1)?, machine: None });
+    let mut asking = tx.all(sql, [parent], near)?;
+    let (working, others) = far::summed(tx, parent)?;
+    asking.extend(others);
+    let is_news = |row: Thread| row.subagent_questions != asking || row.remote_subagents != working;
+    if tx.find::<Thread>(parent)?.is_some_and(is_news) {
+        tx.edit(parent, |row: &mut Thread| (row.subagent_questions, row.remote_subagents) = (asking, working))?;
     }
     Ok(())
 }
@@ -129,20 +132,51 @@ fn form(question: &Question) -> String {
     answer_form(!question.options.is_empty(), question.allow_text, question.multiple)
 }
 
-/// A child writes to its parent, or a parent to a child: an answer, if that child waits for one.
-pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
-    let SendParams { thread_id, to_thread_id, text, request_id } = asked;
-    let (text, key) = (text.trim().to_string(), format!("{thread_id}:{request_id}"));
+/// The letter that a request already wrote.
+pub fn made(db: &Db, key: &str, text: &str, to: ThreadId) -> Result<Option<Letter>> {
     if text.is_empty() || text.chars().count() > LONGEST {
         refuse!("text: expected 1 to {LONGEST} characters");
     }
-    if let Some(made) = turns::made::<String>(tx, Some(&key))? {
-        return match letters::all(tx, "WHERE id = ?1", [made])?.pop() {
-            Some(letter) if letter.text == text && letter.to.thread_id == to_thread_id => Ok(letter),
-            _ => refuse!("requestId already used for different content"),
-        };
+    let Some(made) = turns::made::<String>(db, Some(key))? else { return Ok(None) };
+    match letters::find(db, &made)? {
+        Some(letter) if letter.text == text && letter.to.thread_id == to => Ok(Some(letter)),
+        _ => refuse!("requestId already used for different content"),
+    }
+}
+
+/// Refuses what the agents of a team may not write now.
+pub fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
+    if !config(tx, root)?.enabled {
+        refuse!("{}", super::spawn::OFF);
+    }
+    let hour = Time(tx.now.0 - 3_600_000);
+    let sql = "SELECT count(*) FROM letters WHERE (sender = ?1 OR reader = ?1) AND data ->> 'createdAt' > ?2
+                AND data ->> 'origin' IN ('user', 'agent')";
+    if tx.one::<u32>(sql, (root, hour))?.unwrap_or_default() >= HOURLY {
+        refuse!("delegation hourly message limit reached");
+    }
+    Ok(())
+}
+
+/// A child writes to its parent, or a parent to a child here: an answer, if that child waits for one.
+pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
+    let SendParams { thread_id, to_thread_id, text, request_id } = asked;
+    let (text, key) = (text.trim().to_string(), format!("{thread_id}:{request_id}"));
+    if let Some(letter) = made(tx, &key, &text, to_thread_id)? {
+        return Ok(letter);
     }
     let from = tx.get::<Thread>(thread_id)?;
+    let origin = if matches!(tx.caller, Caller::Agent(_)) { Origin::Agent } else { Origin::User };
+    if let Some(parent @ Parent::Elsewhere(_)) = Parent::of(tx, &from)?.filter(|parent| parent.id() == to_thread_id) {
+        if from.archived {
+            refuse!("delegation messages require unarchived threads");
+        }
+        may_write(tx, from.id)?;
+        let letter = parent.letter(tx, letters::name(), origin, &from, text);
+        turns::remember(tx, Some(&key), &letter.id)?;
+        post(tx, &letter)?;
+        return Ok(letter);
+    }
     let Some(to) = tx
         .find::<Thread>(to_thread_id)?
         .filter(|to| from.parent_thread_id == Some(to.id) || to.parent_thread_id == Some(from.id))
@@ -158,28 +192,28 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
         refuse!("delegation messages require unarchived threads");
     }
     let root = from.parent_thread_id.unwrap_or(from.id);
-    if !config(tx, root)?.enabled {
-        refuse!("{}", super::spawn::OFF);
-    }
-    let origin = if matches!(tx.caller, Caller::Agent(_)) { Origin::Agent } else { Origin::User };
-    let hour = Time(tx.now.0 - 3_600_000);
-    let sql = "SELECT count(*) FROM letters WHERE (sender = ?1 OR reader = ?1) AND data ->> 'createdAt' > ?2
-                AND data ->> 'origin' IN ('user', 'agent')";
-    if tx.one::<u32>(sql, (root, hour))?.unwrap_or_default() >= HOURLY {
-        refuse!("delegation hourly message limit reached");
-    }
-    let mut letter = letters::new(tx, letters::name(), origin, &from, &to, text);
-    if to.parent_thread_id == Some(from.id)
-        && let Some((question, answer)) = reply(&asks::questions(tx, Some(to.id))?, &letter.text)?
-    {
+    may_write(tx, root)?;
+    let letter = letters::new(tx, letters::name(), origin, &from, &to, text);
+    turns::remember(tx, Some(&key), &letter.id)?;
+    let letter = if to.parent_thread_id == Some(from.id) {
+        give(tx, to.id, letter)?
+    } else {
+        post(tx, &letter)?;
+        letters::find(tx, &letter.id)?.unwrap_or(letter)
+    };
+    changed(tx, root);
+    Ok(letter)
+}
+
+/// Gives a child what its parent wrote: the answer to what it asks, or a letter.
+pub fn give(tx: &mut Tx, child: ThreadId, mut letter: Letter) -> Result<Letter> {
+    if let Some((question, answer)) = reply(&asks::questions(tx, Some(child))?, &letter.text)? {
         letter.status = LetterStatus::Delivered;
         letter.answered = Some(question.to_string());
         asks::answer(tx, question, Some(answer))?;
     }
-    turns::remember(tx, Some(&key), &letter.id)?;
     post(tx, &letter)?;
-    changed(tx, root);
-    Ok(letters::all(tx, "WHERE id = ?1", [&letter.id])?.pop().unwrap_or(letter))
+    Ok(letters::find(tx, &letter.id)?.unwrap_or(letter))
 }
 
 /// What the words of a parent do to the questions of its child. One that blocks takes them as its answer, or refuses

@@ -73,8 +73,8 @@ lists the presets, the fields and what each provider honours.
 ## Native provider subagents
 
 Boite subagents replace the providers' own. Claude starts with its `Agent`,
-`Task` and `Workflow` tools disallowed, Codex with `features.multi_agent` and
-`features.multi_agent_v2` off, the shipped OpenCode descriptor denies its
+`Task` and `Workflow` tools disallowed, Codex with `agents.enabled` (0.145.0 and later),
+`features.multi_agent` and `features.multi_agent_v2` off, the shipped OpenCode descriptor denies its
 `task` permission, Antigravity from 1.4.2 starts with `invoke_subagent` in its
 `_meta.antigravity.disabledTools` (which also leaves out its browser subagent
 and keeps `/swarm` from adding workers), and Grok starts with `GROK_SUBAGENTS=0` and
@@ -514,10 +514,11 @@ boite delegate resume
 ```
 
 `--model` takes `provider/model`, a bare model id (the parent's provider wins a
-tie) or a unique part of an id or name, such as `opus`. An ambiguous or
-unknown name is refused with the candidates. `--effort` must be one of the
-model's levels; without it the child keeps the parent's level on the same
-model, else the model's default. `--speed` names one of the model's speed tiers
+tie) or a unique part of an id or name, such as `opus`, which finds an older
+(`legacy`) model only when no current one has it. An ambiguous or unknown name
+is refused with the candidates. `--effort` must be one of the model's levels;
+without it the child keeps the parent's level on the same model, else the
+model's default. `--speed` names one of the model's speed tiers
 by id or by label, in any case: `fast` selects Claude's `fast` and the Codex
 tier whose id is `priority` and label "Fast". It applies to the model the child
 runs on, so it also works with `--profile` and with no `--model`, unless that

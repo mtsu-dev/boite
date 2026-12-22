@@ -11,7 +11,7 @@ pub use words::{task, told};
 use crate::{
     attachments, background, council,
     error::{Result, refuse},
-    messages,
+    messages, moves,
     router::Routes,
     store::{Db, Tx},
     tasks::{activity, are_done, save},
@@ -73,9 +73,11 @@ fn since(thread: ThreadId) -> String {
 
 pub fn set(tx: &mut Tx, asked: SetActivityParams) -> Result<Activity> {
     let SetActivityParams { thread_id: id, goal, r#loop: repeated, attachments } = asked;
-    if tx.get::<Thread>(id)?.archived {
+    let thread = tx.get::<Thread>(id)?;
+    if thread.archived {
         refuse!("This conversation is archived. Bring it back to give it a goal or a loop.");
     }
+    moves::refuse_locked(&thread)?;
     let mut now = activity(tx, id)?;
     let new = [goal.as_ref().is_some_and(Option::is_some), repeated.as_ref().is_some_and(Option::is_some)];
     if !attachments.is_empty() && new[0] == new[1] {
@@ -209,7 +211,7 @@ fn next(Activity { goal, r#loop: it, .. }: &Activity, now: Time, free: bool, wai
 pub fn due(tx: &mut Tx, id: ThreadId) -> Result<()> {
     let Some(thread) = tx.find::<Thread>(id)? else { return Ok(()) };
     let now = activity(tx, id)?;
-    let free = !thread.archived && thread.retry.is_none() && !threads::is_busy(tx, id)?;
+    let free = !thread.archived && !moves::is_held(tx, id)? && thread.retry.is_none() && !threads::is_busy(tx, id)?;
     let others = [BackgroundKind::Agent, BackgroundKind::Workflow];
     let waits = team::others_work(tx, id, &[])?
         || council::has_round(tx, id)?

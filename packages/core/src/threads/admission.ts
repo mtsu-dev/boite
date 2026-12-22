@@ -42,7 +42,7 @@ export function prepareTurnExecution(core: Core, thread: ThreadSummary, attachme
   if (choice) {
     const provider = core.providers.require(choice.providerId);
     const account = core.accounts.require(choice.accountId);
-    const selection = checkSelection(provider, account.id, choice.model, choice.effort, choice.speed ?? null);
+    const selection = checkSelection(provider, account.id, choice.model, choice.effort, choice.speed ?? null, thread);
     const sameAccount = thread.providerId === provider.id && thread.accountId === account.id;
     thread = { ...thread, providerId: provider.id, accountId: account.id, ...selection,
       ...(!sameAccount ? { sessionId: null, sessionResumeAt: null } : {}) };

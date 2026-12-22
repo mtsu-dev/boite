@@ -13,6 +13,7 @@ pub mod codex;
 mod deeds;
 pub mod echo;
 pub mod muse;
+pub mod past;
 pub mod rpc;
 
 pub use deeds::describe;
@@ -385,6 +386,15 @@ impl Protocol {
         match self {
             Self::Claude | Self::Codex | Self::Echo => true,
             Self::Acp | Self::Muse => false,
+        }
+    }
+
+    /// What reads the file it keeps of a conversation. Boite does not know those of the others.
+    pub fn past(self) -> Option<Box<dyn past::Reader>> {
+        match self {
+            Self::Claude => Some(Box::<claude::File>::default()),
+            Self::Codex => Some(Box::<codex::File>::default()),
+            Self::Acp | Self::Echo | Self::Muse => None,
         }
     }
 

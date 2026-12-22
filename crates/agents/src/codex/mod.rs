@@ -6,6 +6,7 @@
 mod account;
 mod asks;
 mod items;
+mod past;
 #[cfg(test)]
 mod tests;
 
@@ -20,6 +21,7 @@ use api::{
     threads::{PermissionMode, Phase},
 };
 use asks::Wait;
+pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

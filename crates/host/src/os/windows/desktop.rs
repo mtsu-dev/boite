@@ -51,7 +51,7 @@ pub fn way() -> Result<Way, String> {
 }
 
 /// A desktop that is open here. It is there for as long as somebody has it open.
-pub struct Desktop(HDESK);
+pub struct Desktop(pub HDESK);
 
 impl Desktop {
     pub fn create(name: &str) -> io::Result<Self> {
@@ -68,10 +68,6 @@ impl Desktop {
 
     fn opened(handle: HDESK) -> io::Result<Self> {
         if handle.is_null() { Err(io::Error::last_os_error()) } else { Ok(Self(handle)) }
-    }
-
-    pub fn handle(&self) -> HDESK {
-        self.0
     }
 }
 
@@ -102,7 +98,7 @@ pub fn run(name: &str, program: &str, args: &[&str]) -> Result<i32> {
     }
     let mut command = Command::new(path);
     command.args(args);
-    let process = start(&command, &format!("{STATION}\\{name}")).with_context(|| format!("{program} did not start"))?;
+    let process = start(&command, name).with_context(|| format!("{program} did not start"))?;
     let mut code = 0;
     // SAFETY: the handle is open.
     unsafe {
@@ -112,7 +108,7 @@ pub fn run(name: &str, program: &str, args: &[&str]) -> Result<i32> {
     Ok(code.cast_signed())
 }
 
-/// Starts it with the input, the outputs, the folder and the variables of this process.
+/// Starts it with the input, the outputs, the folder and the variables of this process, on a desktop of its station.
 fn start(command: &Command, desktop: &str) -> io::Result<OwnedHandle> {
     let (mut line, mut desktop) = (line(command), wide(desktop));
     let mut started = PROCESS_INFORMATION::default();

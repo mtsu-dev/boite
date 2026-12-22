@@ -95,9 +95,13 @@ to approve two requests, approve the other conversation first.
 
 ## Starting a conversation
 
-The composer remembers your last selection on the same account. Existing
-conversations keep their own model. Helpers and workflow steps inherit the
-conversation's model unless the request names another model or profile.
+The composer remembers your last selection on the same account. Until you
+pick one, Claude Code starts on Opus 5.6 at the Medium level, as it does in a
+terminal. Existing conversations keep their own model and effort. When Claude
+Code stops listing the model of a conversation, that conversation stays on it,
+you can still change its effort, and the model moves to Legacy models. Helpers and
+workflow steps inherit the conversation's model unless the request names
+another model or profile.
 
 ## Change during a conversation
 
@@ -181,7 +185,8 @@ Another agent reads them as plain words.
 ## Limits
 
 - A model the account no longer offers is refused by name, including a
-  favorite.
+  favorite. A conversation already on it keeps it, and so do the
+  subagents it starts.
 - An ACP agent that refuses the model you picked fails the turn before it
   runs, rather than running on the old model.
 - Ultrathink is offered for Claude only.

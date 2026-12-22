@@ -7,9 +7,10 @@ use crate::{
     error::{Error, Result},
     goals, letters,
     mochis::{self, Former},
-    pulls,
+    moves, pulls,
     store::Tx,
-    team, workflows,
+    team::{self, far::former},
+    workflows,
 };
 use api::{
     ThreadId,
@@ -18,6 +19,7 @@ use api::{
     council::{Council, Post},
     letters::Letter,
     messages::Attachment,
+    moves::Notice,
     pulls::LinkedPullRequest,
     team::Config,
     threads::Thread,
@@ -42,6 +44,9 @@ const GIVEN: &str = "
     UNION ALL SELECT json_object('task', data ->> 'request', 'profile_id', '', 'council', debate_id)
     FROM debate_children JOIN debates ON id = debate_id WHERE thread_id = ?1";
 
+const AWAY: &str = "
+    SELECT each.value FROM settings, json_each(settings.value) AS each WHERE settings.key = 'remote-delegates:' || ?1";
+
 /// Nobody can say whether an uncertain letter was read, so it is not read again. One that was still on its way may yet
 /// arrive over there.
 const LETTERS: &str = "
@@ -62,10 +67,15 @@ const POSTS: &str = "
 
 pub struct Beside {
     mochi: Option<Former>,
+    moved: Option<moves::Former>,
+    move_note: Option<Notice>,
     links: Vec<LinkedPullRequest>,
     activity: Option<Activity>,
     config: Option<Config>,
     given: Option<team::Given>,
+    /// Its children on other machines, and its parent if that is on one.
+    away: Vec<former::Child>,
+    parent: Option<former::Parent>,
     letters: Vec<Letter>,
     runs: Vec<Run>,
     councils: Vec<Council>,
@@ -77,10 +87,14 @@ impl Old {
         let id = thread.id;
         Ok(Beside {
             mochi: thread.agent_session_id.map(|session| self.mochi(session)).transpose()?.flatten(),
+            moved: self.kept("thread-machine-out", id)?,
+            move_note: self.kept("move-note", id)?,
             links: self.kept("linked-pull-requests", id)?,
             activity: self.kept("activity", id)?,
             config: self.kept("delegation", id)?,
             given: self.beside(format!("the task of {id}"), GIVEN, [id])?.pop(),
+            away: self.beside(format!("a subagent of {id} on another machine"), AWAY, [id])?,
+            parent: self.kept("remote-parent", id)?,
             letters: self.beside(format!("a letter of {id}"), LETTERS, (id, LEFT))?,
             runs: self.beside(format!("a workflow of {id}"), RUNS, [id])?,
             councils: self.beside(format!("a council of {id}"), COUNCILS, [id])?,
@@ -131,9 +145,11 @@ impl Beside {
     /// In the change that brings in the row of the conversation.
     pub fn take_over(self, tx: &mut Tx, id: ThreadId) -> Result<()> {
         self.mochi.map_or(Ok(()), |mochi| mochis::take_over(tx, mochi))?;
+        moves::take_over(tx, id, self.moved, self.move_note, LEFT)?;
         pulls::take_over(tx, id, self.links)?;
         self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, LEFT))?;
         team::take_over(tx, id, self.config, self.given)?;
+        former::take_over(tx, id, self.away, self.parent, LEFT)?;
         self.letters.iter().try_for_each(|letter| letters::take_over(tx, letter))?;
         self.runs.into_iter().try_for_each(|run| workflows::take_over(tx, run, LEFT))?;
         self.councils.into_iter().try_for_each(|council| council::take_over(tx, council, &self.posts, LEFT))

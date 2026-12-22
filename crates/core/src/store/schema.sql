@@ -192,6 +192,24 @@ CREATE UNIQUE INDEX letters_id ON letters (id);
 CREATE INDEX letters_sender ON letters (sender);
 CREATE INDEX letters_reader ON letters (reader);
 
+-- The children that work on another machine, where their parent is, and where they work: `team/far/mod.rs`.
+CREATE TABLE away (
+  id      TEXT PRIMARY KEY,
+  data    TEXT NOT NULL,
+  parent  TEXT AS (data ->> 'parent'),
+  machine TEXT AS (data ->> 'machine'),
+  child   TEXT AS (data ->> 'child')
+);
+CREATE INDEX away_parent ON away (parent);
+CREATE INDEX away_machine ON away (machine);
+CREATE TABLE guests (
+  id      TEXT PRIMARY KEY,
+  data    TEXT NOT NULL,
+  machine TEXT    AS (data ->> 'machine'),
+  waits   INTEGER AS (data ->> 'at' > data ->> 'told')
+);
+CREATE INDEX guests_machine ON guests (machine);
+
 -- The workflows of conversations, each as clients see it. Its row is all there is of one: `workflows/mod.rs`.
 CREATE TABLE workflows (
   id     TEXT PRIMARY KEY,
@@ -351,6 +369,22 @@ CREATE TABLE whips (
   model    TEXT
 );
 CREATE INDEX whips_at ON whips (at);
+
+-- Conversations on their way to another machine, and those that left: `moves/mod.rs`.
+CREATE TABLE moves (
+  id    TEXT PRIMARY KEY,
+  data  TEXT NOT NULL,
+  core  TEXT AS (data ->> '$.to.coreId'),
+  state TEXT AS (data ->> '$.state.is')
+);
+
+-- Those that another machine sent here. What was decided of one is kept for good, for whoever asks once more:
+-- `moves/arrivals.rs`.
+CREATE TABLE arrivals (
+  id    TEXT PRIMARY KEY,
+  data  TEXT NOT NULL,
+  stage TEXT AS (data ->> '$.stage.is')
+);
 
 -- What has to happen at some moment.
 CREATE TABLE timers (

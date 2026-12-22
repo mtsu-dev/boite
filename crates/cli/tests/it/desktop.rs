@@ -10,7 +10,7 @@ use api::{
     desktop::{Ran, Run, RunParams, Session, Start, StartParams, Status, Stop, Tool},
     threads::{Archive, ArchiveParams, Thread, ThreadParams},
 };
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt as _, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 
 /// Whether this machine can make a desktop. A test that cannot run says so.
 fn is_here(more: &[&str]) -> bool {
@@ -154,12 +154,18 @@ async fn an_agent_has_a_desktop_from_its_shell() {
     let ping = "dbus-send --session --print-reply --dest=org.a11y.Bus / org.freedesktop.DBus.Peer.Ping";
     let script = format!("eval \"$(boite desktop env)\"\n{ping} && xmessage -timeout 1 Hello\necho ended $?\n");
     fs::write(Path::new(&thread.cwd).join("script"), script).unwrap();
+    // In place of the tool, which is installed when it is not there: it says what it was asked, and where.
+    let tool = folder.data().join("tools/agent-desktop/1.4.1/package/bin/agent-desktop");
+    fs::create_dir_all(tool.parent().unwrap()).unwrap();
+    fs::write(&tool, "#!/bin/sh\necho \"asked: $* on $DISPLAY\"\n").unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
     let lines = [
         "boite desktop",
         "boite desktop snapshot",
         "boite desktop start --size 640x480",
         "boite desktop run xmessage It is there",
         "sh script",
+        "boite desktop find --name Fine",
         "boite desktop mcp",
         "boite desktop stop",
     ];
@@ -174,6 +180,7 @@ async fn an_agent_has_a_desktop_from_its_shell() {
         "xmessage It is there: running as pid ",
         "method return",
         "ended 0\n",
+        "asked: find --name Fine on :",
         "waits for a client",
         "desktop stopped\n",
     ] {

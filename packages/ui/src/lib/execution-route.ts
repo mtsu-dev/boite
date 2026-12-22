@@ -1,17 +1,24 @@
 import { nativeModelId } from '@boite/contracts';
 import { effortName, levelName, providerName } from './format';
+import { claudeModelName } from './model-label';
 import { modelLogoId, modelMakerName } from './provider-logos';
 import type { Choice, Store } from './store.svelte';
 import { strings } from './strings';
 
 type Route = Pick<Choice, 'providerId' | 'model' | 'effort'> & { accountId?: string };
 
+/** A model its account does not list: Claude's ids read as their name, any other keeps the id with its route. */
+function named(id: string): string {
+  const native = nativeModelId(id);
+  const name = claudeModelName(native);
+  return name === native ? id : name;
+}
+
 export function executionRoute(store: Store, route: Route) {
   const { providerId, model: id, accountId = '', effort: level } = route;
   const model = store.modelOf({ providerId, accountId, model: id, effort: level, permissionMode: 'default' });
   const provider = providerName(store, providerId);
-  const fallback = id && nativeModelId(id) === 'claude-sonnet-5-5' ? 'Sonnet 5.5' : id;
-  const name = model?.name ?? fallback ?? strings.thread.defaultModel;
+  const name = model?.name ?? (id && named(id)) ?? strings.thread.defaultModel;
   const effort = level ? levelName({ id: level, label: effortName(model, level) }) : null;
   const logo = modelLogoId(providerId, id ?? model?.id);
   return { maker: modelMakerName(logo, providerId) ?? provider, name, effort, logo, label: [provider, name, effort].filter(Boolean).join(' · ') };

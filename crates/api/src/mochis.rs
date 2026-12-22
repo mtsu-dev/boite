@@ -8,6 +8,7 @@ use crate::{
     Audience::Everyone,
     DEVICE, MochiId, MochiSessionId, OWNER, ProjectId, QuestionId, RoutineId, ThreadId, Time, TurnId,
     call::{events, methods},
+    moves::Leaving,
     none,
     remote::Access,
     routines::Routine,
@@ -178,6 +179,9 @@ pub struct Status {
     pub memory: Option<Pass>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passes: Vec<Apart>,
+    /// It goes to another machine.
+    #[serde(default, skip_serializing_if = "none")]
+    pub leaving: Option<Leaving>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

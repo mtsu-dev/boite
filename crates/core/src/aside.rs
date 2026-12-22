@@ -7,7 +7,7 @@ use crate::{
     App,
     ask::{Question, ask},
     error::{Result, refuse},
-    messages,
+    messages, moves,
     router::Routes,
     store::Tx,
     threads::fork_aside,
@@ -72,6 +72,7 @@ fn question(tx: &mut Tx, AskAsideParams { thread_id, question, request_id }: Ask
     if thread.archived {
         refuse!("This conversation is archived. Bring it back to ask about it.");
     }
+    moves::refuse_locked(&thread)?;
     let provider = tx.app.providers.get(&thread.provider_id)?;
     if !provider.runnable()?.0.answers_bare() {
         refuse!("{} does not answer side questions.", provider.name);

@@ -22,6 +22,10 @@ methods! {
     Leave = "group.leave" (Empty) -> Done, OWNER;
     /// Sends another machine away.
     Remove = "group.remove" (MachineParams) -> Group, OWNER;
+    /// Says whose settings the others follow. The app of a person takes them there (`settings.follow`), not the machines.
+    SetSettingsHome = "group.settingsHome" (HomeParams) -> Group, OWNER;
+    /// Says which machine new mochis are made on.
+    SetBotsHome = "group.botsHome" (HomeParams) -> Group, OWNER;
     /// What lets this client in at another machine, once, for one that has a token here and no key of its own.
     GetTicket = "group.ticket" (TicketParams) -> Ticket, DEVICE;
     /// A link that lets one device in at every machine. A computer that opens it joins the group instead.
@@ -124,6 +128,13 @@ pub struct JoinParams {
 #[serde(rename_all = "camelCase")]
 pub struct MachineParams {
     pub core_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeParams {
+    /// None of them, if null.
+    pub core_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

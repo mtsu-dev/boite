@@ -9,7 +9,7 @@ import { checkContext } from '../context-mode.ts';
 import { checkCwd, draftFolderName, makeDraftFolder, titleOf } from './inputs.ts';
 import { checkIncognito, incognitoRoot, makeIncognitoFolder } from './incognito.ts';
 import { DRAFT_CLEANUP_TIMEOUT_MS, DraftReservationLedger, type BeforeDraftMutation, type DraftOwnership } from './draft-reservation-ledger.ts';
-import { checkSelection, defaultModel } from './selection.ts';
+import { checkSelection, defaultModel, type HeldSelection } from './selection.ts';
 
 type CreateParams = RpcParams<'threads.create'>;
 
@@ -23,7 +23,7 @@ export class ThreadCreation {
    * git makes anything, and a refusal after that removes the worktree and its
    * branch again, so nothing is left behind but the trace of the git processes.
    */
-  async createInWorktree(params: CreateParams, publish = true, beforeMutation?: BeforeDraftMutation): Promise<ThreadSummary> {
+  async createInWorktree(params: CreateParams, publish = true, beforeMutation?: BeforeDraftMutation, held?: HeldSelection): Promise<ThreadSummary> {
     if (params.cwd !== undefined) {
       throw refused('cwd and worktree exclude each other: a worktree is the working directory', { cwd: params.cwd });
     }
@@ -34,7 +34,7 @@ export class ThreadCreation {
     if (project.kind === 'drafts') {
       throw refused('a draft has no worktree: the drafts folder is not a git repository', { projectId: project.id });
     }
-    checkSelection(provider, account.id, params.model ?? defaultModel(provider), params.effort ?? null, params.speed ?? null);
+    checkSelection(provider, account.id, params.model ?? defaultModel(provider), params.effort ?? null, params.speed ?? null, held);
     checkContext(provider, params.context);
     const id = newId('thr_');
     const ledger = new DraftReservationLedger(this.core);
@@ -52,7 +52,7 @@ export class ThreadCreation {
       const thread = this.create({ ...params, cwd: placed.path }, {
         id, branch: placed.branch, branchNamingPending: placed.namingPending,
         worktreeStart: worktreeStart(placed),
-      }, publish);
+      }, publish, undefined, held);
       if (!beforeMutation) {
         try { ledger.forget(id); }
         catch (error) { this.core.log('warn', `worktree ownership retained after publication: ${messageOf(error)}`, { threadId: id }); }
@@ -64,12 +64,12 @@ export class ThreadCreation {
     }
   }
 
-  create(params: CreateParams, placed?: { id: ThreadId; branch: string | null; branchNamingPending?: boolean; worktreeStart?: ThreadSummary['worktreeStart']; parentThreadId?: ThreadId }, publish = true, beforeMutation?: BeforeDraftMutation): ThreadSummary {
+  create(params: CreateParams, placed?: { id: ThreadId; branch: string | null; branchNamingPending?: boolean; worktreeStart?: ThreadSummary['worktreeStart']; parentThreadId?: ThreadId }, publish = true, beforeMutation?: BeforeDraftMutation, held?: HeldSelection): ThreadSummary {
     const { project, provider, account } = this.check(params);
     const incognito = checkIncognito(params, project, placed !== undefined);
 
     const now = Date.now();
-    const { model, effort, speed } = checkSelection(provider, account.id, params.model ?? defaultModel(provider), params.effort ?? null, params.speed ?? null);
+    const { model, effort, speed } = checkSelection(provider, account.id, params.model ?? defaultModel(provider), params.effort ?? null, params.speed ?? null, held);
     const contextMode = checkContext(provider, params.context);
     const id = placed?.id ?? newId('thr_');
     // A worktree's directory is the core's own and uses the configured storage;

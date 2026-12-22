@@ -244,7 +244,10 @@ pub fn letter(tx: &Tx, from: &Thread, to: Address, text: String) -> Result<Lette
 
 /// Everything that waits for a machine, the oldest first.
 fn waiting(db: &Db, machine: &str) -> Result<Vec<Letter>> {
-    letters::all(db, "WHERE status = 'queued' AND data ->> '$.to.coreId' = ?1 ORDER BY seq", [machine])
+    let mut all = letters::all(db, "WHERE status = 'queued' AND data ->> '$.to.coreId' = ?1 ORDER BY seq", [machine])?;
+    // Those of a child go with the news of it.
+    all.retain(|letter| !letters::is_family(letter));
+    Ok(all)
 }
 
 /// Gives a machine the letters for its conversations, and the names of those.

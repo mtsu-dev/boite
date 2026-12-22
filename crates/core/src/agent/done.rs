@@ -4,7 +4,9 @@
 use crate::{
     drafts,
     error::{Result, refuse},
+    moves,
     store::{Db, Tx},
+    team,
     threads::{self, archive},
     turns,
 };
@@ -27,7 +29,7 @@ fn key(thread: ThreadId) -> String {
 
 pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Result<Finished> {
     let (thread, now) = (tx.get::<Thread>(thread_id)?, now == Some(true));
-    if thread.parent_thread_id.is_some() {
+    if team::is_child(tx, &thread)? {
         refuse!("a sub-thread is put away with its parent once its work is delivered");
     }
     if thread.archived {
@@ -93,6 +95,9 @@ fn stays(tx: &mut Tx, id: ThreadId, reason: &str) -> Result<()> {
 
 /// What still goes on in a conversation or in one it started, as a sentence.
 fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
+    if moves::is_locked(thread) {
+        return Ok(Some("it is moving to another machine".into()));
+    }
     if drafts::waits(db, thread.id)? {
         return Ok(Some("the user wrote a message that waits to be sent".into()));
     }
@@ -106,7 +111,7 @@ fn held(db: &Tx, thread: &Thread) -> Result<Option<String>> {
     Ok(None)
 }
 
-fn goes_on(db: &Tx, thread: &Thread) -> Result<Option<&'static str>> {
+pub fn goes_on(db: &Tx, thread: &Thread) -> Result<Option<&'static str>> {
     Ok(if threads::is_busy(db, thread.id)? {
         Some("a turn is still running")
     } else if thread.background_work.is_some() {

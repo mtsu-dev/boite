@@ -46,7 +46,7 @@ test('thread new --model picks from this machine\'s models, or with --machine fr
   const spawned = await spawn({ requestId: 'model-1', model: label(other), effort: other.efforts[0]! });
   expect(spawned.thread).toMatchObject({ providerId: other.providerId, model: other.model, effort: other.efforts[0] });
   await expect(spawn({ requestId: 'model-2', model: 'nothing-like-it' })).rejects.toMatchObject({
-    message: 'model: no installed model matches "nothing-like-it"; run boite delegate models', data: { field: 'model', expected: here.choices.map(label) },
+    message: 'model: no installed model matches "nothing-like-it"; run boite delegate models', data: { field: 'model', expected: here.choices.slice(0, 40).map(label) },
   });
 
   await expect(desk.call('delegation.models', { threadId: 't-trace', machine: 'pc' })).rejects.toThrow('boite settings request groupThreads true --machine pc --why');
@@ -54,7 +54,7 @@ test('thread new --model picks from this machine\'s models, or with --machine fr
   const there = await desk.call('delegation.models', { threadId: 't-trace', machine: 'pc' });
   expect(there.choices.length).toBeGreaterThan(0);
   await expect(spawn({ requestId: 'remote-1', machine: 'pc', model: 'nothing-like-it' })).rejects.toMatchObject({
-    message: 'model: no installed model matches "nothing-like-it"; run boite delegate models --machine pc', data: { field: 'model', expected: there.choices.map(label) },
+    message: 'model: no installed model matches "nothing-like-it"; run boite delegate models --machine pc', data: { field: 'model', expected: there.choices.slice(0, 40).map(label) },
   });
   await expect(spawn({ requestId: 'remote-2', machine: 'pc', model: label(there.choices[0]!) })).rejects.toThrow('the in-memory client does not start threads on another machine');
 });

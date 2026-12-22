@@ -3,9 +3,9 @@
   "private": true,
   "license": "MIT",
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.347",
+    "@anthropic-ai/claude-code": "2.1.355",
     "@earendil-works/pi-coding-agent": "1.10.0",
-    "@openai/codex": "0.177.4",
+    "@openai/codex": "0.179.0",
     "opencode-ai": "1.19.6"
   }
 }

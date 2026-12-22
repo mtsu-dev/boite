@@ -253,7 +253,7 @@ pub fn remove(tx: &mut Tx, asked: RoutineParams) -> Result<Removed> {
     Ok(Removed { removed: true })
 }
 
-fn forget(tx: &mut Tx, routine: &Routine) -> Result<()> {
+pub fn forget(tx: &mut Tx, routine: &Routine) -> Result<()> {
     timers::unset(tx, &Timer::Routine(routine.id))?;
     apart::forget(tx, routine.id)?;
     tx.execute("DELETE FROM facts WHERE mochi = ?1 AND key = ?2", (routine.agent_id, key(routine.id)))?;

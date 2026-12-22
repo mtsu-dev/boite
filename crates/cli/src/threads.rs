@@ -167,6 +167,9 @@ pub async fn new(boite: Boite) -> Result<Said> {
     if boite.agent.is_some() {
         return talk::new(boite).await;
     }
+    if boite.args.has("--machine") {
+        bail!("--machine is for an agent: the app starts a conversation on any machine it is connected to");
+    }
     let prompt = boite.rest(1, "a prompt after the project")?;
     let projects = boite.call::<projects::List>(Empty {}).await?;
     let project = named_project(&projects, boite.word(0, "a project: boite projects lists them")?)?;

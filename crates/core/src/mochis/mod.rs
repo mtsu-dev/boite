@@ -10,6 +10,7 @@
 
 mod alone;
 mod apart;
+pub mod away;
 mod cards;
 mod checks;
 mod copies;
@@ -20,6 +21,7 @@ mod folder;
 mod followed;
 mod kept;
 mod memory;
+mod moved;
 mod notebooks;
 mod notes;
 mod open;
@@ -49,6 +51,7 @@ pub use cards::declined;
 pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
+pub use pictures::put as put_picture;
 pub use profile::{check_pick, may_run};
 pub use routines::due;
 pub use settings::outcome;
@@ -76,7 +79,7 @@ use api::{
     turns::Turn,
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Mochi {
@@ -243,6 +246,15 @@ pub fn of_thread(db: &Db, thread: ThreadId) -> Result<Option<Mochi>> {
 
 pub fn all(db: &Db) -> Result<Vec<Mochi>> {
     db.rows("ORDER BY rowid", [])
+}
+
+/// How much the open list of a folder has.
+pub fn open_items(folder: &Path) -> Result<usize> {
+    match std::fs::read_to_string(folder.join(open::FILE)) {
+        Ok(list) => Ok(open::items(&list).len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The one a call is about. An agent speaks for the mochi of its own conversation, and for no other.

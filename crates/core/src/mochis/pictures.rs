@@ -50,10 +50,13 @@ pub async fn put(ctx: Ctx, asked: PutPictureParams) -> Result<Picture> {
 }
 
 pub async fn get(ctx: Ctx, asked: Picture) -> Result<PictureData> {
-    let Some((kind, path)) = find(ctx.app, &asked.avatar) else {
-        return Err(Error::missing("picture", &asked.avatar));
-    };
-    Ok(PictureData { data_url: format!("data:{kind};base64,{}", BASE64_STANDARD.encode(fs::read(path)?)) })
+    let found = data_url(ctx.app, &asked.avatar);
+    Ok(PictureData { data_url: found.ok_or_else(|| Error::missing("picture", &asked.avatar))? })
+}
+
+pub fn data_url(app: &App, avatar: &str) -> Option<String> {
+    let (kind, path) = find(app, avatar)?;
+    Some(format!("data:{kind};base64,{}", BASE64_STANDARD.encode(fs::read(path).ok()?)))
 }
 
 pub fn has(app: &App, avatar: &str) -> bool {

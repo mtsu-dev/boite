@@ -97,7 +97,7 @@ impl Codex {
 }
 
 /// The card of a call, under the names the app draws.
-fn card(item: &Value, is_over: bool) -> Option<Tool> {
+pub(super) fn card(item: &Value, is_over: bool) -> Option<Tool> {
     // What a tool returned: text as it is, anything else as JSON.
     let shown = |value: &Value| match value {
         Value::Null => None,
