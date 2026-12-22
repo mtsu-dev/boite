@@ -234,7 +234,7 @@ fn launcher(ui: &mut Ui, view: &View, called: bool, orders: &mut Vec<Order>) {
         let across = ((ui.available_width() - 24.0) / (TILE.x + 8.0)).floor().max(1.0) as usize;
         let top = from.y + 38.0;
         let surfaces = Surface::OFFERED.iter().map(|one| (one.card(set.words), Order::Panel(Wish::Show(one.clone()))));
-        let shells = (icon::TERMINAL, "Terminal".to_string(), Some(Key::T));
+        let shells = (icon::TERMINAL, "Terminal".to_string(), None);
         let tiles = surfaces.chain([(shells, Order::Terminal(terminal::Wish::Toggle))]);
         for (nth, (card, order)) in tiles.enumerate() {
             let at = vec2((nth % across) as f32 * (TILE.x + 8.0), (nth / across) as f32 * (TILE.y + 8.0));

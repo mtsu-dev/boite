@@ -67,3 +67,23 @@ fn a_narrow_window_puts_the_panel_over_the_conversation() {
     window.gone("Hide the panel");
     window.see("The first words");
 }
+
+#[test]
+fn a_person_reads_what_two_agents_wrote_and_what_runs() {
+    let Some(core) = Core::paced("between", 60) else { return };
+    let station = core.conversation("The station", "Here");
+    let mut window = core.window();
+    // Its agent writes for some seconds, and is gone after.
+    let long = "one more bike ".repeat(40);
+    core.conversation("The bikes", &format!("/run boite send {station} How many are there?\n{long}"));
+    window.click("The bikes");
+    window.click("Panel");
+    window.see("Open a panel");
+    window.key(Modifiers::NONE, Key::T);
+    window.see("At work");
+    window.click("Open a panel");
+    window.key(Modifiers::NONE, Key::M);
+    window.see("Sent to");
+    window.click("Processes");
+    window.see("No longer running");
+}

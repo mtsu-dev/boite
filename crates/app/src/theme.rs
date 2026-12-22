@@ -353,6 +353,8 @@ pub mod icon {
     pub const LARGER: char = '\u{e056}';
     pub const TREE: char = '\u{e057}';
     pub const COMPARE: char = '\u{e058}';
+    pub const LETTER: char = '\u{e059}';
+    pub const COUNCIL: char = '\u{e05a}';
     pub const CREW: char = '\u{e05b}';
     pub const CIRCLE: char = '\u{e05c}';
     pub const CIRCLE_DASHED: char = '\u{e05d}';

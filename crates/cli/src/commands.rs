@@ -157,7 +157,7 @@ const COMMANDS: &[Command] = commands! {
     "todo add" "<text>" [] todos::add, "add a card for the user";
     "todo claim" "<id>" [] todos::claim, "mark a card finished, awaiting the user";
     "settings" "[key|page]" [] settings::list, "the settings of Boite and their values: for an agent, those it may ask about";
-    "settings request" "<key> <value> --why <reason>" ["--why"] settings::request, "ask the user to change one on a card: the outcome arrives as a message";
+    "settings request" "<key> <value> --why <reason> [--machine <name>]" ["--why" "--machine"] settings::request, "ask the user to change one on a card: the outcome arrives as a message";
     "settings open" "<page>[#card] --why <reason>" ["--why"] settings::open, "point the user at a page of the settings";
     "settings mochi" "[key] [--mochi <name>]" ["--mochi"] mochi::settings, "the settings of a mochi, yours without --mochi";
     "settings mochi request" "<key> <value> --why <reason> [--mochi <name>]" ["--why" "--mochi"] mochi::request, "ask the user to change one on a card: the outcome arrives as a message";

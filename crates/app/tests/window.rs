@@ -81,7 +81,9 @@ impl Core {
             return None;
         }
         let folder = std::env::temp_dir().join(format!("boite-app-{name}-{}", std::process::id()));
-        fs::create_dir_all(folder.join("site")).unwrap();
+        // Two tests with one name would stop each other's core.
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(folder.join("site")).unwrap();
         let env = put(&folder);
         let mut child = Command::new(program)
             .args(["core", "--port", "0"])
@@ -270,8 +272,11 @@ fn a_person_looks_at_the_subagents_of_a_conversation() {
     let Some(core) = Core::paced("crew", 60) else { return };
     core.conversation("Count the bikes", "/run boite delegate spawn Count_the_station --title Station\nI wait for it");
     let mut window = core.window();
-    // Its chip opens them beside the conversation, where one says how it stands and opens.
+    // Its chip shows them under it, and its menu opens what the panel tells of each.
     window.click("1 subagent at work");
+    window.see("Station");
+    window.click("Conversation actions");
+    window.click("Subagents");
     window.see("Result");
     window.press("Station");
     window.see("You are a Boite subagent");
