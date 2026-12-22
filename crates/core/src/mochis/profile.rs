@@ -11,8 +11,8 @@ use api::{
     MochiId, MochiSessionId, ThreadId,
     accounts::Account,
     mochis::{
-        Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, Rights, SaveParams,
-        Selection, Session, Standing,
+        Config, ConfigureParams, Draft, Grant, GrantsParams, Limits, Notify, Opened, Profile, ProjectOf, Rights,
+        SaveParams, Selection, Session, Standing,
     },
     projects::{Project, ProjectKind},
     providers::Model,
@@ -101,9 +101,16 @@ fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
     if project_ids.len() > PROJECTS || project_ids.iter().collect::<HashSet<_>>().len() != project_ids.len() {
         refuse!("projectIds: expected at most {PROJECTS} projects, each once");
     }
-    for id in &project_ids {
-        if tx.get::<Project>(*id)?.kind == Some(ProjectKind::Drafts) {
-            refuse!("projectIds: drafts are the user's scratch space and cannot be entrusted to a mochi");
+    let had = before.and_then(|before| before.project_ids.as_deref()).unwrap_or_default();
+    for project in &project_ids {
+        match project {
+            ProjectOf::Here(id) if tx.get::<Project>(*id)?.kind == Some(ProjectKind::Drafts) => {
+                refuse!("projectIds: drafts are the user's scratch space and cannot be entrusted to a mochi")
+            }
+            ProjectOf::There(id) if !had.contains(project) => {
+                refuse!("projectIds: {id} is no project of this machine, which is in no group")
+            }
+            ProjectOf::Here(_) | ProjectOf::There(_) => {}
         }
     }
     if draft.watch_minutes.is_some_and(|minutes| !(5..=1440).contains(&minutes)) {

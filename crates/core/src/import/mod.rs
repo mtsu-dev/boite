@@ -29,7 +29,7 @@ use api::{
     turns::Turn,
 };
 use messages::Kept;
-use rusqlite::{Connection, ErrorCode, OpenFlags, Params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Params};
 use serde::de::DeserializeOwned;
 use std::{
     cell::Cell,
@@ -170,6 +170,12 @@ impl Old {
             }
         }
         Ok(found)
+    }
+
+    /// A row that a conversation is nothing without: when it cannot be read, both stay there.
+    fn needed<T: DeserializeOwned>(&self, sql: &str, params: impl Params) -> Result<Option<T>> {
+        let text = self.db.prepare_cached(sql)?.query_row(params, |row| row.get(0)).optional()?;
+        Ok(text.map(|text| serde_json::from_str(&self.ours(text))).transpose()?)
     }
 
     fn setting<T: DeserializeOwned + Default>(&self, key: &str) -> Result<T> {
@@ -313,6 +319,7 @@ impl Old {
             let Some(known) = self.projects.get(project) else { return Ok(false) };
             *project = *known;
         }
+        let beside = self.what_is_beside(&thread)?;
         // What an import that was cut left, or what came in before.
         self.app.write(|tx| crate::messages::remove_all(tx, id))?;
 
@@ -341,7 +348,6 @@ impl Old {
 
         let unsaid = serde_json::to_string(&turns::execution(&thread))?;
         let turns = self.beside::<Turn>(format!("a turn of {id}"), &turn_rows(), (id, unsaid))?;
-        let beside = self.what_is_beside(&thread)?;
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;
             tx.put(&thread)?;

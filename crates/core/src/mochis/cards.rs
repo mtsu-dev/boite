@@ -13,7 +13,7 @@ use crate::{
 };
 use api::{
     ProjectId, ThreadId,
-    mochis::{AskedCreation, Bearings, CardParams, CreateParams, Created, Draft, Selection, Standing},
+    mochis::{AskedCreation, Bearings, CardParams, CreateParams, Created, Draft, ProjectOf, Selection, Standing},
     projects::{Project, ProjectKind},
     questions::QuestionOption,
     settings::SettingAsk,
@@ -107,7 +107,7 @@ pub fn approve(tx: &mut Tx, asked: CardParams) -> Result<Created> {
         avatar: String::new(),
         selection,
         status: Standing::Active,
-        project_ids: Some(project_ids),
+        project_ids: Some(project_ids.into_iter().map(ProjectOf::Here).collect()),
         pinned: None,
         notify: None,
         watch_minutes: None,

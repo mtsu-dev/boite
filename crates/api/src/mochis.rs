@@ -31,6 +31,15 @@ pub struct Profile {
     pub own: Draft,
 }
 
+/// A project that a mochi looks after.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ProjectOf {
+    Here(ProjectId),
+    /// `<machine>/<project>`, of another machine of the group.
+    There(String),
+}
+
 /// All of a profile that its person writes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,7 +55,7 @@ pub struct Draft {
     pub selection: Selection,
     pub status: Standing,
     #[serde(default, skip_serializing_if = "none")]
-    pub project_ids: Option<Vec<ProjectId>>,
+    pub project_ids: Option<Vec<ProjectOf>>,
     #[serde(default, skip_serializing_if = "none")]
     pub pinned: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]

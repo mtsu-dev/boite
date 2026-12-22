@@ -17,8 +17,8 @@ use crate::{
 use api::{
     MochiId, ProjectId, ThreadId, Time, TurnId,
     mochis::{
-        Checks, EntrustParams, Entrusted, Origin, PullState, Standing, Watch, WatchParams, WatchState, WatchedPull,
-        WatchedQuestion,
+        Checks, EntrustParams, Entrusted, Origin, ProjectOf, PullState, Standing, Watch, WatchParams, WatchState,
+        WatchedPull, WatchedQuestion,
     },
     permissions::Permission,
     projects::{Project, ProjectKind},
@@ -384,13 +384,16 @@ pub fn leads(db: &Db, mochi: &Mochi, thread: &Thread) -> Result<bool> {
 
 impl Mochi {
     fn has(&self, project: Option<ProjectId>) -> bool {
-        project.is_some_and(|id| self.profile.own.project_ids.iter().flatten().any(|own| *own == id))
+        project.is_some_and(|id| self.profile.own.project_ids.iter().flatten().any(|own| *own == ProjectOf::Here(id)))
     }
 
-    /// The projects it looks after that are still there.
+    /// The projects of this machine that it looks after and that are still there.
     pub fn projects(&self, db: &Db) -> Vec<Project> {
         let ids = self.profile.own.project_ids.iter().flatten();
-        let of = |id: &ProjectId| db.find::<Project>(*id).ok().flatten();
+        let of = |own: &ProjectOf| match own {
+            ProjectOf::Here(id) => db.find::<Project>(*id).ok().flatten(),
+            ProjectOf::There(_) => None,
+        };
         ids.filter_map(of)
             .filter(|project| project.archived != Some(true) && project.kind != Some(ProjectKind::Drafts))
             .collect()

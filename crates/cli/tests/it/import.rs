@@ -261,9 +261,11 @@ async fn what_went_on_there_comes_in_the_next_time() {
 async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     let folder = Folder::new();
     let before = Before::new(&folder);
-    let (own, other) = (before.thread(1, 500), before.thread(2, 900));
-    let [id, session, routine] =
-        ["profile", "session", "routine"].map(|kind| format!("agt_{kind}_00000000000000000001"));
+    let (own, other, unread) = (before.thread(1, 500), before.thread(2, 900), before.thread(3, 600));
+    let [id, session, routine, unread_id, unread_session] =
+        ["profile_0", "session_0", "routine_0", "profile_1", "session_1"]
+            .map(|id| format!("agt_{id}0000000000000000001"));
+    before.set(unread, &format!("agent_session_id = '{unread_session}'"));
     before.set(own, &format!("agent_session_id = '{session}'"));
     before.say(own, 1, "assistant", &text("the printer is out of ink"));
     let route = json!({ "providerId": "echo", "accountId": "acc_00000000000000000001", "model": null, "effort": null,
@@ -274,10 +276,13 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
         let sql = "INSERT INTO agent_entities VALUES (?1, ?2, 3, 1, 2, ?3)";
         before.db.execute(sql, params![kind, id, data.to_string()]).unwrap();
     };
+    let there = format!("{}/prj_00000000000000000002", "a".repeat(64));
     let profile = json!({ "name": "Pixel", "domain": "the printer", "instructions": "Watch it.", "avatar": "",
-        "status": "active", "selection": route, "projectIds": ["prj_00000000000000000001"] });
+        "status": "active", "selection": route, "projectIds": ["prj_00000000000000000001", there] });
     entity("profile", &id, profile);
     entity("session", &session, json!({ "agentId": id, "threadId": own }));
+    entity("profile", &unread_id, json!({ "name": "Later", "status": "of another version" }));
+    entity("session", &unread_session, json!({ "agentId": unread_id, "threadId": unread }));
     let ink = json!({ "agentId": id, "name": "Ink", "prompt": "Look at the ink.", "enabled": true, "nextAt": 5,
         "schedule": { "kind": "interval", "everyMinutes": 60 }, "lastTurnId": null, "lastScheduledAt": null,
         "check": null });
@@ -290,8 +295,12 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;
     let pixel = shown.profiles.iter().find(|profile| profile.id.to_string() == id).expect("it came in");
     let project = core.call::<projects::List>(Empty {}).await.pop().unwrap();
-    assert_eq!((pixel.own.name.as_str(), pixel.own.project_ids.as_deref()), ("Pixel", Some(&[project.id][..])));
-    assert_eq!(shown.sessions[0].thread_id, own);
+    assert_eq!(pixel.own.name, "Pixel");
+    let both = [mochis::ProjectOf::Here(project.id), mochis::ProjectOf::There(there)];
+    assert_eq!(pixel.own.project_ids.as_deref(), Some(&both[..]), "the one of another machine is not lost");
+    assert_eq!((shown.sessions.len(), shown.sessions[0].thread_id), (1, own));
+    let is_unread = |thread: &Thread| thread.id == unread;
+    assert!(!core.threads().await.iter().any(is_unread), "a mochi that cannot be read stays there whole");
     let ink = shown.routines.iter().find(|routine| routine.name == "Ink").expect("its routine");
     assert_eq!((ink.enabled, ink.next_at), (false, None), "the old Boite may still run it");
     let config = core.call::<mochis::GetConfig>(mochis::MochiParams { agent_id: pixel.id }).await;
