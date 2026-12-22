@@ -123,10 +123,7 @@ fn follow(app: &'static App, thread: ThreadId) {
 async fn name(app: &'static App, job: Job) -> Result<()> {
     let initial = job.initial;
     let before = job.thread.clone();
-    let said = write(app, job).await.unwrap_or_else(|error| {
-        log!("{}: no title: {}", before.id, error.problem().message);
-        Said { title: UNTITLED.into(), source: TitleSource::Prompt, needs_refinement: false, branch: None }
-    });
+    let said = write_or(app, job, None).await;
     app.write(|tx| save(tx, &before, said, initial)).map(drop)
 }
 
@@ -146,13 +143,8 @@ pub async fn retitle(ctx: Ctx, ThreadParams { thread_id }: ThreadParams) -> Resu
     if !app.naming.lock().insert(thread_id) {
         refuse!("A title is already being written for this conversation.");
     }
-    let said = write(app, Job { thread: thread.clone(), first, initial: false }).await;
+    let said = write_or(app, Job { thread: thread.clone(), first, initial: false }, from_prompt(&prompt)).await;
     app.naming.lock().remove(&thread_id);
-    let said = said.or_else(|error| {
-        log!("{thread_id}: no title: {}", error.problem().message);
-        let title = from_prompt(&prompt).unwrap_or_else(|| UNTITLED.into());
-        Ok::<_, Error>(Said { title, source: TitleSource::Prompt, needs_refinement: false, branch: None })
-    })?;
     app.write(|tx| save(tx, &thread, said, false))
 }
 
@@ -178,6 +170,16 @@ fn is_same(now: &Thread, before: &Thread) -> bool {
     let of =
         |thread: &Thread| (thread.title.clone(), thread.title_source, thread.title_state, thread.session_generation);
     of(now) == of(before)
+}
+
+/// The name a model finds, or this one if none can.
+async fn write_or(app: &'static App, job: Job, instead: Option<String>) -> Said {
+    let thread = job.thread.id;
+    write(app, job).await.unwrap_or_else(|error| {
+        log!("{thread}: no title: {}", error.problem().message);
+        let title = instead.unwrap_or_else(|| UNTITLED.into());
+        Said { title, source: TitleSource::Prompt, needs_refinement: false, branch: None }
+    })
 }
 
 /// Asks the model for a name, and gives the branch its own on the way.
