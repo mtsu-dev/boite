@@ -295,7 +295,7 @@ fn answer(mut args: Args) -> Result<Said> {
     let usage = || format!("usage: boite {} {}", command.words, command.takes);
     args.only(command.options).with_context(usage)?;
     args.words.drain(..length);
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_io().build()?;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         let (client, agent) = connect(&args).await?;
         (command.run)(Boite { args, client, agent }).await
