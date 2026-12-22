@@ -1,4 +1,5 @@
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
+import { resolveModelSelection, type ModelInfo } from '@boite/contracts';
 import { fillModelCapabilities, modelCapabilities, type DiscoveredModel } from '../model-capabilities.ts';
 import { canonicalClaudeModel } from './config.ts';
 import { unavailable } from '../../errors.ts';
@@ -8,7 +9,17 @@ import { ProbeProcess } from './probe-process.ts';
 import { childEnv, PromptQueue } from './query.ts';
 import type { ClaudeDeps } from './query.ts';
 
-export async function readClaudeModels(ctx: ProbeContext, deps: ClaudeDeps): Promise<ProbeResult> {
+/**
+ * One of Claude's own models that the CLI's list lacks, as Claude Code 2.1.355
+ * does with Opus 5.5: launched on it, the CLI adds its row, with the levels it
+ * takes. Any other id gets a row too, so only a model already in use is read.
+ */
+export async function readClaudeModel(ctx: ProbeContext, deps: ClaudeDeps, id: string): Promise<ModelInfo | undefined> {
+  if (!id.startsWith('claude-') || id.includes('/')) return undefined;
+  return resolveModelSelection((await readClaudeModels(ctx, deps, id)).models, id)?.model;
+}
+
+export async function readClaudeModels(ctx: ProbeContext, deps: ClaudeDeps, model?: string): Promise<ProbeResult> {
   const profile = profileFor(ctx.provider);
   const executable = profile ? resolveExecutable(profile) : null;
   if (!executable) throw unavailable('no Claude executable for model discovery');
@@ -20,7 +31,7 @@ export async function readClaudeModels(ctx: ProbeContext, deps: ClaudeDeps): Pro
   try {
     const queryFn = await deps.loadQuery();
     query = queryFn({ prompt: prompts.stream(), options: {
-      cwd: ctx.cwd, pathToClaudeCodeExecutable: executable, abortController,
+      ...(model === undefined ? {} : { model }), cwd: ctx.cwd, pathToClaudeCodeExecutable: executable, abortController,
       env: childEnv(ctx.accountEnv), settingSources: ['user'], persistSession: false,
       // The user's settings for the model list, never their hooks: a probe is no session.
       settings: { disableAllHooks: true },
@@ -41,14 +52,15 @@ export async function readClaudeModels(ctx: ProbeContext, deps: ClaudeDeps): Pro
       const name = versioned(row.displayName) ?? versioned(row.description) ?? (row.displayName.trim().replace(/^Claude(?:\s+|$)/i, '').trim() || id);
       const discovered: DiscoveredModel = { id, name: id.includes('[1m]') ? `${name} (1M)` : name,
         ...modelCapabilities({
+          id,
           supportsEffort: row.supportsEffort,
           supportedReasoningEfforts: row.supportsEffort === false ? [] : row.supportedEffortLevels,
           capabilities: { speed: row.supportsFastMode, adaptive_thinking: row.supportsAdaptiveThinking },
         }, { claude: true }),
       };
-      const model = canonicalClaudeModel(discovered);
-      const previous = models.get(model.id);
-      models.set(model.id, previous ? fillModelCapabilities(previous, model) : model);
+      const named = canonicalClaudeModel(discovered);
+      const previous = models.get(named.id);
+      models.set(named.id, previous ? fillModelCapabilities(previous, named) : named);
     }
     return { models: [...models.values()], probedAt: Date.now() };
   } finally { if (timer) clearTimeout(timer); cli.end(prompts, query, abortController); }

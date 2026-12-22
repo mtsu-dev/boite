@@ -29,12 +29,12 @@ test('the picker rails the providers as logos and gives the shown one its accoun
   await waitFor(() => store.draft !== null);
 
   // A draft opens on the first available provider, its default model.
-  await waitFor(() => document.querySelector('[data-testid=composer-picker]')?.textContent?.includes('Opus 5.5') === true);
+  await waitFor(() => document.querySelector('[data-testid=composer-picker]')?.textContent?.includes('Opus 5.6') === true);
 
   query<HTMLButtonElement>('[data-testid=composer-picker]').click();
   await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
   await menuLoaded();
-  await waitFor(() => shownModels().length === 3);
+  await waitFor(() => shownModels().length === 4);
   // One tile per provider an account answers for, in the core's order with an
   // obsolete one last: the one still to download or sign into is Settings'
   // business, one tile away. No model starred yet: no favorites tile.
@@ -46,7 +46,7 @@ test('the picker rails the providers as logos and gives the shown one its accoun
   expect(document.querySelector('[data-testid=picker-account-name]')).toBeNull();
   // On the provider's own login the chip names the model alone.
   expect(document.querySelector('[data-testid=composer-picker-account]')).toBeNull();
-  expect(shownModels()).toEqual(['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5']);
+  expect(shownModels()).toEqual(['claude-fable-5-1', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5']);
   // The shown provider's name heads its column; its logo tile is the current one.
   expect(query('[data-testid=composer-picker-menu] .provider-name').textContent).toBe('Claude');
   expect(query('[data-testid=composer-picker-menu] .tile.current').dataset.provider).toBe('claude');
@@ -58,10 +58,10 @@ test('the picker rails the providers as logos and gives the shown one its accoun
   expect(query('[data-testid=composer-picker-menu] .provider-name').textContent).toBe('Echo');
 
   query<HTMLButtonElement>('[data-testid=composer-picker-menu] [data-provider=claude]').click();
-  await waitFor(() => shownModels().length === 3);
+  await waitFor(() => shownModels().length === 4);
   expect(query('[data-testid=picker-legacy]').textContent?.trim()).toBe(strings.composer.legacyModels);
   query<HTMLButtonElement>('[data-testid=picker-legacy]').click();
-  await waitFor(() => document.querySelectorAll('[data-model]').length === 7);
+  await waitFor(() => document.querySelectorAll('[data-model]').length === 8);
 
   // The second account of the same provider, then a model: one thread with both.
   query<HTMLButtonElement>('[data-testid=picker-account]').click();
@@ -136,7 +136,7 @@ test('a long thread asks for an unused account and switches straight back to its
 test('the picker reads an ACP agent models, showing the descriptor and a probing line meanwhile', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => document.querySelector('[data-testid=composer-picker]')?.textContent?.includes('Opus 5.5') === true);
+  await waitFor(() => document.querySelector('[data-testid=composer-picker]')?.textContent?.includes('Opus 5.6') === true);
 
   query<HTMLButtonElement>('[data-testid=composer-picker]').click();
   await waitFor(() => document.querySelector('[data-testid=composer-picker-menu]') !== null);
@@ -178,7 +178,7 @@ test('the picker reads an ACP agent models, showing the descriptor and a probing
 test('past twelve models the column gets a search field, prefix groups and keyboard picking', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.6') === true);
 
   query<HTMLButtonElement>('[data-testid=composer-picker]').click();
   await menuLoaded();
@@ -246,7 +246,7 @@ test('past twelve models the column gets a search field, prefix groups and keybo
 test('the reasoning row names each level, sets the effort of the picked model, and the chip follows', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.6') === true);
 
   await waitFor(() => effortRow() !== null);
   await waitFor(() => document.querySelector('[data-testid=composer-effort-menu]') !== null);
@@ -255,14 +255,14 @@ test('the reasoning row names each level, sets the effort of the picked model, a
   expect(Array.from(document.querySelectorAll('[data-testid=composer-effort-menu] [data-dot]')).map((el) => el.getAttribute('aria-label')))
     .toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max', 'Ultra']);
   // Nothing chosen yet, so the model's own default reads as the active one.
-  expect(effortPicked()).toBe('high');
+  expect(effortPicked()).toBe('medium');
 
   query<HTMLButtonElement>('[data-testid=composer-effort-menu] [data-value=xhigh]').click();
   await waitFor(() => effortPicked() === 'xhigh');
   // Picking a level keeps the popover open: it is a setting of the model, not a choice of its own.
   expect(document.querySelector('[data-testid=composer-effort-menu]')).not.toBeNull();
   // Two chips read at rest: the model's name, and the effort chip its level.
-  expect(query('[data-testid=composer-picker]').textContent).toContain('Opus 5.5');
+  expect(query('[data-testid=composer-picker]').textContent).toContain('Opus 5.6');
   expect(document.querySelector('[data-testid=composer-picker-effort]')).toBeNull();
   expect(query('[data-testid=composer-effort]').textContent?.trim()).toBe('Effort Extra high');
   // The heading names the live level.
@@ -290,7 +290,7 @@ test('with a starred model the picker opens on its favorites; the arrows walk th
   ]);
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
-  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.5') === true);
+  await waitFor(() => query('[data-testid=composer-picker]').textContent?.includes('Opus 5.6') === true);
 
   const menu = '[data-testid=composer-picker-menu]';
   query<HTMLButtonElement>('[data-testid=composer-picker]').click();
@@ -311,7 +311,7 @@ test('with a starred model the picker opens on its favorites; the arrows walk th
 
   // A provider tile shows its column; the search field takes the caret, the arrows go down into the models.
   query<HTMLButtonElement>(`${menu} .tile[data-provider=claude]`).click();
-  await waitFor(() => shownModels().length === 3);
+  await waitFor(() => shownModels().length === 4);
   await waitFor(() => document.activeElement === document.querySelector('[data-testid=picker-search]'));
   // Above the field, Claude's name: the button of its two accounts, then back down.
   press('ArrowUp');
@@ -320,7 +320,7 @@ test('with a starred model the picker opens on its favorites; the arrows walk th
   expect(document.activeElement).toBe(query('[data-testid=picker-search]'));
   press('ArrowDown');
   expect((document.activeElement as HTMLElement).getAttribute('data-model')).toBe('claude-fable-5-1');
-  expect(query(`${menu} .row.current`).dataset.model).toBe('claude-opus-5-5');
+  expect(query(`${menu} .row.current`).dataset.model).toBe('claude-opus-5-6');
   // A letter typed on a row goes to the search field.
   press('s');
   expect(document.activeElement).toBe(query('[data-testid=picker-search]'));
