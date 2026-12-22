@@ -390,6 +390,13 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
+  // A gateway's spend cap: Codex passes on no reset, and the text is the administrator's own, times included.
+  if (instructions.includes('[gateway-spend-limit]')) {
+    const error = { message: 'Request access at https://example.com/budget. Approvals take effect in 15 minutes.', codexErrorInfo: 'gatewaySpendLimitExceeded', additionalDetails: null };
+    notify('error', { threadId, turnId, error, willRetry: false });
+    notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
+    return;
+  }
   if (instructions.includes('[douane-503]')) {
     const error = {
       message: 'unexpected status 503 Service Unavailable: {"error":{"type":"proxy_error","message":"no available subscription for this model; connect an account or wait for its quota reset"}}',

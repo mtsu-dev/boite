@@ -1477,6 +1477,16 @@ describe('codex driver', () => {
     expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
   });
 
+  test('a gateway spend limit stops the turn as a usage limit, with the gateway\'s own words and no try again', async () => {
+    const { client, threadId } = await startThread({ autoResumeLimitedThreads: true });
+    const { finished } = await startTurn(client, threadId, 'Go on [gateway-spend-limit]', 20000);
+    expect(await finished).toMatchObject({ status: 'error', error: 'Request access at https://example.com/budget. Approvals take effect in 15 minutes.' });
+    await waitFor(() => harness!.core.threads.resumes.entry(threadId)?.recovery?.detail != null, 3000);
+    const { recovery, retry } = await client.call('threads.get', { threadId });
+    expect(recovery).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    expect(retry ?? null).toBeNull();
+  });
+
   test('a Douane pool exhaustion usage limit on Codex plans a resume at gatewayPoolReset', async () => {
     const earliestReset = Date.now() + 2 * 3600 * 1000;
     const laterReset = Date.now() + 6 * 3600 * 1000;
