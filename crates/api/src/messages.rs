@@ -7,7 +7,7 @@ use crate::{
     call::{events, methods},
     json::split,
     none,
-    questions::{QuestionAnswer, QuestionOption},
+    questions::{self, QuestionAnswer, QuestionOption},
     secrets::{CardStatus, Lifetime},
     settings::Language,
     steps::Deed,
@@ -106,6 +106,8 @@ pub enum Part {
         /// The same about a setting of a mochi, an [`Ask`](crate::mochi_settings::Ask).
         #[serde(default, skip_serializing_if = "none")]
         agent_setting: Option<Value>,
+        #[serde(default, skip_serializing_if = "none")]
+        open: Option<questions::Page>,
         /// The [`DecisionAsk`](crate::questions::DecisionAsk) it is the card of, or one of an older Boite.
         #[serde(default, skip_serializing_if = "none")]
         decision: Option<Value>,

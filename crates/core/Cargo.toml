@@ -37,7 +37,7 @@ tokio-rustls.workspace = true
 unicode-normalization.workspace = true
 x25519-dalek.workspace = true
 yawc.workspace = true
-zeroize.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
 zstd.workspace = true
 
 [lints]

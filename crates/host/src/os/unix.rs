@@ -131,6 +131,49 @@ fn socket(dir: &Path) -> io::Result<PathBuf> {
     Ok(folder.join(short_name(dir)? + ".sock"))
 }
 
+/// Where the chat apps of this machine may listen for what a person is doing. Those that come in a sandbox have a
+/// folder of their own.
+pub fn chat_apps() -> Vec<PathBuf> {
+    const FOLDERS: [&str; 11] = [
+        "",
+        "app/com.discordapp.Discord",
+        "app/com.discordapp.DiscordCanary",
+        "app/com.discordapp.DiscordPTB",
+        "app/dev.vencord.Vesktop",
+        "app/io.github.equicord.equibop",
+        "app/app.legcord.Legcord",
+        "app/io.github.spacingbat3.webcord",
+        "snap.discord",
+        "snap.discord-canary",
+        ".flatpak/dev.vencord.Vesktop/xdg-run",
+    ];
+    let named = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"].into_iter().filter_map(env::var_os);
+    // They take the first there is, too.
+    let base = named.map(PathBuf::from).find(|base| base.is_absolute()).unwrap_or_else(|| "/tmp".into());
+    let folders = FOLDERS.iter().map(|folder| base.join(folder));
+    let paths = folders.flat_map(|folder| (0..10).map(move |number| folder.join(format!("discord-ipc-{number}"))));
+    paths.filter(|path| path.exists()).collect()
+}
+
+/// Speaks to a program that listens at a path of its own.
+pub async fn dial(path: &Path) -> io::Result<Stream> {
+    UnixStream::connect(path).await
+}
+
+/// Only Windows has one that Boite looks at.
+pub struct Firewall {
+    pub look: Command,
+    pub allow: Command,
+}
+
+impl Firewall {
+    pub const REFUSED: i32 = 77;
+
+    pub fn of(_program: &Path) -> Option<Self> {
+        None
+    }
+}
+
 pub async fn connect(dir: &Path) -> io::Result<Stream> {
     UnixStream::connect(socket(dir)?).await
 }

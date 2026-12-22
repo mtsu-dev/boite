@@ -23,7 +23,7 @@ use tokio::{
 
 pub use rules::{Rules, read};
 
-const CLOSED: [(&str, Rule); 21] = [
+const CLOSED: [(&str, Rule); 25] = [
     ("browser.command", Rule::AgentBrowser),
     ("browser.remoteFrame", Rule::AgentBrowser),
     ("browser.remoteInput", Rule::AgentBrowser),
@@ -41,6 +41,10 @@ const CLOSED: [(&str, Rule); 21] = [
     ("push.subscribe", Rule::NetworkPush),
     ("push.test", Rule::NetworkPush),
     ("quotas.reset", Rule::QuotaReads),
+    ("speech.configure", Rule::Dictation),
+    ("speech.install", Rule::Dictation),
+    ("speech.transcribe", Rule::Dictation),
+    ("speech.warm", Rule::Dictation),
     ("subscriptionProxy.quotas", Rule::Gateway),
     ("tailscale.enable", Rule::NetworkTailscaleServe),
     ("threads.linkPullRequest", Rule::PullRequests),
@@ -92,6 +96,13 @@ pub fn forbids(rule: Rule) -> bool {
 pub fn check(rule: Rule) -> Result<()> {
     let rules = read();
     if rules.forbids(rule) { Err(rules.refusal(rule)) } else { Ok(()) }
+}
+
+/// Refuses to have a recording leave this machine. Dictation that is off and dictation that stays here both do.
+pub fn check_sound() -> Result<()> {
+    let rules = read();
+    let is_kept = rules.speaks_of(Rule::Dictation);
+    if is_kept { Err(rules.refusal_of("Dictation with a service", Rule::Dictation)) } else { Ok(()) }
 }
 
 /// The rule that closes a method, whoever calls it. A method whose rule depends on what is asked for asks by itself.

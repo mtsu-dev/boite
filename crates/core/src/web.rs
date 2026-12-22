@@ -47,7 +47,8 @@ pub async fn member(request: Request<Vec<u8>>, limit: Duration, largest: usize) 
     whole(dial(request), limit, largest).await
 }
 
-async fn whole(
+/// All of an answer, if it is no larger and takes no longer.
+pub async fn whole(
     answer: impl Future<Output = Result<Response<Incoming>>>,
     limit: Duration,
     largest: usize,

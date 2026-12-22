@@ -4,7 +4,8 @@
 use crate::core::{Core, Folder, PATIENCE};
 use api::{
     ThreadId,
-    browser::{self, Changed, Command as Act, CommandParams, Reply, Status, StatusParams},
+    browser::{self, Action, Changed, Command as Act, CommandParams, Reply, Status, StatusParams},
+    questions,
     threads::{Archive, ArchiveParams},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -132,11 +133,15 @@ struct Typed<'a> {
 
 impl Typed<'_> {
     async fn run(&self, words: &[&str], input: &str) -> Result<String, String> {
+        self.boite("browser", words, input).await
+    }
+
+    async fn boite(&self, first: &str, words: &[&str], input: &str) -> Result<String, String> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
         for name in [api::agent::env::URL, api::agent::env::TOKEN, api::agent::env::THREAD] {
             command.env_remove(name);
         }
-        command.arg("browser").args(["--thread", &self.thread.to_string()]).args(words);
+        command.arg(first).args(["--thread", &self.thread.to_string()]).args(words);
         command.env("BOITE_DATA_DIR", self.folder.data()).current_dir(self.folder.path()).kill_on_drop(true);
         let mut running = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         running.stdin.take().unwrap().write_all(input.as_bytes()).await.unwrap();
@@ -202,6 +207,40 @@ async fn an_agent_fills_a_form_and_reads_what_came_of_it() {
     assert!(refused.contains("#nowhere"), "{refused}");
     let missing = typed.say(&["open", "-q", &format!("{site}/missing")]).await;
     assert!(missing.contains("404"), "{missing}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_question_shows_the_page_it_is_about() {
+    let folder = Folder::new();
+    let Some(mut core) = start(&folder).await else { return };
+    let (site, typed) = (serve(), Typed { folder: &folder, thread: core.thread(&folder).await.id });
+    let turn = core.prompt(typed.thread, "hello").await;
+    core.finished(turn.id).await;
+    let secret = typed.boite("ask", &["Sign in?", "--open", "https://ada:pass@a.dev"], "").await.unwrap_err();
+    assert!(secret.contains("a user name or password"), "{secret}");
+    let page = format!("{site}/second");
+    typed.boite("ask", &["Sign in?", "Signed in", "Skip", "--open", &page], "").await.unwrap();
+    let asked = core.hear::<questions::Asked>(|_| true).await.0;
+    assert_eq!(asked.open.map(|page| page.url), Some(page.clone()));
+
+    let open = questions::SkipParams { thread_id: typed.thread, question_id: asked.id };
+    let first = core.call::<questions::OpenPage>(open).await.tab_id;
+    let shown = core.hear::<Changed>(|changed| changed.tabs.iter().any(|tab| tab.title == "Second")).await;
+    assert_eq!(shown.tabs.iter().map(|tab| Some(&tab.tab_id)).collect::<Vec<_>>(), [first.as_ref()]);
+    // The sign-in leads elsewhere, and the agent works in another tab.
+    typed.say(&["open", "-q", &format!("{site}/form")]).await;
+    let command = CommandParams {
+        thread_id: typed.thread,
+        tab_id: first.clone(),
+        action: Action::Navigate { url: format!("{site}/around") },
+    };
+    core.call::<Act>(command).await;
+    typed.say(&["open", "-q", &page]).await;
+    assert_eq!(core.call::<questions::OpenPage>(open).await.tab_id, first);
+    core.call::<questions::Skip>(open).await;
+    let over = core.client.call::<questions::OpenPage>(&open).await.unwrap_err();
+    assert!(over.message.contains("is not a pending question with a page"), "{}", over.message);
     core.stop().await;
 }
 

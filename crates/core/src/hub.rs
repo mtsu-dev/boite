@@ -193,6 +193,11 @@ impl State {
         }
     }
 
+    /// Whether one client hears of it.
+    pub fn watches(&self, client: ClientId, what: Audience) -> bool {
+        self.clients.get(&client).is_some_and(|client| client.watched.contains(&what))
+    }
+
     /// Whether a person may have it before their eyes.
     pub fn is_watched(&self, what: Audience) -> bool {
         let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_));
