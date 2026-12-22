@@ -4,6 +4,7 @@
 use api::{
     Json, ThreadId, TurnId,
     context::Asked as Context,
+    is_false,
     letters::Origin,
     none,
     team::{Need, OwnFolder},
@@ -12,7 +13,6 @@ use api::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use std::ops::Not;
 
 /// `delegation.start`: a child to start, or whether one was.
 #[derive(Serialize, Deserialize)]
@@ -75,7 +75,7 @@ pub struct Route {
     pub effort: Option<String>,
     pub speed: Option<String>,
     /// It was chosen among the models of the machine it goes to: that one or nothing.
-    #[serde(default, skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub strict: bool,
 }
 
@@ -102,7 +102,7 @@ pub struct State {
     #[serde(default, skip_serializing_if = "none")]
     pub project: Option<String>,
     /// Its machine also says when it begins or ends to watch something between two turns.
-    #[serde(default, skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub reports_watch_changes: bool,
 }
 
@@ -123,7 +123,7 @@ pub struct Report {
     pub at: i64,
     #[serde(default, skip_serializing_if = "none")]
     pub state: Option<State>,
-    #[serde(default, skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub removed: bool,
     #[serde(default, skip_serializing_if = "none")]
     pub letter: Option<Said>,
@@ -154,10 +154,10 @@ pub struct Stop {
     pub parent_id: ThreadId,
     pub child_id: ThreadId,
     /// Its parent is put away, and it goes too.
-    #[serde(default, skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub retire: bool,
     /// Whoever stopped it needs not hear that it is.
-    #[serde(default, skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub silent: bool,
 }
 

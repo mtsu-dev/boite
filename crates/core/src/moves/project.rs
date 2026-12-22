@@ -208,7 +208,7 @@ fn has_own(thread: &Thread, target: &Project) -> bool {
 
 /// The conversation and those it started are there from now on. What they left in the old folder stays in it.
 fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: Option<&Made>) -> Result<()> {
-    let source = root.project_id.map(|project| tx.get::<Project>(project)).transpose()?;
+    let source = projects::of(tx, root)?;
     let end = |project: &Project, cwd: &str| End {
         project_id: project.id.to_string(),
         name: project.name.clone(),

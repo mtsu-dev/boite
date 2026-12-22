@@ -3,20 +3,23 @@
 use super::{
     DOOR_CLOSED, Move,
     offer::{self, Agent, Answer, Asked, History, Identity, Match, Offer, Said},
-    put, settled, source, work,
+    put, refuse_locked, rested,
+    state::{Event, State, target},
+    work,
 };
 use crate::{
-    App,
+    App, agent, drafts,
     error::{Error, Result, refuse},
     group::{self, Member, ask},
     messages,
     router::Ctx,
-    store::Db,
+    store::{Db, Tx},
+    threads,
 };
 use api::{
-    ThreadId,
-    moves::{Link, Target},
-    projects::Project,
+    DONE, Done, Json, ThreadId,
+    moves::{Link, ProposeParams, Target, ToMachineParams},
+    projects::{Project, ProjectKind},
     threads::{PermissionMode, Thread, ThreadParams},
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -29,6 +32,88 @@ use tokio::time::timeout;
 
 /// How long to answer somebody who looks on.
 const SOON: Duration = Duration::from_secs(8);
+
+/// A conversation that can go, and its project.
+fn source(db: &Db, thread: ThreadId) -> Result<(Thread, Project)> {
+    let thread = db.get::<Thread>(thread)?;
+    if thread.pending_move.is_some() {
+        refuse!("Cancel the move to another project before moving this thread to another machine");
+    }
+    let is_own = thread.agent_session_id.is_none() && thread.parent_thread_id.is_none() && thread.council_id.is_none();
+    let Some(project) = thread.project_id.filter(|_| is_own && !thread.archived && !thread.incognito) else {
+        refuse!("Only an active project conversation can move between machines");
+    };
+    let project = db.get::<Project>(project)?;
+    if project.kind == Some(ProjectKind::Drafts) {
+        refuse!("This conversation has no available project to move");
+    }
+    Ok((thread, project))
+}
+
+/// Refuses to go while something would be left behind.
+pub fn settled(db: &Tx, thread: ThreadId) -> Result<()> {
+    if drafts::waits(db, thread)? {
+        refuse!("Send or clear the queued messages before moving this thread");
+    }
+    for id in threads::family(db, thread)? {
+        if db.one::<i64>("SELECT 1 FROM terminals WHERE thread = ?1", [id])?.is_some() {
+            refuse!("Close the open terminals before moving this thread");
+        }
+        let runs = "SELECT 1 FROM workflows WHERE thread = ?1 AND state IN ('running', 'paused')";
+        if agent::goes_on(db, &db.get(id)?)?.is_some() || db.one::<i64>(runs, [id])?.is_some() {
+            refuse!("Stop the background work, subagents or other move before moving this thread");
+        }
+    }
+    Ok(())
+}
+
+pub fn to_machine(tx: &mut Tx, asked: ToMachineParams) -> Result<Json<Thread>> {
+    let ToMachineParams { thread_id: id, core_id, project_id } = asked;
+    let machine = group::member(tx, &core_id)?.card.name;
+    if core_id == tx.app.keys.id || project_id.is_empty() || project_id.len() > 160 {
+        refuse!("coreId: pick another machine of this group, and a project there");
+    }
+    let to = Target { core_id, machine, project_id, project: String::new() };
+    let is_same = |other: &Target| (&other.core_id, &other.project_id) == (&to.core_id, &to.project_id);
+    if let Some(State::Confirming { target, .. }) = tx.find::<Move>(id)?.map(|before| before.state)
+        && is_same(&target)
+    {
+        group::call(tx, &to.core_id)?;
+        return threads::edit(tx, id, |_| {});
+    }
+    let (thread, _) = source(tx, id)?;
+    refuse_locked(&thread)?;
+    if drafts::waits(tx, id)? {
+        refuse!("Send or clear the queued messages before moving this thread");
+    }
+    let state = State::Waiting { target: to };
+    put(tx, &Move { thread: id, request: String::new(), state, mochi: None, at: tx.now })?;
+    rested(tx, id)?;
+    threads::edit(tx, id, |_| {})
+}
+
+pub fn propose(tx: &mut Tx, ProposeParams { thread_id: id, reason }: ProposeParams) -> Result<Done> {
+    let reason = reason.trim().to_string();
+    if reason.is_empty() || offer::length(&reason) > 500 {
+        return Err(Error::Invalid("reason: expected 1 to 500 characters".into()));
+    }
+    let (thread, _) = source(tx, id)?;
+    refuse_locked(&thread)?;
+    if matches!(thread.machine_move, Some(State::Waiting { .. })) {
+        refuse!("The owner already chose a destination");
+    }
+    let state = State::Proposed { reason };
+    put(tx, &Move { thread: id, request: String::new(), state, mochi: None, at: tx.now })?;
+    Ok(DONE)
+}
+
+/// Tells a machine to forget what it was sent. It does so by itself in the end.
+pub async fn discard(app: &'static App, core: String, request: String) {
+    let member = app.read(|view| group::member(view, &core));
+    if let Ok(member) = member {
+        let _ = ask(app, &member, &Asked::Discard { id: request }).await;
+    }
+}
 
 /// The machines that answer soon, and have the project of a conversation.
 pub async fn machines(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Target>> {
@@ -52,7 +137,7 @@ pub async fn machines(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadPa
     Ok(join_all(found).await.into_iter().flatten().flatten().collect())
 }
 
-pub async fn ask(app: &'static App, member: &Member, asked: &Asked) -> Result<Answer> {
+async fn ask(app: &'static App, member: &Member, asked: &Asked) -> Result<Answer> {
     ask::ask_within::<ask::MoveThread>(app, member, asked, super::WORK).await.map_err(|error| match error {
         Error::Refused(why) if why == DOOR_CLOSED => Error::Refused(format!(
             "{} does not let the other machines of its group send it conversations: that is a switch in its settings",
@@ -70,7 +155,7 @@ async fn find(app: &'static App, member: &Member, asked: &Asked) -> Result<Vec<M
 }
 
 /// Sends all of a conversation, which the other machine makes ready and shows to nobody.
-pub async fn hand_over(app: &'static App, id: ThreadId, request: &str, to: Target, folder: &Path) -> Result<()> {
+pub async fn hand_over(app: &'static App, id: ThreadId, request: &str, to: &Target, folder: &Path) -> Result<()> {
     let (thread, project, member) = app.write(|tx| {
         settled(tx, id)?;
         let (thread, project) = source(tx, id)?;
@@ -80,8 +165,8 @@ pub async fn hand_over(app: &'static App, id: ThreadId, request: &str, to: Targe
     let cwd = head.is_some().then(|| Path::new(&thread.cwd));
     let there = over_there(app, &member, &project, &identity, cwd, &to.project_id).await?;
     app.write(|tx| {
-        let to = Some(Target { project: there.project.clone(), ..to.clone() });
-        let now = Move { to, ..tx.get(id)? };
+        let target = Target { project: there.project.clone(), ..to.clone() };
+        let now = Move { state: State::Moving { target }, ..tx.get(id)? };
         put(tx, &now)
     })?;
     let workspace = match cwd {
@@ -115,6 +200,18 @@ pub async fn hand_over(app: &'static App, id: ThreadId, request: &str, to: Targe
         Answer::Refused { refused } => Err(Error::Refused(refused)),
         _ => refuse!("The destination did not prepare a thread"),
     }
+}
+
+/// Asks a machine to show what it made ready, and what became of that.
+pub async fn publish(app: &'static App, now: &Move, member: &Member) -> Result<Event> {
+    let project = target(&now.state).map(|to| &to.project_id);
+    Ok(match ask(app, member, &Asked::Activate { id: now.request.clone() }).await? {
+        Answer::Thread { thread } if project == Some(&thread.project_id) => {
+            Event::Published(Link { machine: Some(member.card.name.clone()), ..thread })
+        }
+        Answer::Refused { refused } => Event::Refused(refused),
+        _ => Event::Silent("The destination has not confirmed the move yet".into()),
+    })
 }
 
 /// The project of a conversation as another machine has it, with a commit under `cwd` that both have if there is one.

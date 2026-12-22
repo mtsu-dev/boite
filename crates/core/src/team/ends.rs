@@ -1,13 +1,13 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, Parent, given, is_held, post, view};
+use super::{Given, Left, Parent, awaits_its_work, is_held, post, view};
 use crate::{
     App, asks, background, council,
     error::{Result, log},
-    messages, mochis,
-    store::Tx,
+    mochis,
+    store::{Document, Tx},
     timers::{self, Timer},
-    turns, workflows, worktrees,
+    turns, words, workflows, worktrees,
 };
 use api::{
     ThreadId, TurnId,
@@ -55,7 +55,7 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     }
     // A pass, a step or a member that gave its answer needs nothing more, and its run or its council waits for it.
     if !left.is_empty()
-        && match given(tx, thread.id)? {
+        && match Given::of(tx, thread.id)? {
             Given { step: Some(step), .. } => workflows::has_answered(tx, &step, turn)?,
             Given { pass: true, .. } => true,
             Given { council, .. } => council.is_some() && council::has_answered(tx, turn)?,
@@ -113,8 +113,8 @@ async fn look(app: &'static App, turn: TurnId) -> Result<()> {
         let Some(turn) = tx.find::<Turn>(turn)? else { return Ok(()) };
         let Some(thread) = tx.find::<Thread>(thread.id)? else { return Ok(()) };
         let left = left.unwrap_or_else(|error| Left { error: Some(error.problem().message), ..Left::default() });
-        let given = Given { left: Some(left), ..given(tx, thread.id)? };
-        tx.put_document(&format!("child/{}", thread.id), &given)?;
+        let given = Given { left: Some(left), ..Given::of(tx, thread.id)? };
+        given.put(tx, thread.id)?;
         tell(tx, &turn, &thread)
     })
 }
@@ -127,7 +127,7 @@ pub fn recover(app: &'static App) -> Result<()> {
 /// Writes to the parent of a child how a turn of it ended.
 fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
-    let Given { step, council, pass, left, .. } = given(tx, child.id)?;
+    let Given { step, council, pass, left, .. } = Given::of(tx, child.id)?;
     if pass {
         return mochis::pass_ended(tx, turn);
     }
@@ -150,7 +150,7 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     }
     let title = &child.title;
     let waiting = match &child.background_wait {
-        Some(BackgroundWait::Waiting { r#for, .. }) => Some(view::cut(r#for, 600)),
+        Some(BackgroundWait::Waiting { r#for, .. }) => Some(words::start(r#for, 600)),
         _ => None,
     };
     let (head, tail) = match waiting {
@@ -168,17 +168,11 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
         }
     };
     let room = LONGEST.saturating_sub(head.chars().count() + tail.chars().count() + 1);
-    let answer = messages::answer(tx, turn.id)?.or_else(|| turn.error.clone());
-    let answer =
-        answer.map_or_else(|| "No text result was returned.".into(), |answer| view::start(&answer, turn, room));
+    let answer = view::start(&view::answer(tx, turn)?, turn, room);
     let text = format!("{head}\n{answer}{tail}");
     let mut letter = parent.letter(tx, format!("result:{}", turn.id), Origin::Result, child, text);
-    letter.checkpoint = waiting_flag(child);
+    letter.checkpoint = awaits_its_work(child).then_some(true);
     post(tx, &letter)
-}
-
-fn waiting_flag(child: &Thread) -> Option<bool> {
-    matches!(child.background_wait, Some(BackgroundWait::Waiting { .. })).then_some(true)
 }
 
 /// Something that a child had left running is over. If that was to wake it, somebody has to see that it does.
@@ -200,7 +194,7 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
     let Some(turn) = turns::last(tx, id)? else { return Ok(()) };
-    let Given { step, council, .. } = given(tx, id)?;
+    let Given { step, council, .. } = Given::of(tx, id)?;
     if let Some(council) = council {
         return council::through(tx, council, id, Some("its background work ended without waking it".into()));
     }

@@ -16,6 +16,12 @@ pub fn line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The same, cut to `most` characters with the dots that say so.
+pub fn short(text: &str, most: usize) -> String {
+    let line = line(text);
+    if line.chars().count() <= most { line } else { start(&line, most - 3) + "..." }
+}
+
 pub fn start(text: &str, most: usize) -> String {
     text.chars().take(most).collect()
 }

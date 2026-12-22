@@ -6,6 +6,7 @@ use crate::{
     App,
     mcp::{links, safe::Own},
     secrets::mask::Mask,
+    words::keep_end,
 };
 use agents::{
     Out,
@@ -187,8 +188,7 @@ async fn serve(app: &'static App, server: String, mut child: Child, mut orders: 
                 }
                 Output::Errors(bytes) => {
                     complaint += &mask.over(&app.secrets.known, String::from_utf8_lossy(&bytes));
-                    let extra = complaint.len().saturating_sub(700);
-                    complaint.drain(..complaint.ceil_char_boundary(extra));
+                    keep_end(&mut complaint, 700);
                 }
                 Output::Exited(exit) => {
                     child.forget();
