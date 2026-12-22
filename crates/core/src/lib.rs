@@ -37,6 +37,7 @@ mod git;
 mod goals;
 mod group;
 pub mod guide;
+mod hooks;
 mod hub;
 mod icons;
 pub mod import;
@@ -331,6 +332,7 @@ fn routes() -> Routes {
     git::routes(&mut routes);
     goals::routes(&mut routes);
     group::routes(&mut routes);
+    hooks::routes(&mut routes);
     incidents::routes(&mut routes);
     keybindings::routes(&mut routes);
     limits::routes(&mut routes);

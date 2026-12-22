@@ -44,6 +44,7 @@ pub mod files;
 pub mod gateway;
 pub mod git;
 pub mod group;
+pub mod hooks;
 pub mod imports;
 pub mod incidents;
 pub mod installs;
