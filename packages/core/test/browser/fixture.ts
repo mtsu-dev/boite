@@ -366,7 +366,7 @@ export function createBrowserFixture() {
       } finally {
         clearTimeout(stuck);
         attempt(() => socket?.close());
-        attempt(() => rmSync(dir, { recursive: true, force: true }));
+        attempt(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
         hosts.delete(close);
       }
       if (errors.length) throw new AggregateError(errors, 'desktop browser host cleanup failed');
@@ -387,6 +387,9 @@ export function createBrowserFixture() {
       // Bun's own WebSocket client closes sound devtools streams with 1002 (src/ws-client.ts).
       const connectedSocket = socket = await TextSocket.connect(endpoint, 10_000)
         .catch((error: unknown) => { throw new Error(`could not open the desktop browser DevTools socket: ${error instanceof Error ? error.message : String(error)}`, { cause: error }); });
+      // With a download still running, Chrome on macOS answers Browser.close, then waits in a native dialog for someone to
+      // confirm, and ignores SIGTERM. Refused, no download runs, nor lands in the Downloads folder of whoever runs the tests.
+      connectedSocket.send(JSON.stringify({ id: 2 ** 31 - 2, method: 'Browser.setDownloadBehavior', params: { behavior: 'deny' } }));
       const connectedApp = app = await connect(harness.url, harness.token, { client: { name, version: 'test' } });
       const relayed: string[] = [];
       connectedApp.on('browser.hostMessage', ({ profile, message }) => {

@@ -657,6 +657,9 @@ finish and observe the page's completion request before reading its title.
 Network-diagnostic assertions wait for the asynchronous response event, which
 DOM readiness does not include. Desktop-host fixtures close Chromium and remove
 their profiles when setup fails, and register cleanup before returning a host.
+They refuse downloads: with one still running, Chrome on macOS answers
+`Browser.close`, then waits in a native dialog and ignores SIGTERM. A Chromium
+still up after 10 s gets SIGKILL.
 The command/dialog scenario prints a bounded, content-free CDP timing trace only
 on failure, retaining the original error and restoring its observers afterward.
 Fold-reveal coverage includes lazy rows arriving after the opening animation;
