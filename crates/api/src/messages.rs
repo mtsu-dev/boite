@@ -9,6 +9,7 @@ use crate::{
     CouncilId, DEVICE, Json, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     activity::ActivityTurn,
     call::{events, methods},
+    hooks,
     json::split,
     none,
     questions::{self, QuestionAnswer, QuestionOption},
@@ -143,6 +144,13 @@ pub enum Part {
         detail: String,
     },
     Error {
+        message: String,
+    },
+    /// A hook of the person ended the turn: it refused the prompt, or told the agent to stop. `event` is the agent's own
+    /// name for what the hook runs on.
+    Hook {
+        event: String,
+        outcome: hooks::Outcome,
         message: String,
     },
     /// A council that the agent started, about `topic`.

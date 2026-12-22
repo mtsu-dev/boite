@@ -38,7 +38,7 @@ pub struct Agent {
     pub app: &'static App,
     pub run: Run,
     pub child: Child,
-    codec: Box<dyn Codec>,
+    pub(super) codec: Box<dyn Codec>,
     /// Output that is not a whole line yet.
     line: BytesMut,
     /// How much of `line` is known to have no newline.

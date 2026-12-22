@@ -5,6 +5,7 @@
 
 mod account;
 mod asks;
+mod hooks;
 mod items;
 mod past;
 mod settings;
@@ -64,6 +65,7 @@ enum Asked {
     Hello,
     Config,
     Skills,
+    Hooks,
     Models,
     Open,
     Unarchive,
@@ -128,6 +130,7 @@ impl Codex {
                 self.rpc.ask(out, "config/read", json!({ "cwd": self.session.cwd }), Asked::Config);
                 self.rpc.ask(out, "model/list", json!({}), Asked::Models);
                 self.list_skills(false, out);
+                self.list_hooks(out);
             }
             (Asked::Config, result) => {
                 let config = &result.unwrap_or_default()["config"];
@@ -138,6 +141,7 @@ impl Codex {
                 self.open_thread(out);
             }
             (Asked::Skills, listed) => self.skills_listed(&listed.unwrap_or_default(), out),
+            (Asked::Hooks, Ok(listed)) => Self::hooks_listed(&listed, out),
             (Asked::Models, Ok(listed)) => out.event(Event::Models(account::models(&listed))),
             (Asked::Open, Ok(opened)) => {
                 let id = text(&opened["thread"]["id"]);
@@ -158,7 +162,7 @@ impl Codex {
                 self.over(account::failed(&json!({ "message": fault.message }), &self.limits), out);
                 self.state = if matches!(to, Asked::Turn) { State::Ready } else { State::Shut };
             }
-            (Asked::Models, Err(_)) | (Asked::Steer(_), Ok(_)) | (Asked::Nothing, _) => {}
+            (Asked::Models | Asked::Hooks, Err(_)) | (Asked::Steer(_), Ok(_)) | (Asked::Nothing, _) => {}
         }
     }
 
@@ -295,6 +299,7 @@ impl Codex {
             "skills/changed" => self.list_skills(true, out),
             "thread/tokenUsage/updated" => self.usage(&params["tokenUsage"], is_current, out),
             "turn/started" => self.started(&params["turn"]),
+            "hook/completed" => self.hook_ran(&params["run"], is_current, out),
             "item/completed" if self.left.remove(&text(&params["item"]["id"])).is_some() => self.background(out),
             _ if !is_current => {}
             "turn/completed" if is_ours(&params["turn"]["id"], running) => {

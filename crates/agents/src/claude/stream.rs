@@ -3,7 +3,7 @@
 //! The answer comes twice: in pieces as the model writes it (`stream_event`), then whole, a block at a time
 //! (`assistant`). The pieces are what is shown, and the whole gives the input of the calls.
 
-use super::{Claude, Turn, failure, models};
+use super::{Claude, Turn, failure, hooks, models};
 use crate::{Background, Event, Out, Outcome, PartEvent};
 use api::{
     messages::{Document, Part, Tool, ToolStatus, Trigger},
@@ -93,6 +93,8 @@ impl Claude {
                     self.fills(tokens, out);
                 }
             }
+            "hook_response" => out.event(Event::Hook(hooks::ran(line))),
+            "informational" if line["prevent_continuation"] == true => out.event(hooks::end(text(&line["content"]))),
             "commands_changed" => commands(&line["commands"], out),
             "background_tasks_changed" => self.runs_beside(&line["tasks"], out),
             "task_started" => {

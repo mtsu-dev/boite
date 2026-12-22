@@ -1,5 +1,5 @@
-//! The hooks of a person, for the settings: where each agent reads them, how many are there, and what an account of its
-//! own misses. Each agent runs them by itself, and nothing here counts the runs.
+//! The hooks of a person, for the settings: where each agent reads them, how many are there, what an account of its own
+//! misses, and what came of those that ran. Each agent runs them by itself, and only some tell.
 
 use crate::{
     App,
@@ -7,29 +7,97 @@ use crate::{
     error::Result,
     providers::{HookSource, Provider},
     router::{Ctx, Routes},
+    store::Tx,
+    words,
 };
+use agents::Protocol;
 use api::{
-    Time,
+    AccountId, ThreadId, Time,
     accounts::Account,
-    hooks::{self, Format, Missed, Read, Shared, Source, Status},
+    hooks::{self, Changed, Counts, Format, Missed, Outcome, Ran, Read, Run, Shared, Source, Status},
+    threads::Thread,
 };
+use parking_lot::Mutex;
 use serde_json::Value;
 use std::{
+    collections::{HashMap, HashSet, VecDeque},
     env, fs, io,
     path::{MAIN_SEPARATOR, Path, PathBuf},
-    sync::LazyLock,
 };
 use tokio::task::spawn_blocking;
 
-static SINCE: LazyLock<Time> = LazyLock::new(Time::now);
+/// How many runs that did not pass are kept, and how much of what each one said, in letters.
+const KEPT: usize = 50;
+const SAID: usize = 500;
+
+/// What came of the hooks since this core started. It is in no journal: one that refuses every prompt shows in its
+/// conversation, and this is the overview.
+pub struct Ledger {
+    since: Time,
+    runs: Mutex<Runs>,
+}
+
+#[derive(Default)]
+struct Runs {
+    counts: HashMap<String, Counts>,
+    recent: VecDeque<Run>,
+    /// Those that an agent has and does not run. It says so each time it starts.
+    skipped: HashSet<(String, AccountId, Ran)>,
+}
+
+impl Default for Ledger {
+    fn default() -> Self {
+        Self { since: Time::now(), runs: Mutex::default() }
+    }
+}
+
+impl Runs {
+    /// Whether there is something new to look at.
+    fn count(&mut self, run: Run) -> bool {
+        let counts = self.counts.entry(run.provider_id.clone()).or_default();
+        counts.runs += u32::from(run.ran.outcome != Outcome::Skipped);
+        match run.ran.outcome {
+            Outcome::Ok => return false,
+            Outcome::Blocked | Outcome::Stopped => counts.blocked += 1,
+            Outcome::Failed => counts.failed += 1,
+            Outcome::Skipped => {
+                if !self.skipped.insert((run.provider_id.clone(), run.account_id, run.ran.clone())) {
+                    return false;
+                }
+                counts.skipped += 1;
+            }
+        }
+        self.recent.truncate(KEPT - 1);
+        self.recent.push_front(run);
+        true
+    }
+}
+
+/// An agent tells what came of a hook in this conversation.
+pub fn ran(tx: &mut Tx, thread_id: ThreadId, mut ran: Ran) -> Result<()> {
+    let Thread { provider_id, account_id, .. } = tx.get(thread_id)?;
+    let from = Path::new(&ran.name);
+    if from.is_absolute() {
+        ran.name = shown(from);
+    }
+    ran.message = ran.message.map(|said| words::start(&said, SAID));
+    let is_news = tx.app.hooks.runs.lock().count(Run { at: tx.now, provider_id, account_id, thread_id, ran });
+    if is_news {
+        tx.emit(&Changed { at: tx.now });
+    }
+    Ok(())
+}
 
 pub fn routes(routes: &mut Routes) {
-    LazyLock::force(&SINCE);
     routes.call::<Read, _>(|Ctx { app, .. }, _| async move { spawn_blocking(move || status(app)).await? });
 }
 
 fn status(app: &'static App) -> Result<Status> {
     let accounts: Vec<Account> = app.read(|view| view.rows("ORDER BY rowid", []))?;
+    let (counts, recent) = {
+        let runs = app.hooks.runs.lock();
+        (runs.counts.clone(), runs.recent.iter().cloned().collect())
+    };
     let providers = app.providers.available().into_iter().map(|provider| {
         let runs_hooks = provider.can("hooks");
         let own = accounts.iter().filter(|account| runs_hooks && account.provider_id == provider.id);
@@ -37,16 +105,13 @@ fn status(app: &'static App) -> Result<Status> {
             provider_id: provider.id.clone(),
             name: provider.name.clone(),
             runs_hooks,
-            reports: false,
+            reports: runs_hooks && matches!(provider.protocol, Some(Protocol::Claude | Protocol::Codex)),
             sources: provider.hook_sources.iter().filter(|_| runs_hooks).map(|from| source(&provider, from)).collect(),
             accounts: own.filter_map(|account| shared(&provider, account)).collect(),
-            runs: 0,
-            blocked: 0,
-            failed: 0,
-            skipped: 0,
+            counts: counts.get(&provider.id).copied().unwrap_or_default(),
         }
     });
-    Ok(Status { since: *SINCE, providers: providers.collect(), recent: [] })
+    Ok(Status { since: app.hooks.since, providers: providers.collect(), recent })
 }
 
 fn shared(provider: &Provider, account: &Account) -> Option<Shared> {
@@ -121,4 +186,27 @@ fn events(value: &Value) -> usize {
     let events = value["hooks"].as_object().into_iter().flat_map(|events| events.values());
     let groups = events.filter_map(Value::as_array).flatten();
     groups.map(|group| group["hooks"].as_array().map_or(1, Vec::len)).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_did_not_pass_is_kept_and_a_skipped_one_counts_once() {
+        let (account_id, thread_id) = (AccountId::new(), ThreadId::new());
+        let run = |outcome, name: &str| {
+            let ran = Ran { event: "Stop".into(), name: name.into(), outcome, message: None };
+            Run { at: Time::now(), provider_id: "claude".into(), account_id, thread_id, ran }
+        };
+        let mut runs = Runs::default();
+        assert!(!runs.count(run(Outcome::Ok, "a")));
+        assert!(runs.count(run(Outcome::Skipped, "a")) && !runs.count(run(Outcome::Skipped, "a")));
+        assert!(runs.count(run(Outcome::Stopped, "b")));
+        assert_eq!(runs.counts["claude"], Counts { runs: 2, blocked: 1, failed: 0, skipped: 1 });
+        for _ in 0..KEPT {
+            runs.count(run(Outcome::Failed, "last"));
+        }
+        assert_eq!((runs.recent.len(), &*runs.recent[KEPT - 1].ran.name), (KEPT, "last"));
+    }
 }
