@@ -9,9 +9,9 @@ use crate::{
     App, attachments,
     error::{Error, Result, log, refuse},
     messages::{self, Place},
-    projects,
+    projects, pulls,
     store::Db,
-    turns,
+    todos, turns,
 };
 use api::{
     AccountId, MessageId, ProjectId, ThreadId, Time,
@@ -27,6 +27,7 @@ use serde_json::{Map, Value, value::RawValue};
 use std::{
     cell::Cell,
     collections::HashMap,
+    fmt::Display,
     path::Path,
     slice,
     thread::Builder,
@@ -144,6 +145,12 @@ impl Old {
         texts.map(|text| Ok(serde_json::from_str(&text?)?)).collect()
     }
 
+    /// What the old Boite keeps of one thing beside its row.
+    fn kept<T: DeserializeOwned + Default>(&self, what: &str, id: impl Display) -> Result<T> {
+        let kept = self.rows("SELECT value FROM settings WHERE key = ?1", [format!("{what}:{id}")])?.pop();
+        Ok(kept.unwrap_or_default())
+    }
+
     /// An account is the login its folder holds. Both Boites share it.
     fn accounts(&self) -> Result<HashMap<AccountId, AccountId>> {
         let accounts = self.rows::<Account>(ACCOUNT_ROWS, [])?;
@@ -165,15 +172,17 @@ impl Old {
         let projects = self.rows::<Project>(PROJECT_ROWS, [])?;
         let groups = "SELECT value -> '$.categories' FROM settings WHERE key = 'project-categories'";
         let groups = self.rows::<Vec<Category>>(groups, [])?.pop().unwrap_or_default();
+        let todos = projects.iter().map(|project| self.kept("todos", project.id)).collect::<Result<Vec<_>>>()?;
         self.app.write(|tx| {
             if tx.document::<Vec<Category>>(projects::CATEGORIES)?.is_empty() {
                 tx.put_document(projects::CATEGORIES, &groups)?;
             }
             let mut names = HashMap::new();
-            for project in projects {
+            for (project, todos) in projects.into_iter().zip(todos) {
                 let known = tx.one("SELECT id FROM projects WHERE data ->> 'path' = ?1", [&project.path])?;
                 if known.is_none() {
                     tx.put(&Project { kind: projects::kind(&project.path), ..project.clone() })?;
+                    todos::take_over(tx, project.id, todos)?;
                 }
                 names.insert(project.id, known.unwrap_or(project.id));
             }
@@ -258,9 +267,11 @@ impl Old {
         for Turn { execution, .. } in &mut turns {
             *execution = Execution { account_id: self.account(execution.account_id), ..execution.clone() };
         }
+        let links = self.kept("linked-pull-requests", id)?;
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;
             tx.put(&thread)?;
+            pulls::take_over(tx, id, links)?;
             tx.put_document(&mark(id), &thread.updated_at)
         })?;
         Ok(true)

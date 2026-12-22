@@ -6,8 +6,10 @@ use api::{
     attachments::Read,
     messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
     projects,
+    pulls::{Linked, LookParams},
     search::{Search, SearchParams},
     threads::{self, Thread, ThreadParams},
+    todos,
 };
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -63,6 +65,11 @@ impl Before {
         id.parse().unwrap()
     }
 
+    /// What is kept beside a row.
+    fn keep(&self, key: &str, value: &Value) {
+        self.db.execute("INSERT INTO settings VALUES (?1, ?2)", params![key, value.to_string()]).unwrap();
+    }
+
     fn set(&self, thread: ThreadId, change: &str) {
         self.db.execute(&format!("UPDATE threads SET {change} WHERE id = ?1"), [thread.to_string()]).unwrap();
     }
@@ -115,6 +122,15 @@ async fn all_that_was_said_before_is_here() {
     before.set(hidden[1], "debate_id = 'debate'");
     before.db.execute("INSERT INTO thread_deletions VALUES (?1)", [hidden[2].to_string()]).unwrap();
 
+    // One that is merged is not read again on GitHub.
+    let url = "https://github.com/o/r/pull/7";
+    let link = json!([{ "url": url, "host": "github.com", "repository": "o/r", "number": 7, "title": "", "state": "MERGED",
+        "draft": false, "head": "a", "base": "main", "headRepository": "o/r", "checkedAt": 1 }]);
+    let card = json!([{ "id": "todo", "projectId": "prj_00000000000000000001", "text": "a card", "status": "open",
+        "threadId": old, "goalThreadId": null, "createdAt": 1, "updatedAt": 1 }]);
+    before.keep(&format!("linked-pull-requests:{old}"), &link);
+    before.keep("todos:prj_00000000000000000001", &card);
+
     before.say(old, 1, "user", &text("a common word"));
     let image = json!({ "type": "image", "mimeType": "image/png", "data": PNG, "alt": null });
     before.say(recent, 2, "user", &json!([{ "type": "text", "text": "a common word" }, image]));
@@ -156,6 +172,11 @@ async fn all_that_was_said_before_is_here() {
         panic!("a call")
     };
     assert_eq!(whole.as_deref(), Some(&*output));
+
+    let links = core.call::<Linked>(LookParams { thread_id: old, refresh: false }).await;
+    assert_eq!(links.iter().map(|link| link.url.as_str()).collect::<Vec<_>>(), [url]);
+    let cards = core.call::<todos::List>(ThreadParams { thread_id: recent }).await;
+    assert_eq!(cards.iter().map(|card| card.text.as_str()).collect::<Vec<_>>(), ["a card"]);
 
     let query = SearchParams { query: "common".into(), limit: None, include_archived: None };
     let found = core.call::<Search>(query).await.matches;

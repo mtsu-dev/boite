@@ -32,6 +32,12 @@ fn cards(db: &Db, thread: ThreadId) -> Result<(ProjectId, Vec<Todo>)> {
     Ok((project, db.document(&format!("todos/{project}"))?))
 }
 
+/// Takes over the cards that a project had elsewhere.
+pub fn take_over(tx: &mut Tx, project: ProjectId, todos: Vec<Todo>) -> Result<()> {
+    let todos = todos.into_iter().map(|todo| Todo { project_id: project, ..todo }).collect();
+    put(tx, project, todos)
+}
+
 /// The open ones first and the newest of each first, which is how everybody sees them.
 fn put(tx: &mut Tx, project_id: ProjectId, mut todos: Vec<Todo>) -> Result<()> {
     todos.sort_by_key(|todo| (todo.status, std::cmp::Reverse(todo.created_at)));
