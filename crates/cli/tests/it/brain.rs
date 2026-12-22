@@ -31,7 +31,7 @@ fn write(root: &Path, files: &[(&str, &str)]) {
 }
 
 /// A folder with rules, a skill of each kind and one that makes no sense.
-fn make(folder: &Folder) -> PathBuf {
+pub fn make(folder: &Folder) -> PathBuf {
     let root = folder.path().join("brain");
     write(
         &root,
@@ -47,7 +47,7 @@ fn make(folder: &Folder) -> PathBuf {
     root
 }
 
-fn config(root: &Path) -> Config {
+pub fn config(root: &Path) -> Config {
     Config { path: Some(root.to_string_lossy().into_owned()), enabled: true, ..Config::default() }
 }
 

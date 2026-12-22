@@ -1,6 +1,7 @@
 //! What is done for a mochi beside its conversation: its routines apart, and the passes over its memory.
 
 use crate::{
+    brain,
     core::{Core, Folder, words},
     mochis::{back_later, born, count, missed, routine, snapshot, until, woken},
     team::alone,
@@ -8,6 +9,7 @@ use crate::{
 };
 use api::{
     MochiId,
+    brain::Configure,
     mochis::{GetBrain, PassStatus, Save, Snapshot, Who},
     notebooks::{ListTidies, Note, TidyStatus, UndoTidy},
     routines::{Checkpoints, Noticed, Outcome, Routine, Run, Save as SaveRoutine},
@@ -147,6 +149,23 @@ async fn a_pass_that_fails_is_told_once_and_one_that_is_stopped_never() {
     let mut core =
         back_later(core, &folder, "UPDATE timers SET at = 0 WHERE what LIKE '%pass%' OR what LIKE '%Pass%'").await;
     until(&mut core, is(Outcome::Error)).await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_pass_does_without_the_brain_of_its_person() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    core.call::<api::threads::Subscribe>(ThreadParams { thread_id: thread }).await;
+    // The turn of whoever reads this one fails.
+    let root = brain::make(&folder);
+    fs::write(root.join("AGENTS.md"), "a".repeat(70_000)).unwrap();
+    core.call::<Configure>(brain::config(&root)).await;
+    let ink = apart(&core, id, "/say There is ink.").await;
+    ask::<Run>(&core, run(&ink, "one")).await;
+    let (_, told) = woken(&mut core, thread, Operation::Event).await;
+    assert!(told.contains("There is ink."), "{told}");
     core.stop().await;
 }
 
