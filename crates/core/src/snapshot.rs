@@ -84,7 +84,9 @@ impl Repository {
 
     /// One of ours, kept in `copies`, for a folder that is in none.
     pub async fn own(folder: &Path, copies: &Path) -> Result<Self> {
-        if folder.parent().is_none() || env::home_dir().is_none_or(|home| home.starts_with(folder)) {
+        // Each copy would hold those before it, and the journal would go back with the files.
+        let is_around_us = copies.starts_with(folder);
+        if is_around_us || folder.parent().is_none() || env::home_dir().is_none_or(|home| home.starts_with(folder)) {
             refuse!("{} holds too much to keep a copy.", folder.display());
         }
         let store = copies.join(token::hash(&*folder.to_string_lossy()));
