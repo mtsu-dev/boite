@@ -26,7 +26,7 @@ async fn an_agent_goes_on_when_what_it_left_running_ends() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let turn = core.prompt(thread.id, "/leave 300 the build\nstarted").await;
+    let turn = core.prompt(thread.id, "/leave 1500 the build\nstarted").await;
     let told = core.hear::<BackgroundChanged>(|_| true).await;
     assert_eq!(told.tasks[0].description, "the build");
     assert_eq!(told.history[0].parent_turn_id, Some(turn.id));
