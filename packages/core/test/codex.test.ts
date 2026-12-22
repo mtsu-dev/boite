@@ -36,7 +36,7 @@ import { thrown } from './settle.ts';
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/codex-server.ts', import.meta.url));
 /** The fixture's environment switches a test may set; every one is cleared after it. */
-const FAKE_SWITCHES = ['CODEX_FAKE_LOGIN_EMAIL', 'CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT', 'CODEX_FAKE_RESUMED_MODEL', 'CODEX_FAKE_MODALITIES'];
+const FAKE_SWITCHES = ['CODEX_FAKE_LOGIN_EMAIL', 'CODEX_FAKE_NO_LIVE_SETTINGS', 'CODEX_FAKE_FORK_ERROR', 'CODEX_FAKE_FORK_SAME', 'CODEX_FAKE_LOST', 'CODEX_FAKE_DEAF', 'CODEX_FAKE_SLOW_START', 'CODEX_FAKE_OUTPUT_GATE', 'CODEX_FAKE_HOOKS', 'CODEX_FAKE_INIT_FAILURES', 'CODEX_FAKE_INIT_ERROR', 'CODEX_FAKE_CRASH_ERROR', 'CODEX_FAKE_INIT_RPC_ERROR', 'CODEX_FAKE_LOGIN_WAIT', 'CODEX_FAKE_RESET_CREDITS', 'CODEX_FAKE_RESET_ERROR', 'CODEX_FAKE_SLOW_MODELS', 'CODEX_FAKE_ARCHIVED', 'CODEX_FAKE_MCP', 'CODEX_FAKE_CONFIG_READ_ERROR', 'CODEX_FAKE_CONFIG', 'CODEX_FAKE_GRACE', 'CODEX_FAKE_CONFIG_READ_HANG', 'CODEX_FAKE_SKILLS', 'CODEX_FAKE_SLOW_SKILLS', 'CODEX_FAKE_PREDICTION', 'CODEX_FAKE_LIMITED_MODEL', 'CODEX_FAKE_BUCKET_RESETS', 'CODEX_FAKE_RESUME_USAGE', 'CODEX_FAKE_COMPACT', 'CODEX_FAKE_RESUMED_MODEL', 'CODEX_FAKE_MODALITIES', 'CODEX_FAKE_VERSION'];
 
 test('native collaboration is journalled and appears in Team without using Boite delegation', async () => {
   const { client, threadId } = await startThread();
@@ -243,7 +243,7 @@ test('permission changes restart the active native turn immediately inside the s
   await waitFor(() => fakeLog().includes('waiting for interrupt'));
   await client.call('threads.update', { threadId, permissionMode: 'yolo' });
   await waitFor(() => fakeLog().split('waiting for interrupt').length === 3);
-  expect((await client.call('trace.get', { threadId })).some(process => process.commandLine?.includes('features.hooks=false'))).toBe(false);
+  expect(threadConfigs().some(config => 'features.hooks' in config)).toBe(false);
   await client.call('threads.update', { threadId, permissionMode: 'default' });
   await waitFor(() => /thread\/resume .* approvalPolicy=on-request sandbox=workspace-write/.test(fakeLog()));
   await waitFor(() => fakeLog().split('waiting for interrupt').length === 4);
@@ -340,6 +340,15 @@ async function stopCore(): Promise<void> {
 
 function fakeLog(): string {
   return readScriptedLog(logFile);
+}
+
+/** The `config` each conversation's thread opened with, oldest first, at least one; the thread of a title or a translation (`title.ts`) is left out. */
+function threadConfigs(): Record<string, unknown>[] {
+  const configs = fakeLog().split('\n').filter(line => /^config:thread\/(start|resume) /.test(line))
+    .map(line => JSON.parse(line.slice(line.indexOf(' ') + 1)) as Record<string, unknown>)
+    .filter(config => 'tools.update_plan.enabled' in config);
+  expect(configs).not.toBeEmpty();
+  return configs;
 }
 
 /** A user descriptor for the fake server: `protocol: "codex-appserver"`, launched as `bun <fixture>`. */
@@ -1804,18 +1813,32 @@ describe('codex driver', () => {
     harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
     await run();
     // 80% of the 200 000 limit is 40% of a 400 000 window.
-    const launch = 'background-compaction features.async_compaction.enabled=true features.async_compaction.model_async_compact_threshold_percent=40';
-    expect(launched()).toEqual([launch]);
+    const opened = 'background-compaction features.async_compaction.enabled=true features.async_compaction.model_async_compact_threshold_percent=40';
+    expect(launched()).toEqual([opened]);
     expect(owns()).toBe(true);
     await run();
-    expect(launched()).toEqual([launch]);
+    expect(launched()).toEqual([opened]);
     await client.call('settings.set', { backgroundCompaction: false });
     await run();
     expect(owns()).toBe(false);
     await client.call('settings.set', { backgroundCompaction: true });
     await run();
-    expect(launched()).toEqual([launch, launch]);
+    expect(launched()).toEqual([opened, opened]);
     expect(fakeLog().split('\n').filter(line => line === 'initialize')).toHaveLength(4);
+  });
+
+  for (const version of ['0.144.6', '0.162.1']) test(`Codex ${version} opens, titles and forks without the settings it refuses, and the core keeps its own compaction copy`, async () => {
+    process.env['CODEX_FAKE_VERSION'] = version;
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
+    expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    expect(getDriver('codex-appserver').capabilities?.ownBackgroundCompaction?.(threadId)).toBe(false);
+    await client.call('threads.retitle', { threadId });
+    const answer = (await client.call('threads.get', { threadId })).messages.at(-1)!;
+    expect((await client.call('threads.fork', { threadId, messageId: answer.id })).sessionId).toBeTruthy();
+    const opened = fakeLog().split('\n').filter(line => /^config:thread\/(start|fork) /.test(line));
+    expect(opened.length).toBeGreaterThanOrEqual(3);
+    expect(opened.every(line => line.includes('"features.multi_agent":false') && line.includes('"agents.enabled":false') === (version === '0.162.1'))).toBe(true);
   });
 
   test('a provider selected in the Codex config keeps the core copy', async () => {
@@ -1852,7 +1875,8 @@ describe('codex driver', () => {
     // Slow MCP servers get the same grace on every open, so their tools reach the first turn.
     for (const open of ['thread/start', 'thread/resume']) {
       const config = fakeLog().split('\n').find(line => line.startsWith(`config:${open} `));
-      expect(JSON.parse(config!.slice(`config:${open} `.length))).toEqual({ 'tools.update_plan.enabled': true, mcp_optional_startup_grace_ms: 10_000 });
+      expect(JSON.parse(config!.slice(`config:${open} `.length))).toEqual({ 'tools.update_plan.enabled': true, mcp_optional_startup_grace_ms: 10_000,
+        'agents.enabled': false, 'features.multi_agent': false, 'features.multi_agent_v2': false, 'features.step_model_switching': true });
     }
   });
 
@@ -1862,7 +1886,7 @@ describe('codex driver', () => {
     try {
       const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
       await runTurn(client, threadId, 'first');
-      expect(fakeLog()).toContain('config:thread/start {"tools.update_plan.enabled":true,"mcp_optional_startup_grace_ms":10000}');
+      expect(fakeLog()).toContain('config:thread/start {"tools.update_plan.enabled":true,"mcp_optional_startup_grace_ms":10000,');
     } finally {
       CONFIG_READ.timeoutMs = 10_000;
     }
@@ -1875,7 +1899,7 @@ describe('codex driver', () => {
     await runTurn(client, threadId, 'second');
     for (const open of ['thread/start', 'thread/resume']) {
       const config = fakeLog().split('\n').find(line => line.startsWith(`config:${open} `));
-      expect(JSON.parse(config!.slice(`config:${open} `.length))).toEqual({ 'tools.update_plan.enabled': true });
+      expect(JSON.parse(config!.slice(`config:${open} `.length))).not.toHaveProperty('mcp_optional_startup_grace_ms');
     }
   });
 
@@ -1973,8 +1997,7 @@ describe('codex driver', () => {
     expect(parts.filter(part => part.type === 'permission')).toEqual([]);
     expect(requested).toEqual([]);
     expect(fakeLog()).toContain('approvalPolicy=never sandbox=danger-full-access');
-    const trace = await client.call('trace.get', { threadId });
-    expect(trace.some(process => process.commandLine?.includes('features.hooks=false'))).toBe(false);
+    expect(threadConfigs().some(config => 'features.hooks' in config)).toBe(false);
   });
 
   test('leaving YOLO restarts Codex and restores approval cards, hooks on in both', async () => {
@@ -1988,9 +2011,14 @@ describe('codex driver', () => {
     const processes = (await client.call('trace.get', { threadId }))
       .filter(process => process.commandLine?.includes(FAKE_SERVER)).sort((a, b) => a.startedAt - b.startedAt);
     expect(processes).toHaveLength(2);
-    for (const process of processes) expect(process.commandLine).not.toContain('features.hooks=false');
-    // Codex's own subagents stay off in every mode: subagents are Boite conversations.
-    for (const process of processes) expect(process.commandLine).toContain('features.multi_agent=false');
+    // An ordinary conversation leaves Codex's deprecated `--config` alone: its settings go with the thread.
+    for (const process of processes) expect(process.commandLine).not.toContain('--config');
+    expect(threadConfigs()).toHaveLength(2);
+    for (const config of threadConfigs()) {
+      expect(config).not.toHaveProperty(['features.hooks']);
+      // Codex's own subagents stay off in every mode: subagents are Boite conversations.
+      expect(config).toMatchObject({ 'agents.enabled': false, 'features.multi_agent': false, 'features.multi_agent_v2': false });
+    }
   });
 
   test('an approval is asked, answered, and the decision reaches the agent', async () => {
@@ -2869,18 +2897,12 @@ describe('codex driver', () => {
     const { core } = harness!;
     const providerId = 'codex-fake';
     profileFor(core.providers.require(providerId))!.launch!.args!.push('--enable', 'shell_tool');
-    const spawn = spyOn(core.procs, 'spawnChild');
-    try {
-      await toolFreeInference(core, { providerId, accountId, model: 'gpt-6-luna', effort: 'low' },
-        'Translate the note', AbortSignal.timeout(10_000), 'version-note');
-      const args = spawn.mock.calls.find(([id]) => id.startsWith('version-note-inference:'))?.[2];
-      expect(args).toContain('features.shell_tool=false');
-      expect(args?.join(' ')).toContain('--disable shell_tool');
-      expect(args).toContain('project_doc_max_bytes=0');
-      expect(args).toContain('web_search="disabled"');
-    } finally {
-      spawn.mockRestore();
-    }
+    await toolFreeInference(core, { providerId, accountId, model: 'gpt-6-luna', effort: 'low' },
+      'Translate the note', AbortSignal.timeout(10_000), 'version-note');
+    // The thread's own config is above the launch arguments, `--enable` included.
+    const config = fakeLog().split('\n').find(line => line.startsWith('config:thread/start '))!;
+    expect(JSON.parse(config.slice(config.indexOf(' ')))).toMatchObject({ 'features.shell_tool': false, 'features.hooks': false,
+      'skills.include_instructions': false, project_doc_max_bytes: 0, web_search: 'disabled' });
   });
 
   test('the first turn is titled on an ephemeral read-only thread, on the small model at low effort, with no MCP server, hook or plugin', async () => {
@@ -2914,11 +2936,9 @@ describe('codex driver', () => {
     expect(countLines(`image data:image/png;base64,${png}`)).toBe(2);
     // No MCP server, plugin or app starts for a title: only the conversation's own thread keeps them.
     expect(fakeLog()).toContain(`config/read cwd=${harness!.dataDir} noPlugins=true`);
-    expect(countLines('config:thread/start {"mcp_servers":{"ssh":{"enabled":false},"blender.lab":{"enabled":false},"__proto__":{"enabled":false}}}')).toBe(1);
-    expect(fakeLog()).toContain('config:thread/start {"tools.update_plan.enabled":true');
     // Nor a hook or a native subagent.
-    const title = (await client.call('trace.get', { threadId: thread.id })).find(process => process.commandLine?.includes('features.apps=false'));
-    for (const flag of ['features.hooks=false', 'features.multi_agent=false']) expect(title?.commandLine).toContain(flag);
+    expect(countLines('config:thread/start {"features.hooks":false,"agents.enabled":false,"features.multi_agent":false,"features.multi_agent_v2":false,"mcp_servers":{"ssh":{"enabled":false},"blender.lab":{"enabled":false},"__proto__":{"enabled":false}}}')).toBe(1);
+    expect(fakeLog()).toContain('config:thread/start {"tools.update_plan.enabled":true');
     // Its app-server is gone with the answer, traced under the thread.
     await waitFor(() => harness?.core.procs.liveCount(thread.id) === 0);
   });
@@ -2938,7 +2958,7 @@ describe('codex driver', () => {
       expect(fakeLog()).not.toContain(' ephemeral');
       expect((await client.call('threads.get', { threadId })).titleSource).not.toBe('agent');
       // The conversation's own thread still gets the grace when config/read is refused.
-      expect(fakeLog()).toContain('config:thread/start {"tools.update_plan.enabled":true,"mcp_optional_startup_grace_ms":10000}');
+      expect(fakeLog()).toContain('config:thread/start {"tools.update_plan.enabled":true,"mcp_optional_startup_grace_ms":10000,');
     } finally {
       TITLE_RETRY.delayMs = 2_000;
     }
@@ -2974,25 +2994,30 @@ test('a persistent agent\'s memory pass on Codex runs read-only, asks nothing, a
   // The agent itself runs with full access; its pass gets the read-only sandbox and never asks.
   await waitFor(() => fakeLog().includes('thread/start approvalPolicy=never sandbox=read-only model=gpt-6-luna\n'), 20000);
   expect(fakeLog()).toContain('thread/start approvalPolicy=never sandbox=danger-full-access model=fake-codex');
-  expect(fakeLog()).toContain('config:thread/start {"tools.update_plan.enabled":true,"mcp_optional_startup_grace_ms":10000,"mcp_servers":{"ssh":{"enabled":false}}}');
+  const passed = threadConfigs().find(config => 'web_search' in config);
+  expect(passed).toMatchObject({ mcp_servers: { ssh: { enabled: false } }, 'features.hooks': false, project_doc_max_bytes: 0, web_search: 'disabled' });
   await waitFor(() => harness!.core.procs.liveCount(child.id) > 0 || harness!.core.journal.getTurn(harness!.core.journal.listTurns(child.id)[0]!.id)!.status !== 'running', 20000);
   const launched = (await client.call('trace.get', { threadId: child.id })).find(process => process.commandLine?.includes('app-server') || process.commandLine?.includes('codex-server'));
-  for (const flag of ['features.hooks=false', 'features.plugins=false', 'features.apps=false', 'project_doc_max_bytes=0', 'web_search="disabled"']) expect(launched?.commandLine).toContain(flag);
+  for (const flag of ['features.plugins=false', 'features.apps=false']) expect(launched?.commandLine).toContain(flag);
   expect(harness!.core.agents.authenticate(harness!.core.agents.tokenFor(child.id))).toBeNull();
   // Its own turns read neither the user's hooks nor their project instructions, and keep its servers, plugins and web search.
   const appServer = async (threadId: string) => (await client.call('trace.get', { threadId })).find(process => process.commandLine?.includes('app-server') || process.commandLine?.includes('codex-server'));
   const own = await appServer(self);
-  for (const flag of ['features.hooks=false', 'project_doc_max_bytes=0']) expect(own?.commandLine).toContain(flag);
-  for (const flag of ['features.plugins=false', 'features.apps=false', 'web_search="disabled"']) expect(own?.commandLine).not.toContain(flag);
+  expect(own?.commandLine).toBeDefined();
+  for (const flag of ['features.plugins=false', 'features.apps=false']) expect(own?.commandLine).not.toContain(flag);
+  const [ownConfig] = threadConfigs();
+  expect(ownConfig).toMatchObject({ 'features.hooks': false, project_doc_max_bytes: 0 });
+  expect(ownConfig).not.toHaveProperty('web_search');
+  // Codex would list the user's hooks as skipped; neither thread runs any.
+  expect(fakeLog()).not.toContain('hooks/list');
   // An ordinary thread on the same account reads them all.
   const plain = (await client.call('threads.create', { projectId, providerId: 'codex-fake', accountId, title: 'plain', model: 'fake-codex' })).id;
   await keepTitle(client, plain);
   const finished = client.next('turn.finished', turn => turn.threadId === plain, 20000);
   await client.call('turns.start', { threadId: plain, prompt: 'hello' });
   await finished;
-  const ordinary = await appServer(plain);
-  expect(ordinary?.commandLine).toBeDefined();
-  for (const flag of ['features.hooks=false', 'project_doc_max_bytes=0']) expect(ordinary?.commandLine).not.toContain(flag);
+  const ordinary = threadConfigs().at(-1)!;
+  for (const key of ['features.hooks', 'project_doc_max_bytes']) expect(ordinary).not.toHaveProperty([key]);
 });
 
 test('Codex skills are the thread\'s slash commands, and /name sends the skill to Codex', async () => {
@@ -3061,8 +3086,7 @@ describe('codex hooks', () => {
     await waitFor(() => fakeLog().includes('hooks/list'));
     await waitFor(() => harness!.core.hooks.status().recent.length === 1);
     expect(harness!.core.hooks.status().recent[0]).toMatchObject({ event: 'preToolUse', outcome: 'skipped' });
-    const trace = await client.call('trace.get', { threadId });
-    expect(trace.some(process => process.commandLine?.includes('features.hooks=false'))).toBe(false);
+    expect(threadConfigs().some(config => 'features.hooks' in config)).toBe(false);
   });
 });
 
@@ -3213,7 +3237,7 @@ describe('native Codex fork', () => {
     expect(wire).toContain(`accountHome=${isolated.isolationDir}`);
     expect(wire).toContain('excludeTurns=true planEnabled=true');
     // The setup process skips the MCP servers; the fork's own session later keeps them.
-    expect(fakeLog()).toContain('config:thread/fork {"tools.update_plan.enabled":true,"mcp_optional_startup_grace_ms":10000,"mcp_servers":{"ssh":{"enabled":false}}}');
+    expect(fakeLog()).toContain('config:thread/fork {"tools.update_plan.enabled":true,"mcp_optional_startup_grace_ms":10000,"mcp_servers":{"ssh":{"enabled":false}},"agents.enabled":false,"features.multi_agent":false,"features.multi_agent_v2":false}');
     expect(fakeLog()).toContain(`thread/turns/list threadId=${fork.sessionId} limit=1 sortDirection=desc`);
     // Windows may retain the trace row until its usage event or the 1 s fallback.
     await waitFor(() => harness!.core.procs.liveCount(fork.id) === 0);

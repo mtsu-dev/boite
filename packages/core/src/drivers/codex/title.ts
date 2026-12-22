@@ -6,8 +6,8 @@ import { titleInput } from '../../titles.ts';
 import type { TitleContext } from '../types.ts';
 import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import { imageInputsOf, textOf } from './mapping.ts';
-import type { CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
-import { AGENT_OWN_MODEL, CLIENT_NAME, contextArgs, NO_NATIVE_SUBAGENTS, NO_PLUGINS, overUserEnables, STDERR_MAX } from './protocol.ts';
+import type { CodexInitialized, CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
+import { AGENT_OWN_MODEL, CLIENT_NAME, codexMinor, contextConfig, NO_PLUGINS, noNativeSubagents, overUserEnables, STDERR_MAX } from './protocol.ts';
 import { CodexRpc } from './rpc.ts';
 import { mcpServersOff, readConfig } from './config.ts';
 
@@ -33,11 +33,8 @@ export async function titleTurn(ctx: TitleContext): Promise<string | null> {
 
   let lastStderr = '';
   // No hooks, plugins, connectors or native subagents: a title is one read-only answer.
-  const flags = ctx.translateNote
-    ? [...contextArgs(TOOL_FREE_CONTEXT), '--config', 'features.shell_tool=false']
-    : ['--config', 'features.hooks=false', ...NO_PLUGINS];
-  const args = overUserEnables(await subscriptionProxyCodexArgs(profile?.launch?.args ?? [], ctx.accountEnv),
-    [...flags, ...NO_NATIVE_SUBAGENTS]);
+  const args = overUserEnables(await subscriptionProxyCodexArgs(profile?.launch?.args ?? [], ctx.accountEnv), NO_PLUGINS);
+  const off = ctx.translateNote ? { ...contextConfig(TOOL_FREE_CONTEXT), 'features.shell_tool': false } : { 'features.hooks': false };
   const child = ctx.spawnChild(executable, args, {
     cwd: ctx.thread.cwd,
     env: { ...process.env, ...ctx.accountEnv },
@@ -88,7 +85,7 @@ export async function titleTurn(ctx: TitleContext): Promise<string | null> {
 
     const model = ctx.model === null || ctx.model === AGENT_OWN_MODEL ? null : ctx.model;
     const run = (async (): Promise<string | null> => {
-      await rpc.request('initialize', {
+      const initialized = await rpc.request<CodexInitialized>('initialize', {
         clientInfo: { name: CLIENT_NAME, title: null, version: pkg.version },
         capabilities: null,
       });
@@ -105,7 +102,7 @@ export async function titleTurn(ctx: TitleContext): Promise<string | null> {
         sandbox: 'read-only',
         ephemeral: true,
         ...(model === null ? {} : { model }),
-        ...(servers === null ? {} : { config: { mcp_servers: servers } }),
+        config: { ...off, ...noNativeSubagents(codexMinor(initialized)), ...(servers === null ? {} : { mcp_servers: servers }) },
       });
       const started = await rpc.request<{ turn: CodexTurnRecord }>('turn/start', {
         threadId: opened.thread.id,
