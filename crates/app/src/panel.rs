@@ -2,7 +2,9 @@
 
 mod agents;
 mod browser;
+mod card;
 mod changes;
+mod desk;
 mod file;
 mod files;
 mod frame;
@@ -12,6 +14,7 @@ mod tasks;
 use crate::{
     link::Link,
     store::{News, Store},
+    texts::{ACTIVITY, Text},
     theme::icon,
     words::Words,
 };
@@ -39,6 +42,9 @@ pub enum Surface {
     File(String),
     Browser,
     Tasks,
+    /// What a mochi does, and what it is.
+    Desk,
+    Card,
 }
 
 impl Surface {
@@ -54,8 +60,25 @@ impl Surface {
             Self::File(path) => return (icon::FILE, path.rsplit(['/', '\\']).next().unwrap_or(path).into(), None),
             Self::Browser => (icon::GLOBE, words.browser(), Key::B),
             Self::Tasks => (icon::CIRCLE_CHECK, words.tasks(), Key::K),
+            Self::Desk | Self::Card => {
+                let (icon, name) = self.door(words);
+                return (icon, name, None);
+            }
         };
         (icon, name.into(), Some(key))
+    }
+
+    /// Its icon and its name over the conversation of a mochi.
+    pub fn door(&self, words: &Words) -> (char, String) {
+        match self {
+            Self::Desk => (icon::CLOCK, words.say(ACTIVITY).into()),
+            Self::Card => (icon::SLIDERS, words.say(Text("Info", "Sa fiche")).into()),
+            Self::Browser => (icon::MONITOR, words.say(Text("Screen", "Son écran")).into()),
+            Self::Agents | Self::Changes | Self::Files | Self::File(_) | Self::Tasks => {
+                let (icon, name, _) = self.card(words);
+                (icon, name)
+            }
+        }
     }
 
     fn pane(&self) -> Box<dyn Pane> {
@@ -66,6 +89,8 @@ impl Surface {
             Self::File(path) => Box::new(file::File::of(path.clone())),
             Self::Browser => Box::<browser::Browser>::default(),
             Self::Tasks => Box::<tasks::Tasks>::default(),
+            Self::Desk => Box::<desk::Desk>::default(),
+            Self::Card => Box::<card::Card>::default(),
         }
     }
 }
@@ -174,6 +199,10 @@ impl Layout {
 
     pub fn is_open(&self, thread: ThreadId) -> bool {
         self.tabs(thread).is_some_and(|tabs| tabs.open)
+    }
+
+    pub fn shows(&self, thread: ThreadId, surface: &Surface) -> bool {
+        self.tabs(thread).is_some_and(|tabs| tabs.open && tabs.front() == Some(surface))
     }
 
     fn change(&mut self, thread: ThreadId, wish: Wish) {

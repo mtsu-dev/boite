@@ -4,7 +4,7 @@ use super::{App, PAGE, PAGE_BYTES, Shown};
 use crate::{
     experiments::Experiment,
     facts::Errand,
-    mochis as ours,
+    mochis::{Here, Sheet},
     store::{Conversation, News, page, readable},
     work::Source,
 };
@@ -53,12 +53,19 @@ impl App {
         if let Shown::Settings(page) = self.shown {
             page.asks().iter().for_each(|errand| errand.run(&self.link));
         }
+        self.ask_sheet();
+    }
+
+    /// What the page about a mochi shows.
+    pub(super) fn ask_sheet(&self) {
+        self.sheet.iter().flat_map(Sheet::asks).for_each(|errand| errand.run(&self.link));
     }
 
     pub(super) fn mochis(&self) {
-        // Of no desk: only the list shows them.
-        let params = mochis::GetParams { desk: Some(None), ..Default::default() };
-        self.link.ask::<mochis::Get>(params, |answer| News::or_refused(answer, |known| News::Mochis(ours::of(known))));
+        // Of one desk at most, that of the mochi in view.
+        let here = self.thread().and_then(|thread| Here::of(&self.store, thread)).map(|here| here.profile.id);
+        let params = mochis::GetParams { desk: Some(here), ..Default::default() };
+        self.link.ask::<mochis::Get>(params, |answer| News::or_refused(answer, |known| News::Mochis(Box::new(known))));
     }
 
     /// Every conversation, with those that are put away when the list shows some of them.

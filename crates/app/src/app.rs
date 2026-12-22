@@ -16,6 +16,7 @@ use crate::{
     home,
     kept::{Kept, Language, Tone},
     link::Link,
+    mochis::{Here, Sheet},
     pages::{Page, Pages},
     panel::Panel,
     pictures::{self, Picture},
@@ -96,6 +97,8 @@ pub struct App {
     timeline: Timeline,
     composer: Composer,
     panel: Panel,
+    /// What covers the conversation of a mochi.
+    sheet: Option<Sheet>,
     folders: Option<Folders>,
     search: Option<Search>,
     /// A picture shown large, and its name.
@@ -119,6 +122,7 @@ impl App {
             timeline: Timeline::default(),
             composer: Composer::default(),
             panel: Panel::default(),
+            sheet: None,
             folders: None,
             search: None,
             looked: None,
@@ -191,7 +195,20 @@ impl App {
                 }
                 self.timeline.go_to_end();
             }
-            News::MochisChanged => self.mochis(),
+            News::MochisChanged => {
+                self.mochis();
+                self.ask_sheet();
+                if self.thread().and_then(|thread| Here::of(&self.store, thread)).is_some() {
+                    self.panel.again();
+                }
+            }
+            // The page of another mochi asked for it.
+            News::Learned(fact)
+                if fact.about.is_some_and(|id| self.sheet.as_ref().and_then(Sheet::about) != Some(id)) =>
+            {
+                return;
+            }
+            News::Made(agent_id) => drop(self.obey(ctx, Order::Meet(*agent_id))),
             // Something the page shows changed, and no event says what.
             News::Stale => self.ask_page(),
             News::Joined(account) => self.tell::<SignIn>(Named { account_id: account.id }),
@@ -233,9 +250,13 @@ impl App {
             self.open(thread, previous);
         }
         self.shown = to;
+        self.sheet = None;
         self.store.facts.drop_pages();
         self.ask_page();
         self.store.open = None;
+        if self.thread().and_then(|thread| Here::of(&self.store, thread)).is_some() {
+            self.mochis();
+        }
     }
 
     fn visit(&mut self, to: Shown) {
@@ -400,6 +421,10 @@ impl eframe::App for App {
         ui.painter().rect_stroke(page, RADIUS_LG, Theme::hairline(set.theme.frame_edge), StrokeKind::Inside);
         self.column(ui, &set, page, &mut orders);
         match self.shown {
+            _ if self.sheet.is_some() => {
+                let view = View { set: &set, store: &self.store, shown: self.shown, wave: false };
+                self.sheet.iter_mut().for_each(|sheet| sheet.show(ui, &view, page, &mut orders));
+            }
             // Whether there is a project is not known yet.
             Shown::Nothing if !self.store.listed => {}
             Shown::Nothing | Shown::Draft(_) => {

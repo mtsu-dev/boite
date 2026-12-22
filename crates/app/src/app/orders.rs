@@ -5,10 +5,11 @@ use crate::{
     back, choices,
     composer::Composer,
     edits,
-    facts::Errand,
+    facts::{Errand, Facts},
     files::Given,
     kept::Kept,
     link::Link,
+    mochis::{Sheet, What},
     naming::{Named, Naming, same},
     pages::Page,
     panel,
@@ -25,7 +26,7 @@ use api::{
     accounts::{self, AddParams, QuotasParams},
     branches::{self, ForkParams},
     composer::{Choice, Queued},
-    mochis::{self, MochiParams},
+    mochis::{self, MochiParams, SaveParams as SaveMochi},
     permissions, projects, questions,
     rules::{Items, Name},
     search::{Search as Messages, SearchParams},
@@ -117,6 +118,12 @@ pub enum Order {
     /// Opens the score of the team, or closes it.
     Score,
     Panel(panel::Wish),
+    /// Opens the settings or the brain of a mochi over its conversation, or the form of a new one, or closes them.
+    Mochi(Option<What>),
+    /// Makes one, and goes to its conversation.
+    Make(Box<SaveMochi>),
+    /// Drops what was shown once.
+    Unlearn(fn(&mut Facts)),
     /// Has the core do something that events tell the rest of.
     Call(Call),
     Fetch(Picture),
@@ -261,6 +268,12 @@ impl App {
             Order::PutBack(message) => back::give(&self.link, self.thread()?, message),
             Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
+            Order::Mochi(what) => self.open_sheet(what),
+            Order::Make(params) => {
+                let made = |made: mochis::Profile| News::Made(made.id);
+                self.link.ask::<mochis::Save>(*params, move |answer| News::or_refused(answer, made));
+            }
+            Order::Unlearn(what) => what(&mut self.store.facts),
             Order::Call(Call(call)) => call(&self.link),
             Order::Fetch(picture) => picture.fetch(&self.link, self.store.open.as_ref()?),
             Order::Portrait(avatar) => portraits::fetch(&self.link, avatar),
@@ -294,6 +307,13 @@ impl App {
             self.list();
         }
         Some(())
+    }
+
+    /// The pages of a mochi show what is known of it now.
+    fn open_sheet(&mut self, what: Option<What>) {
+        self.store.facts.drop_pages();
+        self.sheet = what.map(Sheet::of);
+        self.ask_page();
     }
 
     fn grant(&mut self, wish: panel::Wish) -> Option<()> {

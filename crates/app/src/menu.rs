@@ -59,6 +59,11 @@ pub fn item(ui: &mut Ui, set: &Setter, mark: char, name: &str) -> bool {
     chosen
 }
 
+/// One line that opens others beside it.
+pub fn more(ui: &mut Ui, set: &Setter, mark: char, name: &str) -> Response {
+    line(ui, set, Some(mark), name, Some(icon::CHEVRON_RIGHT))
+}
+
 /// One line, with the key that does the same.
 pub fn keyed(ui: &mut Ui, set: &Setter, mark: char, name: &str, key: &str) -> bool {
     let line = line(ui, set, Some(mark), name, None);

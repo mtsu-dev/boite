@@ -6,7 +6,12 @@ mod open;
 pub use news::News;
 pub use open::{Conversation, Doing, Message};
 
-use crate::{choices, facts::Facts, mochis::Mochi, order::spoken};
+use crate::{
+    choices,
+    facts::{Fact, Facts},
+    mochis::{self, Mochi},
+    order::spoken,
+};
 use api::{
     Json, ProjectId, QuestionId, RequestId, ThreadId, Time,
     accounts::{Account, AccountStatus, Login},
@@ -156,7 +161,10 @@ impl Store {
                 known.into_iter().for_each(|known| known.install = Some(state.clone()));
                 return;
             }
-            News::Mochis(mochis) => self.mochis = mochis,
+            News::Mochis(known) => {
+                self.mochis = mochis::of(&known);
+                self.facts.keep(Fact::of::<api::mochis::Get>(Ok(*known)));
+            }
             News::Threads(threads) => self.threads = threads,
             News::PutAway(threads) => {
                 let known: HashSet<_> = threads.iter().map(|thread| thread.id).collect();
@@ -226,6 +234,7 @@ impl Store {
             | News::MochisChanged
             | News::Stale
             | News::Met(_)
+            | News::Made(_)
             | News::Turned(_)
             | News::Stirred(_)
             | News::Panel(_)

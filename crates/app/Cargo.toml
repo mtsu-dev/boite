@@ -17,6 +17,7 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 client.workspace = true
 egui = { version = "0.38", default-features = false }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "links", "system_fonts", "wayland", "x11"] }
+iana-time-zone = "0.1"
 image.workspace = true
 pulldown-cmark.workspace = true
 rfd = "0.18"
