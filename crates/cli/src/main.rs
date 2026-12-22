@@ -11,6 +11,7 @@ mod report;
 mod secrets;
 mod settings;
 mod show;
+mod talk;
 mod threads;
 mod todos;
 mod workflow;

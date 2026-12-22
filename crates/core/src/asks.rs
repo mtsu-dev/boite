@@ -1,6 +1,7 @@
 //! What an agent waits for a person to say: permissions and questions.
 
 use crate::{
+    agent,
     error::{Result, refuse},
     messages::{self, Place},
     push,
@@ -132,9 +133,19 @@ pub fn open(
         }
         About::Question { text, options, allow_text, multiple } => {
             let id = QuestionId::new();
-            let (r#async, setting) = (None, None);
-            let asked =
-                Question { id, thread_id, turn_id, text, options, allow_text, multiple, r#async, setting, created_at };
+            let asked = Question {
+                id,
+                thread_id,
+                turn_id,
+                text,
+                options,
+                allow_text,
+                multiple,
+                r#async: None,
+                setting: None,
+                model_switch: None,
+                created_at,
+            };
             tx.emit(&Asked(asked.clone()));
             push::question(tx, &asked)?;
             team::asked(tx, &asked)?;
@@ -188,7 +199,9 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
 pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {
     let held = tx.get::<Held<Question>>(question)?;
     settle(tx, &held, given.clone())?;
-    if held.asked.r#async.is_none() {
+    if held.asked.model_switch.is_some() {
+        agent::answered(tx, &held.asked, given)?;
+    } else if held.asked.r#async.is_none() {
         let reply = given.map_or(Reply::Skipped, Reply::Answered);
         turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
     } else if let Some(answer) = given {
@@ -239,17 +252,20 @@ fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
     };
     let options: Vec<_> = asked.options.into_iter().enumerate().map(option).collect();
     let multiple = asked.multiple && options.len() > 1;
-    let question_id = draw(tx, thread_id, Draw { text, options, allow_text: true, multiple, setting: None })?;
+    let question_id = draw(tx, thread_id, Draw { text, options, allow_text: true, multiple, ..Draw::default() })?;
     Ok(AskAnswer { question_id })
 }
 
 /// What a card of an agent that works on has.
+#[derive(Default)]
 pub struct Draw {
     pub text: String,
     pub options: Vec<QuestionOption>,
     pub allow_text: bool,
     pub multiple: bool,
     pub setting: Option<SettingAsk>,
+    /// Its answer changes what a conversation runs on.
+    pub model_switch: Option<bool>,
 }
 
 /// Puts a card in a message of its own, in the turn that runs or under the last one.
@@ -260,7 +276,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
     let last =
         "SELECT id FROM turns WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
     let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { refuse!("Nothing was said here yet.") };
-    let Draw { text, options, allow_text, multiple, setting } = card;
+    let Draw { text, options, allow_text, multiple, setting, model_switch } = card;
     let (id, r#async) = (QuestionId::new(), Some(true));
     let part = Part::Question {
         question_id: id,
@@ -284,16 +300,35 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
     };
     let place = Place { message: messages::add(tx, head, &[part])?, index: 0 };
     let created_at = tx.now;
-    let question =
-        Question { id, thread_id, turn_id, text, options, allow_text, multiple, r#async, setting, created_at };
+    let question = Question {
+        id,
+        thread_id,
+        turn_id,
+        text,
+        options,
+        allow_text,
+        multiple,
+        r#async,
+        setting,
+        model_switch,
+        created_at,
+    };
     tx.emit(&Asked(question.clone()));
     push::question(tx, &question)?;
-    if question.setting.is_none() {
+    // Its parent cannot answer those.
+    if question.setting.is_none() && model_switch.is_none() {
         team::asked(tx, &question)?;
     }
     tx.put(&Held { asked: question, ask: String::new(), place })?;
     threads::count_asks(tx, thread_id)?;
     Ok(id)
+}
+
+/// What a question was about is settled without its answer.
+pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
+    let Some(held) = tx.find::<Held<Question>>(question)? else { return Ok(()) };
+    settle(tx, &held, None)?;
+    threads::count_asks(tx, held.asked.thread_id)
 }
 
 /// Nobody answers in a conversation that goes away.

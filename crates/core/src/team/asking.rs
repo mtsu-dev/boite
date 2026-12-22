@@ -163,7 +163,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     if tx.one::<u32>(sql, (root, hour))?.unwrap_or_default() >= HOURLY {
         refuse!("delegation hourly message limit reached");
     }
-    let mut letter = letters::new(tx, uuid(), origin, &from, &to, text);
+    let mut letter = letters::new(tx, letters::name(), origin, &from, &to, text);
     if to.parent_thread_id == Some(from.id)
         && let Some((question, answer)) = reply(&asks::questions(tx, Some(to.id))?, &letter.text)?
     {
@@ -175,10 +175,6 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     post(tx, &letter)?;
     changed(tx, root);
     Ok(letters::all(tx, "WHERE id = ?1", [&letter.id])?.pop().unwrap_or(letter))
-}
-
-fn uuid() -> String {
-    String::from_utf8_lossy(&api::random::<24>("ltr_")).into()
 }
 
 /// What the words of a parent do to the questions of its child. One that blocks takes them as its answer, or refuses

@@ -1,7 +1,9 @@
 //! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
 //! [`COMMANDS`], which also is the help.
 
-use crate::{args::Args, ask, delegate, logs, place, pulls, report, secrets, settings, show, threads, todos, workflow};
+use crate::{
+    args::Args, ask, delegate, logs, place, pulls, report, secrets, settings, show, talk, threads, todos, workflow,
+};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
 use client::Client;
@@ -35,14 +37,19 @@ const COMMANDS: &[Command] = commands! {
     "where" "" [] place::here, "this thread: project, folder, branch, agent";
     "projects" "" [] place::projects, "the projects of the user";
     "projects add" "<folder> [--name <n>]" ["--name"] place::add, "make a folder a project (owner only)";
-    "threads" "[list] [--project <p>] [--archived]" ["--project" "--archived"] threads::list, "every thread, the last to move first (owner only)";
-    "threads read" "<id> [--last <n>]" ["--last"] threads::read, "what was said in a thread (owner only)";
-    "thread new" "<project> <prompt> [--title <t>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
-        ["--title" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
-        threads::new, "start a thread (owner only)";
+    "threads" "[list] [--project <p>] [--archived]" ["--project" "--archived"] threads::list, "the threads you can reach, the last to move first; --archived lists those put away";
+    "threads read" "<id> [--last <n>] [--before <ms>] [--entry <id> [--offset <n>] [--tool <id>]]" ["--last" "--before" "--entry" "--offset" "--tool"] threads::read, "what was said in a thread, or the rest of one entry";
+    "threads find|search" "<words>" [] talk::find, "the threads that have these words in their title, their project or what was said";
+    "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
+    "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
+    "thread new" "<project> <prompt> [--title <t>] [--worktree] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
+        ["--title" "--worktree" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
+        threads::new, "start an independent thread; its first answer comes back to you as a message";
     "thread show" "<id>" [] threads::show, "state, questions, permissions and last answer (owner only)";
     "thread rename|title" "<id> <title>" [] threads::rename, "give a thread another title (owner only)";
-    "thread done" "<id>" [] threads::done, "put a thread that is not at work away (owner only)";
+    "thread done" "[<id>] [--now]" ["--now"] threads::done, "put a thread that is not at work in Done; yours when this turn ends and the user has read the answer";
+    "thread unarchive" "<id>" [] talk::unarchive, "reopen a thread that was put away, without a message to it";
+    "thread model" "[<provider/model>] [--effort <level>] [--thread <id>] [--now]" ["--effort" "--now"] talk::model, "what a thread runs on, or a switch from its next turn; --now for a subagent";
     "delegate models" "[--refresh]" ["--refresh"] delegate::models, "the models, reasoning levels and speeds a subagent can use";
     "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--request-id <id>]"
         ["--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]
@@ -68,7 +75,7 @@ const COMMANDS: &[Command] = commands! {
     "workflow stop" "<run-id>" [] workflow::stop, "end a run and all its steps";
     "workflow retry" "<run-id> [step]" [] workflow::retry, "run again what failed, of one step or of all";
     "workflow output" "<json>" [] workflow::output, "a step's structured result, checked on the spot";
-    "send" "<to> <text> [--request-id <id>]" ["--request-id"] delegate::send, "write to a subagent, to your parent, or to whoever wrote a message";
+    "send" "<to> <text> [--wait] [--timeout <seconds>] [--request-id <id>]" ["--wait" "--timeout" "--request-id"] delegate::send, "write to a thread you can reach, to a subagent, to your parent, or to whoever wrote a message";
     "ask" "<question> [option ...] [--multiple]" ["--multiple"] ask::ask, "ask while you work: the answer arrives as a message";
     "ask list" "" [] ask::list, "the questions of this thread that wait";
     "show" "<file>[:line]" [] show::file, "open a file in the panel, at a line";
@@ -261,11 +268,12 @@ async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
 #[cfg(test)]
 mod tests {
     use super::find;
-    use boite_core::guide::{INCIDENTS, INSTRUCTIONS};
+    use boite_core::guide::{INCIDENTS, INSTRUCTIONS, OWN, TALK};
 
     #[test]
     fn an_agent_is_told_only_of_commands_that_exist() {
-        for told in [INSTRUCTIONS, INCIDENTS].concat().split('`').filter_map(|told| told.strip_prefix("boite ")) {
+        let all = [INSTRUCTIONS, INCIDENTS, OWN, TALK].concat();
+        for told in all.split('`').filter_map(|told| told.strip_prefix("boite ")) {
             let words: Vec<_> = told.split(' ').map(Into::into).collect();
             assert!(told == "help" || find(&words).is_ok(), "boite {told}");
         }

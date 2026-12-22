@@ -59,7 +59,7 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
     Ok(FromPrompt { thread, turn, project: project.name })
 }
 
-fn project(db: &Db, asked: &str) -> Result<Project> {
+pub fn project(db: &Db, asked: &str) -> Result<Project> {
     let mut found =
         db.rows::<Project>("WHERE id = ?1 OR data ->> 'path' = ?1 OR data ->> 'name' = ?1 COLLATE NOCASE", [asked])?;
     match found.len() {

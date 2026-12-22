@@ -172,7 +172,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
     let _ = timeout(Duration::from_secs(1), server.ending.closed()).await;
     drop(here);
     log!(Info, "ended: {ending:?}");
-    logs::settle().await;
+    logs::close().await;
     Ok(())
 }
 

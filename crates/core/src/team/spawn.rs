@@ -28,6 +28,7 @@ const TASK: usize = 12_000;
 const TITLE: usize = 120;
 
 /// What an agent asks its child to run on, and where.
+#[derive(Default)]
 pub struct Wanted {
     pub profile_id: Option<String>,
     pub model: Option<String>,

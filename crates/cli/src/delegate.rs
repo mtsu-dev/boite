@@ -4,7 +4,7 @@
 use crate::{
     args::Args,
     commands::{Boite, Said},
-    workflow,
+    talk, workflow,
 };
 use anyhow::{Context, Result, bail};
 use api::{
@@ -430,7 +430,7 @@ pub async fn result(boite: Boite) -> Result<Said> {
     Said::new([page.text.clone(), format!("next offset: {next}"), format!("total: {}", page.total)], &page)
 }
 
-/// To a child, to the parent, or to whoever wrote the letter of that id.
+/// To a child, to the parent, to a conversation within reach, or to whoever wrote the letter of that id.
 pub async fn send(boite: Boite) -> Result<Said> {
     let to = boite.word(0, "an address: a thread id, a subagent, your parent or a message id")?;
     let (to, thread_id) = (to.trim_start_matches('@').to_string(), boite.thread()?);
@@ -439,10 +439,17 @@ pub async fn send(boite: Boite) -> Result<Said> {
         to.parse().map_err(anyhow::Error::msg)?
     } else {
         let letters = boite.call::<Get>(GetParams { thread_id }).await?.messages;
-        let came = letters.iter().find(|letter| letter.id == to && letter.to.thread_id == thread_id);
-        came.with_context(|| format!("send {to}: no message with this id came to this thread"))?.from.thread_id
+        match letters.iter().find(|letter| letter.id == to && letter.to.thread_id == thread_id) {
+            Some(letter) => letter.from.thread_id,
+            None => return talk::send(&boite, &to, text).await,
+        }
     };
-    let letter = boite.call::<Send>(SendParams { thread_id, to_thread_id, text, request_id: request(&boite) }).await?;
+    let params = SendParams { thread_id, to_thread_id, text: text.clone(), request_id: request(&boite) };
+    let letter = match boite.call::<Send>(params).await {
+        // Not of its team: an ordinary conversation, which has other rules.
+        Err(error) if error.to_string().starts_with("toThreadId") => return talk::send(&boite, &to, text).await,
+        sent => sent?,
+    };
     Said::new(receipt(&letter), &letter)
 }
 

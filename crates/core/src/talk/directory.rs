@@ -1,0 +1,215 @@
+//! The conversations an agent finds: those it may write to, those put away that it may bring back, and those where
+//! something was said.
+
+use super::{letter::agent, may_reach, reach, refusal};
+use crate::{
+    error::{Result, refuse},
+    messages,
+    store::{Db, Tx, View},
+    threads,
+};
+use api::{
+    ThreadId, Time,
+    letters::{HERE, Mode},
+    messages::{Part, Text},
+    projects::Project,
+    talk::{Archived, Config, Contact, Directory, Match, Matches, Named, Of, SearchParams, UnarchiveParams},
+    threads::{ArchiveParams, Thread},
+};
+use std::collections::HashMap;
+
+/// How many conversations a list has, the last to move first.
+const LISTED: usize = 100;
+const FOUND: usize = 20;
+const EXCERPTS: u32 = 3;
+const EXCERPT: usize = 160;
+const WORDS: usize = 8;
+
+pub fn directory(view: &View, Of { thread_id }: Of) -> Result<Directory> {
+    Ok(Directory { agents: reachable(view, thread_id)?, unavailable: vec![] })
+}
+
+fn reachable(db: &Db, id: ThreadId) -> Result<Vec<Contact>> {
+    let (own, config, reach) = (db.get::<Thread>(id)?, super::config(db, id)?, reach(db)?);
+    if own.archived || config.mode == Mode::Off {
+        return Ok(vec![]);
+    }
+    let sql = "WHERE NOT archived AND parent IS NULL AND id <> ?1 ORDER BY project IS ?2 DESC, updated DESC";
+    let mut found = vec![];
+    for other in db.rows::<Thread>(sql, (id, own.project_id))? {
+        let theirs = super::config(db, other.id)?;
+        if theirs.mode != Mode::Off && may_reach(&own, &config, &other, &theirs, reach).is_none() {
+            found.push(contact(db, &other, theirs)?);
+            if found.len() == LISTED {
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
+pub fn contact(db: &Db, thread: &Thread, config: Config) -> Result<Contact> {
+    let project = thread.project_id.map(|project| db.find::<Project>(project)).transpose()?.flatten();
+    let last = "SELECT max(data ->> 'finishedAt') FROM turns WHERE thread = ?1 AND status = 'done'";
+    Ok(Contact {
+        core_id: HERE.into(),
+        thread_id: thread.id,
+        title: thread.title.clone(),
+        machine: "Boite".into(),
+        resources: config.resources,
+        status: thread.status,
+        mode: config.mode,
+        project_archived: project.as_ref().is_some_and(|project| project.archived == Some(true)),
+        project: project.map(|project| project.name),
+        agent: agent(thread),
+        branch: thread.branch.clone(),
+        active_at: thread.updated_at,
+        last_completed_at: db.one::<Option<Time>>(last, [thread.id])?.flatten(),
+        paused: config.paused,
+    })
+}
+
+/// What is put away of its own project, and of the others where it reaches those.
+fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
+    let (config, theirs) = (super::config(db, own.id)?, super::config(db, target.id)?);
+    let kept = target.archived && target.parent_thread_id.is_none() && !target.incognito && own.id != target.id;
+    let open = !own.archived && config.mode != Mode::Off && theirs.mode != Mode::Off;
+    Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db)?).is_none())
+}
+
+pub fn archived(view: &View, Of { thread_id }: Of) -> Result<Vec<Archived>> {
+    let own = view.get::<Thread>(thread_id)?;
+    let mut found = vec![];
+    for thread in view.rows::<Thread>("WHERE archived AND parent IS NULL ORDER BY updated DESC", [])? {
+        if !may_reopen(view, &own, &thread)? {
+            continue;
+        }
+        let project = thread.project_id.map(|project| view.find::<Project>(project)).transpose()?.flatten();
+        found.push(Archived {
+            id: thread.id,
+            title: thread.title,
+            project: project.map(|project| project.name),
+            status: thread.status,
+            branch: thread.branch,
+            archived: true,
+            done: thread.done_at.map(|_| true),
+        });
+    }
+    Ok(found)
+}
+
+pub fn unarchive(tx: &mut Tx, UnarchiveParams { thread_id, target }: UnarchiveParams) -> Result<Named> {
+    let own = tx.get::<Thread>(thread_id)?;
+    match tx.find::<Thread>(target)? {
+        Some(thread) if may_reopen(tx, &own, &thread)? => {
+            threads::archive(tx, ArchiveParams { thread_id: target, archived: Some(false), only_if_idle: false })?;
+            Ok(Named { id: target })
+        }
+        _ => refuse!("target: expected a reachable local Done or archived thread from boite threads --archived"),
+    }
+}
+
+pub fn search(view: &View, SearchParams { thread_id, query }: SearchParams) -> Result<Matches> {
+    if query.trim().is_empty() || query.chars().count() > 500 {
+        refuse!("query: expected 1 to 500 characters");
+    }
+    let mut words = vec![];
+    for word in query.to_lowercase().split_whitespace().filter(|word| word.chars().count() >= 2) {
+        if !words.iter().any(|known| known == word) {
+            words.push(word.to_string());
+        }
+    }
+    if words.is_empty() {
+        refuse!("query: expected at least one word of two characters or more");
+    }
+    words.truncate(WORDS);
+    let mut said = HashMap::new();
+    let mut matches = vec![];
+    for contact in reachable(view, thread_id)? {
+        matches.extend(matched(view, contact, &words, &mut said)?);
+    }
+    // What a conversation is called says more than what was said in it once.
+    matches.sort_by_key(|found| std::cmp::Reverse(found.matched.iter().filter(|field| *field != "chat").count()));
+    matches.truncate(FOUND);
+    Ok(Matches { matches, unavailable: vec![] })
+}
+
+/// A conversation that has every word, in one of its fields or in what was said. `said` keeps where each word was said.
+fn matched(
+    db: &Db,
+    contact: Contact,
+    words: &[String],
+    said: &mut HashMap<String, HashMap<ThreadId, i64>>,
+) -> Result<Option<Match>> {
+    let fields = [
+        ("title", Some(&contact.title)),
+        ("project", contact.project.as_ref()),
+        ("branch", contact.branch.as_ref()),
+        ("agent", Some(&contact.agent)),
+        ("resources", Some(&contact.resources)),
+    ];
+    let has = |value: Option<&String>, word: &String| value.is_some_and(|value| value.to_lowercase().contains(word));
+    let mut matched: Vec<String> = fields
+        .iter()
+        .filter(|(_, value)| words.iter().any(|word| has(*value, word)))
+        .map(|(name, _)| (*name).to_string())
+        .collect();
+    let mut places = vec![];
+    for word in words {
+        if !said.contains_key(word) {
+            said.insert(word.clone(), where_said(db, word)?);
+        }
+        let place = said[word].get(&contact.thread_id);
+        if place.is_none() && !fields.iter().any(|(_, value)| has(*value, word)) {
+            return Ok(None);
+        }
+        places.extend(place.map(|place| (*place, word)));
+    }
+    let mut excerpts = vec![];
+    places.dedup_by_key(|(place, _)| *place);
+    for (place, word) in places.into_iter().take(EXCERPTS as usize) {
+        if let Part::Text(Text { text, .. }) = messages::read(db, "seq = ?1", [place])? {
+            excerpts.push(around(&text, word));
+        }
+    }
+    if !excerpts.is_empty() {
+        matched.push("chat".into());
+    }
+    Ok(Some(Match { contact, matched, excerpts }))
+}
+
+/// The last part of each conversation that has a word, or a longer one that starts with it.
+fn where_said(db: &Db, word: &str) -> Result<HashMap<ThreadId, i64>> {
+    let sql = "SELECT messages.thread, max(parts.seq) FROM words JOIN parts ON parts.seq = words.rowid
+                 JOIN messages ON messages.seq = parts.message WHERE words MATCH ?1 GROUP BY messages.thread";
+    let asked = format!("\"{}\"*", word.replace('"', " "));
+    Ok(db.all(sql, [asked], |row| Ok((row.get(0)?, row.get(1)?)))?.into_iter().collect())
+}
+
+/// The words of a text around one of them.
+fn around(text: &str, word: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let at =
+        line.to_lowercase().find(word).map_or(0, |at| line.char_indices().filter(|(index, _)| *index < at).count());
+    let start = at.saturating_sub(EXCERPT / 2);
+    let shown = line.chars().skip(start).take(EXCERPT).collect::<String>();
+    let (before, after) =
+        (if start > 0 { "..." } else { "" }, if line.chars().count() > start + EXCERPT { "..." } else { "" });
+    format!("{before}{}{after}", shown.trim())
+}
+
+/// A conversation that an agent may read: any that it may write to, done or not.
+pub fn readable(db: &Db, own: ThreadId, target: ThreadId) -> Result<Contact> {
+    let Some(thread) = db.find::<Thread>(target)? else { refuse!("target: no reachable thread has this address") };
+    if own != target {
+        let away = Thread { archived: false, ..thread.clone() };
+        if db.get::<Thread>(own)?.archived {
+            refuse!("an archived thread reads no other");
+        }
+        if let Some(why) = refusal(db, own, &away)? {
+            refuse!("{why}");
+        }
+    }
+    let config = super::config(db, target)?;
+    contact(db, &thread, config)
+}

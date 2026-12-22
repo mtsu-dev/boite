@@ -56,6 +56,12 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--fingerprint", true),
     ("--status", true),
     ("--query", true),
+    ("--now", false),
+    ("--wait", false),
+    ("--before", true),
+    ("--entry", true),
+    ("--offset", true),
+    ("--tool", true),
 ];
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];

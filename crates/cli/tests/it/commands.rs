@@ -43,10 +43,11 @@ async fn an_agent_finds_the_command_of_its_own_core() {
         &format!("asked: {}\nKeep working.", asked.id),
         &format!("question {} ({}, one option, or text): Which?\n  option ", asked.id, thread.id),
         &format!("{} needs you: question, ", thread.id),
+        "no other thread is within reach\n",
     ] {
         assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
     }
-    assert_eq!(said.matches("error: ").count(), 2, "threads and --data-dir are the owner's:\n{said}");
+    assert_eq!(said.matches("error: ").count(), 1, "--data-dir is the owner's:\n{said}");
 
     let answer =
         serde_json::json!({ "threadId": thread.id, "questionId": asked.id, "optionIds": [asked.options[0].id] });

@@ -61,6 +61,7 @@ mod snooze;
 mod steps;
 mod store;
 mod stub;
+mod talk;
 mod tasks;
 mod team;
 mod terminals;
@@ -138,6 +139,8 @@ pub struct App {
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
     asides: Mutex<aside::Asides>,
+    /// The agents that wait for a letter in a command.
+    waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
     naming: Mutex<HashSet<ThreadId>>,
     /// Rung when a [timer](timers) is set.
@@ -184,6 +187,7 @@ impl App {
             repositories: Turnstile::default(),
             heavy: Mutex::default(),
             asides: Mutex::default(),
+            waiting: Mutex::default(),
             naming: Mutex::default(),
             timers: Notify::new(),
             news: Notify::new(),
@@ -249,6 +253,7 @@ fn routes() -> Routes {
     settings::routes(&mut routes);
     steps::routes(&mut routes);
     tasks::routes(&mut routes);
+    talk::routes(&mut routes);
     team::routes(&mut routes);
     terminals::routes(&mut routes);
     threads::routes(&mut routes);

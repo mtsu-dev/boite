@@ -196,6 +196,12 @@ Claude Code and Codex are started so that they write nothing of it either. Only
 their process knows it then: it stays an hour for the next prompt, and another
 one is told what was said. The other agents keep what they always keep.
 
+Every letter is a row of `letters`, whoever writes it, and `letters::take` alone
+hands them over. `talk/` decides who may write to whom, and marks a letter stale
+after 15 minutes (`Timer::Stale`); those between a parent and its child never
+are. What an agent asks for its own conversation (`agent/`) waits for the end of
+its turn in a document: `done/<id>`, `model/<id>`, `started/<id>`.
+
 ## What is not sent yet
 
 What a person writes is a row of `drafts`: the box of a conversation, or a

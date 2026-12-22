@@ -162,7 +162,7 @@ pub fn updated(db: &Db, id: ProjectId) -> Result<Option<Updated>> {
     Ok(one(db, id)?.map(Updated))
 }
 
-fn edit(tx: &mut Tx, id: ProjectId, change: impl FnOnce(&mut Project)) -> Result<Project> {
+pub fn edit(tx: &mut Tx, id: ProjectId, change: impl FnOnce(&mut Project)) -> Result<Project> {
     tx.edit(id, change)?;
     one(tx, id)?.ok_or_else(|| Error::missing(Project::NAME, id))
 }

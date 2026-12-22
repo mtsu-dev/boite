@@ -1,0 +1,211 @@
+//! What the agents of ordinary conversations say to each other: whom each may reach, and what it may hear.
+//!
+//! What a conversation allows is the document `talk/<conversation>`. The setting `coordinationReach` narrows it for all
+//! of them, and [`refusal`] is the one place where both are read. A parent and its children need none of this: they are
+//! a [`team`](crate::team). What is said is a [letter](letters) like theirs, and [`post`] writes it.
+
+mod directory;
+mod letter;
+mod read;
+mod send;
+mod wait;
+
+pub use letter::prompt;
+pub use send::post;
+pub use wait::{Waiting, is_awaited};
+
+use crate::{
+    agent::started_by,
+    error::{Result, refuse},
+    letters,
+    router::Routes,
+    settings::settings,
+    store::{Db, Tx},
+};
+use api::{
+    ThreadId, Time,
+    letters::{Address, HERE, Letter, Mode},
+    settings::Reach,
+    talk::{
+        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Of, Read, Relation,
+        Search, Seen, Send, Talk, Unarchive, Wait,
+    },
+    threads::Thread,
+};
+use serde::{Deserialize, Serialize};
+
+const HOUR: i64 = 3_600_000;
+/// How many letters a person sees.
+const SHOWN: u32 = 100;
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<Get>(|view, Of { thread_id }| talk(view, thread_id));
+    routes.write::<Configure>(configure);
+    routes.read::<ListContacts>(directory::directory);
+    routes.read::<ListArchived>(directory::archived);
+    routes.write::<Unarchive>(directory::unarchive);
+    routes.read::<Search>(directory::search);
+    routes.read::<Read>(read::read);
+    routes.write::<Send>(send::send);
+    routes.call::<Wait, _>(wait::wait);
+    routes.write::<MergeBack>(send::merge_back);
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Kept {
+    config: Config,
+    /// The pause is of the core, for a turn that a person stopped.
+    #[serde(default)]
+    stopped: bool,
+}
+
+fn kept(db: &Db, thread: ThreadId) -> Result<Kept> {
+    db.document(&format!("talk/{thread}"))
+}
+
+fn keep(tx: &mut Tx, thread: ThreadId, kept: &Kept) -> Result<()> {
+    tx.put_document(&format!("talk/{thread}"), kept)?;
+    changed(tx, thread);
+    Ok(())
+}
+
+pub fn config(db: &Db, thread: ThreadId) -> Result<Config> {
+    Ok(kept(db, thread)?.config)
+}
+
+/// Tells whoever looks at the letters of a conversation, or waits for one, to look again.
+pub fn changed(tx: &mut Tx, thread: ThreadId) {
+    tx.emit(&Changed { thread_id: thread });
+    tx.then(|app| app.stirred.notify_waiters());
+}
+
+fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams) -> Result<Talk> {
+    if tx.get::<Thread>(thread_id)?.archived {
+        refuse!("coordination requires an unarchived thread");
+    }
+    if config.resources.chars().count() > 500 {
+        refuse!("config: expected mode off/brief/team, resources up to 500 characters, remote and paused booleans");
+    }
+    keep(tx, thread_id, &Kept { config, stopped: false })?;
+    // What it no longer hears is not heard later either.
+    for letter in letters::all(tx, "WHERE reader = ?1 AND status = 'queued'", [thread_id])? {
+        if !letters::is_family(&letter)
+            && let Some(why) = refusal(tx, letter.from.thread_id, &tx.get(thread_id)?)?
+        {
+            letters::reject(tx, &letter, &why)?;
+        }
+    }
+    crate::turns::read_letters(tx, thread_id)?;
+    talk(tx, thread_id)
+}
+
+/// A person stopped its agent: letters do not wake it before that person writes again.
+pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Kept { config, .. } = kept(tx, thread)?;
+    if config.mode == Mode::Off || config.paused {
+        return Ok(());
+    }
+    keep(tx, thread, &Kept { config: Config { paused: true, ..config }, stopped: true })
+}
+
+/// A person writes in a conversation: a pause that was not that person's choice is over.
+pub fn resumed(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    let Kept { config, stopped: true } = kept(tx, thread)? else { return Ok(()) };
+    keep(tx, thread, &Kept { config: Config { paused: false, ..config }, stopped: false })
+}
+
+/// Why nothing goes from the agent of one conversation to that of another, when that is so.
+pub fn refusal(db: &Db, from: ThreadId, to: &Thread) -> Result<Option<String>> {
+    let sender = db.find::<Thread>(from)?.filter(|sender| !sender.archived && !to.archived);
+    let (own, theirs) = (config(db, from)?, config(db, to.id)?);
+    match sender.filter(|_| own.mode != Mode::Off && theirs.mode != Mode::Off) {
+        Some(sender) => Ok(may_reach(&sender, &own, to, &theirs, reach(db)?).map(Into::into)),
+        None => Ok(Some("recipient is unavailable or coordination is disabled".into())),
+    }
+}
+
+/// Why a conversation does not reach another, of two that speak at all.
+fn may_reach(from: &Thread, own: &Config, to: &Thread, theirs: &Config, reach: Reach) -> Option<&'static str> {
+    if from.project_id == to.project_id {
+        None
+    } else if !own.remote || !theirs.remote {
+        Some("both threads must enable coordination across projects")
+    } else if reach == Reach::Project {
+        Some(OUT_OF_REACH)
+    } else {
+        None
+    }
+}
+
+const OUT_OF_REACH: &str = "the setting coordinationReach is \"project\" on this machine, which keeps this thread from \
+    another project of this machine; ask the owner to open it with: boite settings request coordinationReach machine \
+    --why \"<reason>\"";
+
+fn reach(db: &Db) -> Result<Reach> {
+    Ok(settings(db)?.coordination_reach)
+}
+
+/// Whether an agent may read a letter now. One it may not read waits, until it goes stale.
+pub fn is_open(db: &Db, letter: &Letter) -> Result<bool> {
+    let (from, to) = (letter.from.thread_id, letter.to.thread_id);
+    let config = config(db, to)?;
+    // The start of a conversation was allowed, and its answer is no new contact.
+    let answers = letter.id == crate::agent::note_letter(from);
+    Ok(!config.paused && config.mode != Mode::Off && (answers || refusal(db, from, &db.get(to)?)?.is_none()))
+}
+
+/// What the other end of a letter is to a conversation.
+pub fn relation(db: &Db, own: &Thread, other: ThreadId) -> Result<Relation> {
+    let peer = db.find::<Thread>(other)?;
+    Ok(if started_by(db, own.id)? == Some(other) {
+        Relation::Starter
+    } else if started_by(db, other)? == Some(own.id) {
+        Relation::Started
+    } else if own.parent_thread_id == Some(other) {
+        Relation::Parent
+    } else if peer.as_ref().is_some_and(|peer| peer.parent_thread_id == Some(own.id)) {
+        Relation::Child
+    } else if peer.is_some_and(|peer| peer.project_id == own.project_id) {
+        Relation::Project
+    } else {
+        Relation::OtherProject
+    })
+}
+
+fn seen(db: &Db, own: &Thread, letter: Letter) -> Result<Seen> {
+    let other = if letter.from.thread_id == own.id { letter.to.thread_id } else { letter.from.thread_id };
+    Ok(Seen { relation: relation(db, own, other)?, letter })
+}
+
+fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
+    let (thread, Kept { config, stopped }) = (db.get::<Thread>(id)?, kept(db, id)?);
+    let shown = "WHERE (sender = ?1 OR reader = ?1) AND data ->> 'expiresAt' < ?2 ORDER BY seq DESC LIMIT ?3";
+    let mut letters = letters::all(db, shown, (id, api::letters::NEVER, SHOWN))?;
+    letters.reverse();
+    let hour = Time(Time::now().0 - HOUR);
+    let count = |end: &str| {
+        let sql = format!(
+            "SELECT count(*) FROM letters WHERE {end} = ?1 AND data ->> 'createdAt' > ?2 AND data ->> 'expiresAt' < ?3"
+        );
+        db.one::<u32>(&sql, (id, hour, api::letters::NEVER)).map(Option::unwrap_or_default)
+    };
+    Ok(Talk {
+        own: Address { core_id: HERE.into(), thread_id: id },
+        auto_paused: config.paused && stopped,
+        config,
+        messages: letters.into_iter().map(|letter| seen(db, &thread, letter)).collect::<Result<_>>()?,
+        sent: count("sender")?,
+        send_limit: None,
+        wakes: count("reader")?,
+        wake_limit: None,
+    })
+}
+
+/// Its project, if a letter or a visit finds it put away, comes back.
+pub fn restore_project(tx: &mut Tx, thread: &Thread) -> Result<()> {
+    let Some(id) = thread.project_id else { return Ok(()) };
+    if tx.get::<api::projects::Project>(id)?.archived == Some(true) {
+        crate::projects::edit(tx, id, |project| project.archived = None)?;
+    }
+    Ok(())
+}

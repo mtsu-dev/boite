@@ -34,6 +34,22 @@ pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, la
     Ok(turn)
 }
 
+/// The first turn of a conversation that the agent of another one starts.
+pub fn begin_with(tx: &mut Tx, thread: &Thread, brief: Text) -> Result<()> {
+    asked(tx, thread.id, &brief.text)?;
+    let turn = new_turn(&tx.get(thread.id)?, tx.now, None);
+    say(tx, &turn, Role::User, &[Part::Text(brief)])?;
+    tx.put(&turn)?;
+    pump(tx, thread.id)
+}
+
+/// A line of the core in a conversation, under what was last said in it.
+pub fn note(tx: &mut Tx, thread: ThreadId, line: Part) -> Result<()> {
+    let last = "WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
+    let Some(turn) = tx.rows::<Turn>(last, [thread])?.pop() else { return Ok(()) };
+    say(tx, &turn, Role::System, &[line]).map(drop)
+}
+
 /// Has an agent go on when nothing else runs.
 pub fn go_on(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<()> {
     add(tx, thread, operation, text, label)?;

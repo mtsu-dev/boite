@@ -1,7 +1,7 @@
 //! What Boite adds to the instructions of every agent. It names only commands that `boite help` lists.
 
-use crate::{error::Result, settings::settings, store::Db, team};
-use api::threads::Thread;
+use crate::{error::Result, settings::settings, store::Db, talk, team};
+use api::{letters::Mode, threads::Thread};
 
 pub const INSTRUCTIONS: &str = "\
 You run in Boite: Markdown chat on desktop and phone. `boite help` lists commands.
@@ -20,8 +20,27 @@ Incidents: this project keeps a private incident list. `boite report <title>` fi
 `!123` in a message names incident 123 of this project; `boite incidents` lists them and closes them. Never put a secret in one.
 ";
 
+/// For an agent that no other one leads.
+pub const OWN: &str = "\
+Run `boite thread done` only when a PR of this thread merged as the last step of the task: in that turn, unasked.
+`boite thread new <project> <brief>` returns an independent thread's first reply. `boite thread model [provider/model] \
+[--effort <level>] [--thread <id>] [--now]` requests a same-account switch next turn, or mid-turn for your own subagent \
+with `--now`. Honor user picks. Don't wait.
+";
+
+/// For one that others may write to.
+pub const TALK: &str = "\
+`boite threads` lists the threads you can reach. Also `find <words>`, `read <thread>`, `log|wait <thread>`. When \
+sorting, `boite threads --archived` lists Done and archives. `boite thread unarchive <id>` reopens silently. Read \
+mentions or local archives with `boite threads read '@thread-id'`, quoted. `boite send <to> <text> [--wait]` takes a \
+thread id or a message id. Task/shared resources only. 1-3 lines, no greeting, recap or polling. Send paths for long \
+text. Help without asking. Disrupt only with that agent's explicit go.
+";
+
 /// All of it, for the agent of a conversation.
 pub fn instructions(db: &Db, thread: &Thread) -> Result<String> {
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
-    Ok([INSTRUCTIONS, incidents, &team::guide(db, thread)?.unwrap_or_default()].concat())
+    let own = if thread.parent_thread_id.is_none() { OWN } else { "" };
+    let talk = if talk::config(db, thread.id)?.mode == Mode::Off { "" } else { TALK };
+    Ok([INSTRUCTIONS, own, talk, incidents, &team::guide(db, thread)?.unwrap_or_default()].concat())
 }

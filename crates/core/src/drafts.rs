@@ -5,7 +5,7 @@
 
 mod queue;
 
-pub use queue::{next, pause, start};
+pub use queue::{next, pause, start, waits};
 
 use crate::{
     attachments::{by_id, give_back, hold_all, in_background, receive},

@@ -1,9 +1,9 @@
-//! Conversations from a terminal: `threads` and `thread`. All of it is the owner's.
+//! Conversations from a terminal: `threads` and `thread`, for the owner. An agent has [its own](talk) ways to some.
 
 use crate::{
     ask,
     commands::{Boite, Said},
-    delegate,
+    delegate, talk,
 };
 use anyhow::{Context, Result, bail};
 use api::{
@@ -22,6 +22,9 @@ pub async fn list(boite: Boite) -> Result<Said> {
         bail!("threads: unknown action {}", boite.args.words[0]);
     }
     boite.no_more_than(1)?;
+    if boite.agent.is_some() {
+        return talk::list(boite).await;
+    }
     let projects = boite.call::<projects::List>(Empty {}).await?;
     let project_id = boite.args.text("--project").map(|named| named_project(&projects, named)).transpose()?;
     let archived = boite.args.has("--archived");
@@ -86,6 +89,9 @@ fn text(message: &Message) -> String {
 }
 
 pub async fn read(boite: Boite) -> Result<Said> {
+    if boite.agent.is_some() {
+        return talk::read(boite).await;
+    }
     boite.no_more_than(1)?;
     let messages = said(&boite, thread_id(&boite)?, boite.args.value("--last")?.unwrap_or(20)).await?;
     let lines = messages.iter().map(|message| (message.head.role, text(message))).filter(|(_, text)| !text.is_empty());
@@ -118,6 +124,9 @@ pub async fn show(boite: Boite) -> Result<Said> {
 
 /// On the agent of the last conversation of the project, or of any, unless `--model` names another.
 pub async fn new(boite: Boite) -> Result<Said> {
+    if boite.agent.is_some() {
+        return talk::new(boite).await;
+    }
     let prompt = boite.rest(1, "a prompt after the project")?;
     let projects = boite.call::<projects::List>(Empty {}).await?;
     let project = named_project(&projects, boite.word(0, "a project: boite projects lists them")?)?;
@@ -139,6 +148,7 @@ pub async fn new(boite: Boite) -> Result<Said> {
         "projectId": project, "providerId": account.provider_id, "accountId": account.id, "model": model,
         "effort": boite.args.text("--effort"), "speed": boite.args.text("--speed"), "context": delegate::context(&boite.args)?,
         "title": boite.args.text("--title"),
+        "worktree": boite.args.has("--worktree").then(|| json!({})),
         "permissionMode": last.map(|thread| thread.permission_mode).unwrap_or_default(),
     });
     let thread = boite.call::<Create>(serde_json::from_value(params)?).await?.read()?;
@@ -161,6 +171,12 @@ pub async fn rename(boite: Boite) -> Result<Said> {
 
 pub async fn done(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
+    if boite.agent.is_some() {
+        return talk::done(boite).await;
+    }
+    if boite.args.has("--now") {
+        bail!("thread done --now is for an agent's own thread: boite thread done --now");
+    }
     let params = json!({ "threadId": thread_id(&boite)?, "archived": true, "onlyIfIdle": true });
     let thread = boite.call::<Archive>(serde_json::from_value(params)?).await?.read()?;
     Said::new([format!("done: {} {:?}", thread.id, thread.title)], &thread)

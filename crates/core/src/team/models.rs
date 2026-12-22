@@ -113,6 +113,24 @@ fn label(choice: &ModelChoice) -> String {
 /// Finds what an agent wants its child to run on, and refuses what the owner does not allow.
 pub async fn choose(app: &'static App, parent: &Thread, wanted: &Wanted) -> Result<Chosen> {
     let config = app.read(|view| config(view, parent.id))?;
+    choose_within(app, &config, parent, wanted).await
+}
+
+/// What a conversation runs on that the agent of another starts: what that one does, unless it says otherwise. The
+/// limits of subagents are not for those.
+pub async fn choose_for(
+    app: &'static App,
+    from: &Thread,
+    model: Option<String>,
+    effort: Option<String>,
+    speed: Option<String>,
+) -> Result<Chosen> {
+    let profile_id = model.is_none().then(|| CONVERSATION.into());
+    choose_within(app, &Config::default(), from, &Wanted { profile_id, model, effort, speed, ..Wanted::default() })
+        .await
+}
+
+async fn choose_within(app: &'static App, config: &Config, parent: &Thread, wanted: &Wanted) -> Result<Chosen> {
     let mut known = app.read(|view| catalog(view, parent))?;
     if wanted.model.as_deref().is_some_and(|model| pick(&known.choices, &parent.provider_id, model).is_err())
         && known.unavailable.iter().any(|provider| provider.reason == UNREAD)
@@ -121,7 +139,7 @@ pub async fn choose(app: &'static App, parent: &Thread, wanted: &Wanted) -> Resu
         known = app.read(|view| catalog(view, parent))?;
     }
     let default = app.read(|view| default_route(view))?;
-    let mut chosen = route(&config, default, parent, wanted, &known.choices)?;
+    let mut chosen = route(config, default, parent, wanted, &known.choices)?;
     let model = chosen.model.clone();
     let choice = known
         .choices
@@ -133,7 +151,7 @@ pub async fn choose(app: &'static App, parent: &Thread, wanted: &Wanted) -> Resu
     if let Some(speed) = &wanted.speed {
         chosen.speed = Some(speed_of(choice, &chosen, speed.trim())?);
     }
-    if wanted.model.is_some() && config.any_model == Some(false) && !is_allowed(&config, parent, &chosen) {
+    if wanted.model.is_some() && config.any_model == Some(false) && !is_allowed(config, parent, &chosen) {
         let ids = config.profiles.iter().map(|profile| &*profile.id).collect::<Vec<_>>().join(", ");
         refuse!(
             "the owner limited subagents to this conversation's model and the profiles ({ids}); use an allowed model \

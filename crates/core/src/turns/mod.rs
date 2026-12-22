@@ -11,7 +11,7 @@ mod resume;
 mod run;
 mod session;
 
-pub use alone::{go_on, go_on_alone, read_letters, stop_own, wake};
+pub use alone::{begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
 pub use compact::due as compact_if_full;
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_limits, freed, last, moved, take_up};
@@ -19,7 +19,7 @@ pub use run::Run;
 pub use session::{Sessions, cut, review};
 
 use crate::{
-    App,
+    App, agent,
     attachments::{for_agent, settle},
     background, checkpoints, drafts,
     error::{Result, log, refuse},
@@ -30,7 +30,7 @@ use crate::{
     secrets::pastes,
     snooze,
     store::{Db, Row, Tx},
-    tasks, team,
+    talk, tasks, team,
     threads::{self, UNTITLED},
     timers::{self, Timer},
     titles, workflows, worktrees,
@@ -141,6 +141,7 @@ pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
 pub fn start_with(tx: &mut Tx, asked: StartParams, typed: &str) -> Result<Turn> {
     // Somebody is there.
     snooze::end(tx, asked.thread_id)?;
+    talk::resumed(tx, asked.thread_id)?;
     say_as(tx, asked, typed, None)
 }
 
@@ -316,6 +317,7 @@ fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams)
     let turns = active(tx, thread_id)?;
     if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
         team::stopped(tx, thread_id)?;
+        talk::stopped(tx, thread_id)?;
         pulls::stop(tx, thread_id)?;
         stop(tx, turn)?;
         return Ok(Stopped { stopped: true });
@@ -326,7 +328,7 @@ fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams)
 }
 
 /// Ends a turn, or has the agent that works on it do so.
-fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
+pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
     if tx.one::<i64>(at_work, (turn.thread_id, turn.id))?.is_some() {
         return tell(tx, turn.thread_id, &Command::Interrupt);
@@ -445,6 +447,7 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;
         thread.running_since = Some(now);
+        thread.agent_done_at = None;
         // Making room says nothing of the task.
         if turn.execution.operation != Some(Operation::Compact) {
             thread.background_wait = None;
@@ -454,6 +457,7 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
         workflows::taken_up(tx, &turn)?;
     }
     resume::begun(tx, &turn)?;
+    agent::moved(tx, turn.thread_id)?;
     tasks::suggest(tx, turn.thread_id, None)?;
     tx.emit(&Started(turn.clone()));
     Ok(turn)

@@ -44,6 +44,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
             thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
             thread.archived = archived;
+            thread.agent_done_at = None;
             thread.snoozed_until = None;
         })?;
         if archived && thread.branch.is_some() {

@@ -1,4 +1,13 @@
-//! An agent as a caller: what its process starts with to speak for its conversation, and what it asks about itself.
+//! An agent as a caller: what its process starts with to speak for its conversation, what it asks about itself, and what
+//! it does with the conversation it is in.
+
+mod done;
+mod model;
+mod start;
+
+pub use done::{ended, read};
+pub use model::{answered, moved, rested};
+pub use start::{answer, note_letter, started_by};
 
 use crate::{
     App, asks,
@@ -10,7 +19,10 @@ use crate::{
 use agents::Env;
 use api::{
     ThreadId,
-    agent::{InboxRow, Known, OwnParams, Place, Projects, Reading, State, StateParams, Version, Where, env},
+    agent::{
+        Finish, InboxRow, Known, OwnParams, Place, Projects, Reading, SetModel, SpawnThread, State, StateParams,
+        Version, Where, env,
+    },
     projects::Project,
     threads::{Thread, ThreadStatus},
 };
@@ -20,6 +32,9 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<Where>(place);
     routes.read::<Projects>(projects);
     routes.read::<State>(state);
+    routes.write::<Finish>(done::done);
+    routes.call::<SpawnThread, _>(start::start);
+    routes.call::<SetModel, _>(model::set);
 }
 
 /// The variables of an agent process: `own`, then the way back to this core. Its `boite` is this very program,

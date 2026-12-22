@@ -10,9 +10,10 @@ mod from_prompt;
 
 pub use away::{archive, erase_incognito, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
+pub use from_prompt::project;
 
 use crate::{
-    App, asks, background, context,
+    App, agent, asks, background, context,
     error::{Error, Result, refuse},
     hub::{ClientId, Live, Running},
     incognito, messages, projects,
@@ -296,6 +297,7 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         archived: false,
         pinned: false,
         done_at: None,
+        agent_done_at: None,
         archived_at: None,
         snoozed_until: None,
         wake: None,
@@ -401,7 +403,7 @@ fn mark_read(tx: &mut Tx, id: ThreadId) -> Result<()> {
     if tx.get::<Thread>(id)?.unread {
         tx.edit(id, |thread: &mut Thread| thread.unread = false)?;
     }
-    Ok(())
+    agent::read(tx, id)
 }
 
 /// A conversation, then those it started and those that they did.

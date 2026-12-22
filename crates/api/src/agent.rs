@@ -1,6 +1,9 @@
 //! What an agent asks about itself, through the `boite` command.
 
-use crate::{AGENT, ProjectId, ThreadId, Time, call::methods, none};
+use crate::{
+    AGENT, Json, ProjectId, ThreadId, Time, TurnId, call::methods, context::Asked, letters::Address, none,
+    threads::Thread,
+};
 use serde::{Deserialize, Serialize};
 
 /// The variables every agent process finds, by which `boite` knows whom it speaks for.
@@ -15,6 +18,12 @@ methods! {
     /// Those it can name, its own among them.
     Projects = "agent.projects" (OwnParams) -> Vec<Known>, AGENT;
     State = "agent.state" (StateParams) -> Reading, AGENT;
+    /// Puts its own conversation in Done, once its turn is over and the user has read the answer.
+    Finish = "agent.done" (FinishParams) -> Finished, AGENT;
+    /// Starts an ordinary conversation, whose first answer comes back to it.
+    SpawnThread = "agent.spawn" (SpawnThreadParams) -> Spawned, AGENT;
+    /// What a conversation runs on, or what it is to run on.
+    SetModel = "agent.model" (SetModelParams) -> ModelSet, AGENT;
 }
 
 /// The conversation of the agent that asks. The core refuses any other.
@@ -94,4 +103,124 @@ pub struct InboxRow {
     pub section: String,
     pub nested: bool,
     pub at: Time,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FinishParams {
+    pub thread_id: ThreadId,
+    /// Does not wait for the user to read the answer.
+    #[serde(default, skip_serializing_if = "none")]
+    pub now: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Finished {
+    pub thread_id: ThreadId,
+    pub when: Leaves,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Leaves {
+    TurnEnd,
+    /// When the user has read the answer.
+    Read,
+    Done,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpawnThreadParams {
+    pub thread_id: ThreadId,
+    /// Its id, its name or its folder.
+    pub project: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub worktree: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub context: Option<Asked>,
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub speed: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spawned {
+    pub thread: Json<Thread>,
+    pub turn_id: TurnId,
+    pub address: Address,
+    /// The name of its project.
+    pub project: String,
+}
+
+/// A conversation that another one names in a message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadLink {
+    pub thread_id: ThreadId,
+    pub title: String,
+    pub project_id: Option<ProjectId>,
+    pub project: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetModelParams {
+    pub thread_id: ThreadId,
+    /// Its own conversation when absent.
+    #[serde(default, skip_serializing_if = "none")]
+    pub target: Option<ThreadId>,
+    /// `provider/model`. Without it and without an effort, nothing changes.
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<String>,
+    /// Stops the turn of a subagent, which goes on with the new model.
+    #[serde(default, skip_serializing_if = "none")]
+    pub now: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pick {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub speed: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelSet {
+    pub thread_id: ThreadId,
+    pub provider_id: String,
+    #[serde(flatten)]
+    pub pick: Pick,
+    pub when: Applies,
+    /// What its turn that runs goes on with until then.
+    #[serde(default, skip_serializing_if = "none")]
+    pub running: Option<Pick>,
+    /// The owner has to approve it first.
+    #[serde(default, skip_serializing_if = "none")]
+    pub asked: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Applies {
+    /// Nothing was asked for.
+    Current,
+    /// It runs on that already.
+    Unchanged,
+    TurnEnd,
+    Now,
 }

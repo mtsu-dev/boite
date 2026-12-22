@@ -35,7 +35,7 @@ pub async fn answer(core: &Core, question: &Question, text: &str) {
 }
 
 /// A core that finds no agent but `echo`: a test never asks the ones of this machine for their models.
-async fn alone(folder: &Folder) -> Core {
+pub async fn alone(folder: &Folder) -> Core {
     let core = Core::start(folder).await;
     for provider in core.call::<providers::List>(Empty {}).await.loaded {
         let provider_id = provider.read().unwrap().id;

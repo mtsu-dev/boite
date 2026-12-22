@@ -138,9 +138,8 @@ fn request(tx: &mut Tx, asked: RequestParams) -> Result<Requested> {
     let card = Draw {
         text: reason.into(),
         options: options.iter().map(option).collect(),
-        allow_text: false,
-        multiple: false,
         setting: Some(setting.clone()),
+        ..Draw::default()
     };
     Ok(Requested { question_id: asks::draw(tx, asked.thread_id, card)?, setting })
 }

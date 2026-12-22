@@ -57,6 +57,7 @@ pub mod search;
 pub mod secrets;
 pub mod settings;
 pub mod steps;
+pub mod talk;
 pub mod team;
 pub mod terminals;
 pub mod threads;

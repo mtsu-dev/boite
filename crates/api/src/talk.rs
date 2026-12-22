@@ -1,0 +1,274 @@
+//! What the agents of ordinary conversations find of each other, read, and write to each other.
+
+use crate::{
+    AGENT,
+    Audience::Watchers,
+    DEVICE, OWNER, ThreadId, Time,
+    call::{events, methods},
+    letters::{Address, Letter, Mode},
+    none,
+    threads::ThreadStatus,
+};
+use serde::{Deserialize, Serialize};
+
+/// The longest letter, in characters.
+pub const LONGEST: usize = 4000;
+/// The longest a command waits for a letter, in milliseconds.
+pub const WAIT: u64 = 300_000;
+/// What a page of a conversation holds, in entries, then in characters of each.
+pub const ENTRIES: u32 = 10;
+pub const ENTRY: usize = 500;
+/// What a page of one entry holds, in characters.
+pub const ENTRY_PAGE: usize = 16_000;
+
+/// What a conversation lets others say to its agent, and its agent say to others.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    pub mode: Mode,
+    /// What it uses or changes, for the others to know.
+    pub resources: String,
+    /// Whether it speaks with the conversations of other projects.
+    pub remote: bool,
+    pub paused: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { mode: Mode::Brief, resources: String::new(), remote: true, paused: false }
+    }
+}
+
+methods! {
+    Get = "collaboration.get" (Of) -> Talk, DEVICE | AGENT;
+    Configure = "collaboration.configure" (ConfigureParams) -> Talk, OWNER;
+    /// The conversations the agent of this one may write to.
+    ListContacts = "collaboration.directory" (Of) -> Directory, DEVICE | AGENT;
+    ListArchived = "collaboration.archived" (Of) -> Vec<Archived>, AGENT;
+    Unarchive = "collaboration.unarchive" (UnarchiveParams) -> Named, AGENT;
+    /// Those that have every word of the question, in what they are called or in what was said.
+    Search = "collaboration.search" (SearchParams) -> Matches, AGENT;
+    Read = "collaboration.read" (ReadParams) -> Transcript, AGENT;
+    Send = "collaboration.send" (SendParams) -> Letter, AGENT;
+    /// Answers with the letters that wait, or with the next one. They count as read.
+    Wait = "collaboration.wait" (WaitParams) -> Arrived, AGENT;
+    /// The agent of a fork tells that of the conversation it came from what it found.
+    MergeBack = "threads.mergeBack" (MergeBackParams) -> Letter, DEVICE | AGENT;
+}
+
+events! {
+    /// The letters of a conversation, or what it allows, are not what they were.
+    Changed = "collaboration.changed", |event| Watchers(event.thread_id), DEVICE | AGENT;
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changed {
+    pub thread_id: ThreadId,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Of {
+    pub thread_id: ThreadId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigureParams {
+    pub thread_id: ThreadId,
+    pub config: Config,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Talk {
+    #[serde(rename = "self")]
+    pub own: Address,
+    pub config: Config,
+    /// The pause is of the core: the next words of the user end it.
+    pub auto_paused: bool,
+    pub messages: Vec<Seen>,
+    /// Written and read in the last hour. Nothing limits them.
+    pub sent: u32,
+    pub send_limit: Option<u32>,
+    pub wakes: u32,
+    pub wake_limit: Option<u32>,
+}
+
+/// A letter, and what its other end is to the conversation that looks at it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Seen {
+    #[serde(flatten)]
+    pub letter: Letter,
+    pub relation: Relation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Relation {
+    /// Its agent started this conversation.
+    Starter,
+    /// The agent of this one started it.
+    Started,
+    Parent,
+    Child,
+    Project,
+    OtherProject,
+}
+
+/// A conversation as the agents of others see it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Contact {
+    pub core_id: String,
+    pub thread_id: ThreadId,
+    pub title: String,
+    pub machine: String,
+    pub resources: String,
+    pub status: ThreadStatus,
+    pub mode: Mode,
+    #[serde(default, skip_serializing_if = "none")]
+    pub project: Option<String>,
+    /// Who answers in it, and on which model.
+    pub agent: String,
+    pub branch: Option<String>,
+    pub active_at: Time,
+    pub last_completed_at: Option<Time>,
+    /// A letter brings the project back.
+    pub project_archived: bool,
+    pub paused: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Directory {
+    pub agents: Vec<Contact>,
+    /// The machines that did not answer. No other is known yet.
+    pub unavailable: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Archived {
+    pub id: ThreadId,
+    pub title: String,
+    pub project: Option<String>,
+    pub status: ThreadStatus,
+    pub branch: Option<String>,
+    pub archived: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub done: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnarchiveParams {
+    pub thread_id: ThreadId,
+    pub target: ThreadId,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Named {
+    pub id: ThreadId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchParams {
+    pub thread_id: ThreadId,
+    pub query: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Matches {
+    pub matches: Vec<Match>,
+    pub unavailable: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Match {
+    #[serde(flatten)]
+    pub contact: Contact,
+    /// Where the words were found: `title`, `project`, `branch`, `agent`, `resources` or `chat`.
+    pub matched: Vec<String>,
+    pub excerpts: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadParams {
+    pub thread_id: ThreadId,
+    pub target: Address,
+    #[serde(default, skip_serializing_if = "none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub before: Option<Time>,
+    /// One entry in full, from an `offset` on.
+    #[serde(default, skip_serializing_if = "none")]
+    pub entry: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub offset: Option<usize>,
+    /// A call of that entry, with what it gave.
+    #[serde(default, skip_serializing_if = "none")]
+    pub tool: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Transcript {
+    pub contact: Contact,
+    pub entries: Vec<Entry>,
+    /// Whether there is something before the first.
+    pub more: bool,
+}
+
+/// A message, as another agent reads it: its words, and the names of the tools it used. What is counted of a text is
+/// counted as JavaScript does.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: String,
+    /// `user`, `assistant` or `system`.
+    pub role: String,
+    pub at: Time,
+    pub text: String,
+    pub tools: Vec<String>,
+    /// How long the whole text is, where this is a part of it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub length: Option<usize>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub offset: Option<usize>,
+    /// Where the rest starts.
+    #[serde(default, skip_serializing_if = "none")]
+    pub next: Option<usize>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendParams {
+    pub thread_id: ThreadId,
+    pub to: Address,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub reply_to: Option<String>,
+    /// A repeated one makes no second letter.
+    pub request_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitParams {
+    pub thread_id: ThreadId,
+    #[serde(default, skip_serializing_if = "none")]
+    pub from: Option<Address>,
+    pub timeout_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Arrived {
+    pub letters: Vec<Seen>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeBackParams {
+    pub thread_id: ThreadId,
+    pub summary: String,
+    pub request_id: String,
+}

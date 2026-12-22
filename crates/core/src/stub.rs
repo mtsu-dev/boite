@@ -14,11 +14,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ),
     ("announcements.list", r#"{"items":[],"fetchedAt":null,"error":null,"blocked":null}"#),
     ("browser.remoteStatus", r#"{"live":false,"tabs":[],"available":false}"#),
-    (
-        "collaboration.get",
-        r#"{"self":{"coreId":"","threadId":""},"config":{"mode":"brief","resources":"","remote":false,"paused":false},
-            "autoPaused":false,"messages":[],"sent":0,"sendLimit":null,"wakes":0,"wakeLimit":null,"requests":[]}"#,
-    ),
     ("core.desktopUpdateStatus", "null"),
     (
         "core.updateStatus",
@@ -44,7 +39,6 @@ pub const THREAD: &str = concat!(
     r#"{"promptCache":null"#,
     r#","requestSince":null"#,
     r#","waited":null"#,
-    r#","agentDoneAt":null"#,
     r#","pendingMove":null"#,
     r#","machineMove":null"#,
     r#","moveNote":null"#,

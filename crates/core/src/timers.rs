@@ -6,7 +6,7 @@
 use crate::{
     App, attachments,
     error::{Error, Result, log},
-    goals, limits,
+    goals, letters, limits,
     providers::updates,
     pulls, secrets, snooze,
     store::Tx,
@@ -43,6 +43,8 @@ pub enum Timer {
     Worktree(ThreadId),
     /// Letters have waited long enough for others to be read with them.
     Letters(ThreadId),
+    /// Nobody read a letter in time.
+    Stale(String),
     /// A turn of a subagent is over, and its parent does not know how it went yet.
     Result(TurnId),
     /// What a subagent left running ended, and may not have woken it.
@@ -74,6 +76,7 @@ impl Timer {
             Self::Wake(thread) => turns::wake(tx, thread),
             Self::Activity(thread) => goals::due(tx, thread),
             Self::Letters(thread) => turns::read_letters(tx, thread),
+            Self::Stale(letter) => letters::expire(tx, &letter),
             Self::Result(turn) => team::settle(tx, turn),
             Self::Woken(thread) => team::ask_final(tx, thread),
             Self::Permission(id) => team::permission_waits(tx, id),

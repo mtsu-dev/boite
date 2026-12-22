@@ -14,9 +14,10 @@ mod pause;
 mod spawn;
 mod view;
 
-pub use asking::{asked, closed, count, permission, permission_waits};
+pub use asking::{asked, closed, count, permission, permission_waits, send};
 pub use ends::{ask_final, ended, recover, settle, work_ended};
 pub use guide::guide;
+pub use models::choose_for;
 pub use pause::{let_read, stopped, unpause, wrote_since};
 pub use spawn::{Wanted, born, prepare};
 pub use view::{Used, folder, used};
@@ -54,7 +55,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SetDefault>(set_default);
     routes.call::<Spawn, _>(spawn::spawn);
     routes.call::<ListModels, _>(models::list);
-    routes.write::<Send>(asking::send);
+    routes.write::<Send>(send);
     routes.write::<StopTeam>(pause::stop);
     routes.write::<ResumeTeam>(pause::resume);
     routes.read::<ReadResult>(view::result);

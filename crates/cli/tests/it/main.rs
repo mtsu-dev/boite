@@ -36,6 +36,7 @@ mod secrets;
 mod settings;
 mod stage;
 mod steps;
+mod talk;
 mod team;
 mod terminals;
 mod threads;

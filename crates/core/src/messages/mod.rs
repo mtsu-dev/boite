@@ -153,6 +153,21 @@ pub fn answer(db: &Db, turn: TurnId) -> Result<Option<String>> {
     Ok(db.one::<String>(sql, [turn])?.map(|said| said.trim().into()))
 }
 
+/// What a conversation was first asked, as whoever asked it wrote it.
+pub fn first_asked(db: &Db, thread: ThreadId) -> Result<Option<String>> {
+    let sql =
+        "SELECT coalesce(head ->> 'displayText', head ->> 'text') FROM messages JOIN parts ON message = messages.seq
+                WHERE thread = ?1 AND messages.data ->> 'role' = 'user' AND head ->> 'type' = 'text'
+                ORDER BY messages.seq, idx LIMIT 1";
+    db.one(sql, [thread])
+}
+
+/// How many times a person, or an agent in the place of one, wrote in a conversation.
+pub fn prompts(db: &Db, thread: ThreadId) -> Result<u32> {
+    let sql = "SELECT count(*) FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'";
+    Ok(db.one(sql, [thread])?.unwrap_or_default())
+}
+
 /// What was added to a turn since it began: by a person, or in letters.
 pub fn added(db: &Db, turn: TurnId) -> Result<Vec<i64>> {
     let sql = "SELECT messages.seq FROM messages JOIN parts ON message = messages.seq AND idx = 0
@@ -262,7 +277,7 @@ fn call(view: &View, asked: &ToolParams) -> Result<Part> {
     }
 }
 
-fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
+pub fn read(db: &Db, which: &str, params: impl Params) -> Result<Part> {
     let sql = format!("SELECT head, body FROM parts WHERE {which}");
     let found = db.all(&sql, params, |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?)))?.pop();
     let (head, body) = found.ok_or_else(|| Error::NotFound("This part of the message is gone.".into()))?;
@@ -274,6 +289,13 @@ fn unpack<T: DeserializeOwned>(head: &str, body: Option<Vec<u8>>) -> Result<T> {
         Some(body) => serde_json::from_slice(&zstd::decode_all(&*body)?)?,
         None => serde_json::from_str(head)?,
     })
+}
+
+/// All of a message, whole.
+pub fn parts(db: &Db, message: i64) -> Result<Vec<Part>> {
+    let sql = "SELECT head, body FROM parts WHERE message = ?1 ORDER BY idx";
+    let found = db.all(sql, [message], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<Vec<u8>>>(1)?)))?;
+    found.into_iter().map(|(head, body)| unpack(&head, body)).collect()
 }
 
 /// The calls of a message and their places, whole for those that still run.

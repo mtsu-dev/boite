@@ -28,6 +28,9 @@ pub struct Question {
     /// It is a card about a setting, which closes by itself once the person changes it.
     #[serde(default, skip_serializing_if = "none")]
     pub setting: Option<SettingAsk>,
+    /// Its answer changes what a conversation runs on, and nobody but the owner gives it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub model_switch: Option<bool>,
     pub created_at: Time,
 }
 

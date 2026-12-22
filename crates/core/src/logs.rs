@@ -31,6 +31,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
         mpsc::{SyncSender, sync_channel},
     },
     thread,
@@ -53,6 +54,7 @@ pub const LATE: Duration = Duration::from_secs(10 * 60);
 
 static WRITER: OnceLock<(&App, SyncSender<Task>)> = OnceLock::new();
 static STARTED: OnceLock<Time> = OnceLock::new();
+static CLOSED: AtomicBool = AtomicBool::new(false);
 
 type Task = Box<dyn FnOnce(&mut Log) + Send>;
 
@@ -141,6 +143,9 @@ pub fn turn(turn: &Turn) {
 
 /// Takes a line and comes back at once.
 pub fn keep(origin: Origin, mut line: Line) {
+    if CLOSED.load(Ordering::Relaxed) {
+        return;
+    }
     line.message = clean(&line.message, LONG);
     line.data = line.data.map(facts).filter(|data| !data.is_empty());
     // Whoever reads may be gone, which is no reason to end.
@@ -182,8 +187,9 @@ pub async fn read(since: Time, limit: usize, wanted: impl Fn(&Record) -> bool + 
     lines.await.unwrap_or_default()
 }
 
-/// Waits until all that was written is in the file.
-pub async fn settle() {
+/// Waits until all that was written is in the file. The core ends then: what tasks say as they are cut short is no fault.
+pub async fn close() {
+    CLOSED.store(true, Ordering::Relaxed);
     read(Time::now(), 0, |_| false).await;
 }
 

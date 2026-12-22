@@ -32,6 +32,11 @@ pub fn head(value: Option<&Value>) -> Option<&Queued> {
     value.filter(|value| !value.input.paused)?.input.queued.first()
 }
 
+/// Whether a person wrote something here that waits, be it for that person.
+pub fn waits(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(find(db, key_of(thread))?.value.is_some_and(|value| !value.input.queued.is_empty()))
+}
+
 /// Drops what became a turn already, for a client that did not see it leave.
 pub fn drop_sent(db: &Db, input: &mut Input) -> Result<()> {
     let mut left = vec![];

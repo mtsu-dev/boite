@@ -8,8 +8,8 @@
 
 use super::{active, add, alone::read_letters, compact, new_turn, pump, resume};
 use crate::{
-    accounts::set_status, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals, logs,
-    messages, pulls, push, secrets, store::Tx, team, titles,
+    accounts::set_status, agent, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals,
+    logs, messages, pulls, push, secrets, store::Tx, team, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -140,12 +140,18 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         thread.unread = !seen;
     })?;
     titles::consider(tx, thread)?;
+    // Before the next one starts, on what was chosen for it. A turn that only changed its model is not over for anybody.
+    if agent::rested(tx, &turn)? {
+        return Ok(());
+    }
     goals::ended(tx, &turn)?;
     pump(tx, thread)?;
     // The one place where whoever waits for the end of a turn hears of it.
     team::ended(tx, &turn)?;
+    agent::answer(tx, &turn)?;
     read_letters(tx, thread)?;
-    pulls::rested(tx, thread)
+    pulls::rested(tx, thread)?;
+    agent::ended(tx, thread)
 }
 
 /// What was added to a turn and no agent heard, by a person or in letters, is said in turns of its own. What the core
