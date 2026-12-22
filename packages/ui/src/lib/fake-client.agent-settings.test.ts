@@ -81,9 +81,15 @@ test('fake agent setting cards: read, request, refusals, apply with an edit and 
   expect(question).toMatchObject({ id: questionId, async: true, text: 'A domain to say what it does', options: [{ id: 'refuse', label: 'Refuse' }], agentSetting: setting });
   // One card per agent and key on a thread.
   await expect(client.call('agents.settings.request', { threadId, agent: 'Mira', key: 'domain', value: 'Papers', reason: 'again' })).rejects.toMatchObject({ data: { field: 'key' } });
-  // A paired device cannot apply it.
-  const phone = await createClient({ delayMs: 0, principal: 'session' });
-  await expect(phone.call('agents.settings.apply', { threadId, questionId })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  // As the core: a paired device sends no value of its own, a mochi and a plugin apply nothing.
+  client.becomes('session');
+  await expect(client.call('agents.settings.apply', { threadId, questionId, value: 'Papers' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, message: 'agents.settings.apply: paired devices apply a card as it was proposed; value must be absent' });
+  client.becomes('agent', threadId);
+  await expect(client.call('agents.settings.apply', { threadId, questionId })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  client.becomes('plugin');
+  await expect(client.call('agents.settings.apply', { threadId, questionId })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  client.becomes('owner');
+  expect(await client.call('questions.list', { threadId })).toHaveLength(1);
 
   await expect(client.call('agents.settings.apply', { threadId, questionId, value: 42 })).rejects.toMatchObject({ data: { field: 'value' } });
   const saved = await client.call('agents.settings.apply', { threadId, questionId, value: 'Papers' });

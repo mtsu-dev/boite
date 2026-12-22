@@ -288,6 +288,17 @@ app's language. A paired device can
 already start agents that run commands in those projects. `settings.set` and
 `accounts.add` stay the owner's.
 
+A paired device applies a mochi's setting card as it was proposed, once that
+machine's core says so (`CoreInfo.features.deviceAgentSettings`; on an older
+core the card keeps Refuse and the line that says only the computer changes a
+mochi). `agents.settings.apply` runs the owner's checks and refuses a device
+that sends a `value`. This holds for every paired device, a script paired to
+send `agents.event` included, and a device can prompt a thread whose agent
+then draws the card: pair only what you trust with your mochis' instructions,
+model and rights. The mochi's settings page, creating a mochi, Boite's own
+settings and mailbox access stay the owner's
+([mochis](mochis.md#asking-to-change-a-mochis-settings)).
+
 A paired device can manage project todos with
 `todos.list`, `todos.add`, `todos.update` and
 `todos.remove`, with `todos.updated` for every project. It confirms and removes

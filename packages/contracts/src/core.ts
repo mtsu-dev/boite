@@ -69,6 +69,8 @@ export interface CoreInfo {
     pluginGrants?: boolean;
     /** `projects.browse` and `projects.add` answer a paired device: the Add a project form works from a phone. */
     deviceProjects?: boolean;
+    /** `agents.settings.apply` answers a paired device, without `value`: a mochi's setting card has its Apply on a phone. */
+    deviceAgentSettings?: boolean;
     /** Shared-project version 1 RPCs and scoped invalidations; absent until all enforcing handlers exist. */
     sharedProjects?: 1;
     /** contacts.sendHuman preserves a contact's human provenance without owner authority. */
