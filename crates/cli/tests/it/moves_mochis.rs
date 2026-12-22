@@ -2,13 +2,13 @@
 
 use crate::{
     group::join,
-    mochis::{born, routine, snapshot, until},
+    mochis::{born, routine, snapshot},
     moves::Machine,
-    workspace::{ask, refused},
+    workspace::{ask, attempt, refused},
 };
 use api::{
-    MochiId, ThreadId,
-    mochis::{GetBrain, State, Status},
+    MochiId, ThreadId, messages,
+    mochis::{Changed, GetBrain, Status},
     moves, threads, turns,
 };
 use serde_json::json;
@@ -67,12 +67,23 @@ async fn pair(from: bool, to: bool) -> Option<(Machine, Machine, MochiId, Thread
     Some((near, far, id, thread))
 }
 
+/// Sends it, once its memory has learnt from its last turn: that is a conversation beside its own.
+async fn send(near: &mut Machine, far: &Machine, id: MochiId) -> moves::MochiMoved {
+    loop {
+        let asked = json!({ "agentId": id, "machine": far.id });
+        let why = match attempt::<moves::MoveMochi>(&near.core, asked).await {
+            Ok(moved) => return moved,
+            Err(why) => why,
+        };
+        assert_eq!(why.data.as_ref().unwrap()["reason"], "turn-in-flight", "{why:?}");
+        near.core.hear::<Changed>(|_| true).await;
+    }
+}
+
 /// It goes, and lives there alone, with all that it had.
 async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId) -> ThreadId {
-    let rests = |status: &Status| status.agent_id == id && status.state == State::Idle;
-    until(&mut near.core, |snapshot| snapshot.status.iter().any(rests)).await;
     let (home, before) = (brain(near, id).await, files(&brain(near, id).await));
-    let moved = ask::<moves::MoveMochi>(&near.core, json!({ "agentId": id, "machine": far.id })).await;
+    let moved = send(near, far, id).await;
     assert_eq!((moved.agent_id, &moved.machine), (id, &far.id));
     assert_eq!((has(near, id).await, has(far, id).await), (false, true));
     let why = refused::<turns::Start>(&near.core, json!({ "threadId": thread, "prompt": "Still there?" })).await;
@@ -86,7 +97,9 @@ async fn go(near: &mut Machine, far: &mut Machine, id: MochiId, thread: ThreadId
     ask::<threads::Subscribe>(&far.core, json!({ "threadId": there })).await;
     let turn = far.core.prompt(there, "What now?").await.id;
     far.core.finished(turn).await;
-    let told = far.core.last_words(there).await;
+    // The Boite before this one lists nothing without a place to begin.
+    let said = ask::<messages::List>(&far.core, json!({ "threadId": there, "from": 0 })).await.messages;
+    let told = json!(said.last()).to_string();
     assert!(told.contains("You moved from"), "{told}");
     there
 }
@@ -141,7 +154,8 @@ async fn a_mochi_at_work_goes_once_it_rests() {
     assert_eq!((shown.brain.files, shown.brain.open_items, shown.problem), (200, 2, None));
     let busy = near.core.prompt(thread, "/ask Which paper?").await.id;
     let why = refused::<moves::MoveMochi>(&near.core, there.clone()).await;
-    assert!(why.message.contains("a turn running"), "{}", why.message);
+    assert!(why.message.contains("Ada has a turn running"), "{}", why.message);
+    assert_eq!(why.data.unwrap()["reason"], "turn-in-flight");
     ask::<moves::QueueMochi>(&near.core, there.clone()).await;
     let leaving = |status: &Status| status.leaving.clone().map(|leaving| leaving.machine);
     assert_eq!(snapshot(&near.core).await.status.iter().find_map(leaving), Some(far.id.clone()));

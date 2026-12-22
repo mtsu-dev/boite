@@ -394,16 +394,16 @@ methods! {
 #[serde(rename_all = "camelCase")]
 pub struct ListParams {
     pub thread_id: ThreadId,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub before: Option<MessageId>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub after: Option<MessageId>,
     /// From this message of the conversation on, counted from the first.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub from: Option<usize>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub limit: Option<usize>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub max_bytes: Option<usize>,
 }
 

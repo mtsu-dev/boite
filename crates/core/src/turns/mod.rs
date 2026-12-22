@@ -216,13 +216,14 @@ fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
 
 /// Refuses a turn that could not run.
 pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
+    // One that left is archived too, and nobody writes in it here if it is brought back.
+    moves::refuse_locked(thread)?;
     if thread.archived {
         refuse!("This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
     }
-    moves::refuse_locked(thread)?;
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
