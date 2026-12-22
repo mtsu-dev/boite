@@ -151,19 +151,19 @@ test('the first ACP draft probes its default model scale and preserves a later e
   store.prefs.providerId = provider.id;
   store.prefs.accountId = account.id;
   store.startDraft();
-  expect(store.defaultChoice()).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' });
+  expect(store.defaultChoice()).toMatchObject({ model: 'claude-opus-5-6', effort: 'medium' });
   // Before the catalog is read, the built-in default already offers its reasoning levels.
-  expect(store.modelOf(store.defaultChoice())).toMatchObject({ name: 'Opus 5.5', effort: { default: 'high' } });
+  expect(store.modelOf(store.defaultChoice())).toMatchObject({ name: 'Opus 5.6', effort: { default: 'medium' } });
   expect(store.modelOf(store.defaultChoice())?.effort?.levels.map((level) => level.id)).toContain('max');
   expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual(['default']);
   const call = vi.spyOn(client, 'call').mockResolvedValue({ models: [
-    { id: 'claude-opus-5-5', name: 'Opus 5.5', effort: { levels, default: 'low' } }
+    { id: 'claude-opus-5-6', name: 'Opus 5.6', effort: { levels, default: 'low' } }
   ] } as never);
   // Changing permissions must not skip the first model probe.
   store.remember({ ...store.defaultChoice()!, permissionMode: 'bypassPermissions' });
   const prepared = await store.prepareDraftChoice(store.defaultChoice()!);
-  expect(call).toHaveBeenCalledWith('providers.probe', { providerId: provider.id, accountId: account.id, model: 'claude-opus-5-5' });
-  expect(prepared).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' });
+  expect(call).toHaveBeenCalledWith('providers.probe', { providerId: provider.id, accountId: account.id, model: 'claude-opus-5-6' });
+  expect(prepared).toMatchObject({ model: 'claude-opus-5-6', effort: 'medium' });
   const explicit = { ...prepared!, effort: 'low' };
   store.remember(explicit);
   expect(await store.prepareDraftChoice(explicit)).toEqual(explicit);
@@ -251,24 +251,60 @@ test('a built-in default the account no longer lists moves to its later revision
   const account = store.accountsOf('claude')[0]!;
   const catalog: ModelInfo[] = [
     { id: 'claude-fable-5-1', name: 'Fable 5.1', effort: { levels, default: 'low' } },
-    { id: 'claude-opus-5-5-20261101', name: 'Opus 5.5', effort: { levels, default: 'low' } }
+    { id: 'claude-opus-5-6-20270101', name: 'Opus 5.6', effort: { levels, default: 'low' } }
   ];
-  const stale = { providerId: provider.id, accountId: account.id, model: 'claude-opus-5-5', effort: 'high', speed: 'fast', permissionMode: 'default' as const };
+  const stale = { providerId: provider.id, accountId: account.id, model: 'claude-opus-5-6', effort: 'high', speed: 'fast', permissionMode: 'default' as const };
   const call = vi.spyOn(client, 'call').mockResolvedValue({ models: catalog } as never);
-  expect(await store.prepareDraftChoice(stale)).toEqual({ ...stale, model: 'claude-opus-5-5-20261101', speed: null });
+  expect(await store.prepareDraftChoice(stale)).toEqual({ ...stale, model: 'claude-opus-5-6-20270101', speed: null });
   expect(store.error).toBeNull();
   // The catalog is read: use the catalog id in the composer.
-  expect(store.defaultModelOf(provider, account.id)).toBe('claude-opus-5-5-20261101');
-  expect(store.defaultEffortOf(provider.id, account.id, 'claude-opus-5-5-20261101')).toBe('high');
+  expect(store.defaultModelOf(provider, account.id)).toBe('claude-opus-5-6-20270101');
+  // The level the account's list announces, over the built-in one.
+  expect(store.defaultEffortOf(provider.id, account.id, 'claude-opus-5-6-20270101')).toBe('low');
   // A draft that remembered the built-in before discovery shows what the send uses.
   store.startDraft();
   store.remember(stale);
-  expect(store.draftChoice?.model).toBe('claude-opus-5-5');
-  expect(store.defaultChoice()).toMatchObject({ model: 'claude-opus-5-5-20261101', effort: 'high', speed: null });
-  expect(fallbackModelDefault('claude', catalog.slice(0, 1))).toEqual({ model: 'claude-fable-5-1', effort: 'high' });
+  expect(store.draftChoice?.model).toBe('claude-opus-5-6');
+  expect(store.defaultChoice()).toMatchObject({ model: 'claude-opus-5-6-20270101', effort: 'high', speed: null });
+  expect(fallbackModelDefault('claude', catalog.slice(0, 1))).toEqual({ model: 'claude-fable-5-1', effort: 'low' });
   expect(fallbackModelDefault('claude', [{ id: 'default', name: 'Default', default: true }])).toBeNull();
   expect(await store.prepareDraftChoice({ ...stale, model: 'missing-model' })).toBeNull();
   expect(store.error).toContain('missing-model');
+  call.mockRestore();
+});
+
+test('a device that never chose opens on Opus 5.6 at medium, and one that chose keeps its model and level', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  const account = store.accountsOf('claude')[0]!;
+  store.prefs = { ...store.prefs, providerId: 'claude', accountId: account.id, model: null, effort: null };
+  const start = { providerId: 'claude', model: 'claude-opus-5-6', effort: 'medium' };
+  expect(store.defaultChoice()).toMatchObject(start);
+  await store.probeModels('claude', account.id);
+  expect(store.defaultChoice()).toMatchObject(start);
+  // The default before Opus 5.6, saved by the last send of an earlier version.
+  const saved = { providerId: 'claude', accountId: account.id, model: 'claude-opus-5-5', effort: 'high', permissionMode: 'default' as const, speed: null };
+  store.remember(saved);
+  store.detach();
+  const { store: next, client } = await ready({ delayMs: 0 });
+  // Before the account's list is read, the composer names it and offers its levels.
+  expect(next.modelOf(saved)).toMatchObject({ name: 'Opus 5.5', effort: { levels: expect.arrayContaining([{ id: 'max', label: 'Max' }]) } });
+  await next.probeModels('claude', account.id);
+  expect(next.defaultChoice()).toMatchObject(saved);
+  expect(await next.prepareDraftChoice(saved)).toEqual(saved);
+  // Claude Code no longer lists it: the choice moves as a built-in one does and keeps its level.
+  const scale = (id: string, name: string): ModelInfo => ({ id, name, effort: { levels, default: 'medium' } });
+  const call = vi.spyOn(client, 'call').mockResolvedValue({ models: [scale('claude-sonnet-5-6', 'Sonnet 5.6'), scale('claude-opus-5-6', 'Opus 5.6')] } as never);
+  await next.probeModels('claude', account.id, true);
+  expect(next.defaultChoice()).toMatchObject({ model: 'claude-opus-5-6', effort: 'high' });
+  expect(await next.prepareDraftChoice(saved)).toEqual({ ...saved, model: 'claude-opus-5-6' });
+  expect(next.error).toBeNull();
+  expect(await next.prepareDraftChoice({ ...saved, model: 'claude/claude-opus-5-5' })).toEqual({ ...saved, model: 'claude-opus-5-6' });
+  // A level the new model lacks gives way to that model's own.
+  expect(await next.prepareDraftChoice({ ...saved, effort: 'max' })).toMatchObject({ model: 'claude-opus-5-6', effort: 'medium' });
+  // Medium was a pick on that model, also where the one taking over starts higher.
+  call.mockResolvedValue({ models: [{ ...scale('claude-opus-5-4', 'Opus 5.4'), effort: { levels, default: 'high' } }] } as never);
+  await next.probeModels('claude', account.id, true);
+  expect(await next.prepareDraftChoice({ ...saved, effort: 'medium' })).toMatchObject({ model: 'claude-opus-5-4', effort: 'medium' });
   call.mockRestore();
 });
 

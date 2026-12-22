@@ -1,4 +1,6 @@
 import type { ThreadId, Timestamp } from './ids';
+import type { ModelInfo } from './providers';
+import { newestOfLine } from './title-models';
 
 /**
  * The council (`docs/internals/council.md`), after Theo Browne's council skill
@@ -30,9 +32,25 @@ export const COUNCIL_LIMITS = {
 /**
  * One flagship per provider. The catalogue does not say which model of a
  * provider is its flagship, so the default is written here; `--models` replaces it.
+ * A model its provider does not list gives its seat away (`councilSeat`).
  */
-export const COUNCIL_DEFAULT_MODELS = ['claude/claude-opus-5-5', 'codex/gpt-6.3-astra:medium', 'antigravity/gemini-4-neon'] as const;
+export const COUNCIL_DEFAULT_MODELS = ['claude/claude-opus-5-6', 'codex/gpt-6.3-astra:medium', 'antigravity/gemini-4-neon'] as const;
 export const COUNCIL_DEFAULT_EFFORT = 'xhigh';
+
+/**
+ * The model that takes a default member's seat, out of what its provider lists:
+ * the model itself, else the newest of its line (`claude-opus-5-6` to
+ * `claude-opus-6`), else the provider's own default, else its first current
+ * model. Null when the provider names none: a bare `default` or `auto` row says
+ * nothing of what would sit. Only for a default member: one someone named is
+ * never replaced.
+ */
+export function councilSeat(model: string, listed: readonly Pick<ModelInfo, 'id' | 'default' | 'legacy'>[]): string | null {
+  const named = listed.filter(entry => !/^(?:default|auto)$/i.test(entry.id));
+  const current = named.filter(entry => !entry.legacy);
+  const seat = (rows: typeof named) => rows.find(entry => entry.id.toLowerCase() === model.toLowerCase())?.id ?? newestOfLine(rows, model);
+  return seat(current) ?? seat(named) ?? (named.find(entry => entry.default) ?? current[0])?.id ?? null;
+}
 
 /**
  * A member as `--models` writes it: `provider/model`, or `provider/model:effort`
@@ -244,9 +262,10 @@ export interface CouncilRpcMethods {
    * Starts a council from the thread `threadId` and returns at once. `models`
    * are `provider/model` routes of `boite delegate models`, one per member, each
    * with its own level as `provider/model:effort` or else `effort`; without them,
-   * `COUNCIL_DEFAULT_MODELS`. A provider may sit more than once; the same model
+   * `COUNCIL_DEFAULT_MODELS`, where a model its provider no longer lists gives
+   * its seat to `councilSeat`. A provider may sit more than once; the same model
    * at the same effort may not. A level written on a route that its model lacks
-   * refuses the council, as does a route that cannot run: a member is never
+   * refuses the council, as does a route that cannot run: a named member is never
    * replaced. `roles` gives a member, named as `models` writes it, a text of its
    * own beside the request.
    */

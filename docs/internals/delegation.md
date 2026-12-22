@@ -514,10 +514,11 @@ boite delegate resume
 ```
 
 `--model` takes `provider/model`, a bare model id (the parent's provider wins a
-tie) or a unique part of an id or name, such as `opus`. An ambiguous or
-unknown name is refused with the candidates. `--effort` must be one of the
-model's levels; without it the child keeps the parent's level on the same
-model, else the model's default. `--speed` names one of the model's speed tiers
+tie) or a unique part of an id or name, such as `opus`, which finds an older
+(`legacy`) model only when no current one has it. An ambiguous or unknown name
+is refused with the candidates. `--effort` must be one of the model's levels;
+without it the child keeps the parent's level on the same model, else the
+model's default. `--speed` names one of the model's speed tiers
 by id or by label, in any case: `fast` selects Claude's `fast` and the Codex
 tier whose id is `priority` and label "Fast". It applies to the model the child
 runs on, so it also works with `--profile` and with no `--model`, unless that
