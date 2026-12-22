@@ -3,6 +3,7 @@
 pub mod asked;
 mod check;
 pub mod experiments;
+pub mod there;
 
 use crate::{
     error::{Error, Result, refuse},
@@ -145,6 +146,7 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     tx.emit(&Updated(settings.clone()));
     tx.then(|app| app.reach.asked.notify_one());
     asked::changed(tx)?;
+    there::changed(tx, before, settings)?;
     threads::tidy(tx)?;
     let kept = |settings: &Settings| json!([settings.transcript_storage, settings.thread_deletion_retention_days]);
     if kept(settings) == kept(before) { Ok(()) } else { transcripts::chosen(tx, Duration::ZERO) }

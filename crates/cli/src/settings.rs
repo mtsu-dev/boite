@@ -42,7 +42,8 @@ pub async fn request(boite: Boite) -> Result<Said> {
     let (key, typed) = (boite.word(0, "a setting: boite settings lists them")?.into(), boite.rest(1, "a value")?);
     // A word that is no JSON is a text.
     let value = serde_json::from_str(&typed).unwrap_or(Value::String(typed));
-    ask(&boite, |asked| RequestParams { key: Some(key), value: Some(value), ..asked }).await
+    let machine = boite.args.text("--machine").map(str::to_string);
+    ask(&boite, |asked| RequestParams { key: Some(key), value: Some(value), machine, ..asked }).await
 }
 
 pub async fn open(boite: Boite) -> Result<Said> {
@@ -56,10 +57,14 @@ pub async fn open(boite: Boite) -> Result<Said> {
 async fn ask(boite: &Boite, about: impl FnOnce(RequestParams) -> RequestParams) -> Result<Said> {
     let reason = boite.args.text("--why").context("this needs --why \"<reason>\", which the user reads on the card")?;
     let (thread_id, reason) = (boite.thread()?, reason.into());
-    let asked = about(RequestParams { thread_id, reason, key: None, value: None, page: None, section: None });
+    let asked =
+        about(RequestParams { thread_id, reason, key: None, value: None, page: None, section: None, machine: None });
     let answer = boite.call::<Request>(asked).await?;
     let card = match &answer.setting {
-        SettingAsk::Change { key, value, previous, .. } => format!("change: {key} {previous} -> {value}"),
+        SettingAsk::Change { key, value, previous, machine, .. } => {
+            let place = machine.as_ref().map(|machine| format!(" on {}", machine.name)).unwrap_or_default();
+            format!("change: {key} {previous} -> {value}{place}")
+        }
         SettingAsk::Open { page, section } => {
             let section = section.as_ref().map(|section| format!("#{section}")).unwrap_or_default();
             format!("card: opens Settings at {page}{section}")

@@ -2,20 +2,25 @@
 //!
 //! The card is a question like those of `boite ask`, about a [setting](SettingAsk). It changes nothing: the person
 //! does, there or on the page of the setting, and either is `settings.set`. The card closes by itself once the setting
-//! is not what it was when the agent asked.
+//! is not what it was when the agent asked. It may be one of [another machine](there) of the group.
 
-use super::{check, experiments, settings};
+use super::{
+    check, experiments, settings,
+    there::{self, Stand},
+};
 use crate::{
     asks::{self, Draw},
     error::{Error, Result, refuse},
+    group::Member,
     mochis,
-    router::Routes,
+    router::{Ctx, Routes},
     store::{Db, Tx},
 };
 use api::{
     ThreadId,
     questions::{QuestionAnswer, QuestionOption},
     settings::{Read, Readable, Reading, Request, RequestParams, Requested, SettingAsk},
+    team::Machine,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -97,7 +102,7 @@ pub fn routes(routes: &mut Routes) {
         };
         Ok(Reading { app: None, settings: askable().map(readable).collect() })
     });
-    routes.write::<Request>(request);
+    routes.call::<Request, _>(request);
 }
 
 /// Those that this build has.
@@ -119,14 +124,26 @@ fn value(values: &Map<String, Value>, key: &str) -> Value {
     }
 }
 
-fn request(tx: &mut Tx, asked: RequestParams) -> Result<Requested> {
+async fn request(ctx: Ctx, asked: RequestParams) -> Result<Requested> {
+    let there = match &asked.machine {
+        Some(machine) => Some(there::ask(ctx.app, machine, asked.key.as_deref()).await?),
+        None => None,
+    };
+    let card = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| draw(tx, asked, there.as_ref()))?;
+    if let (Some((there, _)), SettingAsk::Change { key, .. }) = (there, &card.setting) {
+        there::look_again(ctx.app, there, key.clone());
+    }
+    Ok(card)
+}
+
+fn draw(tx: &mut Tx, asked: RequestParams, there: Option<&(Member, Stand)>) -> Result<Requested> {
     const LONGEST: usize = 500;
     let reason = asked.reason.trim();
     if reason.is_empty() || reason.chars().count() > LONGEST {
         refuse!("The reason has 1 to {LONGEST} characters.");
     }
     let setting = match (asked.key, asked.value, asked.page) {
-        (Some(key), Some(value), None) => change(tx, asked.thread_id, &key, value)?,
+        (Some(key), Some(value), None) => change(tx, asked.thread_id, &key, value, there)?,
         (None, None, Some(page)) => open(page, asked.section)?,
         _ => return Err(Error::Invalid("settings.request: it takes a key and a value, or a page".into())),
     };
@@ -146,7 +163,13 @@ fn request(tx: &mut Tx, asked: RequestParams) -> Result<Requested> {
     Ok(Requested { question_id: asks::draw(tx, asked.thread_id, card)?, setting })
 }
 
-fn change(db: &Db, thread: ThreadId, asked: &str, wanted: Value) -> Result<SettingAsk> {
+fn change(
+    db: &Db,
+    thread: ThreadId,
+    asked: &str,
+    wanted: Value,
+    there: Option<&(Member, Stand)>,
+) -> Result<SettingAsk> {
     // An app calls the switch of an experiment by another name.
     let name = asked.strip_prefix("experiment.").map_or_else(|| asked.into(), in_one_word);
     let Some(&(key, page, section, sensitive)) = askable().find(|(key, ..)| *key == name) else {
@@ -154,16 +177,29 @@ fn change(db: &Db, thread: ThreadId, asked: &str, wanted: Value) -> Result<Setti
         refuse!("{asked} is not a setting an agent may ask about. Those are {}.", keys.join(", "));
     };
     let wanted = check::read(&Map::from_iter([(key.into(), wanted)])).map_err(|wrong| Error::Invalid(wrong.message))?;
-    let (wanted, previous) = (value(&values(&wanted)?, key), value(&values(&settings(db)?)?, key));
+    let wanted = value(&values(&wanted)?, key);
+    let previous = match there {
+        Some((_, stand)) => json!(stand.value),
+        None => value(&values(&settings(db)?)?, key),
+    };
+    let machine = there.map(|(there, _)| there::machine(there));
+    let place = on(machine.as_ref());
     if wanted == previous {
-        refuse!("{key} is already {previous}.");
+        refuse!("{key} is already {previous}{place}.");
     }
-    let is_same = |setting: &SettingAsk| matches!(setting, SettingAsk::Change { key: open, .. } if open == key);
+    let is_same = |setting: &SettingAsk| match setting {
+        SettingAsk::Change { key: open, machine: at, .. } => open == key && *at == machine,
+        _ => false,
+    };
     if asks::questions(db, Some(thread))?.iter().filter_map(|open| open.setting.as_ref()).any(is_same) {
-        refuse!("A card about {key} already waits in this conversation.");
+        refuse!("A card about {key}{place} already waits in this conversation.");
     }
     let [key, page, section] = [key, page, section].map(String::from);
-    Ok(SettingAsk::Change { key, value: wanted, previous, page, section, sensitive })
+    Ok(SettingAsk::Change { key, value: wanted, previous, page, section, sensitive, machine })
+}
+
+fn on(machine: Option<&Machine>) -> String {
+    machine.map(|machine| format!(" on {}", machine.name)).unwrap_or_default()
 }
 
 /// `device-stream` is `deviceStream`.
@@ -191,10 +227,19 @@ fn open(page: String, section: Option<String>) -> Result<SettingAsk> {
 /// The settings changed. Closes the cards about one that is not what it was.
 pub fn changed(tx: &mut Tx) -> Result<()> {
     let values = values(&settings(tx)?)?;
+    close(tx, None, |key| Some(value(&values, key)))
+}
+
+/// Closes the cards about the settings of one machine, which is this one if there is none, that are not what they were.
+pub fn close(tx: &mut Tx, of: Option<&str>, now: impl Fn(&str) -> Option<Value>) -> Result<()> {
     for question in asks::questions(tx, None)? {
-        let Some(SettingAsk::Change { key, value: wanted, previous, .. }) = &question.setting else { continue };
-        let now = value(&values, key);
-        if now != *previous {
+        let Some(SettingAsk::Change { key, value: wanted, previous, machine, .. }) = &question.setting else {
+            continue;
+        };
+        if machine.as_ref().map(|machine| &*machine.core_id) != of {
+            continue;
+        }
+        if let Some(now) = now(key).filter(|now| now != previous) {
             let outcome = if now == *wanted { "applied" } else { "changed" };
             let answer = QuestionAnswer { option_ids: vec![outcome.into()], text: None, value: Some(now) };
             asks::answer_alone(tx, question.id, answer)?;
@@ -208,11 +253,14 @@ pub fn words(setting: &SettingAsk, answer: &QuestionAnswer) -> String {
     let outcome = answer.option_ids.first().map_or("refuse", String::as_str);
     let now = answer.value.as_ref().unwrap_or(&Value::Null);
     match setting {
-        SettingAsk::Change { key, value, previous, .. } => match outcome {
-            "applied" => format!("applied: {key} is now {now}"),
-            "changed" => format!("changed: the user set {key} to {now}, not {value}"),
-            _ => format!("refused: {key} stays {previous}"),
-        },
+        SettingAsk::Change { key, value, previous, machine, .. } => {
+            let place = on(machine.as_ref());
+            match outcome {
+                "applied" => format!("applied: {key} is now {now}{place}"),
+                "changed" => format!("changed: the user set {key} to {now}{place}, not {value}"),
+                _ => format!("refused: {key} stays {previous}{place}"),
+            }
+        }
         SettingAsk::Open { page, section } => {
             let place = section.as_ref().map_or_else(|| page.clone(), |section| format!("{page}#{section}"));
             if outcome == "open" {

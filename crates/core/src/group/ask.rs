@@ -19,6 +19,7 @@ use crate::{
     moves::{self, parcel},
     policy,
     server::{Body, reply, whole},
+    settings::there,
     talk::{abroad, read::Query},
     team::far::{here, news, threads, wire},
     token, web,
@@ -138,6 +139,11 @@ operations! {
     MoveMochi = "bot.move", parcel::Parcel => parcel::Answer, moves::hear_mochi;
     /// Those, ahead of it.
     MochiFiles = "bot.move.files", parcel::Files => parcel::Held, moves::files;
+
+    /// How a setting stands there that an agent asks about.
+    SettingRead = "setting.read", there::Which => there::Stand, there::read;
+    /// It changed there.
+    SettingChanged = "setting.changed", there::Stand => serde_json::Value, there::heard;
 }
 
 /// The list as it is after that, or that whoever answers just learnt it is out.
