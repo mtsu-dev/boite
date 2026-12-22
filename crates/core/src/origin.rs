@@ -1,7 +1,7 @@
 //! The app a person writes in. Each prompt keeps it, and the agent is told when it changes: "this screen" is not the
 //! same one on a phone.
 
-use crate::{Caller, brain, error::Result, server::hostname, store::Tx};
+use crate::{Caller, brain, error::Result, server::machine_name, store::Tx};
 use api::{
     composer::Value,
     core::Named,
@@ -19,7 +19,7 @@ pub fn of(caller: Caller, client: &Named, near: bool) -> Option<SentFrom> {
     let is_app = matches!(&*client.name, "shell" | "pwa") && !matches!(caller, Caller::Agent(_));
     let said = client.device.as_deref().map(|device| device.replace(char::is_control, "").trim().to_string());
     let named = said.filter(|device| (1..=LONGEST).contains(&device.chars().count()));
-    let device = named.or_else(|| (client.name == "shell" && near).then(hostname));
+    let device = named.or_else(|| (client.name == "shell" && near).then(machine_name));
     is_app.then(|| SentFrom { client: client.name.clone(), device, language: None })
 }
 

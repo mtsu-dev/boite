@@ -201,7 +201,7 @@ async fn snapshot(app: &'static App) -> Result<MachineSnapshot> {
     let disks = machine::disks().into_iter();
     Ok(MachineSnapshot {
         sampled_at: Time::now(),
-        hostname: server::hostname(),
+        hostname: server::machine_name(),
         os: OS.into(),
         os_label: machine::label(),
         cpu: Processor {

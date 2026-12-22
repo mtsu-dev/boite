@@ -192,7 +192,7 @@ async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Star
             protocol_version: PROTOCOL,
             features: features(),
             core_id: app.keys.id.clone(),
-            hostname: hostname(),
+            hostname: machine_name(),
             os: env::consts::OS.into(),
             channel: app.channel.clone(),
             pid: process::id(),
@@ -252,6 +252,14 @@ fn features() -> Map<String, serde_json::Value> {
         "deviceKeys",
         "settingsHome",
         "botsHome",
+        "botMove",
+        "botMoveQueue",
+        "botMoveBrain",
+        "threadMachineMove",
+        "messageSearch",
+        "deviceProjects",
+        "deviceAgentSettings",
+        "boiteInstructions",
     ]
     .into_iter()
     .map(|name| (name.to_string(), true.into()))
@@ -283,6 +291,16 @@ pub(crate) fn write_private(path: &Path, content: &[u8]) -> Result<()> {
     Ok(fs::rename(&draft, path)?)
 }
 
+/// What the apps and the other machines call this one: as its owner named it, else as its host is called.
+pub fn machine_name() -> String {
+    let given = env::var("BOITE_MACHINE_NAME").unwrap_or_default();
+    match given.trim() {
+        "" => hostname(),
+        given => given.chars().take(100).collect(),
+    }
+}
+
+/// What the network calls this machine.
 pub fn hostname() -> String {
     let name = env::var("COMPUTERNAME").ok().or_else(|| fs::read_to_string("/etc/hostname").ok());
     name.map_or_else(|| "this machine".into(), |name| name.trim().into())
@@ -458,9 +476,7 @@ impl Server {
         }
         let reach = &self.app.reach;
         let here = |name: &str| {
-            LOOPBACK.contains(&name)
-                || reach.has(name)
-                || reach.is_open() && name.eq_ignore_ascii_case(&self.info.hostname)
+            LOOPBACK.contains(&name) || reach.has(name) || reach.is_open() && name.eq_ignore_ascii_case(&hostname())
         };
         let port = format!(":{}", self.info.endpoint.port);
         let name = origin.strip_prefix("http://").and_then(|site| site.strip_suffix(&port));
