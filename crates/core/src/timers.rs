@@ -6,7 +6,7 @@
 use crate::{
     App, attachments,
     error::{Error, Result, log},
-    snooze,
+    pulls, snooze,
     store::Tx,
     threads, turns, worktrees,
 };
@@ -39,6 +39,10 @@ pub enum Timer {
     Worktree(ThreadId),
     /// Some files were sent long ago, and maybe for nothing.
     Files,
+    /// A pull request that somebody watches is read again.
+    Pull(String),
+    /// All that a conversation linked is merged or closed: its agent says whether it is done.
+    Settled(ThreadId),
 }
 
 impl Timer {
@@ -55,6 +59,8 @@ impl Timer {
                 Ok(())
             }
             Self::Files => attachments::review(tx),
+            Self::Pull(url) => pulls::due(tx, url),
+            Self::Settled(thread) => pulls::settled(tx, thread),
         }
     }
 }

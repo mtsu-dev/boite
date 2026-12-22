@@ -20,10 +20,12 @@ CREATE TABLE threads (
   parent   TEXT    AS (data ->> 'parentThreadId'),
   archived INTEGER AS (data ->> 'archived'),
   updated  INTEGER AS (data ->> 'updatedAt'),
-  done     INTEGER AS (data ->> 'doneAt')
+  done     INTEGER AS (data ->> 'doneAt'),
+  watching INTEGER AS (json_array_length(data, '$.pullRequestWatches'))
 );
 CREATE INDEX threads_shown ON threads (updated) WHERE NOT archived;
 CREATE INDEX threads_done ON threads (done) WHERE done > 0;
+CREATE INDEX threads_watching ON threads (watching) WHERE watching > 0;
 -- What the row of a project counts.
 CREATE INDEX threads_archived ON threads (project) WHERE archived;
 CREATE INDEX threads_parent ON threads (parent) WHERE parent IS NOT NULL;

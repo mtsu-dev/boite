@@ -15,7 +15,8 @@ use api::{
         Categories, CategoriesChanged, Category, CategoryParams, Drafts, Folder, Icon, IconImage, List, ListFiles,
         Look, Looked, OrderCategories, OrderParams, Project, ProjectIcon, ProjectKind, ProjectParams, RefreshIcon,
         Remove, RemoveCategory, Removed, Rename, RenameCategory, RenameCategoryParams, RenameParams,
-        SetAutoRemoveWorktrees, SetCategory, SetCategoryParams, SetWorktreeDefault, SwitchParams, Updated,
+        SetAutoArchiveMergedPr, SetAutoRemoveWorktrees, SetCategory, SetCategoryParams, SetWorktreeDefault,
+        SwitchParams, Updated,
     },
     threads::ArchiveParams as ArchiveThread,
 };
@@ -80,6 +81,9 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<SetAutoRemoveWorktrees>(|tx, SwitchParams { project_id, enabled }| {
         edit(tx, project_id, |project| project.auto_remove_worktrees = Some(enabled))
     });
+    routes.write::<SetAutoArchiveMergedPr>(|tx, SwitchParams { project_id, enabled }| {
+        edit(tx, project_id, |project| project.auto_archive_merged_pr = Some(enabled))
+    });
     routes.call::<Look, _>(|ctx, ProjectParams { project_id }| async move {
         spawn_blocking(move || look_again(ctx.app, project_id)).await?
     });
@@ -122,7 +126,14 @@ fn put_away(db: &Db, one: Option<ProjectId>) -> Result<HashMap<ProjectId, PutAwa
 /// A project as the clients receive it.
 fn shown(project: Project, (archived, done, last): PutAway) -> Project {
     let some = |count| Some(count).filter(|count| *count > 0);
-    Project { archived_threads: some(archived), done_threads: some(done), archived_activity_at: last, ..project }
+    Project {
+        // The app shows the switch only for a core that says how it stands.
+        auto_archive_merged_pr: Some(project.auto_archive_merged_pr.unwrap_or(true)),
+        archived_threads: some(archived),
+        done_threads: some(done),
+        archived_activity_at: last,
+        ..project
+    }
 }
 
 fn list(db: &Db) -> Result<Vec<Project>> {
@@ -252,6 +263,7 @@ fn register(ctx: Ctx, folder: &Path, name: Option<String>, kind: Option<ProjectK
             archived: None,
             worktree_default: None,
             auto_remove_worktrees: None,
+            auto_archive_merged_pr: None,
             icon: None,
             category: None,
             archived_threads: None,

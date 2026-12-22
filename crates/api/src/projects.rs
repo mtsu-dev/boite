@@ -31,6 +31,9 @@ pub struct Project {
     /// The worktree of a conversation that is over goes once nothing in it would be lost. On unless turned off.
     #[serde(default, skip_serializing_if = "none")]
     pub auto_remove_worktrees: Option<bool>,
+    /// The agent of a conversation whose pull requests are all merged is asked whether it is done. On unless turned off.
+    #[serde(default, skip_serializing_if = "none")]
+    pub auto_archive_merged_pr: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub icon: Option<ProjectIcon>,
     #[serde(default, skip_serializing_if = "none")]
@@ -77,6 +80,7 @@ methods! {
     Archive = "projects.archive" (ArchiveParams) -> Project, DEVICE;
     SetWorktreeDefault = "projects.setWorktreeDefault" (SwitchParams) -> Project, OWNER;
     SetAutoRemoveWorktrees = "projects.setAutoRemoveWorktrees" (SwitchParams) -> Project, OWNER;
+    SetAutoArchiveMergedPr = "projects.setAutoArchiveMergedPr" (SwitchParams) -> Project, OWNER;
     /// Looks at its folder again.
     Look = "projects.git" (ProjectParams) -> Looked, DEVICE;
     /// The folders of the machine, to choose a project among them.

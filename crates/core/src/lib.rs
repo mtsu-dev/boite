@@ -29,6 +29,7 @@ mod limits;
 mod messages;
 mod projects;
 mod providers;
+mod pulls;
 mod push;
 mod resources;
 mod router;
@@ -45,6 +46,7 @@ mod terminals;
 mod threads;
 mod tickets;
 mod timers;
+mod todos;
 mod token;
 mod turns;
 mod web;
@@ -96,6 +98,8 @@ pub struct App {
     /// The state of a repository and the files of a project, for as long as somebody asks.
     statuses: Shared<PathBuf, GitStatus>,
     names: Shared<PathBuf, Arc<Names>>,
+    /// What GitHub said last.
+    pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
     /// Rung when a [timer](timers) is set.
@@ -131,6 +135,7 @@ impl App {
             tickets: Mutex::default(),
             statuses: Shared::default(),
             names: Shared::default(),
+            pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
             timers: Notify::new(),
             news: Notify::new(),
@@ -166,6 +171,7 @@ fn routes() -> Routes {
     messages::routes(&mut routes);
     projects::routes(&mut routes);
     providers::routes(&mut routes);
+    pulls::routes(&mut routes);
     push::routes(&mut routes);
     resources::routes(&mut routes);
     search::routes(&mut routes);
@@ -173,6 +179,7 @@ fn routes() -> Routes {
     tasks::routes(&mut routes);
     terminals::routes(&mut routes);
     threads::routes(&mut routes);
+    todos::routes(&mut routes);
     turns::routes(&mut routes);
     worktrees::routes(&mut routes);
     routes

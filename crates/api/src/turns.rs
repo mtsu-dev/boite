@@ -87,6 +87,9 @@ pub enum Operation {
     Background,
     /// It goes on with a turn that was cut.
     Resume,
+    /// Something changed on a pull request it watches, or all of them are merged.
+    #[serde(rename = "pull-request")]
+    PullRequest,
 }
 
 /// What the core will try again by itself, and when.

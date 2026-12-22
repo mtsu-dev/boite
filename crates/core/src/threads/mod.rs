@@ -258,6 +258,7 @@ fn add(tx: &mut Tx, asked: CreateParams, cwd: String, own: Option<&Made>) -> Res
         retry: None,
         recovery: None,
         background_work: None,
+        pull_request_watches: vec![],
         last_user_message_at: None,
         created_at: tx.now,
         updated_at: tx.now,
@@ -372,7 +373,7 @@ fn stats(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<StatsA
     })
 }
 
-fn is_busy(db: &Db, thread: ThreadId) -> Result<bool> {
+pub fn is_busy(db: &Db, thread: ThreadId) -> Result<bool> {
     let turns =
         db.one::<bool>("SELECT count(*) FROM turns WHERE thread = ?1 AND status IN ('queued', 'running')", [thread])?;
     Ok(turns == Some(true))

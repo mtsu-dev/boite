@@ -4,7 +4,9 @@ mod args;
 mod ask;
 mod commands;
 mod place;
+mod pulls;
 mod threads;
+mod todos;
 
 use anyhow::{Context, Result, bail};
 use std::{

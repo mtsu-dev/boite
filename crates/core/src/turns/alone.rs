@@ -30,6 +30,12 @@ pub fn add(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, la
     Ok(turn)
 }
 
+/// Has an agent go on when nothing else runs.
+pub fn go_on(tx: &mut Tx, thread: ThreadId, operation: Operation, text: String, label: &str) -> Result<()> {
+    add(tx, thread, operation, text, label)?;
+    pump(tx, thread)
+}
+
 /// The agent has started a turn by itself. One that it was about to be given waits behind it.
 pub fn begun(tx: &mut Tx, thread: ThreadId, text: String, label: Option<String>) -> Result<TurnId> {
     for turn in active(tx, thread)?.iter().filter(|turn| turn.status == TurnStatus::Running) {
@@ -72,6 +78,5 @@ pub fn wake(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         prompt
     };
     tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
-    add(tx, thread, Operation::Background, text, "Scheduled wake")?;
-    pump(tx, thread)
+    go_on(tx, thread, Operation::Background, text, "Scheduled wake")
 }

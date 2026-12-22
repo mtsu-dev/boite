@@ -7,7 +7,7 @@
 //! What can go on later is told to [`resume`].
 
 use super::{active, add, compact, new_turn, pump, resume};
-use crate::{accounts::set_status, asks, checkpoints, error::Result, messages, push, store::Tx};
+use crate::{accounts::set_status, asks, checkpoints, error::Result, messages, pulls, push, store::Tx};
 use agents::{Failure, Outcome};
 use api::{
     Audience, ThreadId, TurnId,
@@ -123,7 +123,8 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         thread.open_questions = 0;
         thread.unread = !seen;
     })?;
-    pump(tx, thread)
+    pump(tx, thread)?;
+    pulls::rested(tx, thread)
 }
 
 /// What a person added and no agent heard is said in turns of its own.

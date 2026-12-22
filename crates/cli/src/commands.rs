@@ -1,7 +1,7 @@
 //! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
 //! [`COMMANDS`], which also is the help.
 
-use crate::{args::Args, ask, place, threads};
+use crate::{args::Args, ask, place, pulls, threads, todos};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
 use client::Client;
@@ -43,6 +43,21 @@ const COMMANDS: &[Command] = commands! {
     "thread done" "<id>" [] threads::done, "put a thread that is not at work away (owner only)";
     "ask" "<question> [option ...] [--multiple]" ["--multiple"] ask::ask, "ask while you work: the answer arrives as a message";
     "ask list" "" [] ask::list, "the questions of this thread that wait";
+    "pr" "[list|refresh]" [] pulls::list, "the linked pull requests of this thread, read again with refresh";
+    "pr link" "<url>" [] pulls::link, "attach a pull request; does not change GitHub";
+    "pr unlink" "<url>" [] pulls::unlink, "detach one; does not change GitHub";
+    "pr watch" "[url|number]" [] pulls::watch, "wake on checks, reviews, comments, conflicts or queue removal; end your turn";
+    "pr unwatch" "[url|number]" [] pulls::unwatch, "stop one watch, or all of this thread";
+    "pr review" "<url>" [] pulls::review, "checks, comments and reviews of a linked one (owner only)";
+    "task" "[list]" [] todos::tasks, "your task list";
+    "task add" "<text>" [] todos::add_task, "add a task (id t1, t2, ...)";
+    "task start" "<id>" [] todos::start, "you work on it now";
+    "task done" "<id>" [] todos::done, "it is done";
+    "task remove" "<id>" [] todos::remove, "drop a task";
+    "task clear" "" [] todos::clear, "drop every task";
+    "todo" "[list]" [] todos::list, "the cards of this project";
+    "todo add" "<text>" [] todos::add, "add a card for the user";
+    "todo claim" "<id>" [] todos::claim, "mark a card finished, awaiting the user";
     "settings" "[key]" [] place::settings, "the settings of Boite and their values (owner only)";
     "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
 };

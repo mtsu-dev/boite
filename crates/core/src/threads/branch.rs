@@ -248,6 +248,7 @@ fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thre
         retry: None,
         recovery: None,
         background_work: None,
+        pull_request_watches: vec![],
         created_at: tx.now,
         updated_at: tx.now,
         ..source

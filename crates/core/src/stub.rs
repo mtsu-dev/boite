@@ -50,7 +50,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("secrets.held", r#"{"held":[]}"#),
     ("secrets.pending", "[]"),
     ("sharedProjects.list", "[]"),
-    ("threads.pullRequest", "null"),
     ("workflows.list", "[]"),
     ("workflows.templates.list", "[]"),
 ];
@@ -70,7 +69,6 @@ pub const THREAD: &str = concat!(
     r#","pendingAnswers":[]"#,
     r#","subagentQuestions":[]"#,
     r#","activityControls":null"#,
-    r#","pullRequestWatches":[]"#,
     "}"
 );
 

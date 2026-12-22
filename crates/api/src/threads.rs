@@ -11,6 +11,7 @@ use crate::{
     messages::Message,
     none,
     permissions::Permission,
+    pulls::PullRequestWatch,
     questions::Question,
     turns::{Recovery, Retry, Turn},
     worktrees::{FolderGone, Start, WorktreeRemoved},
@@ -89,6 +90,9 @@ pub struct Thread {
     /// What its agent left running.
     #[serde(default)]
     pub background_work: Option<BackgroundWork>,
+    /// The pull requests that will wake its agent.
+    #[serde(default)]
+    pub pull_request_watches: Vec<PullRequestWatch>,
     #[serde(default)]
     pub last_user_message_at: Option<Time>,
     pub created_at: Time,

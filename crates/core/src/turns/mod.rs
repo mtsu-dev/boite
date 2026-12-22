@@ -11,7 +11,7 @@ mod resume;
 mod run;
 mod session;
 
-pub use alone::wake;
+pub use alone::{go_on, wake};
 pub use compact::due as compact_if_full;
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_limits};
@@ -25,6 +25,7 @@ use crate::{
     error::{Result, log, refuse},
     messages,
     providers::models,
+    pulls,
     router::Routes,
     snooze,
     store::{Db, Row, Tx},
@@ -241,6 +242,7 @@ fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
 fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
     let turns = active(tx, thread_id)?;
     if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
+        pulls::stop(tx, thread_id)?;
         stop(tx, turn)?;
         return Ok(Stopped { stopped: true });
     }
@@ -261,6 +263,7 @@ fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
 /// Ends what goes on in a conversation without a turn.
 fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let Thread { background_work, wake, .. } = tx.get(thread)?;
+    let watched = pulls::stop(tx, thread)?;
     if background_work.is_some() {
         tell(tx, thread, &Command::Interrupt)?;
     }
@@ -268,10 +271,11 @@ fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
         tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
     }
     let cancelled = resume::cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
-    Ok(cancelled || background_work.is_some() || wake.is_some())
+    Ok(cancelled || watched || background_work.is_some() || wake.is_some())
 }
 
 pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    pulls::stop(tx, thread)?;
     // Nobody is left to say these to, and no turn is to be made of them.
     tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
     // The ones that wait first, or the end of the one that runs would start them.
@@ -351,7 +355,7 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
 fn opening(tx: &Tx, turn: &Turn) -> Result<Command> {
     match turn.execution.operation {
         Some(Operation::Compact) => Ok(Command::Compact),
-        Some(Operation::Background | Operation::Resume) | None => {
+        Some(Operation::Background | Operation::Resume | Operation::PullRequest) | None => {
             let (text, attachments) = messages::prompt(tx, turn.id)?;
             Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx, attachments)?, added: None }))
         }
