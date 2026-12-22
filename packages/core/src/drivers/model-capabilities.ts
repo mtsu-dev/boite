@@ -118,7 +118,7 @@ function mediaOf(row: Row): MediaInput[] | undefined {
 }
 
 /** The first version of each family Claude Code starts at `medium`; the ones before start at `high`. */
-const CLAUDE_MEDIUM_SINCE: Readonly<Record<string, readonly [number, number]>> = { opus: [5, 5], sonnet: [5, 5], fable: [5, 2] };
+const CLAUDE_MEDIUM_SINCE: Readonly<Record<string, readonly [number, number]>> = { opus: [5, 5], sonnet: [5, 5], fable: [5, 2], haiku: [5, 5] };
 
 /**
  * The levels a Claude model starts on when its row announces none, best first.
@@ -127,7 +127,7 @@ const CLAUDE_MEDIUM_SINCE: Readonly<Record<string, readonly [number, number]>> =
  * alone started at `xhigh` there and stays at `high` here.
  */
 function claudeStartLevels(id: unknown): string[] {
-  const [, family, major, minor] = /(opus|sonnet|fable)-(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/i.exec(String(id)) ?? [];
+  const [, family, major, minor] = /(opus|sonnet|fable|haiku)-(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/i.exec(String(id)) ?? [];
   const since = CLAUDE_MEDIUM_SINCE[family?.toLowerCase() ?? ''];
   const before = since !== undefined && (Number(major) - since[0] || Number(minor ?? 0) - since[1]) < 0;
   return before ? ['high', 'medium'] : ['medium', 'high'];

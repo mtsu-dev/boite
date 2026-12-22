@@ -654,7 +654,7 @@ test('a Claude model starts where Claude Code starts it, unless its row announce
   for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5',
     'claude/claude-opus-5-6', 'claude-opus-5-6[1m]', 'claude-opus-5.6', 'claude-opus-6', 'claude-next', 'opus']) expect([id, start(id)]).toEqual([id, 'medium']);
   for (const id of ['claude-opus-5-4', 'claude-opus-5', 'claude-opus-4-20250514', 'claude-opus-4-1-20250805', 'claude-sonnet-5', 'claude-sonnet-4-6',
-    'claude-fable-5-1', 'claude-fable-5']) expect([id, start(id)]).toEqual([id, 'high']);
+    'claude-fable-5-1', 'claude-fable-5', 'claude-haiku-4-5-20251001']) expect([id, start(id)]).toEqual([id, 'high']);
   expect(start('claude-opus-5-6', { defaultReasoningEffort: 'xhigh' })).toBe('xhigh');
   expect(start('claude-opus-5-6', { capabilities: { effort: { default: 'high' } } })).toBe('high');
   expect(start('claude-opus-5-6', { reasoning_efforts: [{ id: 'low' }, { id: 'high', default: true }] }, undefined)).toBe('high');

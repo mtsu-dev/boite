@@ -298,6 +298,7 @@ test('a device that never chose opens on Opus 5.6 at medium, and one that chose 
   expect(next.defaultChoice()).toMatchObject({ model: 'claude-opus-5-6', effort: 'high' });
   expect(await next.prepareDraftChoice(saved)).toEqual({ ...saved, model: 'claude-opus-5-6' });
   expect(next.error).toBeNull();
+  expect(await next.prepareDraftChoice({ ...saved, model: 'claude/claude-opus-5-5' })).toEqual({ ...saved, model: 'claude-opus-5-6' });
   // A level the new model lacks gives way to that model's own.
   expect(await next.prepareDraftChoice({ ...saved, effort: 'max' })).toMatchObject({ model: 'claude-opus-5-6', effort: 'medium' });
   // Medium was a pick on that model, also where the one taking over starts higher.

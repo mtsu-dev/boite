@@ -781,12 +781,13 @@ export class Models {
     const selected = this.#resolve(choice.providerId, catalog ?? this.modelsOf(choice.providerId, choice.accountId), choice.model, choice.effort);
     if (selected && selected.model.id !== choice.model) return { ...choice, model: selected.model.id, effort: selected.effort };
     const builtIn = INITIAL_MODEL_DEFAULTS[choice.providerId];
-    if (!choice.model || (choice.model !== builtIn?.model && !FORMER_BUILT_IN_MODELS[choice.providerId]?.some(model => model.id === choice.model))) return choice;
+    const saved = choice.model && providerNativeId(choice.providerId, choice.model);
+    if (!saved || (saved !== builtIn?.model && !FORMER_BUILT_IN_MODELS[choice.providerId]?.some(model => model.id === saved))) return choice;
     const offered = catalog ?? this.probedModels[probeKey(choice.providerId, choice.accountId)];
     if (!offered || offered.some((model) => model.id === choice.model)) return choice;
-    const fallback = fallbackModelDefault(choice.providerId, offered, choice.model);
+    const fallback = fallbackModelDefault(choice.providerId, offered, saved);
     if (!fallback) return choice;
-    const held = (choice.model !== builtIn?.model || choice.effort !== builtIn.effort) && offered.find(model => model.id === fallback.model)?.effort?.levels.some(level => level.id === choice.effort);
+    const held = (saved !== builtIn?.model || choice.effort !== builtIn.effort) && offered.find(model => model.id === fallback.model)?.effort?.levels.some(level => level.id === choice.effort);
     return { ...choice, model: fallback.model, effort: held ? choice.effort : fallback.effort, speed: null };
   }
 
