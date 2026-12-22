@@ -15,6 +15,7 @@ use crate::{
     router::{Ctx, Routes},
     store::{Db, Tx, View},
     tickets::{self, Given},
+    words,
 };
 use api::{
     MessageId, ThreadId, TurnId,
@@ -81,7 +82,7 @@ fn copied(app: &'static App, cwd: &Path, path: &str, most: u64) -> Result<(Strin
         refuse!("{path} is not a file.");
     }
     let name = found.relative.rsplit('/').next().unwrap_or_default().to_string();
-    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension).to_lowercase();
+    let extension = words::extension(&name);
     let mut mime = files::mime(&extension);
     if mime == "application/pdf" {
         let mut start = vec![];
@@ -126,10 +127,16 @@ pub fn last_turn(db: &Db, thread: ThreadId) -> Result<TurnId> {
     }
 }
 
-fn say(tx: &mut Tx, thread: ThreadId, turn: TurnId, parts: &[Part]) -> Result<Message> {
-    if tx.get::<Thread>(thread)?.archived {
+/// Nothing is published in a conversation that is put away.
+fn in_use(db: &Db, thread: ThreadId) -> Result<()> {
+    if db.get::<Thread>(thread)?.archived {
         refuse!("This conversation is put away. Bring it back first.");
     }
+    Ok(())
+}
+
+fn say(tx: &mut Tx, thread: ThreadId, turn: TurnId, parts: &[Part]) -> Result<Message> {
+    in_use(tx, thread)?;
     let (id, state) = (MessageId::new(), MessageState::Complete);
     let head = Head { id, thread_id: thread, turn_id: turn, role: Role::Assistant, state, created_at: tx.now };
     messages::publish(tx, head, parts)
@@ -144,7 +151,7 @@ async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
         let mime_type = given.mime.clone();
         let url = if asked.copy.ticket == Some(false) {
             let Given { path, mime, .. } = given;
-            format!("data:{mime};base64,{}", files::base64(&fs::read(path)?))
+            words::data_url(mime, &fs::read(path)?)
         } else {
             // A small copy is what it was: one address does for as long as somebody asks. Each frame of a page has its
             // own, without which it would not load again.

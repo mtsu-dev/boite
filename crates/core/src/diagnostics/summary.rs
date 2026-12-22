@@ -1,0 +1,166 @@
+//! What the lines of a time come to: how many there are, the problems, the conversations they are about, and the machine.
+
+use super::reach;
+use crate::{
+    App, error::Result, logs, providers::Provider, router::Ctx, settings::settings, store::View, threads, veil::Veil,
+    words,
+};
+use api::{
+    ThreadId, Time,
+    logs::{Data, Environment, Installed, Level, Mentioned, Record, Summary, SummaryParams, Trouble},
+    projects::Project,
+    threads::Thread,
+};
+use host::machine;
+use serde_json::Value;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap, HashSet},
+    env::consts::{ARCH, OS},
+    process,
+    sync::Arc,
+    thread::available_parallelism,
+    time::Duration,
+};
+use tokio::task::spawn_blocking;
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The lines of a time as anybody may read them, the newest first, and what they come to.
+pub struct Told {
+    pub records: Vec<Record>,
+    pub summary: Summary,
+}
+
+impl Told {
+    pub async fn of(ctx: Ctx, asked: SummaryParams, focus: Option<ThreadId>, limit: usize) -> Result<Self> {
+        let app = ctx.app;
+        let since = asked.since.unwrap_or(Time(Time::now().0 - DAY.as_millis() as i64));
+        let (veil, family) = app.read(|view| {
+            let family = reach(view, ctx.caller, asked.thread_id)?;
+            let focus = focus.filter(|_| family.is_none()).map(|thread| threads::family(view, thread)).transpose()?;
+            Ok((Veil::new(app, view)?, family.or(focus.map(|focus| focus.into_iter().collect()))))
+        })?;
+        let near = family.clone();
+        let is_near = move |record: &Record| {
+            near.as_ref().zip(record.line.thread_id).is_none_or(|(family, thread)| family.contains(&thread))
+        };
+        let found = logs::read(since, limit, is_near).await;
+        spawn_blocking(move || {
+            let records: Vec<_> = found.into_iter().map(|record| veil.record(Arc::unwrap_or_clone(record))).collect();
+            let summary = app.read(|view| summary(app, view, &records, since, &veil, family.as_ref()))?;
+            Ok(Self { records, summary })
+        })
+        .await?
+    }
+}
+
+fn summary(
+    app: &App,
+    view: &View,
+    records: &[Record],
+    since: Time,
+    veil: &Veil,
+    family: Option<&HashSet<ThreadId>>,
+) -> Result<Summary> {
+    let mut counts = BTreeMap::from([Level::Debug, Level::Info, Level::Warn, Level::Error].map(|level| (level, 0)));
+    records.iter().for_each(|record| *counts.entry(record.line.level).or_default() += 1);
+    let paths: HashMap<_, _> = view.rows::<Project>("", [])?.into_iter().map(|it| (it.id, it.path)).collect();
+    let named: HashSet<_> =
+        records.iter().flat_map(|record| [record.line.thread_id, record.parent_thread_id]).flatten().collect();
+    let threads = view.rows::<Thread>("", [])?.into_iter().filter(|thread| {
+        let moved = !thread.archived && thread.updated_at >= since;
+        family.is_none_or(|family| family.contains(&thread.id)) && (moved || named.contains(&thread.id))
+    });
+    let mentioned = threads.map(|thread| {
+        let of = |level| {
+            let is_it = move |record: &&Record| record.line.thread_id == Some(thread.id) && record.line.level == level;
+            records.iter().filter(is_it)
+        };
+        Mentioned {
+            thread_id: thread.id,
+            project: veil.project(thread.project_id.and_then(|id| paths.get(&id)).map(String::as_str)),
+            warnings: of(Level::Warn).count(),
+            errors: of(Level::Error).count(),
+            last_error: of(Level::Error).next().map(|record| words::start(&record.line.message, 300)),
+            provider_id: thread.provider_id.clone(),
+            model: thread.model.clone(),
+            effort: thread.effort.clone(),
+            status: thread.status,
+            parent_thread_id: thread.parent_thread_id,
+            archived: thread.archived,
+            created_at: thread.created_at,
+            updated_at: thread.updated_at,
+        }
+    });
+    Ok(Summary {
+        generated_at: Time::now(),
+        environment: environment(app, view, veil)?,
+        problems: troubles(records),
+        threads: mentioned.collect(),
+        log_files: logs::files(app),
+        counts,
+        since,
+    })
+}
+
+/// What went wrong, once for each place it did.
+fn troubles(records: &[Record]) -> Vec<Trouble> {
+    let mut troubles: HashMap<_, Trouble> = HashMap::new();
+    for Record { origin, line, provider_id, .. } in records.iter().filter(|record| record.line.level >= Level::Warn) {
+        let trouble = troubles.entry((*origin, &line.source, &line.event, line.level)).or_insert_with(|| Trouble {
+            origin: *origin,
+            source: line.source.clone(),
+            event: line.event.clone(),
+            level: line.level,
+            count: 0,
+            first_at: line.at,
+            last_at: line.at,
+            message: words::start(&line.message, 500),
+            thread_ids: vec![],
+            provider_id: provider_id.clone(),
+        });
+        trouble.count += 1;
+        trouble.first_at = line.at;
+        if let Some(thread) = line.thread_id.filter(|thread| !trouble.thread_ids.contains(thread))
+            && trouble.thread_ids.len() < 5
+        {
+            trouble.thread_ids.push(thread);
+        }
+    }
+    let mut troubles: Vec<_> = troubles.into_values().collect();
+    troubles.sort_by_key(|trouble| Reverse((trouble.level, trouble.last_at)));
+    troubles
+}
+
+fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
+    let Value::Object(settings) = serde_json::to_value(settings(view)?)? else {
+        unreachable!("settings are an object")
+    };
+    let memory = machine::memory();
+    let started_at = logs::started();
+    Ok(Environment {
+        version: crate::update::VERSION.clone(),
+        channel: app.channel.clone(),
+        bundle_hash: None,
+        platform: OS.into(),
+        os_release: machine::label().unwrap_or_default(),
+        os_version: None,
+        arch: ARCH.into(),
+        cpus: available_parallelism().map_or(1, usize::from),
+        memory_mb: memory.map_or(0, |memory| memory.total >> 20),
+        free_memory_mb: memory.and_then(|memory| memory.available).unwrap_or(0) >> 20,
+        runtime: "rust".into(),
+        pid: process::id(),
+        started_at,
+        uptime_ms: (Time::now() - started_at).as_millis() as u64,
+        trace: format!("{OS} {}", host::FOLLOWS.0),
+        providers: app.providers.all().iter().map(|provider| installed(provider, veil)).collect(),
+        settings: settings.into_iter().filter(|(_, value)| value.is_boolean() || value.is_number()).collect::<Data>(),
+    })
+}
+
+fn installed(provider: &Provider, veil: &Veil) -> Installed {
+    let state = provider.runnable().map_or_else(|why| veil.text(&why.problem().message), |_| "available".into());
+    Installed { id: provider.id.clone(), version: provider.version().map(String::from), state }
+}

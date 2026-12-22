@@ -4,6 +4,9 @@
 //! some wait for the browser to come back to an address of this very machine, which a phone cannot reach: the person
 //! pastes that address, and it is called from here.
 
+mod back;
+mod talk;
+
 use super::{prepare, set_status, status};
 use crate::{
     App,
@@ -13,12 +16,9 @@ use crate::{
     providers::{self, Provider, behind, models},
     router::{Ctx, Routes},
     store::Tx,
-    terminals,
+    terminals, token,
 };
-use agents::{
-    Env, Out,
-    rpc::{self, Message, Rpc},
-};
+use agents::{Env, Out};
 use api::{
     AccountId, DONE, Done,
     accounts::{
@@ -29,13 +29,11 @@ use api::{
     terminals::TerminalId,
 };
 use host::Spec;
-use serde_json::{Value, json};
 use std::{collections::HashMap, env, iter, mem::take, sync::Arc, time::Duration};
+use talk::{Heard, Talk};
 use tokio::{
-    io::AsyncWriteExt,
-    net::TcpStream,
     sync::mpsc,
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, sleep_until},
 };
 
 /// How long the person has. The codes themselves do not live longer.
@@ -146,7 +144,7 @@ pub fn left_terminal(app: &'static App, id: AccountId, cancelled: bool) {
 fn connect(tx: &mut Tx, id: AccountId, found: AccountStatus) -> Result<()> {
     tx.edit(id, |account: &mut Account| {
         account.status = found;
-        account.login_revision = Some(String::from_utf8_lossy(&api::random::<12>("")).into());
+        account.login_revision = Some(token::id::<12>(""));
     })?;
     limits::forget(tx, id, false)
 }
@@ -172,11 +170,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
     }
     prepare(&provider, &account);
 
-    let mut talk = match &login.acp {
-        _ if provider.speaks == "codex-appserver" => Some(Talk::new(Way::Codex)),
-        Some(acp) => Some(Talk::new(Way::Acp(acp.method_id.clone()))),
-        None => None,
-    };
+    let mut talk = Talk::with(&provider, login);
     let (path, args) = match talk {
         // The agent itself is asked.
         Some(_) => (program.path.clone(), provider.args.clone()),
@@ -217,8 +211,8 @@ async fn input(ctx: Ctx, InputParams { account_id, text }: InputParams) -> Resul
         Some(login) => {
             let account = ctx.app.read(|view| view.get::<Account>(account_id))?;
             let provider = ctx.app.providers.get(&account.provider_id)?;
-            let asks = provider.login.as_ref().is_some_and(|login| login.acp.is_none());
-            (asks && provider.speaks != "codex-appserver", login.news.url.clone(), login.orders.clone())
+            let asks = provider.login.as_ref().is_some_and(|login| Talk::with(&provider, login).is_none());
+            (asks, login.news.url.clone(), login.orders.clone())
         }
         None => refuse!("No sign-in is running for this account."),
     };
@@ -227,34 +221,7 @@ async fn input(ctx: Ctx, InputParams { account_id, text }: InputParams) -> Resul
         let _ = orders.send(Order::Write(text + "\n"));
         return Ok(DONE);
     }
-    let Some((address, path)) = way_back(text.trim(), url.as_deref().unwrap_or_default()) else {
-        refuse!("Paste the whole address that the browser came back to after the sign-in.");
-    };
-    let call = async {
-        let mut stream = TcpStream::connect(address).await?;
-        stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {address}\r\n\r\n").as_bytes()).await?;
-        // It has read the request once it answers anything.
-        stream.readable().await
-    };
-    match timeout(Duration::from_secs(10), call).await {
-        Ok(Ok(())) => Ok(DONE),
-        _ => refuse!("The sign-in no longer waits at {address}. Start it again."),
-    }
-}
-
-/// Splits an address of this machine that a browser was sent back to, if it is the one the link of the sign-in
-/// announced. Nothing else is ever called.
-fn way_back<'a>(pasted: &'a str, link: &str) -> Option<(&'a str, &'a str)> {
-    let rest = pasted.strip_prefix("http://")?;
-    let (address, path) = rest.split_at(rest.find('/')?);
-    let is_here = ["127.0.0.1:", "localhost:", "[::1]:"].iter().any(|here| address.starts_with(here));
-    let route = pasted.split(['?', '#']).next()?;
-    let written = route.replace(':', "%3A").replace('/', "%2F");
-    let announced = link.split(['?', '&']).filter_map(|part| part.split_once('='));
-    let mut announced = announced.filter(|(name, _)| matches!(*name, "redirect_uri" | "redirect_url"));
-    let is_it = announced.any(|(_, value)| value == route || value.eq_ignore_ascii_case(&written));
-    let is_line = !pasted.contains(|letter: char| letter.is_whitespace() || letter.is_control());
-    (is_here && is_it && is_line).then_some((address, path))
+    back::call(text.trim(), url.as_deref().unwrap_or_default()).await
 }
 
 struct Attempt {
@@ -360,7 +327,7 @@ fn signs_in(link: &str) -> bool {
 }
 
 /// A text without what only a terminal understands: colours, and links behind words.
-pub fn plain(text: &str) -> String {
+fn plain(text: &str) -> String {
     let mut letters = text.chars().peekable();
     let mut plain = String::new();
     while let Some(letter) = letters.next() {
@@ -382,99 +349,9 @@ pub fn plain(text: &str) -> String {
     plain
 }
 
-/// A sign-in that is a request to the agent, not a program of its own.
-struct Talk {
-    way: Way,
-    rpc: Rpc<Step>,
-}
-
-enum Way {
-    /// ACP, with the method of signing in that Boite wants. The agent writes the address on its error stream.
-    Acp(String),
-    /// Codex, which answers with an address and a code to type there.
-    Codex,
-}
-
-enum Step {
-    Greeting,
-    SigningIn,
-}
-
-enum Heard {
-    Nothing,
-    Text(String),
-    Ended(Result<(), String>),
-}
-
-impl Talk {
-    fn new(way: Way) -> Self {
-        Self { way, rpc: Rpc::default() }
-    }
-
-    fn open(&mut self) -> String {
-        let mut out = Out::default();
-        let info = json!({ "name": "boite", "title": "Boite", "version": *crate::update::VERSION });
-        let hello = match self.way {
-            Way::Acp(_) => json!({ "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": info }),
-            Way::Codex => json!({ "clientInfo": info, "capabilities": null }),
-        };
-        self.rpc.ask(&mut out, "initialize", hello, Step::Greeting);
-        out.stdin
-    }
-
-    fn hear(&mut self, line: &str, out: &mut Out) -> Heard {
-        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-        match (self.rpc.read(line), &self.way) {
-            (Some(Message::Answer { result: Err(fault), .. }), _) => Heard::Ended(Err(fault.message)),
-            (Some(Message::Answer { to: Step::Greeting, .. }), Way::Acp(method)) => {
-                self.rpc.ask(out, "authenticate", json!({ "methodId": method }), Step::SigningIn);
-                Heard::Nothing
-            }
-            (Some(Message::Answer { to: Step::Greeting, .. }), Way::Codex) => {
-                rpc::notify(out, "initialized", json!({}));
-                self.rpc.ask(out, "account/login/start", json!({ "type": "chatgptDeviceCode" }), Step::SigningIn);
-                Heard::Nothing
-            }
-            (Some(Message::Answer { to: Step::SigningIn, .. }), Way::Acp(_)) => Heard::Ended(Ok(())),
-            (Some(Message::Answer { to: Step::SigningIn, result: Ok(given) }), Way::Codex) => {
-                Heard::Text(format!("{}\n{}", text(&given["verificationUrl"]), text(&given["userCode"])))
-            }
-            (Some(Message::Notice { method, params }), Way::Codex) if method == "account/login/completed" => {
-                let refused =
-                    || params["error"].as_str().unwrap_or("Codex refused the sign-in. Try again.").to_string();
-                Heard::Ended(if params["success"] == json!(true) { Ok(()) } else { Err(refused()) })
-            }
-            // An agent that signs in has nothing to ask of a client.
-            (Some(Message::Request { id, method, .. }), _) => {
-                rpc::refuse(out, &id, -32601, &format!("no {method} during a sign-in"));
-                Heard::Nothing
-            }
-            // Some print a line of text among their messages.
-            (None, _) if !line.starts_with('{') => Heard::Text(line.into()),
-            _ => Heard::Nothing,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_announced_address_is_called() {
-        let link = "https://a.example/auth?client_id=1&redirect_uri=http%3A%2F%2F127.0.0.1%3A4100%2Fback&state=2";
-        assert_eq!(way_back("http://127.0.0.1:4100/back?code=3", link), Some(("127.0.0.1:4100", "/back?code=3")));
-        for other in [
-            "http://127.0.0.1:4101/back?code=3",
-            "http://127.0.0.1:4100/else?code=3",
-            "http://example.com/back?code=3",
-            "https://127.0.0.1:4100/back?code=3",
-            "http://127.0.0.1:4100/back?code=3\r\nX: 1",
-            "3",
-        ] {
-            assert_eq!(way_back(other, link), None, "{other}");
-        }
-    }
 
     #[test]
     fn a_line_loses_what_only_a_terminal_understands() {

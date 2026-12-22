@@ -8,10 +8,14 @@ use crate::{
     App, accounts,
     error::{Error, Result, refuse},
     router::Ctx,
+    store::Document,
     token, turns, web,
 };
 use agents::codex::next_reset;
-use api::accounts::{Account, QuotaReset, ResetOutcome, ResetQuotaParams};
+use api::{
+    AccountId,
+    accounts::{Account, QuotaReset, ResetOutcome, ResetQuotaParams},
+};
 use hyper::{Request, header::CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,8 +30,9 @@ struct Attempt {
     credit: Option<String>,
 }
 
-fn document(account: &Account) -> String {
-    format!("limits.reset:{}", account.id)
+impl Document for Attempt {
+    const NAME: &'static str = "limits.reset";
+    type Id = AccountId;
 }
 
 pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQuotaParams) -> Result<QuotaReset> {
@@ -40,10 +45,10 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
     let Some(source) = source(&provider) else { refuse!("{} has no reset in reserve.", provider.name) };
     let _alone = app.repositories.lock(accounts::home(app, &account)?).await;
     let attempt = app.write(|tx| {
-        let mut attempt: Attempt = tx.document(&document(&account))?;
+        let mut attempt = Attempt::of(tx, account_id)?;
         if attempt.name.is_empty() {
             attempt.name = token::new();
-            tx.put_document(&document(&account), &attempt)?;
+            attempt.put(tx, account_id)?;
         }
         Ok(attempt)
     })?;
@@ -57,7 +62,7 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
         Error::Refused(format!("{} did not confirm the reset. Look at the limits before you try again.", provider.name))
     };
     let outcome = timeout(PATIENCE, spend).await.map_err(|_| unsure())??;
-    app.write(|tx| tx.execute("DELETE FROM documents WHERE id = ?1", [document(&account)]))?;
+    app.write(|tx| Attempt::forget(tx, account_id))?;
     read(app, &account, Haste::Now).await?;
     if outcome == ResetOutcome::Reset {
         app.write(|tx| turns::freed(tx, account_id))?;
@@ -69,7 +74,7 @@ pub async fn reset(ctx: Ctx, ResetQuotaParams { account_id, confirmed }: ResetQu
 fn choose(app: &'static App, account: &Account, attempt: &mut Attempt, credit: &Value) -> Result<String> {
     let Some(credit) = credit.as_str() else { refuse!("The reset in reserve has no name.") };
     attempt.credit = Some(credit.into());
-    app.write(|tx| tx.put_document(&document(account), attempt))?;
+    app.write(|tx| attempt.put(tx, account.id))?;
     Ok(credit.into())
 }
 

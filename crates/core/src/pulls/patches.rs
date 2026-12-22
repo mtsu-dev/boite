@@ -1,6 +1,6 @@
 //! The files of a pull request, with as much of their patches as an agent or a screen can take.
 
-use super::github::{self, Address};
+use super::{address::Address, github};
 use crate::error::{Result, refuse};
 use api::pulls::{PullFile, PullFiles};
 use serde_json::Value;

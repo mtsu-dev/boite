@@ -2,7 +2,7 @@
 //! wide as an answer is on a desktop and on a phone. That one run says what went wrong and how tall the page stands,
 //! and draws it.
 
-use super::page::POLICY;
+use super::document::POLICY;
 use crate::{App, error::Result};
 use api::artifacts::{Capture, Scheme};
 use base64::prelude::{BASE64_STANDARD, Engine};

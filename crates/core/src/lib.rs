@@ -394,6 +394,10 @@ impl Caller {
         }
     }
 
+    fn is_agent(self) -> bool {
+        matches!(self, Self::Agent(_))
+    }
+
     /// Whether it is a device that may do less than the owner.
     fn is_guest(self) -> bool {
         matches!(self, Self::Paired(_, Role::Device))

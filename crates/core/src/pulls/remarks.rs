@@ -1,6 +1,7 @@
 //! What people and bots write on a pull request, and whether it wants something of an agent.
 
 use super::news::{after, plain};
+use crate::words;
 
 /// Characters of one that are quoted.
 const QUOTED: usize = 200;
@@ -109,5 +110,5 @@ fn flat(body: &str) -> String {
             rest.replace_range(start..end, " ");
         }
     }
-    rest.split_whitespace().collect::<Vec<_>>().join(" ")
+    words::line(&rest)
 }

@@ -12,11 +12,7 @@ use std::mem::take;
 
 pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
     let mut codex = Talk::open(app, account).await?;
-    let limits = codex::limits(&codex.ask("account/rateLimits/read", json!({})).await?);
-    if limits.windows.is_empty() {
-        refuse!("No subscription usage limits were returned. Retrying in five minutes.");
-    }
-    Ok(limits)
+    Ok(codex::limits(&codex.ask("account/rateLimits/read", json!({})).await?))
 }
 
 /// A Codex that works on nothing: it answers for its account. It ends when this is dropped.

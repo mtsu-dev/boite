@@ -11,6 +11,7 @@ mod beside;
 mod machine;
 mod messages;
 mod mochi;
+mod rows;
 mod servers;
 
 use crate::{
@@ -47,77 +48,6 @@ const OLDEST: i64 = 55;
 /// One change writes this many messages at most, or bytes: every other change waits for it.
 const MESSAGES: usize = 200;
 const BYTES: usize = 4 << 20;
-
-// The rows of the old journal, in the shape they have here.
-
-const ACCOUNT_ROWS: &str = "
-    SELECT json_object('id', id, 'providerId', provider_id, 'label', label, 'isolationDir', isolation_dir,
-      'status', status, 'identity', identity, 'createdAt', created_at)
-    FROM accounts ORDER BY rowid";
-
-const PROJECT_ROWS: &str = "
-    SELECT json_object('id', id, 'name', name, 'path', path, 'createdAt', created_at,
-      'archived', json(iif(archived, 'true', 'null')),
-      'worktreeDefault', json(CASE worktree_default WHEN 1 THEN 'true' WHEN 0 THEN 'false' END),
-      'category', (SELECT value ->> ('$.placed.' || projects.id) FROM settings WHERE key = 'project-categories'))
-    FROM projects WHERE removed_at IS NULL ORDER BY rowid";
-
-const THREAD_IDS: &str = "
-    SELECT threads.id FROM threads LEFT JOIN projects ON projects.id = project_id
-    WHERE removed_at IS NULL AND threads.id NOT IN (SELECT thread_id FROM thread_deletions)
-      AND team_id IS NULL AND NOT coalesce(incognito, 0)
-      AND (agent_session_id IS NULL OR agent_session_id IN (
-        SELECT sessions.id FROM agent_entities AS sessions JOIN agent_entities AS profiles
-          ON profiles.kind = 'profile' AND profiles.id = sessions.data ->> 'agentId'
-        WHERE sessions.kind = 'session' AND profiles.data ->> 'builtin' IS NULL))
-    ORDER BY agent_session_id IS NULL, updated_at DESC";
-
-/// The salon of a council is a child here, of the conversation that started it.
-const THREAD_ROW: &str = "
-    SELECT json_object('id', id, 'projectId', project_id, 'councilId', debate_id, 'parentThreadId',
-      coalesce(parent_thread_id, (SELECT parent_thread_id FROM debates WHERE debates.id = debate_id)),
-      'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source,
-      'agentSessionId', agent_session_id, 'providerId', provider_id,
-      'accountId', account_id, 'model', model, 'effort', effort, 'speed', speed, 'permissionMode', permission_mode,
-      'cwd', cwd, 'branch', branch, 'worktreeStart', json(worktree_start),
-      'worktreeRemoved', json((SELECT value FROM settings WHERE key = 'worktree-removed:' || id)),
-      'folderGone', json((SELECT value FROM settings WHERE key = 'folder-gone:' || id)),
-      'selectionVersion', selection_version, 'sessionId', session_id, 'sessionGeneration', session_generation,
-      'sessionResumeAt', session_resume_at, 'status', iif(status = 'error', 'error', 'idle'),
-      'context', json(context), 'contextMode', json(context_mode), 'unread', json(iif(unread, 'true', 'false')),
-      'archived', json(iif(archived, 'true', 'false')), 'pinned', json(iif(pinned, 'true', 'false')),
-      'doneAt', done_at, 'archivedAt', archived_at, 'createdAt', created_at, 'updatedAt', updated_at)
-    FROM threads WHERE id = ?1";
-
-/// Nothing goes on here by itself: what was waiting or under way there was stopped. A turn of a time that did not say
-/// what it ran on has `?2`.
-fn turn_rows() -> String {
-    let usage = used("execution ->> 'providerId'");
-    format!(
-        "SELECT json_object('id', id, 'threadId', thread_id,
-           'status', iif(status IN ('queued', 'running'), 'stopped', status), 'queuedAt', queued_at,
-           'startedAt', started_at, 'finishedAt', coalesce(finished_at, started_at, queued_at), 'usage', {usage},
-           'error', error, 'execution', json(coalesce(execution, ?2)), 'checkpoint', json(checkpoint))
-         FROM turns WHERE thread_id = ?1 ORDER BY rowid"
-    )
-}
-
-/// What a turn of this provider used. Before `buckets`, Codex counted what its cache gave back twice, and Claude Code
-/// did not say that it kept what it wrote for an hour.
-fn used(provider: &str) -> String {
-    format!(
-        "CASE coalesce(usage ->> 'buckets', {provider})
-           WHEN 'codex' THEN json_set(usage, '$.inputTokens', max(0,
-             (usage ->> 'inputTokens') - (usage ->> 'cacheReadTokens') - (usage ->> 'cacheWriteTokens')))
-           WHEN 'claude' THEN json_set(usage, '$.cacheWriteHourTokens', usage ->> 'cacheWriteTokens')
-           ELSE json(usage) END"
-    )
-}
-
-const MESSAGE_ROWS: &str = "
-    SELECT rowid, parts, json_object('id', id, 'threadId', thread_id, 'turnId', turn_id, 'role', role,
-      'state', iif(state = 'streaming', 'complete', state), 'createdAt', created_at)
-    FROM messages WHERE thread_id = ?1 ORDER BY rowid";
 
 /// The Boite that this one takes over from.
 #[derive(Clone, Copy)]
@@ -233,7 +163,7 @@ impl Old {
 
     /// An account is the login its folder holds. Both Boites share it.
     fn accounts(&self) -> Result<HashMap<AccountId, AccountId>> {
-        let accounts = self.beside::<Account>("an account", ACCOUNT_ROWS, [])?;
+        let accounts = self.beside::<Account>("an account", rows::ACCOUNTS, [])?;
         self.app.write(|tx| {
             let mut names = HashMap::new();
             for account in accounts {
@@ -249,7 +179,7 @@ impl Old {
     }
 
     fn projects(&self) -> Result<HashMap<ProjectId, ProjectId>> {
-        let projects = self.beside::<Project>("a project", PROJECT_ROWS, [])?;
+        let projects = self.beside::<Project>("a project", rows::PROJECTS, [])?;
         let groups = "SELECT value -> '$.categories' FROM settings WHERE key = 'project-categories'";
         let groups = self.beside::<Vec<Category>>("the groups", groups, [])?.pop().unwrap_or_default();
         let (mut todos, mut incidents) = (vec![], vec![]);
@@ -300,7 +230,7 @@ impl Old {
     /// Says how many came in.
     fn conversations(&self) -> Result<usize> {
         self.spent()?;
-        let ids = self.db.prepare(THREAD_IDS)?.query_map([], |row| row.get(0))?.collect::<Result<Vec<_>, _>>()?;
+        let ids = self.db.prepare(rows::THREAD_IDS)?.query_map([], |row| row.get(0))?.collect::<Result<Vec<_>, _>>()?;
         log!("import: {} conversations to look at", ids.len());
         let mut brought = 0;
         for id in ids {
@@ -323,7 +253,7 @@ impl Old {
     fn conversation(&self, id: ThreadId) -> Result<bool> {
         // One moment of the old journal, whatever is said there meanwhile.
         let _moment = self.db.unchecked_transaction()?;
-        let Some(mut thread) = self.rows::<Thread>(THREAD_ROW, [id])?.pop() else { return Ok(false) };
+        let Some(mut thread) = self.rows::<Thread>(rows::THREAD, [id])?.pop() else { return Ok(false) };
         let is_due = self.app.read(|view| {
             let here = view.find::<Thread>(id)?.map(|here| here.updated_at);
             is_due(view, id, here, thread.updated_at)
@@ -340,7 +270,7 @@ impl Old {
         // What an import that was cut left, or what came in before.
         self.app.write(|tx| crate::messages::remove_all(tx, id))?;
 
-        let mut rows = self.db.prepare_cached(MESSAGE_ROWS)?;
+        let mut rows = self.db.prepare_cached(rows::MESSAGES)?;
         let mut rows = rows.query([id])?;
         let (mut step, mut bytes) = (vec![], 0);
         while let Some(row) = rows.next()? {
@@ -364,7 +294,7 @@ impl Old {
         self.write(&step, bytes)?;
 
         let unsaid = serde_json::to_string(&turns::execution(&thread))?;
-        let turns = self.beside::<Turn>(format!("a turn of {id}"), &turn_rows(), (id, unsaid))?;
+        let turns = self.beside::<Turn>(format!("a turn of {id}"), &rows::turns(), (id, unsaid))?;
         self.app.write(|tx| {
             turns.iter().try_for_each(|turn| tx.put(turn))?;
             tx.put(&thread)?;

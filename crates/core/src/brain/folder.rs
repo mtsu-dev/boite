@@ -1,7 +1,10 @@
 //! What the folder holds: a few files of instructions, then the skills and the plugins below a few others. They are read,
 //! and nothing in there is ever run.
 
-use crate::error::{Error, Result, refuse};
+use crate::{
+    error::{Error, Result, refuse},
+    words,
+};
 use anyhow::{Context, bail, ensure};
 use api::brain::{Entry, Kind};
 use serde_json::Value;
@@ -210,8 +213,8 @@ fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
     if entry.disable_model_invocation == Some(true) && (named.is_empty() || named.contains(char::is_whitespace)) {
         bail!("manual skill name must be a nonempty command token without whitespace");
     }
-    entry.name = named.chars().take(NAME).collect();
-    entry.description = description.unwrap_or_default().chars().take(DESCRIPTION).collect();
+    entry.name = words::start(&named, NAME);
+    entry.description = words::start(&description.unwrap_or_default(), DESCRIPTION);
     Ok(body.into())
 }
 

@@ -15,7 +15,7 @@ use crate::{
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Row, Tx},
-    team, web,
+    team, web, words,
 };
 use api::{
     DONE, Done, SessionId, ThreadId, Time,
@@ -286,8 +286,7 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
                 None => news.note,
                 Some(id) => {
                     let Some(thread) = tx.find::<Thread>(id)? else { continue };
-                    let title =
-                        if thread.is_private() { news.note.title } else { thread.title.chars().take(200).collect() };
+                    let title = if thread.is_private() { news.note.title } else { words::start(&thread.title, 200) };
                     Notification { title, badge: Some(badge(tx, Some(id))?), ..news.note }
                 }
             };

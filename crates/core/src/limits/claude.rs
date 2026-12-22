@@ -37,11 +37,7 @@ pub fn sign(app: &App, account: &Account, request: Builder) -> Result<Builder> {
 
 pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
     let said = read(app, account).await?;
-    let limits = app.read(|view| Ok(limits(&said, &|text| view.moment(text))))?;
-    if limits.windows.is_empty() {
-        refuse!("No subscription usage limits were returned. Retrying in five minutes.");
-    }
-    Ok(limits)
+    app.read(|view| Ok(limits(&said, &|text| view.moment(text))))
 }
 
 pub async fn read(app: &App, account: &Account) -> Result<Value> {

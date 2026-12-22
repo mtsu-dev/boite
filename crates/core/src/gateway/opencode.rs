@@ -3,7 +3,7 @@
 //! It knows only the models that its configuration names, with the levels of effort of each. A speed is another model
 //! there, a twin that asks for the same one with a tier.
 
-use super::{Gateway, KEY_VARIABLE, Way, models::Offer};
+use super::{Gateway, KEY_VARIABLE, Way, offer::Offer};
 use crate::{disk::write_whole, error::Result, token};
 use agents::{Env, Session};
 use serde_json::{Map, Value, json};

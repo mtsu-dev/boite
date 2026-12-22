@@ -7,6 +7,7 @@ use crate::{
     disk::write_whole,
     error::{Error, Result, refuse},
     router::Ctx,
+    token, words,
 };
 use api::providers::{Added, Listing, LocalAgent, RemoveLocalParams};
 use serde_json::json;
@@ -100,9 +101,9 @@ fn checked(asked: LocalAgent) -> Result<LocalAgent> {
 /// The letters and digits of a name, or a random id for a name that has none.
 fn id(name: &str) -> String {
     let words = name.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
-    let id: String = words.collect::<Vec<_>>().join("-").to_lowercase().chars().take(40).collect();
+    let id = words::start(&words.collect::<Vec<_>>().join("-").to_lowercase(), 40);
     let id = id.trim_end_matches('-');
-    if file::is_slug(id) { id.into() } else { String::from_utf8_lossy(&api::random::<12>("local-")).into_owned() }
+    if file::is_slug(id) { id.into() } else { token::id::<12>("local-") }
 }
 
 fn describe(id: &str, agent: &LocalAgent) -> String {
