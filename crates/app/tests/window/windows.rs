@@ -1,6 +1,6 @@
 //! What an agent does on a screen, here one in memory with a real program on it.
 
-use super::Core;
+use super::{Core, STUCK};
 use api::{threads::ThreadParams, windows::List};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -8,7 +8,7 @@ use std::{
     io::{BufRead, BufReader},
     process::{Child, Command, Stdio},
     thread::sleep,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The programs of a screen nobody sees, which end with it. The first is the screen.
@@ -53,7 +53,9 @@ fn begun(screen: &Screen, name: &str) -> Option<Core> {
     })?;
     let thread_id = core.conversation("Something else", "The one in view");
     // Nothing says that a window of the system opened.
+    let start = Instant::now();
     while core.runtime.block_on(core.client.call::<List>(&ThreadParams { thread_id })).unwrap().windows.is_empty() {
+        assert!(start.elapsed() < STUCK, "the program never opened its window");
         sleep(Duration::from_millis(50));
     }
     Some(core)

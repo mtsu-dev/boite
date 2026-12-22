@@ -44,6 +44,8 @@ fn service(place: &Place, port: &str) -> Result<()> {
          RestartSec=5\n\
          # The agents belong to another process, which goes on while the core restarts.\n\
          KillMode=process\n\
+         # When the system ends one of them for want of memory, the others and the core go on.\n\
+         OOMPolicy=continue\n\
          # An update names the process that takes over.\n\
          NotifyAccess=main\n\
          \n\
