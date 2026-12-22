@@ -110,9 +110,16 @@ export class ServerUpdates {
     return { ...moving, install: !ready ? 'waits' : this.#core.policy.update('server') === 'check' ? 'held' : 'auto' };
   }
 
-  async #run(command: string, args: string[]): Promise<string> {
+  /** `signal` ends this command with what it started, through its own `stop`: `killTree` would take a worker's launch, in the same scope, with it. */
+  async #run(command: string, args: string[], signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
     const child = this.#core.procs.spawn('system:server-update', command, args, { agentRoot: false });
-    const [out, error, code] = await Promise.all([new Response(child.proc.stdout).text(), new Response(child.proc.stderr).text(), child.exited]);
+    const stop = async () => { try { await child.stop(); } catch { /* Already gone. */ } };
+    signal?.addEventListener('abort', stop, { once: true });
+    const [out, error, code] = await Promise.all([new Response(child.proc.stdout).text(), new Response(child.proc.stderr).text(), child.exited])
+      .finally(() => signal?.removeEventListener('abort', stop));
+    // One that answered while it was being stopped is still stopped: nobody waits for that answer.
+    signal?.throwIfAborted();
     if (code !== 0) {
       let detail = error.trim();
       // The Termux controller's --json failures are on stdout, not stderr.
@@ -214,7 +221,7 @@ export class ServerUpdates {
   async #lookup(channel: ServerChannel, signal: AbortSignal): Promise<ServerOffer | null> {
     const android = this.#androidInstallation;
     if (android) {
-      const managed = await this.#androidPlatform!.check((cmd, args) => this.#run(cmd, args), android, this.#core.version);
+      const managed = await this.#androidPlatform!.check((cmd, args) => this.#run(cmd, args, signal), android, this.#core.version);
       return managed && { version: managed.version, publishedAt: '', url: '', signature: '' };
     }
     const find = this.#options.findOffer ?? (await import('./server-update/release.ts')).findServerOffer;

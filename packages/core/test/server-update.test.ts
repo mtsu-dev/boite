@@ -833,6 +833,7 @@ test('a moved server installs by itself the very Release its check accepted, and
     } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
   }
 });
+
 /** An exclusive lock per path within this process, standing for the kernel's `flock` the Linux platform takes. */
 function memoryLock(): FileLock {
   const held = new Set<string>();

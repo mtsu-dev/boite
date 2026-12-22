@@ -10,7 +10,6 @@ export { UNSAVED_DATA };
 
 const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
 
-
 /**
  * Whether the data snapshot leaves `path` out: a bulk store in `UNSAVED_DATA`, or an account's
  * launch scratch (`accounts/<id>/tmp`), which only a running agent uses and its next launch sweeps.
