@@ -445,7 +445,8 @@ and opens on the note.
   until you apply it, on the computer or on a paired phone. Every paired
   device can apply it, including a script you paired to send events to a
   mochi, so pair only what you trust. If the card shows only Refuse on the
-  phone, update Boite on the machine that runs the mochi.
+  phone, update Boite on the machine that runs the mochi and, if you use it,
+  the Android app on the phone.
 
 ## What it may do
 
