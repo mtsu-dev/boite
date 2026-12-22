@@ -175,13 +175,13 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     accounts::outfit(app, db, &account, session)
 }
 
-/// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, its
-/// `opening`, says it all again.
-fn retell(tx: &mut Tx, thread: ThreadId, opening: i64) -> Result<()> {
+/// What the last agent of an incognito conversation knew left with it. The prompt that waits for the next one, the
+/// command at `place`, says it all again.
+fn retell(tx: &mut Tx, thread: ThreadId, place: i64) -> Result<()> {
     lose_session(tx, thread)?;
     if let Some(turn) = active(tx, thread)?.into_iter().next() {
         let told = serde_json::to_string(&opening(tx, &turn)?)?;
-        tx.execute("UPDATE commands SET data = ?2 WHERE seq = ?1", (opening, told))?;
+        tx.execute("UPDATE commands SET data = ?2 WHERE seq = ?1", (place, told))?;
     }
     Ok(())
 }
