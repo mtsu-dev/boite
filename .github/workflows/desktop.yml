@@ -254,6 +254,11 @@ jobs:
           path: packages/core/src/announcements
       - name: Install Linux shell dependencies
         if: runner.os == 'Linux'
+        env:
+          # Enough for the image's mirror and, on x64, Ubuntu's archive to stall in turn, then
+          # for a slow mirror to take 30 seconds for its indexes and 150 for the packages, with
+          # 100 left to install. The script's default fits the shorter job of ci.yml.
+          BOITE_APT_SECONDS: 540
         run: |
           fuse=libfuse2
           if apt-cache show libfuse2t64 >/dev/null 2>&1; then fuse=libfuse2t64; fi
