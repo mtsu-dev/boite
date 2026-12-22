@@ -12,7 +12,7 @@ const HEAD: &str = "Boite subagents (native Agent/Task/spawn_agent tools do not 
 const OFF: &str = "the owner turned them off for this conversation; work alone and point the user to Subagents > \
     Settings if they asked for some.";
 const SPAWN: &str = "- boite delegate spawn \"<brief>\" [--model <provider/model>] [--effort <level>] [--speed <tier>] \
-    [--context light|neutral] [--worktree]: one bounded job each, on the owner's default model, else yours, standard \
+    [--context light|neutral] [--worktree]: one bounded job each, on your model, standard \
     speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing \
     only its brief and file/shell tools, not the user's instructions or MCP. ";
 const REST: &str =

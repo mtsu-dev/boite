@@ -10,9 +10,9 @@ use crate::{
     error::{Result, log},
     gateway, limits, providers, settings,
     store::Tx,
-    team, token,
+    token,
 };
-use api::{AccountId, Time, team::Route};
+use api::{AccountId, Time};
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::BTreeMap, fs};
 
@@ -76,7 +76,6 @@ impl Old {
         let switches = self.setting::<BTreeMap<String, bool>>("provider-switches")?;
         let asked = self.setting::<BTreeMap<AccountId, bool>>("quota-accounts")?;
         let unasked = asked.into_iter().filter(|(_, is_on)| !is_on).map(|(id, _)| id).collect::<Vec<_>>();
-        let route = self.setting::<Option<Route>>("delegation-default-route")?;
         let key = self.setting::<Option<String>>("subscription-proxy-key")?;
         let key = key.map_or(Value::Null, |text| json!({ "text": text, "revision": token::new() }));
         let devices = self.beside::<Paired>("a paired device", DEVICES, [])?;
@@ -85,7 +84,6 @@ impl Old {
                 under(tx, settings::DOCUMENT, chosen.into())?;
                 under(tx, providers::SWITCHES, json!(switches))?;
                 under(tx, limits::OFF, json!(unasked))?;
-                under(tx, team::DEFAULT_ROUTE, json!(route))?;
                 under(tx, gateway::KEY, key)?;
                 self.agents()?;
                 if !held.is_empty() {

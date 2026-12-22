@@ -2,7 +2,7 @@
 
 use crate::{
     AGENT, AccountId,
-    Audience::{Everyone, Watchers},
+    Audience::Watchers,
     DEVICE, Json, OWNER, RunId, ThreadId, Time, TurnId,
     call::{events, methods},
     context::Asked,
@@ -17,7 +17,7 @@ use serde_json::json;
 
 /// The profile of a child that runs on what its parent does.
 pub const CONVERSATION: &str = "conversation";
-/// The one of a child that runs on what the owner chose for all of them.
+/// The one of an old child, which ran on what the owner had chosen for all of them.
 pub const OWNER_DEFAULT: &str = "owner-default";
 
 /// Something a child may run on, named by the owner.
@@ -65,24 +65,12 @@ impl Default for Config {
     }
 }
 
-/// What children run on when nobody says.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Route {
-    pub provider_id: String,
-    pub account_id: AccountId,
-    pub model: String,
-    pub effort: Option<String>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Team {
     pub root_thread_id: ThreadId,
     pub settlement: Settlement,
     pub config: Config,
-    pub default_route: Option<Route>,
-    pub default_applies: bool,
     pub agents: Vec<Child>,
     pub native_agents: Vec<()>,
     /// The latest letters, oldest first.
@@ -231,7 +219,6 @@ pub enum FolderState {
 methods! {
     Get = "delegation.get" (GetParams) -> Team, DEVICE | AGENT;
     Configure = "delegation.configure" (ConfigureParams) -> Team, OWNER;
-    SetDefault = "delegation.defaultRoute.set" (DefaultRoute) -> DefaultRoute, OWNER;
     /// Gives work to a new child, which starts at once.
     Spawn = "delegation.spawn" (SpawnParams) -> Child, AGENT;
     ListModels = "delegation.models" (ModelsParams) -> Models, AGENT;
@@ -257,11 +244,6 @@ pub struct GetParams {
 pub struct ConfigureParams {
     pub thread_id: ThreadId,
     pub config: Config,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct DefaultRoute {
-    pub route: Option<Route>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -409,7 +391,6 @@ pub struct Waited {
 
 events! {
     Changed = "delegation.changed", |event| Watchers(event.thread_id), DEVICE | AGENT;
-    DefaultRouteChanged = "delegation.defaultRoute.changed", |_| Everyone, OWNER;
 }
 
 /// Something of a team did, whatever it is: its children, its letters or its settings.
@@ -417,9 +398,4 @@ events! {
 #[serde(rename_all = "camelCase")]
 pub struct Changed {
     pub thread_id: ThreadId,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DefaultRouteChanged {
-    pub route: Option<Route>,
 }

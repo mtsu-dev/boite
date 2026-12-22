@@ -34,16 +34,14 @@ use api::{
     accounts::Account,
     letters::Letter,
     team::{
-        Changed, Config, Configure, DefaultRoute, DefaultRouteChanged, Get, ListModels, OWNER_DEFAULT, PauseOrigin,
-        Profile, ReadResult, ResumeTeam, Route, Send, SetDefault, Spawn, StopTeam, Wait,
+        Changed, Config, Configure, Get, ListModels, OWNER_DEFAULT, PauseOrigin, Profile, ReadResult, ResumeTeam, Send,
+        Spawn, StopTeam, Wait,
     },
     threads::{BackgroundWait, Thread, ThreadStatus},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// Where the route of children that nobody chose one for is kept.
-pub const DEFAULT_ROUTE: &str = "subagents";
 const PROFILES: usize = 16;
 
 pub fn routes(routes: &mut Routes) {
@@ -52,7 +50,6 @@ pub fn routes(routes: &mut Routes) {
         ctx.app.write(|tx| configure(tx, asked.thread_id, asked.config))?;
         ctx.app.read(|view| view::team(view, asked.thread_id))
     });
-    routes.write::<SetDefault>(set_default);
     routes.call::<Spawn, _>(spawn::spawn);
     routes.call::<ListModels, _>(models::list);
     routes.write::<Send>(send);
@@ -192,17 +189,15 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
         refuse!("config: expected enabled, paused and up to {PROFILES} profiles");
     }
     for profile in &asked.profiles {
-        let Profile { id, provider_id, account_id, model, effort, .. } = profile;
+        let id = &profile.id;
         let known = |letter: char| letter.is_ascii_alphanumeric() || letter == '_' || letter == '-';
         if id.is_empty() || id.len() > 64 || !id.chars().all(known) {
             refuse!("profile.id: expected letters, numbers, underscores or hyphens");
         }
         if id == OWNER_DEFAULT {
-            refuse!("profile.id: {OWNER_DEFAULT} names the owner's default subagent model; expected another id");
+            refuse!("profile.id: {OWNER_DEFAULT} is reserved for historical subagents; expected another id");
         }
-        let (provider_id, account_id, model, effort) =
-            (provider_id.clone(), *account_id, model.clone(), effort.clone());
-        check(tx, &Route { provider_id, account_id, model, effort })?;
+        check(tx, profile)?;
     }
     if asked.profiles.iter().map(|profile| &profile.id).collect::<HashSet<_>>().len() != asked.profiles.len() {
         refuse!("profile.id: expected unique ids");
@@ -218,31 +213,15 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
     if halts { pause::stop_children(tx, root).map(drop) } else { let_read(tx, root) }
 }
 
-/// Refuses a route that this machine cannot run.
-fn check(tx: &Tx, route: &Route) -> Result<()> {
-    let provider = tx.app.providers.get(&route.provider_id)?;
-    let account = tx.get::<Account>(route.account_id)?;
+/// Refuses a profile that this machine cannot run.
+fn check(tx: &Tx, profile: &Profile) -> Result<()> {
+    let provider = tx.app.providers.get(&profile.provider_id)?;
+    let account = tx.get::<Account>(profile.account_id)?;
     if account.provider_id != provider.id {
         refuse!("The account {} is not one of {}.", account.label, provider.name);
     }
-    if route.model.trim().is_empty() {
+    if profile.model.trim().is_empty() {
         refuse!("A subagent model needs a name.");
     }
-    models::check(tx, &provider, route)
-}
-
-fn set_default(tx: &mut Tx, DefaultRoute { route }: DefaultRoute) -> Result<DefaultRoute> {
-    if let Some(route) = &route {
-        check(tx, route)?;
-    }
-    tx.put_document(DEFAULT_ROUTE, &route)?;
-    tx.emit(&DefaultRouteChanged { route: route.clone() });
-    Ok(DefaultRoute { route })
-}
-
-/// What children run on when nobody says: the owner's choice, for as long as this machine has it.
-fn default_route(db: &Db) -> Result<Option<Route>> {
-    let Some(route) = db.document::<Option<Route>>(DEFAULT_ROUTE)? else { return Ok(None) };
-    let there = db.find::<Account>(route.account_id)?.is_some_and(|account| account.provider_id == route.provider_id);
-    Ok(there.then_some(route))
+    models::check(tx, &provider, profile)
 }

@@ -72,14 +72,10 @@ pub async fn profiles(boite: Boite) -> Result<Said> {
     let any =
         if config.any_model == Some(false) { "no, only these profiles" } else { "yes, see boite delegate models" };
     let effort = |effort: &Option<String>| effort.clone().unwrap_or_else(|| "default".into());
-    let default =
-        team.default_route.as_ref().filter(|_| team.default_applies).map(|route| {
-            format!("{}/{} effort={} (owner default)", route.provider_id, route.model, effort(&route.effort))
-        });
     let mut lines = vec![
         format!("subagents: {}", state_of_team(config, boite.agent.is_none())),
         format!("any model: {any}"),
-        format!("without --model or --profile: {}", default.unwrap_or("this conversation's model".into())),
+        "without --model or --profile: this conversation's model".into(),
     ];
     if config.profiles.iter().all(|profile| profile.id != CONVERSATION) {
         lines.push(format!("{CONVERSATION} \"This conversation's model\""));

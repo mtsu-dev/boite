@@ -1,6 +1,6 @@
 //! A team as it is read: whole, one child, one result, or what there is to wait for.
 
-use super::{Left, asking::need, child, children, config, default_route, ends::LONGEST, given, is_at_work};
+use super::{Left, asking::need, child, children, config, ends::LONGEST, given, is_at_work};
 use crate::{
     asks, council,
     error::{Result, refuse},
@@ -31,7 +31,6 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
     let root = root.parent_thread_id.unwrap_or(root.id);
     let children = children(view, root)?;
     let settlement = if children.iter().any(is_at_work) { Settlement::WaitingForChildren } else { Settlement::Settled };
-    let default_route = default_route(view)?;
     let latest = "WHERE seq IN (SELECT seq FROM letters WHERE sender = ?1 OR reader = ?1 ORDER BY seq DESC LIMIT ?2)
                   ORDER BY seq";
     let Used { turns: turns_used, usage, .. } =
@@ -40,8 +39,6 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
         root_thread_id: root,
         settlement,
         config: config(view, root)?,
-        default_applies: default_route.is_some(),
-        default_route,
         agents: children.iter().map(|child| member(view, child)).collect::<Result<_>>()?,
         native_agents: vec![],
         messages: letters::all(view, latest, (root, LETTERS))?,

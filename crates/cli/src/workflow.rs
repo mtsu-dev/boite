@@ -43,8 +43,7 @@ Fields of a step:
   task      the brief; {{step}}, {{step.field}}, {{item}}, {{index}} are filled in.
             The step sees only this text: name its files and how to verify.
   model     optional: provider/model from boite delegate models, any harness;
-            left out, the step runs on the owner's default subagent model,
-            else on this conversation's model
+            left out, the step runs on this conversation's model
   effort    optional: a reasoning level that model lists
   profile   optional: a profile id from boite delegate profiles
   after     step ids that must end first (steps named anywhere else are added)

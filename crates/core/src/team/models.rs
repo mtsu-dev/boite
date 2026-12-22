@@ -1,6 +1,6 @@
 //! What a child runs on: the models this machine has, and the one that a few words of an agent name.
 
-use super::{config, default_route, spawn::Wanted};
+use super::{config, spawn::Wanted};
 use crate::{
     App,
     error::{Result, log, refuse},
@@ -11,7 +11,7 @@ use crate::{
 use api::{
     AccountId,
     accounts::{Account, AccountStatus},
-    team::{CONVERSATION, Config, ModelChoice, Models, ModelsParams, OWNER_DEFAULT, Route, Unavailable},
+    team::{CONVERSATION, Config, ModelChoice, Models, ModelsParams, Profile, Unavailable},
     threads::Thread,
 };
 use futures_util::future::join_all;
@@ -135,9 +135,7 @@ pub async fn choose_for(
     effort: Option<String>,
     speed: Option<String>,
 ) -> Result<Chosen> {
-    let profile_id = model.is_none().then(|| CONVERSATION.into());
-    choose_within(app, &Config::default(), from, &Wanted { profile_id, model, effort, speed, ..Wanted::default() })
-        .await
+    choose_within(app, &Config::default(), from, &Wanted { model, effort, speed, ..Wanted::default() }).await
 }
 
 async fn choose_within(app: &'static App, config: &Config, parent: &Thread, wanted: &Wanted) -> Result<Chosen> {
@@ -145,8 +143,7 @@ async fn choose_within(app: &'static App, config: &Config, parent: &Thread, want
         wanted.model.as_deref().is_none_or(|model| pick(&known.choices, &parent.provider_id, model).is_ok())
     };
     let known = known(app, parent, wants).await?;
-    let default = app.read(|view| default_route(view))?;
-    let mut chosen = route(config, default, parent, wanted, &known.choices)?;
+    let mut chosen = route(config, parent, wanted, &known.choices)?;
     let model = chosen.model.clone();
     let choice = known
         .choices
@@ -169,13 +166,7 @@ async fn choose_within(app: &'static App, config: &Config, parent: &Thread, want
 }
 
 /// The route of a request, before the effort and the speed it names.
-fn route(
-    config: &Config,
-    default: Option<Route>,
-    parent: &Thread,
-    wanted: &Wanted,
-    choices: &[ModelChoice],
-) -> Result<Chosen> {
+fn route(config: &Config, parent: &Thread, wanted: &Wanted, choices: &[ModelChoice]) -> Result<Chosen> {
     if let Some(model) = &wanted.model {
         let choice = pick(choices, &parent.provider_id, model)?;
         let own = parent.effort.clone().filter(|effort| choice.current && choice.efforts.contains(effort));
@@ -188,27 +179,24 @@ fn route(
             speed: None,
         });
     }
-    let of = |id: &str, provider_id: &str, account_id, model: &str, effort: &Option<String>| Chosen {
-        profile_id: id.into(),
-        provider_id: provider_id.into(),
-        account_id,
-        model: Some(model.into()),
-        effort: effort.clone(),
-        speed: None,
-    };
-    if let (None, Some(Route { provider_id, account_id, model, effort })) = (&wanted.profile_id, &default) {
-        return Ok(of(OWNER_DEFAULT, provider_id, *account_id, model, effort));
-    }
-    let id = wanted.profile_id.as_deref().unwrap_or(CONVERSATION);
-    if let Some(profile) = config.profiles.iter().find(|profile| profile.id == id) {
-        return Ok(of(id, &profile.provider_id, profile.account_id, &profile.model, &profile.effort));
-    }
-    if id != CONVERSATION {
-        let ids = config.profiles.iter().map(|profile| &*profile.id).filter(|id| *id != CONVERSATION);
-        refuse!("profileId: expected {}", [CONVERSATION].into_iter().chain(ids).collect::<Vec<_>>().join(", "));
+    if let Some(id) = &wanted.profile_id {
+        if let Some(profile) = config.profiles.iter().find(|profile| profile.id == *id) {
+            return Ok(Chosen {
+                profile_id: id.clone(),
+                provider_id: profile.provider_id.clone(),
+                account_id: profile.account_id,
+                model: Some(profile.model.clone()),
+                effort: profile.effort.clone(),
+                speed: None,
+            });
+        }
+        if id != CONVERSATION {
+            let ids = config.profiles.iter().map(|profile| &*profile.id).filter(|id| *id != CONVERSATION);
+            refuse!("profileId: expected {}", [CONVERSATION].into_iter().chain(ids).collect::<Vec<_>>().join(", "));
+        }
     }
     Ok(Chosen {
-        profile_id: id.into(),
+        profile_id: CONVERSATION.into(),
         provider_id: parent.provider_id.clone(),
         account_id: parent.account_id,
         model: parent.model.clone(),
@@ -289,13 +277,13 @@ fn is_allowed(config: &Config, parent: &Thread, chosen: &Chosen) -> bool {
 }
 
 /// Refuses a model or an effort that an agent is known not to have.
-pub fn check(db: &Db, provider: &Provider, route: &Route) -> Result<()> {
-    let Some(listed) = models::offered(db, provider, route.account_id)? else { return Ok(()) };
-    let Some(model) = listed.into_iter().find(|model| model.id == route.model) else {
-        refuse!("{} has no model {}.", provider.name, route.model);
+pub fn check(db: &Db, provider: &Provider, profile: &Profile) -> Result<()> {
+    let Some(listed) = models::offered(db, provider, profile.account_id)? else { return Ok(()) };
+    let Some(model) = listed.into_iter().find(|model| model.id == profile.model) else {
+        refuse!("{} has no model {}.", provider.name, profile.model);
     };
     let levels = model.effort.map(|effort| effort.levels).unwrap_or_default();
-    if let Some(effort) = &route.effort
+    if let Some(effort) = &profile.effort
         && !levels.iter().any(|level| level.id == *effort)
     {
         refuse!("{} has no reasoning level {effort}.", model.name);

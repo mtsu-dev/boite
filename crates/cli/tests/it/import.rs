@@ -345,7 +345,7 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     before.keep("settings", &json!({ "listenOnLan": true, "shortAnswers": false, "quotaOrder": [ACCOUNT] }));
     before.keep("quota-accounts", &json!({ ACCOUNT: false }));
     before.keep("provider-switches", &json!({ "echo": true, "claude": false }));
-    before.keep("delegation-default-route", &json!("not a route, but a secret word"));
+    before.keep("subscription-proxy-key", &json!(["not a key, but a secret word"]));
     std::fs::create_dir(before.folder.join("providers")).unwrap();
     std::fs::write(before.folder.join("providers/mine.json"), "{}").unwrap();
 
@@ -378,7 +378,7 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     // The log is of the core, and has no word of a person.
     let logs = std::fs::read_dir(folder.data().join("logs")).unwrap();
     let log = logs.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect::<String>();
-    assert!(log.contains("listenOnLan") && log.contains("delegation-default-route stays there"), "{log}");
+    assert!(log.contains("listenOnLan") && log.contains("subscription-proxy-key stays there"), "{log}");
     assert!(!log.contains("secret word"), "{log}");
 
     let next = before.thread(2, 1);

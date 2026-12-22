@@ -100,23 +100,22 @@ async fn children_run_on_what_the_owner_allows() {
     assert_eq!(models.choices.iter().map(|it| &*it.model).collect::<Vec<_>>(), ["echo"]);
     let route =
         |model: &str| json!({ "providerId": "echo", "accountId": parent.account_id, "model": model, "effort": null });
-    ask::<team::SetDefault>(&core, json!({ "route": route("echo") })).await;
     let mut profile = route("echo");
     (profile["id"], profile["name"]) = ("big".into(), "Big".into());
     let config = |any: bool| {
         let config = json!({ "enabled": true, "paused": false, "profiles": [profile], "anyModel": any });
         json!({ "threadId": parent.id, "config": config })
     };
-    assert!(ask::<team::Configure>(&core, config(true)).await.default_applies);
+    ask::<team::Configure>(&core, config(true)).await;
     let task = |by: &str, name: &str| json!({ "threadId": parent.id, "task": "x", "requestId": name, by: name });
     for (by, name, profile, model) in [
-        ("title", "x", "owner-default", "echo"),
-        ("profileId", "big", "big", "echo"),
-        ("model", "ech", "echo/echo", "echo"),
+        ("title", "x", "conversation", None),
+        ("profileId", "big", "big", Some("echo")),
+        ("model", "ech", "echo/echo", Some("echo")),
     ] {
         let child = ask::<team::Spawn>(&core, task(by, name)).await;
         let ran = child.thread.read().unwrap().model;
-        assert_eq!((&*child.profile_id, ran.as_deref()), (profile, Some(model)), "{by}");
+        assert_eq!((&*child.profile_id, ran.as_deref()), (profile, model), "{by}");
     }
     ask::<team::Configure>(&core, config(false)).await;
     let why = refused::<team::Spawn>(&core, task("model", "echo")).await.message;
