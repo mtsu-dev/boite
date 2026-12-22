@@ -25,7 +25,7 @@ pub enum TranscriptMode {
 }
 
 /// Days before each step. `null` never takes it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TranscriptPolicy {
     pub idle_compact_days: Option<Whole<0, 3650>>,
