@@ -24,8 +24,14 @@ import { thrown } from './settle.ts';
 let h: TestCore;
 let client: CoreClient;
 let restore: (() => void) | undefined;
-beforeEach(async () => { h = await startTestCore(); client = await h.connect(); });
-afterEach(async () => { restore?.(); restore = undefined; await h.stop(); });
+let echo: () => void;
+beforeEach(async () => {
+  // echo types the whole prompt back 16 characters at a time: a mochi's first context takes it over 10 s on a slow runner.
+  echo = scripted(() => ({ text: 'Done.' })).restore;
+  h = await startTestCore();
+  client = await h.connect();
+});
+afterEach(async () => { restore?.(); restore = undefined; echo(); await h.stop(); });
 
 const BLOCK = 'Boite: who you are, as a mochi.';
 
@@ -1175,11 +1181,17 @@ test('a routine that failed on a spent usage window resumes once the window rese
   await h.stop();
   const margins = { ...LIMIT_RESUME };
   Object.assign(LIMIT_RESUME, { marginMs: 0, startDelayMs: 0 });
-  restore = () => Object.assign(LIMIT_RESUME, margins);
+  let spent = false;
+  const driver = scripted(ctx => {
+    if (spent || !ctx.prompt.includes('Spend it')) return { text: 'Done.' };
+    spent = true;
+    return { status: 'error', refusal: { kind: 'usage-limit', resetsAt: Date.now() + 400 } };
+  });
+  restore = () => { driver.restore(); Object.assign(LIMIT_RESUME, margins); };
   h = await startTestCore({ settings: { autoResumeLimitedThreads: true } });
   client = await h.connect();
   const { agent, threadId } = await makeAgent(h, client);
-  const saved = await routine(agent.id, { prompt: '[usage-limit:400]' });
+  const saved = await routine(agent.id, { prompt: 'Spend it' });
   due(saved.id);
   await waitFor(() => read(saved.id).lastOutcome === 'error');
   await waitFor(() => turnsOf(h, threadId).at(-1)!.execution?.operation === 'resume' && settled(h, threadId), 10_000);

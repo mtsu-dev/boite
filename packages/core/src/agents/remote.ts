@@ -17,6 +17,7 @@ import { newId, newToken } from '../ids.ts';
 import { failure, isRecord, json, type McpMessage } from '../mcp/stream.ts';
 import { noticeUrl, sendNotice, type NoticeBody } from './remote-notice.ts';
 import { notifyHeaderLine, RemoteSecrets } from './remote-secrets.ts';
+import { SecretPruner } from './secret-prune.ts';
 import { boolean, integer, object, quoted, text } from './validation.ts';
 import { finalText } from './wake-report.ts';
 
@@ -128,6 +129,7 @@ export class AgentRemote {
   readonly #secrets: RemoteSecrets;
   readonly #off: () => void;
   readonly #shutdown = new AbortController();
+  readonly #pruner: SecretPruner;
   /** Turns started by `send_to_mochi`, by turn id. */
   readonly #turns = new Map<string, { accessId: string; requestId: string }>();
   /** Accesses with a request waiting for their mochi. */
@@ -138,6 +140,10 @@ export class AgentRemote {
   constructor(core: Core) {
     this.#core = core;
     this.#secrets = new RemoteSecrets(core.dataDir);
+    this.#pruner = new SecretPruner(
+      () => this.#secrets.prune(new Set(this.#records.list('remote').map(access => access.id))),
+      message => core.log('warn', message), this.#shutdown.signal,
+    );
     this.#off = core.bus.onCommitted((name, payload) => {
       if (name === 'turn.finished') this.#finished(payload as Turn);
     });
@@ -253,7 +259,7 @@ export class AgentRemote {
       this.#queued.delete(access.id);
       this.#calls.delete(access.id);
       for (const [turnId, entry] of this.#turns) if (entry.accessId === access.id) this.#turns.delete(turnId);
-      this.#secrets.set(access.id, undefined);
+      this.#pruner.run();
       this.#core.workforce.changed();
     });
     return { removed: true };
@@ -610,8 +616,7 @@ export class AgentRemote {
         else this.#settle(access.id, request.requestId, 'failed', '');
       }
     }
-    try { this.#secrets.prune(new Set(accesses.map(access => access.id))); }
-    catch (error) { this.#core.log('warn', messageOf(error)); }
+    this.#pruner.run();
   }
 
   nextTickAt(now = Date.now()): number | null {
