@@ -1,6 +1,6 @@
 //! `boite todo` and `boite task`: what there is to do in a project, and what an agent does now.
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::{Result, bail};
 use api::{
     activity::{Change, ChangeParams, TasksChange, TasksGet},

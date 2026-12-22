@@ -1,7 +1,8 @@
 //! The canvas of designs: `boite design`. The pages are files, which an agent edits as any other.
 
 use crate::{
-    commands::{self, Boite, Said},
+    boite::{Boite, Said},
+    commands,
     show::{from_here, panel},
 };
 use anyhow::{Context, Result, bail, ensure};

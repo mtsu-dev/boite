@@ -2,7 +2,7 @@
 
 mod shared;
 
-use crate::commands::{Boite, Said};
+use crate::boite::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
     desktop::{

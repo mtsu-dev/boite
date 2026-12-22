@@ -2,7 +2,7 @@
 
 use crate::{
     ask,
-    commands::{Boite, Said},
+    boite::{Boite, Said, word},
     delegate, resident, talk,
 };
 use anyhow::{Context, Result, bail};
@@ -48,13 +48,12 @@ async fn all(boite: &Boite, project_id: Option<ProjectId>, include_archived: boo
 }
 
 fn line(thread: &Thread, projects: &[Project]) -> String {
-    let status = json!(thread.status);
     let away = match (thread.archived, thread.done_at) {
         (true, Some(_)) => ",done",
         (true, None) => ",archived",
         _ => "",
     };
-    let mut line = format!("{} {}{away} {:?}", thread.id, status.as_str().unwrap_or_default(), thread.title);
+    let mut line = format!("{} {}{away} {:?}", thread.id, word(&thread.status), thread.title);
     if let Some(project) = projects.iter().find(|project| Some(project.id) == thread.project_id) {
         line += &format!(" project={:?}", project.name);
     }
@@ -79,10 +78,6 @@ fn named_project(projects: &[Project], named: &str) -> Result<ProjectId> {
     }
 }
 
-fn thread_id(boite: &Boite) -> Result<ThreadId> {
-    boite.word(0, "a thread id: boite threads lists them")?.parse().map_err(anyhow::Error::msg)
-}
-
 async fn said(boite: &Boite, thread_id: ThreadId, limit: u32) -> Result<Vec<Message>> {
     let params = json!({ "threadId": thread_id, "limit": limit });
     let page = boite.call::<api::messages::List>(serde_json::from_value(params)?).await?;
@@ -103,9 +98,9 @@ pub async fn read(boite: Boite) -> Result<Said> {
         return talk::read(boite).await;
     }
     boite.no_more_than(1)?;
-    let messages = said(&boite, thread_id(&boite)?, boite.args.value("--last")?.unwrap_or(20)).await?;
+    let messages = said(&boite, boite.named_thread()?, boite.args.value("--last")?.unwrap_or(20)).await?;
     let lines = messages.iter().map(|message| (message.head.role, text(message))).filter(|(_, text)| !text.is_empty());
-    let shown = lines.map(|(role, text)| format!("{}: {text}", json!(role).as_str().unwrap_or_default()));
+    let shown = lines.map(|(role, text)| format!("{}: {text}", word(&role)));
     Said::new(shown, &messages)
 }
 
@@ -141,7 +136,7 @@ pub async fn show(boite: Boite) -> Result<Said> {
     if boite.agent.is_some() {
         return resident::show(&boite).await;
     }
-    let id = thread_id(&boite)?;
+    let id = boite.named_thread()?;
     let threads = all(&boite, None, true).await?;
     let thread = threads.iter().find(|thread| thread.id == id).with_context(|| format!("no thread {id}"))?;
     let projects = boite.call::<projects::List>(Empty {}).await?;
@@ -211,8 +206,8 @@ pub async fn send(boite: Boite) -> Result<Said> {
     if boite.agent.is_some() {
         return delegate::send(boite).await;
     }
-    let (thread_id, prompt) = (thread_id(&boite)?, boite.rest(1, "a text after the thread id")?);
-    let client_request_id = delegate::request(&boite);
+    let (thread_id, prompt) = (boite.named_thread()?, boite.rest(1, "a text after the thread id")?);
+    let client_request_id = boite.request_id();
     let sent = boite.call::<Enqueue>(EnqueueParams { thread_id, prompt, client_request_id }).await?;
     let status = match sent.status {
         Standing::Queued => "queued",
@@ -229,7 +224,7 @@ pub async fn rename(boite: Boite) -> Result<Said> {
     if boite.agent.is_some() {
         return resident::rename(&boite).await;
     }
-    let params = json!({ "threadId": thread_id(&boite)?, "title": boite.rest(1, "a title after the thread id")? });
+    let params = json!({ "threadId": boite.named_thread()?, "title": boite.rest(1, "a title after the thread id")? });
     let thread = boite.call::<Update>(serde_json::from_value(params)?).await?.read()?;
     Said::new([format!("renamed: {} {:?}", thread.id, thread.title)], &thread)
 }
@@ -243,7 +238,7 @@ pub async fn done(boite: Boite) -> Result<Said> {
     if boite.args.has("--now") {
         bail!("thread done --now is for an agent's own thread: boite thread done --now");
     }
-    let params = json!({ "threadId": thread_id(&boite)?, "archived": true, "onlyIfIdle": true });
+    let params = json!({ "threadId": boite.named_thread()?, "archived": true, "onlyIfIdle": true });
     let thread = boite.call::<Archive>(serde_json::from_value(params)?).await?.read()?;
     Said::new([format!("done: {} {:?}", thread.id, thread.title)], &thread)
 }

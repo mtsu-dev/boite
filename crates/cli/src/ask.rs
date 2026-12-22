@@ -2,7 +2,7 @@
 
 use crate::{
     args::Args,
-    commands::{Boite, Said},
+    boite::{Boite, Said},
     show::{at_line, from_here},
 };
 use anyhow::{Context, Result, bail};

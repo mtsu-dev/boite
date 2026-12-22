@@ -1,6 +1,9 @@
 //! `boite report` and `boite incidents`: what went wrong in the project of a thread, for its agents and its owner.
 
-use crate::commands::{Boite, Said};
+use crate::{
+    args::listed,
+    boite::{Boite, Said, word},
+};
 use anyhow::{Context, Result, bail};
 use api::{
     ThreadId,
@@ -19,7 +22,7 @@ pub async fn report(boite: Boite) -> Result<Said> {
         title,
         body: args.text("--body").map(Into::into),
         priority: priority.map(|named| one_of("--priority", &named, "P0, P1, P2 or P3")).transpose()?,
-        tags: args.text("--tag").map(|tags| listed(tags).collect()),
+        tags: args.text("--tag").map(|tags| listed(tags).map(String::from).collect()),
         fingerprint: args.text("--fingerprint").map(Into::into),
     };
     let created = boite.call::<Create>(asked).await?;
@@ -32,13 +35,13 @@ pub async fn list(boite: Boite) -> Result<Said> {
         bail!("unknown action {action}: incidents takes list, show, take, release, resolve, reopen or note");
     }
     boite.no_more_than(1)?;
-    let status = |name: String| one_of("--status", &name.replace('-', "_"), "open, in_progress or resolved");
+    let status = |name: &str| one_of("--status", &name.replace('-', "_"), "open, in_progress or resolved");
     let args = &boite.args;
     let asked = ListParams {
         scope: scope(&boite)?,
         status: args.text("--status").map(|all| listed(all).map(status).collect::<Result<_>>()).transpose()?,
         query: args.text("--query").map(Into::into),
-        tags: args.text("--tag").map(|tags| listed(tags).collect()),
+        tags: args.text("--tag").map(|tags| listed(tags).map(String::from).collect()),
         ..ListParams::default()
     };
     let found = boite.call::<List>(asked).await?;
@@ -62,8 +65,7 @@ pub async fn show(boite: Boite) -> Result<Said> {
     }
     lines.push(String::new());
     for entry in &incident.history {
-        let action = serde_json::to_value(entry.action)?;
-        let mut line = format!("{} {} {}", entry.at.iso(), entry.actor.label, action.as_str().unwrap_or_default());
+        let mut line = format!("{} {} {}", entry.at.iso(), entry.actor.label, word(&entry.action));
         line.extend(entry.to.iter().map(|to| format!(" {to}")));
         line.extend(entry.note.iter().filter_map(|note| note.lines().next()).map(|note| format!(": {note}")));
         lines.push(line);
@@ -132,10 +134,6 @@ fn number(boite: &Boite) -> Result<u32> {
 
 fn why(boite: &Boite, what: &str) -> Result<String> {
     boite.args.text("--why").map(Into::into).with_context(|| format!("this needs --why <{what}>"))
-}
-
-fn listed(all: &str) -> impl Iterator<Item = String> {
-    all.split(',').map(|one| one.trim().to_string()).filter(|one| !one.is_empty())
 }
 
 fn one_of<T: DeserializeOwned>(option: &str, named: &str, among: &str) -> Result<T> {

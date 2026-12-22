@@ -1,7 +1,7 @@
 //! Pages an agent draws for a person: in its answer with `view`, or beside the conversation with `preview`.
 
 use crate::{
-    commands::{Boite, Said},
+    boite::{Boite, Said},
     show::{from_here, place},
 };
 use anyhow::{Context, Result};

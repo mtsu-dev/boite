@@ -2,15 +2,17 @@
 //! [`COMMANDS`], which also is the help.
 
 use crate::{
-    args::Args, ask, browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report,
-    resident, secrets, settings, show, talk, threads, todos, view, window, workflow,
+    args::Args,
+    ask,
+    boite::{Boite, Said},
+    browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report, resident, secrets,
+    settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
-use api::{Method, ThreadId, agent::env as names};
+use api::{ThreadId, agent::env as names};
 use client::Client;
 use futures_util::future::BoxFuture;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
 use std::{
     env, fs,
     io::{self, Write},
@@ -200,65 +202,6 @@ const COMMANDS: &[Command] = commands! {
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";
     "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
 };
-
-/// What a command answers: lines to read, or with `--json` the value they were made from.
-pub struct Said {
-    pub output: String,
-    pub errors: String,
-    /// What this process ends with.
-    pub code: i32,
-    pub value: Value,
-}
-
-impl Said {
-    pub fn new(lines: impl IntoIterator<Item = String>, value: &impl Serialize) -> Result<Self> {
-        let output = lines.into_iter().map(|line| line + "\n").collect();
-        Ok(Self { output, errors: String::new(), code: 0, value: serde_json::to_value(value)? })
-    }
-
-    /// The answer is that something is wrong: it is printed whole, and the command ends as one that failed.
-    pub fn failed(self) -> Self {
-        Self { code: 1, ..self }
-    }
-}
-
-/// A command at work: what was typed after its words, and the core it speaks to.
-pub struct Boite {
-    pub args: Args,
-    pub client: Client,
-    /// The conversation it speaks for, when an agent runs it.
-    pub agent: Option<ThreadId>,
-}
-
-impl Boite {
-    pub async fn call<M: Method>(&self, params: M::Params) -> Result<M::Answer> {
-        self.client.call::<M>(&params).await.map_err(|problem| anyhow!(problem.message))
-    }
-
-    /// The conversation a command is about when it names none: that of the agent, or the one the owner gave.
-    pub fn thread(&self) -> Result<ThreadId> {
-        match self.args.value("--thread")? {
-            Some(given) if self.agent.is_some_and(|own| own != given) => {
-                bail!("an agent speaks for its own thread only")
-            }
-            given => given.or(self.agent).context("not inside a Boite thread: pass --thread <id>"),
-        }
-    }
-
-    /// The word at a place, or what is missing there.
-    pub fn word(&self, index: usize, what: &str) -> Result<&str> {
-        self.args.words.get(index).map(String::as_str).with_context(|| format!("this needs {what}"))
-    }
-
-    /// Every word from a place on, for a text typed without quotes.
-    pub fn rest(&self, index: usize, what: &str) -> Result<String> {
-        self.word(index, what).map(|_| self.args.words[index..].join(" "))
-    }
-
-    pub fn no_more_than(&self, count: usize) -> Result<()> {
-        self.args.words.get(count).map_or(Ok(()), |word| bail!("what is {word:?} for?"))
-    }
-}
 
 /// The families whose help is more than a line for each command.
 const HELPS: &[(&str, &str)] = &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
