@@ -10,6 +10,7 @@ import { npmCli, type NpmCommand } from './npm.ts';
 import { UpdateUndone, installKeepingStart, npmLatest, npmUpdate, runNpmUpdate, type NpmUpdate } from './update-npm.ts';
 import { programBehindWrappers, resolveCommand } from './resolve.ts';
 import { BACKGROUND_LIMIT_MS, backgroundHolders, resumeCut, withCut } from './update-background.ts';
+import { leaveWaiting, type Drain } from './update-drain.ts';
 import { readReadings, readSkips, writeReadings, writeSkips, type Entry } from './update-readings.ts';
 import { resumeAfterUpdate, resumePostponed, resumeUnwaited, type Resume } from './update-resume.ts';
 import { AptPackages, prefixPackageOf, type Via } from './termux.ts';
@@ -50,31 +51,6 @@ const UPDATE_TIMEOUT_MS = 15 * 60 * 1000;
 /** The synthetic thread an update's processes are traced under. */
 function updateThreadId(providerId: ProviderId): string {
   return `update:${providerId}`;
-}
-
-
-/**
- * An update asked for while agents of its provider work. `background`: an
- * automatic update waits for the work agents at rest still run in the
- * background, turns going on meanwhile. `pause`: each running turn pauses at
- * its next tool boundary. `idle`: the pause limit passed, the paused turns
- * went on, and the update waits for none to run. `run`: the updater runs,
- * and the scheduler holds the agent's queued turns until it is done.
- */
-interface Drain {
-  target: Target;
-  before: Entry;
-  automatic: boolean;
-  phase: 'background' | 'pause' | 'idle' | 'run';
-  limit: ReturnType<typeof setTimeout> | null;
-  resume: ReturnType<typeof Promise.withResolvers<Resume | null>>;
-  waitingFor: number;
-  waitingThreadIds?: ThreadId[];
-  /** Set once background work no longer holds the update: asked by hand, or past the background limit. */
-  forced: boolean;
-  bound: ReturnType<typeof setTimeout> | null;
-  /** The agents released with background work still running, and that work, resumed after the update. */
-  cut: Map<ThreadId, string>;
 }
 
 /**
@@ -169,6 +145,9 @@ export class HarnessUpdates {
       const previous = this.#entries.get(id);
       if (target?.route !== 'managed' || previous?.state === 'updating' || previous?.state === 'checking') continue;
       const read = this.#readManaged(target);
+      // The newer release a publisher named is still its offer: this start knows only the pin until it reads again.
+      const named = this.#core.providers.installBlock(id)?.latest === undefined ? null : previous?.latest ?? null;
+      if (named !== null && compareVersions(named, read.latest ?? '0') > 0) read.latest = named;
       if (previous !== undefined && previous.current === read.current && previous.latest === read.latest) continue;
       this.#entries.set(id, { route: 'managed', ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
       changed = true;
@@ -303,14 +282,32 @@ export class HarnessUpdates {
   /** Any update asked for and not done, its pause included: an idle restart must not land inside one. */
   get busy(): boolean { return [...this.#entries.values()].some((entry) => entry.state === 'updating'); }
 
+  /** True while an updater runs. One that still waits changed nothing yet, and a restart hands it over ({@link handOver}). */
+  get installing(): boolean { return [...this.#drains.values()].some((drain) => drain.phase === 'run'); }
+
+  /** A restart handoff starts: the updates still waiting go to the next core, which starts them before any turn. */
+  handOver(): void {
+    const waiting = [...this.#drains].filter(([, drain]) => drain.phase !== 'run');
+    if (waiting.length === 0) return;
+    // A row under update is left out of the readings file, and the next core starts from its reading. A failed
+    // one was read again when this update was asked for: the next core would read it once more before it starts.
+    const readings = new Map(this.#entries);
+    for (const [id, { before: { failedPhase: _, ...before } }] of waiting) readings.set(id, { ...before, state: 'idle', message: null });
+    writeReadings(this.#core.dataDir, readings, this.#lastCheckAt, (level, message) => this.#core.log(level, message));
+    leaveWaiting(this.#core, waiting.map(([providerId, { automatic }]) => ({ providerId, automatic })));
+  }
+
   /** True while this provider's turns should pause at their next tool boundary. */
   wantsPause(providerId: ProviderId): boolean {
     return this.#drains.get(providerId)?.phase === 'pause';
   }
 
-  /** True while the updater runs: the scheduler starts none of this provider's turns. */
+  /** The updates the previous core left waiting that this one is about to start. */
+  readonly handedOver = new Set<ProviderId>();
+
+  /** True while the updater runs, or is about to on a core that just started: the scheduler starts none of this provider's turns. */
   holds(providerId: ProviderId | undefined): boolean {
-    return providerId !== undefined && this.#drains.get(providerId)?.phase === 'run';
+    return providerId !== undefined && (this.handedOver.has(providerId) || this.#drains.get(providerId)?.phase === 'run');
   }
 
   /** What a turn of that thread paused for this provider's update waits on, told when the release ended its background work. */
@@ -726,7 +723,8 @@ export class HarnessUpdates {
   /** Start once all blockers have cleared, otherwise report who is still working. */
   #advance(providerId: ProviderId): void {
     const drain = this.#drains.get(providerId);
-    if (drain === undefined || drain.phase === 'run' || this.#closed) return;
+    // The turns a restart handoff stops are the ones waited for: the next core starts the updater, not this one.
+    if (drain === undefined || drain.phase === 'run' || this.#closed || this.#core.stopping) return;
     if (drain.automatic) {
       // Background work may have held this update for hours. Never apply the offer to another install.
       const current = this.#targetOf(providerId);
@@ -809,7 +807,7 @@ export class HarnessUpdates {
    */
   #force(providerId: ProviderId, byHand = false): void {
     const drain = this.#drains.get(providerId);
-    if (drain === undefined || drain.phase === 'run') return;
+    if (drain === undefined || drain.phase === 'run' || this.#core.stopping) return;
     if (drain.bound !== null) clearTimeout(drain.bound);
     drain.bound = null;
     drain.forced = true;
@@ -825,7 +823,8 @@ export class HarnessUpdates {
    */
   #postpone(providerId: ProviderId): void {
     const drain = this.#drains.get(providerId);
-    if (drain === undefined || drain.phase !== 'pause') return;
+    // Handed over at a restart, it goes on as it stands on the next core: the turns stay paused until they stop.
+    if (drain === undefined || drain.phase !== 'pause' || this.#core.stopping) return;
     drain.limit = null;
     drain.phase = 'idle';
     for (const threadId of this.#runningThreads(providerId)) this.#core.threads.runner.cancelPause(threadId);

@@ -70,16 +70,18 @@ and no machine waits for another:
 2. Boite's own download starts beside their updaters, once each agent counts
    as updating: an update can first wait on a version check, and a quick
    download must not reach the idle gate in that gap.
-3. The release installs through the idle gate, which counts an agent update as
-   work under way, its pause and its registry reads included: the restart
-   cannot replace the core under a half-written agent install. Any other work
-   hands off at once: running turns end their tool call, 30 seconds at most,
-   and resume after the restart ([server](server.md#updating-from-the-app)).
+3. The release installs once no agent updater runs: the restart cannot cut a
+   half-written agent install. Any other work hands off at once: running turns
+   end their tool call, 30 seconds at most, and resume after the restart
+   ([server](server.md#updating-from-the-app)). An agent update that still
+   waits for a turn, which can take hours, hands off too: the next core runs
+   it before those turns go on ([agent updates](agent-updates.md#restarts)).
 
 This computer's app downloads at the same moment and never restarts by
 itself. Once its release is verified, the card offers Restart, disabled while
-an agent of this computer's core still updates, because the restart stops
-that core. Remote machines go on without it.
+the updater of an agent runs on this computer's core, because the restart
+stops that core. An agent update that waits for a conversation leaves it
+enabled. Remote machines go on without it.
 
 Each part shows its own progress in the card: download percentage, the
 threads an agent waits for, Waits for work to finish, Restarting, or Failed
@@ -108,7 +110,7 @@ its core:
    owner connections (`core.desktopUpdateChanged`, `core.desktopUpdateStatus`).
 2. Update all, or Update on the Machines updates card, sends `core.updateEverything` with
    `app`, the version the report offered. The core starts the agents named,
-   waits until none of them is updating, then sends `ui.appUpdate` to that
+   waits until none of their updaters runs, then sends `ui.appUpdate` to that
    window alone. Meanwhile the row reads Waits for work to finish.
 3. The window checks the version against its own offer, downloads it if
    needed and installs it with no dialog there: the owner's click on the other
@@ -349,9 +351,11 @@ for the threads to finish. The shell sends the owner-authenticated
 active tool calls up to 30 seconds before stopping. The new core resumes those
 threads and queued turns.
 
-The request commits the installation: there is nothing to cancel once it is
-sent. The shell allows 60 seconds for the core to exit and never force-kills
-it for an update. No installer runs if the request is refused or the exit
+While an agent's updater runs, the core answers 409 and keeps running: the
+shell asks again every 250 ms, and Cancel still works. An accepted request
+commits the installation: there is nothing left to cancel. The shell allows 60
+seconds for the core to exit and never force-kills it for an update. No
+installer runs if the request is refused or the exit
 cannot be confirmed. The shell holds reconnects until installation takes over,
 so the window cannot relaunch the old executable. An installation failure
 releases that hold; the core then starts again and resumes the threads as it

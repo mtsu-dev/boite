@@ -26,6 +26,9 @@ then lets the next core continue that work. The journal owns the record;
    a remaining turn two seconds later.
 3. Exit after draining. Eligible queued turns remain queued in the journal.
 
+An agent update still waiting for one of those turns is left to the next core,
+which runs it before it resumes them ([agent updates](agent-updates.md#restarts)).
+
 RPC stays open during the grace so tool calls to `boite` and permission answers
 can complete. An explicit user Stop cancels that thread's pending handoff. It
 is recorded on the turn it names, and on each turn the handoff drops, before
@@ -344,7 +347,7 @@ the thread, an archive, a changed setup and shutdown still end the CLI
 | --- | --- |
 | Desktop update | Shell `POST /shutdown-for-update?pid=<core pid>` after installation confirmation |
 | Service manager or reboot | `SIGTERM`; a second skips tool grace, a third exits |
-| Owner script | Same loopback POST with the owner token; returns 202, or 412 for a different PID |
+| Owner script | Same loopback POST with the owner token; returns 202, 412 for a different PID, or 409 while an [agent updater](agent-updates.md#restarts) runs |
 
 `SIGINT`, `SIGHUP`, `POST /shutdown` and `core.shutdown` stop without handoff.
 With the [keeper](keeper.md) on, thread shells stay running through every

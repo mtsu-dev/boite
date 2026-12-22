@@ -329,14 +329,15 @@ export class Core {
   /**
    * The server update's way out when the machine never goes idle: a busy
    * server (an agent working for hours, a resident agent) held the idle gate
-   * shut for good. An agent install still half-written refuses, since the
-   * restart would replace the core under it; anything else is handed to the
-   * next core (`requestHandoffShutdown`), which resumes the running turns.
+   * shut for good. An agent updater that runs refuses, since the restart would
+   * cut its install half-written; anything else is handed to the next core
+   * (`requestHandoffShutdown`), which resumes the running turns. An agent
+   * update that still waits for a turn is part of it: it can wait for hours.
    */
   requestUpdateHandoff(beforeShutdown?: () => void): 'accepted' | 'busy' | 'unsupported' {
     if (!this.#onShutdown) return 'unsupported';
     if (this.#idleShutdownAdmitted) return 'accepted';
-    if (this.#shutdownRequested || this.#stopping || this.updates.busy) return 'busy';
+    if (this.#shutdownRequested || this.#stopping || this.updates.installing) return 'busy';
     beforeShutdown?.();
     this.logs.info('Update handoff accepted: running turns end their tool call, then resume after the restart', { source: 'core', event: 'core.update-handoff.accepted' });
     this.#idleShutdownAdmitted = true;
@@ -371,6 +372,7 @@ export class Core {
     const running = this.scheduler.state().running.length;
     this.logs.info(`Restart handoff started: ${running} running turns end their tool call, then stop`, { source: 'core', event: 'core.handoff.started', data: { running, graceMs: graceMs ?? null } });
     this.#stopping = true;
+    this.updates.handOver();
     void this.threads.handoff.begin(graceMs).then(() => this.requestShutdown());
     return 'accepted';
   }

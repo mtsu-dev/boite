@@ -100,7 +100,7 @@ describe('bun run dev:instance', () => {
     } finally { next.close(); }
   }, TIMEOUT);
 
-  test('restart waits for a draining core when the handoff acknowledgement is truncated', async () => {
+  test('restart asks again while an agent updater runs, then waits for a draining core when the acknowledgement is truncated', async () => {
     const box = fresh();
     expect((await instance(box, '--echo')).code).toBe(0);
     const path = join(box.devDir, 'core.json');
@@ -116,7 +116,9 @@ describe('bun run dev:instance', () => {
       await client.call('turns.start', { threadId, prompt: '[tool:3500] Finish this tool before the restart' });
       await running;
     } finally { client.close(); }
+    let asked = 0;
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch() {
+      if (++asked === 1) return new Response('an agent updater is running; retry after it finishes', { status: 409 });
       const response = await fetch(`${url}/shutdown-for-update?pid=${record.pid}`, { method: 'POST', headers: { authorization: `Bearer ${record.token}` } });
       expect(response.status).toBe(202);
       await response.arrayBuffer();

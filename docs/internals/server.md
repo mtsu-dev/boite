@@ -219,8 +219,9 @@ wait can be cancelled. An idle server installs through the idle gate. A busy
 one hands its turns to the next core at once, as a desktop update does
 ([restart handoff](restart-handoff.md)): each running turn ends its tool call,
 30 seconds at most, queued turns stay queued, and all resume after the
-restart. Only an agent install under way holds it, since the restart would
-replace the core under a half-written agent. Waiting for idle instead held a
+restart. Only an agent updater that runs holds it, since the restart would
+cut a half-written install; an agent update that still waits for a turn goes
+to the next core ([agent updates](agent-updates.md#restarts)). Waiting for idle instead held a
 machine with an agent working for hours on "Waiting for work to finish" for
 good.
 

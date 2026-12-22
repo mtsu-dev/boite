@@ -297,12 +297,16 @@ class UpdateEverything {
     return this.plan.some((machine) => machine.local && machine.parts.some((part) => part.id === 'app' && part.startable));
   }
 
-  /** True while an agent update runs on this computer's core: restarting the app now would cut it off. */
+  /**
+   * True while an agent's updater runs on this computer's core: restarting the
+   * app now would cut it off. An update that still waits for a conversation,
+   * for hours at times, is not one: the next core starts it first.
+   */
   get localBusy(): boolean {
-    return workspace.machines.some((machine) => isLocal(machine) && machine.store.harnessUpdates.some((update) => update.state === 'updating'));
+    return workspace.machines.some((machine) => isLocal(machine) && machine.store.harnessUpdates.some((update) => update.state === 'updating' && !update.waitingFor));
   }
 
-  /** Installs the app's downloaded release, which restarts it. Nothing while this computer's agents still update. */
+  /** Installs the app's downloaded release, which restarts it. Nothing while an updater of this computer's agents runs. */
   restart(): void {
     if (!appUpdater.ready || this.localBusy) return;
     appUpdater.install();

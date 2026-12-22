@@ -8,6 +8,7 @@ import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
 import { resolveLatestInstall } from '../src/providers/install-latest.ts';
+import { leaveWaiting, startWaiting } from '../src/providers/update-drain.ts';
 import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
@@ -1008,6 +1009,33 @@ describe('managed releases that follow their publisher', () => {
       expect(entry).toMatchObject({ current: '1.2.0', latest: '1.2.0', pending: false, state: 'idle' });
       // Nor does an install: the pin is older than what is on disk.
       expect(() => second.providers.installs.start('managed', second.providers.installBlock('managed')!)).toThrow('up to date on 1.2.0');
+    } finally {
+      await second.close();
+    }
+  });
+
+  test('an update left waiting by a restart starts at once on the next core, which knows only the pin', async () => {
+    const client = await following();
+    const states: ProviderInstallState[] = [];
+    client.on('providers.installProgress', (event) => states.push(event));
+    await client.call('providers.install', { providerId: 'managed' });
+    await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'));
+    harness.core.updates.only = new Set(['managed']);
+    newest = '1.2.0';
+    expect((await client.call('providers.updates', { refresh: true }))[0]).toMatchObject({ current: '1.1.0', latest: '1.2.0', pending: true });
+    leaveWaiting(harness.core, [{ providerId: 'managed', automatic: false }]);
+
+    const second = new Core({ dataDir: harness.dataDir, token: newToken() });
+    try {
+      second.providers.resolveLatest = followPublisher;
+      second.updates.only = new Set(['managed']);
+      // The order `main` and the server start in: the readings are brought up to date, then the update starts, then turns resume.
+      second.updates.start();
+      startWaiting(second);
+      expect(second.updates.installing).toBe(true);
+      await waitFor(() => !second.updates.busy);
+      expect((await second.updates.list())[0]).toMatchObject({ current: '1.2.0', latest: '1.2.0', pending: false, state: 'idle' });
+      expect(new Uint8Array(await Bun.file(agentDir('current', EXE_PATH)).arrayBuffer())).toEqual(EXE);
     } finally {
       await second.close();
     }
