@@ -292,8 +292,9 @@ pub struct Shown {
     pub messages_before: Option<MessageId>,
     pub turns: Vec<Turn>,
     pub commands: Vec<Command>,
-    #[serde(default)]
-    pub opened: Opened,
+    /// Only for a client that [opens](GetParams::open) it, which takes this for its subscription.
+    #[serde(default, skip_serializing_if = "none")]
+    pub opened: Option<Opened>,
 }
 
 /// What waits on a person in the conversation.

@@ -175,13 +175,15 @@ fn snapshot(db: &Db, live: &Live, asked: GetParams) -> Result<Json<Snapshot>> {
         messages_before: page.before,
         turns: db.rows::<Turn>(turns, (thread, page.before))?,
         commands: db.document(&commands(thread))?,
-        opened: Opened {
-            permissions: asks::permissions(db, Some(thread))?,
-            questions: asks::questions(db, Some(thread))?,
-        },
+        opened: asked.open.map(|_| waiting(db, thread)).transpose()?,
     };
     let row = shown(&row, live.get(thread));
     Ok(Json::trusted(merge(&merge(stub::SNAPSHOT, &row), &serde_json::to_string(&opened)?)))
+}
+
+/// What its agent asks and nobody answered.
+fn waiting(db: &Db, thread: ThreadId) -> Result<Opened> {
+    Ok(Opened { permissions: asks::permissions(db, Some(thread))?, questions: asks::questions(db, Some(thread))? })
 }
 
 /// Where the slash commands of a conversation are kept.
