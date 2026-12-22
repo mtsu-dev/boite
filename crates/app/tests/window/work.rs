@@ -31,6 +31,8 @@ fn a_person_looks_into_the_wave_of_a_turn() {
     window.switch("Wave");
     // The arrows go over the steps of the wave, from its end, and Enter opens the one they are on.
     let wave = |window: &Harness<App>| window.get_by_role_and_label(Role::Slider, "The work of this turn").value();
+    let there = |window: &Harness<App>| window.query_by_role_and_label(Role::Slider, "The work of this turn").is_some();
+    window.until("the wave", there);
     window.harness.get_by_role_and_label(Role::Slider, "The work of this turn").focus();
     window.harness.step();
     for _ in 0..4 {

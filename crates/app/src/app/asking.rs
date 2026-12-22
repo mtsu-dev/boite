@@ -3,17 +3,19 @@
 use super::{App, PAGE, PAGE_BYTES, Shown};
 use crate::{
     experiments::Experiment,
+    facts::Errand,
     mochis as ours,
     store::{Conversation, News, page, readable},
     work::Source,
 };
 use api::{
-    Empty, MessageId, Method, ProjectId, ThreadId, accounts,
+    Empty, MessageId, Method, ProjectId, ThreadId, accounts, installs,
     messages::{self, Part},
     mochis, permissions, projects, providers, pulls, questions, settings,
     steps::{Steps, StepsParams},
     team,
     threads::{self, Open},
+    update,
 };
 
 impl App {
@@ -24,19 +26,32 @@ impl App {
         self.link.ask::<providers::List>(Empty {}, |answer| {
             News::or_refused(answer, |listing| News::Providers(readable(&listing.loaded)))
         });
-        self.link.ask::<settings::Get>(Empty {}, |answer| {
-            News::or_refused(answer, |settings| News::Favorites(settings.model_favorites.items.0))
-        });
+        self.link.ask::<settings::Get>(Empty {}, |answer| News::or_refused(answer, News::settings));
         self.link.ask::<permissions::List>(permissions::ListParams::default(), |answer| {
             News::or_refused(answer, News::Permissions)
         });
         self.link.ask::<questions::List>(permissions::ListParams::default(), |answer| {
             News::or_refused(answer, News::Questions)
         });
+        for errand in [
+            Errand::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
+            Errand::learn::<update::Get>(update::StatusParams { refresh: false }),
+            Errand::learn::<installs::Updates>(installs::UpdatesParams { refresh: false }),
+        ] {
+            errand.run(&self.link);
+        }
+        self.ask_page();
         self.mochis();
         self.list();
         if let Shown::Thread(thread) = self.shown {
             self.open(thread, None);
+        }
+    }
+
+    /// What the page in view shows, as it is now.
+    pub(super) fn ask_page(&self) {
+        if let Shown::Settings(page) = self.shown {
+            page.asks().iter().for_each(|errand| errand.run(&self.link));
         }
     }
 

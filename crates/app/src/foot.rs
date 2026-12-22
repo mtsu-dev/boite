@@ -1,44 +1,81 @@
-//! The foot of the list: how many conversations wait for the person and how many are at work, whatever is folded above.
+//! The foot of the list: how many conversations wait for the person and how many are at work, whatever is folded above,
+//! then what is newer, what is left of the subscriptions, and the settings.
 
 use crate::{
-    app::{Order, View},
+    app::{Order, Shown, View},
     card::ring,
+    limits,
     order::Card,
-    search::Sought,
+    pages::Page,
     sheet::{Look, press},
-    theme::{Face, TEXT_BODY, Theme, icon},
+    texts::{ACTIVITY, SETTINGS},
+    theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
+    updates,
 };
-use egui::{Id, Rect, Ui, pos2, vec2};
+use egui::{Id, Rect, StrokeKind, Ui, Vec2, pos2, vec2};
 
 pub const TALL: f32 = 32.0;
 
-/// Draws them. Each goes to where they are listed by their names.
+/// Draws them. The counts go to the page that says what they count.
 pub fn show<'a>(ui: &Ui, view: &View, place: Rect, cards: impl Iterator<Item = &'a Card>, orders: &mut Vec<Order>) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let (needs, works) = cards.flat_map(|card| &card.rows).fold((0, 0), |(needs, works), row| {
         (needs + usize::from(row.state.needs()), works + usize::from(row.state.is_busy()))
     });
+    let here = view.shown == Shown::Activity;
     let mut left = place.left() + 1.0;
     for (count, name, ink, waits) in
         [(needs, words.needs_you, theme.live, true), (works, words.working_word, theme.accent_text, false)]
     {
-        if count == 0 {
+        if count == 0 && !waits {
             continue;
         }
-        let said = set.line(count.to_string(), Theme::text(Face::Title, TEXT_BODY, ink), f32::INFINITY);
-        let button = Rect::from_min_size(pos2(left, place.top()), vec2(28.0 + said.size().x + 8.0, TALL));
-        let name = format!("{name}: {count}");
-        if press(ui, Id::unique(("foot", waits)), button, &name, Look::Bare, theme).on_hover_text(name).clicked() {
-            orders.push(Order::Seek(Sought::Conversation));
+        let said = (count > 0).then(|| set.line(count.to_string(), Theme::text(Face::Title, TEXT_META, ink), 60.0));
+        let wide = said.as_ref().map_or(TALL, |said| said.size().x + 35.0);
+        let button = Rect::from_min_size(pos2(left, place.top()), vec2(wide, TALL));
+        let name = match (waits, count) {
+            (true, 0) => words.say(ACTIVITY).into(),
+            (true, _) => format!("{}, {name}: {count}", words.say(ACTIVITY)),
+            (false, _) => format!("{name}: {count}"),
+        };
+        if waits && here {
+            chosen(ui, theme, button);
         }
-        let sign = pos2(button.left() + 14.0, button.center().y);
+        if press(ui, Id::unique(("foot", waits)), button, &name, Look::Bare, theme).on_hover_text(name).clicked() {
+            orders.push(if here { Order::Back } else { Order::Show(Shown::Activity) });
+        }
+        let sign = pos2(button.left() + if count > 0 { 14.0 } else { 16.0 }, button.center().y);
         if waits {
-            let mark = set.icon(icon::INBOX, 16.0, theme.muted);
+            let mark = set.icon(icon::INBOX, 17.0, theme.muted);
             ui.painter().galley(sign - mark.size() / 2.0, mark, theme.muted);
         } else {
             ring(ui, theme, sign);
         }
-        ui.painter().galley(pos2(button.left() + 28.0, sign.y - said.size().y / 2.0), said, ink);
+        if let Some(said) = said {
+            ui.painter().galley(pos2(button.left() + 28.0, sign.y - said.size().y / 2.0), said, ink);
+        }
         left = button.right() + 2.0;
     }
+    ways(ui, view, place, orders);
+}
+
+/// What stands at its right end.
+fn ways(ui: &Ui, view: &View, place: Rect, orders: &mut Vec<Order>) {
+    let (set, theme) = (view.set, view.set.theme);
+    let gear = Rect::from_center_size(pos2(place.right() - 16.0, place.center().y), Vec2::splat(TALL));
+    let name = set.words.say(SETTINGS);
+    if matches!(view.shown, Shown::Settings(_)) {
+        chosen(ui, theme, gear);
+    }
+    if press(ui, Id::unique("settings"), gear, name, Look::Bare, theme).on_hover_text(name).clicked() {
+        orders.push(Order::Show(Shown::Settings(Page::Home)));
+    }
+    let mark = set.icon(icon::GEAR, 17.0, theme.muted);
+    ui.painter().galley(gear.center() - mark.size() / 2.0, mark, theme.muted);
+    let left = limits::gauge(ui, view, gear.left_center() - vec2(2.0, 0.0), orders);
+    updates::show(ui, view, pos2(left - 18.0, gear.center().y), orders);
+}
+
+fn chosen(ui: &Ui, theme: &Theme, place: Rect) {
+    ui.painter().rect(place, RADIUS_MD, theme.active, Theme::hairline(theme.edge), StrokeKind::Inside);
 }

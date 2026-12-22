@@ -6,10 +6,10 @@ mod open;
 pub use news::News;
 pub use open::{Conversation, Message};
 
-use crate::{choices, mochis::Mochi, order::spoken};
+use crate::{choices, facts::Facts, mochis::Mochi, order::spoken};
 use api::{
     Json, ProjectId, QuestionId, RequestId, ThreadId, Time,
-    accounts::{Account, AccountStatus},
+    accounts::{Account, AccountStatus, Login},
     composer::Choice,
     messages,
     permissions::Permission,
@@ -22,6 +22,7 @@ use api::{
     threads::{Thread, ThreadStatus},
 };
 use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -39,6 +40,12 @@ pub struct Store {
     pub providers: Vec<Provider>,
     /// The agents whose models were asked for: those of the list are only what they are known for.
     pub asked: HashSet<String>,
+    /// The settings by their names, and those of this window as `window`.
+    pub settings: Map<String, Value>,
+    /// What the page in view asked for.
+    pub facts: Facts,
+    /// The sign-ins that run, and how the last ones ended.
+    pub logins: Vec<Login>,
     /// The models marked with a star, in their order.
     pub favorites: Vec<ModelFavorite>,
     pub mochis: Vec<Mochi>,
@@ -95,7 +102,7 @@ impl Request {
         }
     }
 
-    fn since(&self) -> Time {
+    pub fn since(&self) -> Time {
         match self {
             Self::Permission(asked) => asked.created_at,
             Self::Question(asked) => asked.created_at,
@@ -134,7 +141,21 @@ impl Store {
                     known.models = models;
                 }
             }
-            News::Favorites(favorites) => self.favorites = favorites,
+            News::Settings(settings) => {
+                if let Ok(Value::Object(all)) = serde_json::to_value(&settings) {
+                    self.settings.extend(all);
+                }
+                self.favorites = settings.model_favorites.items.0;
+            }
+            News::Learned(fact) => return self.facts.keep(fact),
+            News::Joined(account) => put(&mut self.accounts, account, |account| account.id),
+            News::AccountGone(id) => self.accounts.retain(|account| account.id != id),
+            News::Login(login) => return put(&mut self.logins, login, |login| login.account_id),
+            News::Installing(agent, state) => {
+                let known = self.providers.iter_mut().find(|known| known.id == agent);
+                known.into_iter().for_each(|known| known.install = Some(state.clone()));
+                return;
+            }
             News::Mochis(mochis) => self.mochis = mochis,
             News::Threads(threads) => self.threads = threads,
             News::PutAway(threads) => {
@@ -203,6 +224,7 @@ impl Store {
             | News::Found(_)
             | News::Box(_)
             | News::MochisChanged
+            | News::Stale
             | News::Met(_)
             | News::Turned(_)
             | News::Stirred(_)

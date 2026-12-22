@@ -7,9 +7,11 @@ use crate::{
     choices,
     composer::Composer,
     edits,
-    experiments::Experiment,
+    facts::Errand,
     files::Given,
+    kept::Kept,
     naming::{Named, Naming, same},
+    pages::Page,
     pictures::Picture,
     portraits,
     runs::Fold,
@@ -20,6 +22,7 @@ use crate::{
 };
 use api::{
     MessageId, MochiId, ProjectId, ThreadId, Time, TurnId,
+    accounts::{self, AddParams, QuotasParams},
     branches::{self, ForkParams},
     composer::{Choice, Queued},
     mochis::{self, MochiParams},
@@ -31,6 +34,7 @@ use api::{
     turns,
 };
 use egui::Context;
+use serde_json::Value;
 
 /// What a person asked for, wherever they did.
 #[derive(Clone, Debug)]
@@ -93,9 +97,16 @@ pub enum Order {
     /// Opens a turn as far as this.
     Unfold(TurnId, Unfolded),
     Fold(Fold),
-    /// Shows the experiments, and switches one of them.
-    Experiments,
-    Try(Experiment),
+    /// Asks the core for something that needs nothing else of the window.
+    Errand(Errand),
+    /// Asks again what is left of each subscription.
+    Quotas,
+    /// Changes a setting, by its key.
+    Set(&'static str, Value),
+    /// Opens a page of the settings, on one of them when it is named.
+    Setting(Page, Option<&'static str>),
+    /// Adds an account, and has it sign in.
+    Join(AddParams),
     /// Takes back a prompt, to write it again.
     Edit(MessageId),
     /// Gives back what was taken.
@@ -210,12 +221,17 @@ impl App {
                     self.complete(step);
                 }
             }
-            Order::Experiments => self.trying = true,
-            Order::Try(one) => {
-                self.sidebar.kept.experiments.flip(one);
-                self.remember();
-                self.try_out();
-                self.works(self.thread()?);
+            Order::Errand(errand) => errand.run(&self.link),
+            Order::Quotas => {
+                Errand::learn::<accounts::Quotas>(QuotasParams { refresh: true, request_id: None }).run(&self.link);
+            }
+            Order::Set(key, value) => self.set(ctx, key, value)?,
+            Order::Setting(page, key) => {
+                self.pages.goal = key;
+                self.visit(Shown::Settings(page));
+            }
+            Order::Join(params) => {
+                self.link.ask::<accounts::Add>(params, |answer| News::or_refused(answer, News::Joined));
             }
             Order::Edit(message) => back::take(&self.link, self.thread()?, message, true),
             Order::Again(turn) => {
@@ -241,6 +257,29 @@ impl App {
         }
         Some(())
     }
+
+    /// Changes a setting where it is: in what the window keeps, or in the core, which takes the whole of what has a
+    /// name and says all of them again.
+    fn set(&mut self, ctx: &Context, key: &str, value: Value) -> Option<()> {
+        let mut parts = key.split('.');
+        let top = parts.next()?;
+        let mut whole = self.store.settings.get(top).cloned().unwrap_or_default();
+        *parts.fold(&mut whole, |at, part| &mut at[part]) = value;
+        if top != "window" {
+            let params = [(top.to_string(), whole)].into_iter().collect();
+            self.link.ask::<settings::Set>(params, |answer| News::or_refused(answer, News::settings));
+            return Some(());
+        }
+        let before = self.sidebar.kept.display.done;
+        self.sidebar.kept = serde_json::from_value::<Kept>(whole).ok()?;
+        self.wear(ctx);
+        self.try_out();
+        if self.sidebar.kept.display.done != before {
+            self.list();
+        }
+        Some(())
+    }
+
     /// What the next prompt runs on: of the conversation in view, or of the one that begins here.
     fn choose(&mut self, choice: Choice) {
         let Shown::Thread(id) = self.shown else { return self.composer.drafts.of(self.shown).choose(choice) };

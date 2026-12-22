@@ -1,29 +1,32 @@
 //! What the core says, in the words of the window.
 
-use super::{Conversation, Message, Request, Which};
+use super::{Conversation, Message, Request, Which, readable};
 use crate::{
     app::Shown,
+    facts::Fact,
     mochis::Mochi,
     pictures::Picture,
     sending::{Heard, elsewhere},
 };
 use api::{
-    Event, Json, MessageId, Problem, ProjectId, ThreadId,
-    accounts::{self, Account},
+    AccountId, Event, Json, MessageId, Problem, ProjectId, ThreadId,
+    accounts::{self, Account, Login},
     branches::{Restored, Truncated},
     composer::Queued,
     git::{GitChange, GitDiff},
+    installs::{self, InstallState},
     messages::{self, Attachment, Part},
     permissions::{self, Permission},
     projects::{self, Project},
     providers::{self, Model, Provider},
     pulls::{self, Badge, LinkedPullRequest},
     questions::{self, Question},
-    settings::{self, ModelFavorite},
+    settings::{self, Settings},
     steps::{Stepped, Work},
     team,
     threads::{self, Thread},
     turns::{self, Turn},
+    update,
 };
 use client::Told;
 use serde::de::DeserializeOwned;
@@ -47,8 +50,16 @@ pub enum News {
     Providers(Vec<Provider>),
     /// The models an agent has now.
     Models(String, Vec<Model>),
-    /// What a person marked with a star, on any device.
-    Favorites(Vec<ModelFavorite>),
+    Settings(Box<Settings>),
+    /// An answer that a page shows, and that it has to ask for it again.
+    Learned(Fact),
+    Stale,
+    /// An account a person just added, which has to sign in.
+    Joined(Account),
+    AccountGone(AccountId),
+    Login(Login),
+    /// How far the release of an agent is.
+    Installing(String, InstallState),
     Mochis(Vec<Mochi>),
     /// One of them is no longer as it was.
     MochisChanged,
@@ -110,12 +121,13 @@ pub enum News {
     Done,
 }
 
+fn read<E: Event + DeserializeOwned>(told: &Told) -> Option<E> {
+    told.is::<E>().then(|| told.read().ok()).flatten()
+}
+
 impl News {
     /// What an event says, or nothing when this window shows nothing of it.
     pub fn hear(told: &Told) -> Option<Self> {
-        fn read<E: Event + DeserializeOwned>(told: &Told) -> Option<E> {
-            told.is::<E>().then(|| told.read().ok()).flatten()
-        }
         if let Some(delta) = read::<messages::Delta>(told) {
             return Some(Self::Delta(delta));
         }
@@ -131,7 +143,7 @@ impl News {
             .or_else(|| read(told).map(Self::Progress))
             .or_else(|| read(told).map(Self::Commands))
             .or_else(|| read(told).map(elsewhere))
-            .or_else(|| read(told).map(|settings::Updated(settings)| Self::Favorites(settings.model_favorites.items.0)))
+            .or_else(|| read(told).map(|settings::Updated(settings)| Self::settings(settings)))
             .or_else(|| {
                 read(told).and_then(|probed: providers::Probed| Self::models(probed.provider_id, &probed.models))
             })
@@ -155,6 +167,32 @@ impl News {
             .or_else(|| read(told).map(|projects::Updated(project)| Self::Project(project)))
             .or_else(|| read(told).map(|gone: projects::Removed| Self::ProjectGone(gone.project_id)))
             .or_else(|| read(told).map(|accounts::Updated(account)| Self::Account(account)))
+            .or_else(|| Self::of_pages(told))
+    }
+
+    /// What only the settings and the foot of the list show.
+    fn of_pages(told: &Told) -> Option<Self> {
+        let stale = [
+            installs::UpdatesChanged::NAME,
+            api::mcp::Changed::NAME,
+            api::brain::Config::NAME,
+            api::group::Updated::NAME,
+            api::keybindings::Keybindings::NAME,
+        ];
+        if stale.iter().any(|name| told.name == *name) {
+            return Some(Self::Stale);
+        }
+        read(told)
+            .map(|accounts::QuotasUpdated(quotas)| Self::Learned(Fact::of::<accounts::Quotas>(Ok(quotas))))
+            .or_else(|| read(told).map(|update::Changed(status)| Self::Learned(Fact::of::<update::Get>(Ok(status)))))
+            .or_else(|| read(told).map(Self::Login))
+            .or_else(|| read(told).map(|gone: accounts::Removed| Self::AccountGone(gone.account_id)))
+            .or_else(|| read(told).map(|on: installs::Progress| Self::Installing(on.provider_id, on.state)))
+            .or_else(|| read(told).map(|providers::Updated(all)| Self::Providers(readable(&all.loaded))))
+    }
+
+    pub fn settings(settings: Settings) -> Self {
+        Self::Settings(Box::new(settings))
     }
 
     pub fn models(agent: String, models: &Json<Vec<Model>>) -> Option<Self> {

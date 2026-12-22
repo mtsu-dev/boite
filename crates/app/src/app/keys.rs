@@ -35,7 +35,7 @@ impl App {
         }
         self.digit(ui, orders);
         let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
-        let covered = self.looked.is_some() || self.trying || Popup::is_any_open(ui.ctx());
+        let covered = self.looked.is_some() || Popup::is_any_open(ui.ctx());
         if running && !covered && pressed(Modifiers::NONE, Key::Escape) {
             orders.push(Order::Stop);
         }

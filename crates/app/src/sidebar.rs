@@ -158,6 +158,14 @@ impl Sidebar {
         ui.ctx().request_repaint_after_secs(60.0);
     }
 
+    /// Every conversation that is listed, whatever is folded.
+    pub fn listed(&mut self, ui: &Ui, store: &Store) -> impl Iterator<Item = &Row> + use<'_> {
+        if self.kept.hidden {
+            self.refresh(ui, store, Rect::NOTHING);
+        }
+        self.listing.cards.iter().chain(&self.listing.idle).flat_map(|card| &card.rows)
+    }
+
     pub fn show(&mut self, ui: &mut Ui, view: &View, area: Rect, orders: &mut Vec<Order>) {
         self.refresh(ui, view.store, area);
         let cards = std::mem::take(&mut self.listing.cards);

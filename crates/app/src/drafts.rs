@@ -43,7 +43,7 @@ pub struct Written {
 /// Where the core keeps the box of what is shown.
 fn key(shown: Shown) -> Option<Key> {
     match shown {
-        Shown::Nothing => None,
+        Shown::Nothing | Shown::Activity | Shown::Settings(_) => None,
         Shown::Thread(thread) => Some(Key { section: Section::Inputs, id: thread.to_string() }),
         Shown::Draft(project) => Some(Key { section: Section::Drafts, id: format!("window-{project}") }),
     }

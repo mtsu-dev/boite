@@ -121,6 +121,9 @@ pub struct Provider {
     /// It has models that need no account.
     #[serde(default, skip_serializing_if = "none")]
     pub sign_in_optional: Option<bool>,
+    /// How far the release that Boite can bring is, when there is one for this machine.
+    #[serde(default, skip_serializing_if = "none")]
+    pub install: Option<crate::installs::InstallState>,
 }
 
 /// A model an agent offers, from its provider's file or from the agent itself.

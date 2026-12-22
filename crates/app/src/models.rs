@@ -4,11 +4,14 @@ use crate::{
     app::{Order, Shown, View},
     chip, choices,
     effort::Levels,
-    logo,
+    logo, menu,
+    pages::Page,
     sheet::{Look, icon_button, press},
+    texts::CONNECT,
     theme::{CONTROL_HEAD, Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{
+    AccountId,
     composer::Choice,
     providers::{Model, Provider},
 };
@@ -34,6 +37,8 @@ pub struct Picker {
     old: bool,
     /// A choice that begins a new session of another agent, until the person says so.
     asks: Option<Choice>,
+    /// The account that a model is taken on, when it is not the one in use.
+    account: Option<AccountId>,
 }
 
 /// A model in a list, and what is said of it there.
@@ -89,7 +94,7 @@ impl Picker {
         let (set, theme, words) = (view.set, view.set.theme, view.set.words);
         let corners = CornerRadius { nw: RADIUS_LG, sw: RADIUS_LG, ..CornerRadius::ZERO };
         ui.painter().rect_filled(rail, corners, theme.card);
-        let tiles = rail.with_max_y(rail.bottom() - TILE - 8.0).shrink2(vec2(0.0, 4.0));
+        let tiles = rail.with_max_y(rail.bottom() - 2.0 * TILE - 12.0).shrink2(vec2(0.0, 4.0));
         ui.scope_builder(UiBuilder::new().max_rect(tiles).id_salt("agents"), |ui| {
             ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
                 ui,
@@ -123,16 +128,19 @@ impl Picker {
                 },
             );
         });
-        let foot = Rect::from_center_size(pos2(rail.center().x, rail.bottom() - 4.0 - TILE / 2.0), Vec2::splat(TILE));
-        ui.painter().rect_stroke(foot, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
-        if press(ui, Id::unique("models again"), foot, words.refresh_models, Look::Bare, theme)
-            .on_hover_text(words.refresh_models)
-            .clicked()
-        {
-            orders.push(Order::Models(agent.id.clone(), true));
+        for (nth, mark, name, order) in [
+            (0.0, icon::REFRESH, words.refresh_models, Order::Models(agent.id.clone(), true)),
+            (1.0, icon::PLUS, words.say(CONNECT), Order::Setting(Page::Accounts, None)),
+        ] {
+            let middle = rail.bottom() - 4.0 - TILE / 2.0 - nth * (TILE + 4.0);
+            let foot = Rect::from_center_size(pos2(rail.center().x, middle), Vec2::splat(TILE));
+            ui.painter().rect_stroke(foot, RADIUS_MD, Theme::hairline(theme.border), StrokeKind::Inside);
+            if press(ui, Id::unique(("rail", mark)), foot, name, Look::Bare, theme).on_hover_text(name).clicked() {
+                orders.push(order);
+            }
+            let mark = set.icon(mark, 14.0, theme.muted);
+            ui.painter().galley(foot.center() - mark.size() / 2.0, mark, theme.muted);
         }
-        let mark = set.icon(icon::REFRESH, 14.0, theme.muted);
-        ui.painter().galley(foot.center() - mark.size() / 2.0, mark, theme.muted);
     }
 
     /// The name of the agent, and the field that looks for a model. Says whether the first one found is chosen.
@@ -209,6 +217,7 @@ impl Picker {
             self.take(view, choice, agent, first, orders);
             ui.close();
         }
+        self.accounts(ui, view, (agent, choice), orders);
         if new.is_empty() && old.is_empty() {
             note(ui, view, if agent.models.is_empty() { words.no_models_at_all } else { words.no_models });
         }
@@ -283,11 +292,31 @@ impl Picker {
         }
     }
 
+    /// The accounts of an agent that has several. That of the agent in use is taken at once.
+    fn accounts(&mut self, ui: &mut Ui, view: &View, (agent, choice): (&Provider, &Choice), orders: &mut Vec<Order>) {
+        let own: Vec<_> = view.store.accounts.iter().filter(|account| account.provider_id == agent.id).collect();
+        if own.len() < 2 {
+            return;
+        }
+        let same = agent.id == choice.provider_id;
+        let now = self.account.or(same.then_some(choice.account_id)).unwrap_or(own[0].id);
+        for account in own {
+            if menu::choice(ui, view.set, account.id == now, &account.label) && account.id != now {
+                self.account = Some(account.id);
+                if same {
+                    orders.push(Order::Choose(Choice { account_id: account.id, ..choice.clone() }));
+                }
+            }
+        }
+        menu::rule(ui, view.set);
+    }
+
     /// Takes a model. Another agent begins a new session, which a conversation that has begun is asked about first.
     fn take(&mut self, view: &View, choice: &Choice, agent: &Provider, model: &Model, orders: &mut Vec<Order>) {
         let same = agent.id == choice.provider_id;
         let account = view.store.account(&agent.id).map(|account| account.id);
-        let Some(account_id) = (if same { Some(choice.account_id) } else { account }) else { return };
+        let account = self.account.or(if same { Some(choice.account_id) } else { account });
+        let Some(account_id) = account else { return };
         // The effort stays when the other model has it.
         let has =
             |level: &String| model.effort.as_ref().is_some_and(|known| known.levels.iter().any(|one| one.id == *level));

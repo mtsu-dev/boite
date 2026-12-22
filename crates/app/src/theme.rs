@@ -1,11 +1,12 @@
 //! How Boite looks. The values are those of `packages/ui/src/styles/tokens.css`, under the same names.
 
 use egui::{
-    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Stroke, TextFormat, epaint::Shadow,
+    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Id, Stroke, TextFormat, epaint::Shadow,
     epaint::text::VariationCoords,
 };
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+#[derive(Clone)]
 pub struct Theme {
     pub background: Color32,
     pub frame: Color32,
@@ -35,6 +36,8 @@ pub struct Theme {
     pub card: Color32,
     pub composer_focus: Color32,
     pub shadow: Color32,
+    /// Around a switch that is off.
+    pub switch_rim: Color32,
     pub wave_think: Color32,
     pub wave_read: Color32,
     pub wave_edit: Color32,
@@ -55,6 +58,40 @@ const fn veil(red: u8, green: u8, blue: u8, alpha: u8) -> Color32 {
         ((value as u16 * alpha as u16 + 127) / 255) as u8
     }
     Color32::from_rgba_premultiplied(part(red, alpha), part(green, alpha), part(blue, alpha), alpha)
+}
+
+/// The accents a person can choose from: blue, violet, rose, orange, amber, green and teal.
+const HUES: [f32; 7] = [260.0, 295.0, 355.0, 50.0, 85.0, 145.0, 190.0];
+/// Violet: the one the palettes are written with.
+pub const ACCENT: usize = 1;
+
+/// The two palettes with each accent.
+static ACCENTED: LazyLock<Vec<(Theme, Theme)>> = LazyLock::new(|| {
+    let with = |theme: &Theme, hue: f32, text: (f32, f32)| {
+        let accent = oklch(0.755, 0.141, hue);
+        let [red, green, blue, _] = accent.to_array();
+        let accent_text = oklch(text.0, text.1, hue);
+        let (accent_soft, accent_edge) = (veil(red, green, blue, 46), veil(red, green, blue, 89));
+        Theme { accent, accent_soft, accent_edge, accent_text, ..theme.clone() }
+    };
+    let one = |(place, hue)| match place {
+        ACCENT => (DARK.clone(), LIGHT.clone()),
+        _ => (with(&DARK, hue, (0.755, 0.141)), with(&LIGHT, hue, (0.529, 0.171))),
+    };
+    HUES.into_iter().enumerate().map(one).collect()
+});
+
+/// A colour by its lightness, its strength and its hue, as the style sheets write them.
+fn oklch(light: f32, strong: f32, hue: f32) -> Color32 {
+    let (a, b) = (strong * hue.to_radians().cos(), strong * hue.to_radians().sin());
+    let l = (light + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (light - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (light - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    Color32::from(egui::Rgba::from_rgb(
+        (4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s).clamp(0.0, 1.0),
+        (-1.268_438 * l + 2.609_757_4 * m - 0.341_319_4 * s).clamp(0.0, 1.0),
+        (-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s).clamp(0.0, 1.0),
+    ))
 }
 
 static DARK: Theme = Theme {
@@ -85,6 +122,7 @@ static DARK: Theme = Theme {
     card: Color32::from_rgb(25, 25, 28),
     composer_focus: veil(255, 255, 255, 51),
     shadow: Color32::from_black_alpha(100),
+    switch_rim: Color32::from_gray(154),
     wave_think: Color32::from_rgb(117, 118, 120),
     wave_read: Color32::from_rgb(137, 137, 139),
     wave_edit: Color32::from_rgb(182, 156, 255),
@@ -124,6 +162,7 @@ static LIGHT: Theme = Theme {
     card: Color32::from_rgb(250, 250, 251),
     composer_focus: veil(0, 0, 0, 61),
     shadow: Color32::from_black_alpha(26),
+    switch_rim: Color32::from_gray(95),
     wave_think: Color32::from_rgb(113, 113, 116),
     wave_read: Color32::from_rgb(104, 104, 107),
     wave_edit: Color32::from_rgb(114, 103, 164),
@@ -290,19 +329,42 @@ pub mod icon {
     pub const DIFF: char = '\u{e040}';
     pub const FLASK: char = '\u{e041}';
     pub const IMAGE: char = '\u{e042}';
+    pub const GAUGE: char = '\u{e043}';
+    pub const GEAR: char = '\u{e044}';
+    pub const HOUSE: char = '\u{e045}';
+    pub const SLIDERS: char = '\u{e046}';
+    pub const PALETTE: char = '\u{e047}';
+    pub const KEYBOARD: char = '\u{e048}';
+    pub const KEY: char = '\u{e049}';
+    pub const PLUG: char = '\u{e04a}';
+    pub const CHART: char = '\u{e04b}';
+    pub const MONITOR: char = '\u{e04c}';
+    pub const STETHOSCOPE: char = '\u{e04d}';
+    pub const CPU: char = '\u{e04e}';
+    pub const DOWNLOAD: char = '\u{e04f}';
+    pub const ASKS: char = '\u{e056}';
+    pub const DONE: char = '\u{e057}';
+    pub const ABOUT: char = '\u{e059}';
 }
 
 impl Theme {
-    /// The one the system asks for.
+    /// The one the person or the system asks for.
     pub fn of(ctx: &Context) -> &'static Self {
+        let accent = ctx.data(|data| data.get_temp::<usize>(Id::unique("accent"))).unwrap_or(ACCENT);
+        let (dark, light) = &ACCENTED[accent.min(HUES.len() - 1)];
         match ctx.theme() {
-            egui::Theme::Dark => &DARK,
-            egui::Theme::Light => &LIGHT,
+            egui::Theme::Dark => dark,
+            egui::Theme::Light => light,
         }
     }
 
+    /// Chooses the accent, by its place among the hues.
+    pub fn wear(ctx: &Context, accent: usize) {
+        ctx.data_mut(|data| data.insert_temp(Id::unique("accent"), accent));
+    }
+
     pub fn is_dark(&self) -> bool {
-        std::ptr::eq(self, &DARK)
+        self.background == DARK.background
     }
 
     /// Text as the interface sets it: its lines are 1.5 times its size.

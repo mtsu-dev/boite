@@ -20,7 +20,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     net::TcpStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
@@ -30,6 +30,9 @@ use std::{
 mod composer;
 #[path = "window/mochis.rs"]
 mod mochis;
+#[cfg(unix)]
+#[path = "window/settings.rs"]
+mod settings;
 #[path = "window/work.rs"]
 mod work;
 
@@ -58,6 +61,11 @@ impl Core {
 
     /// One whose agent takes that long for each word, in milliseconds.
     fn paced(name: &str, pace: u32) -> Option<Self> {
+        Self::among(name, pace, |_| Vec::new())
+    }
+
+    /// One on a machine where something was put first, with what is said to the core of it.
+    fn among(name: &str, pace: u32, put: impl FnOnce(&Path) -> Vec<(&'static str, String)>) -> Option<Self> {
         let program =
             std::env::current_exe().unwrap().ancestors().nth(2)?.join(format!("boite{}", std::env::consts::EXE_SUFFIX));
         if !program.exists() {
@@ -66,8 +74,10 @@ impl Core {
         }
         let folder = std::env::temp_dir().join(format!("boite-app-{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("site")).unwrap();
+        let env = put(&folder);
         let mut child = Command::new(program)
             .args(["core", "--port", "0"])
+            .envs(env)
             .env("HOME", &folder)
             .env("USERPROFILE", &folder)
             .env("BOITE_DATA_DIR", folder.join("data"))
@@ -205,14 +215,23 @@ impl Window<'_> {
 
     /// Switches an experiment on, or off.
     fn switch(&mut self, name: &str) {
+        self.click("Settings");
         self.click("Experiments");
+        self.flip(name);
+        self.click("Back to conversations");
+        self.gone("Back to conversations");
+    }
+
+    /// Presses the switch of a setting.
+    fn flip(&mut self, name: &str) {
         self.until(name, |window| window.query_by_role_and_label(Role::Switch, name).is_some());
+        let on = |window: &Harness<App>| {
+            window.query_by_role_and_label(Role::Switch, name).map(|switch| switch.accesskit_node().toggled())
+        };
+        let was = on(&self.harness);
         self.harness.get_by_role_and_label(Role::Switch, name).click();
         self.harness.step();
-        self.click("Dismiss");
-        self.gone("Dismiss");
-        // What the dialog covered takes the keyboard again a frame later.
-        self.harness.step();
+        self.until("the switch turns", |window| on(window).is_some_and(|now| Some(now) != was));
     }
 
     fn hover(&mut self, name: &str) {

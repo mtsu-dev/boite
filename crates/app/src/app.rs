@@ -7,7 +7,7 @@ mod orders;
 pub use orders::Order;
 
 use crate::{
-    back,
+    activity, back,
     changes::{self, Changes},
     composer::Composer,
     conversation::Timeline,
@@ -15,8 +15,9 @@ use crate::{
     files::Given,
     folders::Folders,
     home,
-    kept::Kept,
+    kept::{Kept, Language, Tone},
     link::Link,
+    pages::{Page, Pages},
     pictures::{self, Picture},
     portraits,
     search::Search,
@@ -27,7 +28,11 @@ use crate::{
     titlebar,
     words::Words,
 };
-use api::{ProjectId, ThreadId, questions::Question};
+use api::{
+    ProjectId, ThreadId,
+    accounts::{Named, SignIn},
+    questions::Question,
+};
 use egui::{Context, Rect, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use std::path::PathBuf;
 
@@ -45,6 +50,9 @@ pub enum Shown {
     /// A conversation of this project that begins with its first prompt.
     Draft(ProjectId),
     Thread(ThreadId),
+    /// What happened in all of them.
+    Activity,
+    Settings(Page),
 }
 
 /// What a surface is drawn from.
@@ -63,7 +71,7 @@ impl View<'_> {
         match self.shown {
             Shown::Draft(project) => Some(project),
             Shown::Thread(thread) => self.store.thread(thread)?.project_id,
-            Shown::Nothing => Some(self.store.projects.first()?.id),
+            Shown::Nothing | Shown::Activity | Shown::Settings(_) => Some(self.store.projects.first()?.id),
         }
     }
 
@@ -78,6 +86,8 @@ pub struct App {
     link: Link,
     store: Store,
     words: &'static Words,
+    /// The language of the system.
+    given: &'static Words,
     shown: Shown,
     /// Where the person was before, and where they came back from.
     past: Vec<Shown>,
@@ -90,8 +100,7 @@ pub struct App {
     search: Option<Search>,
     /// A picture shown large, and its name.
     looked: Option<(Picture, String)>,
-    /// The list of the experiments is open.
-    trying: bool,
+    pages: Pages,
 }
 
 impl App {
@@ -113,9 +122,11 @@ impl App {
             folders: None,
             search: None,
             looked: None,
-            trying: false,
+            pages: Pages::default(),
+            given: words,
             folder,
         };
+        app.wear(ctx);
         app.try_out();
         Ok(app)
     }
@@ -180,6 +191,9 @@ impl App {
                 self.timeline.go_to_end();
             }
             News::MochisChanged => self.mochis(),
+            // Something the page shows changed, and no event says what.
+            News::Stale => self.ask_page(),
+            News::Joined(account) => self.tell::<SignIn>(Named { account_id: account.id }),
             // What it runs on is not what the window says.
             News::Chosen(_, Some(_)) => self.list(),
             News::Met(thread) => self.visit(Shown::Thread(*thread)),
@@ -217,13 +231,18 @@ impl App {
             self.open(thread, previous);
         }
         self.shown = to;
+        self.store.facts.drop_pages();
+        self.ask_page();
         self.store.open = None;
         self.changes = Changes::default();
     }
 
     fn visit(&mut self, to: Shown) {
         if to != self.shown {
-            self.past.push(self.shown);
+            // The settings are one place, whatever page they are on.
+            if !matches!((self.shown, to), (Shown::Settings(_), Shown::Settings(_))) {
+                self.past.push(self.shown);
+            }
             self.future.clear();
             self.go(to);
         }
@@ -265,7 +284,11 @@ impl App {
             let ways = (!self.past.is_empty(), !self.future.is_empty());
             titlebar::tools(ui, &view, &mut self.sidebar, ways, orders);
             let column = Rect::from_min_max(pos2(FRAME_GAP, TITLEBAR), pos2(SIDEBAR, page.bottom()));
-            self.sidebar.show(ui, &view, column, orders);
+            if matches!(self.shown, Shown::Settings(_)) {
+                self.pages.nav(ui, &view, column, orders);
+            } else {
+                self.sidebar.show(ui, &view, column, orders);
+            }
         }
         titlebar::place(ui, &view, &mut self.sidebar, page, orders);
         if self.sidebar.kept != before {
@@ -278,9 +301,28 @@ impl App {
 
     /// Writes down how the window is, for the next time.
     fn remember(&mut self) {
+        self.store.settings.insert("window".into(), serde_json::to_value(&self.sidebar.kept).unwrap_or_default());
         if let Err(error) = self.sidebar.kept.write(&self.folder) {
             self.store.problem = Some(error.to_string());
         }
+    }
+
+    /// Looks as the person chose.
+    fn wear(&mut self, ctx: &Context) {
+        let look = &self.sidebar.kept.look;
+        self.words = match look.language {
+            Language::System => self.given,
+            Language::English => Words::of("en"),
+            Language::French => Words::of("fr"),
+        };
+        ctx.set_theme(match look.theme {
+            Tone::System => egui::ThemePreference::System,
+            Tone::Dark => egui::ThemePreference::Dark,
+            Tone::Light => egui::ThemePreference::Light,
+        });
+        Theme::wear(ctx, look.accent);
+        ctx.set_zoom_factor(f32::from(look.zoom) / 100.0);
+        self.remember();
     }
 
     /// What was said, over the box where the person answers.
@@ -307,14 +349,11 @@ impl App {
         self.composer.show(ui, &view, foot, orders);
     }
 
-    /// What covers all of the window: a search, the folders, the experiments, a picture shown large.
+    /// What covers all of the window: a search, the folders, a picture shown large.
     fn over(&mut self, ui: &mut Ui, set: &Setter, orders: &mut Vec<Order>) {
         self.folders.take_if(|folders| !folders.show(ui, set, orders));
         let view = View { set, store: &self.store, shown: self.shown, wave: self.wave() };
         self.search.take_if(|search| !search.show(ui, &view, orders));
-        if self.trying {
-            self.trying = self.sidebar.kept.experiments.show(ui.ctx(), set, orders);
-        }
         if let Some((picture, name)) = &self.looked {
             let (stays, asks) = picture.look(ui, name);
             orders.extend(asks.then_some(Order::Fetch(*picture)));
@@ -369,6 +408,15 @@ impl eframe::App for App {
                 home::show(ui, &view, page, &mut self.composer, &mut orders);
             }
             Shown::Thread(_) => self.conversation(ui, &set, page, &mut orders),
+            Shown::Activity => {
+                let rows = self.sidebar.listed(ui, &self.store);
+                let view = View { set: &set, store: &self.store, shown: self.shown, wave: false };
+                activity::show(ui, &view, page, rows, &mut orders);
+            }
+            Shown::Settings(on) => {
+                let view = View { set: &set, store: &self.store, shown: self.shown, wave: false };
+                self.pages.show(ui, &view, page, on, &mut orders);
+            }
         }
         if let Some(panel) = panel {
             self.changes.show(ui, &set, &self.link, panel, &mut orders);

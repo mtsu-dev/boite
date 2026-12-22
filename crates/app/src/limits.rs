@@ -1,0 +1,304 @@
+//! What is left of each subscription: as a share at the foot of the list, and in the popup that it opens.
+
+use crate::{
+    app::{Order, Shown, View},
+    choices,
+    form::Form,
+    logo,
+    pages::Page,
+    popover::{Popover, meter, tag},
+    sheet::{Look, Setter, press},
+    store::Store,
+    texts::{CONNECT, LEFT, Text},
+    theme::{Face, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
+    times::local,
+    words::Words,
+};
+use api::{
+    AccountId, Time,
+    accounts::{Quota, QuotaStatus, Quotas, Window},
+};
+use chrono::Datelike;
+use egui::{Color32, Id, Rect, Response, Sense, Ui, UiBuilder, pos2, vec2};
+
+const WIDE: f32 = 340.0;
+const TITLE: Text = Text("Account limits", "Limites des comptes");
+const AGAIN: Text = Text("Refresh quotas", "Actualiser les quotas");
+const PAGE: Text = Text("Limits page", "Page des limites");
+pub const EMPTY: Text = Text(
+    "Connect a provider to see its subscription limits.",
+    "Connectez un fournisseur pour voir ses limites d'abonnement.",
+);
+const HERE: Text = Text("This conversation", "Cette conversation");
+const NOTHING: Text = Text("Unavailable", "Indisponible");
+const STALE: Text = Text("Last successful reading", "Dernière lecture réussie");
+const OPENS: Text = Text("Resets {}", "Repart {}");
+const HOURS: Text = Text("{} hours", "{} heures");
+
+/// How much is left of a hundred, to the tenth.
+pub fn left(window: &Window) -> f64 {
+    ((100.0 - window.used_percent).clamp(0.0, 100.0) * 10.0).round() / 10.0
+}
+
+impl Words {
+    /// A share, with the comma of the language and no zero after it.
+    pub fn share(&self, share: f64) -> String {
+        let said = format!("{}", (share * 10.0).round() / 10.0);
+        if self.french { said.replace('.', ",") } else { said }
+    }
+
+    /// A window by its name: the core says it in English, with that of a model before it for some.
+    pub fn window(&self, label: &str) -> String {
+        let one = |part: &str| match part {
+            "Weekly" => self.either("Weekly".into(), "Hebdomadaire".into()),
+            "Monthly" => self.either("Monthly".into(), "Mensuelle".into()),
+            "Credits" => self.either("Credits".into(), "Crédits".into()),
+            _ => match part.strip_suffix(" hours").or(part.strip_suffix('h')).map(str::parse::<f64>) {
+                Some(Ok(hours)) => self.fill(HOURS, self.share(hours)),
+                _ => part.into(),
+            },
+        };
+        label.split(" · ").map(one).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// When a window opens again: the day while it is of this week, the date after that.
+    pub fn opens(&self, at: Time) -> String {
+        let (then, days) = (local(at), (at.0 - Time::now().0) / 86_400_000);
+        if (0..6).contains(&days) || then.date_naive() == local(Time::now()).date_naive() {
+            return self.moment(at);
+        }
+        let time = self.either(then.format("%-I:%M %p").to_string(), then.format("%H:%M").to_string());
+        self.either(
+            format!("{} {}, {time}", then.format("%b"), then.day()),
+            format!("{:02}/{:02} {time}", then.day(), then.month()),
+        )
+    }
+}
+
+/// The accounts that say what is left of them, in the order the person gave them.
+pub fn shown(store: &Store) -> Vec<&Quota> {
+    let order = store.settings.get("quotaOrder").and_then(|order| order.as_array());
+    let place = |quota: &Quota| order.and_then(|all| all.iter().position(|id| id.as_str() == Some(&quota.account_id)));
+    let on = |quota: &&Quota| {
+        quota.enabled
+            && matches!(quota.status, QuotaStatus::Ready | QuotaStatus::Unavailable)
+            && store.provider(&quota.provider_id).is_none_or(|provider| provider.enabled)
+    };
+    let mut shown: Vec<_> = store.facts.known::<Quotas>().into_iter().flatten().filter(on).collect();
+    shown.sort_by_key(|quota| place(quota).unwrap_or(usize::MAX));
+    shown
+}
+
+/// The window that speaks for an account: the one its gateway chose, that of the week, or the first.
+pub fn first(quota: &Quota) -> Option<&Window> {
+    let of_the_week = |window: &&Window| {
+        let id = window.id.to_lowercase();
+        let model = id.starts_with("model:") || ["seven_day_", "seven-day-"].iter().any(|start| id.starts_with(start));
+        !model && (id.contains("seven") || format!("{id} {}", window.label.to_lowercase()).contains("week"))
+    };
+    let windows = &quota.limits.windows;
+    windows.iter().find(|window| window.primary == Some(true)).or(windows.iter().find(of_the_week)).or(windows.first())
+}
+
+/// The account that the next prompt runs on.
+fn used(view: &View) -> Option<AccountId> {
+    match view.shown {
+        Shown::Thread(thread) => Some(view.store.thread(thread)?.account_id),
+        _ => Some(choices::first(view.store)?.account_id),
+    }
+}
+
+/// Green while there is enough, and red once there is none. What is low is read in the ink of the text.
+fn ink(theme: &Theme, window: &Window) -> Color32 {
+    match window.used_percent {
+        100.0.. => theme.danger,
+        80.0.. => theme.foreground,
+        _ => theme.success,
+    }
+}
+
+/// The gauge at the foot of the list, whose right end is there. Gives where it begins.
+pub fn gauge(ui: &Ui, view: &View, right: egui::Pos2, orders: &mut Vec<Order>) -> f32 {
+    let (set, theme, words) = (view.set, view.set.theme, view.set.words);
+    let account = used(view).map(|account| account.to_string());
+    let shown = shown(view.store);
+    let quota = shown.iter().find(|quota| Some(&quota.account_id) == account.as_ref());
+    let fresh = |quota: &&&Quota| quota.status == QuotaStatus::Ready && quota.error.is_none();
+    let window = quota.filter(fresh).and_then(|quota| first(quota));
+    let window = window.filter(|window| window.resets_at.is_none_or(|at| at > Time::now()));
+    let share = window.map(|window| {
+        let share = words.either(format!("{}%", words.share(left(window))), format!("{} %", words.share(left(window))));
+        set.line(share, Theme::text(Face::Title, TEXT_META, theme.muted), f32::INFINITY)
+    });
+    let wide = share.as_ref().map_or(32.0, |share| share.size().x + 34.0);
+    let place = Rect::from_min_max(right - vec2(wide, 16.0), right + vec2(0.0, 16.0));
+    let name = match (window, quota) {
+        (Some(window), Some(quota)) => {
+            format!("{}, {}: {}", quota.label, words.window(&window.label), words.fill(LEFT, words.share(left(window))))
+        }
+        _ => words.say(TITLE).into(),
+    };
+    let button = press(ui, Id::unique("limits"), place, &name, Look::Bare, theme).on_hover_text(&name);
+    let mark = set.icon(icon::GAUGE, 17.0, theme.muted);
+    ui.painter().galley(pos2(place.left() + 7.0, right.y - mark.size().y / 2.0), mark, theme.muted);
+    if let Some(share) = share {
+        ui.painter().galley(pos2(place.left() + 28.0, right.y - share.size().y / 2.0), share, theme.muted);
+    }
+    popup(view, &button, &shown, account.as_deref(), orders);
+    place.left()
+}
+
+fn popup(view: &View, button: &Response, shown: &[&Quota], used: Option<&str>, orders: &mut Vec<Order>) {
+    let (set, words) = (view.set, view.set.words);
+    let popover = Popover {
+        mark: icon::GAUGE,
+        title: words.say(TITLE),
+        wide: WIDE,
+        again: Some((words.say(AGAIN), Order::Quotas)),
+        foot: Some((words.say(PAGE), Order::Setting(Page::Limits, None))),
+    };
+    popover.show(button, set, orders, |ui, orders| {
+        if shown.is_empty() {
+            let text = Theme::text(Face::Text, TEXT_META, set.theme.muted);
+            let said = set.text(words.say(EMPTY), text, WIDE - 24.0);
+            let room = ui.allocate_exact_size(vec2(WIDE - 16.0, said.size().y + 68.0), Sense::hover()).0;
+            ui.painter().galley(room.min + vec2(4.0, 12.0), said, set.theme.muted);
+            let wide = crate::form::button_wide(set, words.say(CONNECT));
+            let place = Rect::from_min_size(room.left_bottom() + vec2(4.0, -42.0), vec2(wide, 30.0));
+            if crate::form::button(ui, set, place, ("", words.say(CONNECT)), Look::Outline) {
+                orders.push(Order::Setting(Page::Accounts, None));
+                ui.close();
+            }
+        }
+        for (number, quota) in shown.iter().enumerate() {
+            account(ui, set, quota, (number > 0, used == Some(&quota.account_id)));
+        }
+    });
+}
+
+/// An account, with each of its windows once it is unfolded.
+fn account(ui: &mut Ui, set: &Setter, quota: &Quota, (apart, used): (bool, bool)) {
+    let (theme, words) = (set.theme, set.words);
+    let id = Id::unique(("quota", &quota.account_id));
+    let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
+    let windows = &quota.limits.windows;
+    let main = first(quota);
+    let lines = if open { 0 } else { windows.len().div_ceil(2) };
+    let opens = main.and_then(|window| window.resets_at).filter(|_| !open);
+    let tall = 28.0 + lines as f32 * 22.0 + if opens.is_some() || quota.error.is_some() { 20.0 } else { 0.0 };
+    let room = ui.allocate_exact_size(vec2(WIDE - 16.0, tall.max(44.0) + 6.0), Sense::hover()).0;
+    let place = room.shrink2(vec2(0.0, 2.0));
+    if used {
+        ui.painter().rect_filled(place, crate::theme::RADIUS_MD, theme.active);
+    } else if apart {
+        ui.painter().hline(room.x_range(), room.top(), Theme::hairline(theme.border));
+    }
+    let share = main.map(|window| words.fill(LEFT, words.share(left(window))));
+    let share = share.unwrap_or_else(|| words.say(NOTHING).into());
+    let pressed = press(ui, id, place, &format!("{}: {share}", quota.label), Look::Bare, theme);
+    ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_expanded(open));
+    if pressed.clicked() && !windows.is_empty() {
+        ui.data_mut(|data| data.insert_temp(id, !open));
+    }
+    head(ui, set, quota, place, share, (open, used));
+    let inside = Rect::from_min_max(place.left_top() + vec2(32.0, 26.0), place.max - vec2(4.0, 0.0));
+    if !open {
+        small(ui, set, quota, inside);
+    } else {
+        windows.iter().for_each(|window| whole(ui, set, window));
+    }
+    let under = inside.min + vec2(0.0, lines as f32 * 22.0);
+    let (mark, said, ink) = match (&quota.error, opens) {
+        (Some(problem), _) => (icon::ALERT, problem.clone(), theme.danger),
+        (None, Some(_)) if quota.status != QuotaStatus::Ready => (icon::AGAIN, words.say(STALE).into(), theme.muted),
+        (None, Some(at)) => (icon::AGAIN, words.opens(at), theme.muted),
+        (None, None) => return,
+    };
+    reset(ui, set, under, (mark, &said, ink), inside.width());
+}
+
+/// The name of an account, and what is left of what empties first.
+fn head(ui: &Ui, set: &Setter, quota: &Quota, place: Rect, share: String, (open, used): (bool, bool)) {
+    let theme = set.theme;
+    let middle = place.top() + 13.0;
+    logo::show(ui, set, &quota.provider_id, &quota.provider_name, pos2(place.left() + 14.0, middle), 20.0);
+    let chevron = set.icon(if open { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN }, 12.0, theme.subtle);
+    ui.painter().galley(pos2(place.right() - 18.0, middle - chevron.size().y / 2.0), chevron, theme.subtle);
+    let share = set.line(share, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), 200.0);
+    let from = place.right() - 26.0 - share.size().x;
+    ui.painter().galley(pos2(from, middle - share.size().y / 2.0), share, theme.foreground);
+    let start = pos2(place.left() + 32.0, middle);
+    let name = set.line(&quota.label, Theme::text(Face::Title, TEXT_BODY, theme.foreground), from - start.x - 8.0);
+    let end = start.x + name.size().x + 8.0;
+    ui.painter().galley(pos2(start.x, middle - name.size().y / 2.0), name, theme.foreground);
+    if used && end + 132.0 < from {
+        tag(ui, set, pos2(end, middle), set.words.say(HERE), theme.muted);
+    }
+}
+
+/// The windows of an account in a few lines, two on each.
+fn small(ui: &Ui, set: &Setter, quota: &Quota, inside: Rect) {
+    let main = first(quota).map(|window| &window.id);
+    let mut windows: Vec<_> = quota.limits.windows.iter().collect();
+    windows.sort_by_key(|window| Some(&window.id) != main);
+    let half = if windows.len() == 1 { inside.width() } else { (inside.width() - 12.0) / 2.0 };
+    for (number, window) in windows.into_iter().enumerate() {
+        let corner = inside.min + vec2((number % 2) as f32 * (half + 12.0), (number / 2) as f32 * 22.0);
+        let ink = if Some(&window.id) == main { set.theme.foreground } else { set.theme.muted };
+        let label = set.words.window(&window.label);
+        let short = label.rsplit(" · ").next().unwrap_or(&label);
+        let short = short.replace("Hebdomadaire", "Semaine").replace("Weekly", "Week");
+        let name = set.line(short, Theme::text(Face::Text, TEXT_META, ink), 58.0);
+        ui.painter().galley(corner + vec2(0.0, 11.0 - name.size().y / 2.0), name, ink);
+        let track = Rect::from_min_max(corner + vec2(66.0, 7.5), corner + vec2(half, 14.5));
+        bar(ui, set, track, window, &label);
+    }
+}
+
+fn bar(ui: &Ui, set: &Setter, track: Rect, window: &Window, label: &str) {
+    let share = left(window);
+    let name = format!("{label}: {}", set.words.fill(LEFT, set.words.share(share)));
+    meter(ui, set.theme, track, share as f32 / 100.0, ink(set.theme, window), &name);
+}
+
+/// An account on the page of the limits: each of its windows.
+pub fn card(form: &mut Form, quota: &Quota) {
+    let set = form.view.set;
+    for window in &quota.limits.windows {
+        let room = form.room(if window.resets_at.is_some() { 72.0 } else { 54.0 });
+        let inside = room.with_min_y(room.top() + 14.0).with_min_x(room.left() - 32.0);
+        let builder = UiBuilder::new().max_rect(inside).id_salt(&window.id);
+        whole(&mut form.ui.new_child(builder), set, window);
+    }
+    if let Some(problem) = &quota.error {
+        form.note(problem, set.theme.danger);
+    }
+}
+
+/// A window with all that is known of it.
+fn whole(ui: &mut Ui, set: &Setter, window: &Window) {
+    let (theme, words) = (set.theme, set.words);
+    let tall = if window.resets_at.is_some() { 56.0 } else { 38.0 };
+    let room = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover()).0;
+    let inside = Rect::from_min_max(room.min + vec2(32.0, 0.0), room.max - vec2(4.0, 0.0));
+    let label = words.window(&window.label);
+    let ink = if window.used_percent >= 100.0 { theme.danger } else { theme.foreground };
+    let share =
+        set.line(words.fill(LEFT, words.share(left(window))), Theme::text(Face::Title, TEXT_META, ink), f32::INFINITY);
+    let name = set.line(&label, Theme::text(Face::Medium, TEXT_META, theme.foreground), inside.width() - 90.0);
+    ui.painter().galley(inside.min, name, theme.foreground);
+    ui.painter().galley(inside.right_top() - vec2(share.size().x, 0.0), share, ink);
+    let track = Rect::from_min_size(inside.min + vec2(0.0, 24.0), vec2(inside.width(), 7.0));
+    bar(ui, set, track, window, &label);
+    if let Some(at) = window.resets_at {
+        let said = words.fill(OPENS, words.opens(at));
+        reset(ui, set, inside.min + vec2(0.0, 34.0), (icon::AGAIN, &said, theme.muted), inside.width());
+    }
+}
+
+fn reset(ui: &Ui, set: &Setter, at: egui::Pos2, (mark, said, ink): (char, &str, Color32), wide: f32) {
+    let mark = set.icon(mark, 12.0, ink);
+    let said = set.line(said, Theme::text(Face::Text, TEXT_META, ink), wide - 17.0);
+    ui.painter().galley(at + vec2(0.0, (said.size().y - mark.size().y) / 2.0), mark, ink);
+    ui.painter().galley(at + vec2(17.0, 0.0), said, ink);
+}

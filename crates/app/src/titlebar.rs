@@ -45,9 +45,6 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     if icon_button(ui, set, pos2(page.left() + 22.0, MIDDLE), panel, 16.0, set.words.sidebar, true) {
         sidebar.kept.hidden = !sidebar.kept.hidden;
     }
-    if icon_button(ui, set, pos2(page.right() - 22.0, MIDDLE), icon::FLASK, 16.0, set.words.experiments, true) {
-        orders.push(Order::Experiments);
-    }
     let Shown::Thread(thread) = view.shown else { return };
     let Some(thread) = view.store.thread(thread) else { return };
     let mut left = page.left() + 47.0;

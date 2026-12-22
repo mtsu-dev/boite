@@ -1,6 +1,6 @@
 //! What the window says, in the words of `packages/ui/src/lib/strings`.
 
-use crate::{experiments::Experiment, wave::Kind};
+use crate::wave::Kind;
 use api::{
     steps::Deed,
     threads::{PermissionMode, Phase},
@@ -157,7 +157,6 @@ pub struct Words {
     pub hide_diff: &'static str,
     pub changed_files: &'static str,
     pub working: &'static str,
-    pub experiments: &'static str,
 }
 
 static ENGLISH: Words = Words {
@@ -311,7 +310,6 @@ static ENGLISH: Words = Words {
     hide_diff: "Hide diff",
     changed_files: "Changed files",
     working: "Working for",
-    experiments: "Experiments",
 };
 
 static FRENCH: Words = Words {
@@ -465,7 +463,6 @@ static FRENCH: Words = Words {
     hide_diff: "Masquer le diff",
     changed_files: "Fichiers modifiés",
     working: "Travaille depuis",
-    experiments: "Expériences",
 };
 
 /// The conversations of a project that are counted beside its name.
@@ -525,18 +522,6 @@ impl Words {
             (false, false) => does,
             (true, true) => a_fait,
             (true, false) => fait,
-        }
-    }
-
-    /// The name of an experiment, and what it changes.
-    pub const fn experiment(&self, one: Experiment) -> (&'static str, &'static str) {
-        match (one, self.french) {
-            (Experiment::Wave, false) => ("Wave", "The work of a turn as a wave: one mark a step, as long as it took."),
-            (Experiment::Wave, true) => ("Onde", "Le travail d'un tour en onde : un trait par étape, à sa durée."),
-            (Experiment::Score, false) => ("Score", "Subagents as lines on one clock, one under the other."),
-            (Experiment::Score, true) => {
-                ("Partition", "Les sous-agents en lignes l'une sous l'autre, à la même horloge.")
-            }
         }
     }
 
