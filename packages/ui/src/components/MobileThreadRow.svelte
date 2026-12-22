@@ -238,9 +238,10 @@
   .row.two-marks { --marks: calc(16px + 14px + 2 * var(--mark-gap)); }
   .list-meta { position: absolute; left: calc(13px + var(--marks)); right: 13px; bottom: var(--list-inset, 10px); font-size: var(--text-sm); line-height: 1.4; pointer-events: none; }
   .list-meta.led-by-bot { left: 13px; }
-  /* The pull request's number takes a finger, from the row's lower edge up: the row clips what passes it. */
+  /* The pull request's number takes a finger from the title's lower edge (the row's 4 px gap and 1 px border above it)
+     to the row's own: a tap on the title is always the conversation's. */
   .list-meta :global(.pr-link) { position: relative; }
-  .list-meta :global(.pr-link)::before { content: ''; position: absolute; bottom: calc(-1 * var(--list-inset)); left: 50%; width: max(100%, var(--touch-target)); height: var(--touch-target); translate: -50% 0; }
+  .list-meta :global(.pr-link)::before { content: ''; position: absolute; inset: -5px auto calc(-1 * var(--list-inset)) 50%; width: max(100%, var(--touch-target)); translate: -50% 0; }
   /* "Offline" when nothing above says it: MachinePlace's state mark, alone. */
   .where > :global(.offline-chip) { font-size: var(--text-xs); line-height: 1.5; }
   /* Activity's since when, last on the place line: the title keeps its line whole. */

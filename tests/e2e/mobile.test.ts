@@ -674,19 +674,21 @@ test('Back closes the search opened from the list and leaves the list there', as
   expect(page.errors()).toEqual([]);
 }, 30_000);
 
-test('a row\'s second line starts under its title and its pull request takes a finger', async () => {
+test('a row\'s second line starts under its title and its pull request takes a finger below it', async () => {
   const origin = await page.evaluate<string>('location.origin');
   await page.navigate(`${origin}/?fake=1&open=recent`);
   await page.waitFor(`document.querySelector('[data-testid=thread-title]')`);
   await navigateMobile('mobile-conversations');
   await page.waitFor(screensSettled);
   const row = '[data-testid=mobile-row][data-thread-id=t-trace]';
-  const measured = () => page.evaluate<{ tile: boolean; offset: number; target: { width: number; height: number } }>(`(() => {
+  const measured = () => page.evaluate<{ tile: boolean; offset: number; title: boolean; edge: boolean; target: { width: number; height: number } }>(`(() => {
     const row = document.querySelector('${row}'), link = row.querySelector('[data-testid=thread-pr]');
     row.scrollIntoView({ block: 'center' });
     const box = link.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const title = row.querySelector('.title').getBoundingClientRect();
     const reach = (dx, dy) => { let n = 0; while (n < 60 && link.contains(document.elementFromPoint(x + dx * (n + 1), y + dy * (n + 1)))) n++; return n; };
     return { tile: !!row.querySelector('.headline > .tile'), offset: row.querySelector('.metadata').getBoundingClientRect().left - row.querySelector('.title').getBoundingClientRect().left,
+      title: !!document.elementFromPoint(x, title.bottom - 1)?.closest('[data-testid=mobile-thread-t-trace]'), edge: link.contains(document.elementFromPoint(x, row.getBoundingClientRect().bottom - 1)),
       target: { width: reach(-1, 0) + reach(1, 0) + 1, height: reach(0, -1) + reach(0, 1) + 1 } };
   })()`);
   const check = async (tile: boolean) => {
@@ -694,8 +696,11 @@ test('a row\'s second line starts under its title and its pull request takes a f
     const at = await measured();
     expect(at.tile).toBe(tile);
     expect(Math.abs(at.offset)).toBeLessThan(0.5);
+    // The title over the number still opens the conversation; from there to the row's edge is the pull request's.
+    expect({ title: at.title, edge: at.edge }).toEqual({ title: true, edge: true });
     // Whole pixels counted from the middle: 43 is a 44 px target whose edges fall between two.
-    expect(Math.min(at.target.width, at.target.height)).toBeGreaterThanOrEqual(43);
+    expect(at.target.width).toBeGreaterThanOrEqual(43);
+    expect(at.target.height).toBeGreaterThanOrEqual(28);
   };
   await check(false);
   await showThreadView(page, 'recent', 'mobile-');
