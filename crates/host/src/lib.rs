@@ -20,11 +20,11 @@ pub mod server;
 
 pub use client::{Child, Host, Output};
 pub use command::{Captured, Finished, capture, command, locate, run};
-pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status};
+pub use frame::{ChildId, Ended, Exit, Load, Measure, Process, Size, Spec, Status, VERSION as PROTOCOL};
 /// What `BROWSER` is set to for an agent whose links Boite shows itself: it takes one, and opens nothing.
 pub use os::NO_BROWSER;
 pub use os::{
     Awake, Changes, Driven, FOLLOWS, browsers, conpty, drive, graphics, link_folder, make_program, path_of,
-    private_file, private_folder, room, share_memory, shell,
+    private_file, private_folder, room, share_memory, shell, succeeded_by, turn_into, turn_link,
 };
 pub use server::AHEAD;

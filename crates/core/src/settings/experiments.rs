@@ -4,6 +4,7 @@ use crate::{
     Caller,
     error::Result,
     router::{Ctx, Routes},
+    update::VERSION,
 };
 use api::settings::{DesktopExperiments, Prefer, Preferences, Preferred};
 
@@ -52,7 +53,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// Whether this build has a setting. Only those of an experiment may be missing.
 pub fn runs(setting: &str) -> bool {
-    EXPERIMENTS.iter().all(|(_, first, name)| *name != setting || build(env!("CARGO_PKG_VERSION")) >= *first)
+    EXPERIMENTS.iter().all(|(_, first, name)| *name != setting || build(&VERSION) >= *first)
 }
 
 pub fn build(version: &str) -> Build {
@@ -90,7 +91,7 @@ impl Desktop {
     /// Those that run in this build, and those it chose, which a phone of another build reads its own way.
     fn told(&self) -> Option<(Vec<String>, Vec<String>)> {
         let chosen = self.chosen.as_ref()?;
-        let build = build(env!("CARGO_PKG_VERSION"));
+        let build = build(&VERSION);
         let runs = |(id, first, _): &&(&str, Build, &str)| {
             *first == Release || build >= *first && chosen.iter().any(|chosen| chosen == id)
         };

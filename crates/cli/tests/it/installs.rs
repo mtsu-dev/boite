@@ -53,8 +53,8 @@ fn zip(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
 }
 
 /// The same as a tar, packed.
-fn tgz(files: &[(&str, &[u8], u8)]) -> Vec<u8> {
-    let mut packed = GzEncoder::new(vec![], Compression::default());
+pub fn tgz(files: &[(&str, &[u8], u8)]) -> Vec<u8> {
+    let mut packed = GzEncoder::new(vec![], Compression::fast());
     for (name, bytes, kind) in files {
         let mut head = [0; 512];
         head[..name.len()].copy_from_slice(name.as_bytes());

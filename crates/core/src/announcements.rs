@@ -71,7 +71,7 @@ fn blocked() -> Option<Blocked> {
 }
 
 fn is_for_us(db: &Db, item: &Announcement) -> bool {
-    let ours = env!("CARGO_PKG_VERSION");
+    let ours = crate::update::VERSION.as_str();
     let hears = |channel: &Channel| match build(ours) {
         Build::Release => *channel == Channel::Stable,
         Build::Nightly => *channel == Channel::Nightly,

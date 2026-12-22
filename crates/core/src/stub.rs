@@ -8,15 +8,6 @@ use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] = &[
     ("core.desktopUpdateStatus", "null"),
-    (
-        "core.updateStatus",
-        concat!(
-            r#"{"mode":"manual","phase":"idle","currentVersion":""#,
-            env!("CARGO_PKG_VERSION"),
-            r#"","version":null,"channel":"stable","publishedAt":null,"checkedAt":null,"received":0,"total":null,"error":null,
-                "choosesChannel":false,"movedToRelease":null,"pendingMove":null,"blocked":null}"#
-        ),
-    ),
     ("drafts.media", "{}"),
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("group.get", "null"),

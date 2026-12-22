@@ -44,8 +44,11 @@ fn write(from: impl Read, size: u64, file: &InstallFile, into: &Path) -> Result<
     fs::create_dir_all(path.parent().unwrap_or(into))?;
     ensure!(size == file.bytes, "{} has not the announced size", file.path);
     // One byte more than announced is enough to know.
-    let written = io::copy(&mut from.take(size + 1), &mut File::create_new(&path)?)?;
+    let mut to = File::create_new(&path)?;
+    let written = io::copy(&mut from.take(size + 1), &mut to)?;
     ensure!(written == size, "{} has not the announced size", file.path);
+    // A release that a power cut emptied would still have the name of a whole one.
+    to.sync_all()?;
     host::make_program(&path)?;
     Ok(())
 }

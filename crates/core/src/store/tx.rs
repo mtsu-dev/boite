@@ -184,7 +184,7 @@ impl Tx<'_> {
         if self.wrote {
             self.db.0.execute_batch("COMMIT")?;
             self.wrote = false;
-            let _ = self.app.store.wrote.try_send(());
+            self.app.store.wrote();
         }
         take(&mut self.live).into_iter().for_each(|change| change(hub.live_mut()));
         for (to, frame) in take(&mut self.frames) {

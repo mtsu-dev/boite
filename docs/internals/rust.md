@@ -17,6 +17,7 @@ cargo clippy --workspace --all-targets
 bun scripts/port/wire.ts           # all that those tests heard, against the TypeScript contract
 bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
 bun scripts/port/compare.ts        # what an import brought in, against the journal it came from
+bun scripts/port/ship.ts           # a release for this machine, signed, in a folder: it sends nothing
 bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 ```
 
@@ -130,6 +131,11 @@ the document (`schema.sql`).
 - A message is a row, its parts are others. A part is stored twice when it is
   large: `head` as a page shows it, `body` whole and compressed, read only when
   someone opens it.
+- Until this core ships, `schema.sql` is edited in place. From its first release on
+  no step of `STEPS` (`store/mod.rs`) changes any more: another column, table or
+  index is one more file of SQL at the end of the list. A step is one transaction,
+  changes nothing but the journal, and leaves each document readable by the
+  structs of the day. A journal newer than the program is refused.
 - What has to happen at a given moment is a row of `timers` (`timers.rs`), set
   in the change that makes it necessary. One task sleeps until the next one. A
   core that was away fires what is overdue before anybody connects.
@@ -336,6 +342,30 @@ merges.
   is, not by what the updater claims.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.
+
+## The next Boite
+
+`boite install` makes a place: `releases/<version>`, and `current`, a link to the
+one in use. Only a Boite that runs from there, and that has a key compiled in,
+updates itself (`update/`). Its channel is its own: nothing the TypeScript core
+serves is read, and nothing is served yet.
+
+- `update/state.rs` says what follows what. The rest of the folder does it.
+- An offer is a signed file (`release.rs`): the channel, the target, the size and
+  digest of the archive, the journals it reads and the host it speaks to. It is
+  believed for its signature, never for its address.
+- The core writes `update.json`, leaves its port and becomes `boite change`, which
+  turns the link, starts the new core and waits for its first line. The process id
+  stays, or systemd is told the new one.
+- The new core removes the note in `update::settle`. Before that line it gives the
+  host no order and moves nothing from the log into the journal's file. So a core
+  that ends or hangs before it is undone by turning the link back and, if the
+  journal changed, deleting its log. Nothing is copied, however large the journal.
+- What comes before `settle` in `server::run` must keep to that.
+- An update waits for the programs of agents being installed or updated, and for
+  nothing else. The host goes on with the turns. A release that speaks to another
+  host (`host::PROTOCOL`) also waits for turns and terminals to end, as that host
+  is replaced with all it runs.
 
 ## What a person sets by hand
 

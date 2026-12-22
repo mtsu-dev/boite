@@ -3,6 +3,7 @@
 //! It is downloaded beside the releases there are, checked, unpacked, and only then used. An agent at work keeps the
 //! release it was started from.
 
+pub mod bring;
 mod shelf;
 mod unpack;
 
@@ -23,25 +24,11 @@ use crate::{
 use api::installs::{CancelParams, InstallState, Named, Progress};
 use futures_util::FutureExt;
 use parking_lot::Mutex;
-use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    fs::{self, File},
-    io::{self, Read},
-    path::Path,
-    sync::Arc,
-    time::{Duration, Instant},
+use std::{collections::HashMap, fs, sync::Arc};
+use tokio::{
+    sync::Notify,
+    task::{JoinHandle, spawn_blocking},
 };
-use tokio::{sync::Notify, task::JoinHandle, task::spawn_blocking, time::sleep};
-
-/// How long a server may say nothing.
-const SILENCE: Duration = Duration::from_secs(30);
-/// How many seconds to wait before each new try of a download that broke. One that got further starts over with them.
-const AGAIN: [u64; 5] = [1, 2, 4, 8, 16];
-/// How often the clients hear how far a download is, at most.
-const PACE: Duration = Duration::from_millis(250);
-/// What has to be left of a disk once the release is on it.
-const MARGIN: u64 = 256 << 20;
 
 /// The installations at work, and those that failed until they are tried again. By the id of the agent.
 pub type Attempts = Mutex<HashMap<String, Attempt>>;
@@ -57,6 +44,14 @@ pub struct Attempt {
 /// The installation at work, or the one that failed.
 pub fn attempt(app: &App, id: &str) -> Option<InstallState> {
     app.providers.attempts.lock().get(id).map(|attempt| attempt.state.clone())
+}
+
+pub fn is_at_work(app: &App, id: &str) -> bool {
+    attempt(app, id).is_some_and(|state| operation(&state).is_some())
+}
+
+pub fn are_at_work(app: &App) -> bool {
+    app.providers.attempts.lock().values().any(|attempt| operation(&attempt.state).is_some())
 }
 
 /// `None` for an agent Boite has no release of.
@@ -182,7 +177,7 @@ impl Installing {
             Err(error) => {
                 let message = match error {
                     Error::Internal(error) => {
-                        format!("{} could not be installed: {error:#}. Press Install to try again.", self.provider.name)
+                        format!("{} could not be installed: {error:#}. Try again.", self.provider.name)
                     }
                     other => other.problem().message,
                 };
@@ -192,6 +187,7 @@ impl Installing {
             }
         }
         drop(attempts);
+        app.providers.ended.notify_waiters();
         match stands(app, id).and_then(|state| updates::tell(app).map(|()| state)) {
             Ok(state) => self.say(state),
             Err(error) => log!("{id}: {error:?}"),
@@ -207,12 +203,17 @@ impl Installing {
         let shelf = Shelf::new(&app.dir, &provider.id);
         if !shelf.folder(&install.version).is_dir() {
             let part = shelf.part(&install.sha256)?;
-            self.check_room(install, &part)?;
+            bring::check_room(&provider.name, install, &part)?;
+            let heard = |received| self.say(self.downloading(install, received));
             tokio::select! {
-                done = self.download(install, &part) => done?,
+                done = bring::download(&provider.name, install, &part, heard) => done?,
                 () = self.stop.notified() => return Ok(fs::remove_file(part)?),
             }
-            self.unpack(install, &part).await?;
+            let (version, operation_id) = (install.version.clone(), self.operation.clone());
+            self.say(InstallState::Verifying { version: version.clone(), operation_id: operation_id.clone() });
+            bring::check(&provider.name, install, &part).await?;
+            self.say(InstallState::Extracting { version, operation_id });
+            bring::shelve(Shelf::new(&app.dir, &provider.id), install.clone(), &part).await?;
         }
         let stopped = self.stop.notified().now_or_never().is_some();
         let (id, version) = (provider.id.clone(), install.version.clone());
@@ -222,91 +223,6 @@ impl Installing {
                 reload(app)?;
             }
             clear(app, &id)
-        })
-        .await?
-    }
-
-    fn check_room(&self, install: &Install, part: &Path) -> Result<()> {
-        let there = fs::metadata(part).map_or(0, |part| part.len());
-        let unpacked: u64 = install.files.iter().map(|file| file.bytes).sum();
-        let needed = (install.archive_bytes + unpacked + MARGIN).saturating_sub(there);
-        match host::room(&self.app.dir) {
-            Some(room) if room < needed => refuse!(
-                "{} needs {} MB on this disk, and {} are free. Make some room, then press Install again.",
-                self.provider.name,
-                needed / 1_000_000,
-                room / 1_000_000
-            ),
-            _ => Ok(()),
-        }
-    }
-
-    async fn download(&self, install: &Install, part: &Path) -> Result<()> {
-        let (name, whole) = (&self.provider.name, install.archive_bytes);
-        let (mut far, mut told, mut waits) = (0, None::<Instant>, AGAIN.iter());
-        loop {
-            let before = far;
-            let heard = |received| {
-                far = received;
-                if told.is_none_or(|told| told.elapsed() >= PACE) {
-                    told = Some(Instant::now());
-                    self.say(self.downloading(install, received));
-                }
-            };
-            let error = match web::download(&install.url, part, whole, SILENCE, heard).await {
-                Ok(()) => return Ok(()),
-                Err(Error::Internal(error)) => error,
-                Err(refused) => {
-                    fs::remove_file(part)?;
-                    let why = refused.problem().message;
-                    refuse!(
-                        "{name} {} cannot be downloaded: {why}. Install it yourself, or try later.",
-                        install.version
-                    )
-                }
-            };
-            if far > before {
-                waits = AGAIN.iter();
-            }
-            log!("{}: {error:#}, after {far} of {whole} bytes", self.provider.id);
-            match waits.next() {
-                Some(wait) => sleep(Duration::from_secs(*wait)).await,
-                None => refuse!(
-                    "The download of {name} stopped at {} of {} MB: {error:#}. Check the connection, then press Install \
-                     to go on from there.",
-                    far / 1_000_000,
-                    whole / 1_000_000
-                ),
-            }
-        }
-    }
-
-    /// Checks what was downloaded, and makes a release of it.
-    async fn unpack(&self, install: &Install, part: &Path) -> Result<()> {
-        let (version, operation_id) = (install.version.clone(), self.operation.clone());
-        self.say(InstallState::Verifying { version: version.clone(), operation_id: operation_id.clone() });
-        let file = part.to_path_buf();
-        if spawn_blocking(move || digest(&file)).await?? != install.sha256.to_lowercase() {
-            fs::remove_file(part)?;
-            refuse!(
-                "What was downloaded is not {} {version}: its digest is another one. Press Install to download it again.",
-                self.provider.name
-            );
-        }
-        self.say(InstallState::Extracting { version, operation_id });
-        let (shelf, install, part) =
-            (Shelf::new(&self.app.dir, &self.provider.id), install.clone(), part.to_path_buf());
-        spawn_blocking(move || {
-            let bench = shelf.bench()?;
-            let done = unpack::unpack(&part, install.format, &install.files, &bench);
-            // What cannot be unpacked now never will be.
-            if part.exists() {
-                fs::remove_file(part)?;
-            }
-            if done.is_err() {
-                fs::remove_dir_all(&bench)?;
-            }
-            Ok(fs::rename(bench, done.map(|()| shelf.folder(&install.version))?)?)
         })
         .await?
     }
@@ -326,16 +242,6 @@ impl Installing {
             attempt.state = state.clone();
         }
         self.app.hub.lock().emit(&Progress { provider_id: id.clone(), state });
-    }
-}
-
-fn digest(file: &Path) -> io::Result<String> {
-    let (mut file, mut hash, mut block) = (File::open(file)?, Sha256::new(), vec![0; 1 << 20]);
-    loop {
-        match file.read(&mut block)? {
-            0 => return Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()),
-            read => hash.update(&block[..read]),
-        }
     }
 }
 

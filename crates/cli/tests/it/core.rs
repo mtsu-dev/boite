@@ -20,8 +20,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    process::{Child, Command},
+    io::{AsyncBufReadExt, BufReader, Lines},
+    process::{Child, ChildStdout, Command},
     time::timeout,
 };
 
@@ -87,7 +87,9 @@ impl Drop for Folder {
 
 /// A core that runs, and a client of it.
 pub struct Core {
-    process: Child,
+    /// `None` for one that took the place of another by itself.
+    process: Option<Child>,
+    said: Lines<BufReader<ChildStdout>>,
     pub url: String,
     pub token: String,
     pub client: Client,
@@ -106,9 +108,19 @@ impl Core {
 
     /// It finds no login of whoever runs the tests, and nobody to show one to.
     pub async fn start_as(folder: &Folder, args: &[&str], env: impl IntoIterator<Item = (&str, String)>) -> Self {
+        Self::start_from(Path::new(env!("CARGO_BIN_EXE_boite")), folder, args, env).await
+    }
+
+    /// From a program that is installed somewhere.
+    pub async fn start_from(
+        program: &Path,
+        folder: &Folder,
+        args: &[&str],
+        env: impl IntoIterator<Item = (&str, String)>,
+    ) -> Self {
         let home = folder.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
+        let mut command = Command::new(program);
         for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
             command.env_remove(name);
         }
@@ -128,16 +140,27 @@ impl Core {
             .spawn()
             .unwrap();
         let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
-        let ready = timeout(PATIENCE, lines.next_line())
-            .await
-            .expect("a core starts at once")
-            .unwrap()
-            .expect("it says it is ready");
-        let url = ready.strip_prefix("boite-core ready ").unwrap().to_string();
-        let record = fs::read_to_string(folder.data().join("core.json")).unwrap();
-        let token = serde_json::from_str::<Value>(&record).unwrap()["token"].as_str().unwrap().to_string();
+        let ready = timeout(PATIENCE, lines.next_line()).await.expect("a core starts at once").unwrap();
+        assert!(ready.expect("it says it is ready").starts_with("boite-core ready http://"));
+        let (url, token) = Self::written(folder);
         let (client, _, events) = Client::connect(&url, &token, "test").await.unwrap();
-        Self { process, url, token, client, events }
+        Self { process: Some(process), said: lines, url, token, client, events }
+    }
+
+    /// Where the core of a folder is, and the token of its owner.
+    fn written(folder: &Folder) -> (String, String) {
+        let record: Value = serde_json::from_slice(&fs::read(folder.data().join("core.json")).unwrap()).unwrap();
+        (format!("http://127.0.0.1:{}", record["port"]), record["token"].as_str().unwrap().into())
+    }
+
+    /// Another core takes the place of this one: one that this one starts, or itself again.
+    pub async fn follow(&mut self, folder: &Folder) {
+        if timeout(PATIENCE, self.said.next_line()).await.expect("it comes back").unwrap().is_none() {
+            self.wait().await;
+            self.process = None;
+        }
+        (self.url, self.token) = Self::written(folder);
+        (self.client, _, self.events) = Client::connect(&self.url, &self.token, "test").await.unwrap();
     }
 
     /// Another client of it.
@@ -148,7 +171,7 @@ impl Core {
 
     #[cfg(target_os = "linux")]
     pub fn pid(&self) -> u32 {
-        self.process.id().expect("it runs")
+        self.process.as_ref().and_then(Child::id).expect("it runs")
     }
 
     pub async fn call<M: Method>(&self, params: M::Params) -> M::Answer {
@@ -270,7 +293,7 @@ impl Core {
 
     /// Ends the core as a crash would, and leaves everything else.
     pub async fn crash(mut self) {
-        self.process.kill().await.unwrap();
+        self.process.as_mut().expect("it is a child of the test").kill().await.unwrap();
     }
 
     /// Ends the core, the host and the agents.
@@ -281,7 +304,14 @@ impl Core {
 
     /// It was told to end, and does.
     pub async fn ended(mut self) {
-        assert!(timeout(PATIENCE, self.process.wait()).await.expect("it ends").unwrap().success());
+        self.wait().await;
+    }
+
+    async fn wait(&mut self) {
+        match &mut self.process {
+            Some(process) => assert!(timeout(PATIENCE, process.wait()).await.expect("it ends").unwrap().success()),
+            None => while timeout(PATIENCE, self.events.next()).await.expect("it ends").is_some() {},
+        }
     }
 }
 
@@ -289,7 +319,7 @@ impl Drop for Core {
     fn drop(&mut self) {
         self.heard();
         // A test that failed leaves no agent behind.
-        if self.process.try_wait().is_ok_and(|ended| ended.is_none()) {
+        if self.process.as_mut().is_none_or(|process| process.try_wait().is_ok_and(|ended| ended.is_none())) {
             shut_down(&self.url, &self.token);
             std::thread::sleep(Duration::from_millis(300));
         }

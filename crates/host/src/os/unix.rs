@@ -27,6 +27,7 @@ use std::{
         unix::{
             ffi::OsStrExt,
             fs::{OpenOptionsExt, PermissionsExt},
+            net::UnixDatagram,
             process::{CommandExt, ExitStatusExt},
         },
     },
@@ -70,6 +71,29 @@ pub fn private_file(path: &Path) -> io::Result<fs::File> {
 /// A folder that is another one, elsewhere.
 pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(from, to)
+}
+
+/// Makes `link` another folder. Whoever looks finds the one or the other.
+pub fn turn_link(link: &Path, to: &Path) -> io::Result<()> {
+    let next = link.with_extension("next");
+    if next.is_symlink() {
+        fs::remove_file(&next)?;
+    }
+    link_folder(to, &next)?;
+    fs::rename(next, link)
+}
+
+/// Goes on as another program, in this very process. Comes back only with why it cannot.
+pub fn turn_into(command: &mut std::process::Command) -> io::Error {
+    command.exec()
+}
+
+/// Tells systemd, if that is who started this process, which one it has to look after instead.
+pub fn succeeded_by(pid: u32) -> io::Result<()> {
+    match env::var_os("NOTIFY_SOCKET") {
+        Some(socket) => UnixDatagram::unbound()?.send_to(format!("MAINPID={pid}").as_bytes(), socket).map(drop),
+        None => Ok(()),
+    }
 }
 
 /// Lets a file that Boite wrote be started.

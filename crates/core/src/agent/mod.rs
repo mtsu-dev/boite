@@ -85,7 +85,7 @@ fn state(view: &View, StateParams { domain, .. }: StateParams) -> Result<Reading
     Ok(match domain.as_str() {
         "version" => Reading::Version {
             version: Version {
-                version: env!("CARGO_PKG_VERSION").into(),
+                version: crate::update::VERSION.clone(),
                 channel: view.app.channel.clone(),
                 track: None,
                 platform: consts::OS.into(),

@@ -109,6 +109,13 @@ pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
     db.all(sql, [provider], |row| row.get(0))
 }
 
+/// Whether no agent works, for whoever has to end them all.
+pub fn is_quiet(db: &Db) -> Result<bool> {
+    let sql = "SELECT 1 FROM turns WHERE status = 'running'
+        UNION SELECT 1 FROM runs WHERE json_array_length(data, '$.background') > 0";
+    Ok(db.one::<i64>(sql, [])?.is_none())
+}
+
 /// Ends the processes of an agent that [is held](updates::is_held) and has nothing to do. Says how many there still are.
 pub fn let_go(tx: &mut Tx, provider: &str) -> Result<usize> {
     let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> 'providerId' = ?1";
@@ -416,9 +423,12 @@ pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(active(db, thread)?.is_empty())
 }
 
-/// Begins the next turn of a conversation, unless one still runs or its agent is being updated. When there is none, what
-/// a person queued makes one.
+/// Begins the next turn of a conversation, unless one still runs, or its agent or Boite is being updated. When there is
+/// none, what a person queued makes one.
 pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if tx.app.update.is_near() {
+        return Ok(());
+    }
     let turns = active(tx, thread)?;
     match turns.iter().find(|turn| turn.queue_hold.is_none()) {
         Some(turn) if turn.status == TurnStatus::Queued && !updates::is_held(tx.app, &turn.execution.provider_id) => {

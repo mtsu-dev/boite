@@ -29,7 +29,7 @@ impl Talk {
     pub async fn open(app: &'static App, account: &Account) -> Result<Self> {
         let (_, _, errand) = ask::start(app, account, Session::default())?;
         let mut talk = Self { errand, rpc: rpc::Rpc::default() };
-        let info = json!({ "name": "boite", "title": "Boite", "version": env!("CARGO_PKG_VERSION") });
+        let info = json!({ "name": "boite", "title": "Boite", "version": *crate::update::VERSION });
         talk.ask("initialize", json!({ "clientInfo": info, "capabilities": { "experimentalApi": true } })).await?;
         let mut out = Out::default();
         rpc::notify(&mut out, "initialized", json!({}));

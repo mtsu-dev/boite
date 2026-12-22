@@ -342,7 +342,7 @@ impl Talk {
 
     fn open(&mut self) -> String {
         let mut out = Out::default();
-        let info = json!({ "name": "boite", "title": "Boite", "version": env!("CARGO_PKG_VERSION") });
+        let info = json!({ "name": "boite", "title": "Boite", "version": *crate::update::VERSION });
         let hello = match self.way {
             Way::Acp(_) => json!({ "protocolVersion": 1, "clientCapabilities": {}, "clientInfo": info }),
             Way::Codex => json!({ "clientInfo": info, "capabilities": null }),

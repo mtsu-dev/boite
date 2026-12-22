@@ -73,6 +73,27 @@ pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     if made.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&made.stderr))) }
 }
 
+/// Makes `link` another folder. For a moment there is none, for Windows renames nothing over a junction.
+pub fn turn_link(link: &Path, to: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(link).is_ok() {
+        fs::remove_dir(link)?;
+    }
+    link_folder(to, link)
+}
+
+/// Goes on as another program, in a process of its own. Comes back only with why it cannot.
+pub fn turn_into(command: &mut std::process::Command) -> io::Error {
+    match command.spawn() {
+        Ok(_) => std::process::exit(0),
+        Err(error) => error,
+    }
+}
+
+/// Nobody looks after a process here.
+pub fn succeeded_by(_pid: u32) -> io::Result<()> {
+    Ok(())
+}
+
 /// Pipes live in one namespace for the whole machine, so the name says which data folder this one serves.
 fn pipe(dir: &Path) -> io::Result<String> {
     Ok(format!(r"\\.\pipe\boite-host-{}", short_name(dir)?))

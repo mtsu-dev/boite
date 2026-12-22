@@ -7,6 +7,7 @@ mod commands;
 mod council;
 mod delegate;
 mod design;
+mod install;
 mod logs;
 mod mochi;
 mod place;
@@ -22,11 +23,14 @@ mod view;
 mod workflow;
 
 use anyhow::{Context, Result, bail};
-use boite_core::server::{self, Start};
+use boite_core::{
+    server::{self, Ending, Start},
+    update,
+};
 use std::{
     env,
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{Command, ExitCode},
     thread::available_parallelism,
 };
 use tokio::runtime::Builder;
@@ -38,6 +42,9 @@ Usage: boite <command>, or boite help for those of agents and their owner
     --port <n>          on this port
     --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
     --channel <name>    as stable, or as dev beside the one of every day
+  install             puts this release where Boite then updates itself
+    --into <folder>     there
+    --port <n>          for the service that is written, on Linux
   host <folder>       runs the agents of a core, which starts it itself
   echo                an agent that repeats what it is told, for the tests";
 
@@ -46,6 +53,12 @@ fn main() -> ExitCode {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
         ["core", ref options @ ..] => core(options),
+        ["change", ref options @ ..] => change(options),
+        ["install", ref options @ ..] => install::run(options),
+        ["facts"] => {
+            println!("{}", update::facts());
+            Ok(())
+        }
         ["host", folder] => host(Path::new(folder)),
         ["echo"] => {
             agents::echo::run();
@@ -63,9 +76,9 @@ fn main() -> ExitCode {
     }
 }
 
-fn core(options: &[&str]) -> Result<()> {
+fn core(args: &[&str]) -> Result<()> {
     let mut start = Start { channel: "stable".into(), ..Start::default() };
-    let mut options = options.iter();
+    let mut options = args.iter();
     while let Some(option) = options.next() {
         match *option {
             "--port" => {
@@ -83,7 +96,17 @@ fn core(options: &[&str]) -> Result<()> {
     host::share_memory();
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
-    runtime.block_on(server::run(&data_dir()?, &env::current_exe()?, start))
+    let program = env::current_exe()?;
+    match runtime.block_on(server::run(&data_dir()?, &program, start))? {
+        Ending::All | Ending::Core => Ok(()),
+        Ending::Update => Err(host::turn_into(Command::new(program).arg("change").args(args)).into()),
+    }
+}
+
+/// What a core becomes to bring the next one, which gets the same options.
+fn change(options: &[&str]) -> Result<()> {
+    let runtime = Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(update::change(&data_dir()?, &env::current_exe()?, options))
 }
 
 fn host(folder: &Path) -> Result<()> {

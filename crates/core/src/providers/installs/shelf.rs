@@ -27,7 +27,11 @@ pub struct Release {
 impl Shelf {
     /// `dir` is the data folder.
     pub fn new(dir: &Path, provider: &str) -> Self {
-        Self(dir.join("agents").join(provider))
+        Self::at(dir.join("agents").join(provider))
+    }
+
+    pub fn at(folder: PathBuf) -> Self {
+        Self(folder)
     }
 
     pub fn folder(&self, version: &str) -> PathBuf {

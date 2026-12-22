@@ -19,6 +19,7 @@ use std::{
 use tokio::{
     io::AsyncRead,
     sync::{
+        Notify,
         mpsc::{self, error::TryRecvError},
         oneshot,
     },
@@ -32,6 +33,7 @@ type Said = (Order, Bytes);
 pub struct Host {
     orders: mpsc::UnboundedSender<Said>,
     children: Children,
+    begin: Arc<Notify>,
 }
 
 /// Who waits for the news of the host.
@@ -68,13 +70,29 @@ impl Host {
     /// Finds the host of the data folder `dir`, or starts it with `program host`. Also gives the children that
     /// outlived the previous core.
     pub async fn connect(dir: &Path, program: &Path) -> Result<(Self, Vec<Status>)> {
+        let held = Self::hold(dir, program).await?;
+        held.0.begin();
+        Ok(held)
+    }
+
+    /// The same for a core that may not stay. The host hears none of its orders until they [begin](Self::begin).
+    pub async fn hold(dir: &Path, program: &Path) -> Result<(Self, Vec<Status>)> {
         let (stream, survivors) = greet(dir, program).await?;
         let (orders, outbox) = mpsc::unbounded_channel();
         let children = Children::default();
         let link =
             Link { dir: dir.into(), program: program.into(), outbox, children: children.clone(), stopped: false };
-        tokio::spawn(link.keep(stream));
-        Ok((Self { orders, children }, survivors))
+        let begin = Arc::new(Notify::new());
+        let begun = begin.clone();
+        tokio::spawn(async move {
+            begun.notified().await;
+            link.keep(stream).await;
+        });
+        Ok((Self { orders, children, begin }, survivors))
+    }
+
+    pub fn begin(&self) {
+        self.begin.notify_one();
     }
 
     /// Starts a process. Whether it could be started is the first thing the child says.

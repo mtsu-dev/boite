@@ -65,6 +65,16 @@ pub fn is_held(app: &App, id: &str) -> bool {
     app.providers.doing.lock().get(id).is_some_and(|doing| *doing != Doing::Checking)
 }
 
+/// Whether nothing is done about any agent.
+pub fn are_done(app: &App) -> bool {
+    !installs::are_at_work(app) && app.providers.doing.lock().values().all(|doing| *doing == Doing::Checking)
+}
+
+/// Starts the update of an agent, unless that is under way.
+pub fn bring(app: &'static App, id: &str) -> Result<()> {
+    if is_held(app, id) || installs::is_at_work(app, id) { Ok(()) } else { begin(app, &app.providers.get(id)?) }
+}
+
 pub async fn updates(ctx: Ctx, UpdatesParams { refresh }: UpdatesParams) -> Result<Vec<AgentUpdate>> {
     if refresh {
         check(ctx.app).await?;

@@ -74,6 +74,7 @@ pub mod todos;
 pub mod trace;
 pub mod trash;
 pub mod turns;
+pub mod update;
 pub mod usage;
 pub mod whips;
 pub mod workflows;

@@ -61,6 +61,12 @@ pub struct Terminals {
     runs: run::Runs,
 }
 
+impl Terminals {
+    pub fn are_closed(&self) -> bool {
+        self.shells.lock().is_empty()
+    }
+}
+
 struct Running {
     asks: UnboundedSender<Ask>,
     /// The end of what it printed, and how much that was in all.
@@ -209,6 +215,8 @@ fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
         }
         shells.remove(&id);
         app.hub.lock().emit(&Exited { id, exit_code });
+        drop(shells);
+        app.providers.ended.notify_waiters();
     });
     Running { asks, screen: String::new(), printed: 0, placed: false, closing: false }
 }

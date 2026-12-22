@@ -50,6 +50,8 @@ mod titles;
 mod todos;
 mod turns;
 #[cfg(unix)]
+mod update;
+#[cfg(unix)]
 mod updates;
 mod usage;
 mod workflows;

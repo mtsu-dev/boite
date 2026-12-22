@@ -81,6 +81,7 @@ mod titles;
 mod todos;
 mod token;
 mod turns;
+pub mod update;
 mod usage;
 mod veil;
 mod web;
@@ -170,6 +171,7 @@ pub struct App {
     browsers: browser::Browsers,
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
+    update: update::Updates,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
@@ -189,7 +191,7 @@ impl App {
         let known = "SELECT 1 FROM sessions LIMIT 1";
         let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(error::Error::into_anyhow)?;
         let keys = Keys::load(dir, import.filter(|_| is_known.is_none()))?;
-        let (host, survivors) = Host::connect(dir, program).await?;
+        let (host, survivors) = Host::hold(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
             program: program.into(),
@@ -230,6 +232,7 @@ impl App {
             secrets: secrets::Secrets::default(),
             browsers: browser::Browsers::default(),
             ending: watch::Sender::new(None),
+            update: update::Updates::new(program),
             incoming: Mutex::default(),
         }));
         logs::start(app)?;
@@ -304,6 +307,7 @@ fn routes() -> Routes {
     threads::routes(&mut routes);
     todos::routes(&mut routes);
     turns::routes(&mut routes);
+    update::routes(&mut routes);
     usage::routes(&mut routes);
     whips::routes(&mut routes);
     workflows::routes(&mut routes);

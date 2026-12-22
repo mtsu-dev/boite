@@ -17,6 +17,7 @@ use crate::{
     settings::settings,
     store::Tx,
     tickets, token,
+    update::{self, Place},
 };
 use anyhow::{Context, Result, bail};
 use api::{
@@ -83,6 +84,8 @@ pub enum Ending {
     All,
     /// Nothing else: the next core finds the agents where this one left them.
     Core,
+    /// The same, and this process has to become [the one that brings the next](update::change).
+    Update,
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -124,8 +127,15 @@ pub struct Start<'a> {
     pub channel: String,
 }
 
-/// Runs the core of the data folder `dir` until it is told to end.
-pub async fn run(dir: &Path, program: &Path, Start { port, import, channel }: Start<'_>) -> Result<()> {
+/// Runs the core of the data folder `dir` until it is told to end, and says how.
+pub async fn run(dir: &Path, program: &Path, start: Start<'_>) -> Result<Ending> {
+    // Of the program in use, for what is started later.
+    let program = Place::of(program).map_or_else(|| program.into(), |place| place.program());
+    let done = serve(dir, &program, start).await;
+    done.inspect_err(|error| update::explain(dir, error))
+}
+
+async fn serve(dir: &Path, program: &Path, Start { port, import, channel }: Start<'_>) -> Result<Ending> {
     host::private_folder(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let mut lock = File::options().write(true).create(true).truncate(false).open(dir.join("core.lock"))?;
     let record = dir.join("core.json");
@@ -151,8 +161,9 @@ pub async fn run(dir: &Path, program: &Path, Start { port, import, channel }: St
     let token = last.map_or_else(token::new, |last| last.token);
 
     let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port()), channel, import).await?;
+    update::settle(app).map_err(Error::into_anyhow)?;
     let started_at = Time::now();
-    let version = env!("CARGO_PKG_VERSION").to_string();
+    let version = update::VERSION.clone();
     let endpoint = Endpoint { host: address.ip().to_string(), port: address.port() };
     let written = Record {
         host: endpoint.host.clone(),
@@ -188,7 +199,8 @@ pub async fn run(dir: &Path, program: &Path, Start { port, import, channel }: St
         strangers: Strangers::new(),
     }));
     log!(Info, "Boite {} started on {address}, process {}", server.info.version, server.info.pid);
-    println!("boite-core ready http://{address}");
+    // Whoever started it may have stopped listening.
+    let _ = writeln!(io::stdout(), "boite-core ready http://{address}");
     let here = Listening::open(server, listener);
     tokio::spawn(reach::follow(server));
     let ending = server.ended().await;
@@ -207,7 +219,7 @@ pub async fn run(dir: &Path, program: &Path, Start { port, import, channel }: St
     drop(here);
     log!(Info, "ended: {ending:?}");
     logs::close().await;
-    Ok(())
+    Ok(ending)
 }
 
 /// What the answers of this core have that those of an older one did not.

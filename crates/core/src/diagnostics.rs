@@ -250,7 +250,7 @@ fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
     let memory = machine::memory();
     let started_at = logs::started();
     Ok(Environment {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: crate::update::VERSION.clone(),
         channel: app.channel.clone(),
         bundle_hash: None,
         platform: OS.into(),

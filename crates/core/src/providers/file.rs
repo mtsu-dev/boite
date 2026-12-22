@@ -1,7 +1,7 @@
 //! What a provider's file says, and what is wrong with it.
 
 use api::providers::{Model, Rejected};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
@@ -164,7 +164,7 @@ pub struct Update {
     pub latest_args: Vec<String>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Install {
     pub version: String,
@@ -180,7 +180,7 @@ pub struct Install {
     pub latest: Option<Publisher>,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     #[default]
@@ -190,14 +190,14 @@ pub enum Format {
     Binary,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InstallFile {
     pub path: String,
     pub bytes: u64,
 }
 
 /// Where the publisher says which release is the last, with `{version}` for it in the other addresses.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Publisher {
     pub version_url: String,
@@ -328,7 +328,7 @@ impl Install {
         self.arch.as_ref().is_none_or(|arch| arch == here)
     }
 
-    fn fault(&self) -> Option<(String, String)> {
+    pub fn fault(&self) -> Option<(String, String)> {
         let publisher = self.latest.iter().flat_map(|latest| [&latest.version_url, &latest.manifest, &latest.url]);
         let mut addresses = publisher.chain([&self.url]);
         let sizes = || self.files.iter().map(|file| file.bytes).chain([self.archive_bytes]);

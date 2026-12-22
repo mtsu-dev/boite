@@ -104,6 +104,7 @@ fn finish(app: &'static App, id: &str, done: Result<()>) {
     if let Err(error) = told {
         log!("the update of {id}: {error:?}");
     }
+    app.providers.ended.notify_waiters();
 }
 
 /// Waits until nothing of the agent runs, and starts its updater.

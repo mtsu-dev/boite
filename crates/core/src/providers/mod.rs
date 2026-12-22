@@ -27,10 +27,11 @@ use api::{
     policy::{Changed, Get, Policy},
     providers,
 };
-pub use file::AuthKind;
+pub use file::{AuthKind, Install as Archive};
 use file::{File, Kind, Login, Profile};
 use find::{Found, Places, Program, Search, Unsure, Versions};
-use installs::{Release, Shelf};
+use installs::Release;
+pub use installs::{Shelf, bring};
 use parking_lot::Mutex;
 use providers::{Listing, Rejected};
 use serde_json::{Map, Value, json};

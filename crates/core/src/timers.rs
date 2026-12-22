@@ -10,7 +10,7 @@ use crate::{
     providers::updates,
     pulls, secrets, snooze,
     store::Tx,
-    team, threads, turns, worktrees,
+    team, threads, turns, update, worktrees,
 };
 use api::{CouncilId, MochiId, RequestId, RoutineId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
@@ -71,6 +71,8 @@ pub enum Timer {
     Routine(RoutineId),
     /// The team of Boite may have something new to say.
     Announcements,
+    /// Boite may have a new release.
+    Release,
 }
 
 impl Timer {
@@ -102,6 +104,7 @@ impl Timer {
             Self::Facts(mochi) => mochis::consider(tx, mochi),
             Self::Routine(routine) => mochis::due(tx, routine),
             Self::Announcements => announcements::due(tx),
+            Self::Release => update::due(tx),
         }
     }
 }
