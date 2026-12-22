@@ -15,7 +15,7 @@ pub fn describe(tool: &mut Tool) {
         let (most, handed) = line(command);
         (Some(most.unwrap_or(Deed::Command)), handed)
     });
-    let deed = tool.deed.or(runs).or_else(|| named(&tool.name)).unwrap_or(Deed::Other);
+    let deed = tool.deed.or(runs).or_else(|| Deed::named(&tool.name)).unwrap_or(Deed::Other);
     // The agent still writes the command.
     if deed == Deed::Command && command.is_none() && tool.status == ToolStatus::Running {
         return;
@@ -26,20 +26,6 @@ pub fn describe(tool: &mut Tool) {
         Deed::Command | Deed::Agent | Deed::Other => None,
     };
     (tool.deed, tool.lines) = (Some(deed), lines.and_then(|lines| lines.try_into().ok()));
-}
-
-/// By the first word of a name such as `Read`, `read_file`, `mcp__docs__search` or `Edit src/main.rs`.
-fn named(name: &str) -> Option<Deed> {
-    let own = if name.contains(' ') { name } else { name.rsplit("__").next()?.rsplit('.').next()? };
-    Some(match own.split(|letter: char| !letter.is_alphanumeric()).next()?.to_ascii_lowercase().as_str() {
-        "read" | "notebookread" | "get" | "list" | "fetch" | "view" | "show" | "skill" => Deed::Read,
-        "grep" | "glob" | "ls" | "find" | "search" | "toolsearch" => Deed::Search,
-        "webfetch" | "websearch" | "web" => Deed::Web,
-        "edit" | "write" | "multiedit" | "notebookedit" | "applypatch" | "apply" => Deed::Edit,
-        "bash" | "shell" | "exec" => Deed::Command,
-        "agent" | "task" => Deed::Agent,
-        _ => return None,
-    })
 }
 
 /// How many lines an edit takes away and puts in.

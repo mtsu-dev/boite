@@ -17,7 +17,10 @@ use api::{
     steps::Deed,
 };
 use egui::{Align2, Color32, Galley, Pos2, Rect, TextFormat, pos2, vec2};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 pub const LINE: f32 = 30.0;
 pub const MIDDLE: f32 = LINE / 2.0;
@@ -127,6 +130,12 @@ impl Step<'_> {
         self.call().is_some_and(|call| matches!(call.status, ToolStatus::Error | ToolStatus::Denied))
     }
 
+    /// What the person ran themselves is there to be read: it is open until they fold it.
+    fn is_open(&self, folds: &HashSet<Fold>) -> bool {
+        let own = self.call().is_some_and(|call| call.user_run.is_some());
+        folds.contains(&Fold::Step(self.from)) != own
+    }
+
     const fn times(&self) -> (Option<Time>, Option<Time>) {
         match self.part {
             Part::Tool(call) => (call.started_at, call.finished_at),
@@ -193,14 +202,13 @@ impl Step<'_> {
         }
         let (from, to) = self.times();
         line.time(from, to, self.live, true);
-        let fold = Fold::Step(self.from);
-        let opens = tool::opens(self.part).then(|| (folds.contains(&fold), fold));
+        let opens = tool::opens(self.part).then(|| (self.is_open(folds), Fold::Step(self.from)));
         line.end(self.mark(), &says, face, width, opens)
     }
 
     /// What it opens on, once it is.
     fn card(&self, scene: &Scene, width: f32) -> Option<Sheet> {
-        card(scene, self.from, width - CARD - 4.0).filter(|_| scene.folds.contains(&Fold::Step(self.from)))
+        card(scene, self.from, width - CARD - 4.0).filter(|_| self.is_open(scene.folds))
     }
 }
 
@@ -209,7 +217,7 @@ pub fn card(scene: &Scene, from: Source, width: f32) -> Option<Sheet> {
     tool::card(scene.set, from, part, scene.folds.contains(&Fold::Output(from)), width)
 }
 
-fn file(path: &str) -> &str {
+pub fn file(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 

@@ -23,6 +23,22 @@ pub enum Deed {
     Other,
 }
 
+impl Deed {
+    /// By the first word of the name of a tool, such as `Read`, `read_file`, `mcp__docs__search` or `Edit src/main.rs`.
+    pub fn named(name: &str) -> Option<Self> {
+        let own = if name.contains(' ') { name } else { name.rsplit("__").next()?.rsplit('.').next()? };
+        Some(match own.split(|letter: char| !letter.is_alphanumeric()).next()?.to_ascii_lowercase().as_str() {
+            "read" | "notebookread" | "get" | "list" | "fetch" | "view" | "show" | "skill" => Self::Read,
+            "grep" | "glob" | "ls" | "find" | "search" | "toolsearch" => Self::Search,
+            "webfetch" | "websearch" | "web" => Self::Web,
+            "edit" | "write" | "multiedit" | "notebookedit" | "applypatch" | "apply" => Self::Edit,
+            "bash" | "shell" | "exec" => Self::Command,
+            "agent" | "task" => Self::Agent,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {

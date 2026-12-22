@@ -2,6 +2,7 @@
 
 use super::{App, FOUND, Shown};
 use crate::{
+    aside::Aside,
     back, choices,
     composer::Composer,
     edits,
@@ -20,6 +21,7 @@ use crate::{
     store::News,
     strip::Open as Unfolded,
     terminal,
+    texts::Text,
     waiting::Wish,
 };
 use api::{
@@ -44,6 +46,8 @@ use std::{fmt, sync::Arc};
 #[derive(Clone, Debug)]
 pub enum Order {
     Show(Shown),
+    /// One of the commands, by its name.
+    Run(String),
     /// Opens the conversation of a mochi that has none that is known.
     Meet(MochiId),
     /// Opens the search of a conversation, or of a project.
@@ -59,11 +63,18 @@ pub enum Order {
     /// Gives a star to a model of an agent, or takes it: its id and its name.
     Star(String, String, String),
     Compact(ThreadId),
+    /// Asks something beside the turn, or puts its answer away.
+    Aside(String),
+    Unaside,
+    /// Why nothing came of what the person asked.
+    Say(Text),
     /// Asks which files go with the prompt, or which folder of them.
     Files {
         folder: bool,
     },
     Attach(Vec<Given>),
+    /// Names a file in what is being written.
+    Mention(String),
     TakeOut(u64),
     Waiting(Wish),
     /// Looks for the files of a project.
@@ -86,6 +97,10 @@ pub enum Order {
     Fork(ForkParams),
     RenameProject(projects::RenameParams),
     ArchiveProject(projects::ArchiveParams),
+    /// Puts a project a place higher in the list, or lower.
+    Shift(ProjectId, bool),
+    /// Opens a conversation at one of its messages.
+    Read(ThreadId, MessageId),
     Retitle(ThreadId),
     Delete(ThreadId),
     /// Asks for the conversations of a project that were put away.
@@ -167,13 +182,23 @@ impl App {
     pub(super) fn obey(&mut self, ctx: &Context, order: Order) -> Option<()> {
         match order {
             Order::Show(to) => self.visit(to),
+            Order::Read(thread, message) => {
+                self.visit(Shown::Thread(thread));
+                self.timeline.goal = Some(message);
+            }
+            Order::Run(id) => self.run(ctx, &id)?,
             Order::Meet(agent_id) => {
                 let met = |opened: mochis::Opened| News::Met(opened.thread_id);
                 self.link.ask::<mochis::Open>(MochiParams { agent_id }, move |answer| News::or_refused(answer, met));
             }
-            Order::Seek(sought) => self.search = Some(Search::of(sought)),
+            Order::Seek(sought) => {
+                self.search = Some(Search::of(sought));
+                // Those that were put away are found too.
+                let params = threads::ListParams { project_id: None, include_archived: true };
+                self.link.ask::<threads::List>(params, |answer| News::read(answer, News::PutAway));
+            }
             Order::Search(query) => {
-                let params = SearchParams { query, limit: Some(FOUND), include_archived: Some(false) };
+                let params = SearchParams { query, limit: Some(FOUND), include_archived: Some(true) };
                 self.link.ask::<Messages>(params, |answer| News::or_refused(answer, News::Found));
             }
             Order::Send(Shown::Draft(project), prompt, _) => self.begin(project, *prompt),
@@ -192,6 +217,14 @@ impl App {
             Order::Compact(thread_id) => {
                 self.tell::<threads::Compact>(threads::CompactParams { thread_id, expected_selection_version: None });
             }
+            Order::Aside(question) => {
+                let thread = self.thread()?;
+                self.obey(ctx, Order::Unaside);
+                self.store.problem = None;
+                self.composer.aside = Some(Aside::ask(&self.link, thread, question));
+            }
+            Order::Unaside => self.composer.aside.take()?.leave(&self.link),
+            Order::Say(text) => self.store.problem = Some(self.words.say(text).into()),
             Order::Files { folder } => self.composer.choose(&self.link, self.shown, folder),
             Order::Attach(given) => self.composer.attach(&self.link, self.shown, given),
             Order::TakeOut(number) => {
@@ -227,9 +260,14 @@ impl App {
                 self.link.ask::<branches::Fork>(params, move |answer| News::read(answer, forked));
             }
             Order::RenameProject(params) => self.tell::<projects::Rename>(params),
+            Order::Shift(project, up) => {
+                self.sidebar.shift(project, up);
+                self.remember();
+            }
             Order::ArchiveProject(params) => self.tell::<projects::Archive>(params),
             Order::Retitle(thread_id) => self.tell::<threads::Retitle>(ThreadParams { thread_id }),
             Order::Delete(thread_id) => self.tell::<threads::Remove>(ThreadParams { thread_id }),
+            Order::Mention(path) => self.composer.mention(ctx, self.shown, &path),
             Order::PutAway(project) => self.put_away(project),
             Order::Browse(path) => {
                 self.folders.get_or_insert_default();
@@ -381,7 +419,9 @@ impl App {
     /// Creates the conversation of a draft, whose prompt follows it.
     fn begin(&mut self, project_id: ProjectId, prompt: Queued) {
         let shown = Shown::Draft(project_id);
-        let chosen = self.composer.drafts.of(shown).choice.take().or_else(|| choices::first(&self.store));
+        let written = self.composer.drafts.of(shown);
+        let worktree = written.worktree.take().filter(|on| *on).map(|_| threads::NewWorktree::default());
+        let chosen = written.choice.take().or_else(|| choices::first(&self.store));
         let Some(Choice { provider_id, account_id, permission_mode, model, effort, speed }) = chosen else {
             self.composer.drafts.of(shown).back(prompt);
             self.store.problem = Some(self.words.no_agent.into());
@@ -393,7 +433,7 @@ impl App {
             account_id,
             title: None,
             cwd: None,
-            worktree: None,
+            worktree,
             model,
             effort,
             speed: speed.flatten(),

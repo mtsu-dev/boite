@@ -1,11 +1,15 @@
 //! Fills a core with enough to look at: ten projects and forty conversations, eight of them at work, some that wait for
-//! an answer, one that failed and one that its plan stopped. Its agent only repeats what it is told.
+//! an answer, one that failed and one that its plan stopped, then a project that has one of each state (`states.rs`).
+//! Its agent only repeats what it is told.
 //!
 //! ```sh
-//! PATH=<folder>/bin:$PATH BOITE_ECHO=1 HOME=<folder> BOITE_DATA_DIR=<folder>/data target/debug/boite core --port 0 &
+//! PATH=<folder>/bin:$PATH BOITE_ECHO=1 BOITE_ECHO_MODELS='small large' HOME=<folder> BOITE_DATA_DIR=<folder>/data target/debug/boite core --port 0 &
 //! BOITE_SEED=<folder> cargo test -p boite-app --test seed -- --ignored
 //! BOITE_DATA_DIR=<folder>/data target/debug/boite-app
 //! ```
+
+#[path = "seed/states.rs"]
+mod states;
 
 use api::{
     ThreadId, accounts, mochis, projects, pulls,
@@ -192,6 +196,7 @@ async fn a_house_to_look_at() {
     let account = accounts.iter().find(|account| account.provider_id == "echo").unwrap();
     github(folder);
     mochis(&client, account).await;
+    let mut titles = vec![];
     for (name, conversations) in HOUSE.iter().rev() {
         let path = folder.join("projets").join(name);
         fs::create_dir_all(&path).unwrap();
@@ -209,10 +214,15 @@ async fn a_house_to_look_at() {
                 }
             }
             speak(&client, thread, prompt).await;
-            client.call::<threads::Update>(&read(json!({ "threadId": thread, "title": title }))).await.unwrap();
+            titles.push((thread, *title));
             if !["/slow", "/ask", "/allow"].iter().any(|word| prompt.contains(word)) {
                 rest(&client, thread).await;
             }
         }
+    }
+    titles.extend(states::all(&client, folder, account).await);
+    // The agent has named each by its first words meanwhile.
+    for (thread, title) in titles {
+        client.call::<threads::Update>(&read(json!({ "threadId": thread, "title": title }))).await.unwrap();
     }
 }

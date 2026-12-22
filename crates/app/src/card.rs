@@ -6,12 +6,17 @@ use crate::{
     cut, menu,
     naming::{Named, Naming},
     order::{Card, State},
+    portraits,
     sheet::{Look, Setter, press, spinner},
+    texts::Text,
     theme::{FRAME_GAP, Face, RADIUS_MD, SIDEBAR, TEXT_META, TEXT_TITLE, Theme, icon},
     words::Counted,
 };
-use api::projects::{ArchiveParams, Project};
-use egui::{Color32, Id, Popup, Pos2, Rect, Role, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
+use api::projects::{
+    ArchiveParams, Project, ProjectParams, Remove, SetAutoArchiveMergedPr, SetAutoRemoveWorktrees, SetWorktreeDefault,
+    SwitchParams,
+};
+use egui::{Color32, Id, Popup, Pos2, Rect, Role, Sense, Ui, Vec2, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
 
 /// What of a project the list shows.
 #[derive(Clone, Copy)]
@@ -66,7 +71,7 @@ pub fn head(
 ) -> Option<Pressed> {
     let (set, theme, middle) = (view.set, view.set.theme, rect.center().y);
     let id = Id::unique(("project", project.id));
-    tile(ui, set, &project.name, pos2(rect.left() + 14.0, middle));
+    tile(ui, set, project, pos2(rect.left() + 14.0, middle));
     let left = rect.left() + INSET;
     if let Some(name) = naming.as_mut().filter(|name| name.what == Named::Project(project.id)) {
         let place = Rect::from_min_max(pos2(left, middle - 12.0), pos2(rect.right() - 14.0, middle + 12.0));
@@ -213,24 +218,78 @@ fn actions(ui: &mut Ui, view: &View, project: &Project, orders: &mut Vec<Order>)
     if menu::item(ui, set, icon::PLUS, words.new_conversation) {
         orders.push(Order::Show(Shown::Draft(project.id)));
     }
-    menu::rule(ui, set);
+    if menu::item(ui, set, icon::COPY, words.copy_path) {
+        orders.push(Order::Copy(project.path.clone()));
+    }
+    // Where conversations without a project go has a name and a place of its own.
+    if project.kind.is_some() {
+        return;
+    }
     if menu::item(ui, set, icon::PENCIL, words.rename) {
         orders.push(Order::Name(Named::Project(project.id), project.name.clone()));
     }
-    if menu::item(ui, set, icon::FOLDER, words.copy_path) {
-        orders.push(Order::Copy(project.path.clone()));
-    }
     menu::rule(ui, set);
-    if menu::item(ui, set, icon::ARCHIVE, words.archive_project) {
-        orders.push(Order::ArchiveProject(ArchiveParams { project_id: project.id, archived: Some(true) }));
-    }
+    let more = menu::more(ui, set, icon::GEAR, words.say(MANAGE));
+    SubMenu::new().show(ui, &more, |ui| manage(ui, set, project, orders));
 }
 
-/// The letter of a project, where its picture would be.
-pub fn tile(ui: &Ui, set: &Setter, name: &str, center: Pos2) {
+/// How Boite treats a project, and the ways to have it out of the list.
+fn manage(ui: &mut Ui, set: &Setter, project: &Project, orders: &mut Vec<Order>) {
+    let (words, project_id) = (set.words, project.id);
+    for (mark, name, up) in [(icon::ARROW_UP, UP, true), (icon::ARROW_DOWN, DOWN, false)] {
+        if menu::item(ui, set, mark, words.say(name)) {
+            orders.push(Order::Shift(project_id, up));
+        }
+    }
+    menu::rule(ui, set);
+    if project.repository {
+        let is_on = |set: Option<bool>| set != Some(false);
+        let switch = |enabled| SwitchParams { project_id, enabled };
+        let fresh = project.worktree_default == Some(true);
+        if menu::choice(ui, set, fresh, words.say(IN_WORKTREES), None) {
+            orders.push(Order::tell::<SetWorktreeDefault>(switch(!fresh)));
+        }
+        let asks = is_on(project.auto_archive_merged_pr);
+        if menu::choice(ui, set, asks, words.say(ASKS), None) {
+            orders.push(Order::tell::<SetAutoArchiveMergedPr>(switch(!asks)));
+        }
+        let cleans = is_on(project.auto_remove_worktrees);
+        if menu::choice(ui, set, cleans, words.say(CLEANS), None) {
+            orders.push(Order::tell::<SetAutoRemoveWorktrees>(switch(!cleans)));
+        }
+        menu::rule(ui, set);
+    }
+    if menu::item(ui, set, icon::ARCHIVE, words.archive_project) {
+        orders.push(Order::ArchiveProject(ArchiveParams { project_id, archived: Some(true) }));
+    }
+    // Its conversations stop, so it is asked for twice.
+    let remove = menu::grave(ui, set, words.say(REMOVE), Some(words.say(REMOVED)));
+    SubMenu::new().show(ui, &remove, |ui| {
+        if menu::item(ui, set, icon::TRASH, &words.fill(REMOVE_IT, &project.name)) {
+            orders.push(Order::tell::<Remove>(ProjectParams { project_id }));
+        }
+    });
+}
+
+const MANAGE: Text = Text("Manage project", "Gérer le projet");
+const UP: Text = Text("Move project up", "Monter le projet");
+const DOWN: Text = Text("Move project down", "Descendre le projet");
+const IN_WORKTREES: Text = Text("Worktree by default", "Worktree par défaut");
+const ASKS: Text = Text("Ask to finish after merge", "Proposer de terminer après merge");
+const CLEANS: Text = Text("Remove settled worktrees", "Supprimer les worktrees terminés");
+const REMOVE: Text = Text("Remove from Boite", "Retirer de Boite");
+const REMOVED: Text =
+    Text("Its conversations stop. The files stay.", "Ses conversations s'arrêtent. Les fichiers restent.");
+const REMOVE_IT: Text = Text("Remove {}", "Retirer {}");
+
+/// The logo of a project, or its letter.
+pub fn tile(ui: &Ui, set: &Setter, project: &Project, center: Pos2) {
     let place = Rect::from_center_size(center, Vec2::splat(18.0));
+    if portraits::show_logo(ui, project, place) {
+        return;
+    }
     ui.painter().rect_filled(place, 5, set.theme.surface_3);
-    let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+    let letter: String = project.name.chars().take(1).flat_map(char::to_uppercase).collect();
     let letter = set.line(letter, Theme::text(Face::Text, 13.0, set.theme.muted), f32::INFINITY);
     ui.painter().galley(center - letter.size() / 2.0, letter, set.theme.muted);
 }

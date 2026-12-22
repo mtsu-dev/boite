@@ -11,7 +11,7 @@ use crate::{
     store::{Conversation, Message, Store},
     strip::{Open, Stage, Strip, Turn},
     team::{State, Team},
-    theme::{COLUMN, Theme, icon},
+    theme::{COLUMN, FRAME_GAP, Theme, icon},
     work::Course,
 };
 use api::{MessageId, ThreadId, TurnId, messages::Role, threads::Phase};
@@ -40,6 +40,8 @@ pub struct Timeline {
     rail: Rail,
     /// The oldest message known when older ones were asked for.
     asked: Option<MessageId>,
+    /// The message to show, once it is known.
+    pub goal: Option<MessageId>,
     /// What everything was laid out for: the width, the density, light or dark, and the state of the font atlas.
     ground: (u32, u32, bool, u32),
     atlas: u32,
@@ -125,10 +127,11 @@ impl Timeline {
     pub fn show(&mut self, ui: &mut Ui, set: &Setter, store: &Store, orders: &mut Vec<Order>) {
         let Some(open) = &store.open else { return };
         let view = ui.max_rect();
-        let width = (view.width() - 46.0).min(COLUMN);
+        let width = (view.width() - 2.0 * WIDE - 8.0).min(COLUMN);
         if self.thread != Some(open.thread) {
             let score = self.score.as_ref().map(|_| Score::default());
-            *self = Self { thread: Some(open.thread), atlas: self.atlas, wave: self.wave, score, ..Self::default() };
+            let (atlas, wave, goal) = (self.atlas, self.wave, self.goal);
+            *self = Self { thread: Some(open.thread), atlas, wave, score, goal, ..Self::default() };
         }
         let ground = (width.to_bits(), ui.pixels_per_point().to_bits(), ui.visuals().dark_mode, self.atlas);
         if self.ground != ground {
@@ -136,6 +139,8 @@ impl Timeline {
             self.laid.values_mut().for_each(|laid| (laid.known, laid.parts) = <_>::default());
             self.strips.values_mut().for_each(Strip::forget);
         }
+
+        self.reach(open, orders);
 
         let phase = store.thread(open.thread).and_then(|thread| thread.progress.as_ref());
         let phase = phase.and_then(|progress| match progress.phase {
@@ -181,6 +186,21 @@ impl Timeline {
         // What is laid out points into the atlas of glyphs, which egui empties at the next frame once it is this full.
         if ui.fonts(|fonts| fonts.font_atlas_fill_ratio()) > 0.8 {
             self.atlas += 1;
+        }
+    }
+
+    /// Goes to the message that is looked for, through the older ones when it is among them.
+    fn reach(&mut self, open: &Conversation, orders: &mut Vec<Order>) {
+        let Some(goal) = self.goal else { return };
+        if let Some(item) = open.messages.iter().position(|message| message.head.id == goal) {
+            (self.goal, self.place) = (None, Place::At(item, FRAME_GAP));
+        } else if let Some(before) = open.before {
+            if self.asked != Some(before) {
+                self.asked = Some(before);
+                orders.push(Order::Older(open.thread, before));
+            }
+        } else if !open.messages.is_empty() {
+            self.goal = None;
         }
     }
 
