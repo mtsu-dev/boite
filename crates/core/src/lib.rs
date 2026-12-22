@@ -57,6 +57,7 @@ mod origin;
 mod outside;
 mod panel;
 mod policy;
+mod presence;
 mod prices;
 mod processes;
 mod projects;
@@ -72,6 +73,7 @@ mod settings;
 mod shared;
 mod snapshot;
 mod snooze;
+mod speech;
 mod steps;
 mod store;
 mod stub;
@@ -146,6 +148,8 @@ pub struct App {
     /// What the clients were told of the administrator's rules.
     policy: Mutex<policy::Rules>,
     prices: Prices,
+    /// What the [chat apps](presence) of this machine are told.
+    presence: presence::Presence,
     /// Whether agents work, and what then holds the machine back from its sleep.
     wake: Wake,
     logins: Mutex<Logins>,
@@ -182,6 +186,7 @@ pub struct App {
     stirred: Notify,
     terminals: terminals::Terminals,
     secrets: secrets::Secrets,
+    speech: speech::Speech,
     mcp: mcp::Mcp,
     remote_calls: mochis::remote::Calls,
     browsers: browser::Browsers,
@@ -230,6 +235,7 @@ impl App {
             providers: Providers::default(),
             policy: Mutex::new(policy::read()),
             prices: Prices::default(),
+            presence: presence::Presence::default(),
             wake: Wake::default(),
             logins: Mutex::default(),
             desktop: Mutex::default(),
@@ -254,6 +260,7 @@ impl App {
             stirred: Notify::new(),
             terminals: terminals::Terminals::default(),
             secrets: secrets::Secrets::default(),
+            speech: speech::Speech::default(),
             mcp: mcp::Mcp::default(),
             remote_calls: Mutex::default(),
             browsers: browser::Browsers::default(),
@@ -267,6 +274,7 @@ impl App {
         logs::start(app)?;
         attachments::start(app);
         mcp::start(app).map_err(error::Error::into_anyhow)?;
+        speech::open(app);
         // Its accounts first: an agent that has one needs no other.
         let old = import.map(|import| import::Old::open(app, import)).transpose().map_err(error::Error::into_anyhow)?;
         providers::reload(app).map_err(error::Error::into_anyhow)?;
@@ -314,6 +322,8 @@ fn routes() -> Routes {
     desktop::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);
+    devices::firewall::routes(&mut routes);
+    presence::routes(&mut routes);
     diagnostics::routes(&mut routes);
     drafts::routes(&mut routes);
     files::routes(&mut routes);
@@ -341,6 +351,7 @@ fn routes() -> Routes {
     secrets::routes(&mut routes);
     server::routes(&mut routes);
     settings::routes(&mut routes);
+    speech::routes(&mut routes);
     steps::routes(&mut routes);
     tasks::routes(&mut routes);
     talk::routes(&mut routes);
@@ -374,7 +385,7 @@ pub enum Caller {
 }
 
 impl Caller {
-    fn may(self, callers: Callers) -> bool {
+    pub fn may(self, callers: Callers) -> bool {
         match self {
             Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
             Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,

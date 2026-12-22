@@ -3,14 +3,21 @@
 //! To be in the group is not enough: the owner allows it, machine by machine. That holds for as long as neither of the
 //! two leaves, so a machine that comes back is asked about anew.
 
-use super::{Card, card, member, others, required};
+use super::{
+    Card,
+    ask::{Directory, ask},
+    card, member, others, required,
+};
 use crate::{
     App,
     error::Result,
     router::Routes,
     store::{Db, Tx},
 };
-use api::talk::{Identity, Peer, Peers, Trust, TrustParams};
+use api::{
+    DONE, Empty,
+    talk::{Check, Identity, Peer, PeerParams, Peers, Trust, TrustParams, Untrust},
+};
 use std::collections::BTreeMap;
 
 const DOCUMENT: &str = "group.readers";
@@ -27,6 +34,17 @@ pub fn routes(routes: &mut Routes) {
             .collect()
     });
     routes.write::<Trust>(|tx, TrustParams { peer }| trust(tx, peer));
+    routes.write::<Untrust>(|tx, PeerParams { core_id }| {
+        let mut readers: BTreeMap<String, Stay> = tx.document(DOCUMENT)?;
+        readers.remove(&core_id);
+        tx.put_document(DOCUMENT, &readers)?;
+        Ok(DONE)
+    });
+    routes.call::<Check, _>(|ctx, PeerParams { core_id }| async move {
+        let other = ctx.app.read(|view| member(view, &core_id))?;
+        ask::<Directory>(ctx.app, &other, &Empty {}).await?;
+        Ok(DONE)
+    });
 }
 
 fn peer(card: Card, read_threads: Option<bool>) -> Peer {

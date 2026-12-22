@@ -75,7 +75,7 @@ pub fn checked(cwd: &Path, surface: Surface) -> Result<Surface> {
     })
 }
 
-fn is_web(url: &str) -> bool {
+pub fn is_web(url: &str) -> bool {
     let host = url.split_once("://").filter(|(scheme, _)| matches!(&*scheme.to_lowercase(), "http" | "https"));
     host.is_some_and(|(_, host)| host.starts_with(|letter: char| letter.is_alphanumeric() || letter == '['))
         && !url.contains(|letter: char| letter.is_whitespace() || letter.is_control())

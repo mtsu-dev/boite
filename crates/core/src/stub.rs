@@ -6,7 +6,6 @@
 //!   made before it is asked for. No client asks without the feature `draftPreparation`.
 //! - `composer.revision`: a size told ahead of a large box. `composer.updated` always carries the whole box.
 //! - `threads.agentShape`, `journal.inspect`: tools for whoever repairs Boite, and `boite journal-check` with them.
-//! - `questions.openPage`: `boite ask` opens no page.
 //! - `hooks.status`: each agent runs its hooks by itself, and nothing here counts them.
 //! - `announcements.translate`: the news stay in the language they were written in.
 //!
@@ -22,8 +21,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("plugins.list", "[]"),
     ("plugins.ui", "[]"),
-    // No service is told which conversation is open.
-    ("presence.set", r#"{"active":false,"targets":[]}"#),
     ("sharedProjects.list", "[]"),
     // It has nowhere to send anything to, and says so.
     ("telemetry.configure", TELEMETRY),

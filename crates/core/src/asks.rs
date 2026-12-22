@@ -15,8 +15,11 @@ use api::{
     DONE, Done, MessageId, QuestionId, RequestId, ThreadId, Time, TurnId,
     messages::{Decision, Head, MessageState, Part, Role},
     mochi_settings,
+    panel::Surface,
     permissions::{self, Permission, Requested, Resolved},
-    questions::{self, Answered, AskAnswer, AskParams, Asked, DecisionAsk, Question, QuestionAnswer, QuestionOption},
+    questions::{
+        self, Answered, AskAnswer, AskParams, Asked, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption,
+    },
     settings::SettingAsk,
     threads::Thread,
 };
@@ -84,14 +87,6 @@ pub fn routes(routes: &mut Routes) {
         answer(tx, given.question_id, Some(given.answer))
     });
     routes.write::<questions::Skip>(|tx, given| answer(tx, given.question_id, None));
-    routes.read::<questions::OpenPage>(|view, asked| {
-        let Question { thread_id, decision, .. } = view.get::<Held<Question>>(asked.question_id)?.asked;
-        let Some(review) = decision.and_then(|decision| decision.review) else {
-            refuse!("This card has nothing to open.")
-        };
-        panel::show(view.app, thread_id, review);
-        Ok(DONE)
-    });
 }
 
 pub fn permissions(db: &Db, thread: Option<ThreadId>) -> Result<Vec<Permission>> {
@@ -105,6 +100,17 @@ pub fn permission(db: &Db, id: RequestId) -> Result<Option<Permission>> {
 
 pub fn questions(db: &Db, thread: Option<ThreadId>) -> Result<Vec<Question>> {
     waiting::<Question>(db, thread)
+}
+
+/// What a question of a conversation, which still waits, has a person look at: its page, or what a decision is about.
+pub fn shown_by(db: &Db, thread: ThreadId, id: QuestionId) -> Result<Surface> {
+    let asked = db.find::<Held<Question>>(id)?.map(|held| held.asked).filter(|asked| asked.thread_id == thread);
+    let shown = asked.and_then(|Question { open, decision, .. }| {
+        let page = open.map(|Page { url }| Surface::Browser { url, artifact: None });
+        page.or_else(|| decision?.review)
+    });
+    let Some(shown) = shown else { refuse!("questions.openPage: {id} is not a pending question with a page") };
+    Ok(shown)
 }
 
 fn waiting<T>(db: &Db, thread: Option<ThreadId>) -> Result<Vec<T>>
@@ -166,6 +172,7 @@ pub fn open(
                 setting: None,
                 agent_setting: None,
                 model_switch: None,
+                open: None,
                 decision: None,
                 created_at,
             };
@@ -187,6 +194,7 @@ pub fn open(
                 finished_at: None,
                 setting: None,
                 agent_setting: None,
+                open: None,
                 decision: None,
             }
         }
@@ -216,6 +224,7 @@ fn refused(about: About, now: Time) -> (Reply, Part) {
                 finished_at,
                 setting,
                 agent_setting: None,
+                open: None,
                 decision: None,
             };
             (Reply::Skipped, part)
@@ -320,8 +329,21 @@ fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
     };
     let options: Vec<_> = asked.options.into_iter().enumerate().map(option).collect();
     let multiple = asked.multiple && options.len() > 1;
-    let question_id = draw(tx, thread_id, Draw { text, options, allow_text: true, multiple, ..Draw::default() })?;
+    let open = asked.open.map(page).transpose()?;
+    let question_id = draw(tx, thread_id, Draw { text, options, allow_text: true, multiple, open, ..Draw::default() })?;
     Ok(AskAnswer { question_id })
+}
+
+/// A page that a card may open.
+fn page(url: String) -> Result<Page> {
+    if !panel::is_web(&url) {
+        refuse!("open: expected an http:// or https:// address, got {url}");
+    }
+    let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next());
+    if host.is_some_and(|host| host.contains('@')) {
+        refuse!("open: an address with a user name or password in it is refused");
+    }
+    Ok(Page { url })
 }
 
 /// What a card of an agent that works on has.
@@ -335,6 +357,7 @@ pub struct Draw {
     pub agent_setting: Option<mochi_settings::Ask>,
     /// Its answer changes what a conversation runs on.
     pub model_switch: Option<bool>,
+    pub open: Option<Page>,
     pub decision: Option<DecisionAsk>,
 }
 
@@ -346,7 +369,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
     let last =
         "SELECT id FROM turns WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
     let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { refuse!("Nothing was said here yet.") };
-    let Draw { text, options, allow_text, multiple, setting, agent_setting, model_switch, decision } = card;
+    let Draw { text, options, allow_text, multiple, setting, agent_setting, model_switch, open, decision } = card;
     let (id, r#async, created_at) = (QuestionId::new(), Some(true), tx.now);
     let question = Question {
         id,
@@ -360,6 +383,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
         setting,
         agent_setting,
         model_switch,
+        open: open.clone(),
         decision,
         created_at,
     };
@@ -375,6 +399,7 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
         finished_at: None,
         setting: question.setting.as_ref().map(serde_json::to_value).transpose()?,
         agent_setting: question.agent_setting.as_ref().map(serde_json::to_value).transpose()?,
+        open,
         decision: question.decision.as_ref().map(serde_json::to_value).transpose()?,
     };
     let head = Head {

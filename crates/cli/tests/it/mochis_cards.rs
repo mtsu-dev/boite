@@ -328,9 +328,9 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
     let (_, thread) = born(&mut core, &folder, "Pixel").await;
     let other = core.thread(&folder).await.id;
     let publish = "ask Publish? site:ink.dev --decide --not-done mail";
-    let card = raised(&mut core, thread, &format!("{publish} --review https://ink.dev/")).await;
+    let card = raised(&mut core, thread, &format!("{publish} --review diff")).await;
     let decision = json!({ "lines": ["site:ink.dev"], "notDone": "mail",
-        "review": { "kind": "browser", "url": "https://ink.dev/" } });
+        "review": { "kind": "diff" } });
     assert_eq!((&*card.text, json!(card.decision)), ("Publish?", decision));
     let read = json!(core.messages(thread).await);
     assert!(read.to_string().contains("\"notDone\":\"mail\""), "{read}");
@@ -340,7 +340,7 @@ async fn a_go_is_good_once_for_the_lines_of_its_card() {
     let about = json!({ "threadId": thread, "questionId": card.id });
     ask::<OpenPage>(&core, about).await;
     let shown = core.hear::<Requested>(|_| true).await;
-    assert_eq!(json!(shown.surface)["url"], "https://ink.dev/");
+    assert_eq!(json!(shown.surface), json!({ "kind": "diff" }));
 
     // It is a mochi's, for its owner, and not asked twice at a time.
     let said = run(&mut core, thread, &[publish.into(), "ask list".into()]).await;
