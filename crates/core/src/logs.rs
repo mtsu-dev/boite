@@ -14,7 +14,7 @@
 //!
 //! The owner reads them as they are. Nobody else does without the [`Veil`](crate::veil::Veil).
 
-use crate::{App, veil::clean};
+use crate::{App, veil};
 use api::{
     Time, TurnId,
     logs::{Data, Level, Line, LogFile, Origin, Record},
@@ -141,22 +141,25 @@ pub fn turn(turn: &Turn) {
 
 /// Takes a line and comes back at once.
 pub fn keep(origin: Origin, mut line: Line) {
-    let writer = WRITER.get();
-    let clean = |text: &str, long| match writer {
-        Some((app, _)) => clean(&app.secrets.known.over(text), long),
-        None => clean(text, long),
-    };
     line.message = clean(&line.message, LONG);
-    line.data = line.data.map(|data| facts(data, clean)).filter(|data| !data.is_empty());
+    line.data = line.data.map(facts).filter(|data| !data.is_empty());
     // Whoever reads may be gone, which is no reason to end.
     let _ = writeln!(io::stderr(), "{:?} {}/{}: {}", line.level, line.source, line.event, line.message);
-    if let Some((_, writer)) = writer {
+    if let Some((_, writer)) = WRITER.get() {
         let _ = writer.try_send(Box::new(move |log| log.keep(origin, line)));
     }
 }
 
+/// A text without the keys lent to agents, nor what looks like a secret.
+fn clean(text: &str, most: usize) -> String {
+    match WRITER.get() {
+        Some((app, _)) => veil::clean(&app.secrets.known.over(text), most),
+        None => veil::clean(text, most),
+    }
+}
+
 /// The facts beside a line: short ones, and nothing with something inside.
-fn facts(data: Data, clean: impl Fn(&str, usize) -> String) -> Data {
+fn facts(data: Data) -> Data {
     let short = |(name, value): (String, Value)| match value {
         Value::String(text) => {
             // By its name too, it can be a secret.

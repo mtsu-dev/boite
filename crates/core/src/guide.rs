@@ -15,7 +15,7 @@ List projects with `boite projects`.
 ";
 
 /// The rest of it, once the owner turned the incidents on.
-const INCIDENTS: &str = "\
+pub const INCIDENTS: &str = "\
 Incidents: this project keeps a private incident list. `boite report <title>` files one: a broken tool, a crash or a guard, even one you worked around. Keep working.
 `!123` in a message names incident 123 of this project; `boite incidents` lists them and closes them. Never put a secret in one.
 ";
