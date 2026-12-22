@@ -1,0 +1,95 @@
+//! What an agent does on a screen, here one in memory with a real program on it.
+
+use super::Core;
+use egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Command, Stdio},
+};
+
+/// The programs of a screen nobody sees, which end with it. The first is the screen.
+struct Screen(Vec<Child>, String);
+
+impl Screen {
+    fn open() -> Option<Self> {
+        let mut server = Command::new("Xvfb");
+        server.args(["-displayfd", "1", "-screen", "0", "800x600x24", "-nolisten", "tcp"]);
+        let Ok(mut server) = server.stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+            eprintln!("skipped: Xvfb is not installed here");
+            return None;
+        };
+        let mut name = String::from(":");
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut name).unwrap();
+        let mut screen = Self(vec![server], name.trim().into());
+        let mut program = Command::new("xmessage");
+        program.args(["-geometry", "300x200", "What is in it"]).env("DISPLAY", &screen.1).stderr(Stdio::null());
+        let Ok(program) = program.spawn() else {
+            eprintln!("skipped: xmessage is not installed here");
+            return None;
+        };
+        screen.0.push(program);
+        Some(screen)
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        for child in self.0.iter_mut().rev() {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_person_lets_an_agent_look_at_a_window() {
+    let Some(screen) = Screen::open() else { return };
+    let name = screen.1.clone();
+    let env = move |_: &_| {
+        vec![("DISPLAY", name), ("WAYLAND_DISPLAY", String::new()), ("XDG_SESSION_TYPE", String::from("x11"))]
+    };
+    let Some(core) = Core::among("windows", 15, env) else { return };
+    core.conversation("Something else", "The one in view");
+    core.conversation("Look at it", "/run boite window screenshot --process xmessage");
+    let mut window = core.window();
+    window.click("Something else");
+    window.see("The one in view");
+    // It counts as something that waits, though the conversation was never opened here.
+    window.see("site: 1 waiting on you");
+    window.click("Look at it");
+    window.see("wants to capture xmessage");
+    window.click("Activity");
+    window.see("Wants to capture:");
+    window.click("Allow once");
+    window.gone("Allow once");
+    window.gone("site: 1 waiting on you");
+    window.click("Look at it");
+    window.see("Allowed once: xmessage");
+    window.click("Open the capture of xmessage");
+    window.until("the picture", |window| window.query_by_role_and_label(Role::Image, "xmessage").is_some());
+}
+
+#[test]
+fn a_person_sees_the_window_that_an_agent_shows() {
+    let Some(screen) = Screen::open() else { return };
+    let name = screen.1.clone();
+    let env = move |_: &_| {
+        vec![("DISPLAY", name), ("WAYLAND_DISPLAY", String::new()), ("XDG_SESSION_TYPE", String::from("x11"))]
+    };
+    let Some(core) = Core::among("watch", 15, env) else { return };
+    core.conversation("Look at it", "/run sleep 1 && boite window watch --process xmessage");
+    let mut window = core.window();
+    window.click("Look at it");
+    window.click("Always for this project");
+    // The panel opens by itself, and shows nothing before the person wants it to.
+    window.see("Nothing is captured until you show it.");
+    window.click("Show");
+    window.until("the picture", |window| {
+        window
+            .query_by_role_and_label(Role::Image, "Live view of xmessage")
+            .is_some_and(|picture| picture.accesskit_node().bounding_box().is_some_and(|place| place.width() > 100.0))
+    });
+    window.click("Close");
+    window.see("No window is open in this conversation.");
+}

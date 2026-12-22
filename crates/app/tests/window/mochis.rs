@@ -1,29 +1,61 @@
 //! What a person does with a mochi.
 
-use super::Core;
+use super::{Core, Window};
 use api::{
-    accounts,
-    mochis::{PutPicture, PutPictureParams, Save},
+    MochiId, ThreadId, accounts,
+    call::Method,
+    mochis::{Create, Get, GetBrain, PutOnDesk, PutPicture, PutPictureParams, Save},
+    notebooks::ListItems,
+    questions,
 };
-use serde_json::json;
+use egui::{Key, Modifiers, accesskit::Role};
+use egui_kittest::kittest::{NodeT, Queryable};
+use serde_json::{Value, from_value, json};
 
 /// Three pixels by three, all of a red.
 const RED: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAEElEQVR4nGM4YaMBQQxYWACj8gqNnuHqhwAAAABJRU5ErkJggg==";
 
 impl Core {
-    /// A mochi of this name, that wears a picture.
-    fn mochi(&self, name: &str, picture: &str) {
-        self.runtime.block_on(async {
-            let accounts = self.client.call::<accounts::List>(&api::Empty {}).await.unwrap();
-            let account = accounts.iter().find(|account| account.provider_id == "echo").unwrap().id;
+    fn call<M: Method>(&self, params: Value) -> M::Answer {
+        self.runtime.block_on(self.client.call::<M>(&from_value(params).unwrap())).unwrap()
+    }
+
+    /// A mochi of this name, that wears a picture or a robot of its own.
+    fn mochi(&self, name: &str, picture: Option<&str>) -> MochiId {
+        let accounts = self.call::<accounts::List>(json!({}));
+        let account = accounts.iter().find(|account| account.provider_id == "echo").unwrap().id;
+        let avatar = picture.map(|picture| {
             let picture = PutPictureParams { data_url: picture.into(), thread_id: None };
-            let avatar = self.client.call::<PutPicture>(&picture).await.unwrap().avatar;
-            let runs = json!({
-                "providerId": "echo", "accountId": account, "model": null, "effort": null, "permissionMode": "acceptEdits",
-            });
-            let value = json!({ "name": name, "selection": runs, "status": "active", "avatar": avatar });
-            self.client.call::<Save>(&serde_json::from_value(json!({ "value": value })).unwrap()).await.unwrap();
+            self.call::<PutPicture>(json!(picture)).avatar
         });
+        let runs = json!({
+            "providerId": "echo", "accountId": account, "model": null, "effort": null, "permissionMode": "default",
+        });
+        let value =
+            json!({ "name": name, "selection": runs, "status": "active", "avatar": avatar.unwrap_or_default() });
+        self.call::<Save>(json!({ "value": value })).id
+    }
+}
+
+impl Window<'_> {
+    /// Writes in a field of a form, and leaves it.
+    fn fill(&mut self, name: &str, text: &str) {
+        let role = [Role::TextInput, Role::MultilineTextInput, Role::PasswordInput];
+        let found = |window: &egui_kittest::Harness<app::App>| {
+            role.into_iter().find(|role| window.query_by_role_and_label(*role, name).is_some())
+        };
+        self.until(name, |window| found(window).is_some());
+        let role = found(&self.harness).unwrap();
+        let field = self.harness.get_by_role_and_label(role, name);
+        field.scroll_to_me();
+        field.focus();
+        self.harness.step();
+        self.harness.step();
+        self.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        self.harness.get_by_role_and_label(role, name).type_text(text);
+        self.harness.step();
+        self.harness.step();
+        self.harness.get_by_role_and_label(role, name).blur();
     }
 }
 
@@ -33,7 +65,7 @@ fn a_person_talks_to_a_mochi() {
     core.conversation("A garden", "Hello");
     let mut window = core.window();
     // The window hears of the one that comes while it is open.
-    core.mochi("Olive", RED);
+    core.mochi("Olive", Some(RED));
     window.until("its picture, in greys and in colours", |window| {
         let textures = window.ctx.tex_manager();
         textures.read().allocated().filter(|(_, texture)| texture.resolution == [3, 3]).count() == 2
@@ -46,4 +78,115 @@ fn a_person_talks_to_a_mochi() {
     // What a mochi may do is no choice for the next conversation.
     window.click("New conversation");
     window.see("Permission: Ask first");
+}
+
+#[test]
+fn a_mochi_has_its_head_its_menu_and_its_side() {
+    let Some(core) = Core::start("mochi-side") else { return };
+    let id = core.mochi("Olive", None);
+    let followed = core.conversation("The kitchen", "/say Painted.");
+    core.call::<PutOnDesk>(json!({ "agentId": id, "watchThreadId": followed, "watched": true }));
+    let mut window = core.window();
+    window.press("Olive, Done");
+    // What it follows, and what it has not finished, which its brain keeps.
+    window.click("Activity");
+    window.press("The kitchen");
+    window.see("Painted.");
+    window.press("Olive");
+    window.click("Actions for Olive");
+    window.click("Brain");
+    window.fill("Add something to follow", "Buy the paint");
+    window.until("the new item", |_| {
+        core.call::<ListItems>(json!({ "agentId": id })).items.iter().any(|item| item.text == "Buy the paint")
+    });
+    window.fill("Memory", "- He likes green");
+    window.until("the memory", |_| core.call::<GetBrain>(json!({ "agentId": id })).memory.contains("likes green"));
+    window.click("Back to the conversation");
+    window.press("Buy the paint");
+    window.click("Back to the conversation");
+    window.click("Info");
+    window.see("He likes green");
+    // Its menu.
+    window.click("Actions for Olive");
+    window.click("Rename");
+    window.harness.get_by_role(Role::TextInput).type_text("Basil");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.press("Basil's settings");
+    window.click("Back to the conversation");
+    window.click("Actions for Basil");
+    window.click("Pause");
+    window.see("Paused");
+}
+
+#[test]
+fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
+    let Some(core) = Core::start("mochi-card") else { return };
+    core.mochi("Olive", None);
+    let mut window = core.window();
+    window.press("Olive, Done");
+    window.press("Olive's settings");
+    let own = |core: &Core| core.call::<Get>(json!({}));
+    window.fill("Alone", "read\nsearch");
+    window.until("the rights", |_| {
+        own(&core).profiles[0].own.rights.as_ref().is_some_and(|rights| rights.alone == ["read", "search"])
+    });
+    window.click("Add a routine");
+    window.fill("What should it do?", "/say The news.");
+    window.see("Every day at 09:00");
+    window.click("Plan it");
+    window
+        .until("the routine", |_| own(&core).routines.iter().any(|one| one.prompt == "/say The news." && one.enabled));
+    window.click("Run now");
+    window.until("its run", |_| own(&core).routines.iter().any(|one| one.last_outcome.is_some()));
+    window.click("Pause");
+    window.until("its pause", |_| own(&core).routines.iter().all(|one| !one.enabled));
+    window.fill("Daily budget for its own wakes, in dollars", "2,5");
+    window.wait();
+    window.click("Back to the conversation");
+    window.press("Olive's settings");
+    window.see("2.5");
+}
+
+#[test]
+fn the_key_of_a_remote_access_is_shown_once() {
+    let Some(core) = Core::start("mochi-remote") else { return };
+    core.mochi("Olive", None);
+    core.call::<api::settings::Set>(json!({ "remoteAccess": true }));
+    let mut window = core.window();
+    window.press("Olive, Done");
+    window.press("Olive's settings");
+    window.fill("Add remote access", "Hosted");
+    window.click("Hide token");
+    window.gone("Hide token");
+    let made = core.call::<Get>(json!({})).remote_accesses;
+    assert_eq!(made.len(), 1);
+    // Taken back, at the second press.
+    window.press("Remove");
+    window.press("Remove");
+    window.until("no access", |_| core.call::<Get>(json!({})).remote_accesses.is_empty());
+}
+
+#[test]
+fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
+    let Some(core) = Core::start("mochi-made") else { return };
+    let thread: ThreadId = core.conversation("Help", "/say Hello.");
+    let mut window = core.window();
+    window.click("New mochi");
+    window.fill("Name", "Mira");
+    window.click("Create");
+    window.see("Mira's settings");
+    window.press("Help");
+    window.see("Hello.");
+    let card = core.call::<Create>(json!({ "threadId": thread, "name": "Ink", "domain": "The mail", "projects": [] }));
+    window.see("This conversation asks to create the mochi Ink.");
+    window.see("The mail");
+    window.click("Decline");
+    window.gone("Decline");
+    drop(card);
+    core.call::<Create>(json!({ "threadId": thread, "name": "Ink", "projects": [] }));
+    window.click("Approve");
+    window.see("Ink");
+    let known = core.call::<Get>(json!({}));
+    assert!(known.profiles.iter().any(|mochi| mochi.own.name == "Ink"));
+    assert!(core.call::<questions::List>(json!({})).is_empty());
 }

@@ -124,6 +124,19 @@ impl Robot {
         Self::old(Family::Jelly, picks)
     }
 
+    /// The code of another one, of any family.
+    pub fn any() -> String {
+        let id = api::MochiId::new().to_string();
+        let mut numbers = id.bytes().rev().map(usize::from).scan(7, |sum, byte| {
+            *sum = (*sum * 31 + byte) % 9_973;
+            Some(*sum)
+        });
+        let mut pick = |many: usize| numbers.next().unwrap_or_default() % many;
+        let family = ["a", "b", "c", "d"][pick(4)];
+        let rest = [6, 18, 16, 12, 18, 4, 5].map(|many| pick(many).to_string());
+        format!("bot:{family}.{}", rest.join("."))
+    }
+
     fn old(family: Family, [shape, color, face, top]: [usize; 4]) -> Self {
         let old = family.old();
         let (eyes, mouth) = old.faces[face % old.faces.len()];

@@ -2,7 +2,7 @@
 
 use crate::{
     app::{Order, Shown, View},
-    asks, cut, menu,
+    asks, cut, menu, mochis,
     naming::Named,
     order::{Awaited, Row, State},
     panel::Wish,
@@ -50,6 +50,9 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     let edge = ui.ctx().content_rect().right() - FRAME_GAP - 22.0;
     let end = page.right().min(edge - 12.0) - 12.0;
     let Shown::Thread(thread) = view.shown else { return };
+    if let Some(here) = view.mochi() {
+        return mochis::head::show(ui, view, &here, sidebar, (page.left() + 47.0, end, edge), orders);
+    }
     if icon_button(ui, set, pos2(edge, MIDDLE), icon::SIDE_OPEN, 16.0, set.words.panel(), true) {
         orders.push(Order::Panel(Wish::Toggle));
     }
@@ -91,6 +94,7 @@ fn wait(ui: &Ui, view: &View, thread: &Thread, room: Rect) {
     let (what, since) = match (view.store.request(thread.id), row.state, row.since) {
         (Some(Request::Question(asked)), ..) => (asked.text.clone(), asked.created_at),
         (Some(Request::Permission(asked)), ..) => (asks::call(asked), asked.created_at),
+        (Some(asked @ Request::Window(..)), ..) => (asks::about(set.words, asked), asked.since()),
         (None, State::Awaits(Awaited::Crew), Some(since)) => (set.words.crew(row.crew, false), since),
         (None, State::Awaits(_), Some(since)) => (set.words.state(row.state).unwrap_or_default().into(), since),
         (None, ..) => return,

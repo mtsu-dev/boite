@@ -1,7 +1,7 @@
 //! The one thread that talks to the core. The window asks through it, and it hands over what the core says as [`News`]
 //! already decoded, in the order it was said.
 
-use crate::{panel, store::News};
+use crate::{panel, store::News, terminal::Shells};
 use anyhow::{Context, Result};
 use api::{Method, Problem, code};
 use client::{Client, Events, Told};
@@ -29,6 +29,8 @@ const LATE: Duration = Duration::from_secs(5);
 pub struct Link {
     asks: UnboundedSender<Ask>,
     pub news: Receiver<News>,
+    /// What the shells print is read here, and the window looks at it when it draws.
+    pub shells: Shells,
     told: Teller,
 }
 
@@ -55,9 +57,11 @@ impl Link {
         let (tell, news) = channel();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let told = Teller { tell, wake: Arc::new(wake) };
-        let tells = told.clone();
-        thread::Builder::new().name("link".into()).spawn(move || runtime.block_on(run(folder, asked, tells)))?;
-        Ok(Self { asks, news, told })
+        let (tells, shells) = (told.clone(), Shells::default());
+        let prints = shells.clone();
+        let job = move || runtime.block_on(run(folder, asked, tells, prints));
+        thread::Builder::new().name("link".into()).spawn(job)?;
+        Ok(Self { asks, news, shells, told })
     }
 
     /// Asks the core for something. What `then` makes of the answer comes with the rest of the news.
@@ -95,12 +99,12 @@ impl Teller {
 }
 
 /// Stays connected until the window goes.
-async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller) {
+async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller, shells: Shells) {
     let mut wait = SOON;
     loop {
         if let Ok((client, machine, events)) = connect(&folder).await {
             news.tell(News::Connected(machine));
-            if talk(&client, events, &mut asks, &news).await.is_none() {
+            if talk(&client, events, &mut asks, &news, &shells).await.is_none() {
                 return;
             }
             news.tell(News::Lost);
@@ -129,7 +133,13 @@ async fn connect(folder: &std::path::Path) -> Result<(Client, String, Events)> {
 }
 
 /// Until the connection ends, or `None` when the window does.
-async fn talk(client: &Client, mut events: Events, asks: &mut UnboundedReceiver<Ask>, news: &Teller) -> Option<()> {
+async fn talk(
+    client: &Client,
+    mut events: Events,
+    asks: &mut UnboundedReceiver<Ask>,
+    news: &Teller,
+    shells: &Shells,
+) -> Option<()> {
     let mut waiting: HashMap<u64, Then> = HashMap::new();
     loop {
         tokio::select! {
@@ -146,7 +156,11 @@ async fn talk(client: &Client, mut events: Events, asks: &mut UnboundedReceiver<
                     Some(id) => if let Some(then) = waiting.remove(&id) {
                         news.tell(then(Ok(told)));
                     }
-                    None => if let Some(heard) = News::hear(&told) {
+                    None => if let Some(draws) = shells.hear(&told, client) {
+                        if draws {
+                            (news.wake)();
+                        }
+                    } else if let Some(heard) = News::hear(&told) {
                         news.tell(heard);
                     } else if panel::follows(&told) {
                         news.tell(News::Told(told));

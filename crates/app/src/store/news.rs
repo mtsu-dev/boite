@@ -4,18 +4,18 @@ use super::{Conversation, Message, Request, Which, readable};
 use crate::{
     app::Shown,
     facts::Fact,
-    mochis::Mochi,
     pictures::Picture,
     sending::{Heard, elsewhere},
 };
 use api::{
-    AccountId, Event, Json, MessageId, Problem, ProjectId, ThreadId,
+    AccountId, Event, Json, MessageId, MochiId, Problem, ProjectId, ThreadId,
     accounts::{self, Account, Login},
     activity,
     branches::{Restored, Truncated},
     composer::Queued,
     installs::{self, InstallState},
     messages::{self, Attachment, Part},
+    mochis::Snapshot,
     permissions::{self, Permission},
     projects::{self, Project},
     providers::{self, Model, Provider},
@@ -24,6 +24,7 @@ use api::{
     settings::{self, Settings},
     steps::{Stepped, Work},
     team,
+    terminals::Terminal,
     threads::{self, Thread},
     turns::{self, Turn},
     update,
@@ -60,12 +61,16 @@ pub enum News {
     Login(Login),
     /// How far the release of an agent is.
     Installing(String, InstallState),
-    Mochis(Vec<Mochi>),
+    Mochis(Box<Snapshot>),
     /// One of them is no longer as it was.
     MochisChanged,
+    /// A person made this one.
+    Made(MochiId),
     /// The conversation of one, found or made again.
     Met(ThreadId),
     Threads(Vec<Thread>),
+    /// The shells of a conversation that run.
+    Shells(ThreadId, Vec<Terminal>),
     /// Those of a project, with what was put away.
     PutAway(Vec<Thread>),
     Thread(Box<Thread>),

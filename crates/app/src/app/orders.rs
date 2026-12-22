@@ -5,10 +5,11 @@ use crate::{
     back, choices,
     composer::Composer,
     edits,
-    facts::Errand,
+    facts::{Errand, Facts},
     files::Given,
     kept::Kept,
     link::Link,
+    mochis::{Sheet, What},
     naming::{Named, Naming, same},
     pages::Page,
     panel,
@@ -18,6 +19,7 @@ use crate::{
     search::{Search, Sought},
     store::News,
     strip::Open as Unfolded,
+    terminal,
     waiting::Wish,
 };
 use api::{
@@ -25,11 +27,12 @@ use api::{
     accounts::{self, AddParams, QuotasParams},
     branches::{self, ForkParams},
     composer::{Choice, Queued},
-    mochis::{self, MochiParams},
+    mochis::{self, MochiParams, SaveParams as SaveMochi},
     permissions, projects, questions,
     rules::{Items, Name},
     search::{Search as Messages, SearchParams},
     settings::{self, FavoriteModel, ModelFavorite, ModelFavorites},
+    terminals::MOST,
     threads::{self, ThreadParams, UpdateParams},
     turns,
 };
@@ -117,6 +120,13 @@ pub enum Order {
     /// Opens the score of the team, or closes it.
     Score,
     Panel(panel::Wish),
+    Terminal(terminal::Wish),
+    /// Opens the settings or the brain of a mochi over its conversation, or the form of a new one, or closes them.
+    Mochi(Option<What>),
+    /// Makes one, and goes to its conversation.
+    Make(Box<SaveMochi>),
+    /// Drops what was shown once.
+    Unlearn(fn(&mut Facts)),
     /// Has the core do something that events tell the rest of.
     Call(Call),
     Fetch(Picture),
@@ -144,7 +154,11 @@ impl Order {
         M::Params: Clone + Sync,
     {
         let done = |answer| News::or_refused(answer, |_| News::Done);
-        Self::Call(Call(Arc::new(move |link| link.ask::<M>(params.clone(), done))))
+        Self::link(move |link| link.ask::<M>(params.clone(), done))
+    }
+
+    pub fn link(job: impl Fn(&Link) + Send + Sync + 'static) -> Self {
+        Self::Call(Call(Arc::new(job)))
     }
 }
 
@@ -261,6 +275,13 @@ impl App {
             Order::PutBack(message) => back::give(&self.link, self.thread()?, message),
             Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
             Order::Panel(wish) => self.grant(wish)?,
+            Order::Terminal(wish) => self.terminal(ctx, wish),
+            Order::Mochi(what) => self.open_sheet(what),
+            Order::Make(params) => {
+                let made = |made: mochis::Profile| News::Made(made.id);
+                self.link.ask::<mochis::Save>(*params, move |answer| News::or_refused(answer, made));
+            }
+            Order::Unlearn(what) => what(&mut self.store.facts),
             Order::Call(Call(call)) => call(&self.link),
             Order::Fetch(picture) => picture.fetch(&self.link, self.store.open.as_ref()?),
             Order::Portrait(avatar) => portraits::fetch(&self.link, avatar),
@@ -296,11 +317,24 @@ impl App {
         Some(())
     }
 
+    /// The pages of a mochi show what is known of it now.
+    fn open_sheet(&mut self, what: Option<What>) {
+        self.store.facts.drop_pages();
+        self.sheet = what.map(Sheet::of);
+        self.ask_page();
+    }
+
     fn grant(&mut self, wish: panel::Wish) -> Option<()> {
         let thread = self.thread()?;
         self.panel.grant(wish, &mut self.sidebar.kept.panel, (&self.link, &self.store), thread);
         self.remember();
         Some(())
+    }
+
+    fn terminal(&mut self, ctx: &Context, wish: terminal::Wish) {
+        let problem = self.drawer.grant(ctx, wish, &mut self.sidebar.kept.shells, &self.store.shells);
+        self.store.problem = problem.map(|text| self.words.fill(text, MOST)).or(self.store.problem.take());
+        self.remember();
     }
 
     /// What the next prompt runs on: of the conversation in view, or of the one that begins here.

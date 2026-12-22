@@ -6,6 +6,7 @@ use crate::{
     drafts::Drafts,
     files::{self, Given},
     limit, menu,
+    mochis::approval,
     models::Picker,
     sheet::{Look, Setter, meta, press},
     store::{Conversation, Request},
@@ -84,7 +85,11 @@ impl Composer {
             self.picked = (question.map(|asked| asked.id), Vec::new());
         }
         given(ui, orders);
-        let deck = question.map(|asked| asks::question(set, asked, &self.picked.1, area.width())).unwrap_or_default();
+        let deck = question.map(|asked| {
+            let card = approval::show(view, asked, area.width());
+            card.unwrap_or_else(|| asks::question(set, asked, &self.picked.1, area.width()))
+        });
+        let deck = deck.unwrap_or_default();
         let places = self.places(view, area, deck.size.y);
         let rect = places.rect;
         let above = self.above(ui, view, rect, orders);
@@ -295,8 +300,8 @@ fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>) -> String
         Some(Request::Question(asked)) if asked.options.is_empty() => words.type_answer.into(),
         Some(Request::Question(_)) => words.or_type_answer.into(),
         Some(Request::Permission(_)) => words.decline(agent),
-        None if thread.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => words.reply(agent),
-        None => words.message(agent),
+        _ if thread.is_some() && store.open.as_ref().and_then(Conversation::running).is_some() => words.reply(agent),
+        _ => words.message(agent),
     }
 }
 

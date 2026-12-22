@@ -6,14 +6,26 @@ use crate::{
     panel::{Surface, Wish},
     search::Sought,
     sheet::Setter,
+    terminal::{self, Drawer},
     theme::Theme,
 };
 use egui::{Context, Event, Key, Modifiers, Popup, Ui};
 
 impl App {
     pub(super) fn keys(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) {
+        let held = terminal::held(ui.ctx());
+        if let Some(shell) = held {
+            let view = View { set, store: &self.store, shown: self.shown, wave: false };
+            Drawer::keys(ui, &view, shell, orders);
+        }
         self.panels(ui, orders);
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        if self.thread().is_some() && pressed(Modifiers::COMMAND, Key::J) {
+            orders.push(Order::Terminal(terminal::Wish::Toggle));
+        }
+        if held.is_some() {
+            return terminal::catch(ui.ctx());
+        }
         if pressed(Modifiers::ALT, Key::ArrowUp) {
             self.step(ui.ctx(), -1);
         }
@@ -68,7 +80,9 @@ impl App {
         // The system says a copy in the place of that last key.
         let copies = ui.input(|input| input.modifiers.shift && input.events.contains(&Event::Copy));
         orders.extend(copies.then_some(Order::Panel(Wish::Key(Surface::Changes))));
-        if self.sidebar.kept.panel.is_open(thread) && pressed(Modifiers::COMMAND, Key::W) {
+        // It is a key of the shell that has the keyboard.
+        let ours = terminal::held(ui.ctx()).is_none() && self.sidebar.kept.panel.is_open(thread);
+        if ours && pressed(Modifiers::COMMAND, Key::W) {
             orders.push(Order::Panel(Wish::Shut));
         }
     }

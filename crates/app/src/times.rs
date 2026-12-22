@@ -74,7 +74,12 @@ impl Words {
         if Some(at.date_naive()) == today.checked_sub_days(Days::new(1)) {
             return self.either("Yesterday".into(), "Hier".into());
         }
-        let year = if at.year() == today.year() { String::new() } else { format!(" {}", at.year()) };
+        self.date(at)
+    }
+
+    /// The same of a day that is far.
+    pub fn date(&self, at: DateTime<Local>) -> String {
+        let year = if at.year() == Local::now().year() { String::new() } else { format!(" {}", at.year()) };
         let (day, month) = (at.weekday().num_days_from_monday() as usize, at.month0() as usize);
         self.either(
             format!("{} {} {}{year}", DAYS[day], MONTHS[month], at.day()),

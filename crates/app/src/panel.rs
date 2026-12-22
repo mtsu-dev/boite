@@ -2,8 +2,10 @@
 
 mod agents;
 mod browser;
+mod card;
 mod changes;
 mod council;
+mod desk;
 mod file;
 mod files;
 mod frame;
@@ -11,10 +13,12 @@ mod letters;
 mod page;
 mod tasks;
 mod trace;
+mod window;
 
 use crate::{
     link::Link,
     store::{News, Store},
+    texts::{ACTIVITY, Text},
     theme::icon,
     words::Words,
 };
@@ -42,9 +46,14 @@ pub enum Surface {
     File(String),
     Browser,
     Tasks,
+    /// The one of the system that an agent opened here.
+    Window,
     Messages,
     Council,
     Trace,
+    /// What a mochi does, and what it is.
+    Desk,
+    Card,
 }
 
 impl Surface {
@@ -69,11 +78,29 @@ impl Surface {
             Self::File(path) => return (icon::FILE, path.rsplit(['/', '\\']).next().unwrap_or(path).into(), None),
             Self::Browser => (icon::GLOBE, words.browser(), Key::B),
             Self::Tasks => (icon::CIRCLE_CHECK, words.tasks(), Key::K),
+            Self::Window => return (icon::MONITOR, words.say(Text("Window", "Fenêtre")).into(), None),
             Self::Messages => (icon::LETTER, words.messages(), Key::M),
             Self::Council => (icon::COUNCIL, words.council(), Key::O),
             Self::Trace => (icon::CPU, words.trace(), Key::T),
+            Self::Desk | Self::Card => {
+                let (icon, name) = self.door(words);
+                return (icon, name, None);
+            }
         };
         (icon, name.into(), Some(key))
+    }
+
+    /// Its icon and its name over the conversation of a mochi.
+    pub fn door(&self, words: &Words) -> (char, String) {
+        match self {
+            Self::Desk => (icon::CLOCK, words.say(ACTIVITY).into()),
+            Self::Card => (icon::SLIDERS, words.say(Text("Info", "Sa fiche")).into()),
+            Self::Browser => (icon::MONITOR, words.say(Text("Screen", "Son écran")).into()),
+            Self::Agents | Self::Changes | Self::Files | Self::File(_) | Self::Tasks => {
+                let (icon, name, _) = self.card(words);
+                (icon, name)
+            }
+        }
     }
 
     fn pane(&self) -> Box<dyn Pane> {
@@ -84,9 +111,12 @@ impl Surface {
             Self::File(path) => Box::new(file::File::of(path.clone())),
             Self::Browser => Box::<browser::Browser>::default(),
             Self::Tasks => Box::<tasks::Tasks>::default(),
+            Self::Window => Box::<window::Window>::default(),
             Self::Messages => Box::<letters::Letters>::default(),
             Self::Council => Box::<council::Councils>::default(),
             Self::Trace => Box::<trace::Trace>::default(),
+            Self::Desk => Box::<desk::Desk>::default(),
+            Self::Card => Box::<card::Card>::default(),
         }
     }
 }
@@ -195,6 +225,10 @@ impl Layout {
 
     pub fn is_open(&self, thread: ThreadId) -> bool {
         self.tabs(thread).is_some_and(|tabs| tabs.open)
+    }
+
+    pub fn shows(&self, thread: ThreadId, surface: &Surface) -> bool {
+        self.tabs(thread).is_some_and(|tabs| tabs.open && tabs.front() == Some(surface))
     }
 
     fn change(&mut self, thread: ThreadId, wish: Wish) {
@@ -311,10 +345,17 @@ pub fn follows(told: &Told) -> bool {
     told.is::<api::workflows::Changed>()
         || told.is::<api::todos::Updated>()
         || told.is::<api::browser::Changed>()
+        || told.is::<api::windows::Changed>()
         || told.is::<api::talk::Changed>()
         || told.is::<api::council::Changed>()
         || told.is::<api::trace::Started>()
         || told.is::<api::trace::Exited>()
+}
+
+/// The surface that an agent wants a person to see with this event, and where.
+pub fn brings(told: &Told) -> Option<(ThreadId, Surface)> {
+    let changed = told.is::<api::windows::Changed>().then(|| told.read::<api::windows::Changed>().ok()).flatten()?;
+    changed.watch.map(|_| (changed.thread_id, Surface::Window))
 }
 
 #[cfg(test)]
