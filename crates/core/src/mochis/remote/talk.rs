@@ -8,11 +8,10 @@ use crate::{
     mochis::{
         Mochi,
         facts::{self, Fact},
-        kept::Kept,
         of_thread, wakes,
         words::{start, text},
     },
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     threads,
     timers::{self, Timer},
     token,
@@ -95,8 +94,9 @@ pub enum Kind {
     Test,
 }
 
-impl Kept for Talk {
+impl Document for Talk {
     const NAME: &'static str = "remote";
+    type Id = RemoteId;
 }
 
 impl Talk {

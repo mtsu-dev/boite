@@ -3,12 +3,12 @@
 //! A Go is good once, for the lines of its card, and lets the mochi [propose](super::alone) to do the like alone. After
 //! a Not yet, the same card is refused for a day.
 
-use super::{alone, kept::Kept, of_thread, words::text};
+use super::{alone, of_thread, words::text};
 use crate::{
     asks::{self, Draw},
     error::{Result, refuse},
     panel,
-    store::Tx,
+    store::{Document, Tx},
 };
 use api::{
     QuestionId, ThreadId, Time,
@@ -28,8 +28,9 @@ const HOLD: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Default, Serialize, Deserialize)]
 struct Later(Vec<(QuestionId, Time, DecisionAsk)>);
 
-impl Kept for Later {
+impl Document for Later {
     const NAME: &'static str = "later";
+    type Id = ThreadId;
 }
 
 /// Whether two cards ask the same, whatever their titles and what they have a person look at.
