@@ -71,6 +71,10 @@ pub fn shown_last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
     if let Some(turn) = running(db, thread)? {
         return Ok(Some(turn));
     }
+    last(db, thread)
+}
+
+pub fn last(db: &Db, thread: ThreadId) -> Result<Option<Turn>> {
     Ok(db.rows("WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1", [thread])?.pop())
 }
 
