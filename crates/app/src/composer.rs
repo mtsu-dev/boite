@@ -29,6 +29,9 @@ use egui::{
     vec2,
 };
 
+/// What the plus and the choices take at their narrowest.
+const CHOSEN: f32 = 189.0;
+
 #[derive(Default)]
 pub struct Composer {
     /// What is written and not sent yet, wherever it was written.
@@ -216,7 +219,7 @@ impl Composer {
         let thread = if let Shown::Thread(id) = view.shown { view.store.thread(id) } else { None };
         let mut end = at.right - 32.0 - 8.0;
         if let Some(thread) = thread {
-            end = context::show(ui, view, thread, (pos2(end, at.middle), top), orders);
+            end = context::show(ui, view, thread, (pos2(end, at.middle), top, at.left + CHOSEN), orders);
         }
         let choice = match thread {
             Some(thread) => Some(choices::of(thread)),

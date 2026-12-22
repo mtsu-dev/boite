@@ -8,7 +8,7 @@ use crate::{
     App,
     ask::{Question, ask},
     attachments::for_agent,
-    error::{Error, Result, log, refuse},
+    error::{Result, log, refuse},
     messages,
     providers::{Provider, models},
     router::Ctx,

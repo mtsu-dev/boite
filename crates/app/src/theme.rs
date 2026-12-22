@@ -358,6 +358,9 @@ pub mod icon {
     pub const CREW: char = '\u{e05b}';
     pub const CIRCLE: char = '\u{e05c}';
     pub const CIRCLE_DASHED: char = '\u{e05d}';
+    pub const HISTORY: char = '\u{e05e}';
+    pub const COLUMNS: char = '\u{e05f}';
+    pub const ROWS: char = '\u{e060}';
 }
 
 impl Theme {

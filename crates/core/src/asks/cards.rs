@@ -15,6 +15,7 @@ use api::{
     questions::{AskAnswer, AskParams, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption},
     settings::SettingAsk,
     threads::Thread,
+    turns::Turn,
 };
 use serde_json::to_value;
 
@@ -116,9 +117,9 @@ pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> 
     if tx.get::<Thread>(thread_id)?.archived {
         refuse!("This conversation is archived: nobody would see the question.");
     }
-    let last =
-        "SELECT id FROM turns WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
-    let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { refuse!("Nothing was said here yet.") };
+    let Some(Turn { id: turn_id, .. }) = turns::shown_last(tx, thread_id)? else {
+        refuse!("Nothing was said here yet.")
+    };
     let created_at = tx.now;
     let asked = Question { r#async: Some(true), ..card.question(thread_id, turn_id, created_at) };
     let id = asked.id;

@@ -19,7 +19,7 @@ use crate::{
         models,
         spawn::{Wanted, may_spawn},
     },
-    titles, turns, words,
+    titles, token, turns, words,
 };
 use api::{
     ThreadId, Time,
@@ -28,7 +28,6 @@ use api::{
     threads::Thread,
 };
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 /// Starts a child of `asked` on another machine, or gives the one that this request already started.
 pub async fn spawn(ctx: Ctx, asked: SpawnParams, machine: &str) -> Result<Child> {
@@ -138,7 +137,7 @@ async fn begin(app: &'static App, to: &Member, id: String, start: Start) -> Resu
 
 /// What tells one thing that was asked from another.
 pub fn short(asked: &impl Serialize) -> Result<String> {
-    Ok(Sha256::digest(serde_json::to_string(asked)?).iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(token::hash(serde_json::to_string(asked)?))
 }
 
 /// What a request asks for, in short.

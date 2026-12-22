@@ -5,7 +5,7 @@
 use crate::{
     error::Result,
     goals, messages,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     team,
 };
 use agents::Background;
@@ -16,10 +16,28 @@ use api::{
         BackgroundChanged, BackgroundEnd, BackgroundRecord, BackgroundState, BackgroundTask, BackgroundWork, Thread,
     },
 };
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// How many of those that ended are remembered.
 const KEPT: usize = 100;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Ended(Vec<BackgroundRecord>);
+
+impl Document for Ended {
+    const NAME: &'static str = "background";
+    type Id = ThreadId;
+}
+
+/// What the next prompt has to say of what ended with its agent.
+#[derive(Default, Serialize, Deserialize)]
+struct Lost(Option<String>);
+
+impl Document for Lost {
+    const NAME: &'static str = "lost";
+    type Id = ThreadId;
+}
 
 pub fn running(db: &Db, thread: ThreadId) -> Result<Vec<BackgroundRecord>> {
     let known = db.one::<Option<String>>("SELECT data -> 'background' FROM runs WHERE id = ?1", [thread])?.flatten();
@@ -27,7 +45,7 @@ pub fn running(db: &Db, thread: ThreadId) -> Result<Vec<BackgroundRecord>> {
 }
 
 pub fn ended(db: &Db, thread: ThreadId) -> Result<Vec<BackgroundRecord>> {
-    db.document(&format!("background/{thread}"))
+    Ok(Ended::of(db, thread)?.0)
 }
 
 /// The agent tells what it has running now. What it no longer tells of has ended, one way or another.
@@ -89,14 +107,13 @@ pub fn lose(tx: &mut Tx, thread: ThreadId, known: &mut Vec<BackgroundRecord>, wh
 /// The next prompt of a conversation begins with this.
 pub fn leave(tx: &mut Tx, thread: ThreadId, text: &str) -> Result<()> {
     let before = take_loss(tx, thread)?.map(|before| before + "\n\n").unwrap_or_default();
-    tx.put_document(&format!("lost/{thread}"), &(before + text))
+    Lost(Some(before + text)).put(tx, thread)
 }
 
 /// What the next prompt has to say of it, once.
 pub fn take_loss(tx: &mut Tx, thread: ThreadId) -> Result<Option<String>> {
-    let id = format!("lost/{thread}");
-    let lost = tx.document(&id)?;
-    tx.execute("DELETE FROM documents WHERE id = ?1", [id])?;
+    let lost = Lost::of(tx, thread)?.0;
+    Lost::forget(tx, thread)?;
     Ok(lost)
 }
 
@@ -121,7 +138,7 @@ fn finish(
         ..record
     }));
     all.drain(..all.len().saturating_sub(KEPT));
-    tx.put_document(&format!("background/{thread}"), &all)?;
+    Ended(all).put(tx, thread)?;
     goals::look(tx, thread)
 }
 

@@ -278,7 +278,7 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
         Part::Artifact(_) if wave && tiles::shows(open, from) => return None,
         part @ (Part::Image(_) | Part::File(_) | Part::Artifact(_)) => {
             let mut sheet = Sheet::default();
-            sheet.place(&file(scene, message.head.id, index, part, vec2(560.0, 480.0))?, vec2(0.0, AROUND));
+            sheet.place(&file(scene, message.head.id, index, part, vec2(width.min(560.0), 480.0))?, vec2(0.0, AROUND));
             sheet.size.y += AROUND;
             sheet
         }

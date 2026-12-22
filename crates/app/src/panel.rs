@@ -31,7 +31,7 @@ use std::any::Any;
 const WIDE: f32 = 420.0;
 /// The narrowest it is, and the narrowest a conversation is beside it: with less, it goes over the conversation.
 const LEAST: f32 = 300.0;
-const BESIDE: f32 = 360.0;
+const BESIDE: f32 = 452.0;
 /// Of how many conversations the tabs are remembered.
 const MOST: usize = 100;
 
@@ -96,7 +96,7 @@ impl Surface {
             Self::Desk => (icon::CLOCK, words.say(ACTIVITY).into()),
             Self::Card => (icon::SLIDERS, words.say(Text("Info", "Sa fiche")).into()),
             Self::Browser => (icon::MONITOR, words.say(Text("Screen", "Son écran")).into()),
-            Self::Agents | Self::Changes | Self::Files | Self::File(_) | Self::Tasks => {
+            _ => {
                 let (icon, name, _) = self.card(words);
                 (icon, name)
             }

@@ -28,7 +28,7 @@ use crate::{
 };
 use api::{
     Json, ThreadId, Time,
-    team::{Child, Machine, Need, ResultRef, Settlement},
+    team::{Child, Machine, Need, ResultRef},
     threads::{Asking, Thread, ThreadStatus, Working},
     turns::TurnStatus,
 };

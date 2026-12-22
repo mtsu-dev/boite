@@ -4,10 +4,9 @@
 use crate::{
     error::{Error, Result, refuse},
     store::{Db, Tx},
-    turns,
+    token, turns,
 };
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::fmt::Display;
 
 /// What a request of this name was for.
@@ -21,7 +20,7 @@ impl Request {
         if id.is_empty() || id.len() > 128 {
             return Err(Error::Invalid("requestId: expected 1 to 128 characters".into()));
         }
-        Ok(Self { name: format!("{of}:{id}"), said: format!("{:x}", Sha256::digest(said.to_string())) })
+        Ok(Self { name: format!("{of}:{id}"), said: token::hash(said.to_string()) })
     }
 
     /// What the same request already made or changed.

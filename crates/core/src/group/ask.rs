@@ -70,7 +70,7 @@ struct Reply {
     #[serde(default, skip_serializing_if = "api::none")]
     error: Option<String>,
     /// Whoever asked is out of the group.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "api::is_false")]
     gone: bool,
     /// The time there, for one whose clock is off.
     #[serde(default, skip_serializing_if = "api::none")]

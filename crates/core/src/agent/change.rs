@@ -22,13 +22,13 @@ use api::{
     turns::{Operation, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 /// A context of this many tokens is dear to read again.
 const DEAR: u64 = 100_000;
 
-/// How long a provider keeps what it read, in milliseconds.
-const WARM: i64 = 3_600_000;
+/// How long a provider keeps what it read.
+const WARM: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Change {
@@ -282,7 +282,7 @@ fn apply(tx: &mut Tx, to: &Thread, change: Change) -> Result<bool> {
 
 /// Whether another choice has the agent read a long conversation again, and pay for it.
 fn is_warm(tx: &Tx, thread: &Thread) -> bool {
-    thread.context.as_ref().is_some_and(|context| context.tokens > DEAR && tx.now.0 - context.at.0 < WARM)
+    thread.context.as_ref().is_some_and(|context| context.tokens > DEAR && tx.now - context.at < WARM)
 }
 
 /// The owner says whether a change is made, in the conversation whose agent wants it.

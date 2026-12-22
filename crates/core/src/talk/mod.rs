@@ -38,8 +38,9 @@ use api::{
     threads::Thread,
 };
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
-const HOUR: i64 = 3_600_000;
+const HOUR: Duration = Duration::from_secs(60 * 60);
 /// How many letters a person sees.
 const SHOWN: u32 = 100;
 
@@ -216,7 +217,7 @@ fn talk(db: &Db, id: ThreadId) -> Result<Talk> {
     let shown = "WHERE (sender = ?1 OR reader = ?1) AND data ->> 'expiresAt' < ?2 ORDER BY seq DESC LIMIT ?3";
     let mut letters = letters::all(db, shown, (id, api::letters::NEVER, SHOWN))?;
     letters.reverse();
-    let hour = Time(Time::now().0 - HOUR);
+    let hour = Time::now() - HOUR;
     let count = |end: &str| {
         let sql = format!(
             "SELECT count(*) FROM letters WHERE {end} = ?1 AND data ->> 'createdAt' > ?2 AND data ->> 'expiresAt' < ?3"

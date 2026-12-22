@@ -5,6 +5,7 @@ use crate::{
     messages,
     router::Routes,
     store::{Db, Tx, View},
+    turns,
 };
 use api::{
     MessageId, ThreadId, Time, TurnId,
@@ -28,11 +29,10 @@ pub fn routes(routes: &mut Routes) {
 
 /// The last turn that began, or all those that went on after a moment.
 fn turns(db: &Db, thread: ThreadId, since: Option<Time>) -> Result<Vec<Turn>> {
-    const LAST: &str = "WHERE thread = ?1 AND status <> 'queued' ORDER BY rowid DESC LIMIT 1";
     const SINCE: &str = "WHERE thread = ?1 AND status <> 'queued' AND coalesce(data ->> 'finishedAt', ?2) >= ?2
                          ORDER BY rowid";
     match since {
-        None => db.rows(LAST, [thread]),
+        None => Ok(turns::last_begun(db, thread)?.into_iter().collect()),
         Some(since) => db.rows(SINCE, (thread, since)),
     }
 }

@@ -9,7 +9,11 @@ use crate::{
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::Time;
-use egui::{Align2, Color32, Pos2, Rect, pos2, text::LayoutJob, vec2};
+use egui::{
+    Align2, Color32, Pos2, Rect, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
+};
 
 const HEAD: f32 = 51.0;
 const ROW: f32 = 30.0;
@@ -61,10 +65,11 @@ fn head(set: &Setter, sheet: &mut Sheet, team: &Team, members: &[&Member], open:
         letter(set, sheet, member, pos2(25.0 + nth as f32 * 19.0, 25.5));
     }
     sheet.mark(Align2::RIGHT_CENTER, pos2(right - 6.0, 25.5), more);
-    let left = right + 10.0;
+    // The time and the chevron keep their place at the end.
+    let (left, room) = (right + 10.0, width - right - 146.0);
     let bold = |ink| Theme::text(Face::Title, TEXT_META, ink);
-    sheet.mark(Align2::LEFT_CENTER, pos2(left, 17.0), set.line(&name, bold(theme.foreground), width));
-    let mut said = LayoutJob::default();
+    sheet.mark(Align2::LEFT_CENTER, pos2(left, 17.0), set.line(&name, bold(theme.foreground), room));
+    let mut said = LayoutJob { wrap: TextWrapping::truncate_at_width(room), ..LayoutJob::default() };
     for state in [State::Works, State::Waits, State::Done, State::Failed, State::Stopped] {
         let count = members.iter().filter(|member| member.state == state).count();
         let format = match state {

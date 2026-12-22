@@ -108,7 +108,7 @@ impl Pane for Agents {
             let stop = |agent_id| Order::call::<StopTeam>(MemberParams { thread_id: root, agent_id });
             if busy.len() > 1 {
                 rows.row(Row {
-                    mark: Some(Mark::Icon(icon::SQUARE, view.set.theme.danger)),
+                    mark: Some(Mark::Icon(icon::SQUARE, view.set.theme.muted)),
                     title: words.stop_all().into(),
                     order: Some(stop(None)),
                     quiet: true,

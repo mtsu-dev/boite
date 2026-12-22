@@ -49,6 +49,14 @@ impl Add<Duration> for Time {
     }
 }
 
+impl Sub<Duration> for Time {
+    type Output = Self;
+
+    fn sub(self, by: Duration) -> Self {
+        Self(self.0 - by.as_millis() as i64)
+    }
+}
+
 impl Sub for Time {
     type Output = Duration;
 

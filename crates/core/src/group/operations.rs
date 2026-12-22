@@ -109,7 +109,7 @@ operations! {
 pub struct Told {
     #[serde(default, skip_serializing_if = "api::none")]
     pub roster: Option<Roster>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "api::is_false")]
     pub left: bool,
 }
 

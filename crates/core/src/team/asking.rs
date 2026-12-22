@@ -11,7 +11,7 @@ use crate::{
     words::{self, start},
 };
 use api::{
-    RequestId, ThreadId, Time,
+    RequestId, ThreadId,
     letters::{Letter, LetterStatus, Origin},
     questions::{Question, QuestionAnswer},
     team::{Config, Need, SendParams, answer_form},
@@ -148,7 +148,7 @@ pub fn may_write(tx: &Tx, root: ThreadId) -> Result<()> {
     if !Config::of(tx, root)?.enabled {
         refuse!("{}", super::spawn::OFF);
     }
-    let hour = Time(tx.now.0 - 3_600_000);
+    let hour = tx.now - Duration::from_secs(60 * 60);
     let sql = "SELECT count(*) FROM letters WHERE (sender = ?1 OR reader = ?1) AND data ->> 'createdAt' > ?2
                 AND data ->> 'origin' IN ('user', 'agent')";
     if tx.one::<u32>(sql, (root, hour))?.unwrap_or_default() >= HOURLY {

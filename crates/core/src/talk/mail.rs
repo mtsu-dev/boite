@@ -15,7 +15,7 @@ use crate::{
     App,
     error::{Result, refuse},
     group::{self, Member, ask},
-    letters,
+    letters, projects,
     store::{Db, Tx},
     words::start,
 };
@@ -39,6 +39,8 @@ pub struct Receipt {
     from: Address,
     to: Address,
     to_title: String,
+    #[serde(default)]
+    to_project: Option<String>,
     status: State,
     error: Option<String>,
 }
@@ -148,7 +150,8 @@ fn stand(tx: &mut Tx, id: &str, receipt: Receipt) -> Result<()> {
         State::Expired => LetterStatus::Expired,
         State::Rejected => LetterStatus::Rejected,
     };
-    let after = Letter { to_title: receipt.to_title, status, error: receipt.error, ..before.clone() };
+    let Receipt { to_title, to_project, error, .. } = receipt;
+    let after = Letter { to_title, to_project, status, error, ..before.clone() };
     if after != before {
         letters::take_over(tx, &after)?;
         changed(tx, after.from.thread_id);
@@ -205,12 +208,14 @@ pub async fn receive(app: &'static App, from: Member, letter: Letter) -> Result<
             refuse!("message expired or timestamps invalid");
         }
         let id = letter.id.clone();
+        let project = projects::of(tx, &to)?;
         let kept = Letter {
             origin: Origin::Agent,
             checkpoint: None,
             from: Correspondent { machine: from.card.name.clone(), ..letter.from },
             to: Address { core_id: HERE.into(), thread_id: to.id },
             to_title: to.title,
+            to_project: project.map(|project| project.name),
             to_machine: group::own_name(),
             created_at: tx.now,
             expires_at: letter.expires_at.min(tx.now + FRESH),
@@ -244,6 +249,7 @@ fn receipt(app: &App, letter: Letter) -> Receipt {
         from: Address { core_id: letter.from.core_id, thread_id: letter.from.thread_id },
         to: Address { core_id: app.keys.id.clone(), thread_id: letter.to.thread_id },
         to_title: start(&letter.to_title, TITLE),
+        to_project: letter.to_project.map(|name| start(&name, TITLE)),
         status,
         error: letter.error,
     }

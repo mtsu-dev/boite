@@ -324,7 +324,8 @@ impl App {
         if !before.hidden {
             let ways = (!self.past.is_empty(), !self.future.is_empty());
             titlebar::tools(ui, &view, &mut self.sidebar, ways, orders);
-            let column = Rect::from_min_max(pos2(FRAME_GAP, TITLEBAR), pos2(SIDEBAR, page.bottom()));
+            let column =
+                Rect::from_min_max(pos2(FRAME_GAP, TITLEBAR), pos2(SIDEBAR, ui.max_rect().bottom() - FRAME_GAP));
             if matches!(self.shown, Shown::Settings(_)) {
                 self.pages.nav(ui, &view, column, orders);
             } else {

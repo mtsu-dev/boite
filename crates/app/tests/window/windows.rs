@@ -1,11 +1,14 @@
 //! What an agent does on a screen, here one in memory with a real program on it.
 
-use super::Core;
+use super::{Core, STUCK};
+use api::{threads::ThreadParams, windows::List};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::{
     io::{BufRead, BufReader},
     process::{Child, Command, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
 /// The programs of a screen nobody sees, which end with it. The first is the screen.
@@ -42,15 +45,26 @@ impl Drop for Screen {
     }
 }
 
+/// A core that sees the window of the program, and a conversation in it.
+fn begun(screen: &Screen, name: &str) -> Option<Core> {
+    let display = screen.1.clone();
+    let core = Core::among(name, 15, |_| {
+        vec![("DISPLAY", display), ("WAYLAND_DISPLAY", String::new()), ("XDG_SESSION_TYPE", String::from("x11"))]
+    })?;
+    let thread_id = core.conversation("Something else", "The one in view");
+    // Nothing says that a window of the system opened.
+    let start = Instant::now();
+    while core.runtime.block_on(core.client.call::<List>(&ThreadParams { thread_id })).unwrap().windows.is_empty() {
+        assert!(start.elapsed() < STUCK, "the program never opened its window");
+        sleep(Duration::from_millis(50));
+    }
+    Some(core)
+}
+
 #[test]
 fn a_person_lets_an_agent_look_at_a_window() {
     let Some(screen) = Screen::open() else { return };
-    let name = screen.1.clone();
-    let env = move |_: &_| {
-        vec![("DISPLAY", name), ("WAYLAND_DISPLAY", String::new()), ("XDG_SESSION_TYPE", String::from("x11"))]
-    };
-    let Some(core) = Core::among("windows", 15, env) else { return };
-    core.conversation("Something else", "The one in view");
+    let Some(core) = begun(&screen, "windows") else { return };
     core.conversation("Look at it", "/run boite window screenshot --process xmessage");
     let mut window = core.window();
     window.click("Something else");
@@ -73,12 +87,8 @@ fn a_person_lets_an_agent_look_at_a_window() {
 #[test]
 fn a_person_sees_the_window_that_an_agent_shows() {
     let Some(screen) = Screen::open() else { return };
-    let name = screen.1.clone();
-    let env = move |_: &_| {
-        vec![("DISPLAY", name), ("WAYLAND_DISPLAY", String::new()), ("XDG_SESSION_TYPE", String::from("x11"))]
-    };
-    let Some(core) = Core::among("watch", 15, env) else { return };
-    core.conversation("Look at it", "/run sleep 1 && boite window watch --process xmessage");
+    let Some(core) = begun(&screen, "watch") else { return };
+    core.conversation("Look at it", "/run boite window watch --process xmessage");
     let mut window = core.window();
     window.click("Look at it");
     window.click("Always for this project");

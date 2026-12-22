@@ -5,6 +5,7 @@ use crate::{
     error::{Result, refuse},
     router::Routes,
     store::{Db, View},
+    words,
 };
 use api::{
     messages::{Head, Part, Text},
@@ -174,7 +175,7 @@ struct Hit {
 
 /// How well a text answers, and the part of it that does: the closest words that hold every term, by their best hits.
 pub fn grade(text: &str, terms: &[Term]) -> Option<(f64, String)> {
-    let body = flat(text);
+    let body = words::line(text);
     let phrases =
         terms.iter().map(|term| term.words.iter().map(|word| &**word).collect::<Vec<_>>()).collect::<Vec<_>>();
     let typed = phrases.concat();
@@ -206,18 +207,6 @@ pub fn grade(text: &str, terms: &[Term]) -> Option<(f64, String)> {
     let (start, end) = whole.unwrap_or((start, end));
     let score = f64::from(together) + f64::from(finest.iter().sum::<u32>()) / terms.len() as f64;
     Some((score, snippet(&body, usize::midpoint(start, end))))
-}
-
-/// A text on one line.
-fn flat(text: &str) -> String {
-    let mut line = String::with_capacity(text.len());
-    for word in text.split_whitespace() {
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line += word;
-    }
-    line
 }
 
 /// The shortest stretch with a hit of each term. The hits come in the order of the text.
