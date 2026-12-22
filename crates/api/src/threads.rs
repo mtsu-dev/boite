@@ -347,6 +347,7 @@ methods! {
     Get = "threads.get" (GetParams) -> Json<Snapshot>, DEVICE;
     Create = "threads.create" (CreateParams) -> Json<Thread>, DEVICE;
     Update = "threads.update" (UpdateParams) -> Json<Thread>, DEVICE;
+    PreviewAccountSwitch = "threads.previewAccountSwitch" (SwitchParams) -> Switch, DEVICE;
     Archive = "threads.archive" (ArchiveParams) -> Json<Thread>, DEVICE;
     Pin = "threads.pin" (PinParams) -> Json<Thread>, DEVICE;
     Remove = "threads.remove" (ThreadParams) -> Done, DEVICE;
@@ -684,4 +685,27 @@ pub struct BackgroundChanged {
     pub thread_id: ThreadId,
     pub tasks: Vec<BackgroundTask>,
     pub history: Vec<BackgroundRecord>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchParams {
+    pub thread_id: ThreadId,
+    pub account_id: AccountId,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Switch {
+    pub session: AfterSwitch,
+}
+
+/// What becomes of the memory of an agent when its conversation changes accounts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AfterSwitch {
+    Unchanged,
+    /// The other account knows the conversation too.
+    Resume,
+    /// It is told what was said, and starts anew.
+    Fresh,
 }

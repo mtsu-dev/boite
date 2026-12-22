@@ -111,6 +111,10 @@ impl Acp {
         let id = self.session.resume.get_or_insert_with(|| text(&told["sessionId"])).clone();
         out.event(Event::Session { id, resume_at: None });
         self.options.read(told);
+        let models = options::models(told, self.agent);
+        if !models.is_empty() {
+            out.event(Event::Models(models));
+        }
         self.advance(out);
     }
 

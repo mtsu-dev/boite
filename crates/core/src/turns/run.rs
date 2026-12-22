@@ -15,7 +15,7 @@ use crate::{
     providers::models,
     snooze,
     store::{Db, Row, Tx},
-    tasks, threads, titles,
+    tasks, threads, titles, token,
 };
 use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
@@ -29,7 +29,7 @@ use api::{
 };
 use host::ChildId;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
     mem::take,
@@ -50,6 +50,9 @@ pub struct Run {
     pub protocol: Protocol,
     /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
     pub session: Session,
+    /// The hash of the variables it was started with, which can hold a key.
+    #[serde(default)]
+    env: String,
     /// The codec, as it [saved](agents::Codec::save) itself.
     pub codec: Value,
     /// How much of its output the journal has.
@@ -73,6 +76,10 @@ pub struct Run {
     /// What it is busy with, and since when.
     phase: Option<(Phase, Time)>,
     resume_at: Option<String>,
+}
+
+fn hash(env: &Env) -> String {
+    token::hash(json!(env).to_string())
 }
 
 /// The message being written: one a turn, from the first thing the agent says.
@@ -125,6 +132,7 @@ impl Run {
         token: String,
         protocol: Protocol,
         session: Session,
+        env: &Env,
         codec: Value,
     ) -> Self {
         Self {
@@ -134,6 +142,7 @@ impl Run {
             token,
             protocol,
             session: Session { resume: None, resume_at: None, ..session },
+            env: hash(env),
             codec,
             read: 0,
             written: 0,
@@ -156,11 +165,12 @@ impl Run {
     pub fn takes(
         &mut self,
         codec: &mut dyn Codec,
-        (protocol, session, _): (Protocol, Session, Env),
+        (protocol, session, env): (Protocol, Session, Env),
         out: &mut Out,
     ) -> bool {
         let wanted = Session { resume: None, resume_at: None, ..session };
-        let takes = protocol == self.protocol && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
+        let is_near = protocol == self.protocol && hash(&env) == self.env;
+        let takes = is_near && (wanted == self.session || codec.adapt(&self.session, &wanted, out));
         if takes {
             self.session = wanted;
         }
@@ -240,7 +250,7 @@ impl Run {
             }
             Event::Models(offered) => {
                 let account = account(tx, turn)?;
-                models::keep(tx, &account, &offered, false)?;
+                models::keep(tx, &account, offered, false)?;
             }
             Event::Limits(used) => {
                 let account = account(tx, turn)?;

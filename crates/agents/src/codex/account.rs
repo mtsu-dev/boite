@@ -4,7 +4,7 @@ use super::{Asked, Codex, text};
 use crate::{Event, Failure, Out, Outcome};
 use api::{
     Time,
-    accounts::{Limits, Window},
+    accounts::{CreditKind, Credits, Limits, ResetCredits, Window},
     providers::{Choice, Efforts, Model},
     threads,
     turns::Usage,
@@ -59,7 +59,7 @@ impl Codex {
             .collect::<Vec<_>>();
         if windows != self.limits {
             self.limits.clone_from(&windows);
-            out.event(Event::Limits(Limits { windows }));
+            out.event(Event::Limits(Limits { windows, ..Limits::default() }));
         }
     }
 
@@ -87,6 +87,46 @@ impl Codex {
     }
 }
 
+/// What Codex answers when it is asked for the limits of its account.
+pub fn limits(said: &Value) -> Limits {
+    let each = &said["rateLimitsByLimitId"];
+    let plan = if each["codex"].is_object() { &each["codex"] } else { &said["rateLimits"] };
+    let windows = |seen: &Value| -> Vec<Window> {
+        let short = if matches!(seen["planType"].as_str(), Some("free" | "go")) { 43_200 } else { 300 };
+        let both = [("primary", short), ("secondary", 10_080)];
+        both.into_iter().filter_map(|(id, usual)| window(id, usual, &seen[id])).collect()
+    };
+    let is_spark = |id: &str, seen: &Value| {
+        let name = format!("{id} {}", text(&seen["limitName"])).to_lowercase();
+        id != "codex" && (name.contains("spark") || name.contains("bengalfox"))
+    };
+    let spark = each.as_object().into_iter().flatten().find(|(id, seen)| is_spark(id, seen));
+    let spark = spark.map(|(_, seen)| windows(seen)).filter(|windows| !windows.is_empty());
+    let count = said["rateLimitResetCredits"]["availableCount"].as_u64().and_then(|count| count.try_into().ok());
+    let next = || next_reset(said).and_then(|reset| reset["expiresAt"].as_i64()).map(|at| Time(at * 1000));
+    let credits = &plan["credits"];
+    Limits {
+        windows: windows(plan),
+        scoped_windows: spark.map(|windows| [("spark".into(), windows)].into()),
+        reset_credits: count.map(|available_count| ResetCredits { available_count, next_expires_at: next() }),
+        credits: credits.is_object().then(|| Credits {
+            kind: CreditKind::Balance,
+            enabled: None,
+            // It writes a number of dollars as a text.
+            remaining: credits["balance"].as_f64().or_else(|| credits["balance"].as_str()?.parse().ok()),
+            limit: None,
+            unlimited: credits["unlimited"] == true,
+        }),
+    }
+}
+
+/// The reset in reserve that is the first to be lost.
+pub fn next_reset(said: &Value) -> Option<&Value> {
+    let resets = said["rateLimitResetCredits"]["credits"].as_array().into_iter().flatten();
+    let ready = resets.filter(|reset| reset["status"] == "available" && reset["resetType"] == "codexRateLimits");
+    ready.min_by_key(|reset| reset["expiresAt"].as_i64().unwrap_or(i64::MAX))
+}
+
 fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
     let used_percent = seen["usedPercent"].as_f64()?.clamp(0.0, 100.0);
     let label = match seen["windowDurationMins"].as_u64().unwrap_or(usual) {
@@ -95,7 +135,7 @@ fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
         minutes => format!("{} hours", minutes / 60),
     };
     let resets_at = seen["resetsAt"].as_i64().map(|seconds| Time(seconds * 1000));
-    Some(Window { id: id.into(), label, used_percent, resets_at })
+    Some(Window { id: id.into(), label, used_percent, resets_at, primary: None, outside_percent: None })
 }
 
 pub(super) fn models(listed: &Value) -> Vec<Model> {
@@ -103,18 +143,15 @@ pub(super) fn models(listed: &Value) -> Vec<Model> {
 }
 
 fn model(model: &Value) -> Model {
-    let choices = |key: &str, id: &str, label: fn(&Value, &str) -> String| {
-        let choice = |choice: &Value| Choice {
-            id: text(&choice[id]),
-            label: label(choice, choice[id].as_str().unwrap_or_default()),
-            description: choice["description"].as_str().map(String::from),
+    let choices = |key: &str, id: &str| {
+        let choice = |choice: &Value| {
+            let named = Choice::named(choice[id].as_str().unwrap_or_default());
+            let label = choice["name"].as_str().map_or(named.label, String::from);
+            Choice { id: named.id, label, description: choice["description"].as_str().map(String::from) }
         };
         model[key].as_array().into_iter().flatten().map(choice).collect::<Vec<_>>()
     };
-    let levels = choices("supportedReasoningEfforts", "reasoningEffort", |_, id| match id {
-        "xhigh" => "Extra high".into(),
-        _ => id.get(..1).unwrap_or_default().to_uppercase() + id.get(1..).unwrap_or_default(),
-    });
+    let levels = choices("supportedReasoningEfforts", "reasoningEffort");
     let default = model["defaultReasoningEffort"].as_str().map(String::from);
     Model {
         id: text(&model["id"]),
@@ -122,7 +159,7 @@ fn model(model: &Value) -> Model {
         default: model["isDefault"] == true,
         legacy: false,
         effort: (!levels.is_empty()).then_some(Efforts { levels, default }),
-        speeds: choices("serviceTiers", "id", |tier, _| text(&tier["name"])),
+        speeds: choices("serviceTiers", "id"),
         images: model["inputModalities"].as_array().filter(|takes| !takes.contains(&"image".into())).map(|_| false),
     }
 }

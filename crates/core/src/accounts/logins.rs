@@ -9,6 +9,7 @@ use crate::{
     App,
     errand::{Errand, Said},
     error::{Error, Result, log, refuse},
+    limits,
     providers::{Provider, models},
     router::{Ctx, Routes},
 };
@@ -264,6 +265,7 @@ impl Attempt {
                         account.status = found;
                         account.login_revision = Some(String::from_utf8_lossy(&api::random::<12>("")).into());
                     })?;
+                    limits::forget(tx, account.id, false)?;
                 }
                 Err((why, code)) => (news.state, news.output, news.exit_code) = (Failed, why, Some(code)),
             }

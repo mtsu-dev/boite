@@ -11,6 +11,7 @@ use crate::{
     App, asks,
     devices::{self, Paired},
     error::{Error, Result, log, refuse},
+    limits,
     router::{Ctx, Routes},
     settings::settings,
     store::{Db, Row, Tx},
@@ -18,8 +19,12 @@ use crate::{
 };
 use api::{
     DONE, Done, SessionId, ThreadId, Time,
+    accounts::{Period, QuotaAlert},
     permissions::Permission,
-    push::{Kind, Kinds, Label, Notification, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Wanted},
+    push::{
+        Kind, Kinds, Label, Notification, Status, Subscribe, Subscribed, Subscription, Test, Unsubscribe, Values,
+        Wanted,
+    },
     questions::Question,
     threads::Thread,
     turns::{Operation, Turn, TurnStatus},
@@ -109,7 +114,8 @@ fn subscribe(tx: &mut Tx, push: Subscription) -> Result<Done> {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct News {
-    thread_id: ThreadId,
+    /// None for what is about no conversation.
+    thread_id: Option<ThreadId>,
     at: Time,
     /// Without its title and its count, which can change until it leaves.
     note: Notification,
@@ -126,7 +132,7 @@ fn note(
     label: Option<Label>,
     kind: Option<Kind>,
 ) -> Notification {
-    Notification { title: "Boite".into(), body, thread_id, tag, label, kind, badge: None, core: None }
+    Notification { title: "Boite".into(), body, thread_id, tag, label, values: None, kind, badge: None, core: None }
 }
 
 pub fn permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
@@ -155,7 +161,24 @@ fn request(tx: &mut Tx, thread: ThreadId, id: String, what: &str, kind: Kind) ->
         body => (body, None),
     };
     let note = note(Some(thread), format!("request-{id}"), body, label, Some(kind));
-    tell(tx, News { thread_id: thread, at: tx.now, note, urgent: true, covered: vec![] })
+    tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: true, covered: vec![] })
+}
+
+/// A plan is nearly used up.
+pub fn limit(tx: &mut Tx, alert: &QuotaAlert) -> Result<()> {
+    let percent = (100.0 - alert.window.used_percent).floor().max(0.0) as u32;
+    let (name, label) = match alert.period {
+        Period::Weekly => ("Weekly", Label::LimitWeekly),
+        Period::FiveHour => ("5-hour", Label::LimitFiveHour),
+    };
+    let (tag, body) =
+        (format!("limit-{}-{}", alert.account_id, alert.window.id), format!("{name} limit: {percent}% left"));
+    let note = Notification {
+        title: limits::title(alert),
+        values: Some(Values { percent }),
+        ..note(None, tag, body, Some(label), Some(Kind::Limits))
+    };
+    tell(tx, News { thread_id: None, at: tx.now, note, urgent: true, covered: vec![] })
 }
 
 /// A turn is over. A stop is the person's own doing, and the result of a helper is for the agent that asked.
@@ -185,7 +208,7 @@ pub fn finished(tx: &mut Tx, turn: &Turn) -> Result<()> {
         (last.unwrap_or_else(|| "Done".into()), label, Kind::Finished, covered)
     };
     let note = note(Some(thread), format!("turn-{id}"), body, label, Some(kind));
-    tell(tx, News { thread_id: thread, at: tx.now, note, urgent: false, covered })
+    tell(tx, News { thread_id: Some(thread), at: tx.now, note, urgent: false, covered })
 }
 
 fn is_heard(db: &Db) -> Result<bool> {
@@ -194,7 +217,8 @@ fn is_heard(db: &Db) -> Result<bool> {
 
 fn tell(tx: &mut Tx, mut news: News) -> Result<()> {
     if is_heard(tx)? {
-        if tx.get::<Thread>(news.thread_id)?.is_private() {
+        let about = news.thread_id.map(|thread| tx.get::<Thread>(thread)).transpose()?;
+        if about.is_some_and(|thread| thread.is_private()) {
             // A device keeps what it showed for longer than such a conversation lasts.
             let label = if news.note.kind == Some(Kind::Finished) { Label::Done } else { Label::NeedsYou };
             news.note.body = "Incognito conversation".into();
@@ -233,15 +257,22 @@ fn hand_over(app: &'static App) -> Result<Option<Time>> {
         let read = |row: &rusqlite::Row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?));
         for (seq, news) in tx.all("SELECT seq, data FROM news ORDER BY seq", [], read)? {
             let news: News = serde_json::from_str(&news)?;
-            let looks: Vec<_> = tx.app.hub.lock().looking(news.thread_id).collect();
+            let looks: Vec<_> =
+                news.thread_id.map_or_else(Vec::new, |thread| tx.app.hub.lock().looking(thread).collect());
             if let Some(until) = looks.iter().map(|(_, until)| *until).max().filter(|_| !news.urgent) {
                 next = Some(next.map_or(until, |next| next.min(until)));
                 continue;
             }
             tx.execute("DELETE FROM news WHERE seq = ?1", [seq])?;
-            let Some(thread) = tx.find::<Thread>(news.thread_id)? else { continue };
-            let title = if thread.is_private() { news.note.title } else { thread.title.chars().take(200).collect() };
-            let note = Notification { title, badge: Some(badge(tx, news.thread_id)?), ..news.note };
+            let note = match news.thread_id {
+                None => news.note,
+                Some(id) => {
+                    let Some(thread) = tx.find::<Thread>(id)? else { continue };
+                    let title =
+                        if thread.is_private() { news.note.title } else { thread.title.chars().take(200).collect() };
+                    Notification { title, badge: Some(badge(tx, id)?), ..news.note }
+                }
+            };
             for paired in tx.rows::<Paired>("WHERE data ->> 'push' IS NOT NULL", [])? {
                 let looks = looks.iter().any(|(who, _)| devices::is(*who, paired.id()));
                 let wants = paired.push.as_ref().is_some_and(|push| wants(&push.wanted, note.kind, &news.covered));

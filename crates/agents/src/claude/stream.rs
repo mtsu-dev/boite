@@ -3,7 +3,7 @@
 //! The answer comes twice: in pieces as the model writes it (`stream_event`), then whole, a block at a time
 //! (`assistant`). The pieces are what is shown, and the whole gives the input of the calls.
 
-use super::{Claude, Turn, failure};
+use super::{Claude, Turn, failure, models};
 use crate::{Background, Event, Out, Outcome, PartEvent};
 use api::{
     messages::{Document, Part, Tool, ToolStatus, Trigger},
@@ -48,6 +48,9 @@ impl Claude {
             "control_response" => {
                 let response = &line["response"];
                 commands(&response["response"]["commands"], out);
+                if let Some(rows) = response["response"]["models"].as_array() {
+                    out.event(Event::Models(models::listed(rows)));
+                }
                 // It could not take the model it was told to, and goes on with this one.
                 if let Some(model) = string(&response["model"]).filter(|_| response["subtype"] == "error") {
                     out.event(Event::Model(model));

@@ -155,3 +155,15 @@ pub struct Choice {
     #[serde(default, skip_serializing_if = "none")]
     pub description: Option<String>,
 }
+
+impl Choice {
+    /// One that its agent gave no label.
+    pub fn named(id: &str) -> Self {
+        let label = match id {
+            "xhigh" => "Extra high".into(),
+            "extra-low" => "Extra low".into(),
+            _ => id.get(..1).unwrap_or_default().to_uppercase() + id.get(1..).unwrap_or_default(),
+        };
+        Self { id: id.into(), label, description: None }
+    }
+}

@@ -82,6 +82,14 @@ pub enum Label {
     Failed,
     NeedsYou,
     Connected,
+    LimitWeekly,
+    LimitFiveHour,
+}
+
+/// The numbers in one of these sentences.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Values {
+    pub percent: u32,
 }
 
 /// What a device receives.
@@ -95,6 +103,8 @@ pub struct Notification {
     pub tag: String,
     #[serde(default, skip_serializing_if = "none")]
     pub label: Option<Label>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub values: Option<Values>,
     #[serde(default, skip_serializing_if = "none")]
     pub kind: Option<Kind>,
     /// How many conversations wait for the person.

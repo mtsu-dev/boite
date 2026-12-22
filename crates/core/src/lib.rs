@@ -24,6 +24,7 @@ mod errand;
 mod error;
 mod files;
 mod find;
+mod gateway;
 mod git;
 mod goals;
 pub mod guide;
@@ -65,7 +66,7 @@ mod web;
 mod worktrees;
 
 use accounts::logins::Logins;
-use api::{Callers, SessionId, ThreadId, devices::Role, git::GitStatus};
+use api::{Callers, SessionId, ThreadId, devices::Role, gateway::Pools, git::GitStatus};
 use devices::Door;
 use find::Names;
 use host::Host;
@@ -104,6 +105,9 @@ pub struct App {
     routes: Routes,
     providers: Providers,
     logins: Mutex<Logins>,
+    /// Accounts, and gateways, that are being asked what is left of their plans.
+    limits: limits::Asking,
+    pools: Shared<String, Pools>,
     desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
     tickets: Mutex<Tickets>,
@@ -150,6 +154,8 @@ impl App {
             desktop: Mutex::default(),
             sessions: Mutex::default(),
             tickets: Mutex::default(),
+            limits: Shared::default(),
+            pools: Shared::default(),
             statuses: Shared::default(),
             names: Shared::default(),
             pulls: pulls::Kept::default(),
@@ -196,6 +202,7 @@ fn routes() -> Routes {
     devices::tailscale::routes(&mut routes);
     drafts::routes(&mut routes);
     files::routes(&mut routes);
+    gateway::routes(&mut routes);
     git::routes(&mut routes);
     goals::routes(&mut routes);
     limits::routes(&mut routes);

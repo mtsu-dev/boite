@@ -13,14 +13,14 @@ use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
     body::{Frame, Incoming},
-    header::{CONTENT_TYPE, HeaderValue},
+    header::{CONTENT_TYPE, HeaderMap, HeaderValue},
     server::conn::http1,
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     convert::Infallible,
     mem::take,
     sync::{Arc, Mutex},
@@ -56,6 +56,22 @@ pub struct Stage {
 struct Play {
     script: VecDeque<Line>,
     asked: Vec<Value>,
+    given: HashMap<&'static str, (u16, Value)>,
+    calls: Vec<Call>,
+}
+
+/// A request, whatever became of it.
+#[derive(Clone, Debug)]
+pub struct Call {
+    /// The method and the path, with what is asked of it.
+    pub what: String,
+    headers: HeaderMap,
+}
+
+impl Call {
+    pub fn header(&self, name: &str) -> &str {
+        self.headers.get(name).map_or("", |value| value.to_str().unwrap())
+    }
 }
 
 /// How an API writes an answer and a refusal.
@@ -110,7 +126,7 @@ impl Stage {
     pub async fn open(script: impl IntoIterator<Item = Line>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let play = Arc::new(Mutex::new(Play { script: script.into_iter().collect(), asked: vec![] }));
+        let play = Arc::new(Mutex::new(Play { script: script.into_iter().collect(), ..Play::default() }));
         let playing = play.clone();
         let server = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -120,6 +136,16 @@ impl Stage {
             }
         });
         Self { url, play, server }
+    }
+
+    /// What a path answers from now on to whoever only reads it.
+    pub fn give(&self, path: &'static str, status: u16, answer: Value) {
+        self.play.lock().unwrap().given.insert(path, (status, answer));
+    }
+
+    /// Every request since the last time this was asked.
+    pub fn calls(&self) -> Vec<Call> {
+        take(&mut self.play.lock().unwrap().calls)
     }
 
     /// The requests that got a line of the script, in order.
@@ -137,15 +163,26 @@ impl Drop for Stage {
 type Body = Either<Full<Bytes>, StreamBody<BoxStream<'static, Result<Frame<Bytes>, Infallible>>>>;
 
 async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Response<Body>, Infallible> {
-    let known = dialect(request.uri().path()).filter(|_| request.method() == Method::POST);
+    let (path, call) = (request.uri().path(), format!("{} {}", request.method(), request.uri()));
+    let given = {
+        let mut play = play.lock().unwrap();
+        play.calls.push(Call { what: call, headers: request.headers().clone() });
+        play.given.get(path).filter(|_| request.method() == Method::GET).cloned()
+    };
+    if let Some((status, answer)) = given {
+        return Ok(whole(status, answer.to_string()));
+    }
+    let known = dialect(path).filter(|_| request.method() == Method::POST);
     let Some(Dialect { answer, refusal, limit, aside }) = known else { return Ok(whole(404, "{}".into())) };
     let body = request.into_body().collect().await.map(|body| body.to_bytes()).unwrap_or_default();
     let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
     if let Some(aside) = aside.filter(|_| request["stream"] != true) {
         return Ok(whole(200, aside(&request).to_string()));
     }
-    // An agent also asks for a title or a summary on the side. Those bring no tools, and are not in the script.
-    let line = if request["tools"].as_array().is_some_and(|tools| !tools.is_empty()) {
+    // An agent also asks for a title or a summary on the side. Those bring no tools, or the one with which Codex asks
+    // the person, and are not in the script.
+    let acts = |tools: &Vec<Value>| tools.iter().any(|tool| tool["name"] != "message_user");
+    let line = if request["tools"].as_array().is_some_and(acts) {
         let mut play = play.lock().unwrap();
         play.asked.push(request.clone());
         play.script.pop_front().unwrap_or_else(|| vec![Say::Text("The script is over.")])

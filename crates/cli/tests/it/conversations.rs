@@ -116,7 +116,9 @@ async fn an_agent_that_cannot_be_started_is_an_error_and_not_a_loop() {
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
     let account = folder.journal();
-    let kept: String = account.query_row("SELECT data FROM accounts", (), |row| row.get(0)).unwrap();
+    let id = thread.account_id.to_string();
+    let its = "SELECT data FROM accounts WHERE id = ?1";
+    let kept: String = account.query_row(its, [&id], |row| row.get(0)).unwrap();
     account.execute("DELETE FROM accounts", ()).unwrap();
 
     let turn = core.prompt(thread.id, "hello").await;
@@ -124,10 +126,10 @@ async fn an_agent_that_cannot_be_started_is_an_error_and_not_a_loop() {
     assert_eq!(turn.status, TurnStatus::Error);
     assert!(turn.error.as_ref().unwrap().contains("account"), "{:?}", turn.error);
 
-    let id = thread.account_id.to_string();
     account.execute("INSERT INTO accounts (id, data) VALUES (?1, ?2)", (id, kept)).unwrap();
     let turn = core.prompt(thread.id, "again").await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    let turn = core.finished(turn.id).await;
+    assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
     core.stop().await;
 }
 

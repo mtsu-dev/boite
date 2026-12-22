@@ -32,10 +32,11 @@ use api::{
     messages::ListParams as PageParams,
     projects::Project,
     threads::{
-        Archive, Changes, ChangesKind, ChangesParams, Create, CreateFromPrompt, CreateParams, Created, Cursor, Get,
-        GetParams, List, ListChanges, ListParams, MarkRead, MarkReadParams, Opened, PermissionMode, Pin, PinParams,
-        Remove, Retitle, Shown, Snapshot, Snooze, Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus,
-        TitleSource, Unsubscribe, Update, UpdateParams, Updated,
+        AfterSwitch, Archive, Changes, ChangesKind, ChangesParams, Create, CreateFromPrompt, CreateParams, Created,
+        Cursor, Get, GetParams, List, ListChanges, ListParams, MarkRead, MarkReadParams, Opened, PermissionMode, Pin,
+        PinParams, PreviewAccountSwitch, Remove, Retitle, Shown, Snapshot, Snooze, Stats, StatsAnswer, Subscribe,
+        Switch, SwitchParams, Thread, ThreadParams, ThreadStatus, TitleSource, Unsubscribe, Update, UpdateParams,
+        Updated,
     },
     trash::{Deleted, Restore},
     turns::Turn,
@@ -70,6 +71,7 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Unsubscribe>(unwatch, |_, _| Ok(DONE));
     routes.call::<Create, _>(|ctx, asked| create(ctx, asked, |_, _| Ok(())));
     routes.write::<Update>(update);
+    routes.read::<PreviewAccountSwitch>(|view, asked| preview(view, asked));
     routes.write::<Archive>(archive);
     routes.write::<Snooze>(|tx, asked| {
         snooze::snooze(tx, asked)?;
@@ -352,7 +354,8 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
         }
         turns::review(tx, thread.id);
     }
-    edit(tx, asked.thread_id, |thread| {
+    let seen = thread.selection_version;
+    let thread = tx.edit(asked.thread_id, |thread: &mut Thread| {
         let before = (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone());
         if let Some(title) = asked.title {
             thread.title = title;
@@ -378,7 +381,20 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
         if before != (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone()) {
             thread.selection_version += 1;
         }
-    })
+    })?;
+    if thread.selection_version != seen {
+        turns::moved(tx, &thread)?;
+    }
+    let thread = tx.get::<Thread>(thread.id)?;
+    row(tx, &thread)
+}
+
+/// What a conversation keeps of its agent's memory with another account.
+fn preview(db: &Db, asked: SwitchParams) -> Result<Switch> {
+    let thread = db.get::<Thread>(asked.thread_id)?;
+    let account = db.get::<Account>(asked.account_id)?;
+    let session = if thread.account_id == account.id { AfterSwitch::Unchanged } else { AfterSwitch::Fresh };
+    Ok(Switch { session })
 }
 
 fn mark_read(tx: &mut Tx, id: ThreadId) -> Result<()> {

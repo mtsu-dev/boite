@@ -7,7 +7,8 @@ use super::Provider;
 use crate::{
     App,
     ask::Apart,
-    error::{Result, log, refuse},
+    error::{Error, Result, log, refuse},
+    gateway,
     router::Ctx,
     store::{Db, Tx},
 };
@@ -85,7 +86,8 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     }
 }
 
-/// Asks the agent, unless it was being asked already: whoever comes meanwhile gets the same answer.
+/// Asks the gateway that serves the agent, then the agent, unless they were being asked already: whoever comes
+/// meanwhile gets the same answer.
 pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<Catalog> {
     let since = Time::now();
     let turn = app.providers.asking.lock().entry(account.id).or_default().clone();
@@ -94,15 +96,30 @@ pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<
         return Ok(kept);
     }
     let provider = app.providers.get(&account.provider_id)?;
-    let Ok(models) = timeout(PATIENCE, ask(app, &provider, &account)).await else {
-        refuse!("{} did not list its models within {} s.", provider.name, PATIENCE.as_secs());
+    let served = app.read(|view| gateway::of(view, &provider))?;
+    let lists = served.as_ref().filter(|gateway| gateway.lists());
+    if let Some(gateway) = lists {
+        gateway.list(app).await?;
+    }
+    let late = || Error::Refused(format!("{} did not list its models within {} s.", provider.name, PATIENCE.as_secs()));
+    let models = match timeout(PATIENCE, ask(app, &account)).await.map_err(|_| late()).flatten() {
+        // Its own list is a bonus here: that of the gateway is enough to work.
+        Err(error) if lists.is_some() => {
+            log!("models of {}: {}", provider.name, error.problem().message);
+            vec![]
+        }
+        models => models?,
     };
-    let models = models?;
-    app.write(|tx| keep(tx, &account, &models, sign_in))
+    app.write(|tx| {
+        if gateway::of(tx, &provider)?.map(|now| now.route()) != served.as_ref().map(|gateway| gateway.route()) {
+            refuse!("{} has its models from somewhere else since. Ask for them again.", provider.name);
+        }
+        keep(tx, &account, models, sign_in)
+    })
 }
 
-async fn ask(app: &App, provider: &Provider, account: &Account) -> Result<Vec<Model>> {
-    let mut agent = Apart::start(app, provider, account, Session::default())?;
+async fn ask(app: &'static App, account: &Account) -> Result<Vec<Model>> {
+    let mut agent = Apart::start(app, account, Session::default())?;
     loop {
         if let Event::Models(models) = agent.next().await? {
             return Ok(models);
@@ -134,8 +151,12 @@ fn version(id: &str) -> Vec<u32> {
 }
 
 /// An agent listed its models, whether it was asked or not.
-pub fn keep(tx: &mut Tx, account: &Account, models: &[Model], sign_in: bool) -> Result<Catalog> {
-    let catalog = Catalog { models: Json::new(&models.to_vec()), probed_at: tx.now };
+pub fn keep(tx: &mut Tx, account: &Account, models: Vec<Model>, sign_in: bool) -> Result<Catalog> {
+    let models = match gateway::of(tx, &*tx.app.providers.get(&account.provider_id)?)? {
+        Some(gateway) => gateway.join(tx, models)?,
+        None => models,
+    };
+    let catalog = Catalog { models: Json::new(&models), probed_at: tx.now };
     let known = kept(tx, account.id)?.is_some_and(|kept| kept.models.text() == catalog.models.text());
     tx.put_document(&document(account.id), &catalog)?;
     if !known || sign_in {

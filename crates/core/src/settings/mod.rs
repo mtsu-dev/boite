@@ -5,12 +5,13 @@ pub mod experiments;
 
 use crate::{
     error::{Error, Result, refuse},
+    gateway,
     router::Routes,
     store::{Db, Tx},
     threads, turns,
 };
 use api::rules::SyncKey;
-use api::settings::{Follow, FollowParams, Get, Instruct, InstructParams, Set, Settings, Updated};
+use api::settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -86,8 +87,12 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     if let Some(titles) = &wanted.title_model {
         tx.app.providers.get(&titles.provider_id.0)?;
     }
+    if wanted.subscription_proxy.as_ref().is_some_and(|proxy| proxy.mode == Some(ProxyMode::Local)) {
+        refuse!("This build of Boite cannot run a gateway itself. Give the address of one that runs.");
+    }
+    let before = settings(tx)?;
     // Two machines may change the list at once: the later one stays.
-    if wanted.model_favorites.at < settings(tx)?.model_favorites.at {
+    if wanted.model_favorites.at < before.model_favorites.at {
         change.remove("modelFavorites");
     }
     let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
@@ -102,6 +107,9 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     let settings = settings(tx)?;
     if !settings.auto_resume_limited_threads {
         turns::forget_limits(tx)?;
+    }
+    if settings.subscription_proxy != before.subscription_proxy {
+        gateway::changed(tx, before.subscription_proxy.as_ref(), settings.subscription_proxy.as_ref())?;
     }
     tx.emit(&Updated(settings.clone()));
     tx.then(|app| app.reach.asked.notify_one());

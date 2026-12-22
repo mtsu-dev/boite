@@ -227,12 +227,19 @@ async fn an_agent_says_how_its_account_is_doing() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let mine =
-        |quotas: Vec<accounts::Quota>| quotas.into_iter().find(|one| one.account_id == thread.account_id).unwrap();
-    assert_eq!(mine(core.call::<accounts::Quotas>(Empty {}).await).status, QuotaStatus::Unsupported);
+    let mine = |quotas: Vec<accounts::Quota>| {
+        quotas.into_iter().find(|one| one.account_id == thread.account_id.to_string()).unwrap()
+    };
+    assert_eq!(
+        mine(core.call::<accounts::Quotas>(accounts::QuotasParams::default()).await).status,
+        QuotaStatus::Unsupported
+    );
     core.prompt(thread.id, "/used 42").await;
-    let quota = mine(core.hear::<accounts::QuotasUpdated>(|_| true).await.0);
-    assert_eq!((quota.status, quota.windows[0].used_percent), (QuotaStatus::Ready, 42.0));
+    // Whoever runs the tests may have accounts of other agents, which are told as well.
+    let its = thread.account_id.to_string();
+    let is_read = |one: &accounts::Quota| one.account_id == its && one.status == QuotaStatus::Ready;
+    let quota = mine(core.hear::<accounts::QuotasUpdated>(|told| told.0.iter().any(is_read)).await.0);
+    assert_eq!((quota.status, quota.limits.windows[0].used_percent), (QuotaStatus::Ready, 42.0));
 
     assert_eq!(core.call::<accounts::Threads>(of(thread.account_id)).await.count, 1);
     let turn = core.prompt(thread.id, "/slow 300\none two three").await;
@@ -250,7 +257,10 @@ async fn an_agent_says_how_its_account_is_doing() {
     core.stop().await;
 
     let core = Core::start(&folder).await;
-    assert_eq!(mine(core.call::<accounts::Quotas>(Empty {}).await).windows[0].used_percent, 42.0);
+    assert_eq!(
+        mine(core.call::<accounts::Quotas>(accounts::QuotasParams::default()).await).limits.windows[0].used_percent,
+        42.0
+    );
     core.call::<accounts::Remove>(of(thread.account_id)).await;
     core.stop().await;
     let core = Core::start(&folder).await;

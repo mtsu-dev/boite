@@ -14,7 +14,7 @@ mod session;
 pub use alone::{go_on, go_on_alone, read_letters, stop_own, wake};
 pub use compact::due as compact_if_full;
 pub use restart::{abandon, recover};
-pub use resume::{due, forget_limits, last, take_up};
+pub use resume::{due, forget_limits, freed, last, moved, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
 

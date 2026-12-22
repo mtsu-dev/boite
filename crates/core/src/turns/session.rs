@@ -165,14 +165,9 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let thread = db.get::<Thread>(thread)?;
     let turn = active(db, thread.id)?.into_iter().next();
     let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
-    let provider = app.providers.get(&execution.provider_id)?;
     let account = db.get::<Account>(execution.account_id)?;
-    let (protocol, program) = provider.runnable()?;
-    accounts::prepare(&provider, &account);
     let guide = guide::instructions(db, &thread)?;
     let session = Session {
-        program: program.into(),
-        args: provider.args.clone(),
         cwd: thread.cwd,
         model: execution.model,
         effort: execution.effort,
@@ -180,12 +175,11 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         permission_mode: execution.permission_mode,
         resume: thread.session_id,
         resume_at: thread.session_resume_at,
-        home: account.isolation_dir.clone(),
         instructions: context::instructions(thread.context_mode.as_ref(), guide),
         context: thread.context_mode,
-        bare: false,
+        ..Session::default()
     };
-    Ok((protocol, session, provider.env(account.isolation_dir.as_deref())))
+    accounts::outfit(app, db, &account, session)
 }
 
 async fn serve(app: &'static App, thread: ThreadId, bell: &Notify, left: Option<(Run, Status)>) -> Result<()> {
@@ -271,12 +265,12 @@ impl Agent {
             let spec = Spec {
                 program: launch.program,
                 args: launch.args,
-                env: agent::env(app, thread, &token, [env, launch.env].concat())?,
+                env: agent::env(app, thread, &token, [launch.env, env.clone()].concat())?,
                 cwd: session.cwd.clone(),
                 ..Spec::default()
             };
-            let run =
-                Run::new(&tx.get(thread)?, Host::new_child()?, token::hash(&token), protocol, session, codec.save());
+            let (child, codec_now) = (Host::new_child()?, codec.save());
+            let run = Run::new(&tx.get(thread)?, child, token::hash(&token), protocol, session, &env, codec_now);
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
             Ok(Some((run, codec, spec)))

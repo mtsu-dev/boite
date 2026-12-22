@@ -35,6 +35,7 @@ pub mod context;
 pub mod core;
 pub mod devices;
 pub mod files;
+pub mod gateway;
 pub mod git;
 pub mod installs;
 pub mod letters;

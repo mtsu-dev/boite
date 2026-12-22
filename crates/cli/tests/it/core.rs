@@ -87,12 +87,22 @@ impl Core {
         Self::start_as(folder, &[], env).await
     }
 
+    /// It finds no login of whoever runs the tests, and nobody to show one to.
     pub async fn start_as(folder: &Folder, args: &[&str], env: impl IntoIterator<Item = (&str, String)>) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_boite"))
+        let home = folder.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
+        for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+            command.env_remove(name);
+        }
+        let mut process = command
             .args(["core", "--port", "0"])
             .args(args)
             .env("BOITE_DATA_DIR", folder.data())
             .env("BOITE_ECHO", "1")
+            .env("BOITE_WEB", "127.0.0.1:9")
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
             .envs(env)
             .stdout(Stdio::piped())
             .kill_on_drop(true)

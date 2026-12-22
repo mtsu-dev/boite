@@ -7,6 +7,7 @@
 
 mod asks;
 mod failure;
+mod models;
 mod stream;
 
 use crate::{Background, Codec, Command, Event, Launch, Out, Outcome, Prompt, Session};

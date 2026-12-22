@@ -14,6 +14,7 @@ use crate::{
     rpc::{self, Fault, Message, Rpc},
 };
 use account::Counts;
+pub use account::{limits, next_reset};
 use api::{
     accounts::Window,
     threads::{PermissionMode, Phase},
@@ -25,13 +26,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Subagents are conversations of Boite, so Codex's own stay off.
 const ALONE: [&str; 4] = ["--config", "features.multi_agent=false", "--config", "features.multi_agent_v2=false"];
-/// The tools of its own that an answer does without.
-const TOOLS: [&str; 1] = ["features.shell_tool=false"];
+/// What an answer apart does without: the tools of its own that it lets one turn off, and what brings those of others.
+const TOOLS: [&str; 6] = ["shell_tool", "view_image", "goals", "plugins", "apps", "hooks"];
 
 pub fn launch(session: &Session) -> Launch {
     let mut args = [session.args.clone(), ALONE.map(String::from).to_vec()].concat();
     if session.bare {
-        args.extend(TOOLS.iter().flat_map(|tool| ["--config".into(), tool.to_string()]));
+        args.extend(TOOLS.iter().flat_map(|tool| ["--config".into(), format!("features.{tool}=false")]));
     }
     Launch { program: session.program.clone(), args, env: vec![] }
 }

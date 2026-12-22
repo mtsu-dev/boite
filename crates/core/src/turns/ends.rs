@@ -8,7 +8,7 @@
 
 use super::{active, add, alone::read_letters, compact, new_turn, pump, resume};
 use crate::{
-    accounts::set_status, artifacts::answers, asks, checkpoints, error::Result, goals, messages, pulls, push,
+    accounts::set_status, artifacts::answers, asks, checkpoints, error::Result, gateway, goals, messages, pulls, push,
     store::Tx, team, titles,
 };
 use agents::{Failure, Outcome};
@@ -61,9 +61,13 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {
-                set_status(tx, account, AccountStatus::Unauthenticated)?;
-                let provider = &tx.app.providers.get(&turn.execution.provider_id)?.name;
-                let what = format!("{provider} is signed out. Sign in again, then resume this conversation.");
+                let provider = tx.app.providers.get(&turn.execution.provider_id)?;
+                let what = if let Some(gateway) = gateway::of(tx, &provider)? {
+                    gateway.refused()
+                } else {
+                    set_status(tx, account, AccountStatus::Unauthenticated)?;
+                    format!("{} is signed out. Sign in again, then resume this conversation.", provider.name)
+                };
                 close(tx, turn, TurnStatus::Error, Some(what))
             }
             Failure::Busy | Failure::Lost | Failure::Other => {

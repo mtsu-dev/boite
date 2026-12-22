@@ -7,9 +7,8 @@ use crate::{
     App, accounts, attachments,
     errand::{Errand, Said},
     error::{Result, refuse},
-    providers::Provider,
 };
-use agents::{Codec, Command, Event, Launch, Out, Outcome, Prompt, Session};
+use agents::{Codec, Command, Event, Launch, Out, Outcome, Prompt, Protocol, Session};
 use api::{AccountId, accounts::Account};
 use host::Spec;
 use std::{collections::VecDeque, fs, mem::take, time::Duration};
@@ -32,13 +31,25 @@ pub async fn ask(app: &'static App, asked: Question) -> Result<String> {
         refuse!("{} cannot answer a question apart from a conversation.", provider.name);
     }
     attachments::load(&mut prompt.attachments)?;
-    let mut agent =
-        Apart::start(app, &provider, &account, Session { model, effort, bare: true, ..Session::default() })?;
+    let mut agent = Apart::start(app, &account, Session { model, effort, bare: true, ..Session::default() })?;
     agent.tell(Command::Prompt(prompt));
     match timeout(limit, agent.answer()).await {
         Ok(answer) => answer,
         Err(_) => refuse!("{} did not answer within {} s.", provider.name, limit.as_secs()),
     }
+}
+
+/// Starts the agent of an account, where nothing was said to it yet.
+pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<(Protocol, Session, Errand)> {
+    // An agent looks at the project it starts in: this one has nothing to look at.
+    let folder = app.dir.join("empty");
+    fs::create_dir_all(&folder)?;
+    let session = Session { cwd: folder.to_string_lossy().into_owned(), ..wanted };
+    // A change, although it writes nothing in the journal: two accounts can share the files this prepares.
+    let (protocol, session, own) = app.write(|tx| accounts::outfit(app, tx, account, session))?;
+    let Launch { program, args, env } = protocol.launch(&session);
+    let spec = Spec { program, args, env: [env, own].concat(), cwd: session.cwd.clone(), ..Spec::default() };
+    Ok((protocol, session, Errand::start(app, spec)?))
 }
 
 /// An agent the core speaks to for itself. It ends when this is dropped.
@@ -53,25 +64,12 @@ pub struct Apart {
 }
 
 impl Apart {
-    pub fn start(app: &App, provider: &Provider, account: &Account, wanted: Session) -> Result<Self> {
-        let (protocol, program) = provider.runnable()?;
-        accounts::prepare(provider, account);
-        // An agent looks at the project it starts in: this one has nothing to look at.
-        let folder = app.dir.join("empty");
-        fs::create_dir_all(&folder)?;
-        let session = Session {
-            program: program.into(),
-            args: provider.args.clone(),
-            cwd: folder.to_string_lossy().into_owned(),
-            home: account.isolation_dir.clone(),
-            ..wanted
-        };
+    pub fn start(app: &'static App, account: &Account, wanted: Session) -> Result<Self> {
+        let name = app.providers.get(&account.provider_id)?.name.clone();
+        let (protocol, session, agent) = start(app, account, wanted)?;
         let mut out = Out::default();
         let codec = protocol.open(&session, &mut out);
-        let Launch { program, args, env } = protocol.launch(&session);
-        let env = [provider.env(account.isolation_dir.as_deref()), env].concat();
-        let agent = Errand::start(app, Spec { program, args, env, cwd: session.cwd, ..Spec::default() })?;
-        Ok(Self { agent, codec, out, said: VecDeque::new(), name: provider.name.clone(), complaint: String::new() })
+        Ok(Self { agent, codec, out, said: VecDeque::new(), name, complaint: String::new() })
     }
 
     fn tell(&mut self, command: Command) {

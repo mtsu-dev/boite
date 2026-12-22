@@ -3,9 +3,12 @@
 //! An agent lists what it lets a client choose, either as `configOptions` that all change the same way, or as `modes`
 //! and `models` with a method of their own.
 
-use super::{list, text};
+use super::{Agent, list, text};
 use crate::Session;
-use api::threads::PermissionMode;
+use api::{
+    providers::{self, Efforts, Model},
+    threads::PermissionMode,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -15,6 +18,42 @@ pub enum Control {
     Model,
     Effort,
     Mode,
+}
+
+/// The models an agent lets a client choose. Grok alone wants them changed another way than by its option for them.
+pub fn models(told: &Value, agent: Agent) -> Vec<Model> {
+    let option = list(&told["configOptions"]).find(|option| option["category"] == "model" && agent != Agent::Grok);
+    let (listed, current) = match option {
+        Some(option) => (list(&option["options"]).flat_map(group).collect(), &option["currentValue"]),
+        None => (list(&told["models"]["availableModels"]).collect::<Vec<_>>(), &told["models"]["currentModelId"]),
+    };
+    let model = |entry: &Value| {
+        let id = entry["modelId"].as_str().or(entry["value"].as_str())?;
+        let name = entry["name"].as_str().unwrap_or(id).into();
+        let effort = efforts(&entry["_meta"]);
+        Some(Model { id: id.into(), name, default: *current == *id, effort, ..Model::default() })
+    };
+    listed.into_iter().filter_map(model).collect()
+}
+
+/// The values of an option come by groups or not.
+fn group(entry: &Value) -> Vec<&Value> {
+    if entry["options"].is_array() { list(&entry["options"]).collect() } else { vec![entry] }
+}
+
+/// The scale Grok gives with each model, from the most effort to the least.
+fn efforts(meta: &Value) -> Option<Efforts> {
+    let scale = || list(&meta["reasoningEfforts"]).filter(|level| level["id"].is_string());
+    let level = |level: &Value| {
+        let named = providers::Choice::named(level["id"].as_str().unwrap_or_default());
+        let label = level["label"].as_str().map_or(named.label, Into::into);
+        providers::Choice { id: named.id, label, description: level["description"].as_str().map(Into::into) }
+    };
+    let levels: Vec<_> = scale().rev().map(level).collect();
+    let marked = scale().find(|level| level["default"] == true).map(|level| text(&level["id"]));
+    let current = meta["reasoningEffort"].as_str().filter(|id| levels.iter().any(|level| level.id == *id));
+    let default = marked.or(current.map(Into::into)).or_else(|| Some(levels.last()?.id.clone()));
+    (!levels.is_empty()).then_some(Efforts { levels, default })
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

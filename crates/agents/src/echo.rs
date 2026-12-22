@@ -136,8 +136,15 @@ impl Codec for Echo {
             Output::Suggest(text) => Event::Suggestion(text),
             Output::Context(tokens) => Event::Context { tokens, window: Some(1000) },
             Output::Used(used_percent) => {
-                let window = Window { id: "session".into(), label: "5h".into(), used_percent, resets_at: None };
-                Event::Limits(Limits { windows: vec![window] })
+                let window = Window {
+                    id: "session".into(),
+                    label: "5h".into(),
+                    used_percent,
+                    resets_at: None,
+                    primary: None,
+                    outside_percent: None,
+                };
+                Event::Limits(Limits { windows: vec![window], ..Limits::default() })
             }
             Output::Compacted => {
                 out.event(Event::Context { tokens: 10, window: Some(1000) });

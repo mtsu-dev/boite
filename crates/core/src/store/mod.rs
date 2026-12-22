@@ -13,7 +13,7 @@ pub use tx::Tx;
 pub use view::View;
 
 use crate::error::{Error, Result, log};
-use api::Json;
+use api::{Json, Time};
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, Params, types::FromSql};
 use serde::de::DeserializeOwned;
@@ -139,6 +139,12 @@ impl Db {
     /// The first column of the first row a statement gives.
     pub fn one<T: FromSql>(&self, sql: &str, params: impl Params) -> Result<Option<T>> {
         Ok(self.0.prepare_cached(sql)?.query_row(params, |row| row.get(0)).optional()?)
+    }
+
+    /// The moment that a date in the words of ISO 8601 names, if it does.
+    pub fn moment(&self, date: &str) -> Option<Time> {
+        let sql = "SELECT CAST(round(unixepoch(?1, 'subsec') * 1000) AS INTEGER)";
+        self.one::<Option<Time>>(sql, [date]).ok().flatten().flatten()
     }
 
     /// Everything a statement gives.

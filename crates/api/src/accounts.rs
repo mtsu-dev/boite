@@ -5,9 +5,12 @@ use crate::{
     Audience::Everyone,
     DEVICE, Done, Empty, OWNER, Time,
     call::{events, methods},
+    gateway::{Display, EntryStatus, PoolCredit},
     none,
+    settings::ProxyKind,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,8 +40,41 @@ pub enum AccountStatus {
 
 /// How much of its plan an account has used.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Limits {
     pub windows: Vec<Window>,
+    /// Those of a few models only, which leave the plan alone.
+    #[serde(skip_serializing_if = "none")]
+    pub scoped_windows: Option<BTreeMap<String, Vec<Window>>>,
+    #[serde(skip_serializing_if = "none")]
+    pub reset_credits: Option<ResetCredits>,
+    #[serde(skip_serializing_if = "none")]
+    pub credits: Option<Credits>,
+}
+
+/// How often its owner can have the windows emptied before their time.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetCredits {
+    pub available_count: u32,
+    pub next_expires_at: Option<Time>,
+}
+
+/// What can be spent once the plan is used up.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Credits {
+    pub kind: CreditKind,
+    pub enabled: Option<bool>,
+    pub remaining: Option<f64>,
+    pub limit: Option<f64>,
+    pub unlimited: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CreditKind {
+    Balance,
+    Budget,
 }
 
 /// A part of the plan that comes back at some moment: five hours, a week.
@@ -49,13 +85,20 @@ pub struct Window {
     pub label: String,
     pub used_percent: f64,
     pub resets_at: Option<Time>,
+    /// The one a gateway puts first.
+    #[serde(default, skip_serializing_if = "none")]
+    pub primary: Option<bool>,
+    /// What of it was used elsewhere than through the gateway.
+    #[serde(default, skip_serializing_if = "none")]
+    pub outside_percent: Option<f64>,
 }
 
 /// The plan of one account, and what is known of it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Quota {
-    pub account_id: AccountId,
+    /// An account of ours, or `proxy:<provider>:<entry>` for one that the gateway has.
+    pub account_id: String,
     pub provider_id: String,
     pub provider_name: String,
     pub label: String,
@@ -66,7 +109,37 @@ pub struct Quota {
     pub source: Option<Observation>,
     pub checked_at: Option<Time>,
     pub error: Option<String>,
-    pub windows: Vec<Window>,
+    #[serde(flatten)]
+    pub limits: Limits,
+    #[serde(default, skip_serializing_if = "none")]
+    pub gateway: Option<QuotaGateway>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub alerts: Option<BTreeMap<Period, Vec<u8>>>,
+}
+
+/// What a gateway says of one of its accounts besides its limits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaGateway {
+    pub kind: ProxyKind,
+    pub entry_id: String,
+    pub display: Display,
+    pub plan: Option<String>,
+    pub accounts: u32,
+    pub status: EntryStatus,
+    #[serde(default, skip_serializing_if = "none")]
+    pub status_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub retry_at: Option<String>,
+    pub credits: Vec<PoolCredit>,
+}
+
+/// The windows a person can be told of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Period {
+    FiveHour,
+    Weekly,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +150,8 @@ pub enum QuotaStatus {
     Unavailable,
     /// This agent never says.
     Unsupported,
+    /// Its owner does not want to know.
+    Disabled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +175,58 @@ methods! {
     SignInInput = "accounts.loginInput" (InputParams) -> Done, OWNER;
     CancelSignIn = "accounts.loginCancel" (Named) -> Done, OWNER;
     SignIns = "accounts.logins" (Empty) -> Vec<Login>, OWNER;
-    Quotas = "quotas.list" (Empty) -> Vec<Quota>, DEVICE;
+    Quotas = "quotas.list" (QuotasParams) -> Vec<Quota>, DEVICE;
+    ConfigureQuota = "quotas.configure" (ConfigureQuotaParams) -> Vec<Quota>, OWNER;
+    /// The shares left at which a window of this period notifies. None at all turns it off.
+    SetAlert = "quotas.alert" (SetAlertParams) -> Vec<Quota>, DEVICE;
+    /// Spends one of the resets that a plan has in reserve.
+    ResetQuota = "quotas.reset" (ResetQuotaParams) -> QuotaReset, OWNER;
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuotasParams {
+    pub refresh: bool,
+    /// Whoever gives one hears of each plan as soon as it is read.
+    #[serde(skip_serializing_if = "none")]
+    pub request_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigureQuotaParams {
+    pub account_id: AccountId,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAlertParams {
+    pub account_id: String,
+    pub period: Period,
+    pub thresholds: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetQuotaParams {
+    pub account_id: AccountId,
+    pub confirmed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QuotaReset {
+    pub outcome: ResetOutcome,
+    pub quota: Quota,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResetOutcome {
+    Reset,
+    NothingToReset,
+    NoCredit,
+    AlreadyRedeemed,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -152,6 +278,9 @@ events! {
     Removed = "accounts.removed", |_| Everyone, DEVICE;
     Login = "account.login", |_| Everyone, OWNER;
     QuotasUpdated = "quotas.updated", |_| Everyone, DEVICE;
+    /// Only for the client that asked, which knows the answer to its request by its name.
+    QuotaProgress = "quotas.progress", |_| Everyone, DEVICE;
+    QuotaAlert = "quotas.alerted", |_| Everyone, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -185,3 +314,24 @@ pub enum LoginState {
 /// Every plan, whole each time.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QuotasUpdated(pub Vec<Quota>);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaProgress {
+    pub request_id: String,
+    pub quota: Quota,
+}
+
+/// One window of one account fell to a share left that somebody asked to hear of.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaAlert {
+    pub account_id: String,
+    pub provider_id: String,
+    pub provider_name: String,
+    pub label: String,
+    pub period: Period,
+    pub threshold: u8,
+    pub window: Window,
+    pub at: Time,
+}

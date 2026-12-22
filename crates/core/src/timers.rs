@@ -6,7 +6,7 @@
 use crate::{
     App, attachments,
     error::{Error, Result, log},
-    goals,
+    goals, limits,
     providers::updates,
     pulls, snooze,
     store::Tx,
@@ -57,6 +57,8 @@ pub enum Timer {
     Settled(ThreadId),
     /// An agent may have a new release.
     Updates,
+    /// Somebody wants to hear of a plan that is nearly used up.
+    Limits,
 }
 
 impl Timer {
@@ -81,6 +83,7 @@ impl Timer {
             Self::Pull(url) => pulls::due(tx, url),
             Self::Settled(thread) => pulls::settled(tx, thread),
             Self::Updates => updates::due(tx),
+            Self::Limits => limits::due(tx),
         }
     }
 }

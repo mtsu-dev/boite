@@ -380,3 +380,27 @@ fn opencode_2_tells_when_it_compacts_and_tries_again() {
     assert_eq!(why, "slow down");
     assert!(told(json!({ "opencode/retry": null })).is_empty());
 }
+
+/// OpenCode's option, with its groups, then what Grok sends beside it.
+#[test]
+fn the_models_of_an_agent_are_listed() {
+    let option = json!({ "id": "model", "category": "model", "currentValue": "a/two", "options": [
+        { "group": "a", "name": "A", "options": [{ "value": "a/one", "name": "One" }, { "value": "a/two", "name": "Two" }] },
+        { "value": "b", "name": "B" },
+    ] });
+    let grok = json!({
+        "configOptions": [option],
+        "models": { "currentModelId": "grok-5", "availableModels": [{ "modelId": "grok-5", "name": "Grok 5", "_meta": {
+            "reasoningEfforts": [{ "id": "high", "label": "High", "default": true }, { "id": "low", "label": "Low" }] } }] },
+    });
+    let listed = |agent| {
+        let model = |model: api::providers::Model| {
+            let effort = model.effort.map(|effort| (effort.levels.len(), effort.default.unwrap()));
+            (model.id, model.default, effort)
+        };
+        options::models(&grok, agent).into_iter().map(model).collect::<Vec<_>>()
+    };
+    let plain = |id: &str, default| (id.to_string(), default, None);
+    assert_eq!(listed(Agent::Other), [plain("a/one", false), plain("a/two", true), plain("b", false)]);
+    assert_eq!(listed(Agent::Grok), [("grok-5".into(), true, Some((2, "high".into())))]);
+}
