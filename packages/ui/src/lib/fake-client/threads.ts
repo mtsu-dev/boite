@@ -375,7 +375,7 @@ export function threadMethods(ctx: FakeContext) {
       const speed = params.speed === undefined ? changedModel ? null : thread.speed ?? null : params.speed;
       const version = thread.selectionVersion ?? 0;
       if (changedModel || effort !== thread.effort || speed !== (thread.speed ?? null)) {
-        await discoverSelection(ctx, nextProviderId, nextAccountId, model, effort, speed);
+        await discoverSelection(ctx, nextProviderId, nextAccountId, model, effort, speed, !changedModel && (params.effort ?? params.speed ?? null) !== null);
       }
       if (ctx.threads.get(thread.id) !== thread) throw ctx.notFound('thread', thread.id);
       if (version !== (thread.selectionVersion ?? 0)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model selection changed; review the selected model and send again' });
@@ -784,7 +784,11 @@ export function threadMethods(ctx: FakeContext) {
       };
       return where;
     },
-    'agent.model': async params => ctx.agentModels.request(params),
+    'agent.model': async params => {
+      const target = params.effort === undefined ? undefined : ctx.threads.get(params.target ?? params.threadId);
+      if (target && (target.id === params.threadId || target.parentThreadId === params.threadId)) await discoverSelection(ctx, target.providerId, target.accountId, target.model, params.effort!, null, true);
+      return ctx.agentModels.request(params);
+    },
     ...agentDoneMethods(ctx),
   } satisfies Partial<FakeMethods>;
   // `agent.done` goes through the user's Mark done, as the core's does.

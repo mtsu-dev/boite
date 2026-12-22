@@ -18,6 +18,7 @@ import {
   councilNames,
   councilNearestEffort,
   councilOver,
+  councilSeat,
   councilSplitEffort,
   councilTable,
   RpcErrorCode,
@@ -32,10 +33,19 @@ import {
 import { RpcFailure } from '../client';
 import { delegationConfig, pickModel } from './delegation';
 import { toSummary } from './shared';
-import { modelChoices } from './thread-models';
+import { modelsOf } from './provider-catalog';
+import { accountFor, modelChoices } from './thread-models';
 import type { FakeContext, FakeMethods } from './context';
 
 type CouncilMethods = Pick<FakeMethods, `council.${string}` & keyof FakeMethods>;
+
+/** The route a default member runs on, as the core's `defaultSeat`. */
+function defaultSeat(ctx: FakeContext, parent: Thread, route: string): string {
+  const providerId = route.slice(0, route.indexOf('/'));
+  const account = accountFor(ctx, parent, providerId);
+  const seat = account === undefined ? null : councilSeat(route.slice(providerId.length + 1), modelsOf(ctx, providerId, account.id));
+  return seat === null ? route : `${providerId}/${seat}`;
+}
 
 const refused = (message: string, data: Record<string, unknown> = {}) => new RpcFailure({ code: RpcErrorCode.Refused, message, data });
 const invalid = (message: string, data: Record<string, unknown>) => new RpcFailure({ code: RpcErrorCode.InvalidParams, message, data });
@@ -174,8 +184,8 @@ export function councilMethods(ctx: FakeContext): CouncilMethods {
         throw invalid(`models: expected ${COUNCIL_LIMITS.membersMin} to ${COUNCIL_LIMITS.membersMax} members, got ${models.length}`, { field: 'models', expected: `${COUNCIL_LIMITS.membersMin}-${COUNCIL_LIMITS.membersMax}` });
       }
       const timeoutMinutes = whole(params.timeoutMinutes, 'timeoutMinutes', 1, COUNCIL_LIMITS.timeoutMinutesMax, COUNCIL_LIMITS.timeoutMinutesDefault);
-      const asked = params.effort !== undefined && params.effort !== null;
-      const effort = asked ? text(params.effort, 'effort', 32) : COUNCIL_DEFAULT_EFFORT;
+      const sharedAsked = params.effort !== undefined && params.effort !== null;
+      const shared = sharedAsked ? text(params.effort, 'effort', 32) : COUNCIL_DEFAULT_EFFORT;
       const requestId = params.requestId === undefined ? null : text(params.requestId, 'requestId', 100);
       // Each member's own text, by its place in `models`; a key is a member as `models` writes it.
       const roles: (string | null)[] = models.map(() => null);
@@ -187,7 +197,7 @@ export function councilMethods(ctx: FakeContext): CouncilMethods {
           roles[index] = text(role, `roles.${key}`, COUNCIL_LIMITS.roleChars);
         }
       }
-      const fingerprint = JSON.stringify([request, models, effort, timeoutMinutes, roles]);
+      const fingerprint = JSON.stringify([request, models, shared, timeoutMinutes, roles]);
       const known = requestId === null ? undefined : state(ctx).requests.get(`${parent.id}\n${requestId}`);
       if (known) {
         if (known.fingerprint !== fingerprint) throw refused('requestId already used for a different council', { field: 'requestId', expected: 'a fresh id' });
@@ -203,7 +213,8 @@ export function councilMethods(ctx: FakeContext): CouncilMethods {
         const split = councilSplitEffort(entry);
         const whole = split !== null && choices.some(choice => `${choice.providerId}/${choice.model}`.toLowerCase() === entry.toLowerCase());
         const own = split !== null && !whole ? split.effort : null;
-        const model = own === null ? entry : split!.model;
+        const asked = own === null ? entry : split!.model;
+        const model = named ? asked : defaultSeat(ctx, parent, asked);
         let route: ReturnType<typeof pickModel>;
         try {
           route = pickModel(ctx, parent, config, model, undefined);
@@ -211,18 +222,20 @@ export function councilMethods(ctx: FakeContext): CouncilMethods {
           const head = model.slice(0, Math.max(0, model.indexOf('/')));
           if (head !== '' && route.id.toLowerCase() !== model.toLowerCase()) throw new Error(`${head} does not offer it; the nearest is ${route.id}`);
         } catch (error) {
-          throw invalid(`${what}: ${error instanceof Error ? error.message : String(error)}. A council member is never replaced${named ? '' : '; name others with --models'}.`, { field: 'models', model });
+          throw invalid(`${what}: ${error instanceof Error ? error.message : String(error)}. ${named ? 'A council member is never replaced' : 'Name the members with --models'}.`, { field: 'models', model });
         }
         const levels = choices.find(choice => `${choice.providerId}/${choice.model}` === route.id)?.efforts ?? [];
-        // A level written on the member itself is that level or a refusal; the one shared by all falls to the nearest below.
-        if (own !== null) {
+        if (model.toLowerCase() !== asked.toLowerCase()) warnings.push(`${asked} is not offered here, so ${route.name} takes its seat.`);
+        const effort = own ?? shared;
+        // A level written on a named member is that level or a refusal; a default's own and the one shared by all fall to the nearest below.
+        if (named && own !== null) {
           if (!levels.includes(own)) throw invalid(`${what}: ${levels.length > 0 ? `${route.id} has no ${own} effort; its levels are ${levels.join(', ')}` : `${route.id} takes no effort level; name it without :${own}`}. Nothing was started.`, { field: 'models', model: entry, expected: levels.join(', ') });
           return { ...route, effort: own };
         }
         if (levels.includes(effort)) return { ...route, effort };
         // A level a model lacks is said, not refused: its strongest below the one asked.
         const level = councilNearestEffort(levels, effort) ?? route.effort;
-        if (asked || levels.length > 0) warnings.push(`${route.name} has no ${effort} effort, so it runs at ${level ?? 'its default'}.`);
+        if (sharedAsked || levels.length > 0) warnings.push(`${route.name} has no ${effort} effort, so it runs at ${level ?? 'its default'}.`);
         return { ...route, effort: level };
       });
       if (named) {

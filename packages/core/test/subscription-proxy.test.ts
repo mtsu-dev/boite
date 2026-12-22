@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { SubscriptionProxy } from '@boite/contracts';
+import type { ModelInfo, SubscriptionProxy } from '@boite/contracts';
 import { checkSettingsPatch, subscriptionProxyServes } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { getDriver, probedModelsOf, setDriver } from '../src/drivers/index.ts';
@@ -646,6 +646,33 @@ test('native discovery describes the models and the gateway adds only what it ro
   const proxy = [{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5', default: true }, { id: 'antigravity/claude-sonnet-5', name: 'Sonnet', default: false }];
   expect(mergeProxyModels(native, proxy)).toEqual([native[0]!, proxy[1]!]);
   expect(mergeProxyModels([], proxy)).toBe(proxy);
+});
+
+test('a Claude model starts where Claude Code starts it, unless its row announces a level or lacks that one', () => {
+  const start = (id: string, row: Record<string, unknown> = {}, scale = ['low', 'medium', 'high', 'xhigh', 'max']) =>
+    modelCapabilities({ id, supportedReasoningEfforts: scale, ...row }, { claude: true }).effort?.default;
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5',
+    'claude/claude-opus-5-6', 'claude-opus-5-6[1m]', 'claude-opus-5.6', 'claude-opus-6', 'claude-next', 'opus']) expect([id, start(id)]).toEqual([id, 'medium']);
+  for (const id of ['claude-opus-5-4', 'claude-opus-5', 'claude-opus-4-20250514', 'claude-opus-4-1-20250805', 'claude-sonnet-5', 'claude-sonnet-4-6',
+    'claude-fable-5-1', 'claude-fable-5']) expect([id, start(id)]).toEqual([id, 'high']);
+  expect(start('claude-opus-5-6', { defaultReasoningEffort: 'xhigh' })).toBe('xhigh');
+  expect(start('claude-opus-5-6', { capabilities: { effort: { default: 'high' } } })).toBe('high');
+  expect(start('claude-opus-5-6', { reasoning_efforts: [{ id: 'low' }, { id: 'high', default: true }] }, undefined)).toBe('high');
+  expect(start('claude-opus-5-6', {}, ['low', 'high'])).toBe('high');
+  expect(start('claude-opus-5-6', {}, ['low', 'max'])).toBe('low');
+  expect(start('claude-opus-5-6', {}, [])).toBeUndefined();
+  // The CLI's own row announces none: the gateway's wins there too, and a scale of its own without one says nothing.
+  const listed = (scale: string[], row = {}): ModelInfo => ({ id: 'claude-opus-5-6', name: 'Opus 5.6', ...modelCapabilities({ id: 'claude-opus-5-6', supportedReasoningEfforts: scale, ...row }, { claude: true }) });
+  const merged = (gateway: ModelInfo) => mergeProxyModels([listed(['low', 'medium', 'high'])], [gateway], 'claude-sdk')[0]!.effort;
+  expect(merged(listed(['low', 'high'], { defaultReasoningEffort: 'low' }))).toMatchObject({ levels: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }], default: 'low' });
+  expect(merged(listed(['low', 'high']))?.default).toBe('medium');
+  expect(merged(listed(['low', 'max'], { defaultReasoningEffort: 'max' }))?.default).toBe('medium');
+  // A model the CLI's list dropped keeps its levels, and is no older model where the gateway lists it.
+  const former = (gateway: ModelInfo[]) => mergeProxyModels([listed(['low', 'high']), { ...listed(['low', 'medium']), id: 'claude-opus-5-5', legacy: true }], gateway, 'claude-sdk')[1]!;
+  expect([former([listed(['low'])]).legacy, former([{ id: 'claude-opus-5-5', name: 'Opus 5.5' }]).legacy]).toEqual([true, undefined]);
+  expect(former([{ id: 'claude-opus-5-5', name: 'Opus 5.5' }]).effort?.default).toBe('medium');
+  // Another agent's row without a default keeps its first level.
+  expect(modelCapabilities({ id: 'gpt-6.3-astra', supportedReasoningEfforts: ['low', 'medium'] }).effort?.default).toBe('low');
 });
 
 test('the sounds and videos a catalog row lists become the model\'s media; a native row without them takes the gateway\'s', () => {

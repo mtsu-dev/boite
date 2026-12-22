@@ -148,7 +148,7 @@
   let sent = $derived(sentPrompts(thread?.messages ?? []));
 
   let provider = $derived(choice ? store.providerOf(choice.providerId) : null);
-  probeChoice(() => store, () => choice);
+  probeChoice(() => store, () => choice, () => thread !== null);
   // A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out once the machine
   // is back. The core starts a draft's conversation from its queue; an incognito draft is never kept, so it waits for it.
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));

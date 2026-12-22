@@ -1,7 +1,7 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_ENV, BACKGROUND_WAKE_GRACE_MS, DEFAULT_DELEGATION_CONFIG, councilMention, councilTable, type Council, type ModelInfo, type ThreadSummary } from '@boite/contracts';
+import { AGENT_ENV, BACKGROUND_WAKE_GRACE_MS, COUNCIL_DEFAULT_MODELS, DEFAULT_DELEGATION_CONFIG, councilMention, councilSeat, councilTable, type Council, type ModelInfo, type ThreadSummary } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { runCli } from '../src/cli.ts';
 import { Core } from '../src/core.ts';
@@ -434,9 +434,8 @@ test('a member who cannot run refuses the whole council: nobody is replaced', as
   }
   // Without --models, the three flagships: a provider this machine lacks is said, with the way out.
   const missing = await failure(() => owner.call('council.start', { threadId, request: REQUEST }));
-  expect(missing.message).toContain('claude/claude-opus-5-5');
+  expect(missing.message).toContain(COUNCIL_DEFAULT_MODELS[0]);
   expect(missing.message).toContain('--models');
-  expect(missing.message).toContain('never replaced');
   expect(councilRows(h)).toEqual({ n: 0 });
   expect(childRows(h)).toEqual({ n: 0 });
   expect(d.runs).toEqual([]);
@@ -462,6 +461,60 @@ test('a member who cannot run refuses the whole council: nobody is replaced', as
   const unread = await failure(() => h.core.council.start({ threadId, request: REQUEST, models: ['twin/alpha', 'unread/model'] }));
   expect(unread.message).toContain('unread: models not read yet');
   expect(councilRows(h)).toEqual({ n: 0 });
+});
+
+/** The default council's three agents on the echo driver, each signed in and listing the models given. */
+async function flagships(h: TestCore, owner: CoreClient, lists: Record<string, ModelInfo[]>): Promise<void> {
+  for (const [providerId, models] of Object.entries(lists)) {
+    const provider = h.core.providers.require(providerId);
+    Object.assign(provider, { protocol: 'echo', models });
+    for (const profile of Object.values(provider.profiles)) if (profile) Object.assign(profile, { executable: [{ kind: 'file', value: process.execPath }], detect: {}, install: undefined });
+    const account = await owner.call('accounts.add', { providerId, label: `Council ${providerId}` });
+    h.core.journal.putAccount({ ...account, status: 'ok' });
+  }
+}
+
+test('the default council outlives a model its agent stops listing: the newest of its line takes the seat and a note says so; a member someone named still refuses', async () => {
+  driver(() => 'Fine.\nScore: 8/10');
+  const { h, owner, threadId } = await setup();
+  const scale = (...ids: string[]) => ({ effort: { levels: ids.map(id => ({ id, label: id })), default: ids[0]! } });
+  const lists: Record<string, ModelInfo[]> = {
+    // Neither the default Opus nor a `medium` for the default Codex model.
+    claude: [{ id: 'claude-sonnet-9-1', name: 'Sonnet 9.1', default: true }, { id: 'claude-opus-9', name: 'Opus 9', ...scale('low', 'high') },
+      { id: 'claude-opus-9-1', name: 'Opus 9.1', ...scale('low', 'xhigh') }, { id: 'claude-opus-9-1[1m]', name: 'Opus 9.1 (1M)' }],
+    codex: [{ id: 'gpt-9-astra', name: 'GPT 9 Astra', ...scale('low', 'high') }],
+    // No model of that line at all: the agent's own default.
+    antigravity: [{ id: 'gemini-9-swift', name: 'Gemini 9 Swift' }, { id: 'gemini-9-argon', name: 'Gemini 9 Argon', default: true }],
+  };
+  await flagships(h, owner, lists);
+  const council = await owner.call('council.start', { threadId, request: REQUEST });
+  expect(council.members.map(member => [`${member.providerId}/${member.model}`, member.effort])).toEqual([
+    ['claude/claude-opus-9-1', 'xhigh'], ['codex/gpt-9-astra', 'low'], ['antigravity/gemini-9-argon', null]]);
+  const [opus, gpt, gemini] = COUNCIL_DEFAULT_MODELS.map(model => model.split(':')[0]!);
+  expect(council.warnings.filter(warning => !warning.includes('read-only mode'))).toEqual([`${opus} is not offered here, so Opus 9.1 takes its seat.`, `${gpt} is not offered here, so GPT 9 Astra takes its seat.`,
+    'GPT 9 Astra has no medium effort, so it runs at low.', `${gemini} is not offered here, so Gemini 9 Argon takes its seat.`]);
+  // The same model written by someone is a refusal, and so is a level written on a member.
+  expect((await failure(() => owner.call('council.start', { threadId, request: REQUEST, models: [opus!, 'twin/alpha'] }))).message).toContain('never replaced');
+  expect((await failure(() => owner.call('council.start', { threadId, request: REQUEST, models: ['codex/gpt-9-astra:medium', 'twin/alpha'] }))).message).toContain('has no medium effort');
+  // One the account still names among its older models gives way to a current one of its line too.
+  expect(councilSeat('claude-opus-5-6', [{ id: 'claude-opus-5-6', legacy: true }, { id: 'claude-sonnet-9' }, { id: 'claude-opus-9' }])).toBe('claude-opus-9');
+  expect(councilSeat('claude-opus-5-6', [{ id: 'claude-opus-5-6', legacy: true }, { id: 'claude-sonnet-9' }])).toBe('claude-opus-5-6');
+  // A list that was not read proves nothing: the seat stays, and the refusal says what is owed.
+  const owed = await failure(() => h.core.council.start({ threadId, request: REQUEST }, new Set([opus!])));
+  expect(owed.message).toContain(`default member ${opus}: claude: models not read yet`);
+  // An agent that names a scale only once a session is on the model is asked for the one that takes the seat.
+  const antigravity = h.core.providers.require('antigravity');
+  antigravity.protocol = 'acp';
+  const asked: unknown[] = [];
+  await prepareMembers(h.core, async request => { asked.push(request.model ?? 'the list'); return { models: [], probedAt: 1 }; }, threadId, [gemini!], 1000, true);
+  expect([...new Set(asked)]).toEqual(['the list', 'gemini-9-argon']);
+  // That agent's bare default is no model to sit there: without a list the refusal stands.
+  Object.assign(antigravity, { protocol: 'echo', models: [{ id: 'default', name: 'Default', default: true }] });
+  expect((await failure(() => owner.call('council.start', { threadId, request: REQUEST }))).message).toContain(`default member ${gemini}`);
+  antigravity.models = lists.antigravity!;
+  // Listed, the default itself sits, though a newer one of its line is there too.
+  h.core.providers.require('claude').models = [...lists.claude!, { id: opus!.slice('claude/'.length), name: 'The default' }];
+  expect((await owner.call('council.start', { threadId, request: REQUEST })).members[0]!.model).toBe(opus!.slice('claude/'.length));
 });
 
 test('a read that hangs does not hold the start, and a council refused or retried reads nothing', async () => {

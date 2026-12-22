@@ -1,6 +1,7 @@
 /** The provider list, its reload and dry run, and the model catalog a probe reads. */
 import { RpcErrorCode, checkLocalAcpCommand, dshModels, providerEnabled, subscriptionProxyOf, subscriptionProxyOnly, resolveModelSelection, threadActive, tierOf, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
 import { agentListsModels } from '../agent-listed';
+import { claudeModelName } from '../model-label';
 import { RpcFailure } from '../client';
 import { CLAUDE_MODELS } from './accounts-seed';
 import { MUSE_EFFORT, PI_EFFORT, PROBE_MS, PROBED_MODELS, UPDATABLE_ID } from './providers';
@@ -70,7 +71,7 @@ export function checkSpeed(ctx: FakeContext, providerId: string, accountId: stri
 }
 
 /** Match the core's automatic discovery before a new model, effort or speed is checked. */
-export async function discoverSelection(ctx: FakeContext, providerId: string, accountId: string, model: string | null, effort: string | null, speed: string | null): Promise<void> {
+export async function discoverSelection(ctx: FakeContext, providerId: string, accountId: string, model: string | null, effort: string | null, speed: string | null, held = false): Promise<void> {
   const provider = ctx.providers.find(p => p.id === providerId);
   if (model === null || !provider || !agentListsModels(provider.protocol)) return;
   const listed = resolveModelSelection(modelsOf(ctx, providerId, accountId), model)?.model;
@@ -79,14 +80,29 @@ export async function discoverSelection(ctx: FakeContext, providerId: string, ac
     (listed === undefined || missingEffort || (speed !== null && listed.speeds === undefined)))) {
     await probe(ctx, providerId, accountId);
   }
+  // The thread's own model may be gone from Claude Code's list, which still runs it.
+  if (held && provider.protocol === 'claude-sdk' && !resolveModelSelection(modelsOf(ctx, providerId, accountId), model)) {
+    await probe(ctx, providerId, accountId, false, model);
+  }
+}
+
+/** Claude Code launched on a model its list lacks adds that model's row; later reads keep it among the older ones. */
+function withFormer(models: ModelInfo[], before: ModelInfo[], model: string | undefined): ModelInfo[] {
+  const former = before.filter(row => row.legacy && !models.some(listed => listed.id === row.id));
+  const id = model?.replace(/^claude\/(?=claude-)/, '');
+  if (id && /^claude-[^/]+$/.test(id) && !resolveModelSelection([...models, ...former], id)) {
+    former.push({ id, name: claudeModelName(id), legacy: true, effort: { ...structuredClone(models.find(row => row.id === 'claude-opus-5-6')!.effort!), default: 'high' } });
+  }
+  return [...models, ...former];
 }
 
 /**
  * ACP, Codex and pi probe their own catalogs. Demo models are explicitly
  * named as such; only OpenCode uses the large catalog fixture. `signIn`: the
  * read a sign-in asked for, which `providers.probed` names as the core does.
+ * `model`: one the list may lack (`withFormer`).
  */
-export async function probe(ctx: FakeContext, providerId: string, accountId: string, signIn = false): Promise<RpcResult<'providers.probe'>> {
+export async function probe(ctx: FakeContext, providerId: string, accountId: string, signIn = false, model?: string): Promise<RpcResult<'providers.probe'>> {
   const provider = ctx.providers.find((p) => p.id === providerId);
   if (!provider) {
     throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `unknown provider ${providerId}` });
@@ -115,7 +131,7 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
     models = dshModels();
     await new Promise((resolve) => setTimeout(resolve, PROBE_MS));
   } else if (dynamic) {
-    models = provider.protocol === 'claude-sdk' ? structuredClone(CLAUDE_MODELS) : provider.id === UPDATABLE_ID ? structuredClone(PROBED_MODELS) : [
+    models = provider.protocol === 'claude-sdk' ? withFormer(structuredClone(CLAUDE_MODELS), ctx.modelCatalogs.get(providerId + '::' + accountId) ?? [], model) : provider.id === UPDATABLE_ID ? structuredClone(PROBED_MODELS) : [
       ...models,
       { id: `${provider.id}-demo`, name: `${provider.name} demo model`, default: false, ...(provider.protocol === 'codex-appserver' ? { media: ['audio' as const], effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' }, speeds: [{ id: 'fast', label: 'Fast' }, { id: 'ultrafast', label: 'Ultrafast' }] } : provider.protocol === 'muse' ? { effort: MUSE_EFFORT } : provider.protocol === 'pi' ? { effort: PI_EFFORT, images: false } : {}) }
     ];
@@ -184,8 +200,8 @@ export function providerCatalogMethods(ctx: FakeContext) {
       return { loaded: structuredClone(ctx.providers), rejected: [] };
     },
     'providers.probe': async (params) => {
-      // The fixture catalogue already carries each model's own scale, so a probe
-      // naming a model answers the same list; only the refusal is mirrored.
+      // The fixture catalogue already carries each model's own scale: a probe
+      // naming a model answers the same list, with a Claude model it lacks added.
       if (params.model !== undefined && (typeof params.model !== 'string' || params.model.length === 0)) {
         throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'model must be a non-empty string when given', data: { field: 'model', expected: 'a non-empty string' } });
       }
@@ -204,7 +220,7 @@ export function providerCatalogMethods(ctx: FakeContext) {
         void read.catch(() => undefined);
         return { models: structuredClone(cached), probedAt: readAt.get(cached) ?? ctx.now() };
       }
-      return probe(ctx, params.providerId, params.accountId);
+      return probe(ctx, params.providerId, params.accountId, false, params.model);
     },
     // The core's `providers/local-command.ts`, on a Windows machine where every
     // program is found: the same checks, ids, refusals and event.

@@ -1,5 +1,5 @@
 import { nativeModelId, resolveModelSelection, tierOf, type ModelFavorites, type ModelInfo, type ProviderId, type ProviderSummary } from '@boite/contracts';
-import { BUILT_IN_MODELS, DEFAULT_MODEL_NAMES, INITIAL_MODEL_DEFAULTS, resolveModelDefault, fallbackModelDefault } from '../model-defaults';
+import { BUILT_IN_MODELS, DEFAULT_MODEL_NAMES, FORMER_BUILT_IN_MODELS, INITIAL_MODEL_DEFAULTS, resolveModelDefault, fallbackModelDefault } from '../model-defaults';
 import { isNamedModel } from '../model-order';
 import { connected } from '../provider-setup';
 import { modelFavorites, resolveFavorites, type FavoritesTarget, type ResolvedFavorite } from '../model-favorites.svelte';
@@ -377,8 +377,11 @@ export class Models {
     this.#saveLists = { providers, accounts, json: `"as":${JSON.stringify(this.#as())},"providers":${JSON.stringify(providers)},"accounts":${JSON.stringify(accounts)},"proxy":${JSON.stringify(proxyRevision(this.ctx.store.settings))}` };
   }
 
-  /** The core and the principal the lists came from: another core behind the same address and data folder has its own. */
-  #as(): unknown[] { return [this.ctx.store.core?.coreId ?? null, this.ctx.store.principal ?? null];
+  /**
+   * The core and the principal the lists came from: another core behind the same address and data folder has its own.
+   * Then the rule Claude's levels followed: a list kept while every model started at `high` is read again.
+   */
+  #as(): unknown[] { return [this.ctx.store.core?.coreId ?? null, this.ctx.store.principal ?? null, 'start-levels'];
   }
 
   #stopTimer(): void {
@@ -460,8 +463,10 @@ export class Models {
       // An account never read here does not refuse its model: its thread keeps the
       // name and effort scale it was started with, as any probe of that agent lists them.
       if (this.probedModels[probeKey(choice.providerId, choice.accountId)]) return null;
-      const named = DEFAULT_MODEL_NAMES[providerNativeId(choice.providerId, choice.model)];
-      return seenModels.get(seenKey(choice.providerId, choice.model)) ?? (named ? { id: choice.model, name: named } : null);
+      const native = providerNativeId(choice.providerId, choice.model);
+      const former = FORMER_BUILT_IN_MODELS[choice.providerId]?.find(model => model.id === native);
+      const named = DEFAULT_MODEL_NAMES[native];
+      return seenModels.get(seenKey(choice.providerId, choice.model)) ?? former ?? (named ? { id: choice.model, name: named } : null);
     }
     const builtIn = BUILT_IN_MODELS[choice.providerId];
     return builtIn?.id === providerNativeId(choice.providerId, choice.model) ? builtIn : { id: choice.model, name: DEFAULT_MODEL_NAMES[choice.model] ?? choice.model };
@@ -484,7 +489,9 @@ export class Models {
   /**
    * OpenCode names a model's reasoning efforts only once a session is on that
    * model, so the list a probe reads carries none. The composer asks for the
-   * model it landed on, once per model, and the effort chip fills in.
+   * model it landed on, once per model, and the effort chip fills in. A Claude
+   * model the list lacks, in use since before the agent dropped it, is asked
+   * for the same way: the agent still runs it, and the core adds its row.
    */
   async probeModelEffort(providerId: ProviderId, accountId: string, model: string): Promise<void> {
     const s = this.ctx.store;
@@ -501,12 +508,13 @@ export class Models {
       if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
       const listed = resolveModelSelection(s.modelsOf(providerId, accountId), model)?.model;
       const lent = listed && this.#lent[probeKey(providerId, accountId)]?.[listed.id] !== undefined;
-      if (!listed || (listed.effort !== undefined && !lent) || this.effortAttempts.has(key)) return;
+      if (!listed && (s.providerOf(providerId)?.protocol !== 'claude-sdk' || !this.probedModels[probeKey(providerId, accountId)])) return;
+      if ((listed?.effort !== undefined && !lent) || this.effortAttempts.has(key)) return;
       this.effortAttempts.add(key);
       try {
-        const { models } = await client.call('providers.probe', { providerId, accountId, model: listed.id });
+        const { models } = await client.call('providers.probe', { providerId, accountId, model: listed?.id ?? model });
         if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
-        this.takeProbed(probeKey(providerId, accountId), models, listed.id);
+        this.takeProbed(probeKey(providerId, accountId), models, listed?.id);
         this.confirmed.add(probeKey(providerId, accountId));
         this.saveModels();
       } catch (error) {
@@ -763,19 +771,23 @@ export class Models {
   }
 
   /**
-   * A choice still on the built-in default, moved to what the account's
-   * catalog lists once it is read. The composer shows the model the send will
-   * use. A default the user configured, or any other model, comes back as is.
+   * A choice still on the built-in default, or on an earlier one, moved to what
+   * the account's catalog lists once it is read, with the level it holds when
+   * that is not the built-in one and the new model has it. The composer shows
+   * the model the send will use. Any other model comes back as is.
    */
   #offered(choice: Choice, catalog?: ModelInfo[]): Choice {
     // A choice saved under a vendor's route is that same model under the id the catalog lists.
     const selected = this.#resolve(choice.providerId, catalog ?? this.modelsOf(choice.providerId, choice.accountId), choice.model, choice.effort);
     if (selected && selected.model.id !== choice.model) return { ...choice, model: selected.model.id, effort: selected.effort };
-    if (choice.model !== INITIAL_MODEL_DEFAULTS[choice.providerId]?.model) return choice;
+    const builtIn = INITIAL_MODEL_DEFAULTS[choice.providerId];
+    if (!choice.model || (choice.model !== builtIn?.model && !FORMER_BUILT_IN_MODELS[choice.providerId]?.some(model => model.id === choice.model))) return choice;
     const offered = catalog ?? this.probedModels[probeKey(choice.providerId, choice.accountId)];
     if (!offered || offered.some((model) => model.id === choice.model)) return choice;
-    const fallback = fallbackModelDefault(choice.providerId, offered);
-    return fallback ? { ...choice, model: fallback.model, effort: fallback.effort, speed: null } : choice;
+    const fallback = fallbackModelDefault(choice.providerId, offered, choice.model);
+    if (!fallback) return choice;
+    const held = (choice.model !== builtIn?.model || choice.effort !== builtIn.effort) && offered.find(model => model.id === fallback.model)?.effort?.levels.some(level => level.id === choice.effort);
+    return { ...choice, model: fallback.model, effort: held ? choice.effort : fallback.effort, speed: null };
   }
 
   /** Validate a draft's choice against the owning core before creating its thread. */
@@ -857,8 +869,9 @@ export class Models {
       if (cache) this.#droppedHere.add(scope);
     }
     if (cache) this.#restored = Object.fromEntries(Object.entries(this.#restored).filter(([key]) => !scopes.some(scope => droppedBy(scope, key))));
-    const efforts = scopes.some(scope => scope.startsWith('p:'));
-    for (const keys of [this.probeAttempts, this.confirmed, ...(efforts ? [this.effortAttempts] : [])]) for (const key of keys) if (dropped(key)) keys.delete(key);
+    for (const keys of [this.probeAttempts, this.confirmed]) for (const key of keys) if (dropped(key)) keys.delete(key);
+    // An attempt is `<list key>::<model>`: what it read went with the list.
+    for (const key of this.effortAttempts) if (scopes.some(scope => droppedBy(scope, key.split('::', 2).join('::')))) this.effortAttempts.delete(key);
     for (const key of this.probeTimes.keys()) if (dropped(key)) this.probeTimes.delete(key);
     // A scale lent was the old catalog's, even over a list answered since: the next list must not take it back.
     for (const key of Object.keys(this.#lent)) if (cache ? scopes.some(scope => droppedBy(scope, key)) : dropped(key)) this.#unlend(key);

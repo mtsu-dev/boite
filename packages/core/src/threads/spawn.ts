@@ -224,7 +224,9 @@ export class ThreadSpawns {
   async #here(caller: ThreadSummary, choice: Choice | null): Promise<ReturnType<typeof chooseModel> | null> {
     const wanted = choice?.model ?? (caller.model === null ? undefined : `${caller.providerId}/${caller.model}`);
     if (this.#probe !== null && wanted !== undefined) await readNamed(this.#core, this.#probe, caller, [wanted]);
-    return choice === null ? null : chooseModel(catalog(this.#core, caller, true).choices, caller, choice, 'boite delegate models');
+    if (choice === null) return null;
+    const { choices, legacy } = catalog(this.#core, caller, true);
+    return chooseModel(choices, caller, choice, 'boite delegate models', legacy);
   }
 
   /** A chosen model must match the destination's catalog on both remote start paths. */
