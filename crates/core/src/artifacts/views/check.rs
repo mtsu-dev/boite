@@ -9,7 +9,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use image::{DynamicImage, ImageFormat};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{env, fs, io::Cursor, path::PathBuf, time::Duration};
+use std::{fs, io::Cursor, time::Duration};
 use tokio::{process::Command, sync::Mutex, task::spawn_blocking};
 
 /// How wide the page is in an answer, on a desktop and on a phone.
@@ -48,7 +48,7 @@ struct Frame {
 pub async fn attempt(app: &'static App, page: String, script: Option<String>, scheme: Scheme) -> Result<Option<Tried>> {
     static ONE: Mutex<()> = Mutex::const_new(());
     let _one = ONE.lock().await;
-    let Some(browser) = browser() else { return Ok(None) };
+    let Ok(browser) = ::browser::find() else { return Ok(None) };
     let folder = app.dir.join("check");
     let (tried, drawn) = (folder.join("check.html"), folder.join("page.png"));
     let mut command = Command::new(browser);
@@ -139,38 +139,6 @@ fn framed(page: &str, script: Option<&str>, scheme: Scheme) -> String {
 fn read(markup: &str) -> Option<Found> {
     let (_, found) = markup.rsplit_once("data-found=\"")?;
     serde_json::from_slice(&BASE64_STANDARD.decode(found.split('"').next()?).ok()?).ok()
-}
-
-/// A browser of the Chromium family: the one of `BOITE_BROWSER`, else the first there is.
-fn browser() -> Option<PathBuf> {
-    if let Some(named) = env::var_os("BOITE_BROWSER").filter(|named| !named.is_empty()) {
-        return Some(PathBuf::from(named)).filter(|path| path.is_file());
-    }
-    let apps = ["Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser"]
-        .map(|name| PathBuf::from(format!("/Applications/{name}.app/Contents/MacOS/{name}")));
-    let packaged = ["chrome", "chrome-beta", "chrome-unstable"].map(|name| format!("/opt/google/{name}/chrome").into());
-    let roots = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].into_iter().filter_map(env::var_os);
-    let programs = roots.flat_map(|root| {
-        [
-            "Google/Chrome/Application/chrome.exe",
-            "Microsoft/Edge/Application/msedge.exe",
-            "Chromium/Application/chrome.exe",
-            "BraveSoftware/Brave-Browser/Application/brave.exe",
-        ]
-        .map(|program| PathBuf::from(&root).join(program))
-    });
-    let names = [
-        "google-chrome",
-        "google-chrome-stable",
-        "chromium",
-        "chromium-browser",
-        "microsoft-edge",
-        "microsoft-edge-stable",
-        "brave-browser",
-        "chrome-headless-shell",
-    ];
-    let known = apps.into_iter().chain(packaged).chain(programs);
-    known.into_iter().find(|path| path.is_file()).or_else(|| names.into_iter().find_map(host::locate))
 }
 
 #[cfg(test)]

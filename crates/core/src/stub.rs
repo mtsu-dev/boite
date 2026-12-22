@@ -8,7 +8,6 @@ use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] = &[
     ("announcements.list", r#"{"items":[],"fetchedAt":null,"error":null,"blocked":null}"#),
-    ("browser.remoteStatus", r#"{"live":false,"tabs":[],"available":false}"#),
     ("core.desktopUpdateStatus", "null"),
     (
         "core.updateStatus",

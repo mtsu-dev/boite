@@ -44,6 +44,20 @@ pub fn share_memory() {
     }
 }
 
+pub const BROWSERS: &[&str] =
+    &["/opt/google/chrome/chrome", "/opt/google/chrome-beta/chrome", "/opt/google/chrome-unstable/chrome"];
+
+/// What has a browser draw on the graphics card: nothing at all where this user can open none. Vulkan needs no display.
+pub fn graphics() -> Option<&'static [&'static str]> {
+    let opens = |node: fs::DirEntry| fs::File::options().read(true).write(true).open(node.path()).is_ok();
+    let mut nodes = fs::read_dir("/dev/dri").ok()?.flatten();
+    nodes.any(|node| node.file_name().to_string_lossy().starts_with("renderD") && opens(node)).then(|| {
+        let mut drivers =
+            ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d"].iter().filter_map(|folder| fs::read_dir(folder).ok());
+        if drivers.any(|mut found| found.next().is_some()) { &["--use-angle=vulkan"][..] } else { &[] }
+    })
+}
+
 /// Every process there is, at one moment.
 pub struct Table(Vec<Process>);
 

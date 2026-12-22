@@ -7,6 +7,7 @@ mod acp;
 mod activity;
 mod artifacts;
 mod attachments;
+mod browser;
 mod claude;
 mod codex;
 mod commands;

@@ -9,6 +9,7 @@ mod strangers;
 use crate::{
     App, Caller,
     artifacts::views,
+    browser,
     devices::{self, Known},
     error::{Error, Result as Answer, log},
     incognito, logs,
@@ -164,6 +165,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
     server.ending.send_replace(Some(ending));
     app.hub.lock().close();
     app.secrets.wipe();
+    browser::stop(app).await;
     if ending == Ending::All {
         crate::turns::abandon(app);
         incognito::sweep(app);
@@ -188,6 +190,7 @@ fn features() -> Map<String, serde_json::Value> {
         "listChanges",
         "threadListPages",
         "attachmentUploads",
+        "browserStream",
         "catalogDrops",
         "chunkedUploads",
         "composerPersistence",
@@ -258,12 +261,18 @@ impl Server {
 
     async fn answer(
         &'static self,
-        request: Request<Incoming>,
+        mut request: Request<Incoming>,
         from: IpAddr,
         door: watch::Receiver<()>,
     ) -> Response<Body> {
         match (request.method(), request.uri().path()) {
             (_, "/rpc") => socket::upgrade(self, request, from, door),
+            (_, path) if path.starts_with(browser::ROUTE) => {
+                let shown = self.trusts(request.headers()).then(|| browser::upgrade(self.app, &mut request, door));
+                shown
+                    .flatten()
+                    .unwrap_or_else(|| reply(StatusCode::NOT_FOUND, &json!({ "error": "This link is too old." })))
+            }
             (&Method::GET, "/health") => reply(
                 StatusCode::OK,
                 &json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null }),

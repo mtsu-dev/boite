@@ -25,7 +25,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    process::{ChildStderr, Command},
+    process::{Child, ChildStderr, Command},
 };
 
 /// A child that has just started, with pipes or in a terminal.
@@ -39,6 +39,22 @@ pub struct Started {
     pub screen: Option<Screen>,
     /// How it ends, once it has.
     pub exit: Pin<Box<dyn Future<Output = Exit> + Send>>,
+}
+
+/// A browser that has just started. What drives it goes through a pipe of its own, which no other process can open,
+/// and it ends by itself when that pipe does.
+pub struct Driven {
+    pub child: Child,
+    /// To it, and from it.
+    pub pipe: Option<(Box<dyn AsyncWrite + Send + Unpin>, Box<dyn AsyncRead + Send + Unpin>)>,
+    group: Group,
+}
+
+impl Driven {
+    /// Ends what is left of it, with all that it started.
+    pub fn end(&self) {
+        self.group.end();
+    }
 }
 
 /// What the processes of a group use together.

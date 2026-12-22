@@ -29,6 +29,7 @@ pub mod artifacts;
 pub mod asides;
 pub mod attachments;
 pub mod branches;
+pub mod browser;
 pub mod capabilities;
 pub mod composer;
 pub mod context;

@@ -2,6 +2,7 @@
 
 mod args;
 mod ask;
+mod browser;
 mod commands;
 mod delegate;
 mod design;

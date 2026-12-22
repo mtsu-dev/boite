@@ -5,14 +5,14 @@ use super::linux as system;
 #[cfg(not(target_os = "linux"))]
 use super::macos as system;
 
-use super::{Process, Started, Usage, short_name};
+use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
     command::locate,
     frame::{Exit, Size},
 };
 use anyhow::{Context, Result};
 use rustix::{
-    io::{FdFlags, fcntl_setfd, ioctl_fionbio},
+    io::{FdFlags, dup2, fcntl_dupfd_cloexec, fcntl_setfd, ioctl_fionbio},
     process::{Pid, Signal, getuid, ioctl_tiocsctty, kill_process, setsid},
     pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
     termios::{Winsize, tcsetwinsize},
@@ -21,8 +21,9 @@ use std::{
     env,
     ffi::OsStr,
     fs, io,
+    mem::ManuallyDrop,
     os::{
-        fd::{BorrowedFd, OwnedFd},
+        fd::{BorrowedFd, FromRawFd, OwnedFd},
         unix::{
             ffi::OsStrExt,
             fs::{OpenOptionsExt, PermissionsExt},
@@ -34,7 +35,7 @@ use std::{
     time::Duration,
 };
 use system::Family;
-pub use system::{FOLLOWS, Orphans, Table, machine, share_memory};
+pub use system::{FOLLOWS, Orphans, Table, graphics, machine, share_memory};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream, unix::pipe},
@@ -239,6 +240,31 @@ pub fn open(mut command: Command, size: Size, _memory: Option<u64>) -> io::Resul
         screen: Some(screen),
         exit: Box::pin(async move { child.wait().await.map(exit).unwrap_or_default() }),
     })
+}
+
+/// Starts a browser, which reads its orders from descriptor 3 and answers on descriptor 4.
+pub fn drive(mut command: Command) -> io::Result<Driven> {
+    let ((orders, to), (from, answers)) = (io::pipe()?, io::pipe()?);
+    // Above those two, or putting one in its place could close the other.
+    let ends = [fcntl_dupfd_cloexec(orders, 10)?, fcntl_dupfd_cloexec(answers, 10)?];
+    // SAFETY: between fork and exec a child may only make system calls, and this is one. Descriptors 3 and 4 are the
+    // child's own by then, whatever they were here, and what stands for them never closes them.
+    unsafe {
+        command.pre_exec(move || {
+            for (place, end) in (3..).zip(&ends) {
+                dup2(end, &mut ManuallyDrop::new(OwnedFd::from_raw_fd(place)))?;
+            }
+            Ok(())
+        });
+    }
+    let (child, group) = Group::spawn(&mut command)?;
+    let (to, from) = (pipe::Sender::from_owned_fd(to.into())?, pipe::Receiver::from_owned_fd(from.into())?);
+    Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
+}
+
+/// The browsers this system may have, the one that updates itself first. The rest of the `PATH` comes after.
+pub fn browsers() -> Vec<PathBuf> {
+    system::BROWSERS.iter().map(PathBuf::from).collect()
 }
 
 /// The terminal of a child, for as long as this is kept.

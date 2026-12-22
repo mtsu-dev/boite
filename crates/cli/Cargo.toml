@@ -24,6 +24,7 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+browser.workspace = true
 bytes.workspace = true
 flate2.workspace = true
 http-body-util.workspace = true
@@ -32,6 +33,7 @@ hyper-util.workspace = true
 image.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
+yawc.workspace = true
 zstd.workspace = true
 
 [[test]]

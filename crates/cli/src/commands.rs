@@ -2,8 +2,8 @@
 //! [`COMMANDS`], which also is the help.
 
 use crate::{
-    args::Args, ask, delegate, design, logs, mochi, place, pulls, report, secrets, settings, show, talk, threads,
-    todos, view, workflow,
+    args::Args, ask, browser, delegate, design, logs, mochi, place, pulls, report, secrets, settings, show, talk,
+    threads, todos, view, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
@@ -103,6 +103,7 @@ const COMMANDS: &[Command] = commands! {
     "design extract" "[slug] [--slug <s>]" ["--slug"] design::extract, "read the CSS variables of the project, into a design if you name it";
     "design resolve" "<slug> <pin> [--reopen]" ["--reopen"] design::resolve, "settle what was said of a page";
     "design delete" "<slug>" [] design::delete, "remove one with its files (owner only)";
+    "browser" "<command>" [] browser::browser, "the web browser of this thread: boite browser help says how";
     "pr" "[list|refresh]" [] pulls::list, "the linked pull requests of this thread, read again with refresh";
     "pr link" "<url>" [] pulls::link, "attach a pull request; does not change GitHub";
     "pr unlink" "<url>" [] pulls::unlink, "detach one; does not change GitHub";
@@ -221,7 +222,7 @@ impl Boite {
 }
 
 pub fn run(typed: Vec<String>) -> ExitCode {
-    let answered = Args::read(typed).and_then(|args| {
+    let answered = Args::read(browser::sort(typed)).and_then(|args| {
         let json = args.has("--json");
         Ok((answer(args)?, json))
     });
@@ -241,6 +242,9 @@ fn answer(mut args: Args) -> Result<Said> {
     if args.words.first().is_none_or(|word| word == "help") {
         let text = help(args.words.get(1).map(String::as_str))?;
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
+    }
+    if args.words[..] == ["browser", "help"] {
+        return Said::new([browser::HELP.into()], &serde_json::json!({ "help": browser::HELP }));
     }
     let (command, length) = find(&args.words)?;
     let usage = || format!("usage: boite {} {}", command.words, command.takes);

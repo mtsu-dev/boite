@@ -15,6 +15,7 @@ mod asks;
 mod attachments;
 mod awake;
 mod background;
+mod browser;
 mod checkpoints;
 mod context;
 mod designs;
@@ -157,6 +158,7 @@ pub struct App {
     stirred: Notify,
     terminals: terminals::Terminals,
     secrets: secrets::Secrets,
+    browsers: browser::Browsers,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
@@ -203,6 +205,7 @@ impl App {
             stirred: Notify::new(),
             terminals: terminals::Terminals::default(),
             secrets: secrets::Secrets::default(),
+            browsers: browser::Browsers::default(),
             incoming: Mutex::default(),
         }));
         logs::start(app)?;
@@ -239,6 +242,7 @@ fn routes() -> Routes {
     asks::routes(&mut routes);
     attachments::routes(&mut routes);
     awake::routes(&mut routes);
+    browser::routes(&mut routes);
     designs::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);

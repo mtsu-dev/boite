@@ -6,7 +6,7 @@
 use super::{family, refuse_busy, row, shown};
 use crate::{
     artifacts::previews,
-    asks, attachments, checkpoints,
+    asks, attachments, browser, checkpoints,
     error::{Error, Result, refuse},
     goals, incognito, messages, secrets,
     settings::settings,
@@ -62,6 +62,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             terminals::close_all(tx, id);
             secrets::conversation_over(tx, id)?;
             previews::close_all(tx, id);
+            browser::close_all(tx, id);
         }
     } else {
         turns::read_letters(tx, thread_id)?;
@@ -103,6 +104,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         secrets::conversation_over(tx, id)?;
         terminals::close_all(tx, id);
         previews::close_all(tx, id);
+        browser::close_all(tx, id);
         // Or it would leave again the moment it comes back.
         let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };
         if incognito {

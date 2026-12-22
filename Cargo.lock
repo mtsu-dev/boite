@@ -489,6 +489,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "boite-browser"
+version = "3.0.0-dev"
+dependencies = [
+ "anyhow",
+ "base64",
+ "boite-api",
+ "boite-host",
+ "bytes",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "boite-cli"
 version = "3.0.0-dev"
 dependencies = [
@@ -496,6 +511,7 @@ dependencies = [
  "base64",
  "boite-agents",
  "boite-api",
+ "boite-browser",
  "boite-client",
  "boite-core",
  "boite-host",
@@ -511,6 +527,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "yawc",
  "zstd",
 ]
 
@@ -536,6 +553,7 @@ dependencies = [
  "base64",
  "boite-agents",
  "boite-api",
+ "boite-browser",
  "boite-host",
  "bytes",
  "flate2",

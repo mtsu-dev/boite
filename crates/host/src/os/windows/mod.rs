@@ -12,19 +12,22 @@ pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
 pub use screen::{Screen, conpty, open};
 
-use super::short_name;
+use super::{Driven, short_name};
 use crate::{command::locate, frame::Exit};
 use anyhow::{Context, Result};
 use std::{
     env, fs, io,
-    os::windows::process::CommandExt,
+    os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     ptr::null_mut,
 };
-use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
+use tokio::{
+    net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
+    process::Command,
+};
 use windows_sys::Win32::{
-    Foundation::LocalFree,
+    Foundation::{HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation},
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
@@ -114,6 +117,43 @@ fn instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
         LocalFree(security.lpSecurityDescriptor);
         pipe
     }
+}
+
+/// Starts a browser, which is told the numbers of the two handles it inherits.
+pub fn drive(mut command: Command) -> io::Result<Driven> {
+    let ((to, orders), (from, answers)) = (inherited()?, inherited()?);
+    let (reads, writes) = (orders.as_raw_handle() as usize, answers.as_raw_handle() as usize);
+    command.arg(format!("--remote-debugging-io-pipes={reads},{writes}"));
+    let (child, group) = Group::spawn(&mut command)?;
+    Ok(Driven { child, pipe: Some((Box::new(to), Box::new(from))), group })
+}
+
+/// A pipe of which a child has the other end.
+fn inherited() -> io::Result<(NamedPipeServer, fs::File)> {
+    let name = format!(r"\\.\pipe\boite-browser-{:016x}", getrandom::u64().map_err(io::Error::other)?);
+    let ours = instance(&name, true)?;
+    let theirs = fs::File::options().read(true).write(true).open(&name)?;
+    // SAFETY: the handle is open.
+    checked(unsafe { SetHandleInformation(theirs.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) })?;
+    Ok((ours, theirs))
+}
+
+/// The browsers this system may have, the one that updates itself first. Edge comes with Windows.
+pub fn browsers() -> Vec<PathBuf> {
+    let programs = [
+        r"Google\Chrome\Application\chrome.exe",
+        r"Microsoft\Edge\Application\msedge.exe",
+        r"Chromium\Application\chrome.exe",
+        r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    ];
+    let folders =
+        ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].map(|name| env::var_os(name).map(PathBuf::from));
+    programs.iter().flat_map(|program| folders.iter().flatten().map(move |folder| folder.join(program))).collect()
+}
+
+/// What has a browser draw on the graphics card. It chooses well by itself here.
+pub fn graphics() -> Option<&'static [&'static str]> {
+    Some(&[])
 }
 
 /// Text as the system takes it.
