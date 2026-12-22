@@ -6,7 +6,9 @@
  * the unit's `KillMode` signals everything left in its cgroup when it stops,
  * and a process that only left the core's session would still be in it. The new unit carries the core
  * unit's memory and CPU limits, so what the keeper starts runs under the same
- * caps it ran under in the core's unit. Anywhere else the keeper starts in a
+ * caps it ran under in the core's unit, and `OOMPolicy=continue`: by default
+ * systemd stops a whole unit once the kernel killed one of its processes for
+ * memory, which would end every agent. Anywhere else the keeper starts in a
  * session of its own and its output goes to `<dataDir>/logs/keeper.log`.
  */
 
@@ -76,17 +78,19 @@ function keeperUnitName(socketPath: string): string {
   return basename(socketPath).replace(/\.sock$/, '').replace(/[^A-Za-z0-9_.-]/g, '-').replace(/^keeper-/, 'boite-keeper-');
 }
 
+/** The command that starts the keeper in a transient unit. `show` is what `systemctl show` printed of the core's unit. */
+export function keeperUnitCommand(socketPath: string, show: string, command: string[]): string[] {
+  return ['systemd-run', '--user', `--unit=${keeperUnitName(socketPath)}`, '--collect', '--quiet', '--property=OOMPolicy=continue', ...unitLimits(show),
+    // What the keeper starts finds its programs on the core's PATH.
+    '--setenv=PATH', '--setenv=HOME', '--setenv=LANG', '--', ...command];
+}
+
 export async function launchKeeper(dataDir: string, socketPath: string): Promise<void> {
   const command = keeperCommand(dataDir, socketPath);
   const unit = ownUserUnit();
   if (unit !== null) {
-    const limits = unitLimits(await systemctl(['show', unit, '--property=MemoryHigh', '--property=MemoryMax', '--property=CPUWeight']) ?? '');
-    const child = Bun.spawn({
-      cmd: ['systemd-run', '--user', `--unit=${keeperUnitName(socketPath)}`, '--collect', '--quiet', ...limits,
-        // What the keeper starts finds its programs on the core's PATH.
-        '--setenv=PATH', '--setenv=HOME', '--setenv=LANG', '--', ...command],
-      stdout: 'ignore', stderr: 'pipe',
-    });
+    const show = await systemctl(['show', unit, '--property=MemoryHigh', '--property=MemoryMax', '--property=CPUWeight']) ?? '';
+    const child = Bun.spawn({ cmd: keeperUnitCommand(socketPath, show, command), stdout: 'ignore', stderr: 'pipe' });
     const [error, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
     if (code === 0) return;
     // A unit of that name still running holds the socket's lock: connecting finds it.
