@@ -7,16 +7,20 @@
 //! - [`Host`] is the core's side of it: [`Host::connect`], then [`Host::spawn`] or [`Host::adopt`] a [`Child`].
 //! - [`server::run`] is the process itself.
 //! - [`machine`] is what the whole machine is and uses.
+//! - [`desktop`] is a screen nobody sees, for the programs of an agent.
+//! - [`windows`] are what the programs of this machine show, and pictures of them.
 //! - [`command`] runs a short command such as `git status`, directly, with no host involved.
 //! - `os` is the only place that differs from one system to another.
 
 mod client;
 mod command;
+pub mod desktop;
 mod frame;
 pub mod machine;
 #[expect(unsafe_code, reason = "what only the system has is behind its C interface; each block says why it is sound")]
 mod os;
 pub mod server;
+pub mod windows;
 
 pub use client::{Child, Host, Output};
 pub use command::{Captured, Finished, capture, command, locate, run};

@@ -12,6 +12,7 @@ use crate::{
     settings::Language,
     steps::Deed,
     turns::Turn,
+    windows,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -122,6 +123,8 @@ pub enum Part {
         #[serde(default, skip_serializing_if = "none")]
         lifetime: Option<Lifetime>,
     },
+    WindowConsent(windows::Ask),
+    WindowCapture(windows::Taken),
     Compaction {
         trigger: Trigger,
         pre_tokens: Option<u64>,

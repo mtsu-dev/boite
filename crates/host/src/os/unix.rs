@@ -5,6 +5,8 @@ use super::linux as system;
 #[cfg(not(target_os = "linux"))]
 use super::macos as system;
 
+pub use system::{desktop, view};
+
 use super::{Driven, Process, Started, Usage, short_name};
 use crate::{
     command::locate,

@@ -2,10 +2,12 @@
 
 mod awake;
 mod changes;
+pub mod desktop;
 mod group;
 pub mod machine;
 mod processes;
 mod screen;
+pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;

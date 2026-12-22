@@ -7,6 +7,7 @@ mod commands;
 mod council;
 mod delegate;
 mod design;
+mod desktop;
 mod install;
 mod logs;
 mod mochi;
@@ -22,6 +23,7 @@ mod talk;
 mod threads;
 mod todos;
 mod view;
+mod window;
 mod workflow;
 
 use anyhow::{Context, Result, bail};
@@ -68,6 +70,12 @@ fn main() -> ExitCode {
             agents::echo::run();
             Ok(())
         }
+        // What the core starts to have a hidden desktop on Windows, and each program on it.
+        ["desktop-hold", name] => host::desktop::hold(name),
+        ["desktop-run", name, program, ref args @ ..] => match host::desktop::run(name, program, args) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => Err(error),
+        },
         ["host" | "echo", ..] => Err(anyhow::anyhow!(USAGE)),
         _ => return commands::run(args.iter().map(ToString::to_string).collect()),
     };

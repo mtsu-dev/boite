@@ -156,7 +156,7 @@ fn text(text: &OsStr) -> Vec<u16> {
 
 /// The program and its arguments as one line, which it takes apart again by the rules of `CommandLineToArgvW`: a
 /// backslash counts only before a quote, and is doubled there.
-fn line(command: &std::process::Command) -> Vec<u16> {
+pub fn line(command: &std::process::Command) -> Vec<u16> {
     let quoted = |arg: &OsStr| {
         let arg = arg.to_string_lossy();
         if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {

@@ -6,7 +6,8 @@ use crate::{
     providers::{describe, script},
 };
 use api::{
-    Empty, Method,
+    Empty, Method, ThreadId,
+    desktop::Run,
     gateway::SetEnabled,
     group::Create,
     installs::{Install, Update, Updates, UpdatesParams},
@@ -91,7 +92,7 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
     // Nobody has to ask for it to count.
     let rules = json!({
         "updates": { "app": "check" }, "gateway": { "allowedBaseUrls": ["https://gw.example"] },
-        "network": { "groups": false, "lan": false },
+        "network": { "groups": false, "lan": false }, "agentDesktop": false,
     });
     fs::write(&file, rules.to_string()).unwrap();
     let is_on = |settings: &settings::Settings| {
@@ -104,10 +105,11 @@ async fn what_the_administrator_decides_is_no_setting_of_the_person() {
         refused::<settings::Set>(&core, json!({ "subscriptionProxy": at("https://gw.example.org") })).await,
         refused::<SetEnabled>(&core, json!({ "enabled": true })).await,
         refused::<Create>(&core, json!({ "name": "Home" })).await,
+        refused::<Run>(&core, json!({ "threadId": ThreadId::new(), "command": ["true"], "cwd": "/" })).await,
     ];
     let named = refusals.map(|(_, data)| data["policy"].as_str().unwrap().to_string());
     let gateway = "gateway.allowedBaseUrls";
-    assert_eq!(named, ["network.lan", "updates.app", gateway, gateway, "network.groups"]);
+    assert_eq!(named, ["network.lan", "updates.app", gateway, gateway, "network.groups", "agentDesktop"]);
 
     // A client that gives back what it was told changes nothing of what the person chose.
     core.call::<settings::Set>(set(json!({ "autoInstallUpdates": false, "focusGuard": false }))).await;

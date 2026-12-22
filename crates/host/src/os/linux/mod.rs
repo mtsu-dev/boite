@@ -1,7 +1,9 @@
 //! The processes of Linux, as `/proc` shows them.
 
 mod changes;
+pub mod desktop;
 pub mod machine;
+pub mod view;
 
 pub use changes::Changes;
 

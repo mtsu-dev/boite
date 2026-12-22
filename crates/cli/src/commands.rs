@@ -2,8 +2,8 @@
 //! [`COMMANDS`], which also is the help.
 
 use crate::{
-    args::Args, ask, browser, council, delegate, design, logs, mochi, place, projects, pulls, report, resident,
-    secrets, settings, show, talk, threads, todos, view, workflow,
+    args::Args, ask, browser, council, delegate, design, desktop, logs, mochi, place, projects, pulls, report,
+    resident, secrets, settings, show, talk, threads, todos, view, window, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
@@ -127,6 +127,12 @@ const COMMANDS: &[Command] = commands! {
     "design resolve" "<slug> <pin> [--reopen]" ["--reopen"] design::resolve, "settle what was said of a page";
     "design delete" "<slug>" [] design::delete, "remove one with its files (owner only)";
     "browser" "<command>" [] browser::browser, "the web browser of this thread: boite browser help says how";
+    "desktop" "<command>" [] desktop::desktop, "a screen of its own for GUI apps: boite desktop help says how";
+    "window" "[list]" [] window::list, "the windows open on this machine; titles only of apps this project allows";
+    "window screenshot" "--id|--process|--title <which> [--output <file.png>] [--max <px>] [--crop <x,y,w,h>]" ["--id" "--process" "--title" "--output" "--max" "--crop"] window::screenshot, "a picture of one, once the user allows its app: boite window help says how";
+    "window clip" "--id|--process|--title <which> --seconds <s> [--fps <n>] [--output <file.png>] [--max <px>]" ["--id" "--process" "--title" "--seconds" "--fps" "--output" "--max"] window::clip, "several pictures over a few seconds, on one sheet";
+    "window watch" "--id|--process|--title <which>" ["--id" "--process" "--title"] window::watch, "show one live in the Window panel";
+    "window close" "" [] window::close, "empty the Window panel";
     "pr" "[list|refresh]" [] pulls::list, "the linked pull requests of this thread, read again with refresh";
     "pr link" "<url>" [] pulls::link, "attach a pull request; does not change GitHub";
     "pr unlink" "<url>" [] pulls::unlink, "detach one; does not change GitHub";
@@ -252,8 +258,11 @@ impl Boite {
     }
 }
 
+/// The families whose help is more than a line for each command.
+const HELPS: &[(&str, &str)] = &[("browser", browser::HELP), ("desktop", desktop::HELP), ("window", window::HELP)];
+
 pub fn run(typed: Vec<String>) -> ExitCode {
-    let answered = Args::read(browser::sort(typed)).and_then(|args| {
+    let answered = Args::read(desktop::sort(browser::sort(typed))).and_then(|args| {
         let json = args.has("--json");
         Ok((answer(args)?, json))
     });
@@ -274,8 +283,11 @@ fn answer(mut args: Args) -> Result<Said> {
         let text = help(args.words.get(1).map(String::as_str))?;
         return Said::new([text.clone()], &serde_json::json!({ "help": text }));
     }
-    if args.words[..] == ["browser", "help"] {
-        return Said::new([browser::HELP.into()], &serde_json::json!({ "help": browser::HELP }));
+    if let [family, word] = &args.words[..]
+        && word == "help"
+        && let Some((_, text)) = HELPS.iter().find(|(name, _)| name == family)
+    {
+        return Said::new([(*text).into()], &serde_json::json!({ "help": text }));
     }
     let (command, length) = find(&args.words)?;
     let usage = || format!("usage: boite {} {}", command.words, command.takes);

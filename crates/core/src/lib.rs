@@ -22,6 +22,7 @@ mod checkpoints;
 mod context;
 mod council;
 mod designs;
+mod desktop;
 mod devices;
 mod diagnostics;
 mod disk;
@@ -86,9 +87,11 @@ mod turns;
 pub mod update;
 mod usage;
 mod veil;
+mod waits;
 mod wakes;
 mod web;
 mod whips;
+mod windows;
 mod workflows;
 mod worktrees;
 
@@ -179,6 +182,8 @@ pub struct App {
     mcp: mcp::Mcp,
     remote_calls: mochis::remote::Calls,
     browsers: browser::Browsers,
+    windows: windows::Windows,
+    desktops: desktop::Desktops,
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
     update: update::Updates,
@@ -247,6 +252,8 @@ impl App {
             mcp: mcp::Mcp::default(),
             remote_calls: Mutex::default(),
             browsers: browser::Browsers::default(),
+            windows: windows::Windows::default(),
+            desktops: desktop::Desktops::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program),
             incoming: Mutex::default(),
@@ -258,9 +265,11 @@ impl App {
         let old = import.map(|import| import::Old::open(app, import)).transpose().map_err(error::Error::into_anyhow)?;
         providers::reload(app).map_err(error::Error::into_anyhow)?;
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        let survivors = desktop::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         let survivors = providers::updates::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         secrets::recover(app).map_err(error::Error::into_anyhow)?;
+        windows::recover(app).map_err(error::Error::into_anyhow)?;
         drafts::start(app).map_err(error::Error::into_anyhow)?;
         providers::tidy(app);
         providers::updates::start(app).map_err(error::Error::into_anyhow)?;
@@ -295,6 +304,7 @@ fn routes() -> Routes {
     browser::routes(&mut routes);
     council::routes(&mut routes);
     designs::routes(&mut routes);
+    desktop::routes(&mut routes);
     devices::routes(&mut routes);
     devices::tailscale::routes(&mut routes);
     diagnostics::routes(&mut routes);
@@ -334,6 +344,7 @@ fn routes() -> Routes {
     usage::routes(&mut routes);
     wakes::routes(&mut routes);
     whips::routes(&mut routes);
+    windows::routes(&mut routes);
     workflows::routes(&mut routes);
     worktrees::routes(&mut routes);
     routes

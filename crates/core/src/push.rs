@@ -30,6 +30,7 @@ use api::{
     secrets::SecretRequest,
     threads::Thread,
     turns::{Operation, Turn, TurnStatus},
+    windows,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use excerpt::excerpt;
@@ -159,6 +160,12 @@ pub fn question(tx: &mut Tx, asked: &Question) -> Result<()> {
 /// Only that somebody is wanted.
 pub fn secret(tx: &mut Tx, asked: &SecretRequest) -> Result<()> {
     request(tx, asked.thread_id, asked.id.to_string(), "", Kind::Questions)
+}
+
+/// An agent wants to look at the window of a program.
+pub fn capture(tx: &mut Tx, thread: ThreadId, asked: &windows::Ask) -> Result<()> {
+    let what = format!("Wants to capture {}", asked.process);
+    request(tx, thread, asked.request_id.to_string(), &what, Kind::Approvals)
 }
 
 fn kind(asked: &Question) -> Kind {

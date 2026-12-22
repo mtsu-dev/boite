@@ -6,14 +6,14 @@
 use super::{family, refuse_busy, row, shown};
 use crate::{
     artifacts::previews,
-    asks, attachments, browser, checkpoints, council,
+    asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
     goals, incognito, messages, secrets,
     settings::settings,
     store::{Tx, View},
     terminals,
     timers::{self, Timer},
-    turns, usage, workflows, worktrees,
+    turns, usage, windows, workflows, worktrees,
 };
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
@@ -64,6 +64,8 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             secrets::conversation_over(tx, id)?;
             previews::close_all(tx, id);
             browser::close_all(tx, id);
+            windows::close_all(tx, id)?;
+            desktop::close_all(tx, id)?;
         }
     } else {
         turns::read_letters(tx, thread_id)?;
@@ -107,6 +109,8 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         terminals::close_all(tx, id);
         previews::close_all(tx, id);
         browser::close_all(tx, id);
+        windows::close_all(tx, id)?;
+        desktop::close_all(tx, id)?;
         // Or it would leave again the moment it comes back.
         let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };
         if incognito {

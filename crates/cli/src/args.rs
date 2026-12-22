@@ -97,6 +97,13 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--see", true),
     ("--note", true),
     ("--instructions", true),
+    ("--id", true),
+    ("--process", true),
+    ("--output", true),
+    ("--max", true),
+    ("--crop", true),
+    ("--seconds", true),
+    ("--fps", true),
 ];
 /// Those that say how to answer and for whom: every command takes them.
 const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];

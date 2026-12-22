@@ -1,0 +1,27 @@
+boite desktop <command> [args]   backend: agent-desktop
+  status                         this conversation's desktop, its apps, and what
+                                 the machine lacks to start one
+  start [--size WxH]             start it (1280x800 by default; the size is for
+                                 Linux); run starts it too
+  run <program> [args...]        start a GUI app on it, in the current folder; it
+                                 outlives the turn, its output goes to a log file
+  env                            Linux: export lines for one command of yours, in a
+                                 subshell: (eval "$(boite desktop env)"; bun test)
+  stop                           stop the desktop and every app on it
+  <agent-desktop command>        anything else runs agent-desktop on the desktop:
+    list-apps                              the names --app takes, not always the program's
+    snapshot --app <name> -i --compact     the accessibility tree with @refs
+    click @ref | type @ref "text" | press ctrl+s | set-value @ref "v"
+    type --headed @ref "text"              Linux: real keys, safe on this private display,
+                                           for a web field with no text action of its own
+    find --role button --name Save | wait --text Done
+    screenshot --app <name> shot.png       then boite attach shot.png, from this folder
+    skills get desktop                     agent-desktop's own guide, in boite desktop words
+Linux: Xvfb in memory, openbox, its own D-Bus and accessibility bus; nothing
+reaches the user's screen, keyboard or speakers. Windows: a hidden desktop of
+the user's session, which no screen shows. There, input is semantic only: no
+--headed, press, type, focus, clipboard or notifications, since those are the
+user's; use set-value and click. macOS has none yet. Refs come from the last
+snapshot. Boite installs agent-desktop itself the first time. Archiving the
+conversation stops the desktop. --json, --thread and --data-dir go before the
+command.

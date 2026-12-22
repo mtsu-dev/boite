@@ -18,6 +18,7 @@ use crate::{
     router::{Ctx, Routes},
     store::Tx,
     timers::{self, Timer},
+    waits::Waits,
 };
 use api::{
     RequestId, ThreadId, Time, TurnId,
@@ -32,7 +33,6 @@ use mask::Known;
 use parking_lot::Mutex;
 use pastes::Paste;
 use std::{collections::HashMap, sync::Arc, time::Duration};
-use tokio::sync::Notify;
 use uses::Value;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -44,10 +44,8 @@ pub struct Secrets {
     pub known: Known,
     keys: Mutex<HashMap<SecretRef, Lent>>,
     pastes: Mutex<HashMap<SecretRef, Paste>>,
-    /// The cards that agents wait for: each as often as somebody does.
-    waiting: Mutex<Vec<RequestId>>,
-    /// Rung when a card closes.
-    closed: Notify,
+    /// The agents that wait for a card.
+    cards: Waits,
 }
 
 /// A value, and what everybody may know of it.

@@ -10,7 +10,7 @@ use crate::{
 };
 use api::{
     Json, ThreadId, TurnId,
-    messages::{File, Part, Text},
+    messages::{Artifact, File, Part, Text},
 };
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, LinkType, Parser, Tag};
@@ -61,11 +61,8 @@ fn publish(app: &'static App, turn: TurnId) -> Result<()> {
         }
         room -= file.bytes();
         shown.push(source.clone());
-        let mut part = artifact(file, name, Some(source), mime);
-        if let Part::Artifact(artifact) = &mut part {
-            artifact.answer_paths = paths;
-        }
-        app.write(|tx| say(tx, thread, turn, &[part]).map(drop))?;
+        let shown = Artifact { answer_paths: paths, ..artifact(file, name, Some(source), mime) };
+        app.write(|tx| say(tx, thread, turn, &[Part::Artifact(shown)]).map(drop))?;
     }
     Ok(())
 }

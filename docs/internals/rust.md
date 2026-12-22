@@ -118,6 +118,7 @@ counted. What is sent, and how a person turns it off, is in
 | The gateway of the person (`gateway/`) | while it is on | `gateway`, `gateway.allowedBaseUrls` |
 | Notifications of a device (`push.rs`) | when a turn ends, for a device that asked | `network.push` |
 | Machines of the group (`group/`, `server/relay.rs`) | while there is a group | `network.groups` |
+| `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
 
@@ -547,6 +548,36 @@ serves is read, and nothing is served yet.
   conversation runs. It takes no processor, and wakes for the next action.
 - A download waits in `<data>/browser/downloads` under a name that says nothing,
   until it is copied out or an hour passed.
+
+## Windows and the desktop
+
+Two things that look alike and share nothing. `boite window` looks at the
+programs of the person. `boite desktop` gives a conversation a screen of its own.
+
+- What an agent may see of a window is decided in one place, `Rights` in
+  `core/src/windows/mod.rs`. An excluded program is never shown, whatever was
+  allowed. One that the project does not allow has no title, and a picture of it
+  waits for a person to answer a card. The answer counts for the project or once.
+- A card names the program and never a title. Once it is answered, everything is
+  checked again: a window that is another program's by then is refused.
+- A picture goes to a new `.png` in the conversation's folder or its project, and
+  to the conversation as a card. Neither its bytes nor a title is ever logged.
+- `host/src/os/*/view.rs` is the only code that touches a window, and it only
+  reads: Composite on X11, `PrintWindow` on Windows. A machine that cannot, such
+  as one on Wayland, answers why.
+- Nothing is captured until a client asks for a frame of the panel, and a picture
+  serves everybody who asks within 200 ms.
+- A desktop on Linux is Xvfb, a session bus and openbox, each started once the one
+  before says it is ready (`core/src/desktop/x11.rs`). The bus starts one service,
+  the accessibility bus, when a program asks for it. On Windows the desktop is a
+  hidden one, which `boite desktop-hold` keeps and `boite desktop-run` starts each
+  program on.
+- All of it runs in the host, so it outlives the core. The document
+  `desktop/<thread>` says what to take back. It goes in the change that archives
+  the conversation, and what it named ends right after. A core that crashed in
+  between finds children that no document names, and ends them.
+- `agent-desktop` is a program of somebody else: one release, checked against the
+  digest in `core/src/desktop/tool.rs`, in `<data>/tools`.
 
 ## Adding something
 

@@ -13,7 +13,7 @@ use crate::{
     error::{Error, Result, refuse},
     files, messages,
     router::{Ctx, Routes},
-    store::{Tx, View},
+    store::{Db, Tx, View},
     tickets::{self, Given},
 };
 use api::{
@@ -70,7 +70,7 @@ fn kept(app: &'static App, cwd: &Path, path: &str) -> Result<Part> {
         let (data, name) = (file.name(), Some(name));
         Part::File(File { mime_type, data, name, source: Some(source), outline: Outline::default() })
     } else {
-        artifact(file, name, Some(source), mime_type)
+        Part::Artifact(artifact(file, name, Some(source), mime_type))
     })
 }
 
@@ -94,8 +94,8 @@ fn copied(app: &'static App, cwd: &Path, path: &str, most: u64) -> Result<(Strin
     Ok((name, found.relative, mime.into(), file))
 }
 
-fn artifact(file: Stored, name: String, source: Option<String>, mime_type: String) -> Part {
-    Part::Artifact(Artifact {
+fn artifact(file: Stored, name: String, source: Option<String>, mime_type: String) -> Artifact {
+    Artifact {
         id: file.id,
         mime_type,
         name,
@@ -104,14 +104,24 @@ fn artifact(file: Stored, name: String, source: Option<String>, mime_type: Strin
         window_capture: None,
         view: None,
         outline: Outline { data_deferred: None, ..file.outline },
-    })
+    }
+}
+
+/// The private copy of the picture of a window.
+pub fn of_window(file: Stored, name: String) -> Artifact {
+    Artifact { window_capture: Some(true), ..artifact(file, name, None, "image/png".into()) }
 }
 
 /// Says something in the turn that runs, or in the last one.
-fn say_now(tx: &mut Tx, thread: ThreadId, parts: &[Part]) -> Result<Message> {
+pub fn say_now(tx: &mut Tx, thread: ThreadId, parts: &[Part]) -> Result<Message> {
+    let turn = last_turn(tx, thread)?;
+    say(tx, thread, turn, parts)
+}
+
+pub fn last_turn(db: &Db, thread: ThreadId) -> Result<TurnId> {
     let last = "SELECT id FROM turns WHERE thread = ?1 AND status <> 'queued' ORDER BY rowid DESC LIMIT 1";
-    match tx.one::<TurnId>(last, [thread])? {
-        Some(turn) => say(tx, thread, turn, parts),
+    match db.one::<TurnId>(last, [thread])? {
+        Some(turn) => Ok(turn),
         None => refuse!("Nothing was said in this conversation yet: there is no answer to add this to."),
     }
 }

@@ -19,7 +19,7 @@ use crate::{
 use api::{
     ThreadId,
     artifacts::{Address, CheckParams, Checked, Scheme, ViewParams, Viewed},
-    messages::{InlineView, Part},
+    messages::{Artifact, InlineView, Part},
 };
 use bytes::Bytes;
 use hyper::{
@@ -74,11 +74,9 @@ pub async fn view(ctx: Ctx, ViewParams { thread_id, path, title }: ViewParams) -
     };
     spawn_blocking(move || {
         let file = attachments::write(app, whole.as_bytes(), &name, MIME)?;
-        let mut part = artifact(file, name, view.source.clone(), MIME.into());
-        if let Part::Artifact(artifact) = &mut part {
-            artifact.view = Some(view);
-        }
-        let message = app.write(|tx| say_now(tx, thread_id, &[part]))?;
+        let page = artifact(file, name, view.source.clone(), MIME.into());
+        let page = Part::Artifact(Artifact { view: Some(view), ..page });
+        let message = app.write(|tx| say_now(tx, thread_id, &[page]))?;
         Ok(Viewed { message, checked: heights.is_some(), advice })
     })
     .await?

@@ -1,0 +1,200 @@
+//! The desktop of a conversation, with the real programs that make one.
+#![cfg(target_os = "linux")]
+
+use crate::{
+    core::{Core, Folder},
+    internet::Internet,
+};
+use api::{
+    ThreadId,
+    desktop::{Ran, Run, RunParams, Session, Start, StartParams, Status, Stop, Tool},
+    threads::{Archive, ArchiveParams, Thread, ThreadParams},
+};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+
+/// Whether this machine can make a desktop. A test that cannot run says so.
+fn is_here(more: &[&str]) -> bool {
+    // The last is not for a person to start, so it is seldom where programs are.
+    let away =
+        |name: &str| ["/usr/libexec", "/usr/lib/at-spi2-core"].iter().all(|to| !Path::new(to).join(name).is_file());
+    let is_missing = |name: &&&str| host::locate(name).is_none() && away(name);
+    let needed = ["Xvfb", "dbus-daemon", "openbox", "at-spi-bus-launcher"];
+    let missing = needed.iter().chain(more).find(is_missing);
+    if let Some(missing) = missing {
+        eprintln!("skipped: {missing} is not installed here");
+    }
+    missing.is_none()
+}
+
+async fn begun(folder: &Folder) -> (Core, Thread) {
+    // What a program of the person has, and one of an agent must not.
+    let person = [("DISPLAY", ":4242"), ("WAYLAND_DISPLAY", "wayland-of-the-person"), ("HOME_OF", "the person")];
+    let core = Core::start_with(folder, person.map(|(name, value)| (name, value.to_string()))).await;
+    let thread = core.thread(folder).await;
+    (core, thread)
+}
+
+fn asked(thread: &Thread, command: &[&str]) -> RunParams {
+    let command = command.iter().map(ToString::to_string).collect();
+    RunParams { thread_id: thread.id, command, cwd: thread.cwd.clone().into() }
+}
+
+async fn session(core: &Core, thread_id: ThreadId) -> Option<Session> {
+    core.call::<Status>(ThreadParams { thread_id }).await.session
+}
+
+async fn soon(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
+    for _ in 0..200 {
+        if is_so().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what}, not within 10 s");
+}
+
+fn runs(pid: u32) -> bool {
+    Path::new(&format!("/proc/{pid}")).exists()
+}
+
+fn desktops(folder: &Folder) -> usize {
+    fs::read_dir(folder.data().join("desktops")).map_or(0, Iterator::count)
+}
+
+#[tokio::test]
+async fn a_desktop_outlives_the_core_and_ends_with_its_conversation() {
+    if !is_here(&["xmessage"]) {
+        return;
+    }
+    let folder = Folder::new();
+    let (core, thread) = begun(&folder).await;
+    assert!(session(&core, thread.id).await.is_none());
+    let Ran { app, session: first } = core.call::<Run>(asked(&thread, &["xmessage", "It is there"])).await;
+    assert_eq!((app.exit_code, first.width, first.height), (None, 1280, 800));
+    assert!(runs(app.pid));
+
+    core.crash().await;
+    let core = Core::start(&folder).await;
+    let again = core.call::<Start>(StartParams { thread_id: thread.id, width: None, height: None }).await.session;
+    assert_eq!((&again.display, again.started_at), (&first.display, first.started_at), "it is the same one");
+    assert_eq!((again.apps[0].pid, again.apps[0].exit_code), (app.pid, None));
+
+    core.call::<Archive>(ArchiveParams { thread_id: thread.id, archived: None, only_if_idle: false }).await;
+    assert!(session(&core, thread.id).await.is_none());
+    soon("the program ends and the folder goes", async || !runs(app.pid) && desktops(&folder) == 0).await;
+    let refused = core.client.call::<Run>(&asked(&thread, &["xmessage", "Again"])).await.unwrap_err();
+    assert!(refused.message.contains("archived"), "{}", refused.message);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_program_on_it_reaches_nothing_of_the_person() {
+    if !is_here(&["xmessage"]) {
+        return;
+    }
+    let folder = Folder::new();
+    let (core, thread) = begun(&folder).await;
+    let Ran { app, session } = core.call::<Run>(asked(&thread, &["sh", "-c", "env; echo bad >&2; exit 3"])).await;
+    assert_eq!(app.exit_code, Some(3));
+    let said = fs::read_to_string(&app.log).unwrap();
+    let own = folder.data().join("desktops");
+    let has = |name: &str| said.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('=')).map(String::from);
+    assert_eq!(has("DISPLAY").as_ref(), Some(&session.display), "{said}");
+    assert_eq!((has("WAYLAND_DISPLAY"), has("HOME_OF").as_deref()), (None, Some("the person")));
+    for name in ["HOME", "XDG_RUNTIME_DIR", "XAUTHORITY"] {
+        assert!(has(name).is_some_and(|path| Path::new(&path).starts_with(&own)), "{name} in:\n{said}");
+    }
+    assert!(said.contains("bad\n"), "its errors are there too");
+    let key = fs::metadata(&session.env["XAUTHORITY"]).unwrap().permissions().mode();
+    assert_eq!(key & 0o777, 0o600);
+
+    // Without the key, another account of this machine is not let in.
+    let stranger = ["env", "XAUTHORITY=/dev/null", "xmessage", "Who is there"];
+    let Ran { app, .. } = core.call::<Run>(asked(&thread, &stranger)).await;
+    assert!(app.exit_code.is_some_and(|code| code != 0), "it was let in");
+    let missing = core.client.call::<Run>(&asked(&thread, &["no-such-program"])).await.unwrap_err();
+    assert!(missing.message.contains("no-such-program did not start"), "{}", missing.message);
+    assert!(core.call::<Stop>(ThreadParams { thread_id: thread.id }).await.stopped);
+    assert!(!core.call::<Stop>(ThreadParams { thread_id: thread.id }).await.stopped);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_desktop_that_loses_its_screen_is_none() {
+    if !is_here(&["xmessage"]) {
+        return;
+    }
+    let folder = Folder::new();
+    let (core, thread) = begun(&folder).await;
+    let Ran { app, session: first } = core.call::<Run>(asked(&thread, &["xmessage", "Until the end"])).await;
+    let screen = fs::read_dir("/proc").unwrap().find_map(|process| {
+        let process = process.ok()?;
+        let line = fs::read_to_string(process.path().join("cmdline")).ok()?;
+        let is_it = line.contains("-displayfd") && line.contains(&first.env["XAUTHORITY"]);
+        is_it.then(|| process.file_name().into_string().ok()?.parse().ok())?
+    });
+    // One that this test started, by its number.
+    let screen: i32 = screen.expect("the screen is a process");
+    std::process::Command::new("kill").arg(screen.to_string()).status().unwrap();
+    soon("the rest ends with it", async || {
+        session(&core, thread.id).await.is_none() && !runs(app.pid) && desktops(&folder) == 0
+    })
+    .await;
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_has_a_desktop_from_its_shell() {
+    if !is_here(&["xmessage", "dbus-send"]) {
+        return;
+    }
+    let folder = Folder::new();
+    let (mut core, thread) = begun(&folder).await;
+    // The bus of the desktop starts what programs ask how their windows are read.
+    let ping = "dbus-send --session --print-reply --dest=org.a11y.Bus / org.freedesktop.DBus.Peer.Ping";
+    let script = format!("eval \"$(boite desktop env)\"\n{ping} && xmessage -timeout 1 Hello\necho ended $?\n");
+    fs::write(Path::new(&thread.cwd).join("script"), script).unwrap();
+    let lines = [
+        "boite desktop",
+        "boite desktop snapshot",
+        "boite desktop start --size 640x480",
+        "boite desktop run xmessage It is there",
+        "sh script",
+        "boite desktop mcp",
+        "boite desktop stop",
+    ];
+    let prompt = lines.map(|line| format!("/run {line}")).join("\n");
+    let turn = core.prompt(thread.id, &prompt).await;
+    core.finished(turn.id).await;
+    let said = core.last_words(thread.id).await;
+    for expected in [
+        "backend: agent-desktop\ndesktop: not started\n",
+        "no desktop yet: boite desktop run <app>",
+        "640x480\napps: none\n",
+        "xmessage It is there: running as pid ",
+        "method return",
+        "ended 0\n",
+        "waits for a client",
+        "desktop stopped\n",
+    ] {
+        assert!(said.contains(expected), "{expected:?} is not in:\n{said}");
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_tool_that_is_not_the_one_we_know_is_not_installed() {
+    if !is_here(&[]) {
+        return;
+    }
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    internet.put("registry.npmjs.org/agent-desktop/-/agent-desktop-1.4.1.tgz", vec![0; 19_206_529]);
+    let core = Core::start_with(&folder, [("BOITE_WEB", internet.address.clone())]).await;
+    let thread = core.thread(&folder).await;
+    let refused = core.client.call::<Tool>(&ThreadParams { thread_id: thread.id }).await.unwrap_err();
+    assert!(refused.message.contains("its digest is another one"), "{}", refused.message);
+    assert_eq!(refused.code, api::code::UNAVAILABLE, "an agent may go on with one of its own");
+    let left: Vec<_> = fs::read_dir(folder.data().join("tools/agent-desktop")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+    core.stop().await;
+}

@@ -24,7 +24,6 @@ use api::{
 };
 use rusqlite::Params;
 use serde::{Deserialize, Serialize};
-use std::pin::pin;
 
 /// How long a card waits when its agent does not say, and the longest it may, in minutes.
 const PATIENCE: u32 = 10;
@@ -54,28 +53,10 @@ impl Row for Card {
 /// Opens a card, and waits until it closes. One that nobody waits for any more closes by itself.
 pub async fn ask(ctx: Ctx, asked: AskParams) -> Result<AskAnswer> {
     let app = ctx.app;
-    let mut left = pin!(app.hub.lock().departure(ctx.client));
+    let left = app.hub.lock().departure(ctx.client);
     let id = app.write(|tx| open(tx, asked))?;
-    app.secrets.waiting.lock().push(id);
-    let answer = loop {
-        let mut closed = pin!(app.secrets.closed.notified());
-        closed.as_mut().enable();
-        match app.read(|view| outcome(view, id)) {
-            Ok(None) => {}
-            answer => break answer,
-        }
-        tokio::select! {
-            () = closed => {}
-            () = &mut left => break Ok(None),
-        }
-    };
-    let is_last = {
-        let mut waiting = app.secrets.waiting.lock();
-        let own = waiting.iter().position(|card| *card == id);
-        own.map(|own| waiting.swap_remove(own));
-        !waiting.contains(&id)
-    };
-    if let Some(answer) = answer? {
+    let (answer, is_last) = app.secrets.cards.wait(app, id, left, |view| outcome(view, id)).await?;
+    if let Some(answer) = answer {
         return Ok(answer);
     }
     if is_last {
@@ -203,7 +184,7 @@ fn close(tx: &mut Tx, mut card: Card, now: CardStatus, held: Option<&SecretHeld>
     let SecretRequest { id: request_id, thread_id, .. } = card.request;
     tx.emit(&Resolved { request_id, thread_id, status: now, r#ref: own, lifetime: given });
     tx.put(&card)?;
-    tx.then(|app| app.secrets.closed.notify_waiters());
+    tx.then(|app| app.secrets.cards.ring());
     Ok(())
 }
 

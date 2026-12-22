@@ -38,6 +38,7 @@ pub mod context;
 pub mod core;
 pub mod council;
 pub mod designs;
+pub mod desktop;
 pub mod devices;
 pub mod files;
 pub mod gateway;
@@ -83,6 +84,7 @@ pub mod update;
 pub mod usage;
 pub mod wakes;
 pub mod whips;
+pub mod windows;
 pub mod workflows;
 pub mod worktrees;
 
