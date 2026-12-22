@@ -1,11 +1,12 @@
 """Makes the fonts of this folder from those of the Svelte interface: python make.py <packages/ui folder>
 
-Needs fonttools, brotli and skia-pathops. The text faces are its own, out of their woff2 wrapping. The icons are Lucide's
+Needs fonttools, brotli, skia-pathops and bun. The text faces are its own, out of their woff2 wrapping. The icons are Lucide's
 lines (ISC licence), drawn at the weight the interface gives them and named by letters of the private use area in the
-order of ICONS, which `icon` in src/theme.rs repeats.
+order of ICONS, which `icon` in src/theme.rs repeats. The marks of the providers follow at U+E100, a letter for each
+path of `provider-logos.ts` in the order of LOGOS, which src/logo.rs repeats with their colours.
 """
 
-import json, re, sys
+import json, re, subprocess, sys
 from pathlib import Path
 
 import pathops
@@ -16,10 +17,16 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
 
-ICONS = """arrow-left arrow-right plus panel-left-close panel-left-open chevron-right chevron-down chevron-up copy check
-rotate-ccw arrow-up arrow-down square square-terminal brain hand zap circle-exclamation-point x pencil git-fork
-git-pull-request git-merge git-pull-request-closed workflow file file-text file-pen search globe bot wrench triangle-exclamation-point
-shield-check shield-x file-diff flask-conical image""".split()
+ICONS = """arrow-left arrow-right plus panel-left-close panel-left-open chevron-right chevron-down chevron-up copy
+check rotate-ccw arrow-up arrow-down square square-terminal brain hand zap circle-exclamation-point x list-filter
+search folder-plus folder git-pull-request git-merge git-pull-request-closed pull-request-failed clock-3 pencil
+git-branch git-fork archive pin moon ellipsis sparkles trash bot check-check paperclip star refresh-cw at-sign
+square-slash folder-up hash inbox file-text lock-open play file-pen list-checks ban minimize-2 star-filled zap-filled workflow
+file globe wrench triangle-exclamation-point shield-check shield-x file-diff flask-conical image""".split()
+LOGOS = "claude codex opencode pi grok mistral openrouter".split()
+# A pull request whose checks fail says it with the exclamation mark of the wave, in the place of its second branch.
+OURS = {"pull-request-failed": [["circle", {"cx": "6", "cy": "6", "r": "3"}], ["path", {"d": "M6 9v12"}],
+                                ["path", {"d": "M17 4v9.5"}], ["path", {"d": "M17 19.4v.4"}]]}
 FACES = "Inter-latin Inter-latin-ext GeistMono-latin GeistMono-latin-ext GeistMono-rest NotoSansSymbols2-pictographs"
 WEIGHT, EM, BOX = 1.75, 1000, 24
 
@@ -52,21 +59,46 @@ def lines(kind, at):
 
 glyphs, scale = {".notdef": TTGlyphPen(None).glyph()}, EM / BOX
 for name in ICONS:
-    source = (ui / f"node_modules/@lucide/svelte/dist/icons/{name}.svelte").read_text()
-    shapes, _ = json.JSONDecoder().raw_decode(source.split('"node": ', 1)[1])
+    if not (shapes := OURS.get(name)):
+        source = (ui / f"node_modules/@lucide/svelte/dist/icons/{name.removesuffix('-filled')}.svelte").read_text()
+        shapes, _ = json.JSONDecoder().raw_decode(source.split('"node": ', 1)[1])
     path = pathops.Path()
     for kind, at in shapes:
         parse_path(lines(kind, at), path.getPen())
+    inside = pathops.Path(path)
     path.stroke(WEIGHT, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+    if name.endswith("-filled"):
+        path = pathops.op(path, inside, pathops.PathOp.UNION)
     path.convertConicsToQuads()
     path.simplify()
     pen = TTGlyphPen(None)
     path.draw(TransformPen(Cu2QuPen(pen, 1, reverse_direction=True), (scale, 0, 0, -scale, 0, EM)))
     glyphs[name] = pen.glyph()
 
+read = f"""import {{ providerLogoOf }} from '{ui.resolve()}/src/lib/provider-logos.ts';
+console.log(JSON.stringify({json.dumps(LOGOS)}.map((id) => providerLogoOf(id))));"""
+logos = json.loads(subprocess.run(["bun", "-e", read], check=True, capture_output=True, text=True).stdout)
+marks = []
+for name, logo in zip(LOGOS, logos):
+    left, top, width, height = map(float, logo["viewBox"].split())
+    scale = EM / max(width, height)
+    # In the middle of its square, as an `svg` puts what is not one.
+    by = ((EM - width * scale) / 2 - left * scale, EM - (EM - height * scale) / 2 + top * scale)
+    for number, shape in enumerate(logo["paths"]):
+        path = pathops.Path()
+        parse_path(shape["d"], path.getPen())
+        path.fillType = pathops.FillType.EVEN_ODD if shape.get("evenOdd") else pathops.FillType.WINDING
+        path.convertConicsToQuads()
+        path.simplify()
+        pen = TTGlyphPen(None)
+        path.draw(TransformPen(Cu2QuPen(pen, 1, reverse_direction=True), (scale, 0, 0, -scale, *by)))
+        glyphs[f"{name}-{number}"] = pen.glyph()
+        marks.append(f"{name}-{number}")
+
 font = FontBuilder(EM, isTTF=True)
 font.setupGlyphOrder(list(glyphs))
-font.setupCharacterMap({0xE000 + number: name for number, name in enumerate(ICONS)})
+letters = [(0xE000, ICONS), (0xE100, marks)]
+font.setupCharacterMap({first + number: name for first, names in letters for number, name in enumerate(names)})
 font.setupGlyf(glyphs)
 # A reader moves each glyph to its left bearing: without it, every icon starts at the edge of its square.
 font.setupHorizontalMetrics({name: (EM, getattr(glyph, 'xMin', 0)) for name, glyph in font.font['glyf'].glyphs.items()})

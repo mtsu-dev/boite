@@ -100,8 +100,8 @@ pub fn subject(call: &Tool) -> Option<&str> {
 
 /// What a call is about, with the name of its tool unless it is a command.
 pub fn title(call: &Tool) -> String {
-    match (call.deed, subject(call)) {
-        (Some(Deed::Command), Some(line)) => line.into(),
+    match (deed(call), subject(call)) {
+        (Deed::Command, Some(line)) => line.into(),
         (_, Some(line)) => format!("{} {line}", call.name),
         (_, None) => call.name.clone(),
     }

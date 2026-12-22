@@ -179,9 +179,9 @@ fn lay(set: &Setter, tile: &Tile, place: Rect, turn: TurnId, sheet: &mut Sheet) 
         Tile::Pull(pull) => {
             ground(&pull.title, Order::Visit(pull.url.clone()));
             let sign = match pull.state {
-                PullState::Open => (icon::PULL, theme.success),
-                PullState::Merged => (icon::MERGED, theme.accent),
-                PullState::Closed => (icon::CLOSED, theme.danger),
+                PullState::Open => (icon::PULL_OPEN, theme.success),
+                PullState::Merged => (icon::PULL_MERGED, theme.accent),
+                PullState::Closed => (icon::PULL_CLOSED, theme.danger),
             };
             (sign, format!("#{}", pull.number), (pull.title.clone(), theme.foreground))
         }

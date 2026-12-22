@@ -3,21 +3,35 @@
 use crate::{
     app::Order,
     sheet::{Look, Setter, Sheet, meta},
+    store::Request,
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     tool,
+    words::Words,
 };
 use api::{
     messages::{Decision, Tool},
-    permissions::Permission,
-    questions::Question,
+    permissions::{self, Permission},
+    questions::{Question, SkipParams},
 };
 use egui::{Align2, Color32, CornerRadius, Rect, Vec2, pos2, vec2};
+
+/// The call an agent waits to make, in a line.
+pub fn call(asked: &Permission) -> String {
+    tool::title(&Tool { name: asked.tool_name.clone(), input: asked.input.clone(), ..Tool::default() })
+}
+
+/// What a person is asked, in a line.
+pub fn about(words: &Words, asked: &Request) -> String {
+    match asked {
+        Request::Question(asked) => words.answer_what(&asked.text),
+        Request::Permission(asked) => words.allow_what(&call(asked)),
+    }
+}
 
 /// The call an agent waits to make, and the answers to it.
 pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
     let theme = set.theme;
-    let call = Tool { name: asked.tool_name.clone(), input: asked.input.clone(), ..Tool::default() };
-    let command = set.text(tool::title(&call), Theme::text(Face::Mono, TEXT_META, theme.foreground), width - 48.0);
+    let command = set.text(call(asked), Theme::text(Face::Mono, TEXT_META, theme.foreground), width - 48.0);
     let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, command.size().y + 116.0));
     let foot = ground.bottom() - 47.0;
 
@@ -51,7 +65,8 @@ pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
         (set.words.always_allow, Look::Outline, Decision::Allow, true),
         (set.words.deny, Look::Outline, Decision::Deny, false),
     ] {
-        right = sheet.button(set, right, middle, name, look, Order::Decide(asked.id, decision, always)) - 8.0;
+        let answer = permissions::AnswerParams { request_id: asked.id, decision, always };
+        right = sheet.button(set, right, middle, name, look, Order::Decide(answer)) - 8.0;
     }
     sheet
 }
@@ -64,7 +79,7 @@ pub fn question(set: &Setter, asked: &Question, picked: &[String], width: f32) -
     sheet.fill(Rect::from_center_size(pos2(22.0, 26.0), Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
     let mut top = 14.0 + title.size().y;
     sheet.text(pos2(38.0, 14.0), title);
-    for option in &asked.options {
+    for (number, option) in asked.options.iter().enumerate() {
         let on = picked.contains(&option.id);
         let label = set.line(&option.label, Theme::text(Face::Text, TEXT_BODY, theme.foreground), width - 80.0);
         let about = option
@@ -76,17 +91,21 @@ pub fn question(set: &Setter, asked: &Question, picked: &[String], width: f32) -
         if on {
             sheet.fill(row, RADIUS_MD, theme.accent_soft, theme.accent_edge);
         }
-        sheet.press(row, &option.label, Look::Bare, Order::Pick(asked.id, option.id.clone()));
-        let mark = Rect::from_center_size(pos2(32.0, row.top() + 17.0), Vec2::splat(14.0));
-        let corner = if asked.multiple { 4 } else { 7 };
-        sheet.fill(mark, corner, if on { theme.accent } else { Color32::TRANSPARENT }, theme.edge);
-        sheet.mark(Align2::LEFT_CENTER, pos2(50.0, row.top() + 17.0), label);
+        sheet.press(row, &option.label, Look::Bare, Order::Pick(option.id.clone()));
+        // The key that chooses it.
+        let key = Rect::from_center_size(pos2(34.0, row.top() + 17.0), Vec2::splat(22.0));
+        let (ground, ink) = if on { (theme.accent, theme.accent_ink) } else { (theme.surface_2, theme.subtle) };
+        sheet.fill(key, RADIUS_SM, ground, if on { theme.accent } else { theme.edge });
+        let digit = set.line((number + 1).to_string(), Theme::text(Face::Title, TEXT_META, ink), f32::INFINITY);
+        sheet.mark(Align2::CENTER_CENTER, key.center(), digit);
+        sheet.mark(Align2::LEFT_CENTER, pos2(56.0, row.top() + 17.0), label);
         if let Some(about) = about {
-            sheet.mark(Align2::LEFT_TOP, pos2(50.0, row.top() + 28.0), about);
+            sheet.mark(Align2::LEFT_TOP, pos2(56.0, row.top() + 28.0), about);
         }
         top = row.bottom();
     }
-    sheet.button(set, width - 14.0, top + 29.0, set.words.skip, Look::Outline, Order::Skip(asked.id));
+    let skip = Order::Skip(SkipParams { thread_id: asked.thread_id, question_id: asked.id });
+    sheet.button(set, width - 14.0, top + 29.0, set.words.skip, Look::Outline, skip);
     let line = Rect::from_min_size(pos2(14.0, top + 60.0), vec2(width - 28.0, 1.0));
     sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
     sheet

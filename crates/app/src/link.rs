@@ -10,7 +10,10 @@ use std::{
     collections::HashMap,
     env, fs,
     path::PathBuf,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
     thread,
     time::Duration,
 };
@@ -26,6 +29,7 @@ const LATE: Duration = Duration::from_secs(5);
 pub struct Link {
     asks: UnboundedSender<Ask>,
     pub news: Receiver<News>,
+    told: Teller,
 }
 
 struct Ask {
@@ -46,13 +50,14 @@ struct Record {
 
 impl Link {
     /// `wake` is called after each piece of news.
-    pub fn new(folder: PathBuf, wake: impl Fn() + Send + 'static) -> Result<Self> {
+    pub fn new(folder: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let (asks, asked) = unbounded_channel();
         let (tell, news) = channel();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        let told = Teller { tell, wake: Box::new(wake) };
-        thread::Builder::new().name("link".into()).spawn(move || runtime.block_on(run(folder, asked, told)))?;
-        Ok(Self { asks, news })
+        let told = Teller { tell, wake: Arc::new(wake) };
+        let tells = told.clone();
+        thread::Builder::new().name("link".into()).spawn(move || runtime.block_on(run(folder, asked, tells)))?;
+        Ok(Self { asks, news, told })
     }
 
     /// Asks the core for something. What `then` makes of the answer comes with the rest of the news.
@@ -68,11 +73,18 @@ impl Link {
             then: Box::new(move |told| then(told.and_then(Told::answer::<M>))),
         });
     }
+
+    /// Does what takes a while away from the window. What it gives comes with the rest of the news.
+    pub fn aside(&self, job: impl FnOnce() -> News + Send + 'static) {
+        let told = self.told.clone();
+        thread::spawn(move || told.tell(job()));
+    }
 }
 
+#[derive(Clone)]
 struct Teller {
     tell: Sender<News>,
-    wake: Box<dyn Fn() + Send>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Teller {
@@ -86,8 +98,8 @@ impl Teller {
 async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller) {
     let mut wait = SOON;
     loop {
-        if let Ok((client, events)) = connect(&folder).await {
-            news.tell(News::Connected);
+        if let Ok((client, machine, events)) = connect(&folder).await {
+            news.tell(News::Connected(machine));
             if talk(&client, events, &mut asks, &news).await.is_none() {
                 return;
             }
@@ -108,11 +120,12 @@ async fn run(folder: PathBuf, mut asks: UnboundedReceiver<Ask>, news: Teller) {
     }
 }
 
-async fn connect(folder: &std::path::Path) -> Result<(Client, Events)> {
+/// The connection, with the name of the machine it goes to.
+async fn connect(folder: &std::path::Path) -> Result<(Client, String, Events)> {
     let record: Record = serde_json::from_slice(&fs::read(folder.join("core.json"))?)?;
     let url = format!("http://{}:{}", record.host, record.port);
-    let (client, _, events) = Client::connect(&url, &record.token, "app").await?;
-    Ok((client, events))
+    let (client, welcome, events) = Client::connect(&url, &record.token, "app").await?;
+    Ok((client, welcome.core.hostname, events))
 }
 
 /// Until the connection ends, or `None` when the window does.

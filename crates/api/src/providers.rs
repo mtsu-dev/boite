@@ -118,6 +118,9 @@ pub struct Provider {
     pub available: bool,
     pub enabled: bool,
     pub models: Vec<Model>,
+    /// It has models that need no account.
+    #[serde(default, skip_serializing_if = "none")]
+    pub sign_in_optional: Option<bool>,
 }
 
 /// A model an agent offers, from its provider's file or from the agent itself.

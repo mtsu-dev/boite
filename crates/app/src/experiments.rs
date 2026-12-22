@@ -7,9 +7,9 @@ use crate::{
 };
 use egui::{Align2, Context, Frame, Id, Modal, Pos2, Rect, Role, Sense, Ui, Vec2, WidgetInfo, pos2, vec2};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs, path::Path};
+use serde_json::Value;
+use std::collections::HashSet;
 
-const FILE: &str = "experiments.json";
 const WIDE: f32 = 460.0;
 const ROW: f32 = 68.0;
 
@@ -23,27 +23,26 @@ pub enum Experiment {
 }
 
 /// Those that are on.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Vec<Value>")]
 pub struct Experiments(HashSet<Experiment>);
 
-impl Experiments {
+impl From<Vec<Value>> for Experiments {
     /// As the person left them. One that this build no longer has is not on.
-    pub fn read(folder: &Path) -> Self {
-        let kept = fs::read(folder.join(FILE)).unwrap_or_default();
-        let kept: Vec<serde_json::Value> = serde_json::from_slice(&kept).unwrap_or_default();
+    fn from(kept: Vec<Value>) -> Self {
         Self(kept.into_iter().filter_map(|name| serde_json::from_value(name).ok()).collect())
     }
+}
 
+impl Experiments {
     pub fn is_on(&self, one: Experiment) -> bool {
         self.0.contains(&one)
     }
 
-    pub fn turn(&mut self, one: Experiment, folder: &Path) -> anyhow::Result<()> {
+    pub fn flip(&mut self, one: Experiment) {
         if !self.0.remove(&one) {
             self.0.insert(one);
         }
-        Ok(fs::write(folder.join(FILE), serde_json::to_vec(self)?)?)
     }
 
     /// The list of them, each with its switch. Says whether it stays.
@@ -96,15 +95,12 @@ mod tests {
 
     #[test]
     fn what_was_switched_on_is_on_the_next_time() {
-        let folder = std::env::temp_dir().join(format!("boite-experiments-{}", api::ThreadId::new()));
-        fs::create_dir_all(&folder).expect("a folder of its own");
-        let mut kept = Experiments::read(&folder);
+        let mut kept = Experiments::default();
         assert!(!kept.is_on(Experiment::Wave), "nothing is on at first");
-        kept.turn(Experiment::Wave, &folder).expect("a file it can write");
-        assert_eq!(Experiments::read(&folder), kept);
-        fs::write(folder.join(FILE), r#"["score", "gone"]"#).expect("a file it can write");
-        kept = Experiments::read(&folder);
+        kept.flip(Experiment::Wave);
+        let read = |text: &str| serde_json::from_str::<Experiments>(text).expect("a list of names");
+        assert!(read(&serde_json::to_string(&kept).expect("a list")) == kept);
+        let kept = read(r#"["score", "gone"]"#);
         assert!(kept.is_on(Experiment::Score) && !kept.is_on(Experiment::Wave));
-        fs::remove_dir_all(&folder).expect("its folder");
     }
 }

@@ -1,0 +1,102 @@
+//! What a person sees of the work of agents, and does about it.
+
+use super::Core;
+use app::App;
+use egui::{Key, Modifiers, accesskit::Role};
+use egui_kittest::{Harness, kittest::Queryable};
+
+#[test]
+fn a_person_opens_what_an_agent_did() {
+    let Some(core) = Core::start("runs") else { return };
+    core.conversation("Two commands", "/tool one\n/tool two\nBoth are done");
+    let mut window = core.window();
+    window.click("Two commands");
+    window.see("Worked for");
+    assert!(window.harness.query_by_label_contains("echo one").is_none(), "nothing is open at first");
+    window.press("Ran 2 commands");
+    assert!(window.harness.query_by_label_contains("$ echo one").is_none(), "a step is only its line");
+    window.click("echo one");
+    window.see("$ echo one");
+    window.press("Ran 2 commands");
+    window.until("the end of the steps", |window| window.query_all_by_label_contains("echo one").next().is_none());
+}
+
+#[test]
+fn a_person_looks_into_the_wave_of_a_turn() {
+    let Some(core) = Core::start("wave") else { return };
+    core.conversation("Two commands", "/tool one\n/tool two\nBoth are done");
+    let mut window = core.window();
+    window.click("Two commands");
+    window.see("Worked for");
+    window.switch("Wave");
+    // The arrows go over the steps of the wave, from its end, and Enter opens the one they are on.
+    let wave = |window: &Harness<App>| window.get_by_role_and_label(Role::Slider, "The work of this turn").value();
+    window.harness.get_by_role_and_label(Role::Slider, "The work of this turn").focus();
+    window.harness.step();
+    for _ in 0..4 {
+        if wave(&window.harness).as_deref() == Some("echo two") {
+            break;
+        }
+        window.key(Modifiers::NONE, Key::ArrowLeft);
+    }
+    assert_eq!(wave(&window.harness).as_deref(), Some("echo two"));
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("$ echo two");
+    window.press("Fold");
+    window.until("the end of the steps", |window| window.query_by_label_contains("$ echo two").is_none());
+    // Once something else was asked it is a sign, that opens as its wave and then as its steps.
+    window.ask("What else?");
+    window.press("Show the wave of this turn");
+    window.press("Show the steps");
+    window.see("echo one");
+}
+
+#[test]
+fn a_person_takes_a_prompt_back_and_forks() {
+    let Some(core) = Core::start("back") else { return };
+    core.conversation("Take it back", "The first words");
+    let mut window = core.window();
+    window.click("Take it back");
+    window.gone("Stop");
+    window.click("Fork from here");
+    // The copy opens by itself, and has the same button: that of the first conversation goes before.
+    window.gone("Edit and send again from here");
+    window.see("Take it back (fork)");
+    window.click("Edit and send again from here");
+    window.until("the prompt in the field", |window| {
+        window.get_by_role(Role::MultilineTextInput).value().is_some_and(|text| text.contains("The first words"))
+    });
+}
+
+#[test]
+fn a_person_follows_a_team() {
+    let Some(core) = Core::start("team") else { return };
+    core.conversation("Count the bikes", "/run boite delegate spawn Count_the_station --title Station\nI wait for it");
+    let mut window = core.window();
+    window.click("Count the bikes");
+    // It is done, its letter came, and its card stays where it was given the work.
+    window.see("Received from Station");
+    window.until("the end of both turns", |window| window.query_all_by_label_contains("Worked for").count() == 2);
+    // What was said since then pushed the card up.
+    window.key(Modifiers::NONE, Key::PageUp);
+    window.click("1 subagent");
+    window.click("Station");
+    window.gone("Received from Station");
+    window.see("Count_the_station");
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    window.click("Received from Station");
+    window.gone("Received from Station");
+}
+
+#[test]
+fn a_person_reads_the_score_of_a_team() {
+    let Some(core) = Core::start("score") else { return };
+    core.conversation("Count the bikes", "/run boite delegate spawn /ask now? --title Station\nI wait for it");
+    let mut window = core.window();
+    window.click("Count the bikes");
+    window.see("1 subagent");
+    window.switch("Score");
+    window.press("Open the score");
+    window.press("Station");
+    window.see("Given by");
+}

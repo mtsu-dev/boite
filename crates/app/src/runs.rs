@@ -139,8 +139,8 @@ impl Step<'_> {
         match self.call().map(tool::deed) {
             None => icon::BRAIN,
             Some(Deed::Command) => icon::TERMINAL,
-            Some(Deed::Read) => icon::TEXT,
-            Some(Deed::Edit) => icon::PEN,
+            Some(Deed::Read) => icon::FILE_TEXT,
+            Some(Deed::Edit) => icon::FILE_PEN,
             Some(Deed::Search) => icon::SEARCH,
             Some(Deed::Web) => icon::GLOBE,
             Some(Deed::Agent) => icon::BOT,

@@ -99,19 +99,8 @@ impl Picture {
         }
     }
 
-    /// Decodes what came: this runs on the thread that talks to the core.
     fn came(self, answer: Result<String, Problem>) -> News {
-        let decode = |data: String| {
-            // An address has its bytes after a comma.
-            let bytes = BASE64_STANDARD.decode(data.rsplit(',').next()?).ok()?;
-            let image = image::load_from_memory(&bytes).ok()?;
-            let large = image.width().max(image.height()) > self.side;
-            let image =
-                if large { image.resize(self.side, self.side, FilterType::Triangle) } else { image }.into_rgba8();
-            let size = [image.width() as usize, image.height() as usize];
-            Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
-        };
-        News::Picture(self, answer.ok().and_then(decode))
+        News::Picture(self, answer.ok().and_then(|data| decode(&data, self.side)))
     }
 
     /// Keeps one that came, unless nothing shows it any more.
@@ -135,6 +124,17 @@ impl Picture {
         });
         (!shown.should_close() && !shown.inner.1, shown.inner.0)
     }
+}
+
+/// Decodes what came, no larger than this: it runs on the thread that talks to the core.
+pub fn decode(data: &str, side: u32) -> Option<ColorImage> {
+    // An address has its bytes after a comma.
+    let bytes = BASE64_STANDARD.decode(data.rsplit(',').next()?).ok()?;
+    let image = image::load_from_memory(&bytes).ok()?;
+    let large = image.width().max(image.height()) > side;
+    let image = if large { image.resize(side, side, FilterType::Triangle) } else { image }.into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
 }
 
 /// Lets go of what is no longer on screen.

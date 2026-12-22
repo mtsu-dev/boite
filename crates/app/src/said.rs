@@ -5,23 +5,23 @@
 use crate::{
     agents,
     app::{Order, Shown},
-    asks,
-    files::file,
-    mail, markdown,
+    asks, mail, markdown,
     runs::{self, Fold, Piece},
     sheet::{Look, Setter, Sheet, extent, meta},
-    store::{Conversation, Message, Store},
+    shown::file,
+    store::{Conversation, Message, Request, Store},
     team::Team,
     theme::{Face, LEADING_READING, RADIUS_BUBBLE, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_READING, Theme, icon},
     tiles::{self, tiles},
+    times::local,
     tool,
-    words::local,
 };
 use api::{
     Time,
+    branches::{ForkParams, PointParams},
     messages::{Part, Role},
     threads::Thread,
-    turns::{Turn, TurnStatus},
+    turns::{ResumeParams, Turn, TurnStatus},
 };
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Vec2, pos2, vec2};
 use std::{
@@ -360,7 +360,8 @@ fn foot(scene: &Scene, message: &Message, turn: Option<&Turn>, at: Pos2, ends: b
     let words = words.collect::<Vec<_>>().join("\n\n");
     let copy = (!words.is_empty()).then_some((icon::COPY, set.words.copy, Order::Copy(words)));
     let again = ends.then_some((icon::AGAIN, set.words.again, Order::Again(message.head.turn_id)));
-    let fork = Some((icon::FORK, set.words.fork, Order::Fork(message.head.id)));
+    let point = PointParams { thread_id: message.head.thread_id, message_id: message.head.id };
+    let fork = Some((icon::FORK, set.words.fork, Order::Fork(ForkParams { point, worktree: false })));
     for (mark, name, order) in [copy, again, fork].into_iter().flatten() {
         more.tool(set, pos2(left, at.y), mark, name, order);
         left += 32.0;
@@ -396,7 +397,14 @@ fn wrong(scene: &Scene, message: &Message, why: &str) -> Sheet {
     if resumes {
         let name = meta(set, set.words.resume, theme.muted);
         let button = Rect::from_min_size(pos2(right, 6.0), vec2(name.size().x + 42.0, 26.0));
-        sheet.press(button, set.words.resume, Look::Outline, Order::Resume(message.head.turn_id));
+        let resume = ResumeParams {
+            thread_id: open.thread,
+            turn_id: message.head.turn_id,
+            model: None,
+            effort: None,
+            expected_selection_version: None,
+        };
+        sheet.press(button, set.words.resume, Look::Outline, Order::Resume(resume));
         let mark = set.icon(icon::AGAIN, 13.0, theme.muted);
         sheet.mark(Align2::CENTER_CENTER, button.left_center() + vec2(18.0, 0.0), mark);
         sheet.mark(Align2::LEFT_CENTER, button.left_center() + vec2(31.0, 0.0), name);
@@ -407,7 +415,7 @@ fn wrong(scene: &Scene, message: &Message, why: &str) -> Sheet {
 /// What follows the last message: those at work, since when the turn goes on, what waits on the person, and what they
 /// took back. `phase` is what an agent that does nothing yet is at.
 pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
-    let Scene { set, open, width, .. } = *scene;
+    let Scene { set, store, open, width, .. } = *scene;
     let mut sheet = Sheet::default();
     let began = scene.team.and_then(|team| Some((team, agents::at(team)?)));
     if let Some((team, at)) = began
@@ -428,7 +436,9 @@ pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
         sheet.clock(set, Align2::LEFT_CENTER, pos2(right, middle), from, false);
         sheet.size.y += GAP;
     }
-    for asked in &open.permissions {
+    // The one that was asked first is on top.
+    for asked in store.requests.iter().rev().filter(|asked| store.root(asked.thread()) == open.thread) {
+        let Request::Permission(asked) = asked else { continue };
         let top = sheet.size.y;
         sheet.place(&asks::permission(set, asked, width), vec2(0.0, top));
         sheet.size.y += 12.0;

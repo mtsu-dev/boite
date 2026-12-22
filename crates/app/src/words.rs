@@ -1,15 +1,13 @@
 //! What the window says, in the words of `packages/ui/src/lib/strings`.
 
-use crate::{experiments::Experiment, team::State, wave::Kind};
+use crate::{experiments::Experiment, wave::Kind};
 use api::{
     steps::Deed,
     threads::{PermissionMode, Phase},
-    turns::TurnStatus,
 };
-use chrono::{DateTime, Datelike, Days, Local};
 
 pub struct Words {
-    french: bool,
+    pub(crate) french: bool,
     pub done: &'static str,
     pub failed: &'static str,
     pub needs_you: &'static str,
@@ -60,6 +58,93 @@ pub struct Words {
     pub prompt_before: &'static str,
     pub prompt_next: &'static str,
     pub compacted: &'static str,
+    pub display: &'static str,
+    pub projects: &'static str,
+    pub recent: &'static str,
+    pub group_working: &'static str,
+    pub group_idle: &'static str,
+    pub show_done: &'static str,
+    pub add_project: &'static str,
+    pub rename: &'static str,
+    pub pin: &'static str,
+    pub unpin: &'static str,
+    pub snooze: &'static str,
+    pub in_an_hour: &'static str,
+    pub this_evening: &'static str,
+    pub tomorrow: &'static str,
+    pub next_week: &'static str,
+    pub mark_done: &'static str,
+    pub archive: &'static str,
+    pub restore: &'static str,
+    pub archive_project: &'static str,
+    pub copy_path: &'static str,
+    pub copy_branch: &'static str,
+    pub fork_whole: &'static str,
+    pub actions: &'static str,
+    pub folder_gone: &'static str,
+    pub choose_folder: &'static str,
+    pub cancel: &'static str,
+    pub folder_path: &'static str,
+    pub folder_above: &'static str,
+    pub retitle: &'static str,
+    pub copy_id: &'static str,
+    pub delete: &'static str,
+    pub done_group: &'static str,
+    pub archived_group: &'static str,
+    pub working_word: &'static str,
+    pub attach: &'static str,
+    pub attach_folder: &'static str,
+    pub mention: &'static str,
+    pub commands: &'static str,
+    pub add_to_message: &'static str,
+    pub take_out: &'static str,
+    pub change: &'static str,
+    pub drop: &'static str,
+    pub sooner: &'static str,
+    pub sent_after: &'static str,
+    pub held_back: &'static str,
+    pub send_now: &'static str,
+    pub send_again: &'static str,
+    pub a_file: &'static str,
+    pub limit: &'static str,
+    pub no_retry: &'static str,
+    pub other_model: &'static str,
+    pub no_agent: &'static str,
+    pub decline_send: &'static str,
+    pub picker: &'static str,
+    pub favorites: &'static str,
+    pub favorite: &'static str,
+    pub unfavorite: &'static str,
+    pub no_favorites: &'static str,
+    pub search_models: &'static str,
+    pub no_models: &'static str,
+    pub no_models_at_all: &'static str,
+    pub old_models: &'static str,
+    pub refresh_models: &'static str,
+    pub no_levels: &'static str,
+    pub effort_hint: &'static str,
+    pub speed: &'static str,
+    pub standard_speed: &'static str,
+    pub permission: &'static str,
+    pub switch: &'static str,
+    pub context: &'static str,
+    pub no_reading: &'static str,
+    pub compact: &'static str,
+    pub compact_after: &'static str,
+    pub on_machine: &'static str,
+    pub a_folder: &'static str,
+    pub project: &'static str,
+    pub change_project: &'static str,
+    pub move_on: &'static str,
+    pub open: &'static str,
+    pub enter: &'static str,
+    pub escape: &'static str,
+    pub search: &'static str,
+    pub search_all: &'static str,
+    pub search_projects: &'static str,
+    pub conversations: &'static str,
+    pub mentions: &'static str,
+    pub close: &'static str,
     pub changes: &'static str,
     pub open_score: &'static str,
     pub close_score: &'static str,
@@ -127,6 +212,93 @@ static ENGLISH: Words = Words {
     prompt_before: "Previous message",
     prompt_next: "Next message",
     compacted: "Context compacted",
+    display: "Display options",
+    projects: "Projects",
+    recent: "Recent",
+    group_working: "Working conversations",
+    group_idle: "Inactive projects",
+    show_done: "Done conversations",
+    add_project: "Add a project",
+    rename: "Rename",
+    pin: "Pin",
+    unpin: "Unpin",
+    snooze: "Hide until later",
+    in_an_hour: "In an hour",
+    this_evening: "This evening",
+    tomorrow: "Tomorrow morning",
+    next_week: "Next week",
+    mark_done: "Mark done",
+    archive: "Archive",
+    restore: "Restore",
+    archive_project: "Archive project",
+    copy_path: "Copy path",
+    copy_branch: "Copy branch",
+    fork_whole: "Fork into a new conversation",
+    actions: "Conversation actions",
+    folder_gone: "Folder not found",
+    choose_folder: "Choose this folder",
+    cancel: "Cancel",
+    folder_path: "Path of a folder",
+    folder_above: "Folder above",
+    retitle: "Regenerate title",
+    copy_id: "Copy conversation ID",
+    delete: "Delete",
+    done_group: "Done",
+    archived_group: "Archived",
+    working_word: "Working",
+    attach: "Attach files",
+    attach_folder: "Attach a folder",
+    mention: "Mention a file",
+    commands: "Commands",
+    add_to_message: "Add to the message",
+    take_out: "Remove",
+    change: "Edit this waiting message",
+    drop: "Delete this pending message",
+    sooner: "Send it earlier",
+    sent_after: "Sent after the next tool, or when the turn ends",
+    held_back: "Held after a refused send",
+    send_now: "Send now",
+    send_again: "Send again",
+    a_file: "Attached file",
+    limit: "Usage limit reached",
+    no_retry: "Don't resume",
+    other_model: "Resume with another model",
+    no_agent: "No agent is ready: sign in to one first",
+    decline_send: "Decline and send",
+    picker: "Provider and model",
+    favorites: "Favorites",
+    favorite: "Add to favorites",
+    unfavorite: "Remove from favorites",
+    no_favorites: "Star a model to find it here.",
+    search_models: "Search models",
+    no_models: "No model matches",
+    no_models_at_all: "The agent has not listed any models. Refresh to retry.",
+    old_models: "Older models",
+    refresh_models: "Refresh models",
+    no_levels: "This model has no effort levels",
+    effort_hint: "How long the agent thinks before it answers: higher is slower and uses more quota.",
+    speed: "Response speed",
+    standard_speed: "Standard speed",
+    permission: "Permission",
+    switch: "Switch",
+    context: "Context",
+    no_reading: "No measurement received from this agent yet.",
+    compact: "Compact context",
+    compact_after: "Wait for the current turn to finish",
+    on_machine: "on",
+    a_folder: "a folder to choose",
+    project: "Project",
+    change_project: "Change project",
+    move_on: "Move",
+    open: "Open",
+    enter: "Enter",
+    escape: "Esc",
+    search: "Search",
+    search_all: "Search conversations, messages or projects",
+    search_projects: "Search projects",
+    conversations: "Conversations",
+    mentions: "Mentions in messages",
+    close: "Close",
     changes: "Show what changed",
     open_score: "Open the score",
     close_score: "Close the score",
@@ -146,13 +318,13 @@ static FRENCH: Words = Words {
     french: true,
     done: "Terminé",
     failed: "Échec",
-    needs_you: "À vous",
+    needs_you: "Vous attend",
     now: "à l'instant",
     new_conversation: "Nouvelle conversation",
     back: "Précédent",
     forward: "Suivant",
     sidebar: "Afficher ou masquer la barre latérale",
-    start_in: "Démarrer une conversation dans",
+    start_in: "Lancer une conversation dans",
     on: "sur",
     in_folder: "dans",
     no_project: "Aucun projet pour l'instant",
@@ -194,6 +366,93 @@ static FRENCH: Words = Words {
     prompt_before: "Message précédent",
     prompt_next: "Message suivant",
     compacted: "Contexte compacté",
+    display: "Options d'affichage",
+    projects: "Projets",
+    recent: "Récent",
+    group_working: "Conversations en cours",
+    group_idle: "Projets inactifs",
+    show_done: "Conversations terminées",
+    add_project: "Ajouter un projet",
+    rename: "Renommer",
+    pin: "Épingler",
+    unpin: "Désépingler",
+    snooze: "Masquer jusqu'à plus tard",
+    in_an_hour: "Dans une heure",
+    this_evening: "Ce soir",
+    tomorrow: "Demain matin",
+    next_week: "La semaine prochaine",
+    mark_done: "Marquer comme terminée",
+    archive: "Archiver",
+    restore: "Restaurer",
+    archive_project: "Archiver le projet",
+    copy_path: "Copier le chemin",
+    copy_branch: "Copier la branche",
+    fork_whole: "Bifurquer dans une nouvelle conversation",
+    actions: "Actions de la conversation",
+    folder_gone: "Dossier introuvable",
+    choose_folder: "Choisir ce dossier",
+    cancel: "Annuler",
+    folder_path: "Chemin d'un dossier",
+    folder_above: "Dossier parent",
+    retitle: "Régénérer le titre",
+    copy_id: "Copier l'identifiant de la conversation",
+    delete: "Supprimer",
+    done_group: "Terminés",
+    archived_group: "Archivés",
+    working_word: "En cours",
+    attach: "Joindre des fichiers",
+    attach_folder: "Joindre un dossier",
+    mention: "Mentionner un fichier",
+    commands: "Commandes",
+    add_to_message: "Ajouter au message",
+    take_out: "Retirer",
+    change: "Modifier ce message en attente",
+    drop: "Supprimer ce message en attente",
+    sooner: "L'envoyer plus tôt",
+    sent_after: "Envoyé après le prochain outil, ou à la fin du tour",
+    held_back: "Retenu après un envoi refusé",
+    send_now: "Envoyer maintenant",
+    send_again: "Renvoyer",
+    a_file: "Fichier joint",
+    limit: "Limite d'usage atteinte",
+    no_retry: "Ne pas reprendre",
+    other_model: "Reprendre avec un autre modèle",
+    no_agent: "Aucun agent n'est prêt : connectez-vous d'abord à l'un d'eux",
+    decline_send: "Refuser et envoyer",
+    picker: "Fournisseur et modèle",
+    favorites: "Favoris",
+    favorite: "Ajouter aux favoris",
+    unfavorite: "Retirer des favoris",
+    no_favorites: "Mettez une étoile à un modèle pour le retrouver ici.",
+    search_models: "Rechercher un modèle",
+    no_models: "Aucun modèle ne correspond",
+    no_models_at_all: "L'agent n'a renvoyé aucun modèle. Actualisez pour réessayer.",
+    old_models: "Anciens modèles",
+    refresh_models: "Actualiser les modèles",
+    no_levels: "Ce modèle n'a pas de niveaux d'effort",
+    effort_hint: "Le temps de réflexion de l'agent avant sa réponse : plus haut, c'est plus lent et plus de quota consommé.",
+    speed: "Vitesse de réponse",
+    standard_speed: "Vitesse normale",
+    permission: "Permission",
+    switch: "Changer d'agent",
+    context: "Contexte",
+    no_reading: "Aucune mesure reçue de cet agent pour l'instant.",
+    compact: "Compacter le contexte",
+    compact_after: "Attendez la fin du tour en cours",
+    on_machine: "sur",
+    a_folder: "un dossier à choisir",
+    project: "Projet",
+    change_project: "Changer de projet",
+    move_on: "Naviguer",
+    open: "Ouvrir",
+    enter: "Entrée",
+    escape: "Échap",
+    search: "Rechercher",
+    search_all: "Cherchez une conversation, un message ou un projet",
+    search_projects: "Rechercher un projet",
+    conversations: "Conversations",
+    mentions: "Mentions dans les messages",
+    close: "Fermer",
     changes: "Voir ce qui a changé",
     open_score: "Ouvrir la partition",
     close_score: "Fermer la partition",
@@ -209,6 +468,16 @@ static FRENCH: Words = Words {
     experiments: "Expériences",
 };
 
+/// The conversations of a project that are counted beside its name.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Counted {
+    Waiting,
+    Failed,
+    Working,
+    Done,
+    Archived,
+}
+
 impl Words {
     /// The system's language when Boite speaks it, English otherwise.
     pub fn of_system() -> &'static Self {
@@ -219,20 +488,8 @@ impl Words {
         if locale.starts_with("fr") { &FRENCH } else { &ENGLISH }
     }
 
-    fn either(&self, english: String, french: String) -> String {
+    pub(crate) fn either(&self, english: String, french: String) -> String {
         if self.french { french } else { english }
-    }
-
-    pub fn message(&self, name: &str) -> String {
-        self.either(format!("Message {name}"), format!("Message à {name}"))
-    }
-
-    pub fn reply(&self, name: &str) -> String {
-        self.either(format!("Reply to {name}"), format!("Répondre à {name}"))
-    }
-
-    pub fn decline(&self, name: &str) -> String {
-        self.either(format!("Or decline, tell {name} what to do"), format!("Ou refusez, dites à {name} quoi faire"))
     }
 
     /// What a step did once it is over, and what it does until then.
@@ -271,120 +528,6 @@ impl Words {
         }
     }
 
-    /// A length of time, such as `4m 41s`. Its spaces do not break.
-    pub fn lasted(&self, seconds: f32) -> String {
-        let seconds = seconds.max(0.0) as u32;
-        let (hours, minutes, rest) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
-        match (hours, minutes) {
-            (0, 0) => self.either(format!("{rest}s"), format!("{rest}\u{a0}s")),
-            (0, _) => {
-                self.either(format!("{minutes}m\u{a0}{rest:02}s"), format!("{minutes}\u{a0}min\u{a0}{rest:02}\u{a0}s"))
-            }
-            _ => self.either(format!("{hours}h\u{a0}{minutes:02}m"), format!("{hours}\u{a0}h\u{a0}{minutes:02}")),
-        }
-    }
-
-    /// A round moment on a ruler.
-    pub fn minutes(&self, seconds: f32) -> String {
-        match (seconds as u32 / 3600, seconds as u32 % 3600 / 60) {
-            (0, minutes) => self.either(format!("{minutes}m"), format!("{minutes}\u{a0}min")),
-            (hours, 0) => self.either(format!("{hours}h"), format!("{hours}\u{a0}h")),
-            _ => self.lasted(seconds),
-        }
-    }
-
-    /// How long a turn worked, or how long until it was stopped.
-    pub fn worked(&self, status: TurnStatus, seconds: f32) -> String {
-        let time = self.lasted(seconds);
-        match status {
-            TurnStatus::Stopped => self.either(format!("Stopped after {time}"), format!("Arrêté après {time}")),
-            TurnStatus::Queued | TurnStatus::Running | TurnStatus::Done | TurnStatus::Error => {
-                self.either(format!("Worked for {time}"), format!("A travaillé {time}"))
-            }
-        }
-    }
-
-    /// When and how a turn ended.
-    pub fn ended(&self, status: TurnStatus, at: api::Time) -> String {
-        let (english, french) = match status {
-            TurnStatus::Queued | TurnStatus::Running | TurnStatus::Done => ("done", "fini à"),
-            TurnStatus::Error => ("failed", "échec à"),
-            TurnStatus::Stopped => ("stopped", "arrêté à"),
-        };
-        format!("{} {}", if self.french { french } else { english }, self.moment(at))
-    }
-
-    pub fn exit(&self, code: i32) -> String {
-        self.either(format!("Exit code {code}"), format!("Code de sortie {code}"))
-    }
-
-    pub fn issues(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
-        self.either(format!("{count} unsuccessful call{s}"), format!("{count} appel{s} non abouti{s}"))
-    }
-
-    /// Several things that were done, in one sentence.
-    pub fn sentence(&self, clauses: &[String]) -> String {
-        let mut said = String::new();
-        for (at, clause) in clauses.iter().enumerate() {
-            match at {
-                0 => {
-                    said += clause;
-                    continue;
-                }
-                _ if at + 1 == clauses.len() => said += if self.french { " et " } else { " and " },
-                _ => said += ", ",
-            }
-            said += &clause.to_lowercase();
-        }
-        said
-    }
-
-    /// When in a turn something began.
-    pub fn since(&self, seconds: f32) -> String {
-        let time = self.lasted(seconds);
-        self.either(format!("at {time}"), format!("à {time}"))
-    }
-
-    pub fn weight(&self, bytes: u64) -> String {
-        let kilo = (bytes + 512) / 1024;
-        match kilo {
-            ..1024 => self.either(format!("{kilo} KB"), format!("{kilo} ko")),
-            _ => self.either(format!("{} MB", (kilo + 512) / 1024), format!("{} Mo", (kilo + 512) / 1024)),
-        }
-    }
-
-    pub fn tried(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
-        self.either(format!("Attempted {count} call{s}"), format!("Tentative de {count} appel{s}"))
-    }
-
-    pub fn subagents(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
-        self.either(format!("{count} subagent{s}"), format!("{count} sous-agent{s}"))
-    }
-
-    /// How many of them are so.
-    pub fn count(&self, state: State, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
-        let (english, french) = match state {
-            State::Works => ("working", "au travail".into()),
-            State::Waits if count == 1 => ("needs you", "vous attend".into()),
-            State::Waits => ("need you", "vous attendent".into()),
-            State::Done => ("done", format!("terminé{s}")),
-            State::Failed => ("failed", "en erreur".into()),
-            State::Stopped => ("stopped", format!("arrêté{s}")),
-        };
-        self.either(format!("{count} {english}"), format!("{count} {french}"))
-    }
-
-    /// How many subagents there are, and how many of them work or wait for the person.
-    pub fn team(&self, all: usize, work: usize, wait: usize) -> String {
-        let some = [(State::Works, work), (State::Waits, wait)].into_iter().filter(|(_, count)| *count > 0);
-        let some = some.map(|(state, count)| format!(", {}", self.count(state, count)));
-        self.subagents(all) + &some.collect::<String>()
-    }
-
     /// The name of an experiment, and what it changes.
     pub const fn experiment(&self, one: Experiment) -> (&'static str, &'static str) {
         match (one, self.french) {
@@ -395,52 +538,6 @@ impl Words {
                 ("Partition", "Les sous-agents en lignes l'une sous l'autre, à la même horloge.")
             }
         }
-    }
-
-    pub fn done_in(&self, seconds: f32) -> String {
-        let time = self.lasted(seconds);
-        self.either(format!("Done in {time}"), format!("Terminé en {time}"))
-    }
-
-    /// How long something took.
-    pub fn within(&self, seconds: f32) -> String {
-        let time = self.lasted(seconds);
-        self.either(format!("in {time}"), format!("en {time}"))
-    }
-
-    pub fn more_lines(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
-        self.either(format!("Show {count} more line{s}"), format!("Voir {count} ligne{s} de plus"))
-    }
-
-    pub fn more_files(&self, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
-        self.either(format!("{count} more file{s}"), format!("{count} autre{s} fichier{s}"))
-    }
-
-    pub fn lines(&self, count: u32) -> String {
-        let s = if count == 1 { "" } else { "s" };
-        self.either(format!("{count} line{s}"), format!("{count} ligne{s}"))
-    }
-
-    pub fn more(&self, count: usize) -> String {
-        self.either(format!("Show {count} more"), format!("Afficher {count} de plus"))
-    }
-
-    pub fn deeds(&self, deed: Deed, count: usize) -> String {
-        let s = if count == 1 { "" } else { "s" };
-        let (english, french) = match deed {
-            Deed::Command => (format!("Ran {count} command{s}"), format!("{count} commande{s} exécutée{s}")),
-            Deed::Read => (format!("Read {count} file{s}"), format!("{count} fichier{s} lu{s}")),
-            Deed::Edit => (format!("Changed {count} file{s}"), format!("{count} fichier{s} modifié{s}")),
-            Deed::Search => {
-                (format!("Searched the code {count} time{s}"), format!("{count} recherche{s} dans le code"))
-            }
-            Deed::Web => (format!("Fetched {count} page{s}"), format!("{count} page{s} récupérée{s}")),
-            Deed::Agent => (format!("Delegated {count} task{s}"), format!("{count} tâche{s} déléguée{s}")),
-            Deed::Other => (format!("Used {count} tool{s}"), format!("{count} outil{s} utilisé{s}")),
-        };
-        self.either(english, french)
     }
 
     pub fn phase(&self, phase: Phase) -> Option<&'static str> {
@@ -466,93 +563,5 @@ impl Words {
             PermissionMode::DontAsk => ("Auto-deny", "Tout refuser"),
         };
         if self.french { french } else { english }
-    }
-
-    /// The name of a day, seen from today.
-    pub fn day(&self, at: api::Time) -> String {
-        let (at, today) = (local(at), Local::now().date_naive());
-        if at.date_naive() == today {
-            return self.either("Today".into(), "Aujourd'hui".into());
-        }
-        if Some(at.date_naive()) == today.checked_sub_days(Days::new(1)) {
-            return self.either("Yesterday".into(), "Hier".into());
-        }
-        let year = if at.year() == today.year() { String::new() } else { format!(" {}", at.year()) };
-        let (day, month) = (at.weekday().num_days_from_monday() as usize, at.month0() as usize);
-        self.either(
-            format!("{} {} {}{year}", DAYS[day], MONTHS[month], at.day()),
-            format!("{} {} {}{year}", JOURS[day], at.day(), MOIS[month]),
-        )
-    }
-
-    /// The time of a message, with its day when it is not of today.
-    pub fn moment(&self, at: api::Time) -> String {
-        let at = local(at);
-        let day = at.weekday().num_days_from_monday() as usize;
-        let time = self.either(at.format("%-I:%M %p").to_string(), at.format("%H:%M").to_string());
-        match (at.date_naive() == Local::now().date_naive(), self.french) {
-            (true, _) => time,
-            (false, false) => format!("{} {time}", DAYS[day]),
-            (false, true) => format!("{} {time}", JOURS[day]),
-        }
-    }
-
-    /// How long ago, in the few letters a row has room for.
-    pub fn ago(&self, at: api::Time) -> String {
-        let minutes = (api::Time::now().0 - at.0) / 60_000;
-        match minutes {
-            ..1 => self.now.into(),
-            1..60 => self.either(format!("{minutes}m"), format!("{minutes} min")),
-            60..1440 => self.either(format!("{}h", minutes / 60), format!("{} h", minutes / 60)),
-            _ => self.either(format!("{}d", minutes / 1440), format!("{} j", minutes / 1440)),
-        }
-    }
-}
-
-const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const JOURS: [&str; 7] = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."];
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MOIS: [&str; 12] =
-    ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-
-pub fn local(at: api::Time) -> DateTime<Local> {
-    DateTime::from_timestamp_millis(at.0).unwrap_or_default().with_timezone(&Local)
-}
-
-/// A length of time, such as `4m 41s`, the same in both languages.
-pub fn span(from: api::Time, to: api::Time) -> String {
-    let seconds = (to.0 - from.0).max(0) / 1000;
-    match seconds {
-        ..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {}m", seconds / 3600, seconds % 3600 / 60),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use api::Time;
-
-    #[test]
-    fn a_turn_says_how_long_it_took() {
-        let said = |words: &str| [9.0, 202.4, 300.0, 3960.0].map(|seconds| Words::of(words).lasted(seconds));
-        assert_eq!(said("en"), ["9s", "3m\u{a0}22s", "5m\u{a0}00s", "1h\u{a0}06m"]);
-        assert_eq!(
-            said("fr"),
-            ["9\u{a0}s", "3\u{a0}min\u{a0}22\u{a0}s", "5\u{a0}min\u{a0}00\u{a0}s", "1\u{a0}h\u{a0}06"]
-        );
-    }
-
-    #[test]
-    fn times_are_said_shortly_and_in_the_language_of_the_system() {
-        let (english, french) = (Words::of("en_GB"), Words::of("fr-FR"));
-        assert_eq!(span(Time(0), Time(281_000)), "4m 41s");
-        assert_eq!(span(Time(5000), Time(0)), "0s", "clocks can disagree");
-        assert_eq!(english.ago(Time(Time::now().0 - 7_200_000)), "2h");
-        assert_eq!(french.ago(Time::now()), "à l'instant");
-        assert_eq!((english.day(Time::now()), french.day(Time::now())), ("Today".into(), "Aujourd'hui".into()));
-        assert_eq!(french.deeds(Deed::Command, 2), "2 commandes exécutées");
-        assert_eq!(english.deeds(Deed::Read, 1), "Read 1 file");
     }
 }

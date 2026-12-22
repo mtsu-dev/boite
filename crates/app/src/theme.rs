@@ -24,6 +24,8 @@ pub struct Theme {
     pub accent_soft: Color32,
     pub accent_edge: Color32,
     pub accent_ink: Color32,
+    /// The accent as an ink, which light paper wants darker.
+    pub accent_text: Color32,
     pub live: Color32,
     pub live_soft: Color32,
     pub success: Color32,
@@ -37,6 +39,9 @@ pub struct Theme {
     pub wave_read: Color32,
     pub wave_edit: Color32,
     pub rest_edit: Color32,
+    /// The number of a pull request that is open, and of one that was closed without a merge.
+    pub pull_open: Color32,
+    pub pull_closed: Color32,
     /// Under what the person says.
     pub said: Color32,
     /// Under the lines a change took away, and those it brought.
@@ -70,6 +75,7 @@ static DARK: Theme = Theme {
     accent_soft: veil(183, 155, 255, 46),
     accent_edge: veil(183, 155, 255, 89),
     accent_ink: Color32::from_rgb(21, 17, 31),
+    accent_text: Color32::from_rgb(182, 156, 255),
     live: Color32::from_rgb(245, 184, 74),
     live_soft: veil(247, 181, 74, 31),
     success: Color32::from_rgb(76, 195, 138),
@@ -83,6 +89,8 @@ static DARK: Theme = Theme {
     wave_read: Color32::from_rgb(137, 137, 139),
     wave_edit: Color32::from_rgb(182, 156, 255),
     rest_edit: Color32::from_rgb(154, 133, 215),
+    pull_open: Color32::from_rgb(246, 204, 135),
+    pull_closed: Color32::from_rgb(251, 155, 152),
     said: Color32::from_rgb(45, 41, 59),
     gone: Color32::from_rgb(53, 44, 46),
     come: Color32::from_rgb(45, 51, 50),
@@ -106,6 +114,7 @@ static LIGHT: Theme = Theme {
     accent_soft: veil(183, 155, 255, 46),
     accent_edge: veil(183, 155, 255, 89),
     accent_ink: Color32::from_rgb(21, 17, 31),
+    accent_text: Color32::from_rgb(117, 80, 194),
     live: Color32::from_rgb(185, 120, 6),
     live_soft: veil(181, 123, 8, 31),
     success: Color32::from_rgb(22, 163, 74),
@@ -119,10 +128,56 @@ static LIGHT: Theme = Theme {
     wave_read: Color32::from_rgb(104, 104, 107),
     wave_edit: Color32::from_rgb(114, 103, 164),
     rest_edit: Color32::from_rgb(103, 93, 149),
+    pull_open: Color32::from_rgb(131, 88, 30),
+    pull_closed: Color32::from_rgb(134, 41, 37),
     said: Color32::from_rgb(231, 226, 248),
     gone: Color32::from_rgb(246, 236, 235),
     come: Color32::from_rgb(236, 243, 237),
 };
+
+/// What a robot can wear: nine lively colours, then nine soft ones. They are the same on both grounds.
+pub const ROBOTS: [Color32; 18] = [
+    hex(0xfb_c5_3a),
+    hex(0xfa_9d_45),
+    hex(0xf5_6d_5f),
+    hex(0xf9_8b_bd),
+    hex(0xa9_79_e6),
+    hex(0x50_9e_f0),
+    hex(0x3c_c5_b2),
+    hex(0x7c_c9_5c),
+    hex(0x7f_88_9b),
+    hex(0xff_8a_7a),
+    hex(0xff_b3_5c),
+    hex(0xff_d4_4d),
+    hex(0x6f_d6_a0),
+    hex(0x6c_bc_ff),
+    hex(0x8f_9b_ff),
+    hex(0xc2_94_ff),
+    hex(0xff_92_c2),
+    hex(0x8e_98_ab),
+];
+
+/// What the parts of a robot are drawn with.
+pub mod robot {
+    use super::{Color32, hex};
+
+    pub const INK: Color32 = hex(0x1d_1f_24);
+    pub const SHINE: Color32 = Color32::WHITE;
+    pub const FACE: Color32 = hex(0xff_f6_e9);
+    pub const SCREEN: Color32 = hex(0x1f_25_33);
+    pub const LED: Color32 = hex(0x8f_f5_d0);
+    pub const BLUSH: Color32 = hex(0xff_7a_9a);
+    pub const LEAF: Color32 = hex(0x59_c9_7b);
+    pub const HALO: Color32 = hex(0xff_d4_47);
+    pub const BULB: Color32 = hex(0xff_6b_6b);
+    pub const BANDAGE: Color32 = hex(0xf6_d6_b4);
+    pub const BANDAGE_PAD: Color32 = hex(0xe7_b9_8f);
+}
+
+const fn hex(colour: u32) -> Color32 {
+    let [_, red, green, blue] = colour.to_be_bytes();
+    Color32::from_rgb(red, green, blue)
+}
 
 pub const TEXT_META: f32 = 13.5;
 pub const TEXT_BODY: f32 = 14.0;
@@ -139,14 +194,14 @@ pub const TITLEBAR: f32 = 46.0;
 pub const SIDEBAR: f32 = 312.0;
 pub const FRAME_GAP: f32 = 8.0;
 pub const COLUMN: f32 = 820.0;
-/// A row of the list with the card's inset around it.
-pub const ROW: f32 = 38.0;
 pub const CONTROL_HEAD: f32 = 32.0;
 
 /// A weight of Inter, the fixed width face, or the icons.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Face {
     Text,
+    /// Between the text and a title: what a control is set to.
+    Medium,
     Title,
     Bold,
     Mono,
@@ -157,6 +212,7 @@ impl From<Face> for FontFamily {
     fn from(face: Face) -> Self {
         match face {
             Face::Text => Self::Proportional,
+            Face::Medium => Self::Name("medium".into()),
             Face::Title => Self::Name("title".into()),
             Face::Bold => Self::Name("bold".into()),
             Face::Mono => Self::Monospace,
@@ -187,25 +243,53 @@ pub mod icon {
     pub const ZAP: char = '\u{e011}';
     pub const ALERT: char = '\u{e012}';
     pub const CLOSE: char = '\u{e013}';
-    pub const PENCIL: char = '\u{e014}';
-    pub const FORK: char = '\u{e015}';
-    pub const PULL: char = '\u{e016}';
-    pub const MERGED: char = '\u{e017}';
-    pub const CLOSED: char = '\u{e018}';
-    pub const TEAM: char = '\u{e019}';
-    pub const FILE: char = '\u{e01a}';
-    pub const TEXT: char = '\u{e01b}';
-    pub const PEN: char = '\u{e01c}';
-    pub const SEARCH: char = '\u{e01d}';
-    pub const GLOBE: char = '\u{e01e}';
-    pub const BOT: char = '\u{e01f}';
-    pub const WRENCH: char = '\u{e020}';
-    pub const WARNING: char = '\u{e021}';
-    pub const ALLOWED: char = '\u{e022}';
-    pub const DENIED: char = '\u{e023}';
-    pub const DIFF: char = '\u{e024}';
-    pub const FLASK: char = '\u{e025}';
-    pub const IMAGE: char = '\u{e026}';
+    pub const FILTER: char = '\u{e014}';
+    pub const SEARCH: char = '\u{e015}';
+    pub const FOLDER_PLUS: char = '\u{e016}';
+    pub const FOLDER: char = '\u{e017}';
+    pub const PULL_OPEN: char = '\u{e018}';
+    pub const PULL_MERGED: char = '\u{e019}';
+    pub const PULL_CLOSED: char = '\u{e01a}';
+    pub const PULL_FAILING: char = '\u{e01b}';
+    pub const CLOCK: char = '\u{e01c}';
+    pub const PENCIL: char = '\u{e01d}';
+    pub const BRANCH: char = '\u{e01e}';
+    pub const FORK: char = '\u{e01f}';
+    pub const ARCHIVE: char = '\u{e020}';
+    pub const PIN: char = '\u{e021}';
+    pub const MOON: char = '\u{e022}';
+    pub const MORE: char = '\u{e023}';
+    pub const SPARKLES: char = '\u{e024}';
+    pub const TRASH: char = '\u{e025}';
+    pub const BOT: char = '\u{e026}';
+    pub const CHECKS: char = '\u{e027}';
+    pub const PAPERCLIP: char = '\u{e028}';
+    pub const STAR: char = '\u{e029}';
+    pub const REFRESH: char = '\u{e02a}';
+    pub const AT: char = '\u{e02b}';
+    pub const SLASH: char = '\u{e02c}';
+    pub const FOLDER_UP: char = '\u{e02d}';
+    pub const HASH: char = '\u{e02e}';
+    pub const INBOX: char = '\u{e02f}';
+    pub const FILE_TEXT: char = '\u{e030}';
+    pub const LOCK_OPEN: char = '\u{e031}';
+    pub const PLAY: char = '\u{e032}';
+    pub const FILE_PEN: char = '\u{e033}';
+    pub const LIST_CHECKS: char = '\u{e034}';
+    pub const BAN: char = '\u{e035}';
+    pub const SHRINK: char = '\u{e036}';
+    pub const STAR_FILLED: char = '\u{e037}';
+    pub const ZAP_FILLED: char = '\u{e038}';
+    pub const TEAM: char = '\u{e039}';
+    pub const FILE: char = '\u{e03a}';
+    pub const GLOBE: char = '\u{e03b}';
+    pub const WRENCH: char = '\u{e03c}';
+    pub const WARNING: char = '\u{e03d}';
+    pub const ALLOWED: char = '\u{e03e}';
+    pub const DENIED: char = '\u{e03f}';
+    pub const DIFF: char = '\u{e040}';
+    pub const FLASK: char = '\u{e041}';
+    pub const IMAGE: char = '\u{e042}';
 }
 
 impl Theme {
@@ -217,6 +301,10 @@ impl Theme {
         }
     }
 
+    pub fn is_dark(&self) -> bool {
+        std::ptr::eq(self, &DARK)
+    }
+
     /// Text as the interface sets it: its lines are 1.5 times its size.
     pub fn text(face: Face, size: f32, color: Color32) -> TextFormat {
         TextFormat {
@@ -226,7 +314,9 @@ impl Theme {
             extra_letter_spacing: size * -0.006,
             coords: match face {
                 // The optical size, which a browser sets by itself.
-                Face::Text | Face::Title | Face::Bold => VariationCoords::new([(b"opsz", size.clamp(14.0, 32.0))]),
+                Face::Text | Face::Medium | Face::Title | Face::Bold => {
+                    VariationCoords::new([(b"opsz", size.clamp(14.0, 32.0))])
+                }
                 Face::Mono | Face::Icon => VariationCoords::default(),
             },
             ..TextFormat::default()
@@ -257,7 +347,8 @@ impl Theme {
                 style.visuals.menu_corner_radius = RADIUS_LG.into();
                 style.visuals.popup_shadow = look.shadow();
                 style.interaction.multi_widget_text_select = true;
-                style.spacing.menu_margin = 6.into();
+                style.spacing.menu_margin = 5.into();
+                style.interaction.tooltip_delay = 0.38;
                 style.spacing.item_spacing = egui::Vec2::ZERO;
             });
         }
@@ -281,6 +372,7 @@ fn fonts() -> FontDefinitions {
     };
     let inter = [("inter", INTER), ("inter-ext", INTER_REST)];
     add(Face::Text, &inter, Some(400.0));
+    add(Face::Medium, &inter, Some(500.0));
     add(Face::Title, &inter, Some(600.0));
     add(Face::Bold, &inter, Some(700.0));
     add(
@@ -295,7 +387,7 @@ fn fonts() -> FontDefinitions {
     add(Face::Icon, &[("icon", include_bytes!("../fonts/Icons.ttf"))], None);
     let symbols = FontData::from_static(include_bytes!("../fonts/NotoSansSymbols2-pictographs.ttf"));
     fonts.font_data.insert("symbols".into(), Arc::new(symbols));
-    for family in [Face::Text, Face::Title, Face::Bold, Face::Mono] {
+    for family in [Face::Text, Face::Medium, Face::Title, Face::Bold, Face::Mono] {
         fonts.families.entry(family.into()).or_default().push("symbols".into());
     }
     fonts
