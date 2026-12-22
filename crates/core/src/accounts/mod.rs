@@ -216,6 +216,13 @@ fn has_rows(file: &Path, tables: &[String]) -> bool {
     tables.iter().any(|table| base.query_row(&format!("SELECT 1 FROM \"{table}\" LIMIT 1"), [], |_| Ok(())).is_ok())
 }
 
+/// The one of these that work would go to by itself: signed in for sure if there is one, and rather the login this
+/// machine already had.
+pub fn first_choice<'a>(accounts: impl IntoIterator<Item = &'a Account>) -> Option<&'a Account> {
+    let usable = accounts.into_iter().filter(|account| account.status != AccountStatus::Unauthenticated);
+    usable.min_by_key(|account| (account.status != AccountStatus::Ok, account.isolation_dir.is_some()))
+}
+
 /// What an agent just found out about the sign-in of its account, whatever the files say.
 pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<()> {
     if tx.find::<Account>(id)?.is_some_and(|account| account.status != status) {

@@ -10,7 +10,7 @@ use crate::{
     policy::{self, Rules},
     router::Routes,
     store::{Db, Tx},
-    threads, turns,
+    threads, transcripts, turns,
 };
 use api::rules::SyncKey;
 use api::settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMode, Set, Settings, Updated};
@@ -145,5 +145,7 @@ fn follow(tx: &mut Tx, before: &Settings, settings: &Settings) -> Result<()> {
     tx.emit(&Updated(settings.clone()));
     tx.then(|app| app.reach.asked.notify_one());
     asked::changed(tx)?;
-    threads::tidy(tx)
+    threads::tidy(tx)?;
+    let kept = |settings: &Settings| json!([settings.transcript_storage, settings.thread_deletion_retention_days]);
+    if kept(settings) == kept(before) { Ok(()) } else { transcripts::consider(tx, true) }
 }

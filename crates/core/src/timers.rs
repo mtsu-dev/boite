@@ -6,11 +6,11 @@
 use crate::{
     App, announcements, attachments, brain, council,
     error::{Error, Result, log},
-    goals, group, letters, limits, mochis,
+    goals, group, letters, limits, mochis, moves,
     providers::updates,
     pulls, secrets, snooze,
     store::Tx,
-    team, threads, turns, update, worktrees,
+    team, threads, transcripts, turns, update, worktrees,
 };
 use api::{CouncilId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
@@ -85,6 +85,10 @@ pub enum Timer {
     Visit(String),
     /// The folder of instructions is pulled.
     Brain,
+    /// Some conversation may be old enough to be packed.
+    Pack,
+    /// A machine that was sending a conversation says nothing more.
+    Arrival(String),
 }
 
 impl Timer {
@@ -123,6 +127,11 @@ impl Timer {
             Self::Release => update::due(tx),
             Self::Visit(machine) => group::visit(tx, machine),
             Self::Brain => brain::due(tx),
+            Self::Pack => transcripts::due(tx),
+            Self::Arrival(id) => {
+                moves::expire(tx, id);
+                Ok(())
+            }
         }
     }
 }

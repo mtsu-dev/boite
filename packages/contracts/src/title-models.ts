@@ -63,6 +63,15 @@ export function defaultTitleModel(
   return rule.fallback;
 }
 
+/** A model id without its version: `claude-opus-5-6` and `claude-opus-6` are one line, `gpt-6.3-astra` and `gpt-7-sol` are two. */
+const lineOf = (id: string): string => id.toLowerCase().split('-').filter((part) => !/^\d+(?:\.\d+)*$/.test(part)).join('-');
+
+/** The newest listed model of the line `id` belongs to; null when none is listed. */
+export function newestOfLine(models: readonly Pick<ModelInfo, 'id'>[], id: string): string | null {
+  const line = lineOf(id);
+  return newestModel(models.filter((model) => lineOf(model.id) === line), /./);
+}
+
 /** The newest listed model of a family, a variant such as `[1m]` left out; null when none is listed. */
 export function newestModel(models: readonly Pick<ModelInfo, 'id'>[], family: RegExp): string | null {
   const listed = models.filter((model) => family.test(model.id) && !model.id.includes('['));

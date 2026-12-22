@@ -62,21 +62,25 @@ pub fn routes(routes: &mut Routes) {
     });
     routes.write::<Remove>(|tx, AccessParams { access_id }| {
         let access = tx.get::<Access>(access_id)?;
-        tx.remove::<Access>(access_id)?;
-        Talk::forget(tx, access_id)?;
-        timers::unset(tx, &Timer::Notice(access_id))?;
-        tx.mochis_changed();
+        forget(tx, access_id)?;
         wakes::consider(tx, access.agent_id)?;
-        // Last: while its key cannot be erased, the access stays, and its person hears of it.
-        Safe::change(tx.app, |held| held.remotes.remove(&access_id))?;
         Ok(Removed { removed: true })
     });
     routes.call::<Try, _>(notices::test);
     routes.write::<Leave>(talk::leave);
 }
 
-fn of(db: &Db, mochi: MochiId) -> Result<Vec<Access>> {
+pub fn of(db: &Db, mochi: MochiId) -> Result<Vec<Access>> {
     db.rows("WHERE mochi = ?1 ORDER BY rowid", [mochi])
+}
+
+pub fn forget(tx: &mut Tx, id: RemoteId) -> Result<()> {
+    tx.remove::<Access>(id)?;
+    Talk::forget(tx, id)?;
+    timers::unset(tx, &Timer::Notice(id))?;
+    tx.mochis_changed();
+    // Last: while its key cannot be erased, the access stays, and its person hears of it.
+    Safe::change(tx.app, |held| held.remotes.remove(&id)).map(drop)
 }
 
 /// Whether the person turned this on, and the administrator of the machine lets it be.

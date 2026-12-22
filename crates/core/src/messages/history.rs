@@ -1,7 +1,11 @@
 //! What was said before, told to an agent that was not there: its session is lost, was cut, or is another agent's.
 
 use super::Place;
-use crate::{attachments, error::Result, store::Tx};
+use crate::{
+    attachments,
+    error::Result,
+    store::{Db, Tx},
+};
 use api::{
     ThreadId,
     messages::{Part, Role, Text, Tool},
@@ -55,16 +59,8 @@ pub fn so_far(db: &Tx, thread: ThreadId, seq: i64) -> Result<Option<(String, Han
 }
 
 fn entry(db: &Tx, message: i64, handover: &mut Handover) -> Result<String> {
-    let heads =
-        db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], |row| row.get::<_, String>(0))?;
-    let (mut said, mut is_cut) = (vec![], false);
-    for (index, head) in heads.iter().enumerate() {
-        let part = serde_json::from_str(head)?;
-        // It was not given these, and can still open them.
-        let at = attachments::path(db, Place { message, index })?.map(|path| format!(", at {path}"));
-        said.extend(line(&part, &at.unwrap_or_default(), &mut is_cut));
-    }
-    let said = said.join("\n");
+    let mut is_cut = false;
+    let said = excerpt(db, message, Some(db), &mut is_cut)?;
     let who = match super::head(db, message)?.role {
         Role::User => "User",
         Role::Assistant => "Assistant",
@@ -73,15 +69,33 @@ fn entry(db: &Tx, message: i64, handover: &mut Handover) -> Result<String> {
     if said.is_empty() {
         return Ok(said);
     }
-    let entry = format!("{who}: {}", cut(&said, MESSAGE, &mut is_cut));
     *if is_cut { &mut handover.cut } else { &mut handover.full } += 1;
-    Ok(entry)
+    Ok(format!("{who}: {said}"))
+}
+
+/// What a message says, as text that is not too long. Whoever reads it `here` can open its files.
+pub fn excerpt(db: &Db, message: i64, here: Option<&Tx>, is_cut: &mut bool) -> Result<String> {
+    let heads =
+        db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], |row| row.get::<_, String>(0))?;
+    let mut said = vec![];
+    for (index, head) in heads.iter().enumerate() {
+        let part = serde_json::from_str(head)?;
+        // It was not given these, and can still open them.
+        let at = here.map(|tx| attachments::path(tx, Place { message, index })).transpose()?.flatten();
+        let at = at.map(|path| format!(", at {path}"));
+        said.extend(line(&part, &at.unwrap_or_default(), is_cut));
+    }
+    Ok(cut(&said.join("\n"), MESSAGE, is_cut))
 }
 
 fn line(part: &Part, at: &str, is_cut: &mut bool) -> Option<String> {
     let name = |name: &Option<String>| name.clone().unwrap_or_else(|| "unnamed".into());
     match part {
-        Part::Text(Text { text, .. }) => Some(text.trim().to_string()).filter(|text| !text.is_empty()),
+        Part::Text(Text { text, more, .. }) => {
+            // A line that only says where the conversation went.
+            let moved = more.get("moved").filter(|_| text.is_empty()).and_then(|moved| moved["note"].as_str());
+            Some(moved.unwrap_or(text).trim().to_string()).filter(|text| !text.is_empty())
+        }
         Part::Image(image) => Some(format!("[Image: {}{at}]", name(&image.alt))),
         Part::File(file) => Some(format!("[File: {}{at}]", name(&file.name))),
         Part::Artifact(artifact) => Some(format!("[File: {}{at}]", artifact.name)),

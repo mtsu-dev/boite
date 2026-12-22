@@ -189,7 +189,7 @@ pub fn born(tx: &mut Tx, draft: Draft) -> Result<Mochi> {
 }
 
 /// Its conversation, empty, where it works in a folder of its own.
-fn begin(tx: &mut Tx, mochi: &mut Mochi) -> Result<()> {
+pub fn begin(tx: &mut Tx, mochi: &mut Mochi) -> Result<()> {
     let Draft { name, selection, .. } = &mochi.profile.own;
     let id = mochi.profile.id.to_string();
     let cwd = tx.app.dir.join("agent-workspaces").join(&id).join(format!("agent-{id}"));

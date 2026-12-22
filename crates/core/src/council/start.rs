@@ -5,7 +5,7 @@ use super::{advance, perform, words};
 use crate::{
     App,
     error::{Error, Result, refuse},
-    messages,
+    messages, moves,
     router::Ctx,
     store::{Db, Tx},
     team::{self, For, Ready, Wanted},
@@ -132,7 +132,7 @@ fn may_start(db: &Db, thread: ThreadId) -> Result<Thread> {
     if thread.council_id.is_some() {
         refuse!("a council salon cannot start a council");
     }
-    if thread.parent_thread_id.is_some() {
+    if team::is_child(db, &thread)? {
         refuse!("a subagent cannot start a council; ask its parent");
     }
     may_ask(db, &thread, "a council")?;
@@ -144,6 +144,7 @@ pub fn may_ask(db: &Db, parent: &Thread, what: &str) -> Result<()> {
     if parent.archived {
         refuse!("the thread that asks for {what} is archived");
     }
+    moves::refuse_locked(parent)?;
     if !team::is_on(db, parent.id)? {
         refuse!("{}", team::OFF);
     }

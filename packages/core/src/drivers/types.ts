@@ -628,7 +628,7 @@ export interface ProbeContext {
    * not answer. Absent when the core could not read it.
    */
   catalogIdentity?: string;
-  /** Also read this model's own effort scale, for an agent that names it per model. */
+  /** Also read this model itself: its own effort scale, or its row when the agent's list lacks a model it still runs. */
   model?: string;
   /** Refuses publication if the catalog's captured configuration changed during discovery. */
   checkCatalog?(): void;

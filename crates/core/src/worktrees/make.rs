@@ -6,10 +6,11 @@ use crate::{
     error::{Error, Result, refuse},
     files,
     git::Git,
-    projects,
+    moves, projects,
     router::Ctx,
     settings::settings,
-    store::Tx,
+    store::{Db, Tx},
+    team::far,
     threads,
 };
 use api::{
@@ -268,6 +269,15 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
     })
 }
 
+/// Where a new branch of a subagent starts, at its first turn or after one that left nothing: with what its parent has
+/// now, or what the project has here if that works on another machine.
+fn base(db: &Db, project: &Project, thread: &Thread) -> Result<Option<String>> {
+    Ok(match thread.parent_thread_id {
+        Some(parent) => Some(db.get::<Thread>(parent)?.cwd),
+        None => far::guest(db, thread.id)?.map(|_| project.path.clone()),
+    })
+}
+
 /// Checks the branch of a conversation out where its worktree was, or is to be. Gives the commit it starts from when the
 /// branch is new, and `None` when it cannot.
 async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> Result<Option<Option<String>>> {
@@ -278,10 +288,8 @@ async fn back(app: &'static App, project: Option<&Project>, thread: &Thread) -> 
     let mut start = None;
     if exists {
         args.extend([&*thread.cwd, branch]);
-    } else if let Some(parent) = thread.parent_thread_id {
-        // What its parent has now, for a subagent: its first turn, or one after it left nothing.
-        let parent = app.read(|view| view.get::<Thread>(parent))?;
-        let Some(head) = head(app, project, &parent.cwd).await? else { return Ok(None) };
+    } else if let Some(from) = app.read(|view| base(view, project, thread))? {
+        let Some(head) = head(app, project, &from).await? else { return Ok(None) };
         let head = start.insert(head);
         args.extend(["--no-track", "-b", branch, &thread.cwd, head]);
     } else if thread.worktree_removed.as_ref().is_some_and(|removed| removed.branch_deleted) {
@@ -311,6 +319,7 @@ pub async fn recover(ctx: Ctx, asked: RecoverParams) -> Result<Json<Thread>> {
     if thread.folder_gone.is_none() {
         refuse!("The folder of this conversation is not gone.");
     }
+    moves::refuse_locked(&thread)?;
     let settle = |tx: &mut Tx, cwd: String, own: Option<&Made>| {
         threads::edit(tx, thread_id, |thread| {
             thread.project_id = Some(project.id);

@@ -9,7 +9,7 @@
 use super::{active, add, alone::read_letters, compact, new_turn, pause, pump, resume};
 use crate::{
     accounts::set_status, agent, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals,
-    logs, messages, mochis, pulls, push, secrets, store::Tx, team, titles,
+    logs, messages, mochis, moves, pulls, push, secrets, store::Tx, team, titles,
 };
 use agents::{Failure, Outcome};
 use api::{
@@ -157,6 +157,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     if agent::rested(tx, &turn)? {
         return Ok(());
     }
+    moves::rested(tx, thread)?;
     goals::ended(tx, &turn)?;
     pump(tx, thread)?;
     // The one place where whoever waits for the end of a turn hears of it.

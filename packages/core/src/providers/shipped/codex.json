@@ -25,15 +25,15 @@
       ],
       "install": {
         "arch": "x64",
-        "version": "0.177.4",
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-pc-windows-msvc.exe.zip",
-        "sha256": "f981b85130babc82ad8618d4c132639e082574ce2efbe4ce4b941f44e4628f3b",
-        "archiveBytes": 200440535,
+        "version": "0.179.0",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-x86_64-pc-windows-msvc.exe.zip",
+        "sha256": "d82d17aad11c86801df9d00182335bd20e95e6dd412abeef5fde441387e2873d",
+        "archiveBytes": 205904572,
         "files": [
-          { "path": "codex-x86_64-pc-windows-msvc.exe", "bytes": 389464880 },
-          { "path": "codex-code-mode-host.exe", "bytes": 67977520 },
-          { "path": "codex-command-runner.exe", "bytes": 2278192 },
-          { "path": "codex-windows-sandbox-setup.exe", "bytes": 8750896 }
+          { "path": "codex-x86_64-pc-windows-msvc.exe", "bytes": 406134576 },
+          { "path": "codex-code-mode-host.exe", "bytes": 67982128 },
+          { "path": "codex-command-runner.exe", "bytes": 2282288 },
+          { "path": "codex-windows-sandbox-setup.exe", "bytes": 8767280 }
         ]
       },
       "launch": { "args": ["app-server"] },

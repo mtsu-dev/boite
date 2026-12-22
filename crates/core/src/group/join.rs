@@ -5,7 +5,7 @@
 //! invitation gets nowhere, and one that listened to the answer reads nothing.
 
 use super::{
-    ask::{PEER, first, is_sealed, named, read, sealed, send, whole_body},
+    ask::{LIMIT, PEER, first, is_sealed, named, read, sealed, send, whole_body},
     card, ensure, for_owner, keep, roster, roster as list,
     roster::{Admission, Card, Device, Member, Roster},
     seal::{self, Way},
@@ -205,7 +205,7 @@ async fn present(app: &App, invite: &Invite, core: Card) -> anyhow::Result<Reply
     let ((body, answer), nonce) = (&sealed, &asked.nonce);
     let tries = invite.a.0.iter().map(|address| async move {
         let request = Request::post(format!("{}{ROUTE}", address.0)).header(PEER, own);
-        let (_, text) = send(request.header(NAMED, id_of(&invite.t)).body(body.clone())?, answer).await?;
+        let (_, text) = send(request.header(NAMED, id_of(&invite.t)).body(body.clone())?, answer, LIMIT).await?;
         let (_, body) = text.split_once('\n').unwrap_or_default();
         let reply: Reply = serde_json::from_str(body)?;
         must!(token::hash(&reply.public_key) == invite.c.0, "another machine answers");

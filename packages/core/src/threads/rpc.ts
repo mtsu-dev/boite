@@ -4,6 +4,7 @@ import { promptOrigin } from '../client-preferences.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
 import { ensureThreadCwd } from './cwd.ts';
+import { readHeldModel } from './held-model.ts';
 import type { ProviderProbe } from '../providers/probe.ts';
 import { defaultModel, imageInputModel, nativeMediaOf, needsModelDiscovery, selectionFor } from './selection.ts';
 import { LinkedPullRequests } from '../linked-pull-requests.ts';
@@ -72,14 +73,21 @@ async function watchTarget(linked: LinkedPullRequests, threadId: ThreadId, input
 export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   const creations = new CreationRequests();
   const ownerCreations = new CreationRequests();
-  async function discover(providerId: ProviderId, accountId: AccountId, model: string | null, effort: string | null, speed: string | null): Promise<void> {
+  /** `held`: a level or speed asked for the model the thread is already on (`readHeldModel`). */
+  async function discover(providerId: ProviderId, accountId: AccountId, model: string | null, effort: string | null, speed: string | null, held = false): Promise<void> {
     const provider = core.providers.require(providerId);
     const account = core.accounts.require(accountId);
     if (account.providerId !== provider.id) throw refused('the account belongs to another provider', { accountId, providerId, accountProviderId: account.providerId });
     if (needsModelDiscovery(provider, accountId, model, effort, speed)) {
       await probe({ providerId, accountId, ...(provider.protocol === 'acp' && model !== null && effort !== null ? { model: selectionFor(provider, accountId, model)?.model.id ?? model } : {}) });
     }
+    if (held) await readHeldModel(core, probe, { providerId, accountId, model });
   }
+  core.router.register('agent.model', async params => {
+    const target = params.effort === undefined ? null : core.journal.getThread(params.target ?? params.threadId);
+    if (target !== null && (target.id === params.threadId || target.parentThreadId === params.threadId)) await readHeldModel(core, probe, target);
+    return core.threads.agentState.models.request(params);
+  });
   core.router.register('threads.btw', async params => {
     requireAgent(core.threads, params.threadId);
     await requireCwd(core, params.threadId);
@@ -273,7 +281,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     // A mochi's route is its settings': a client's pick outside them would fail every turn after it.
     if (changedModel) core.workforce.resident.assertPick(thread, { ...thread, providerId: provider.id, accountId: account.id, model, effort });
     if (changedModel || effort !== thread.effort || speed !== (thread.speed ?? null)) {
-      await discover(provider.id, account.id, model, effort, speed);
+      await discover(provider.id, account.id, model, effort, speed, !changedModel && (params.effort ?? params.speed ?? null) !== null);
     }
     // Discovery can yield to another client's selection; never overwrite that choice with stale metadata.
     return core.threads.update({ ...params, expectedSelectionVersion: params.expectedSelectionVersion ?? version }, true);

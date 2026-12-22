@@ -100,7 +100,8 @@ export class ServerUpdater {
     if (this.snapshot === null && !this.legacy) await this.load();
     const state = this.snapshot;
     // Only an installation the core can update checks at all; a download or a failure stays shown as it is, a Release
-    // that cannot read the data yet is looked for again.
+    // that cannot read the data yet is looked for again. An offer stays too: its row would leave the card for the
+    // length of the check, and the core asks the channel again before it installs one.
     if (state && ['systemd', 'android'].includes(state.mode) && ['idle', 'current', 'blocked'].includes(state.phase) && updateStale(state.checkedAt, now)) await this.load(true);
   }
 

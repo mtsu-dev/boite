@@ -1,7 +1,9 @@
 import { AGENT_ENV } from '@boite/contracts';
 import type { McpRegistration } from '../../mcp/lazy.ts';
 import { messageOf } from '../../errors.ts';
-import { THREAD_CONFIG } from './protocol.ts';
+import type { SessionContext } from '../types.ts';
+import { asyncCompactionConfig, takesAsyncThreshold } from './async-compaction.ts';
+import { contextConfig, LIVE_TURN_SETTINGS, noNativeSubagents, THREAD_CONFIG } from './protocol.ts';
 import type { CodexRpc } from './rpc.ts';
 
 /** The keys of `config/read`'s effective configuration this driver reads. */
@@ -48,6 +50,14 @@ export async function threadConfig(rpc: CodexRpc, cwd: string, log: (level: 'inf
     const servers = serversOff ? null : managedServers(registration, {});
     return servers === null ? THREAD_CONFIG : { ...THREAD_CONFIG, mcp_servers: servers };
   }
+}
+
+/** Boite's own settings of a conversation, which its thread opens and resumes with beside `threadConfig`. */
+export function conversationConfig(ctx: SessionContext, codex: number, asyncThreshold: number | null): Record<string, unknown> {
+  return {
+    ...contextConfig(ctx.thread.contextMode, !!ctx.mochi), ...noNativeSubagents(codex), ...LIVE_TURN_SETTINGS,
+    ...(asyncThreshold === null || !takesAsyncThreshold(codex) ? {} : asyncCompactionConfig(asyncThreshold)),
+  };
 }
 
 /**

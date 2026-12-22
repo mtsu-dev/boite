@@ -250,7 +250,7 @@ mod tests {
             let (class, name) = (wide("STATIC"), wide(&title));
             // SAFETY: the desktop outlives the window, and the texts end with a zero.
             let id = unsafe {
-                assert_ne!(SetThreadDesktop(desktop.handle()), 0);
+                assert_ne!(SetThreadDesktop(desktop.0), 0);
                 let (style, none) = (WS_OVERLAPPEDWINDOW, null_mut());
                 CreateWindowExW(0, class.as_ptr(), name.as_ptr(), style, 10, 10, 400, 300, none, none, none, null())
             };

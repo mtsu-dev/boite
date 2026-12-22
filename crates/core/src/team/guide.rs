@@ -1,8 +1,8 @@
 //! What an agent is told of the subagents it can have. Whether they are paused is not in it: that changes too often for
 //! words that an agent keeps from one turn to the next.
 
-use super::config;
-use crate::{council, error::Result, mochis, store::Db, workflows};
+use super::{config, far};
+use crate::{council, error::Result, group, mochis, store::Db, workflows};
 use api::{
     team::{Config, Profile},
     threads::Thread,
@@ -15,6 +15,8 @@ const SPAWN: &str = "- boite delegate spawn \"<brief>\" [--model <provider/model
     [--context light|neutral] [--worktree]: one bounded job each, on your model, standard \
     speed without --speed (tiers: boite delegate models). --context light: a bounded read, search or review needing \
     only its brief and file/shell tools, not the user's instructions or MCP. ";
+const MACHINE: &str = " --machine <name> [--project <name>] runs it on another machine of your group (boite delegate \
+    models --machine <name> lists its models), in the matching or named project.";
 const REST: &str =
     "- The brief is all a child sees: goal, files it owns, limits, how to verify. Shared checkout: give \
     parallel children distinct files, or --worktree (a branch from your last commit; its result names it).
@@ -28,6 +30,9 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
         let given = super::given(db, thread.id)?;
         let told = given.council.map(|_| council::MEMBER);
         return Ok(told.or(given.pass.then_some(mochis::PASS)).map(Into::into));
+    }
+    if far::guest(db, thread.id)?.is_some() {
+        return Ok(None);
     }
     let Config { enabled, any_model, profiles, .. } = config(db, thread.id)?;
     if !enabled {
@@ -46,5 +51,6 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     };
     let named = profiles.iter().map(profile).collect::<Vec<_>>().join(", ");
     let named = if named.is_empty() { named } else { format!(" --profile: {named}.") };
-    Ok(Some(format!("{HEAD}\n{SPAWN}{models}{named}\n{REST}\n{}\n{}", council::GUIDE, workflows::GUIDE)))
+    let machine = if group::roster(db)?.is_some() { MACHINE } else { "" };
+    Ok(Some(format!("{HEAD}\n{SPAWN}{models}{named}{machine}\n{REST}\n{}\n{}", council::GUIDE, workflows::GUIDE)))
 }

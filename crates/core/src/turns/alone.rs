@@ -4,7 +4,7 @@
 use super::{active, asked, check, check_images, new_turn, pump, review, run::Run, say, started, stop};
 use crate::{
     error::Result,
-    goals, letters, messages,
+    goals, letters, messages, moves,
     store::{Db, Tx},
     threads,
     timers::{self, Timer},
@@ -104,6 +104,9 @@ pub fn stop_own(tx: &mut Tx, thread: ThreadId, own: ActivityTurn) -> Result<()> 
 /// turn of its own once it is free. What a workflow has to say comes first, in a turn that names it, then the
 /// [jobs](wakes) that ended.
 pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if moves::is_held(tx, thread)? && !super::has_running(tx, thread)? {
+        return Ok(());
+    }
     if active(tx, thread)?.is_empty()
         && let Some((text, label)) = workflows::news(tx, thread)?
     {

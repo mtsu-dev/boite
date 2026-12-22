@@ -1,6 +1,6 @@
 //! What a child runs on: the models this machine has, and the one that a few words of an agent name.
 
-use super::{config, spawn::Wanted};
+use super::{config, far, spawn::Wanted};
 use crate::{
     App,
     error::{Result, log, refuse},
@@ -30,8 +30,8 @@ pub struct Chosen {
 }
 
 pub async fn list(ctx: Ctx, asked: ModelsParams) -> Result<Models> {
-    if asked.machine.is_some() {
-        refuse!("{}", super::spawn::ALONE);
+    if let Some(machine) = &asked.machine {
+        return far::there::models(ctx.app, asked.thread_id, machine).await;
     }
     let parent = ctx.app.read(|view| view.get::<Thread>(asked.thread_id))?;
     read_unread(ctx.app, &parent, asked.refresh).await?;
@@ -116,7 +116,7 @@ async fn read_unread(app: &'static App, parent: &Thread, all: bool) -> Result<()
     Ok(())
 }
 
-fn label(choice: &ModelChoice) -> String {
+pub fn label(choice: &ModelChoice) -> String {
     format!("{}/{}", choice.provider_id, choice.model)
 }
 
@@ -143,12 +143,15 @@ async fn choose_within(app: &'static App, config: &Config, parent: &Thread, want
         wanted.model.as_deref().is_none_or(|model| pick(&known.choices, &parent.provider_id, model).is_ok())
     };
     let known = known(app, parent, wants).await?;
-    let mut chosen = route(config, parent, wanted, &known.choices)?;
+    choose_among(config, parent, wanted, &known.choices)
+}
+
+/// The same among the models of this machine, or of another one.
+pub fn choose_among(config: &Config, parent: &Thread, wanted: &Wanted, choices: &[ModelChoice]) -> Result<Chosen> {
+    let mut chosen = route(config, parent, wanted, choices)?;
     let model = chosen.model.clone();
-    let choice = known
-        .choices
-        .iter()
-        .find(|choice| choice.provider_id == chosen.provider_id && Some(&choice.model) == model.as_ref());
+    let choice =
+        choices.iter().find(|choice| choice.provider_id == chosen.provider_id && Some(&choice.model) == model.as_ref());
     if let Some(effort) = &wanted.effort {
         chosen.effort = Some(effort_of(choice, model.as_deref(), effort.trim())?);
     }
@@ -166,7 +169,7 @@ async fn choose_within(app: &'static App, config: &Config, parent: &Thread, want
 }
 
 /// The route of a request, before the effort and the speed it names.
-fn route(config: &Config, parent: &Thread, wanted: &Wanted, choices: &[ModelChoice]) -> Result<Chosen> {
+pub fn route(config: &Config, parent: &Thread, wanted: &Wanted, choices: &[ModelChoice]) -> Result<Chosen> {
     if let Some(model) = &wanted.model {
         let choice = pick(choices, &parent.provider_id, model)?;
         let own = parent.effort.clone().filter(|effort| choice.current && choice.efforts.contains(effort));

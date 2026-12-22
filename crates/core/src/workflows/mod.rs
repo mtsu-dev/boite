@@ -334,7 +334,7 @@ fn may_plan(db: &Db, thread: ThreadId) -> Result<(Thread, Vec<String>)> {
 
 fn may_start(db: &Db, thread: ThreadId) -> Result<(Thread, Vec<String>)> {
     let root = db.get::<Thread>(thread)?;
-    if root.parent_thread_id.is_some() {
+    if team::is_child(db, &root)? {
         refuse!("a workflow step or delegated agent cannot start a workflow; ask its parent");
     }
     if root.archived {

@@ -1,0 +1,279 @@
+//! Conversations that go on in another project of this machine, with those they started.
+//!
+//! The wish stands on the row of the conversation, for a person to see and take back. It is done when the turn is over
+//! and before another begins, however often the core stops: making a worktree takes a while, and until then
+//! [nothing begins](super::is_held).
+
+use super::refuse_locked;
+use crate::{
+    App, Caller,
+    error::{Error, Result, log, refuse},
+    goals,
+    projects::{self, folder_of},
+    router::{Ctx, Routes},
+    store::{Db, Tx},
+    threads, turns,
+    worktrees::{self, Made, New},
+};
+use agents::Protocol;
+use api::{
+    Json, ThreadId,
+    messages::{Part, Text},
+    moves::{
+        AgentMove, AgentMoveParams, AgentMoved, By, End, MachineMove, Move, MoveCancel, MoveParams, Notice,
+        PendingMove, When,
+    },
+    projects::Project,
+    threads::{Thread, ThreadParams},
+};
+use serde_json::json;
+use std::path::Path;
+
+pub fn routes(routes: &mut Routes) {
+    routes.call::<Move, _>(|ctx, asked| async move {
+        let MoveParams { thread_id: id, project_id, stop_background } = asked;
+        let waits = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+            let target = tx.get::<Project>(project_id)?;
+            wish(tx, id, &target, By::User, stop_background == Some(true))
+        })?;
+        if waits { ctx.app.write(|tx| threads::edit(tx, id, |_| {})) } else { go(ctx, id).await }
+    });
+    routes.write::<MoveCancel>(|tx, ThreadParams { thread_id }| {
+        if tx.get::<Thread>(thread_id)?.pending_move.is_none() {
+            refuse!("thread {thread_id} has no move waiting for its turn to end");
+        }
+        if !turns::has_running(tx, thread_id)? {
+            refuse!("This conversation is moving now.");
+        }
+        threads::edit(tx, thread_id, |thread| thread.pending_move = None)
+    });
+    routes.call::<AgentMove, _>(by_agent);
+}
+
+async fn by_agent(ctx: Ctx, asked: AgentMoveParams) -> Result<AgentMoved> {
+    let id = asked.thread_id;
+    let (target, waits, stops, plain) = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
+        let target = named(tx, &asked.project)?;
+        let family = threads::family(tx, id)?.into_iter().map(|id| tx.get::<Thread>(id)).collect::<Result<Vec<_>>>()?;
+        let stops = family.iter().any(|thread| thread.background_work.is_some());
+        let plain = target.kind.is_none() && !has_own(&tx.get(id)?, &target);
+        Ok((target.clone(), wish(tx, id, &target, By::Agent, true)?, stops, plain))
+    })?;
+    let cwd = if waits { plain.then(|| target.path.clone()) } else { Some(go(ctx, id).await?.read()?.cwd) };
+    Ok(AgentMoved {
+        thread_id: id,
+        project_id: target.id,
+        project: target.name,
+        project_path: target.path,
+        cwd,
+        when: if waits { When::TurnEnd } else { When::Done },
+        stops_background: stops,
+    })
+}
+
+/// A project as an agent names it: its id, its folder, or its name if there is one of that name.
+fn named(db: &Db, typed: &str) -> Result<Project> {
+    let (typed, all) = (typed.trim(), db.rows::<Project>("ORDER BY rowid", [])?);
+    let exact = all.iter().find(|it| it.id.to_string() == typed);
+    let exact = exact.or_else(|| all.iter().find(|it| Path::new(&it.path) == Path::new(typed)));
+    let same: Vec<_> = all.iter().filter(|it| it.name.to_lowercase() == typed.to_lowercase()).collect();
+    match (exact, &same[..]) {
+        (Some(found), _) => Ok(found.clone()),
+        (None, [found]) => Ok((*found).clone()),
+        (None, []) => Err(Error::NotFound(format!("no project {typed} in Boite"))),
+        (None, _) => refuse!("{} projects are named {typed}; name one by its id or folder", same.len()),
+    }
+}
+
+/// Writes down that a conversation goes to a project. Whether it waits for the end of a turn; if not, it [goes](go).
+fn wish(tx: &mut Tx, id: ThreadId, target: &Project, by: By, stops_background: bool) -> Result<bool> {
+    let thread = tx.get::<Thread>(id)?;
+    check(tx, &thread, target)?;
+    if !Path::new(&target.path).is_dir() {
+        refuse!("the folder {} of project {} does not exist", target.path, target.name);
+    }
+    for id in threads::family(tx, id)?.into_iter().filter(|_| !stops_background) {
+        if tx.get::<Thread>(id)?.background_work.is_some() {
+            refuse!("the agent still runs work in the background in {}: stop it to move this thread", thread.cwd);
+        }
+    }
+    let waits = turns::has_running(tx, id)?;
+    if !waits && thread.pending_move.is_some() {
+        refuse!("This conversation is moving now.");
+    }
+    let wish = PendingMove { project_id: target.id, project: target.name.clone(), by, at: tx.now };
+    tx.edit(id, |thread: &mut Thread| thread.pending_move = Some(wish))?;
+    Ok(waits)
+}
+
+/// Refuses what cannot go to a project, whenever that is asked.
+fn check(db: &Db, thread: &Thread, target: &Project) -> Result<()> {
+    refuse_locked(thread)?;
+    if matches!(thread.machine_move, Some(MachineMove::Waiting { .. })) {
+        refuse!("Cancel the move to another machine before moving this thread to another project");
+    }
+    if thread.agent_session_id.is_some() || thread.project_id.is_none() || thread.council_id.is_some() {
+        refuse!("a mochi's thread stays its own and cannot move to a project");
+    }
+    if thread.parent_thread_id.is_some() {
+        refuse!("a sub-thread moves with its parent; move the parent thread instead");
+    }
+    if thread.archived {
+        refuse!("cannot move an archived thread");
+    }
+    if thread.incognito {
+        refuse!("an incognito conversation cannot be moved: it is erased when it is left");
+    }
+    if thread.project_id == Some(target.id) {
+        refuse!("thread {} is already in project {}", thread.id, target.name);
+    }
+    for child in threads::family(db, thread.id)?.into_iter().filter(|child| *child != thread.id) {
+        if threads::is_busy(db, child)? {
+            refuse!("sub-thread {child} has a turn running or queued; stop it before moving the thread");
+        }
+    }
+    Ok(())
+}
+
+/// A turn is over, or the core starts: a conversation goes where it was to go.
+pub fn rested(tx: &mut Tx, thread: &Thread) -> Result<bool> {
+    let goes = thread.pending_move.is_some() && !turns::has_running(tx, thread.id)?;
+    let id = thread.id;
+    if goes {
+        tx.then(move |app| drop(tokio::spawn(go_late(app, id))));
+    }
+    Ok(goes)
+}
+
+/// Nobody waits for the answer, so the conversation has it.
+async fn go_late(app: &'static App, id: ThreadId) {
+    let Ok(Some(wish)) = app.read(|view| Ok(view.find::<Thread>(id)?.and_then(|thread| thread.pending_move))) else {
+        return;
+    };
+    let ctx = Ctx { app, caller: Caller::Core, client: 0 };
+    if let Err(error) = go(ctx, id).await {
+        let who = if wish.by == By::Agent { "the agent" } else { "the user" };
+        let why = error.problem().message;
+        let line = format!("The move to project {} {who} asked for did not happen: {why}", wish.project);
+        let told = app.write(|tx| turns::note(tx, id, line.into()));
+        told.unwrap_or_else(|error| log!("{id}: {error:?}"));
+    }
+}
+
+/// Does what is on the row of a conversation, then lets it go on.
+async fn go(ctx: Ctx, id: ThreadId) -> Result<Json<Thread>> {
+    let gone = change(ctx, id).await;
+    ctx.app.write(|tx| {
+        if tx.find::<Thread>(id)?.is_none() {
+            return Ok(());
+        }
+        tx.edit(id, |thread: &mut Thread| thread.pending_move = None)?;
+        goals::look(tx, id)?;
+        turns::pump(tx, id)?;
+        turns::read_letters(tx, id)
+    })?;
+    gone?;
+    ctx.app.write(|tx| threads::edit(tx, id, |_| {}))
+}
+
+async fn change(ctx: Ctx, id: ThreadId) -> Result<()> {
+    let found = ctx.app.read(|view| {
+        let thread = view.get::<Thread>(id)?;
+        let Some(wish) = thread.pending_move.clone() else { refuse!("This move was taken back.") };
+        let target = view.get::<Project>(wish.project_id)?;
+        check(view, &thread, &target)?;
+        Ok((thread, wish, target))
+    });
+    let (thread, wish, target) = found?;
+    let go_to = |tx: &mut Tx, cwd: &str, own: Option<&Made>| {
+        let now = tx.get::<Thread>(id)?;
+        check(tx, &now, &target)?;
+        if (now.project_id, &now.cwd) != (thread.project_id, &thread.cwd) {
+            refuse!("thread {id} moved to {} meanwhile", now.cwd);
+        }
+        write(tx, &now, wish.by, &target, cwd, own)
+    };
+    if has_own(&thread, &target) {
+        let new = New { title: Some(thread.title.clone()), ..New::default() };
+        return worktrees::add(ctx, &target, new, |tx, made| go_to(tx, &made.path, Some(made))).await;
+    }
+    let cwd = folder_of(&target)?;
+    ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| go_to(tx, &cwd, None))
+}
+
+/// Whether a conversation that has a worktree gets another one.
+fn has_own(thread: &Thread, target: &Project) -> bool {
+    thread.branch.is_some() && target.kind.is_none() && Path::new(&target.path).join(".git").exists()
+}
+
+/// The conversation and those it started are there from now on. What they left in the old folder stays in it.
+fn write(tx: &mut Tx, root: &Thread, by: By, target: &Project, cwd: &str, own: Option<&Made>) -> Result<()> {
+    let source = root.project_id.map(|project| tx.get::<Project>(project)).transpose()?;
+    let end = |project: &Project, cwd: &str| End {
+        project_id: project.id.to_string(),
+        name: project.name.clone(),
+        cwd: cwd.into(),
+    };
+    let from = source.as_ref().map(|source| end(source, &root.cwd)).unwrap_or_else(|| end(target, &root.cwd));
+    let to = end(target, cwd);
+    let now = tx.now;
+    for id in threads::family(tx, root.id)? {
+        let thread = tx.get::<Thread>(id)?;
+        // It goes on with its session wherever it is started. The others find theirs by the folder they ran in.
+        let keeps = tx.app.providers.get(&thread.provider_id).is_ok_and(|it| it.protocol == Some(Protocol::Codex));
+        let first = thread
+            .move_note
+            .as_ref()
+            .map_or_else(|| End { cwd: thread.cwd.clone(), ..from.clone() }, |it| it.from.clone());
+        let note = told(&first, &to, own);
+        let notice = Notice { from: first, to: to.clone(), note, at: now, by: None };
+        tx.edit(id, |thread: &mut Thread| {
+            thread.project_id = Some(target.id);
+            thread.cwd = cwd.into();
+            thread.branch = own.map(|made| made.branch.clone());
+            thread.worktree_start = own.map(|made| made.start.clone());
+            (thread.folder_gone, thread.worktree_removed, thread.pending_move) = (None, None, None);
+            // The agent that asked knows it. One that is back where it was has nothing to hear.
+            thread.move_note = Some(notice).filter(|it| by == By::User && it.from.cwd != it.to.cwd);
+            if !keeps {
+                (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
+            }
+            thread.session_generation += 1;
+        })?;
+        turns::review(tx, id);
+    }
+    if by == By::Agent {
+        let note = format!("You moved this thread from project {} ({}) to {}", from.name, from.cwd, place(&to, own));
+        let notice = Notice { from, to, note, at: now, by: Some(By::Agent) };
+        let more = [(super::MOVED.to_string(), json!(notice))].into_iter().collect();
+        turns::note(tx, root.id, Part::Text(Text { more, ..Text::default() }))?;
+    }
+    for project in root.project_id.into_iter().chain([target.id]) {
+        tx.project_changed(project);
+    }
+    if target.archived == Some(true) {
+        projects::edit(tx, target.id, |project| project.archived = None)?;
+    }
+    Ok(())
+}
+
+fn place(to: &End, own: Option<&Made>) -> String {
+    let own = own.map(|made| format!(" (a new git worktree on branch {})", made.branch)).unwrap_or_default();
+    format!("project {} ({}). Your working directory is now {}{own}.", to.name, to.cwd, to.cwd)
+}
+
+/// What the agent reads before its next prompt.
+fn told(from: &End, to: &End, own: Option<&Made>) -> String {
+    format!(
+        "This thread moved from project {} ({}) to {}\n\
+         - Run every command and resolve every relative path from this new directory.\n\
+         - File contents, paths, git state and command results from earlier in this conversation describe the old \
+         folder: read files again here before relying on them.\n\
+         - Changes made in the old folder stayed there and were not carried over. Leave the old folder alone unless \
+         the user asks.\n\
+         - Follow this project's own instructions (CLAUDE.md, AGENTS.md or the like), not the old project's.\n\n",
+        from.name,
+        from.cwd,
+        place(to, own)
+    )
+}

@@ -1,10 +1,10 @@
 //! How a child ends, and how its parent hears of it: once, whatever happens to the core in between.
 
-use super::{Given, Left, changed, count, given, is_held, post, view};
+use super::{Given, Left, Parent, given, is_held, post, view};
 use crate::{
     App, asks, background, council,
     error::{Result, log},
-    goals, letters, messages, mochis,
+    messages, mochis,
     store::Tx,
     timers::{self, Timer},
     turns, workflows, worktrees,
@@ -48,7 +48,7 @@ fn how(operation: Option<Operation>, status: TurnStatus, again: bool, leaves: bo
 /// A turn is over, or what was planned after it is given up.
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
-    let Some(parent) = thread.parent_thread_id else { return Ok(()) };
+    let Some(parent) = Parent::of(tx, &thread)? else { return Ok(()) };
     let mut left: Vec<_> = background::running(tx, thread.id)?.iter().map(name).collect();
     if let Some(wake) = &thread.wake {
         left.push(wake.reason.clone().unwrap_or_else(|| "a scheduled wake".into()));
@@ -82,9 +82,7 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
             }
         }
     }
-    count(tx, parent)?;
-    changed(tx, parent);
-    goals::look(tx, parent)
+    parent.hears(tx, thread.id)
 }
 
 fn name(record: &BackgroundRecord) -> String {
@@ -128,9 +126,7 @@ pub fn recover(app: &'static App) -> Result<()> {
 
 /// Writes to the parent of a child how a turn of it ended.
 fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
-    let Some(parent) = child.parent_thread_id.map(|parent| tx.find::<Thread>(parent)).transpose()?.flatten() else {
-        return Ok(());
-    };
+    let Some(parent) = Parent::of(tx, child)? else { return Ok(()) };
     let Given { step, council, pass, left, .. } = given(tx, child.id)?;
     if pass {
         return mochis::pass_ended(tx, turn);
@@ -145,7 +141,11 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
         return Ok(());
     }
     // Whoever stopped all of it knows.
-    if turn.status == TurnStatus::Stopped && (parent.archived || is_held(tx, &parent)?) {
+    let knows = match &parent {
+        Parent::Here(parent) => parent.archived || is_held(tx, parent)?,
+        Parent::Elsewhere(guest) => guest.silent.is_some_and(|at| turn.queued_at <= at),
+    };
+    if turn.status == TurnStatus::Stopped && knows {
         return Ok(());
     }
     let title = &child.title;
@@ -171,14 +171,8 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let answer = messages::answer(tx, turn.id)?.or_else(|| turn.error.clone());
     let answer =
         answer.map_or_else(|| "No text result was returned.".into(), |answer| view::start(&answer, turn, room));
-    let mut letter = letters::new(
-        tx,
-        format!("result:{}", turn.id),
-        Origin::Result,
-        child,
-        &parent,
-        format!("{head}\n{answer}{tail}"),
-    );
+    let text = format!("{head}\n{answer}{tail}");
+    let mut letter = parent.letter(tx, format!("result:{}", turn.id), Origin::Result, child, text);
     letter.checkpoint = waiting_flag(child);
     post(tx, &letter)
 }
@@ -190,7 +184,7 @@ fn waiting_flag(child: &Thread) -> Option<bool> {
 /// Something that a child had left running is over. If that was to wake it, somebody has to see that it does.
 pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Option<BackgroundEnd>) -> Result<()> {
     let child = tx.get::<Thread>(id)?;
-    let (Some(BackgroundWait::Waiting { .. }), Some(parent)) = (&child.background_wait, child.parent_thread_id) else {
+    let (Some(BackgroundWait::Waiting { .. }), Some(parent)) = (&child.background_wait, Parent::of(tx, &child)?) else {
         return Ok(());
     };
     let (reason, words) = match why {
@@ -205,7 +199,7 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
     let names = gone.iter().map(name).collect::<Vec<_>>().join(", ");
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
-    let (Some(turn), Some(parent)) = (turns::last(tx, id)?, tx.find::<Thread>(parent)?) else { return Ok(()) };
+    let Some(turn) = turns::last(tx, id)? else { return Ok(()) };
     let Given { step, council, .. } = given(tx, id)?;
     if let Some(council) = council {
         return council::through(tx, council, id, Some("its background work ended without waking it".into()));
@@ -220,19 +214,21 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
             return Ok(());
         }
     }
+    let resume = match parent {
+        Parent::Here(_) => format!("boite delegate resume {id} continues it; "),
+        Parent::Elsewhere(_) => String::new(),
+    };
     let text = format!(
         "{}: interrupted\nIt was waiting on its background work ({names}), which ended without waking it: {words}. Its \
-         last message was a checkpoint, not its final result. boite delegate resume {id} continues it; boite send {id} \
-         \"<instruction>\" steers it.",
+         last message was a checkpoint, not its final result. {resume}boite send {id} \"<instruction>\" steers it.",
         child.title
     );
     // Whoever cancelled it knows.
     if reason != Interruption::Cancelled {
-        let letter = letters::new(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, &parent, text);
+        let letter = parent.letter(tx, format!("interrupted:{}", turn.id), Origin::Result, &child, text);
         post(tx, &letter)?;
     }
-    changed(tx, parent.id);
-    Ok(())
+    parent.sees(tx, id)
 }
 
 /// What a child left running ended a while ago, and it still has not said more: it is asked for its result.

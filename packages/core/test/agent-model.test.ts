@@ -89,6 +89,21 @@ test('one approval after settlement, no wake, native session and fast tier retai
   expect(read().speed).toBe('fast');
 });
 
+test('a conversation on an older model changes its level, and no request moves to one', async () => {
+  const effort = { levels: ['low', 'high'].map(id => ({ id, label: id })) };
+  h.core.providers.require('echo').models.push({ id: 'former', name: 'Former', legacy: true, effort }, { id: 'older', name: 'Older', legacy: true, effort });
+  // A part of a name finds an older model only when no current one has it.
+  h.core.providers.require('echo').models.push({ id: 'slow-older', name: 'Slow older', legacy: true, effort });
+  expect(['slo', 'forme'].map(model => h.core.delegation.resolve(threadId, { model }).model)).toEqual(['slow', 'former']);
+  await owner.call('threads.update', { threadId, model: 'former', effort: 'high' });
+  await start();
+  expect(await thrown(agent.call('agent.model', { threadId, model: 'echo/older', effort: 'low' }))).toThrow('provider/model');
+  expect(await agent.call('agent.model', { threadId, effort: 'low' })).toMatchObject({ when: 'turn-end', effort: 'low' });
+  await finish();
+  await answer('allow');
+  expect(read()).toMatchObject({ model: 'former', effort: 'low' });
+});
+
 test('CLI and MCP keep the source identity, require explicit approval for each unrelated target and reject unsupported picks', async () => {
   const target = (await echoThread(h, owner, 'Other')).threadId;
   await start();

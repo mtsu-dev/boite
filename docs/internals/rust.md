@@ -163,6 +163,43 @@ one takes over from, so its words and its signed texts change in neither.
   (`talk/abroad.rs`). To give it again is to ask how it stands, until it was read
   or is too old. The agents of a machine read conversations here only once a
   person allowed it (`group/readers.rs`).
+- A child on another machine (`team/far/`) is an ordinary conversation there,
+  with the accounts, settings and limits of that machine, whose owner turned
+  `groupThreads` on. Each side has one row of it: `away` where its parent is,
+  with what that machine last said of it, and `guests` where it works.
+  `far::of` says whether a child is elsewhere and `Parent::of` whether its parent
+  is, and nothing else of a team asks. A child is written down before its machine
+  is asked for it, and the request that asked names it, so a machine that ends in
+  between neither loses it nor starts two.
+- What is new of a child goes to its parent on a visit (`far/news.rs`): `Tx`
+  stirs the row of a guest with every change of its conversation, and a row whose
+  `at` is after its `told` has news. A stop waits in the row of the child, with a
+  number: it ends nothing that its parent asked for later.
+- `boite thread new --machine` starts a conversation there that is no child
+  (`far/threads.rs`). Its first answer comes back as a letter.
+
+## What goes to another machine
+
+One move is one row of `moves`, keyed by the conversation (`moves/`). At any
+moment one machine at most may run it, whatever is cut.
+
+- `state::next` alone says what follows from what happened. The step is written
+  before it is taken, so a core that starts again goes on from the row.
+- The source gives a conversation up as it starts to send it (`Sending`), and
+  takes it back if that fails. Once it has asked the other one to publish it
+  (`Confirming`), only a signed answer ends it: an answer that is lost, or a
+  machine that is off, leaves it read-only here until `Timer::Visit` hears more.
+- The destination keeps what it answered for good (`arrivals`), so the same
+  question gets the same answer. What comes is checked before a byte is written,
+  and what a move that ended there left goes away by `Timer::Arrival`.
+- `offer.rs`, `parcel.rs` and `brain.rs` say what crosses. The Boite before this
+  one speaks the same, so none of it changes.
+- The files of a conversation go as a bundle of git and three trees (`work.rs`).
+  Those of a mochi go by their prints (`nests.rs`), its folder takes its place in
+  one rename, and it leaves only once the receipt names the print of what is here
+  at that moment (`mochis.rs`).
+- A move to another project of the same machine is `project.rs`, and has no row:
+  `Thread.pendingMove` waits for the turn to end.
 
 ## A key for an agent
 
@@ -244,7 +281,8 @@ at the next start with `--import`. What cannot be read stays there, and the log
 says what and how many.
 
 - What comes: conversations with their turns, messages, files, pull requests
-  and drafts, mochis, MCP servers with what opens them, teams with their tasks and letters, workflows, councils
+  and drafts, mochis, MCP servers with what opens them, teams with their tasks and letters and their children on other
+  machines, workflows, councils
   with what was said in them, goals and loops, to-dos, incidents, settings, the agents a person described, the
   devices that were let in, and what was spent, in deleted conversations too.
 - Nothing starts by itself. A turn, a workflow or a round of a council that ran there is stopped here, a goal or a

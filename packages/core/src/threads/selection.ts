@@ -238,8 +238,19 @@ export function checkEffort(
   });
 }
 
-/** Validate and store the resolved model and the effort represented by an old ID. */
-export function checkSelection(provider: ProviderDescriptor, accountId: AccountId, model: string | null, effort: string | null, speed: string | null) {
+/** The conversation a choice comes from. */
+export type HeldSelection = Pick<Thread, 'providerId' | 'accountId' | 'model' | 'effort' | 'speed'>;
+
+/**
+ * Validate and store the resolved model and the effort represented by an old ID.
+ * `held` is the conversation the choice comes from: the model it runs on, with
+ * its own effort and speed or none, was checked when it was chosen and stays
+ * valid once the agent stops listing it.
+ */
+export function checkSelection(provider: ProviderDescriptor, accountId: AccountId, model: string | null, effort: string | null, speed: string | null, held?: HeldSelection) {
+  if (held && model !== null && held.model === model && held.providerId === provider.id && held.accountId === accountId
+    && (effort === null || effort === held.effort) && (speed === null || speed === held.speed)
+    && !listsModel(provider, modelsFor(provider, accountId), model)) return { model, effort, speed };
   const id = checkModel(provider, accountId, model);
   const resolved = selectionFor(provider, accountId, model, effort);
   return { model: id, effort: checkEffort(provider, accountId, id, resolved?.effort ?? effort), speed: checkSpeed(provider, accountId, id, speed) };

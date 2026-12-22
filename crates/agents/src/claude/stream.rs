@@ -309,7 +309,7 @@ fn commands(list: &Value, out: &mut Out) {
 }
 
 /// What an edit changes, readable before it is done.
-fn diffs(name: &str, input: &Value) -> Vec<Document> {
+pub(super) fn diffs(name: &str, input: &Value) -> Vec<Document> {
     let path = text(&input["file_path"]);
     let diff = |old: &Value, new: &Value| Document::Diff {
         path: path.into(),
@@ -326,7 +326,7 @@ fn diffs(name: &str, input: &Value) -> Vec<Document> {
 }
 
 /// The text of a result. Its images go to `documents`.
-fn output(content: &Value, documents: &mut Vec<Document>) -> String {
+pub(super) fn output(content: &Value, documents: &mut Vec<Document>) -> String {
     let Some(blocks) = content.as_array() else { return text(content).into() };
     let mut said = vec![];
     for block in blocks {
@@ -343,10 +343,10 @@ fn output(content: &Value, documents: &mut Vec<Document>) -> String {
     said.join("\n")
 }
 
-fn text(value: &Value) -> &str {
+pub(super) fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-fn string(value: &Value) -> Option<String> {
+pub(super) fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_string)
 }

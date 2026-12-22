@@ -82,7 +82,10 @@ afterEach(async () => {
 test('another provider switches on its only connected account after an approval that is never reusable', async () => {
   await addProvider('echo-b');
   const target = await onlyAccount('echo-b');
+  // An older model there is not the one this conversation is on, whatever its id.
+  h.core.providers.require('echo-b').models.push({ id: read().model!, name: 'Older', legacy: true });
   await start();
+  expect(await thrown(agent.call('agent.model', { threadId, model: `echo-b/${read().model}` }))).toThrow('provider/model');
   expect(await agent.call('agent.model', { threadId, model: 'echo-b/beta' }))
     .toMatchObject({ when: 'turn-end', providerId: 'echo-b', accountId: target.id, model: 'beta' });
   await finish();

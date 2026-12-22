@@ -5,7 +5,9 @@ use crate::{
     App, Caller,
     error::Result,
     hub::{ClientId, Frame, Live, To},
-    mochis, projects, threads, turns,
+    mochis, projects,
+    team::far,
+    threads, turns,
 };
 use api::{Event, ProjectId, ThreadId, Time};
 use rusqlite::Params;
@@ -173,6 +175,9 @@ impl Tx<'_> {
     }
 
     fn commit(&mut self) -> Result<Vec<Effect>> {
+        for id in self.threads.keys().copied().collect::<Vec<_>>() {
+            far::stir(self, id)?;
+        }
         let schedule = if self.schedule { Some(turns::schedule(self)?) } else { None };
         for id in take(&mut self.projects) {
             if let Some(updated) = projects::updated(self, id)? {

@@ -57,7 +57,8 @@ export function savedCatalogContext(core: Core, providerId: ProviderId, accountI
   const piFile = folder !== null && !piPathFollowsCwd(folder) ? piModelsFile(resolve(folder)) : undefined;
   const piFolder = folder === null ? [] : [folder, piFile?.stamp ?? null];
   // A list Codex or an ACP agent gave before `default` left the effort scale and `fast` merged into `priority` is read again.
-  const scales = provider.protocol === 'codex-appserver' || provider.protocol === 'acp' ? ['scales-2'] : [];
+  // So is a list saved while every Claude model started at `high`: nothing in it tells that level from an announced one.
+  const scales = provider.protocol === 'codex-appserver' || provider.protocol === 'acp' ? ['scales-2'] : provider.protocol === 'claude-sdk' ? ['start-levels'] : [];
   const key = createHash('sha256')
     .update(JSON.stringify([provider, executable, proxy, login, ...piFolder, ...scales]))
     .digest('base64url');

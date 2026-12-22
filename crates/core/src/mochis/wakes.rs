@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     error::Result,
-    messages,
+    messages, moves,
     store::{Db, Tx},
     threads,
     timers::{self, Timer},
@@ -71,7 +71,13 @@ pub fn is_awake(db: &Db, mochi: &Mochi) -> Result<bool> {
 
 fn hold(tx: &mut Tx, mochi: &Mochi) -> Result<Option<Hold>> {
     let Some(thread) = tx.find::<Thread>(mochi.thread())? else { return Ok(Some(Hold::Event)) };
-    if !is_awake(tx, mochi)? || thread.archived || threads::is_busy(tx, thread.id)? || thread.retry.is_some() {
+    let is_leaving = moves::leaving(tx, thread.id)?.is_some();
+    if is_leaving
+        || !is_awake(tx, mochi)?
+        || thread.archived
+        || threads::is_busy(tx, thread.id)?
+        || thread.retry.is_some()
+    {
         return Ok(Some(Hold::Event));
     }
     if !tx.app.providers.get(&thread.provider_id).is_ok_and(|provider| provider.runnable().is_ok()) {

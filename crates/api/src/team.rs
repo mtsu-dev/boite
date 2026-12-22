@@ -105,6 +105,17 @@ pub struct Child {
     pub needs_input: Vec<Need>,
     #[serde(default, skip_serializing_if = "none")]
     pub worktree: Option<OwnFolder>,
+    /// Where it works, when that is another machine of the group.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<Machine>,
+}
+
+/// A machine of the group, by its core and by what its owner calls it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Machine {
+    pub core_id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +141,13 @@ pub fn answer_form(options: bool, allow_text: bool, multiple: bool) -> String {
 }
 
 impl Need {
+    /// The name of what was asked.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Question { id, .. } | Self::Permission { id, .. } => id,
+        }
+    }
+
     /// How `boite` shows what a child waits for.
     pub fn line(&self, child: ThreadId) -> String {
         match self {
@@ -267,9 +285,10 @@ pub struct SpawnParams {
     /// A worktree of its own, from the last commit of the parent.
     #[serde(default)]
     pub worktree: bool,
-    /// A core that this one is paired with. None is, yet.
+    /// Another machine of the group, by its name or its core.
     #[serde(default, skip_serializing_if = "none")]
     pub machine: Option<String>,
+    /// The one to work in there, when it is not named like that of the parent.
     #[serde(default, skip_serializing_if = "none")]
     pub project: Option<String>,
     pub request_id: String,

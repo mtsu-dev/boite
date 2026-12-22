@@ -87,7 +87,7 @@ export function createChild(core: Core, worktrees: ChildWorktrees, { parent, pro
         context: null, promptCache: null, load: null, unread: false, pinned: false, createdAt: now, updatedAt: now };
       core.journal.append({ type: 'thread.created', threadId: id, version: 1, payload: child }, () => core.journal.putThread(child));
       core.bus.emit('thread.created', child);
-    } else core.threads.create({ projectId: workspace.projectId, providerId: route.providerId, accountId: route.accountId, model: route.model ?? undefined, effort: route.effort, speed, title, cwd: planned?.path ?? workspace.cwd, permissionMode: parent.permissionMode, ...(context === undefined ? {} : { context: context as RpcParams<'threads.create'>['context'] }) }, { id, branch: planned?.branch ?? workspace.branch, parentThreadId: parent.id });
+    } else core.threads.create({ projectId: workspace.projectId, providerId: route.providerId, accountId: route.accountId, model: route.model ?? undefined, effort: route.effort, speed, title, cwd: planned?.path ?? workspace.cwd, permissionMode: parent.permissionMode, ...(context === undefined ? {} : { context: context as RpcParams<'threads.create'>['context'] }) }, { id, branch: planned?.branch ?? workspace.branch, parentThreadId: parent.id }, parent);
     if (planned) worktrees.record(id, planned);
     record(id);
     const child = core.threads.require(id);

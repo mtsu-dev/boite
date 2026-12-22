@@ -16,17 +16,21 @@ use super::{
 use crate::{
     App,
     error::{Error, Result, log},
+    moves::{self, parcel},
     policy,
     server::{Body, reply, whole},
     talk::{abroad, read::Query},
+    team::far::{here, news, threads, wire},
     token, web,
 };
 use anyhow::{Context, anyhow};
 use api::{
     Empty, Time,
+    agent::Spawned,
     letters::Letter,
     policy::Rule,
     talk::{Contact, Match, Transcript},
+    team::{Models, ResultPage},
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
@@ -52,7 +56,9 @@ pub const PEER: &str = "x-boite-peer";
 const LARGEST: usize = 256 << 10;
 const LARGEST_ANSWER: usize = 4 << 20;
 /// How long an address has to answer, and how long before the next one is tried beside it.
-const LIMIT: Duration = Duration::from_secs(8);
+pub const LIMIT: Duration = Duration::from_secs(8);
+/// What a question comes to that another machine did not hear, for this one is out.
+pub const OUT: &str = "This machine was removed from its group.";
 const LATER: Duration = Duration::from_secs(1);
 /// How far the clocks of two machines may be apart. One that is further is told the time, and says that one.
 const APART: Duration = Duration::from_secs(60);
@@ -108,6 +114,30 @@ operations! {
     /// The same for a machine that sends each only once.
     #[expect(dead_code, reason = "this one sends it again")]
     Stands = "receipt", abroad::Sent => abroad::Receipt, abroad::stands;
+
+    /// A child of a conversation here is to work there. Or whether it does.
+    Start = "delegation.start", wire::Asked => Option<wire::Started>, here::start;
+    /// How the children stand that work here for conversations there, and what they wrote.
+    Report = "delegation.report", wire::Reports => news::Heard, news::heard;
+    /// What a parent here says to its child there.
+    Steer = "delegation.letter", wire::Words => wire::Receipt, here::letter;
+    /// A page of what that child answered.
+    Output = "delegation.read", wire::Page => ResultPage, here::read;
+    /// Children there are to stop.
+    Stop = "delegation.stop", wire::Stops => wire::Stopped, here::stop;
+    /// Whether a child here that waited for its plan still is to go on.
+    #[expect(dead_code, reason = "a core before this one asks it")]
+    Resume = "delegation.resume", wire::GoesOn => wire::Allowed, here::goes_on;
+    /// The models that a child could run on there.
+    Catalog = "delegation.catalog", wire::Of => Models, here::catalog;
+    /// An ordinary conversation is to start there.
+    StartThread = "thread.start", wire::Brief => Spawned, threads::start;
+    /// One step of a conversation on its way there.
+    MoveThread = "thread.move", moves::Asked => moves::Answer, moves::hear;
+    /// A mochi, all of it but its files.
+    MoveMochi = "bot.move", parcel::Parcel => parcel::Answer, moves::hear_mochi;
+    /// Those, ahead of it.
+    MochiFiles = "bot.move.files", parcel::Files => parcel::Held, moves::files;
 }
 
 /// The list as it is after that, or that whoever answers just learnt it is out.
@@ -153,12 +183,22 @@ struct Reply {
 
 /// Asks another machine of the group. A refusal is its last word. With [`Error::Unavailable`] it may answer later.
 pub async fn ask<O: Operation>(app: &'static App, member: &Member, body: &O::Body) -> Result<O::Answer> {
+    ask_within::<O>(app, member, body, LIMIT).await
+}
+
+/// The same of something that takes longer.
+pub async fn ask_within<O: Operation>(
+    app: &'static App,
+    member: &Member,
+    body: &O::Body,
+    limit: Duration,
+) -> Result<O::Answer> {
     policy::check(Rule::NetworkGroups).map_err(|error| Error::Unavailable(error.problem().message))?;
     let (id, name) = (&member.card.core_id, &member.card.name);
     let away = |error| Error::Unavailable(format!("{name} does not answer: {error:#}"));
     let payload = to_raw_value(body)?;
     for _ in 0..2 {
-        let (status, reply) = put(app, member, O::NAME, payload.clone()).await.map_err(away)?;
+        let (status, reply) = put(app, member, O::NAME, payload.clone(), limit).await.map_err(away)?;
         if let Some(now) = reply.now.filter(|_| status == StatusCode::CONFLICT) {
             app.group.peers.lock().entry(id.clone()).or_default().ahead = now.0 - Time::now().0;
             continue;
@@ -185,7 +225,7 @@ fn gone(app: &'static App, by: &Member) -> Result<Error> {
         }
         Ok(())
     })?;
-    Ok(Error::Refused("This machine was removed from its group.".into()))
+    Ok(Error::Refused(OUT.into()))
 }
 
 /// One question to every address of a machine, and the first answer that is its own.
@@ -194,6 +234,7 @@ async fn put(
     member: &Member,
     operation: &str,
     payload: Box<RawValue>,
+    limit: Duration,
 ) -> anyhow::Result<(StatusCode, Reply)> {
     let (own, to) = (&app.keys.id, &member.card.core_id);
     let (last, ahead) = {
@@ -217,7 +258,7 @@ async fn put(
     addresses.sort_by_key(|address| Some(address) != last.as_ref());
     let tries = addresses.iter().map(|address| async move {
         let request = Request::post(format!("{address}{ROUTE}")).header(PEER, own).body(body.clone())?;
-        let (status, text) = send(request, answer).await?;
+        let (status, text) = send(request, answer, limit).await?;
         let reply: Reply = serde_json::from_str(read(&member.card.public_key, "", &text)?)?;
         anyhow::ensure!(reply.nonce == *nonce, "it answers another question");
         Ok((address, status, reply))
@@ -229,11 +270,15 @@ async fn put(
 }
 
 /// What a machine answers to something sealed, opened.
-pub async fn send(mut request: Request<Vec<u8>>, answer: &Answer) -> anyhow::Result<(StatusCode, String)> {
+pub async fn send(
+    mut request: Request<Vec<u8>>,
+    answer: &Answer,
+    limit: Duration,
+) -> anyhow::Result<(StatusCode, String)> {
     let headers = request.headers_mut();
     headers.insert(CONTENT_TYPE, "application/json".parse()?);
     headers.insert(seal::SIGNATURE, seal::SEALED.parse()?);
-    let (head, body) = web::member(request, LIMIT, LARGEST_ANSWER).await?.into_parts();
+    let (head, body) = web::member(request, limit, LARGEST_ANSWER).await?.into_parts();
     let is_sealed = head.headers.get(seal::SIGNATURE).is_some_and(|how| how == seal::SEALED);
     anyhow::ensure!(is_sealed, "{}", head.status);
     Ok((head.status, answer.open(&body).map_err(Error::into_anyhow)?))
