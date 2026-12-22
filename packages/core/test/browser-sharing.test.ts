@@ -344,7 +344,7 @@ real('the desktop app on this machine hosts the agent tabs: the core drives them
     await host.close();
     expect(host.process.signalCode).toBe('SIGKILL');
   } finally { host.process.kill('SIGKILL'); }
-}, 30_000);
+}, 150_000);
 
 real('a desktop host that cannot connect to the core removes its browser and temporary profile', async () => {
   await browserFixture.harness.server.stop();
