@@ -25,8 +25,8 @@ Checked on 2026-10-07. Claude CLI 2.1.291: the tool hooks of the same turn
 reported the new effort, and answers went from `fast` to `standard` after the
 switch off. Codex 0.160.1, against an endpoint that records requests: the
 second request of the turn carried the new `reasoning.effort` and
-`service_tier`. Codex needs the `step_model_switching` feature at launch and
-the `experimentalApi` capability, which Boite sets; a Codex without them
+`service_tier`. Codex needs the `step_model_switching` feature on the thread
+and the `experimentalApi` capability, which Boite sets; a Codex without them
 refuses once and keeps the next-turn behaviour. OpenCode 1.18.35 answered the
 option change during a tool call and finished its prompt. pi was read in
 source (`pi-agent-core` 1.0.4), not run. Grok takes its effort inside

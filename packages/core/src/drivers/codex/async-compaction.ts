@@ -32,12 +32,18 @@ export function asyncThresholdPercent(ctx: SessionContext): number | null {
   return Math.min(100, Math.max(1, Math.round(setting.ratios.startRatio * setting.tokens / window * 100)));
 }
 
-/** The app-server reads these once, at launch. */
-export function asyncCompactionArgs(percent: number | null): string[] {
-  if (percent === null) return [];
-  return [
-    '--config', 'features.async_compaction.enabled=true',
-    '--config', `features.async_compaction.model_async_compact_threshold_percent=${percent}`,
-    '--config', 'suppress_unstable_features_warning=true',
-  ];
+/**
+ * Whether this Codex (`codexMinor`) takes the percentage: 0.163 and later. An
+ * older one knows `features.async_compaction` as a plain switch at most, and
+ * refuses to open a thread that gives it more.
+ */
+export const takesAsyncThreshold = (codex: number): boolean => codex >= 163;
+
+/** Codex reads these once, as the thread opens. */
+export function asyncCompactionConfig(percent: number): Record<string, unknown> {
+  return {
+    'features.async_compaction.enabled': true,
+    'features.async_compaction.model_async_compact_threshold_percent': percent,
+    suppress_unstable_features_warning: true,
+  };
 }

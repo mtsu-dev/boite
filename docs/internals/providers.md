@@ -2194,6 +2194,30 @@ history, makes `thread/resume` answer `session <id> is archived`. Boite then cal
 history instead of failing every turn. A rollout that is gone is different: the
 turn starts a new native thread and carries the conversation in its prompt.
 
+#### Codex settings
+
+Codex 0.175.0 deprecated `-c`/`--config` and froze the keys it takes. Boite
+never writes the user's `config.toml`, whose values stand wherever Boite sets
+nothing, so its own settings go to one of these places:
+
+| Where | What | Why there |
+| --- | --- | --- |
+| `config` of `thread/start`, `thread/resume` and `thread/fork` | `tools.update_plan.enabled`, the MCP startup grace, live turn settings, native subagents off, Codex's background compaction, the [context mode](context-modes.md), and a title's or a translation's own switches | Codex layers it above `config.toml` and the launch arguments, `--enable` included. An ordinary conversation starts a bare `codex app-server`. |
+| `--config` at launch | `features.plugins=false` and `features.apps=false` | The app-server fetches the plugin catalog as it starts, before any thread. |
+| `--config` at launch | `skills.bundled.enabled=false` | `skills/list`, the `/name` menu, reads no thread. |
+| `--config` at launch, with `--strict-config` | Protected execution (`drivers/codex/protected.ts`) | Its limits hold for the whole process, and an unknown key stops it. |
+| `--config` at launch | The subscription proxy's `model_providers` entry | `model/list`, the sign-in check and the provider a resumed thread must match read it from the process. Addresses only: the key stays in the environment. |
+| `config.toml` of a private, temporary `CODEX_HOME` | [Computer Use](desktop.md) on macOS | That home is Boite's own, readable by its user alone. |
+
+A Codex refuses a thread whose `config` it cannot read. Two keys therefore wait
+for the version `initialize` reports: `agents.enabled` from 0.145.0 and the
+background compaction percentage from 0.163.0. An older one keeps the
+`features.multi_agent*` switches and the core's own background copy.
+
+`config/read` answers with `config.toml` and the launch arguments only, so a
+thread's settings show in the requests Codex sends, not there. `hooks/list`
+too: a conversation that runs no hook does not ask for the skipped ones.
+
 The app-server that writes a title or a branch name starts with
 `features.plugins=false` and `features.apps=false`, reads the effective
 configuration of the thread's folder with `config/read`, and opens its ephemeral

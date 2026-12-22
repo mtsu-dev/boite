@@ -75,8 +75,18 @@ const replay = process.env['CODEX_FAKE_REPLAY'] ? codexReplay(process.env['CODEX
 
 /** The config overrides of a thread open, on a line of its own so the counts of the open lines stay. */
 function logConfig(method: string, params: Record<string, unknown>): void {
+  threadConfig = (params['config'] ?? {}) as Record<string, unknown>;
   log(`config:${method} ${JSON.stringify(params['config'] ?? null)}`);
+  // Codex's own background compaction, as the thread asked for it.
+  const background = Object.entries(threadConfig).filter(([key]) => key.startsWith('features.async_compaction.'));
+  if (background.length > 0) log(`background-compaction ${background.map(([key, value]) => `${key}=${String(value)}`).join(' ')}`);
+  // What the real 0.135.0 and 0.162.1 answer to a key they read as something else.
+  const minor = Number(process.env['CODEX_FAKE_VERSION']?.split('.')[1] ?? Infinity);
+  if (minor < 145 && 'agents.enabled' in threadConfig) throw new Error('failed to load configuration: invalid type: boolean `false`, expected struct AgentRoleToml');
+  if (minor < 163 && background.length > 0) throw new Error('failed to load configuration: invalid type: map, expected a boolean');
 }
+/** The `config` the last thread opened with, which the real server layers over `config.toml` and the launch arguments. */
+let threadConfig: Record<string, unknown> = {};
 /**
  * The turns an interrupt already arrived for, and what is waiting on one. A
  * real server knows a turn from the moment it answers `turn/start`, so an
@@ -773,9 +783,6 @@ function handle(method: string, raw: unknown): unknown {
   switch (method) {
     case 'initialize': {
       log('initialize');
-      // Codex's own background compaction and the remote compaction it needs, as launched.
-      const background = process.argv.filter(arg => arg.startsWith('features.async_compaction.') || arg.endsWith('.capabilities.remote_compaction="v2"'));
-      if (background.length > 0) log(`background-compaction ${background.join(' ')}`);
       experimentalApi = (params['capabilities'] as Record<string, unknown> | null)?.['experimentalApi'] === true;
       if (process.env['CODEX_FAKE_INIT_EXIT']) {
         // What osd's launcher does when it refuses to start the agent: one line, then its own code.
@@ -801,7 +808,8 @@ function handle(method: string, raw: unknown): unknown {
         }
       }
       return {
-        userAgent: 'codex-fake/0 (test) boite',
+        // `CODEX_FAKE_VERSION=<version>`: the release it answers as.
+        userAgent: `codex-fake/${process.env['CODEX_FAKE_VERSION'] ?? '0'} (test) boite`,
         codexHome: process.cwd(),
         platformFamily: process.platform === 'win32' ? 'windows' : 'unix',
         platformOs: process.platform === 'win32' ? 'windows' : 'linux',
@@ -1038,7 +1046,7 @@ function handle(method: string, raw: unknown): unknown {
       // The real server's two refusals (0.160.1), then its two answers.
       if (process.env['CODEX_FAKE_NO_LIVE_SETTINGS'] === '1') throw new Error('Method not found: turn/settings/update');
       if (!experimentalApi) throw new Error('turn/settings/update requires experimentalApi capability');
-      if (!process.argv.includes('features.step_model_switching=true')) throw new Error('turn settings updates require the step_model_switching feature');
+      if (threadConfig['features.step_model_switching'] !== true) throw new Error('turn settings updates require the step_model_switching feature');
       const turnId = textOf(params['turnId']);
       log(`turn/settings/update ${turnId} effort=${'effort' in params ? String(params['effort']) : '-'} serviceTier=${'serviceTier' in params ? String(params['serviceTier']) : '-'}`);
       return { status: waiting.has(turnId) && params['threadId'] === threadId ? 'applied' : 'targetUnavailable' };
