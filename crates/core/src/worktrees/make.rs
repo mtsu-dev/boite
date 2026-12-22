@@ -11,7 +11,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx},
     team::far,
-    threads,
+    threads, words,
 };
 use api::{
     Json, ThreadId, TurnId,
@@ -68,13 +68,13 @@ pub async fn add<T>(
 
 async fn make(app: &'static App, project: &Project, New { branch, title, start }: New) -> Result<Made> {
     let git = Git::at(&project.path);
-    if project.kind.is_some() || git.ask(["rev-parse", "--git-dir"]).await?.is_none() {
+    if project.kind.is_some() || !git.is_repository().await? {
         refuse!("{} is not a git repository: a worktree needs one.", project.name);
     }
     let (branch, folder) = match branch.as_deref().map(str::trim) {
         Some(branch) => (chosen(&git, branch).await?, branch.to_string()),
         None => {
-            let title: String = title.as_deref().map(slug).unwrap_or_default().chars().take(40).collect();
+            let title = title.as_deref().map(|title| words::start(&slug(title), 40)).unwrap_or_default();
             let branch = format!("boite/{title}{}{}", if title.is_empty() { "" } else { "-" }, random());
             // The branch gets a better name later, and a folder keeps the one it has.
             (branch, format!("wt-{}{}", random(), random()))
@@ -203,15 +203,21 @@ async fn newest(git: &Git) -> Result<Start> {
 
 async fn fetched(git: &Git, remote: &str) -> Result<Option<String>> {
     let answer = git.line(["ls-remote", "--symref", remote, "HEAD"]).await?;
-    let field = |start: &str| answer.lines().find_map(|line| line.strip_prefix(start)?.strip_suffix("\tHEAD"));
-    let Some(branch) = field("ref: ") else { return Ok(None) };
-    let head = answer.lines().filter(|line| !line.starts_with("ref: ")).find_map(|line| line.strip_suffix("\tHEAD"));
-    let Some(head) = head else { return Ok(None) };
+    let Some((branch, head)) = default_of(&answer) else { return Ok(None) };
     if commit(git, head).await?.is_none() {
         let quietly = ["fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules"];
         git.run(quietly.into_iter().chain([remote, branch])).await?;
     }
     commit(git, head).await
+}
+
+/// The default branch a remote says it has, and its commit. What it says may be anything, and one that starts with a dash
+/// would be an option of the next command.
+fn default_of(answer: &str) -> Option<(&str, &str)> {
+    let mut lines = answer.lines().filter_map(|line| line.strip_suffix("\tHEAD"));
+    let branch = lines.clone().find_map(|line| line.strip_prefix("ref: "))?;
+    let head = lines.find(|line| !line.starts_with("ref: "))?;
+    branch.starts_with("refs/").then_some((branch, head))
 }
 
 /// The default branch as it is known here, and its commit. Commits that were not pushed yet count.
@@ -246,9 +252,7 @@ pub async fn ready(app: &'static App, thread: ThreadId, turn: Option<TurnId>) ->
     let back = if there { Some(None) } else { back(app, project.as_ref(), &thread).await? };
     let Some(start) = back else {
         let worktree = match &project {
-            Some(project) => {
-                Git::at(&project.path).ask(["rev-parse", "--git-dir"]).await.is_ok_and(|dir| dir.is_some())
-            }
+            Some(project) => Git::at(&project.path).is_repository().await.unwrap_or_default(),
             None => false,
         };
         let (path, branch) = (thread.cwd.clone(), thread.branch.clone());
@@ -338,4 +342,17 @@ pub async fn recover(ctx: Ctx, asked: RecoverParams) -> Result<Json<Thread>> {
     }
     let cwd = projects::folder_of(&project)?;
     ctx.app.write(|tx| settle(tx, cwd, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remote_names_a_branch_and_no_option() {
+        let answer = |branch: &str| format!("ref: {branch}\tHEAD\n0123abcd\tHEAD\n");
+        assert_eq!(default_of(&answer("refs/heads/main")), Some(("refs/heads/main", "0123abcd")));
+        assert_eq!(default_of(&answer("--upload-pack=touch")), None);
+        assert_eq!(default_of("0123abcd\tHEAD\n"), None);
+    }
 }

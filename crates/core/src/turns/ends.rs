@@ -6,7 +6,7 @@
 //!
 //! What can go on later is told to [`resume`].
 
-use super::{active, add, alone::read_letters, compact, new_turn, pause, pump, resume};
+use super::{active, add, alone::read_letters, compact, has_running, limited, new_turn, pause, pump, resume};
 use crate::{
     accounts::set_status, agent, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals,
     logs, messages, mochis, moves, pulls, push, secrets, store::Tx, team, titles,
@@ -64,7 +64,7 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
             Failure::Lost if resume::tell_again(tx, &turn)? => leave_open(tx, &turn),
             Failure::Limit { resets_at } => {
-                resume::after_limit(tx, &turn, resets_at.map(api::Time))?;
+                limited::after_limit(tx, &turn, resets_at.map(api::Time))?;
                 close(tx, turn, TurnStatus::Error, Some(message))
             }
             Failure::SignedOut => {
@@ -196,7 +196,7 @@ fn carry_over(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 /// The agent gives back what a person added: its turn may be over, and the next one has it then.
 pub fn give_back(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     add(tx, thread, message)?;
-    if active(tx, thread)?.iter().any(|turn| turn.status == TurnStatus::Running) {
+    if has_running(tx, thread)? {
         return Ok(());
     }
     carry_over(tx, thread)?;

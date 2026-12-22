@@ -135,7 +135,7 @@ fn commands(app: &'static App) -> Result<Vec<Command>> {
 pub fn expand(db: &Db, thread: ThreadId, prompt: String) -> Result<String> {
     let Some(called) = prompt.strip_prefix('/') else { return Ok(prompt) };
     let name = called.split(char::is_whitespace).next().unwrap_or_default();
-    let own: Vec<Command> = db.document(&threads::commands(thread))?;
+    let own = threads::commands(db, thread)?;
     let Some(path) = config(db)?.path.filter(|_| !own.iter().any(|command| command.name == name)) else {
         return Ok(prompt);
     };
