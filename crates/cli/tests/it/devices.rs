@@ -228,7 +228,7 @@ async fn a_computer_without_a_key_is_told_a_token_that_nobody_keeps() {
 
 /// How a connection to `address` ends that says these headers and then nothing of sense: with the status of the
 /// answer, or the code of the close.
-fn knock(address: &str, headers: &str) -> u16 {
+pub fn knock(address: &str, headers: &str) -> u16 {
     let mut stream = TcpStream::connect(address).unwrap();
     let request = format!(
         "GET /rpc HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\

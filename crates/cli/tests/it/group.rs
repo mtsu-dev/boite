@@ -3,7 +3,7 @@
 
 use crate::{
     core::{Core, Folder},
-    devices::{Browser, Phone, delivery},
+    devices::{Browser, Phone, delivery, knock, set},
     workspace::{ask, fetch, refused},
 };
 use api::{
@@ -15,7 +15,7 @@ use api::{
     },
 };
 use api::{
-    Problem, artifacts,
+    Problem, artifacts, devices,
     group::DeviceParams,
     letters::Address,
     messages::Part,
@@ -190,6 +190,8 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
         assert_eq!(refusal(near, &hello).await.code, code::UNAUTHORIZED);
         let session = welcome.session.expect("it has a token from then on");
         Client::connect(&far.url, &session.token, "desk").await.unwrap();
+        let sessions = far.call::<devices::List>(Empty {}).await;
+        assert!(sessions.iter().find(|known| known.id == session.id).unwrap().group);
     }
 
     let proof = |id: &String| json!(phones[0].proof(id, Time::now()).device);
@@ -207,6 +209,13 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
 
     guest.call::<Rename>(NameParams { name: "House".into() }).await;
     until(&mut host, |group| group.as_ref().unwrap().name == "House").await;
+    // Something that stands before the host serves its page to a phone nobody knows: the guest lets that page in too.
+    let page = "Host: box.example\r\nOrigin: https://box.example";
+    let [near, far] = [&host, &guest].map(|core| core.url.strip_prefix("http://").unwrap().to_string());
+    set(&host, json!({ "browserOrigins": ["https://box.example"] })).await;
+    assert_ne!(knock(&far, page), 4001);
+    assert_eq!(knock(&near, page), 4001);
+    until(&mut guest, |_| knock(&far, page) == 4001).await;
     host.call::<RevokeDevice>(DeviceParams { id: phones[1].id.clone() }).await;
     until(&mut guest, |group| group.as_ref().unwrap().devices.len() == 1).await;
     let gone = refusal(&guest, &phones[1].proof(&guest_id, Time::now())).await;

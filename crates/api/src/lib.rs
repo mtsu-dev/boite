@@ -90,7 +90,7 @@ pub use id::{
     AccountId, CouncilId, MessageId, MochiId, MochiSessionId, ProjectId, QuestionId, RemoteId, RequestId, RoutineId,
     RunId, SessionId, ThreadId, TurnId, random,
 };
-pub use json::{Json, merge, none};
+pub use json::{Json, is_false, merge, none};
 pub use time::Time;
 pub use wire::{Incoming, PIECE, PIECE_MARK, Problem, Request, close, code};
 

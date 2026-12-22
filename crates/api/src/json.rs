@@ -81,6 +81,11 @@ where
     read.map_err(D::Error::custom)
 }
 
+/// Whether a mark is left out.
+pub fn is_false(set: &bool) -> bool {
+    !set
+}
+
 /// `skip_serializing_if` for a field the contract declares `field?: T`.
 pub fn none<T>(value: &Option<T>) -> bool {
     value.is_none()

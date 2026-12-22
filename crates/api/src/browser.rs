@@ -3,7 +3,7 @@
 use crate::{
     AGENT, Audience, DEVICE, Done, OWNER, ThreadId, Time,
     call::{events, methods},
-    none,
+    is_false, none,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -180,10 +180,6 @@ pub enum Action {
     /// What another version of a client asks for.
     #[serde(other)]
     Unknown,
-}
-
-fn is_false(set: &bool) -> bool {
-    !set
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -59,7 +59,7 @@ pub fn upgrade(
     // Compressing costs more than sending when the other side is on this machine.
     let options = if near { options.without_compression() } else { options.with_low_latency_compression() };
     let trusted = server.trusts(request.headers());
-    let page = Server::page(request.headers());
+    let page = server.page(request.headers());
     match WebSocket::upgrade_with_options(&mut request, options) {
         Ok((response, socket)) => {
             tokio::spawn(async move {
@@ -70,7 +70,9 @@ pub fn upgrade(
                 } else if let Some(way) = way {
                     relay::converse(server, way, to, from, knock, is_sealed, door).await;
                 } else {
-                    converse(server, to, from, knock, is_sealed, page, door).await;
+                    // Even a phone that has no key yet says where it was served.
+                    page.inspect(|page| group::served(server.app, page));
+                    converse(server, to, from, knock, is_sealed, door).await;
                 }
             });
             response.map(|_| Body::default())
@@ -79,14 +81,13 @@ pub fn upgrade(
     }
 }
 
-/// `knock` is `None` for a client on this machine. `page` is where a page of this machine was opened.
+/// `knock` is `None` for a client on this machine.
 async fn converse(
     server: &'static Server,
     mut to: Sender,
     mut from: Receiver,
     knock: Option<Knock>,
     is_sealed: bool,
-    page: Option<String>,
     mut door: watch::Receiver<()>,
 ) {
     let near = knock.is_none();
@@ -122,7 +123,6 @@ async fn converse(
         return end(&mut to, close::UNAUTHORIZED, "This client was sent away.").await;
     }
     answer.fill(Frame::answer(&id, &Ok(Welcome { session: token, device, ..server.welcome(caller) })));
-    page.inspect(|page| group::served(server.app, page));
     group::presence(server.app, caller);
     let ending = server.app.ending.subscribe();
     let mut sending = tokio::spawn(async move {

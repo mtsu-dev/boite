@@ -5,7 +5,7 @@ use crate::{
     Audience::Everyone,
     DEVICE, Done, Empty, OWNER, SessionId, ThreadId, Time,
     call::{events, methods},
-    none,
+    is_false, none,
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +65,9 @@ pub struct Session {
     pub last_seen_at: Time,
     /// Whether it is the one that asks.
     pub current: bool,
+    /// Whether its key was given on the word of another machine of the group.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub group: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

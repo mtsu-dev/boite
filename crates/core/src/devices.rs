@@ -145,7 +145,8 @@ pub fn link(tx: &mut Tx, PairParams { role }: PairParams) -> Result<Link> {
 
 /// The owner sees every device, and a device only itself.
 fn list(view: &View) -> Result<Vec<Session>> {
-    let rows = view.rows::<Paired>("ORDER BY rowid", [])?.into_iter().map(|paired| paired.session);
+    let shown = |Paired { session, through, .. }| Session { group: through.is_some(), ..session };
+    let rows = view.rows::<Paired>("ORDER BY rowid", [])?.into_iter().map(shown);
     Ok(match view.caller {
         Caller::Paired(own, Role::Device) => {
             rows.filter(|row| row.id == own).map(|row| Session { current: true, ..row }).collect()
@@ -238,7 +239,7 @@ pub fn open(
     let version = client.version.chars().take(40).collect();
     let client = Program { name: name.chars().take(100).collect(), version };
     let id = SessionId::new();
-    let session = Session { id, client, role, created_at: tx.now, last_seen_at: tx.now, current: false };
+    let session = Session { id, client, role, created_at: tx.now, last_seen_at: tx.now, current: false, group: false };
     let paired = Paired { session, key, through, push: None };
     tx.put(&paired)?;
     tx.emit(&SessionsUpdated { session_id: id, state: SessionState::Created });

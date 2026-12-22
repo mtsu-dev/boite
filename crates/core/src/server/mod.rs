@@ -437,6 +437,11 @@ impl Server {
     fn trusts(&self, headers: &HeaderMap) -> bool {
         let Some(origin) = headers.get(ORIGIN) else { return true };
         let Ok(origin) = origin.to_str() else { return false };
+        self.serves(origin) || self.app.read(|view| Ok(group::trusts(view, origin))).unwrap_or_default()
+    }
+
+    /// Whether a page of `origin` comes from this very machine or its app, as its owner has it.
+    fn serves(&self, origin: &str) -> bool {
         if ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"].contains(&origin) {
             return true;
         }
@@ -453,16 +458,15 @@ impl Server {
                 settings.public_url.is_some_and(|own| own.0 == origin)
                     || settings.browser_origins.0.iter().any(|own| own.0 == origin)
             })
-            || self.app.read(|view| Ok(group::trusts(view, origin))).unwrap_or_default()
     }
 
     /// Where a page of this very machine was opened, if it is an address that others may reach.
-    fn page(headers: &HeaderMap) -> Option<String> {
+    fn page(&self, headers: &HeaderMap) -> Option<String> {
         let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
         let page = text(ORIGIN)?;
         let host = page.strip_prefix("https://").or_else(|| page.strip_prefix("http://"))?;
         let name = host.rsplit_once(':').filter(|(_, port)| !port.contains(']')).map_or(host, |(name, _)| name);
-        (text(HOST) == Some(host) && !LOOPBACK.contains(&name)).then(|| page.into())
+        (text(HOST) == Some(host) && !LOOPBACK.contains(&name) && self.serves(page)).then(|| page.into())
     }
 
     /// Who says hello, if they can prove it.
