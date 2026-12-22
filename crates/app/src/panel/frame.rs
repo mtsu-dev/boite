@@ -3,15 +3,17 @@
 use super::{Asks, BESIDE, LEAST, Layout, Panel, Surface, Tabs, WIDE, Wish};
 use crate::{
     app::{Order, View},
+    edge::{Pull, pull},
     link::Link,
     motion::glide,
     sheet::{Look, icon_button, press},
+    terminal,
     theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
 };
 use api::ThreadId;
 use egui::{
-    Area, Context, CursorIcon, Id, Key, Modifiers, PointerButton, Rect, ScrollArea, Sense, StrokeKind, Ui, UiBuilder,
-    Vec2, lerp, pos2, scroll_area::ScrollBarVisibility::AlwaysHidden, vec2,
+    Area, Context, Id, Key, Modifiers, PointerButton, Rect, ScrollArea, Sense, StrokeKind, Ui, UiBuilder, Vec2, lerp,
+    pos2, scroll_area::ScrollBarVisibility::AlwaysHidden, vec2,
 };
 
 const STRIP: f32 = 44.0;
@@ -135,26 +137,16 @@ impl Panel {
 fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place) -> bool {
     let grip =
         Rect::from_center_size(ground.left_center() - vec2(FRAME_GAP / 2.0, 0.0), vec2(FRAME_GAP, ground.height()));
-    let held = ui.interact(grip, Id::unique("panel edge"), Sense::click_and_drag());
     let name = view.set.words.resize_panel();
-    held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, true, name));
-    let keys = |key| held.has_focus() && ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
-    let by = if held.dragged() { -held.drag_delta().x } else { 0.0 };
-    let by = by + if keys(Key::ArrowLeft) { 16.0 } else { 0.0 } - if keys(Key::ArrowRight) { 16.0 } else { 0.0 };
-    let before = layout.wide;
-    if held.double_clicked() {
+    let Pull { by, back, done } = pull(ui, view.set.theme, Id::unique("panel edge"), grip, name);
+    if back {
         layout.wide = WIDE;
     } else if by != 0.0 {
         // From what is seen, which a small window makes narrower than what was asked.
         let most = if place.over { place.page.width() } else { ground.width() + place.page.width() - BESIDE };
         layout.wide = (ground.width() + by).min(most).max(LEAST);
     }
-    if held.hovered() || held.dragged() || held.has_focus() {
-        ui.set_cursor_icon(CursorIcon::ResizeHorizontal);
-        let line = grip.shrink2(vec2(3.0, RADIUS_LG as f32));
-        ui.painter().rect_filled(line, 1, view.set.theme.accent);
-    }
-    held.on_hover_text(name).drag_stopped() || by == 0.0 && layout.wide != before
+    done
 }
 
 /// The tabs, then what opens one more, gives the panel all of the page and puts it away.
@@ -241,18 +233,22 @@ fn launcher(ui: &mut Ui, view: &View, called: bool, orders: &mut Vec<Order>) {
         ui.painter().galley(from, title, theme.foreground);
         let across = ((ui.available_width() - 24.0) / (TILE.x + 8.0)).floor().max(1.0) as usize;
         let top = from.y + 38.0;
-        for (nth, surface) in Surface::OFFERED.iter().enumerate() {
+        let surfaces = Surface::OFFERED.iter().map(|one| (one.card(set.words), Order::Panel(Wish::Show(one.clone()))));
+        let shells = (icon::TERMINAL, "Terminal".to_string(), None);
+        let tiles = surfaces.chain([(shells, Order::Terminal(terminal::Wish::Toggle))]);
+        for (nth, (card, order)) in tiles.enumerate() {
             let at = vec2((nth % across) as f32 * (TILE.x + 8.0), (nth / across) as f32 * (TILE.y + 8.0));
-            tile(ui, view, Rect::from_min_size(pos2(from.x, top) + at, TILE), surface, orders);
+            if tile(ui, view, Rect::from_min_size(pos2(from.x, top) + at, TILE), card) {
+                orders.push(order);
+            }
         }
-        let tall = Surface::OFFERED.len().div_ceil(across) as f32 * (TILE.y + 8.0);
+        let tall = (Surface::OFFERED.len() + 1).div_ceil(across) as f32 * (TILE.y + 8.0);
         ui.set_height(top + tall - ui.max_rect().top());
     });
 }
 
-fn tile(ui: &Ui, view: &View, place: Rect, surface: &Surface, orders: &mut Vec<Order>) {
+fn tile(ui: &Ui, view: &View, place: Rect, (mark, name, key): (char, String, Option<Key>)) -> bool {
     let (set, theme) = (view.set, view.set.theme);
-    let (mark, name, key) = surface.card(set.words);
     let letter = key.map(Key::name);
     let pressed = press(ui, Id::unique("tile").with(&name), place, &name, Look::Outline, theme);
     let ink = if pressed.hovered() { theme.foreground } else { theme.muted };
@@ -267,7 +263,5 @@ fn tile(ui: &Ui, view: &View, place: Rect, surface: &Surface, orders: &mut Vec<O
     // A letter that is written somewhere is not for the tiles.
     let typed = !ui.ctx().text_edit_focused()
         && key.is_some_and(|key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)));
-    if pressed.on_hover_text(set.words.open_card(&name, letter)).clicked() || typed {
-        orders.push(Order::Panel(Wish::Show(surface.clone())));
-    }
+    pressed.on_hover_text(set.words.open_card(&name, letter)).clicked() || typed
 }

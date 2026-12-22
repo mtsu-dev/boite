@@ -11,10 +11,12 @@ mod letters;
 mod page;
 mod tasks;
 mod trace;
+mod window;
 
 use crate::{
     link::Link,
     store::{News, Store},
+    texts::Text,
     theme::icon,
     words::Words,
 };
@@ -42,6 +44,8 @@ pub enum Surface {
     File(String),
     Browser,
     Tasks,
+    /// The one of the system that an agent opened here.
+    Window,
     Messages,
     Council,
     Trace,
@@ -69,6 +73,7 @@ impl Surface {
             Self::File(path) => return (icon::FILE, path.rsplit(['/', '\\']).next().unwrap_or(path).into(), None),
             Self::Browser => (icon::GLOBE, words.browser(), Key::B),
             Self::Tasks => (icon::CIRCLE_CHECK, words.tasks(), Key::K),
+            Self::Window => return (icon::MONITOR, words.say(Text("Window", "Fenêtre")).into(), None),
             Self::Messages => (icon::LETTER, words.messages(), Key::M),
             Self::Council => (icon::COUNCIL, words.council(), Key::O),
             Self::Trace => (icon::CPU, words.trace(), Key::T),
@@ -84,6 +89,7 @@ impl Surface {
             Self::File(path) => Box::new(file::File::of(path.clone())),
             Self::Browser => Box::<browser::Browser>::default(),
             Self::Tasks => Box::<tasks::Tasks>::default(),
+            Self::Window => Box::<window::Window>::default(),
             Self::Messages => Box::<letters::Letters>::default(),
             Self::Council => Box::<council::Councils>::default(),
             Self::Trace => Box::<trace::Trace>::default(),
@@ -311,10 +317,17 @@ pub fn follows(told: &Told) -> bool {
     told.is::<api::workflows::Changed>()
         || told.is::<api::todos::Updated>()
         || told.is::<api::browser::Changed>()
+        || told.is::<api::windows::Changed>()
         || told.is::<api::talk::Changed>()
         || told.is::<api::council::Changed>()
         || told.is::<api::trace::Started>()
         || told.is::<api::trace::Exited>()
+}
+
+/// The surface that an agent wants a person to see with this event, and where.
+pub fn brings(told: &Told) -> Option<(ThreadId, Surface)> {
+    let changed = told.is::<api::windows::Changed>().then(|| told.read::<api::windows::Changed>().ok()).flatten()?;
+    changed.watch.map(|_| (changed.thread_id, Surface::Window))
 }
 
 #[cfg(test)]

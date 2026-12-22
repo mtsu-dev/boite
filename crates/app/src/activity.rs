@@ -27,6 +27,7 @@ const NOTHING: Text = Text("Nothing needs you", "Rien ne vous attend");
 const EMPTY: Text = Text("All caught up", "Rien en attente");
 const READ: Text = Text("Move to Done ({})", "Classer dans Terminés ({})");
 const RUN: Text = Text("Wants to run:", "Veut lancer\u{a0}:");
+const LOOK: Text = Text("Wants to capture:", "Veut capturer\u{a0}:");
 const REVIEW: Text = Text("Review", "Examiner");
 const QUESTION: Text = Text("Question", "Question");
 const PERMISSION: Text = Text("Permission", "Permission");
@@ -139,6 +140,7 @@ impl Entry<'_> {
         let asked = match self.asks {
             Some(Request::Question(asked)) => asked.text.clone(),
             Some(Request::Permission(asked)) => whole(asked),
+            Some(asked @ Request::Window(..)) => asks::about(set.words, asked),
             None => String::new(),
         };
         form.ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(asked));
@@ -157,7 +159,9 @@ impl Entry<'_> {
         match (self.row.state, self.asks) {
             (State::Failed, _) => (icon::ALERT, theme.danger, words.failed),
             (State::Stopped, _) => (icon::BAN, theme.subtle, words.stopped),
-            (State::Waits, Some(Request::Permission(_))) => (icon::KEY, theme.live, words.say(PERMISSION)),
+            (State::Waits, Some(Request::Permission(_) | Request::Window(..))) => {
+                (icon::KEY, theme.live, words.say(PERMISSION))
+            }
             (State::Waits, _) => (icon::ASKS, theme.live, words.say(QUESTION)),
             _ => (icon::CIRCLE_CHECK, theme.subtle, words.done),
         }
@@ -212,23 +216,22 @@ impl Entry<'_> {
             (job.wrap.max_width, job.wrap.max_rows) = (room, 6);
             set.job(job)
         };
-        match asked {
+        let (run, call) = match asked {
             Request::Question(asked) => {
                 let said = text(asked.text.trim(), Face::Text, wide - INSET - PAD);
                 sheet.mark(Align2::LEFT_TOP, pos2(INSET, top), said.clone());
-                top + said.size().y
+                return top + said.size().y;
             }
-            Request::Permission(asked) => {
-                let run = asked.description.as_deref().unwrap_or(set.words.say(RUN));
-                let run = set.line(run, Theme::text(Face::Text, TEXT_BODY, theme.foreground), wide - INSET - PAD);
-                sheet.mark(Align2::LEFT_TOP, pos2(INSET, top), run);
-                let said = text(&whole(asked), Face::Mono, wide - INSET - PAD - 20.0);
-                let ground = Rect::from_min_max(pos2(INSET, top + 26.0), pos2(wide - PAD, top + 40.0 + said.size().y));
-                sheet.fill(ground, RADIUS_SM, theme.surface_2, theme.border);
-                sheet.mark(Align2::LEFT_TOP, ground.min + vec2(10.0, 7.0), said);
-                ground.bottom()
-            }
-        }
+            Request::Permission(asked) => (asked.description.as_deref().unwrap_or(set.words.say(RUN)), whole(asked)),
+            Request::Window(_, asked) => (set.words.say(LOOK), asked.process.clone()),
+        };
+        let run = set.line(run, Theme::text(Face::Text, TEXT_BODY, theme.foreground), wide - INSET - PAD);
+        sheet.mark(Align2::LEFT_TOP, pos2(INSET, top), run);
+        let said = text(&call, Face::Mono, wide - INSET - PAD - 20.0);
+        let ground = Rect::from_min_max(pos2(INSET, top + 26.0), pos2(wide - PAD, top + 40.0 + said.size().y));
+        sheet.fill(ground, RADIUS_SM, theme.surface_2, theme.border);
+        sheet.mark(Align2::LEFT_TOP, ground.min + vec2(10.0, 7.0), said);
+        ground.bottom()
     }
 
     /// The buttons that settle it here, or the one that opens it. Gives where they begin.
@@ -252,6 +255,11 @@ impl Entry<'_> {
                     let skip = SkipParams { thread_id: asked.thread_id, question_id: asked.id };
                     button(words.skip, Look::Outline, Order::Skip(skip));
                 }
+            }
+            Some(Request::Window(thread, asked)) if *thread == self.thread.id => {
+                asks::looks(*thread, asked)
+                    .into_iter()
+                    .for_each(|(name, look, order)| button(words.say(name), look, order));
             }
             asked => button(words.say(REVIEW), Look::Outline, open(asked.map_or(self.thread.id, Request::thread))),
         }

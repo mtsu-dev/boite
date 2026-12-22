@@ -12,7 +12,7 @@ mod output;
 mod panel;
 mod picture;
 
-pub use consent::recover;
+pub use consent::{recover, waiting};
 
 use crate::{
     App, artifacts,

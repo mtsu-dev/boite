@@ -6,12 +6,12 @@ mod open;
 pub use news::News;
 pub use open::{Conversation, Doing, Message};
 
-use crate::{choices, facts::Facts, mochis::Mochi, order::spoken};
+use crate::{choices, facts::Facts, mochis::Mochi, order::spoken, terminal::Shells};
 use api::{
     Json, ProjectId, QuestionId, RequestId, ThreadId, Time,
     accounts::{Account, AccountStatus, Login},
     composer::Choice,
-    messages,
+    messages::{self, Part},
     permissions::Permission,
     projects::Project,
     providers::Provider,
@@ -20,6 +20,7 @@ use api::{
     settings::ModelFavorite,
     steps::{Step, Work},
     threads::{Thread, ThreadStatus},
+    windows::{Ask, PATIENCE},
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -40,6 +41,8 @@ pub struct Store {
     pub providers: Vec<Provider>,
     /// The agents whose models were asked for: those of the list are only what they are known for.
     pub asked: HashSet<String>,
+    /// The terminals that this window shows.
+    pub shells: Shells,
     /// The settings by their names, and those of this window as `window`.
     pub settings: Map<String, Value>,
     /// What the page in view asked for.
@@ -72,12 +75,15 @@ pub struct Store {
 pub enum Request {
     Permission(Permission),
     Question(Box<Question>),
+    /// To look at a window, in this conversation.
+    Window(ThreadId, Box<Ask>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Which {
     Permission(RequestId),
     Question(QuestionId),
+    Window(RequestId),
 }
 
 impl Request {
@@ -85,6 +91,7 @@ impl Request {
         match self {
             Self::Permission(asked) => Which::Permission(asked.id),
             Self::Question(asked) => Which::Question(asked.id),
+            Self::Window(_, asked) => Which::Window(asked.request_id),
         }
     }
 
@@ -92,12 +99,13 @@ impl Request {
         match self {
             Self::Permission(asked) => asked.thread_id,
             Self::Question(asked) => asked.thread_id,
+            Self::Window(thread, _) => *thread,
         }
     }
 
     pub fn question(&self) -> Option<&Question> {
         match self {
-            Self::Permission(_) => None,
+            Self::Permission(_) | Self::Window(..) => None,
             Self::Question(asked) => Some(asked),
         }
     }
@@ -106,6 +114,7 @@ impl Request {
         match self {
             Self::Permission(asked) => asked.created_at,
             Self::Question(asked) => asked.created_at,
+            Self::Window(_, asked) => Time(asked.expires_at.0 - PATIENCE.as_millis() as i64),
         }
     }
 }
@@ -170,6 +179,12 @@ impl Store {
                 if !matches!(thread.status, ThreadStatus::Running | ThreadStatus::Queued | ThreadStatus::Waiting) {
                     self.steps.remove(&thread.id).and_then(|_| self.pulls.remove(&thread.id));
                 }
+                // Answered elsewhere, while it was not on screen.
+                if thread.status != ThreadStatus::Waiting
+                    && self.open.as_ref().is_none_or(|open| open.thread != thread.id)
+                {
+                    self.requests.retain(|asked| !matches!(asked, Request::Window(of, _) if *of == thread.id));
+                }
                 put(&mut self.threads, *thread, |thread| thread.id);
             }
             News::ThreadGone(id) => {
@@ -183,6 +198,7 @@ impl Store {
             }
             News::Opened(conversation) | News::TakenBack(conversation, ..) | News::Again(conversation, ..) => {
                 self.open = Some(*conversation);
+                self.looks();
             }
             News::Permissions(all) => {
                 self.requests.retain(|asked| !matches!(asked, Request::Permission(_)));
@@ -232,6 +248,7 @@ impl Store {
             | News::Told(_)
             | News::Picture(..)
             | News::Portrait(..)
+            | News::Shells(..)
             | News::Done => return,
             News::Older(..)
             | News::Message(_)
@@ -245,16 +262,36 @@ impl Store {
             | News::Team(..)
             | News::Worked(..)
             | News::Turn(_) => {
+                let reads = matches!(news, News::Message(_) | News::Part(..));
                 if let Some(open) = &mut self.open {
                     open.apply(news);
                 }
-                return;
+                let before = self.requests.len();
+                if reads {
+                    self.looks();
+                }
+                if self.requests.len() == before {
+                    return;
+                }
             }
         }
         self.requests.sort_by_key(|asked| Reverse(asked.since()));
         let requests = &self.requests;
         self.open.iter_mut().for_each(|open| open.waits = requests.iter().any(|asked| asked.thread() == open.thread));
         self.version += 1;
+    }
+
+    /// Reads in the conversation on screen which windows its agent waits to look at: only its messages say so.
+    fn looks(&mut self) {
+        let Some(open) = &self.open else { return };
+        self.requests.retain(|asked| !matches!(asked, Request::Window(thread, _) if *thread == open.thread));
+        let parts = open.messages.iter().flat_map(|message| &message.parts);
+        self.requests.extend(parts.filter_map(|part| match part {
+            Part::WindowConsent(ask) if ask.answer.is_none() => {
+                Some(Request::Window(open.thread, Box::new(ask.clone())))
+            }
+            _ => None,
+        }));
     }
 
     /// What waits in a conversation or for one of its subagents, the first that was asked.
