@@ -3,9 +3,11 @@
 //! A record is the box of a conversation, or a conversation that does not exist yet. Two devices may write in it: the one
 //! that had not seen the last revision is given that instead, and puts the two together.
 
+mod launch;
 mod queue;
 
-pub use queue::{join, next, pause, start, waits};
+pub use launch::start;
+pub use queue::{join, next, pause, waits};
 
 use crate::{
     attachments::{by_id, give_back, hold_all, in_background, receive},
@@ -115,7 +117,7 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
         }
         // One that is on its way already has nothing to be told.
         (Section::Drafts, _) if head != queue::head(before.as_ref()).map(|first| &first.id) => {
-            head.into_iter().for_each(|sent| queue::launch(tx, key.clone(), sent.clone()));
+            head.into_iter().for_each(|sent| launch::launch(tx, key.clone(), sent.clone()));
         }
         _ => {}
     }
