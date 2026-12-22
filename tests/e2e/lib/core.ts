@@ -58,7 +58,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     ],
     // An inherited UI override would serve an installed app instead of this checkout. The sources serve
     // the suite's production UI once built (`prod-ui.ts`); a bundle or a compiled core serves its own.
-    env: { ...process.env, BOITE_UI_DIR: options.command === undefined ? suiteUiDir() : '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', ...options.env },
+    env: { ...process.env, BOITE_UI_DIR: options.command === undefined ? suiteUiDir() : '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', BOITE_HOST_ALONE: '10', ...options.env },
     stdout: 'pipe',
     stderr: 'pipe',
   });

@@ -8,6 +8,7 @@ use anyhow::{Result, ensure};
 use bytes::Bytes;
 use std::{
     collections::{HashMap, VecDeque},
+    env,
     path::Path,
     sync::Arc,
     thread::available_parallelism,
@@ -17,21 +18,29 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     process::Command,
     sync::{Semaphore, mpsc},
+    time::sleep_until,
 };
 
 /// Output a child may be ahead of the core by. Beyond it the child waits, as it would on a slow terminal.
 pub const AHEAD: usize = 32 << 20;
 /// How long a child has to end by itself when the host is told to stop.
 const GRACE: Duration = Duration::from_secs(2);
+/// How long children go on with nothing to say and no core to say it to. `BOITE_HOST_ALONE` gives another number of
+/// seconds.
+const ALONE: Duration = Duration::from_secs(60 * 60);
 /// A share of the processor over less than this says nothing: the last one stands.
 const MOMENT: Duration = Duration::from_millis(400);
 
-/// Serves the core of the data folder `dir`. Ends when it is told to, or once there is no core and nothing to tell one.
+/// Serves the core of the data folder `dir`. Ends when it is told to, once there is no core and nothing to tell one, or
+/// when it is left [`ALONE`].
 pub async fn run(dir: &Path) -> Result<()> {
     let mut listener = os::Listener::bind(dir)?;
     let mut orphans = os::Orphans::adopt()?;
     let (events, mut inbox) = mpsc::channel(64);
-    let mut host = Host { children: HashMap::new(), core: None, cores: 0, stopping: false, events };
+    let alone = env::var("BOITE_HOST_ALONE").ok().and_then(|seconds| Some(Duration::from_secs(seconds.parse().ok()?)));
+    let alone = alone.unwrap_or(ALONE);
+    let last = Instant::now();
+    let mut host = Host { children: HashMap::new(), core: None, cores: 0, last, stopping: false, events };
     // The core that started it is waiting to connect.
     host.connect(tokio::time::timeout(Duration::from_secs(10), listener.accept()).await??);
     while host.is_needed() {
@@ -40,12 +49,13 @@ pub async fn run(dir: &Path) -> Result<()> {
             () = orphans.ended() => orphans.bury(&host.running().map(|child| child.status.pid).collect::<Vec<_>>()),
             Some(event) = inbox.recv() => match event {
                 Event::Order(order, body) => host.obey(order, body),
-                Event::Left(core) if core == host.cores => host.core = None,
+                Event::Left(core) if core == host.cores => (host.core, host.last) = (None, Instant::now()),
                 Event::Left(_) => {}
                 Event::Wrote(child, bytes) => host.wrote(child, bytes),
                 Event::Errors(child, bytes) => host.tell(News::Errors { child }, bytes),
                 Event::Exited(child, exit) => host.exited(child, exit),
             },
+            () = sleep_until((host.last + alone).into()), if host.core.is_none() && !host.stopping => host.stop(),
         }
     }
     Ok(())
@@ -66,6 +76,8 @@ struct Host {
     core: Option<mpsc::UnboundedSender<(News, Bytes)>>,
     /// How many cores connected. The last one is the one that counts.
     cores: u64,
+    /// When there was a core for the last time, or a child wrote.
+    last: Instant,
     stopping: bool,
     events: mpsc::Sender<Event>,
 }
@@ -145,10 +157,7 @@ impl Host {
                 self.tell(news, Bytes::new());
             }
             Order::Forget { child } => drop(self.children.remove(&child)),
-            Order::Stop => {
-                self.stopping = true;
-                self.running().for_each(|child| child.group.kill(GRACE));
-            }
+            Order::Stop => self.stop(),
             Order::Measure => self.measure(),
             Order::Write { child, .. }
             | Order::CloseInput { child }
@@ -188,6 +197,11 @@ impl Host {
                 }
             }
         }
+    }
+
+    fn stop(&mut self) {
+        self.stopping = true;
+        self.running().for_each(|child| child.group.kill(GRACE));
     }
 
     fn spawn(&mut self, id: ChildId, spec: &Spec) -> Result<u32> {
@@ -273,6 +287,7 @@ impl Host {
     }
 
     fn wrote(&mut self, id: ChildId, bytes: Bytes) {
+        self.last = Instant::now();
         let Some(child) = self.children.get_mut(&id) else { return };
         let Status { wrote: at, received, .. } = child.status;
         child.status.wrote += bytes.len() as u64;

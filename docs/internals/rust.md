@@ -156,6 +156,8 @@ write: the host keeps it until the journal has it.
   (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
 - A host that dies takes its agents with it: their turns end with the reason,
   and the next agent brings another host.
+- A host whose core never comes back ends its agents an hour after their last
+  word (`BOITE_HOST_ALONE`, in seconds).
 - A fault in one conversation ends that conversation's turn, never the core.
 
 ## Folders

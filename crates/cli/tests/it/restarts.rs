@@ -1,9 +1,10 @@
 //! The core ends in the middle of something, and another one takes its place.
 
-use crate::core::{Core, Folder};
-use api::{messages, questions, turns::TurnStatus};
+use crate::core::{Core, Folder, PATIENCE};
+use api::{messages, questions, resources, turns::TurnStatus};
 use host::Host;
-use std::path::Path;
+use std::{path::Path, time::Duration};
+use tokio::time::{sleep, timeout};
 
 #[tokio::test]
 async fn an_agent_outlives_its_core() {
@@ -39,6 +40,25 @@ async fn a_question_still_waits_after_a_restart() {
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread.id).await, "yes\n");
     core.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agent_whose_core_never_comes_back_ends() {
+    let folder = Folder::new();
+    let mut core = Core::start_with(&folder, [("BOITE_HOST_ALONE", "1".into())]).await;
+    let thread = core.thread(&folder).await;
+    core.prompt(thread.id, "/ask forever?").await;
+    core.hear::<questions::Asked>(|_| true).await;
+    let agent = core.call::<resources::List>(api::Empty {}).await[0].live[0].pid;
+    core.crash().await;
+
+    let gone = async {
+        while Path::new(&format!("/proc/{agent}")).exists() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(PATIENCE, gone).await.expect("nobody asks for it any more");
 }
 
 #[tokio::test]
