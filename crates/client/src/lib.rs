@@ -13,7 +13,7 @@ use api::{
 };
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error as _};
 use serde_json::value::{RawValue, to_raw_value};
 use std::{
     collections::HashMap,
@@ -196,7 +196,11 @@ impl Told {
         self.name == E::NAME
     }
 
+    /// The event, when it is this one: another may have all of its fields.
     pub fn read<E: Event + DeserializeOwned>(&self) -> serde_json::Result<E> {
+        if !self.is::<E>() {
+            return Err(serde_json::Error::custom(format!("{} is not {}", self.name, E::NAME)));
+        }
         serde_json::from_str(self.text())
     }
 
@@ -208,5 +212,22 @@ impl Told {
     /// What the core answered, for the [`Client::post`] of that method.
     pub fn answer<M: Method>(self) -> Result<M::Answer, Problem> {
         read::<M>(self.payload)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{RunId, ThreadId, talk, windows, workflows};
+
+    /// The panel that shows a window took any event of its conversation for the end of it.
+    #[test]
+    fn an_event_is_never_read_as_another() {
+        let ran = workflows::Changed { thread_id: ThreadId::new(), run_id: RunId::new() };
+        let payload = Ok(to_raw_value(&ran).unwrap());
+        let told = Told { name: workflows::Changed::NAME.into(), answers: None, payload };
+        assert_eq!(told.read::<workflows::Changed>().unwrap().run_id, ran.run_id);
+        assert!(told.read::<talk::Changed>().is_err(), "it has all of its fields");
+        assert!(told.read::<windows::Changed>().is_err(), "it lacks one that may be missing");
     }
 }
