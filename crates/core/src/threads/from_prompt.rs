@@ -75,7 +75,8 @@ fn base(db: &Db, asked: &FromPromptParams, project: &Project) -> Result<Option<T
 }
 
 fn ready_account(tx: &Tx) -> Result<Account> {
-    let ready = |account: &Account| tx.app.providers.available().any(|provider| provider.id == account.provider_id);
+    let ready =
+        |account: &Account| tx.app.providers.available().iter().any(|provider| provider.id == account.provider_id);
     match tx.rows::<Account>("ORDER BY rowid", [])?.into_iter().find(ready) {
         Some(account) => Ok(account),
         None => refuse!("No agent is ready on this machine. Install one, then sign in to it in Accounts."),

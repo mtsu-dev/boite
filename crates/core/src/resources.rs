@@ -200,16 +200,15 @@ async fn memory(app: &'static App) -> Result<MemoryStatus> {
 
 /// What the person allows the agents, on a machine with `total` megabytes.
 fn limits(settings: &Settings, total: u64) -> MemoryLimits {
-    let chosen = |name: &str| settings.more.get(name).and_then(serde_json::Value::as_u64).unwrap_or(0);
-    if settings.more.get("memoryProtection") == Some(&false.into()) {
+    if !settings.memory_protection {
         return MemoryLimits::default();
     }
-    let or = |chosen: u64, usual: u64| if chosen > 0 { chosen } else { usual };
-    let budget_mb = total * chosen("agentMemoryBudgetPercent") / 100;
+    let or = |chosen: u32, usual: u64| if chosen > 0 { chosen.into() } else { usual };
+    let budget_mb = total * u64::from(settings.agent_memory_budget_percent.0) / 100;
     MemoryLimits {
         budget_mb,
-        thread_memory_cap_mb: or(chosen("threadMemoryCapMb"), budget_mb / 2).min(budget_mb),
-        memory_reserve_mb: or(chosen("memoryReserveMb"), (total / 10).max((total / 4).min(3072))),
+        thread_memory_cap_mb: or(settings.thread_memory_cap_mb.0, budget_mb / 2).min(budget_mb),
+        memory_reserve_mb: or(settings.memory_reserve_mb.0, (total / 10).max((total / 4).min(3072))),
     }
 }
 

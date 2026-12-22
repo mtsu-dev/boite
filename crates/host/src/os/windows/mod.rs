@@ -24,14 +24,25 @@ use windows_sys::Win32::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
     },
-    System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS},
+    System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS},
 };
 
 pub type Stream = NamedPipeClient;
 
+/// Quoted for Python, which is what reads it: a link holds `&`, and `cmd` would take what follows for a command.
+pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"'"#;
+
 /// A folder nobody but this user can look into, as every folder of a profile is.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
+}
+
+/// A folder that is another one, elsewhere: a junction, for a link takes rights that few people have.
+pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
+    let mut command = std::process::Command::new("cmd");
+    command.args(["/d", "/c", "mklink", "/J"]).arg(to).arg(from).creation_flags(CREATE_NO_WINDOW);
+    let made = command.stdin(Stdio::null()).output()?;
+    if made.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&made.stderr))) }
 }
 
 /// Pipes live in one namespace for the whole machine, so the name says which data folder this one serves.

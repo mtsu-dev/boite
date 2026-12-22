@@ -10,7 +10,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    settings::{AutoCompact, CompactMoment},
+    settings::{AutoCompact, Moment},
     threads::{CompactParams, Thread, ThreadStatus},
     turns::{Operation, Turn},
 };
@@ -59,34 +59,37 @@ pub fn due(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 
 fn is_full(db: &Db, thread: &Thread) -> Result<bool> {
     let Some(context) = &thread.context else { return Ok(false) };
-    let rule = settings(db)?.auto_compact.unwrap_or_default();
+    let Some(rule) = settings(db)?.auto_compact else { return Ok(false) };
     Ok(threshold(&rule, thread.background_work.is_some()).is_some_and(|threshold| context.tokens >= threshold))
 }
 
 /// How full a window may be after a turn, which may have left something running.
 fn threshold(rule: &AutoCompact, left_running: bool) -> Option<u64> {
-    let convenient = rule.moments.iter().any(|moment| match moment {
-        CompactMoment::TurnEnd => true,
-        CompactMoment::Background => left_running,
-        CompactMoment::CacheExpiry => false,
+    let limit = rule.tokens.map(|limit| u64::from(limit.0));
+    let convenient = rule.moments.0.iter().any(|moment| match moment {
+        Moment::TurnEnd => true,
+        Moment::Background => left_running,
+        // This core does not know that moment yet.
+        Moment::CacheExpiry => false,
     });
-    let near = convenient.then(|| rule.tokens.map_or(WORTH_IT, |limit| WORTH_IT.max(limit / 5 * 4)));
-    rule.tokens.into_iter().chain(near).min()
+    let near = convenient.then(|| limit.map_or(WORTH_IT, |limit| WORTH_IT.max(limit / 5 * 4)));
+    limit.into_iter().chain(near).min()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use api::rules::{Items, Whole};
 
     #[test]
     fn a_convenient_moment_comes_before_the_limit() {
-        let rule = |tokens, moments: &[CompactMoment]| AutoCompact {
-            tokens,
-            moments: moments.to_vec(),
+        let rule = |tokens: Option<u32>, moments: &[Moment]| AutoCompact {
+            tokens: tokens.map(Whole),
+            moments: Items(moments.to_vec()),
             ..AutoCompact::default()
         };
-        let (end, background) = (CompactMoment::TurnEnd, CompactMoment::Background);
-        assert_eq!(threshold(&rule(None, &[CompactMoment::CacheExpiry]), true), None);
+        let (end, background) = (Moment::TurnEnd, Moment::Background);
+        assert_eq!(threshold(&rule(None, &[Moment::CacheExpiry]), true), None);
         assert_eq!(threshold(&rule(Some(200_000), &[]), false), Some(200_000));
         assert_eq!(threshold(&rule(Some(200_000), &[end]), false), Some(160_000));
         assert_eq!(threshold(&rule(Some(50_000), &[end]), false), Some(50_000));

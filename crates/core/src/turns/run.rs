@@ -10,7 +10,9 @@ use super::{
 use crate::{
     asks, background,
     error::Result,
+    limits,
     messages::{self, Place},
+    providers::models,
     snooze,
     store::{Db, Row, Tx},
     tasks, threads,
@@ -18,6 +20,7 @@ use crate::{
 use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
+    accounts::Account,
     branches::Checkpoint,
     close,
     messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
@@ -188,7 +191,6 @@ impl Run {
                 return last.map_or(Ok(()), |turn| tasks::suggest(tx, self.thread, Some((turn, text))));
             }
             // Nobody does anything with these yet.
-            Event::Models(_) | Event::Limits(_) => return Ok(()),
             _ => {}
         }
         // Between two turns there is no message to say the rest in.
@@ -230,14 +232,20 @@ impl Run {
             Event::Model(model) => {
                 tx.edit(turn, |turn: &mut Turn| turn.execution.effective_model = Some(model))?;
             }
+            Event::Models(offered) => {
+                let account = account(tx, turn)?;
+                models::keep(tx, &account, &offered, false)?;
+            }
+            Event::Limits(used) => {
+                let account = account(tx, turn)?;
+                limits::heard(tx, account.id, used)?;
+            }
             Event::Done(outcome) => self.end(tx, turn, End::Said(outcome))?,
             Event::Session { .. }
             | Event::Commands(_)
             | Event::Background(_)
             | Event::Begin { .. }
             | Event::Tasks(_)
-            | Event::Models(_)
-            | Event::Limits(_)
             | Event::Suggestion(_) => {}
         }
         Ok(())
@@ -468,6 +476,11 @@ impl Run {
         }
         Ok(())
     }
+}
+
+/// Who pays for a turn.
+fn account(db: &Db, turn: TurnId) -> Result<Account> {
+    db.get(db.get::<Turn>(turn)?.execution.account_id)
 }
 
 /// The calls of a message, as the journal has them.

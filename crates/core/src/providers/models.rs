@@ -1,0 +1,130 @@
+//! The models an account can use: those its provider's file names, or else those the agent itself lists.
+//!
+//! An agent lists them as a conversation starts, so one is opened without a prompt and closed again. What it said is
+//! kept: the next start of Boite shows it at once.
+
+use super::Provider;
+use crate::{
+    App, accounts,
+    errand::{Errand, Said},
+    error::{Result, log, refuse},
+    router::Ctx,
+    store::{Db, Tx},
+};
+use agents::{Event, Launch, Out, Session};
+use api::{
+    AccountId, Json, Time,
+    accounts::Account,
+    providers::{Catalog, Model, ProbeParams, Probed},
+};
+use host::Spec;
+use std::{fs, time::Duration};
+use tokio::time::timeout;
+
+/// A list older than this is asked for again, behind the answer.
+const OLD: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long an agent has to list its models. Some unpack themselves first.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+pub fn document(account: AccountId) -> String {
+    format!("models:{account}")
+}
+
+fn kept(db: &Db, account: AccountId) -> Result<Option<Catalog>> {
+    db.document(&document(account))
+}
+
+pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
+    let app = ctx.app;
+    let provider = app.providers.get(&asked.provider_id)?;
+    let (account, kept) =
+        app.read(|view| Ok((view.get::<Account>(asked.account_id)?, kept(view, asked.account_id)?)))?;
+    if account.provider_id != provider.id {
+        refuse!("The account {} is not one of {}.", account.label, provider.name);
+    }
+    provider.runnable()?;
+    // A file that only has a `default` leaves the list to the agent.
+    if provider.models.iter().any(|model| model.id != "default") {
+        return Ok(Catalog { models: Json::new(&provider.models), probed_at: Time::now() });
+    }
+    match kept {
+        Some(kept) if !asked.refresh => {
+            if asked.revalidate || Time::now() - kept.probed_at > OLD {
+                tokio::spawn(async move {
+                    if let Err(error) = read(app, account, false).await {
+                        log!("models of {}: {}", provider.name, error.problem().message);
+                    }
+                });
+            }
+            Ok(kept)
+        }
+        _ => read(app, account, false).await,
+    }
+}
+
+/// Asks the agent, unless it was being asked already: whoever comes meanwhile gets the same answer.
+pub async fn read(app: &'static App, account: Account, sign_in: bool) -> Result<Catalog> {
+    let since = Time::now();
+    let turn = app.providers.asking.lock().entry(account.id).or_default().clone();
+    let _turn = turn.lock().await;
+    if let Some(kept) = app.read(|view| kept(view, account.id))?.filter(|kept| kept.probed_at >= since) {
+        return Ok(kept);
+    }
+    let provider = app.providers.get(&account.provider_id)?;
+    let Ok(models) = timeout(PATIENCE, ask(app, &provider, &account)).await else {
+        refuse!("{} did not list its models within {} s.", provider.name, PATIENCE.as_secs());
+    };
+    let models = models?;
+    app.write(|tx| keep(tx, &account, &models, sign_in))
+}
+
+async fn ask(app: &App, provider: &Provider, account: &Account) -> Result<Vec<Model>> {
+    let (protocol, program) = provider.runnable()?;
+    accounts::prepare(provider, account);
+    // An agent looks at the project it starts in: this one has nothing to look at.
+    let folder = app.dir.join("empty");
+    fs::create_dir_all(&folder)?;
+    let session = Session {
+        program: program.into(),
+        args: provider.args.clone(),
+        cwd: folder.to_string_lossy().into_owned(),
+        home: account.isolation_dir.clone(),
+        ..Session::default()
+    };
+    let mut out = Out::default();
+    let mut codec = protocol.open(&session, &mut out);
+    let Launch { program, args, env } = protocol.launch(&session);
+    let env = [provider.env(account.isolation_dir.as_deref()), env].concat();
+    let mut agent = Errand::start(app, Spec { program, args, env, cwd: session.cwd, ..Spec::default() })?;
+    let mut complaint = String::new();
+    loop {
+        agent.write(std::mem::take(&mut out.stdin));
+        for event in out.events.drain(..) {
+            if let Event::Models(models) = event {
+                return Ok(models);
+            }
+        }
+        match agent.next().await {
+            Said::Line(line) => codec.line(&line, &mut out),
+            Said::Complaint(line) => complaint = line,
+            Said::Ended { .. } => refuse!("{} ended before it listed its models. {complaint}", provider.name),
+        }
+    }
+}
+
+/// An agent listed its models, whether it was asked or not.
+pub fn keep(tx: &mut Tx, account: &Account, models: &[Model], sign_in: bool) -> Result<Catalog> {
+    let catalog = Catalog { models: Json::new(&models.to_vec()), probed_at: tx.now };
+    let known = kept(tx, account.id)?.is_some_and(|kept| kept.models.text() == catalog.models.text());
+    tx.put_document(&document(account.id), &catalog)?;
+    if !known || sign_in {
+        tx.emit(&Probed {
+            provider_id: account.provider_id.clone(),
+            account_id: account.id,
+            models: catalog.models.clone(),
+            probed_at: catalog.probed_at,
+            sign_in: sign_in.then_some(true),
+        });
+    }
+    Ok(catalog)
+}

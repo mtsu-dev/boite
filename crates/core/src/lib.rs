@@ -10,9 +10,12 @@ mod accounts;
 mod agent;
 mod asks;
 mod background;
+mod disk;
+mod errand;
 mod error;
 pub mod guide;
 mod hub;
+mod limits;
 mod messages;
 mod projects;
 mod providers;
@@ -31,12 +34,14 @@ mod timers;
 mod token;
 mod turns;
 
+use accounts::logins::Logins;
 use api::{Callers, ThreadId};
 use host::Host;
 use hub::Hub;
 use parking_lot::Mutex;
 use providers::Providers;
 use router::Routes;
+use settings::experiments::Desktop;
 use std::path::{Path, PathBuf};
 use store::Store;
 use tokio::sync::Notify;
@@ -55,6 +60,8 @@ pub struct App {
     host: Host,
     routes: Routes,
     providers: Providers,
+    logins: Mutex<Logins>,
+    desktop: Mutex<Desktop>,
     sessions: Mutex<Sessions>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
@@ -74,12 +81,14 @@ impl App {
             hub: Hub::default(),
             host,
             routes: routes(),
-            providers: Providers::load(program),
+            providers: Providers::default(),
+            logins: Mutex::default(),
+            desktop: Mutex::default(),
             sessions: Mutex::default(),
             timers: Notify::new(),
             terminals: terminals::Terminals::default(),
         }));
-        app.write(accounts::seed).map_err(error::Error::into_anyhow)?;
+        providers::reload(app).map_err(error::Error::into_anyhow)?;
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         resources::start(app);
@@ -94,6 +103,7 @@ fn routes() -> Routes {
     accounts::routes(&mut routes);
     agent::routes(&mut routes);
     asks::routes(&mut routes);
+    limits::routes(&mut routes);
     messages::routes(&mut routes);
     projects::routes(&mut routes);
     providers::routes(&mut routes);

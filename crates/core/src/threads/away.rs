@@ -109,11 +109,11 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
     type Leave = fn(&mut Tx, ThreadId) -> Result<()>;
     let kinds: [(u32, &str, Leave); 2] = [
         (
-            settings.thread_done_retention_days,
+            settings.thread_done_retention_days.0,
             "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
             delete,
         ),
-        (settings.thread_deletion_retention_days, "SELECT id, at FROM trash", forget),
+        (settings.thread_deletion_retention_days.0, "SELECT id, at FROM trash", forget),
     ];
     let mut next: Option<Time> = None;
     for (days, kind, leave) in kinds.into_iter().filter(|(days, ..)| *days > 0) {

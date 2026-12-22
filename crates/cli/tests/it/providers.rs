@@ -1,0 +1,188 @@
+//! What this machine can run: agents of every kind, played by scripts in a folder of the test.
+
+use crate::core::{Core, Folder};
+use api::{
+    AccountId, Empty,
+    accounts::{self, Account},
+    code,
+    providers::{self, Listing, Probed, Provider},
+    turns::TurnStatus,
+};
+use serde_json::{Value, json};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+/// A program of the test, in shell.
+pub fn script(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A file of the person's own, with what `more` says besides or instead.
+pub fn describe(folder: &Folder, id: &str, executable: Value, more: Value) {
+    let can = json!({
+        "approvals": true, "hooks": false, "checkpoint": false, "images": true, "planMode": false, "resume": true,
+    });
+    let mut file = json!({
+        "schemaVersion": 1, "id": id, "name": id, "shortName": id, "protocol": "echo",
+        "models": [{ "id": "default", "name": "Default" }], "capabilities": can, "auth": { "kind": "none" },
+        "profiles": { std::env::consts::OS: { "executable": executable } },
+    });
+    for (name, value) in more.as_object().unwrap() {
+        file[name] = value.clone();
+    }
+    let own = folder.data().join("providers");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join(format!("{id}.json")), file.to_string()).unwrap();
+}
+
+/// A core that finds nothing but what the test put there.
+pub async fn alone(folder: &Folder) -> Core {
+    let at = |inside: &str| folder.path().join(inside).to_string_lossy().into_owned();
+    let env = [("HOME", at("home")), ("PATH", at("bin")), ("npm_config_prefix", at("npm"))];
+    Core::start_with(folder, env).await
+}
+
+fn find(listing: &Listing, id: &str) -> Option<Provider> {
+    listing.loaded.iter().map(|one| one.read().unwrap()).find(|one| one.id == id)
+}
+
+fn runs(listing: &Listing, id: &str) -> bool {
+    find(listing, id).unwrap().available
+}
+
+async fn account(core: &Core, provider: &str) -> Option<Account> {
+    let all = core.call::<accounts::List>(Empty {}).await;
+    all.into_iter().find(|account| account.provider_id == provider)
+}
+
+#[tokio::test]
+async fn an_agent_is_found_wherever_its_file_says() {
+    let folder = Folder::new();
+    let at = |inside: &str| folder.path().join(inside);
+    script(&at("bin/named"), "");
+    script(&at("bin/node"), "");
+    script(&at("home/tools/placed"), "");
+    script(&at("data/agents/kept/current/kept"), "");
+    script(&at("npm/lib/node_modules/@some/packed/run.js"), "");
+    let package = json!({ "name": "@some/packed", "bin": { "packed": "./run.js" } });
+    fs::write(at("npm/lib/node_modules/@some/packed/package.json"), package.to_string()).unwrap();
+    // Two programs that go by the same name, one for each major version.
+    script(&at("bin/twin"), &format!("echo asked >> {}; echo twin 2.1.0", at("asked").display()));
+    describe(
+        &folder,
+        "named",
+        json!([{ "kind": "path", "value": "nowhere" }, { "kind": "path", "value": "named" }]),
+        json!({}),
+    );
+    describe(&folder, "placed", json!([{ "kind": "file", "value": "{home}/tools/placed" }]), json!({}));
+    describe(&folder, "kept", json!([{ "kind": "file", "value": "{agentsDir}/kept" }]), json!({}));
+    describe(&folder, "packed", json!([{ "kind": "npm", "value": "@some/packed#packed" }]), json!({}));
+    describe(&folder, "inside", json!([{ "kind": "file", "value": "{npmRoot}/@some/packed/run.js" }]), json!({}));
+    describe(&folder, "first", json!([{ "kind": "path", "value": "twin", "major": 1 }]), json!({}));
+    describe(&folder, "second", json!([{ "kind": "path", "value": "twin", "major": 2 }]), json!({}));
+    describe(&folder, "broken", json!([{ "kind": "path", "value": "named", "major": "two" }]), json!({}));
+    describe(&folder, "claude", json!([]), json!({}));
+
+    let mut core = alone(&folder).await;
+    let listing = core.call::<providers::List>(Empty {}).await;
+    for id in ["named", "placed", "kept", "packed", "inside"] {
+        assert!(runs(&listing, id), "{id}");
+        assert!(account(&core, id).await.is_some(), "{id} has a login");
+    }
+    let refused: Vec<_> = listing.rejected.iter().map(|one| (&*one.field, &*one.expected)).collect();
+    let system = std::env::consts::OS;
+    assert_eq!(
+        refused,
+        [(&*format!("profiles.{system}.executable[0].major"), "u32"), ("id", "an id no other agent uses")]
+    );
+
+    if !runs(&listing, "second") {
+        core.hear::<providers::Updated>(|event| runs(&event.0, "second")).await;
+    }
+    assert!(account(&core, "second").await.is_some(), "it has a login once it is found");
+    // What was learnt is known at once by the next reading, and by the next core.
+    let listing = core.call::<providers::Reload>(Empty {}).await;
+    assert!(runs(&listing, "second") && !runs(&listing, "first"));
+    core.stop().await;
+    let core = alone(&folder).await;
+    assert!(runs(&core.call::<providers::List>(Empty {}).await, "second"));
+    assert!(fs::read_to_string(at("asked")).unwrap().lines().count() <= 2);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_is_added_turned_off_and_removed_while_another_works() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let turn = core.prompt(thread.id, "/slow 200\none two three four").await;
+
+    script(&folder.path().join("mine"), "");
+    let mine = folder.path().join("mine").to_string_lossy().into_owned();
+    let agent = providers::LocalAgent { name: "My agent".into(), command: mine, ..Default::default() };
+    let added = core.call::<providers::AddLocal>(agent.clone()).await;
+    assert_eq!(added.provider_id, "my-agent");
+    let again = core.client.call::<providers::AddLocal>(&agent).await.unwrap_err();
+    assert_eq!(again.code, code::INVALID_PARAMS);
+    let relative = providers::LocalAgent { name: "Other".into(), command: "./mine".into(), ..agent };
+    assert!(core.client.call::<providers::AddLocal>(&relative).await.is_err());
+
+    let switch = |on| providers::SetEnabledParams { provider_id: "echo".into(), enabled: on };
+    let listing = core.call::<providers::SetEnabled>(switch(false)).await;
+    assert!(!find(&listing, "echo").unwrap().enabled);
+    // The turn that ran goes on to its end, and no other starts.
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    let start = json!({ "threadId": thread.id, "prompt": "again" });
+    let refused = core.client.call::<api::turns::Start>(&serde_json::from_value(start).unwrap()).await.unwrap_err();
+    assert!(refused.message.contains("turned off"), "{}", refused.message);
+    core.call::<providers::SetEnabled>(switch(true)).await;
+    let turn = core.prompt(thread.id, "again").await;
+    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+
+    let remove = |id: &str| providers::RemoveLocalParams { provider_id: id.into() };
+    assert!(
+        core.client.call::<providers::RemoveLocal>(&remove("echo")).await.unwrap_err().message.contains("Turn it off")
+    );
+    assert!(find(&core.call::<providers::RemoveLocal>(remove("my-agent")).await, "my-agent").is_none());
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn the_agent_is_asked_for_its_models_once() {
+    let folder = Folder::new();
+    let system = std::env::consts::OS;
+    let boite = json!([{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }]);
+    let models = |models: &str| {
+        let profile = json!({ system: { "executable": boite, "env": { "BOITE_ECHO_MODELS": models } } });
+        describe(&folder, "lister", json!([]), json!({ "profiles": profile }));
+    };
+    models("small large");
+    let core = Core::start(&folder).await;
+    let asked = |account_id: AccountId, refresh| providers::ProbeParams {
+        provider_id: "lister".into(),
+        account_id,
+        refresh,
+        revalidate: false,
+    };
+    let names = |catalog: &providers::Catalog| -> Vec<String> {
+        catalog.models.read().unwrap().into_iter().map(|model| model.name).collect()
+    };
+    let id = account(&core, "lister").await.unwrap().id;
+    // Two clients that ask at once are one question.
+    let (one, other) =
+        tokio::join!(core.call::<providers::Probe>(asked(id, false)), core.call::<providers::Probe>(asked(id, false)));
+    assert_eq!((names(&one), one.probed_at), (names(&other), other.probed_at));
+    assert_eq!(names(&one), ["SMALL", "LARGE"]);
+    core.stop().await;
+
+    models("huge");
+    let mut core = Core::start(&folder).await;
+    assert_eq!(names(&core.call::<providers::Probe>(asked(id, false)).await), ["SMALL", "LARGE"], "kept");
+    assert_eq!(names(&core.call::<providers::Probe>(asked(id, true)).await), ["HUGE"]);
+    core.hear::<Probed>(|event| event.account_id == id && event.sign_in.is_none()).await;
+    let echo = account(&core, "echo").await.unwrap().id;
+    let wrong = core.client.call::<providers::Probe>(&asked(echo, false)).await.unwrap_err();
+    assert!(wrong.message.contains("not one of lister"), "{}", wrong.message);
+    core.stop().await;
+}

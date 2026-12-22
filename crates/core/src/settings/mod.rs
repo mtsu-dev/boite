@@ -1,0 +1,109 @@
+//! Settings. The journal keeps only what a person chose: the rest follows [the values](Settings) of the build.
+
+mod check;
+pub mod experiments;
+
+use crate::{
+    error::{Error, Result, refuse},
+    router::Routes,
+    store::{Db, Tx},
+    threads, turns,
+};
+use api::rules::SyncKey;
+use api::settings::{Follow, FollowParams, Get, Instruct, InstructParams, Set, Settings, Updated};
+use serde_json::{Map, Value, json};
+use std::path::Path;
+
+const DOCUMENT: &str = "settings";
+
+/// What an older version had, and an older client still sends.
+const RETIRED: [&str; 5] =
+    ["maxConcurrentTurns", "perAccountConcurrency", "goalTracker", "autoGoals", "autoGoalMinChars"];
+
+/// What the machines of one owner have in common, unless one keeps its own (`syncOverrides`).
+const FOLLOWED: [&str; 13] = [
+    "threadDeletionRetentionDays",
+    "threadDoneRetentionDays",
+    "focusGuard",
+    "muteAgents",
+    "reapOrphans",
+    "asyncQuestions",
+    "shortAnswers",
+    "toolSummaries",
+    "autoCompact",
+    "compactionByType",
+    "compactionSummary",
+    "cacheKeepalive",
+    "autoInstallUpdates",
+];
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<Get>(|view, _| settings(view));
+    routes.write::<Set>(set);
+    routes.write::<Follow>(|tx, FollowParams { mut patch }| {
+        let own = settings(tx)?.sync_overrides;
+        patch.retain(|name, _| FOLLOWED.contains(&&**name) && !own.0.contains(&SyncKey(name.clone())));
+        if patch.is_empty() { settings(tx) } else { set(tx, patch) }
+    });
+    routes.write::<Instruct>(|tx, InstructParams { id, text }| {
+        let mut blocks = settings(tx)?.boite_instructions;
+        blocks.remove(&id);
+        blocks.extend(text.map(|text| (id, text)));
+        set(tx, Map::from_iter([("boiteInstructions".into(), json!(blocks))]))
+    });
+    experiments::routes(routes);
+}
+
+/// The settings in force. A value that this version refuses waits in the journal for one that takes it.
+pub fn settings(db: &Db) -> Result<Settings> {
+    let mut chosen: Map<String, Value> = db.document(DOCUMENT)?;
+    chosen.retain(|name, _| experiments::runs(name));
+    loop {
+        match check::read(&chosen) {
+            Ok(settings) => return Ok(settings),
+            Err(wrong) => {
+                let name = wrong.field.split('.').next().unwrap_or_default();
+                if chosen.remove(name).is_none() {
+                    return Err(Error::Internal(anyhow::anyhow!("settings: {}", wrong.message)));
+                }
+            }
+        }
+    }
+}
+
+fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
+    if let Some((name, _)) = change.iter().find(|(name, value)| !experiments::runs(name) && **value == json!(true)) {
+        refuse!("{name} is an experiment, which this build of Boite does not have.");
+    }
+    // A client gives back what it was told, which here says nothing of what the person chose.
+    change.retain(|name, _| experiments::runs(name) && !RETIRED.contains(&&**name));
+    let wanted = check::read(&change).map_err(|wrong| Error::Invalid(wrong.message))?;
+    if let Some(folder) = check::folder(&wanted)
+        && !Path::new(folder).is_absolute()
+    {
+        refuse!("{folder} is not the path of a folder on this machine.");
+    }
+    if let Some(titles) = &wanted.title_model {
+        tx.app.providers.get(&titles.provider_id.0)?;
+    }
+    // Two machines may change the list at once: the later one stays.
+    if wanted.model_favorites.at < settings(tx)?.model_favorites.at {
+        change.remove("modelFavorites");
+    }
+    let mut chosen: Map<String, Value> = tx.document(DOCUMENT)?;
+    let Value::Object(mut wanted) = serde_json::to_value(wanted)? else { unreachable!("settings are an object") };
+    for name in change.into_iter().map(|(name, _)| name) {
+        match wanted.remove(&name) {
+            Some(value) => chosen.insert(name, value),
+            None => chosen.remove(&name),
+        };
+    }
+    tx.put_document(DOCUMENT, &chosen)?;
+    let settings = settings(tx)?;
+    if !settings.auto_resume_limited_threads {
+        turns::forget_limits(tx)?;
+    }
+    tx.emit(&Updated(settings.clone()));
+    threads::tidy(tx)?;
+    Ok(settings)
+}

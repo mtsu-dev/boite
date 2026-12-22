@@ -12,11 +12,11 @@ use serde_json::json;
 pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capabilities> {
     let thread = view.get::<Thread>(thread_id)?;
     let provider = view.app.providers.get(&thread.provider_id).ok();
-    let protocol = provider.and_then(|provider| provider.protocol);
-    let can = provider.map(|provider| provider.can).unwrap_or_default();
+    let protocol = provider.as_ref().and_then(|provider| provider.protocol);
+    let can = |what: &str| provider.as_ref().is_some_and(|provider| provider.can(what));
     let has = |sql: &str| Ok::<_, crate::error::Error>(view.one::<i64>(sql, [thread_id])?.is_some());
 
-    let away = match provider {
+    let away = match &provider {
         Some(provider) if provider.runnable().is_ok() => {
             view.find::<Account>(thread.account_id)?.is_none().then_some(Reason::AccountUnavailable)
         }
@@ -48,9 +48,9 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
         selection_version: thread.selection_version,
         steering: capability(known, ready.or((!running).then_some(Reason::NotRunning))),
         compaction: capability(known, idle.or(thread.session_id.is_none().then_some(Reason::NoSession))),
-        images: capability(can.images, if running { ready } else { idle }),
-        plan: capability(can.plan_mode, idle),
-        approvals: capability(can.approvals, request("permissions")?),
+        images: capability(can("images"), if running { ready } else { idle }),
+        plan: capability(can("planMode"), idle),
+        approvals: capability(can("approvals"), request("permissions")?),
         questions: capability(known, request("questions")?),
         // Nothing in this core does these yet.
         btw: capability(false, None),

@@ -1,18 +1,110 @@
 //! Providers: the agents Boite can run, each described by a file.
 
-use crate::{DEVICE, Empty, Json, call::methods, none};
+use crate::{
+    AccountId,
+    Audience::Everyone,
+    DEVICE, Empty, Json, OWNER, Time,
+    call::{events, methods},
+    none,
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use std::collections::BTreeMap;
 
 methods! {
     List = "providers.list" (Empty) -> Listing, DEVICE;
+    /// Reads every file again, and looks for the agents again.
+    Reload = "providers.reload" (Empty) -> Listing, OWNER;
+    SetEnabled = "providers.setEnabled" (SetEnabledParams) -> Listing, OWNER;
+    AddLocal = "providers.addLocal" (LocalAgent) -> Added, OWNER;
+    RemoveLocal = "providers.removeLocal" (RemoveLocalParams) -> Listing, OWNER;
+    Probe = "providers.probe" (ProbeParams) -> Catalog, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Listing {
     pub loaded: Vec<Json<Provider>>,
-    /// Descriptions that could not be used, with the reason.
-    pub rejected: Vec<Value>,
+    pub rejected: Vec<Rejected>,
+}
+
+/// A file that cannot be used: what is wrong with it, and what it should say there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rejected {
+    pub file: String,
+    pub field: String,
+    pub expected: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetEnabledParams {
+    pub provider_id: String,
+    pub enabled: bool,
+}
+
+/// An agent of this machine that speaks ACP, and the command that starts it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LocalAgent {
+    pub name: String,
+    /// A name to find in `PATH`, or an absolute path.
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Added {
+    pub provider_id: String,
+    pub loaded: Vec<Json<Provider>>,
+    pub rejected: Vec<Rejected>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveLocalParams {
+    pub provider_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeParams {
+    pub provider_id: String,
+    pub account_id: AccountId,
+    /// Ask the agent now, and wait for what it says.
+    #[serde(default)]
+    pub refresh: bool,
+    /// Ask the agent, and answer with what is known meanwhile.
+    #[serde(default)]
+    pub revalidate: bool,
+}
+
+/// The models an agent offers an account, as of some moment.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Catalog {
+    pub models: Json<Vec<Model>>,
+    pub probed_at: Time,
+}
+
+events! {
+    Updated = "providers.updated", |_| Everyone, DEVICE;
+    Probed = "providers.probed", |_| Everyone, DEVICE;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Updated(pub Listing);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Probed {
+    pub provider_id: String,
+    pub account_id: AccountId,
+    pub models: Json<Vec<Model>>,
+    pub probed_at: Time,
+    /// The account has just been signed in.
+    #[serde(default, skip_serializing_if = "none")]
+    pub sign_in: Option<bool>,
 }
 
 /// What a client needs of a provider. Its file says more; the rest passes through as it is written.
@@ -24,6 +116,7 @@ pub struct Provider {
     pub short_name: String,
     pub protocol: String,
     pub available: bool,
+    pub enabled: bool,
     pub models: Vec<Model>,
 }
 

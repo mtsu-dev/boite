@@ -4,24 +4,28 @@
 //! `/tool <output>` makes a call, `/ask <question>` waits for an answer, `/allow <command>` for a permission,
 //! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the
 //! first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
-//! `/wake <seconds> <prompt>` asks to be woken, and `/run <command>` says what that command prints.
+//! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, and `/run <command>`
+//! says what that command prints.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`. After its answer,
 //! `/leave <ms> <text>` keeps something running for that long, then says the text in a turn of its own, and
-//! `/linger <ms>` takes that long to leave once its input is closed.
+//! `/linger <ms>` takes that long to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`.
 
 use crate::{
     About, Ask, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, PartEvent, Prompt, Reply, Session,
 };
 use api::{
     Time,
+    accounts::{Limits, Window},
     messages::{Part, Tool, ToolStatus, Trigger},
+    providers::Model,
     threads::{BackgroundKind, Task, TaskStatus},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    env,
     io::{BufRead, Write, stdin, stdout},
     process,
     thread::sleep,
@@ -43,6 +47,7 @@ enum Input {
 #[serde(rename_all = "snake_case")]
 enum Output {
     Session(String),
+    Models(Vec<Model>),
     Text(String),
     Thinking(String),
     Tool(Box<Tool>),
@@ -57,6 +62,8 @@ enum Output {
     Tasks(Vec<Task>),
     Suggest(String),
     Context(u64),
+    /// How much of its plan is used, in percent.
+    Used(f64),
     Compacted,
     /// What runs beside its turns.
     Left(Option<String>),
@@ -99,6 +106,7 @@ impl Codec for Echo {
                 self.session = id.clone();
                 Event::Session { id, resume_at: None }
             }
+            Output::Models(models) => Event::Models(models),
             Output::Text(text) => Event::Text(text),
             Output::Thinking(text) => Event::Thinking(text),
             Output::Tool(tool) => Event::Tool(tool),
@@ -117,6 +125,10 @@ impl Codec for Echo {
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
             Output::Context(tokens) => Event::Context { tokens, window: Some(1000) },
+            Output::Used(used_percent) => {
+                let window = Window { id: "session".into(), label: "5h".into(), used_percent, resets_at: None };
+                Event::Limits(Limits { windows: vec![window] })
+            }
             Output::Compacted => {
                 out.event(Event::Context { tokens: 10, window: Some(1000) });
                 let trigger = Trigger::Manual;
@@ -198,6 +210,10 @@ struct After {
 pub fn run() {
     let mut inputs = stdin().lock().lines().map_while(Result::ok).filter_map(|line| serde_json::from_str(&line).ok());
     say(&Output::Session(format!("echo-{}", process::id())));
+    if let Ok(models) = env::var("BOITE_ECHO_MODELS") {
+        let model = |id: &str| Model { id: id.into(), name: id.to_uppercase(), ..Model::default() };
+        say(&Output::Models(models.split(' ').map(model).collect()));
+    }
     let mut after = After::default();
     while let Some(input) = inputs.next() {
         match input {
@@ -246,6 +262,7 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
             "/signout" => return Output::SignedOut,
             "/suggest" => say(&Output::Suggest(rest.into())),
             "/context" => say(&Output::Context(rest.parse().unwrap_or(0))),
+            "/used" => say(&Output::Used(rest.parse().unwrap_or_default())),
             "/tasks" => say(&Output::Tasks(tasks(rest))),
             "/wake" => {
                 let (seconds, prompt) = rest.split_once(' ').unwrap_or((rest, ""));

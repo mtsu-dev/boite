@@ -36,10 +36,17 @@ use tokio::{
 
 pub type Stream = UnixStream;
 
+pub const NO_BROWSER: &str = "true";
+
 /// A folder nobody but this user can look into.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+/// A folder that is another one, elsewhere.
+pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(from, to)
 }
 
 /// The path of a socket holds about a hundred bytes. When the data folder leaves no room, the socket is in a folder

@@ -7,7 +7,6 @@ use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] = &[
-    ("accounts.logins", "[]"),
     (
         "agents.snapshot",
         r#"{"revision":0,"profiles":[],"sessions":[],"routines":[],"triggers":[],"mailboxes":[],"remoteAccesses":[],"status":[],
@@ -15,7 +14,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ),
     ("announcements.list", r#"{"items":[],"fetchedAt":null,"error":null,"blocked":null}"#),
     ("browser.remoteStatus", r#"{"live":false,"tabs":[],"available":false}"#),
-    ("client.preferences", r#"{"ok":true,"desktop":null,"desktopChosen":null}"#),
     (
         "collaboration.get",
         r#"{"self":{"coreId":"","threadId":""},"config":{"mode":"brief","resources":"","remote":false,"paused":false},
@@ -50,7 +48,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ),
     ("projects.categories", "[]"),
     ("providers.updates", "[]"),
-    ("quotas.list", "[]"),
     ("secrets.held", r#"{"held":[]}"#),
     ("secrets.pending", "[]"),
     ("sharedProjects.list", "[]"),

@@ -13,6 +13,8 @@ import { join } from 'node:path';
 const ROOT = join(import.meta.dir, '..', '..');
 /** Text this long says nothing more to a type, and a compiler reads all of it. */
 const LONG = 200;
+/** What the tests call a thing of a newer version, which passes through and which no contract knows yet. */
+const NEWER = 'ofTomorrow';
 
 interface Said {
   kind: 'result' | 'event';
@@ -35,8 +37,8 @@ function read(recordings: readonly string[]): Said[] {
   for (const line of recordings.flatMap((file) => readFileSync(file, 'utf8').split('\n'))) {
     const [kind, name, ...rest] = line.split('\t');
     if (name === undefined || (kind !== 'result' && kind !== 'event')) continue;
-    const short = (_key: string, value: unknown): unknown => (typeof value === 'string' ? value.slice(0, LONG) : value);
-    const json = JSON.stringify(JSON.parse(rest.join('\t'), short));
+    const known = (key: string, value: unknown): unknown => (typeof value === 'string' ? value.slice(0, LONG) : key === NEWER ? undefined : value);
+    const json = JSON.stringify(JSON.parse(rest.join('\t'), known));
     said.set(`${kind} ${name} ${json}`, { kind, name, json });
   }
   return [...said.values()];

@@ -50,6 +50,8 @@ struct Client {
     caller: Caller,
     /// The hash of the token it came with. What ends a token ends its connections.
     key: String,
+    /// Set for one that says it is a desktop app: whether it runs on this machine.
+    desktop: Option<bool>,
     outbox: Outbox,
     watched: HashSet<Audience>,
 }
@@ -110,12 +112,22 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let outbox = Outbox { items, waiting: waiting.clone() };
-        self.clients.insert(self.joined, Client { caller, key, outbox, watched });
+        self.clients.insert(self.joined, Client { caller, key, desktop: None, outbox, watched });
         (self.joined, Outgoing { items: rest, slot: None, waiting, end: (close::ENDING, "Boite is closing.") })
     }
 
     pub fn has_clients(&self) -> bool {
         !self.clients.is_empty()
+    }
+
+    pub fn is_desktop(&mut self, client: ClientId, near: bool) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.desktop = Some(near);
+        }
+    }
+
+    pub fn desktop(&self, client: ClientId) -> Option<bool> {
+        self.clients.get(&client)?.desktop
     }
 
     pub fn leave(&mut self, client: ClientId) {

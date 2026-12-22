@@ -266,9 +266,9 @@ async fn a_full_window_is_compacted() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await;
-    let rule = json!({ "autoCompact": { "tokens": 500, "moments": [] } }).as_object().unwrap().clone();
+    let rule = json!({ "autoCompact": { "tokens": 1000, "moments": [] } }).as_object().unwrap().clone();
     core.call::<settings::Set>(rule).await;
-    let turn = core.prompt(thread.id, "/context 900\nlong").await;
+    let turn = core.prompt(thread.id, "/context 1000\nlong").await;
     core.finished(turn.id).await;
     let next = core.hear::<Started>(|Started(next)| next.id != turn.id).await.0;
     let automatic = core.finished(next.id).await.execution;

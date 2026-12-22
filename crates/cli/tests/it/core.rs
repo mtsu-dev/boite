@@ -67,7 +67,7 @@ impl Drop for Folder {
 pub struct Core {
     process: Child,
     pub url: String,
-    token: String,
+    pub token: String,
     pub client: Client,
     pub events: Events,
 }
@@ -142,7 +142,14 @@ impl Core {
         let path = folder.path().join("project").to_string_lossy().into_owned();
         let project = self.call::<projects::Add>(projects::AddParams { path, name: None }).await;
         let accounts = self.call::<accounts::List>(api::Empty {}).await;
-        let account = accounts.into_iter().find(|account| account.provider_id == provider).unwrap();
+        let account = match accounts.into_iter().find(|account| account.provider_id == provider) {
+            Some(account) => account,
+            // An agent that nobody signed in on this machine has none by itself.
+            None => {
+                let (provider_id, label) = (provider.into(), String::new());
+                self.call::<accounts::Add>(accounts::AddParams { provider_id, label, use_default_location: true }).await
+            }
+        };
         let params =
             json!({ "projectId": project.id, "providerId": provider, "accountId": account.id, "subscribe": true });
         self.call::<threads::Create>(serde_json::from_value(params).unwrap()).await.read().unwrap()

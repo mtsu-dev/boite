@@ -51,7 +51,7 @@ pub fn upgrade(server: &'static Server, mut request: Request<Incoming>, near: bo
 
 async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, near: bool) {
     let greeting = timeout(HELLO, from.next()).await.ok().flatten();
-    let (id, Known { caller, key, .. }) = match greeting.map(|frame| greet(server, &frame)) {
+    let (id, Known { caller, key, .. }, program) = match greeting.map(|frame| greet(server, &frame)) {
         Some(Ok(greeted)) => greeted,
         Some(Err((code, reason))) => return end(&mut to, code, reason).await,
         None => return end(&mut to, close::UNAUTHORIZED, "The first message has to be hello.").await,
@@ -59,6 +59,9 @@ async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, n
     let (client, outgoing) = {
         let mut hub = server.app.hub.lock();
         let (client, outgoing) = hub.join(caller, key);
+        if program == "shell" {
+            hub.is_desktop(client, near);
+        }
         hub.send(To::Client(client), Frame::answer(&id, &Ok(server.welcome(caller))));
         (client, outgoing)
     };
@@ -92,8 +95,8 @@ async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, n
     server.app.hub.lock().leave(client);
 }
 
-/// Who a client is, from the first thing it says. Also gives the id its answer carries.
-fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known), (u16, &'static str)> {
+/// Who a client is, from the first thing it says. Also gives the id its answer carries, and the name of its program.
+fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, String), (u16, &'static str)> {
     let unknown = (close::UNAUTHORIZED, "The first message has to be hello.");
     let call = serde_json::from_slice::<Call>(frame.payload()).map_err(|_| unknown)?;
     let (Some(id), "hello", Some(params)) = (call.id, &*call.method, call.params) else { return Err(unknown) };
@@ -107,7 +110,7 @@ fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known), (u
             None
         })
     });
-    Ok((id, known.ok_or((close::UNAUTHORIZED, "This token is not one of this core."))?))
+    Ok((id, known.ok_or((close::UNAUTHORIZED, "This token is not one of this core."))?, hello.client.name))
 }
 
 /// Sends what the hub has for a client: all that is ready at once, then a flush.

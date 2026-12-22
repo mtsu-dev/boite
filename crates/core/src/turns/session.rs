@@ -11,7 +11,7 @@ use super::{
     stop_all,
 };
 use crate::{
-    App, agent, background,
+    App, accounts, agent, background,
     error::{Error, Result, log},
     guide,
     settings::settings,
@@ -166,6 +166,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let provider = app.providers.get(&execution.provider_id)?;
     let account = db.get::<Account>(execution.account_id)?;
     let (protocol, program) = provider.runnable()?;
+    accounts::prepare(&provider, &account);
     let session = Session {
         program: program.into(),
         args: provider.args.clone(),
@@ -462,7 +463,7 @@ impl Agent {
             if !self.run.background.is_empty() {
                 self.close_at = None;
             } else if self.close_at.is_none() {
-                let minutes = self.app.read(|view| settings(view))?.warm_process_minutes;
+                let minutes = self.app.read(|view| settings(view))?.warm_process_minutes.0;
                 self.close_at = Some(now + Duration::from_secs(60 * u64::from(minutes)));
             }
         }

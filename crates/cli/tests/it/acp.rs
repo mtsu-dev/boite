@@ -50,8 +50,10 @@ impl Scene {
         });
         let bin = folder.path().join("bin");
         fs::create_dir(&bin).unwrap();
+        // Version 1 would fill its new settings folder with 170 MB of packages.
+        let offline = "OPENCODE_DISABLE_MODELS_FETCH=1 npm_config_registry=http://127.0.0.1:9";
         let script = format!(
-            "#!/bin/sh\nexport OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_CONFIG_CONTENT='{config}'\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\nexport {offline} OPENCODE_CONFIG_CONTENT='{config}'\nexec '{}' \"$@\"\n",
             real.display()
         );
         fs::write(bin.join("opencode2"), script).unwrap();
