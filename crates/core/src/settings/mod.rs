@@ -131,7 +131,7 @@ pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
 /// The administrator decided something else.
 pub fn ruled(tx: &mut Tx, before: &Rules, now: &Rules) -> Result<()> {
     let (before, now) = (under(tx, before)?, under(tx, now)?);
-    if before == now { Ok(()) } else { follow(tx, &before, &now) }
+    if json!(before) == json!(now) { Ok(()) } else { follow(tx, &before, &now) }
 }
 
 /// Tells the clients, and does what follows from it.

@@ -68,6 +68,8 @@ const Body = Object.getPrototypeOf(async () => {}).constructor;
 /** The line of the script an error comes from: a function made of a text has lines of its own above it. */
 const lineOf = (error, name) => { const at = String(error?.stack).split(name + ':')[1]; return at ? parseInt(at) - 2 : null; };
 
+// Called by the text that `run.rs` puts after this one, as `next` is.
+// oxlint-disable-next-line no-unused-vars
 function start(source, name, args) {
   const body = new Body('page', 'args', 'console', 'sleep', `${source}\n//# sourceURL=${name}`);
   body(page, args, scope.console, scope.sleep).then(
@@ -76,6 +78,7 @@ function start(source, name, args) {
   ).finally(() => ring());
 }
 /** Takes what the last steps gave, and returns what the script asks next, or how it ended. */
+// oxlint-disable-next-line no-unused-vars
 async function next(answers, patience) {
   for (const answer of answers) { waiting.get(answer.id)?.(answer); waiting.delete(answer.id); }
   if (!asked.length && !over) await new Promise(done => { ring = done; setTimeout(done, patience); });

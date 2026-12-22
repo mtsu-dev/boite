@@ -569,8 +569,10 @@ async fn nothing_goes_on_by_itself() {
         .unwrap();
     before.db.execute("INSERT INTO workflow_steps VALUES (?1, ?2, 'build')", params![child.to_string(), run]).unwrap();
     let sql = "INSERT INTO delegated_agents VALUES (?1, ?2, 'default', 'build it')";
-    before.db.execute(sql, params![child.to_string(), parent.to_string()]).unwrap();
-    before.keep(&format!("delegation-worktree:{child}"), &json!({ "state": "kept", "commits": 2, "dirty": true }));
+    let spawned = before.thread(5, 850);
+    before.set(spawned, &format!("parent_thread_id = '{parent}'"));
+    before.db.execute(sql, params![spawned.to_string(), parent.to_string()]).unwrap();
+    before.keep(&format!("delegation-worktree:{spawned}"), &json!({ "state": "kept", "commits": 2, "dirty": true }));
     let config = json!({ "enabled": true, "paused": false, "anyModel": false, "profiles": [{ "id": "own", "name": "Own",
         "providerId": "echo", "accountId": ACCOUNT, "model": "default", "effort": null }] });
     before.keep(&format!("delegation:{parent}"), &config);
@@ -622,7 +624,13 @@ async fn nothing_goes_on_by_itself() {
         (1, RunStatus::Stopped, StepStatus::Stopped)
     );
     let seen = core.call::<team::Get>(team::GetParams { thread_id: parent }).await;
-    assert_eq!((seen.agents[0].task.as_str(), seen.agents[0].profile_id.as_str()), ("build it", "default"));
+    let agents = seen
+        .agents
+        .iter()
+        .map(|agent| (agent.thread.read().unwrap().id, &*agent.task, &*agent.profile_id))
+        .collect::<Vec<_>>();
+    assert_eq!(agents, [(spawned, "build it", "default")], "a step is seen in its run");
+    assert_eq!(runs[0].nodes[0].instances[0].thread_id, Some(child));
     assert_eq!((seen.config.any_model, seen.config.profiles.len()), (Some(false), 1));
     let letters = seen.messages.iter().map(|letter| (&*letter.id, letter.status)).collect::<Vec<_>>();
     assert_eq!(letters, [("one", LetterStatus::Delivered), ("other", LetterStatus::Expired)]);

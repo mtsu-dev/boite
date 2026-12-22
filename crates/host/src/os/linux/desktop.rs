@@ -3,7 +3,6 @@
 use crate::desktop::Way;
 use anyhow::{Result, bail};
 
-#[expect(clippy::unnecessary_wraps, reason = "other systems have none")]
 pub fn way() -> Result<Way, String> {
     Ok(Way::Display)
 }

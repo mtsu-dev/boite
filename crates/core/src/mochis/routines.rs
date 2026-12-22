@@ -143,12 +143,11 @@ fn has_full_access(mode: PermissionMode) -> bool {
 /// What only its person changes in the routine of a mochi.
 fn refuse_agent(tx: &Tx, mochi: &Mochi, before: Option<&Routine>, routine: &Routine) -> Result<()> {
     let name = mochi.name();
-    if routine.check.is_some() && routine.check != before.and_then(|before| before.check.clone()) {
-        if !has_full_access(tx.get::<Thread>(mochi.thread())?.permission_mode) {
-            refuse!(
-                "check: {name} runs in a mode that asks before a command, so it cannot give a routine one that runs by itself; the owner adds it in the routine's editor, or gives {name} full access"
-            );
-        }
+    let is_new = routine.check.is_some() && routine.check != before.and_then(|before| before.check.clone());
+    if is_new && !has_full_access(tx.get::<Thread>(mochi.thread())?.permission_mode) {
+        refuse!(
+            "check: {name} runs in a mode that asks before a command, so it cannot give a routine one that runs by itself; the owner adds it in the routine's editor, or gives {name} full access"
+        );
     }
     if before.is_some_and(|before| before.builtin.is_some() && before.enabled != routine.enabled) {
         refuse!("routine: the morning brief is the user's; ask them to turn it on or off");

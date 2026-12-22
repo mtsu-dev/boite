@@ -78,8 +78,8 @@ pub struct Run {
     /// What it is busy with, and since when.
     phase: Option<(Phase, Time)>,
     resume_at: Option<String>,
-    /// The call that just ended while no other runs, as the clients name it: this is when an agent takes what is added
-    /// to its turn.
+    /// The last call that ended while no other ran, as the clients name it: this is when an agent takes what is added to
+    /// its turn. The next call can have begun since.
     #[serde(skip)]
     pub between: Option<String>,
 }
@@ -449,9 +449,14 @@ impl Run {
         let writing = self.writing(tx)?;
         writing.unseen.remove(&id);
         writing.calls.insert(id, Call::new(place, since, runs.then_some(tool)));
-        let ended = !runs && writing.calls.values().all(|call| call.running.is_none());
-        self.between = ended.then(|| format!("{}:{}", writing.id, place.index));
+        if !runs && writing.calls.values().all(|call| call.running.is_none()) {
+            self.between = Some(format!("{}:{}", writing.id, place.index));
+        }
         Ok(())
+    }
+
+    pub fn is_calling(&self) -> bool {
+        self.writing.as_ref().is_some_and(|writing| writing.calls.values().any(|call| call.running.is_some()))
     }
 
     /// The model writes more of the input of a call. The clients hear it as it comes, the journal once it is whole.

@@ -78,7 +78,7 @@ impl Panels {
         Some(Watched {
             window_id: WindowId(panel.window.id),
             process: process(&panel.window),
-            title: Some(panel.window.title.clone()).filter(|_| panel.is_allowed),
+            title: panel.is_allowed.then(|| panel.window.title.clone()),
             opened_at: panel.opened_at,
         })
     }

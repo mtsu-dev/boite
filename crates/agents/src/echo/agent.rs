@@ -38,6 +38,7 @@ pub fn run() {
         inputs,
         pace: Duration::ZERO,
         added: VecDeque::new(),
+        heard: false,
         answers: VecDeque::new(),
         crowded: 0,
         leave: None,
@@ -80,6 +81,8 @@ struct Agent {
     pace: Duration,
     /// What came while it did something else.
     added: VecDeque<String>,
+    /// Whether something was added to its turn, however early.
+    heard: bool,
     answers: VecDeque<Option<String>>,
     /// How many of its turns there was no room for.
     crowded: u32,
@@ -115,6 +118,7 @@ impl Agent {
         say(&ended.err().unwrap_or(Output::Done { words }));
         // The turn ended before it could be said.
         self.added.clear();
+        self.heard = false;
     }
 
     /// Says a text word by word, and how many they were.
@@ -220,7 +224,7 @@ impl Agent {
                 say(&Output::Text(self.permit(&id, "fake_read", rest.split('|').map(card).collect())?.into()));
             }
             "/hear" => {
-                while self.added.is_empty() {
+                while !self.heard {
                     let input = self.inputs.recv();
                     self.take(input.map_err(|_| Output::Stopped)?)?;
                 }
@@ -234,7 +238,10 @@ impl Agent {
     fn take(&mut self, input: Input) -> Doing<()> {
         match input {
             Input::Interrupt => return Err(Output::Stopped),
-            Input::Add { text, .. } => self.added.push_back(text),
+            Input::Add { text, .. } => {
+                self.added.push_back(text);
+                self.heard = true;
+            }
             Input::Answer(answer) => self.answers.push_back(answer),
             // The core waits for the end of a turn before it asks for another.
             Input::Prompt(_) | Input::Compact => {}

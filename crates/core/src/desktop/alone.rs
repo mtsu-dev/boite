@@ -76,16 +76,17 @@ pub fn apart(program: &str, args: Vec<String>, folder: &Path) -> Result<Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::apart;
+    use crate::error::Result;
     use std::{env, fs, process};
 
     #[test]
     fn a_program_that_runs_once_never_joins_the_copy_of_the_person() {
         let folder = env::temp_dir().join(format!("boite-apart-{}", process::id()));
-        let start = |line: &str| {
+        let start = |line: &str| -> Result<String> {
             let mut words = line.split(' ').map(String::from);
             let program = words.next().unwrap();
             let args = apart(&program, words.collect(), &folder)?;
-            crate::error::Result::Ok(args.join(" ").replace(&*folder.to_string_lossy(), "own").replace('\\', "/"))
+            Ok(args.join(" ").replace(&*folder.to_string_lossy(), "own").replace('\\', "/"))
         };
         let own = "--user-data-dir=own/profiles/chrome page.html";
         assert_eq!(start(r"C:\Programs\Chrome.exe page.html").unwrap(), own);

@@ -37,6 +37,8 @@ const GIVEN: &str = "
           'dirty', json(iif(value ->> 'dirty', 'true', 'false')), 'error', value ->> 'error')
         FROM settings WHERE key = 'delegation-worktree:' || thread_id)))
     FROM delegated_agents WHERE thread_id = ?1
+    UNION ALL SELECT json_object('task', '', 'profile_id', '', 'step', json_object('run', run_id, 'key', step_key))
+    FROM workflow_steps WHERE thread_id = ?1 AND thread_id NOT IN (SELECT thread_id FROM delegated_agents)
     UNION ALL SELECT json_object('task', data ->> 'request', 'profile_id', '', 'council', debate_id)
     FROM debate_children JOIN debates ON id = debate_id WHERE thread_id = ?1";
 

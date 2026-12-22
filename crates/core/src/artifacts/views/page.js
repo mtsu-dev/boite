@@ -21,7 +21,7 @@
       apply(JSON.parse(decodeURIComponent(given[1])));
       history.replaceState(history.state, "", location.pathname + location.search);
     }
-  } catch (error) {}
+  } catch {}
   function size() {
     var height = Math.ceil(root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height);
     if (height > 0 && height !== last) { last = height; post("size", { height: height }); }
@@ -34,7 +34,7 @@
       try {
         var face = new FontFace(String(said.family), said.data, said.descriptors || {});
         document.fonts.add(face); face.load().then(size, size);
-      } catch (error) {}
+      } catch {}
     }
   });
   document.addEventListener("click", function (event) {
@@ -46,7 +46,7 @@
     address = link.getAttribute("href") || link.getAttribute("xlink:href") || "";
     if (address.charAt(0) === "#") return;
     event.preventDefault();
-    try { url = new URL(address, document.baseURI); } catch (error) { return; }
+    try { url = new URL(address, document.baseURI); } catch { return; }
     if (event.isTrusted && /^https?:$/.test(url.protocol)) post("link", { url: url.href });
   }, true);
   /* Read after every other listener: a page that uses Escape itself keeps it. */
@@ -66,7 +66,7 @@
       configurable: true, enumerable: value.enumerable, get: value.get,
       set: function (next) { value.set.call(this, next); if (this.type === "range") fill(this); }
     });
-  } catch (error) {}
+  } catch {}
   document.addEventListener("input", function (event) { if (event.target && event.target.type === "range") fill(event.target); }, true);
   document.addEventListener("DOMContentLoaded", function () {
     fills();

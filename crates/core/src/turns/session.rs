@@ -475,7 +475,7 @@ impl Agent {
                 tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
                 let goes_on = !run.interrupted;
                 // What it left running would go with its process.
-                if goes_on && run.background.is_empty() && pause::begin(tx, turn_id)? {
+                if goes_on && !run.is_calling() && run.background.is_empty() && pause::begin(tx, turn_id)? {
                     let mut out = Out::default();
                     codec.command(Command::Interrupt, &mut out);
                     run.interrupted = true;

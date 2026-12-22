@@ -80,7 +80,7 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
 async fn what_the_administrator_decides_is_no_setting_of_the_person() {
     let folder = Folder::new();
     let file = folder.path().join("policy.json");
-    let mut core = Core::start_with(&folder, [("BOITE_POLICY_FILE", file.to_string_lossy())]).await;
+    let mut core = Core::start_with(&folder, [("BOITE_POLICY_FILE", file.to_string_lossy().into_owned())]).await;
     let set = |patch: Value| patch.as_object().unwrap().clone();
     let at =
         |address: &str| json!({ "enabled": true, "kind": "cliproxyapi", "baseUrl": address, "dashboardUrl": address });

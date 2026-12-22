@@ -384,6 +384,24 @@ async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
 }
 
 #[tokio::test]
+async fn what_waits_joins_a_turn_whose_next_call_began_at_once() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await.id;
+    let input = key(Section::Inputs, thread);
+    let running = core.prompt(thread, "[permission][tool:1][tool:60000]").await;
+    let asked = core.hear::<permissions::Requested>(|_| true).await.0;
+    put(&core.client, &input, 0, written("", json!([item("a", "Look here")]))).await;
+    let answer = json!({ "requestId": asked.id, "decision": "allow" });
+    core.call::<permissions::Answer>(serde_json::from_value(answer).unwrap()).await;
+
+    core.queue(&input, &[]).await;
+    assert_eq!(core.messages(thread).await[2].head.turn_id, running.id);
+    core.stop_turn(&running).await;
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn what_waits_in_a_conversation_put_away_stays_there() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;

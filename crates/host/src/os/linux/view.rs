@@ -236,7 +236,7 @@ impl View {
 fn colors(image: &Image, layout: PixelLayout) -> Vec<u8> {
     let usual = image.bits_per_pixel() == BitsPerPixel::B32 && image.byte_order() == ImageOrder::LsbFirst;
     if usual && layout.encode((0xffff, 0, 0)) == 0xff_0000 && layout.encode((0, 0xffff, 0)) == 0xff00 {
-        return image.data().chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect();
+        return image.data().as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect();
     }
     let places = (0..image.height()).flat_map(|y| (0..image.width()).map(move |x| (x, y)));
     let color = |(x, y)| {
