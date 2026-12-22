@@ -1,11 +1,11 @@
 //! Stopping a team and letting it go on. A pause says who made it, and so who may lift it.
 
-use super::{changed, child, children, config, far, is_at_work, is_child, near, put_config};
+use super::{changed, child, children, far, is_at_work, is_child, near, put_config};
 use crate::{
     Caller, council,
     error::{Result, refuse},
     letters,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     turns, workflows,
 };
 use api::{
@@ -25,7 +25,7 @@ fn rank(by: PauseOrigin) -> u8 {
 }
 
 fn pause(tx: &mut Tx, root: ThreadId, by: PauseOrigin) -> Result<()> {
-    let before = config(tx, root)?;
+    let before = Config::of(tx, root)?;
     if before.paused && rank(before.paused_by.unwrap_or(PauseOrigin::Owner)) >= rank(by) {
         return Ok(());
     }
@@ -34,7 +34,7 @@ fn pause(tx: &mut Tx, root: ThreadId, by: PauseOrigin) -> Result<()> {
 
 /// Why the caller may not lift a pause, in words it can act on.
 pub fn hold(db: &Db, caller: Caller, root: ThreadId, config: &Config) -> Result<Option<&'static str>> {
-    if !config.paused || !matches!(caller, Caller::Agent(_)) {
+    if !config.paused || !caller.is_agent() {
         return Ok(None);
     }
     Ok(match config.paused_by.unwrap_or(PauseOrigin::Owner) {
@@ -56,7 +56,7 @@ pub fn wrote_since(db: &Db, thread: ThreadId, at: Option<Time>) -> Result<bool> 
 
 /// Lifts the pause of a team that is switched on, or says why the caller may not.
 pub fn unpause(tx: &mut Tx, root: ThreadId) -> Result<()> {
-    let before = config(tx, root)?;
+    let before = Config::of(tx, root)?;
     if !before.enabled || !before.paused {
         return Ok(());
     }
@@ -94,7 +94,7 @@ pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let works = children.iter().any(is_at_work);
     let had_runs = workflows::stop(tx, thread, "Stopped with its thread")?;
     let had_round = stop_round(tx, thread)?;
-    if matches!(tx.caller, Caller::Agent(_)) || !has_news && !works && !had_runs {
+    if tx.caller.is_agent() || !has_news && !works && !had_runs {
         return Ok(had_runs || had_round);
     }
     pause(tx, thread, PauseOrigin::Stop)?;
@@ -123,7 +123,7 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
         }
         None => {
             // First, or the end of the first child would wake the parent.
-            let agent = matches!(tx.caller, Caller::Agent(_));
+            let agent = tx.caller.is_agent();
             pause(tx, thread_id, if agent { PauseOrigin::Agent } else { PauseOrigin::Owner })?;
             stop_children(tx, thread_id)?
         }
@@ -140,7 +140,7 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
     if parent.archived {
         refuse!("subagents of an archived thread stay stopped");
     }
-    let before = config(tx, root)?;
+    let before = Config::of(tx, root)?;
     if !before.enabled {
         refuse!("{}", super::spawn::OFF);
     }

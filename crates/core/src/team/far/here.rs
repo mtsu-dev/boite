@@ -12,10 +12,9 @@ use crate::{
     error::{Error, Result, log, refuse},
     group::{self, Member},
     letters, projects,
-    store::{Db, Tx, View},
+    store::{Db, Document, Tx, View},
     team::{
         asking::give,
-        config,
         ends::LONGEST,
         is_at_work, models,
         spawn::{self, For},
@@ -26,10 +25,10 @@ use crate::{
 use api::{
     AccountId, ThreadId, Time,
     accounts::{Account, AccountStatus},
-    letters::{Correspondent, Letter, LetterStatus, Mode, Origin},
+    letters::{Correspondent, Letter, LetterStatus, Origin},
     messages::Text,
     projects::{Project, ProjectKind},
-    team::{CONVERSATION, Models, ResultPage},
+    team::{CONVERSATION, Config, Models, ResultPage},
     threads::{ArchiveParams, Thread, ThreadStatus},
 };
 use serde_json::json;
@@ -306,19 +305,17 @@ pub async fn letter(app: &'static App, from: Member, words: Words) -> Result<Rec
         if to.archived {
             refuse!("delegation messages require unarchived threads");
         }
-        let writer = Correspondent {
+        let letter = letters::new(tx, name, origin, &to, &to, text);
+        let from = Correspondent {
             core_id: guest.machine,
+            machine: guest.name,
             thread_id: parent,
             title: guest.title,
-            machine: guest.name,
-            resources: String::new(),
             status: ThreadStatus::Idle,
-            mode: Mode::Team,
             project: Some(guest.project),
-            agent: None,
-            branch: None,
+            ..letter.from
         };
-        let letter = Letter { from: writer, ..letters::new(tx, name, origin, &to, &to, text) };
+        let letter = Letter { from, ..letter };
         Ok(receipt(give(tx, child, letter)?))
     })
 }
@@ -344,7 +341,7 @@ pub async fn goes_on(app: &'static App, from: Member, asked: GoesOn) -> Result<A
         let is_its_own = |away: &Away| away.machine == from.card.core_id && away.stop.is_none_or(|it| it.seq <= stop);
         let is_there = super::of(view, root, child_id)?.is_some_and(|away| is_its_own(&away));
         let is_open = view.find::<Thread>(root)?.is_some_and(|parent| !parent.archived);
-        let config = config(view, root)?;
+        let config = Config::of(view, root)?;
         Ok(Allowed { allowed: is_there && is_open && config.enabled && !config.paused })
     })
 }

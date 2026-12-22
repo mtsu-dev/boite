@@ -7,7 +7,7 @@ use rusqlite::Params;
 /// What some turns of one model used.
 #[derive(Clone, Default)]
 pub(super) struct Sums {
-    usage: Usage,
+    pub(super) usage: Usage,
     pub(super) turns: u64,
     /// How many of them said what they used, and how many of these what it cost.
     reported: u64,

@@ -1,13 +1,13 @@
 //! A child is born: its conversation, what it was given, and its first turn, in one change.
 
-use super::{Given, changed, config, far, is_child, models, pause::hold, view};
+use super::{Given, changed, far, is_child, models, pause::hold, view};
 use crate::{
     App, Caller, context,
     error::{Result, refuse},
     group,
     router::Ctx,
-    store::{Db, Tx},
-    threads, titles, turns,
+    store::{Db, Document, Tx},
+    threads, titles, turns, words,
     workflows::StepOf,
     worktrees,
 };
@@ -16,7 +16,7 @@ use api::{
     accounts::Account,
     context::{Asked, ContextMode},
     projects::Project,
-    team::{CONVERSATION, Child, SpawnParams},
+    team::{CONVERSATION, Child, Config, SpawnParams},
     threads::{PermissionMode, Thread, TitleSource},
     turns::Operation,
 };
@@ -82,17 +82,10 @@ impl Ready {
 
 pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
     let app = ctx.app;
-    let asked = SpawnParams { task: asked.task.trim().into(), ..asked };
-    let SpawnParams { task, title, request_id, .. } = &asked;
-    if task.is_empty() || task.chars().count() > TASK {
-        refuse!("task: expected 1 to {TASK} characters");
-    }
-    if title.as_ref().is_some_and(|title| title.trim().is_empty() || title.chars().count() > TITLE) {
-        refuse!("title: expected 1 to {TITLE} characters");
-    }
-    if request_id.is_empty() || request_id.len() > 128 {
-        refuse!("requestId: expected 1 to 128 characters");
-    }
+    let task = words::text("task", &asked.task, TASK, true)?;
+    let title = asked.title.as_ref().map(|title| words::text("title", title, TITLE, true)).transpose()?;
+    words::text("requestId", &asked.request_id, 128, true)?;
+    let asked = SpawnParams { task, title, ..asked };
     if let Some(machine) = asked.machine.clone() {
         return far::there::spawn(ctx, asked, &machine).await;
     }
@@ -182,7 +175,7 @@ pub fn born(
         For::Pass => (None, None, true),
     };
     let given = Given { task, profile_id: chosen.profile_id, step, council, pass, left: None };
-    tx.put_document(&format!("child/{id}"), &given)?;
+    given.put(tx, id)?;
     if is_here {
         changed(tx, parent.id);
     }
@@ -192,7 +185,7 @@ pub fn born(
 /// The child a request already made.
 fn made(db: &Db, key: &str, task: &str) -> Result<Option<ThreadId>> {
     let Some(child) = turns::made::<ThreadId>(db, Some(key))? else { return Ok(None) };
-    if super::given(db, child)?.task != task {
+    if Given::of(db, child)?.task != task {
         refuse!("requestId already used for different content");
     }
     Ok(Some(child))
@@ -206,7 +199,7 @@ pub fn may_spawn(db: &Db, caller: Caller, parent: ThreadId) -> Result<Thread> {
     if parent.archived {
         refuse!("subagents of an archived thread stay stopped");
     }
-    let config = config(db, parent.id)?;
+    let config = Config::of(db, parent.id)?;
     if !config.enabled {
         refuse!("{OFF}");
     }

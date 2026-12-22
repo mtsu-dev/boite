@@ -1,13 +1,13 @@
 //! A letter from one conversation to another.
 
-use super::{abroad, changed, config, refusal};
+use super::{abroad, changed, config, mail, refusal};
 use crate::{
     error::{Result, refuse},
     group, letters, mochis,
     store::{Db, Tx},
     team,
     timers::{self, Timer},
-    turns,
+    turns, words,
 };
 use api::{
     ThreadId,
@@ -36,13 +36,9 @@ pub fn post(tx: &mut Tx, letter: Letter) -> Result<()> {
 
 pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
     let SendParams { thread_id, to, text, reply_to, request_id } = asked;
-    let (text, key, to) = (text.trim().to_string(), format!("{thread_id}:{request_id}"), abroad::address(tx.app, to));
-    if text.is_empty() || text.chars().count() > LONGEST {
-        refuse!("text: expected 1 to {LONGEST} characters");
-    }
-    if request_id.is_empty() || request_id.len() > 128 {
-        refuse!("requestId: expected 1 to 128 characters");
-    }
+    let text = words::text("text", &text, LONGEST, true)?;
+    words::text("requestId", &request_id, 128, true)?;
+    let (key, to) = (format!("{thread_id}:{request_id}"), abroad::address(tx.app, to));
     if let Some(made) = turns::made::<String>(tx, Some(&key))? {
         return match letters::find(tx, &made)? {
             Some(letter) if letter.text == text && letter.to == to && letter.reply_to == reply_to => Ok(letter),
@@ -72,7 +68,7 @@ pub fn send(tx: &mut Tx, asked: SendParams) -> Result<Letter> {
             mochis::reached(tx, from.id, to, api_mochis::Origin::Touched)?;
             letters::new(tx, letters::name(), Origin::Agent, &from, to, text)
         }
-        None => abroad::letter(tx, &from, to, text)?,
+        None => mail::letter(tx, &from, to, text)?,
     };
     let letter = Letter { reply_to, expires_at: tx.now + FRESH, ..letter };
     let id = letter.id.clone();
@@ -104,13 +100,11 @@ pub fn merge_back(tx: &mut Tx, asked: MergeBackParams) -> Result<Letter> {
     if source.archived {
         refuse!("fork source is archived");
     }
-    if summary.trim().is_empty() || summary.trim().chars().count() > LONGEST {
-        refuse!("summary: expected 1 to {LONGEST} characters");
-    }
+    let text = words::text("summary", &summary, LONGEST, true)?;
     let (own, other) = (config(tx, fork.id)?, config(tx, source.id)?);
     if own.mode == Mode::Off || other.mode == Mode::Off || own.paused {
         refuse!("fork return requires enabled coordination on both threads and an unpaused sender");
     }
     let to = Address { core_id: HERE.into(), thread_id: source.id };
-    send(tx, SendParams { thread_id, to, text: summary, reply_to: None, request_id })
+    send(tx, SendParams { thread_id, to, text, reply_to: None, request_id })
 }

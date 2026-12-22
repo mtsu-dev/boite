@@ -5,9 +5,10 @@
 //! minute, at one address and once, which the other machine makes a token of its own from.
 
 use super::{
-    change, ensure, for_owner, join, required, roster, roster as list,
-    roster::{Admission, Device, Paired as Listed, Roster},
-    show,
+    change, ensure, for_owner, join, required, roster,
+    roster::{self as list, Admission, Device, Paired as Listed, Roster},
+    tickets::{for_keys, ticket},
+    view::show,
 };
 use crate::{
     App, Caller,
@@ -16,27 +17,20 @@ use crate::{
     keys::{self, signed},
     router::Routes,
     store::{Db, Tx},
-    token,
 };
 use api::{
     DONE, Done, Time, close,
-    core::{Credential, Named},
+    core::Named,
     devices::{Link, PairParams, Role},
     group::{
-        self, AddDevice, CancelDevice, CancelParams, DeviceLink, DeviceParams, EnrollDevice, EnrollParams, Enrolled,
-        GetTicket, Group, RevokeDevice, Ticket, TicketParams,
+        AddDevice, CancelDevice, CancelParams, DeviceLink, DeviceParams, EnrollDevice, EnrollParams, Enrolled,
+        GetTicket, Group, RevokeDevice,
     },
-    rules::MachineId,
 };
-use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 
-/// How long a ticket is good for, and how far the clocks of two machines may be apart.
-const TICKET: Duration = Duration::from_secs(60);
-const APART: Duration = Duration::from_secs(60);
-/// The same for the clock of a device.
+/// How far the clock of a device may be off.
 const SKEW: Duration = Duration::from_secs(2 * 60);
 
 pub fn routes(routes: &mut Routes) {
@@ -93,13 +87,12 @@ pub fn admit(tx: &mut Tx, public: &str, name: &str, role: Role, legacy: Option<S
             refuse!("This group has listed {} devices over its life and takes no new one.", list::DEVICES_EVER);
         }
         let own = &tx.app.keys;
-        let sig = own.sign(&list::admits_device(&roster.id, &id, role));
         let device = Device {
             id: id.clone(),
             public_key: public.into(),
             name: list::named(name, 100, "device"),
             role,
-            admit: Admission { by: MachineId(own.id.clone()), sig },
+            admit: Admission::new(own, &list::admits_device(&roster.id, &id, role)),
             at: known.as_ref().map_or(tx.now, |known| known.at),
             rev,
             push: known.and_then(|known| known.push),
@@ -277,185 +270,4 @@ pub fn settle(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// What one machine says to another of a client.
-#[derive(Serialize, Deserialize)]
-struct Word {
-    v: u8,
-    /// The group.
-    g: String,
-    /// Who says it, and to whom.
-    iss: String,
-    aud: String,
-    /// The one address it is good at.
-    u: String,
-    /// `core:` and a machine, for its own app, or `device:` and a device.
-    sub: String,
-    role: Role,
-    nonce: String,
-    exp: Time,
-}
-
-/// The addresses that a key may be sent to: over HTTPS where there is any, for nobody else has that name. Without it,
-/// those written in numbers, which no server of names can lead astray.
-pub fn for_keys(addresses: Vec<String>) -> Vec<String> {
-    let (safe, plain): (Vec<_>, Vec<_>) = addresses.into_iter().partition(|address| address.starts_with("https://"));
-    let is_number = |address: &String| {
-        let host = address.trim_start_matches("http://");
-        host.starts_with('[') || host.split(':').next().is_some_and(|host| host.parse::<std::net::Ipv4Addr>().is_ok())
-    };
-    if safe.is_empty() { plain.into_iter().filter(is_number).collect() } else { safe }
-}
-
-fn ticket(tx: &mut Tx, TicketParams { core_id, url }: TicketParams) -> Result<Ticket> {
-    let (roster, own) = (required(tx)?, tx.app.keys.id.clone());
-    let Some(target) = roster.member(&core_id).filter(|_| core_id != own) else {
-        refuse!("{core_id} is not another machine of this group.");
-    };
-    let addresses = roster.addresses(&core_id);
-    let mut usable = for_keys(addresses.clone()).into_iter();
-    let Some(url) = usable.find(|address| url.as_ref().is_none_or(|url| url == address)) else {
-        refuse!("{} gives no such address that a key may be sent to.", target.card.name);
-    };
-    let (sub, role) = match tx.caller {
-        Caller::Paired(session, role) => {
-            let paired = tx.get::<Paired>(session)?;
-            if paired.has_key() {
-                refuse!("A device that has a key says hello to the other machine itself.");
-            }
-            // One that came through the group keeps the name it came under.
-            let known = paired.through.map(|through| through.member);
-            let here = || format!("{own}:{session}");
-            let sub = known.map_or_else(|| list_paired(tx, here(), &paired.session.client.name, role), Ok)?;
-            (sub, role)
-        }
-        Caller::Core | Caller::Owner | Caller::Agent(_) => (format!("core:{own}"), Role::Owner),
-    };
-    let exp = tx.now + TICKET;
-    let word = Word {
-        v: 1,
-        g: roster.id,
-        iss: own,
-        aud: core_id.clone(),
-        u: url.clone(),
-        sub,
-        role,
-        nonce: token::new(),
-        exp,
-    };
-    let word = BASE64_URL.encode(serde_json::to_vec(&word)?);
-    let sig = BASE64.decode(tx.app.keys.sign(&format!("boite-group-ticket\n{word}")))?;
-    let ticket = format!("{word}.{}", BASE64_URL.encode(sig));
-    Ok(Ticket { ticket, core_id, addresses, url, expires_at: exp })
-}
-
-/// A device with a token of this machine is in the list from the first time it goes elsewhere.
-fn list_paired(tx: &mut Tx, id: String, name: &str, role: Role) -> Result<String> {
-    change(tx, |_, roster, rev| {
-        match roster.devices.get(&id) {
-            Some(known) if known.removed => {
-                return Err(Error::Unauthorized("This device was removed from the group.".into()));
-            }
-            Some(_) => return Ok(()),
-            None if roster.devices.len() >= list::DEVICES_EVER => {
-                refuse!("This group has listed {} devices over its life and takes no new one.", list::DEVICES_EVER);
-            }
-            None => {}
-        }
-        let name = list::named(name, 100, "device");
-        roster.devices.insert(id.clone(), Listed { id: id.clone(), name, role, rev, removed: false });
-        Ok(())
-    })?;
-    Ok(format!("device:{id}"))
-}
-
-/// Another machine gave this client a ticket for this one.
-pub fn enter(app: &'static App, ticket: &str, client: &Named) -> Result<Known> {
-    let wrong = |why: &str| Error::Unauthorized(format!("The ticket of the group {why}."));
-    let roster = app.read(|view| roster(view))?.ok_or_else(|| wrong("is for another group"))?;
-    let read = |ticket: &str| {
-        let (word, sig) = ticket.split_once('.')?;
-        let read = serde_json::from_slice::<Word>(&BASE64_URL.decode(word).ok()?).ok()?;
-        Some((read, format!("boite-group-ticket\n{word}"), BASE64.encode(BASE64_URL.decode(sig).ok()?)))
-    };
-    let Some((word, said, sig)) = read(ticket).filter(|(word, ..)| word.v == 1) else { return Err(wrong("is torn")) };
-    let own = &app.keys.id;
-    if word.g != roster.id || word.aud != *own || word.iss == *own {
-        return Err(wrong("is for another machine or another group"));
-    }
-    if !roster.member(&word.iss).is_some_and(|by| keys::vouched(&by.card.public_key, &said, &sig)) {
-        return Err(wrong("is not signed by a machine that is in it"));
-    }
-    let now = Time::now();
-    if word.exp + APART <= now || word.exp > now + TICKET + APART {
-        return Err(wrong("expired, or the clocks of the two machines are more than a minute apart"));
-    }
-    if !for_keys(roster.addresses(own)).contains(&word.u) {
-        return Err(wrong("is for an address this machine does not give"));
-    }
-    let is_welcome = match word.sub.split_once(':') {
-        Some(("core", id)) => word.role == Role::Owner && roster.member(id).is_some(),
-        Some(("device", id)) => {
-            let home = list::home(id).is_some_and(|home| roster.member(home).is_some());
-            home && !roster.devices.get(id).is_some_and(|device| device.removed)
-        }
-        _ => false,
-    };
-    if !is_welcome {
-        return Err(wrong("is for somebody who is not in it any more"));
-    }
-    if !app.door.lock().is_new(format!("ticket {} {}", word.iss, word.nonce), word.exp + APART) {
-        return Err(wrong("was already used"));
-    }
-    let token = token::new();
-    let through = Through { member: word.sub, at: word.u };
-    let paired =
-        app.write(|tx| devices::open(tx, token::hash(&token), &client.name, client, word.role, Some(through)))?;
-    let credential = Credential { id: paired.session.id, token };
-    Ok(Known { token: Some(credential), ..devices::came(app, paired.session.id)? })
-}
-
-/// Every device that is in, with what this machine knows of each.
-pub fn shown(db: &Db, app: &App, roster: &Roster) -> Result<Vec<group::Device>> {
-    let own = &app.keys.id;
-    let rows = db.rows::<Paired>("", [])?;
-    let known = |ids: &[&String]| {
-        let is = |row: &&Paired| {
-            let through = row.through.as_ref().and_then(|through| through.member.strip_prefix("device:"));
-            let here = format!("{own}:{}", row.session.id);
-            ids.iter().any(|id| row.device() == Some(id) || through == Some(id) || **id == here)
-        };
-        rows.iter().filter(is).map(|row| &row.session).collect::<Vec<_>>()
-    };
-    let hub = app.hub.lock();
-    let keyed = roster.device_keys.values().filter(|device| roster.device(&device.id).is_some());
-    let taken: Vec<&String> = keyed.clone().flat_map(|device| &device.legacy).collect();
-    let mut shown: Vec<_> = keyed
-        .map(|device| {
-            let ids: Vec<_> = device.legacy.iter().chain([&device.id]).collect();
-            (&device.id, &device.name, device.role, &device.admit.by.0[..], Some(device.at), known(&ids))
-        })
-        .collect();
-    let paired = roster.devices.values().filter(|it| roster.paired(&it.id).is_some() && !taken.contains(&&it.id));
-    shown.extend(paired.map(|device| {
-        let known = known(&[&device.id]);
-        let added = known.iter().map(|session| session.created_at).min();
-        (&device.id, &device.name, device.role, list::home(&device.id).unwrap_or_default(), added, known)
-    }));
-    let device =
-        |(id, name, role, by, added_at, known): (&String, &String, Role, &str, _, Vec<&api::devices::Session>)| {
-            let is_known = !known.is_empty();
-            group::Device {
-                id: id.clone(),
-                name: name.clone(),
-                role,
-                by: Some(by.into()),
-                added_at,
-                last_seen_at: known.iter().map(|session| session.last_seen_at).max(),
-                online: is_known.then(|| known.iter().any(|session| hub.is_here(session.id))),
-                legacy: id.contains(':').then_some(true),
-            }
-        };
-    Ok(shown.into_iter().map(device).collect())
 }

@@ -25,6 +25,7 @@ use api::{
         RemoveCategory, Rename, RenameCategory, RenameParams, SetAutoArchiveMergedPr, SetAutoRemoveWorktrees,
         SetCategory, SetWorktreeDefault, SwitchParams, Updated,
     },
+    threads::Thread,
 };
 use folders::{browse, look_again, look_at_all};
 use listed::remove;
@@ -155,6 +156,11 @@ fn list(db: &Db) -> Result<Vec<Project>> {
 pub fn one(db: &Db, id: ProjectId) -> Result<Option<Project>> {
     let away = put_away(db, Some(id))?.remove(&id).unwrap_or_default();
     Ok(db.find::<Project>(id)?.map(|project| shown(project, away)))
+}
+
+/// The project of a conversation, if it has one that is still on the list.
+pub fn of(db: &Db, thread: &Thread) -> Result<Option<Project>> {
+    Ok(thread.project_id.map(|id| db.find::<Project>(id)).transpose()?.flatten())
 }
 
 pub fn updated(db: &Db, id: ProjectId) -> Result<Option<Updated>> {

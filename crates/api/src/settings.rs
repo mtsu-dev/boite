@@ -1,5 +1,13 @@
 //! Settings: one document, with the value of each until somebody chooses another.
 
+mod browsers;
+mod compaction;
+mod kept;
+
+pub use browsers::*;
+pub use compaction::*;
+pub use kept::*;
+
 use crate::{
     AGENT,
     Audience::Everyone,
@@ -9,8 +17,8 @@ use crate::{
     mochis::Bearings,
     none,
     rules::{
-        Dashboard, Folder, FolderName, Items, Name, Network, Origin, ProfileId, ProfileName, Program, PublicOrigin,
-        Service, Socket, SyncKey, UserAgent, Whole, given, some, written,
+        Dashboard, Items, Name, Network, Origin, ProfileId, Program, PublicOrigin, Service, Socket, SyncKey, Whole,
+        some, written,
     },
     team::Machine,
 };
@@ -172,63 +180,6 @@ pub struct TitleModel {
     pub model: Name,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AutoCompact {
-    /// `null` leaves only the moments.
-    pub tokens: Option<Whole<1_000, 10_000_000>>,
-    pub moments: Items<Moment, 3>,
-    /// The smallest conversation worth it before its cache lapses: any for `null`, the choice of Boite when absent.
-    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
-    pub cache_expiry_min_tokens: Option<Option<Whole<1_000, 10_000_000>>>,
-    /// The shortest life of a cache that is worth it, in the same way.
-    #[serde(default, deserialize_with = "given", skip_serializing_if = "none")]
-    pub cache_expiry_min_cache_seconds: Option<Option<Whole<60, 86_400>>>,
-}
-
-impl Default for AutoCompact {
-    fn default() -> Self {
-        let moments = Items(vec![Moment::CacheExpiry]);
-        Self { tokens: None, moments, cache_expiry_min_tokens: None, cache_expiry_min_cache_seconds: None }
-    }
-}
-
-/// When a conversation may be compacted without anybody waiting for it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Moment {
-    TurnEnd,
-    /// The agent has answered, and waits for work it left running.
-    Background,
-    CacheExpiry,
-}
-
-/// Rules of their own, in place of the ones above.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct CompactionByType {
-    #[serde(skip_serializing_if = "none")]
-    pub agent: Option<CompactionPolicy>,
-    #[serde(skip_serializing_if = "none")]
-    pub subagent: Option<CompactionPolicy>,
-    #[serde(skip_serializing_if = "none")]
-    pub bot: Option<CompactionPolicy>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CompactionPolicy {
-    pub auto_compact: Option<AutoCompact>,
-    pub background_compaction: bool,
-    #[serde(default, deserialize_with = "written", skip_serializing_if = "none")]
-    pub compaction_summary: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CacheKeepalive {
-    pub hours: Whole<1, 24>,
-}
-
 /// Every machine of the owner has the list that was changed last.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelFavorites {
@@ -251,119 +202,6 @@ pub struct ModelFavorite {
 pub struct FavoriteModel {
     pub id: Name,
     pub name: Name,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TranscriptStorage {
-    pub mode: TranscriptMode,
-    /// Kept when another mode is picked.
-    #[serde(default, skip_serializing_if = "none")]
-    pub custom: Option<TranscriptPolicy>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TranscriptMode {
-    Delete,
-    Classic,
-    Storage,
-    Custom,
-}
-
-/// Days before each step. `null` never takes it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TranscriptPolicy {
-    pub idle_compact_days: Option<Whole<0, 3650>>,
-    pub deleted_compact_days: Option<Whole<0, 3650>>,
-    pub deleted_erase_days: Option<Whole<0, 3650>>,
-    pub images_erase_days: Option<Whole<0, 3650>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "mode")]
-pub enum WorktreeStorage {
-    /// Inside each project.
-    Project { directory: Option<Folder> },
-    /// All of them in one folder.
-    Shared { directory: Folder },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
-pub struct StorageCleanup {
-    pub worktree_keep_when: KeepWhen,
-    /// Zero never cleans one.
-    pub worktree_idle_days: Whole<0, 3650>,
-    pub scratch_folders: Items<Folder, 16>,
-    pub scratch_after_days: Whole<1, 3650>,
-    /// The names of the folders that stay.
-    pub scratch_keep: Items<FolderName, 500>,
-}
-
-impl Default for StorageCleanup {
-    fn default() -> Self {
-        Self {
-            worktree_keep_when: KeepWhen::UncommittedChanges,
-            worktree_idle_days: Whole(14),
-            scratch_folders: Items::default(),
-            scratch_after_days: Whole(7),
-            scratch_keep: Items::default(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum KeepWhen {
-    UncommittedChanges,
-    AnyLocalFiles,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserProfile {
-    pub id: ProfileId,
-    pub name: ProfileName,
-    #[serde(default, skip_serializing_if = "none")]
-    pub engine: Option<Engine>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub user_agent: Option<BrowserUserAgent>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Engine {
-    App,
-    Chrome,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct BrowserUserAgent {
-    pub mode: UserAgentMode,
-    pub value: UserAgent,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum UserAgentMode {
-    Suffix,
-    Replace,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct BuiltinProfiles {
-    #[serde(skip_serializing_if = "none")]
-    pub default: Option<BuiltinProfile>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct BuiltinProfile {
-    #[serde(skip_serializing_if = "none")]
-    pub engine: Option<Engine>,
 }
 
 methods! {

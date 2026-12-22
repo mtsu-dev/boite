@@ -3,7 +3,8 @@
 use super::{
     advance::{self, holds_back, is_open, is_untouched, loop_of},
     change, find,
-    plan::{self, body, links},
+    graph::{body, link, links},
+    plan,
 };
 use crate::{
     Caller,
@@ -31,7 +32,7 @@ pub fn own(db: &Db, caller: Caller, asked: &str, thread: ThreadId) -> Result<Run
     if run.root_thread_id != thread {
         refuse!("runId belongs to another thread; only the thread that started a run controls it");
     }
-    if matches!(caller, Caller::Agent(_)) && run.launched_by != LaunchedBy::Agent {
+    if caller.is_agent() && run.launched_by != LaunchedBy::Agent {
         refuse!("the user started this run; an agent changes only the runs it started");
     }
     Ok(run)
@@ -46,7 +47,7 @@ pub fn control(tx: &mut Tx, asked: &ControlParams) -> Result<()> {
             if run.status != RunStatus::Running {
                 refuse!("the run is {status}, not running");
             }
-            let by = if matches!(tx.caller, Caller::Agent(_)) { PauseOrigin::Agent } else { PauseOrigin::Owner };
+            let by = if tx.caller.is_agent() { PauseOrigin::Agent } else { PauseOrigin::Owner };
             advance::pause(&mut run, by, now, None);
         }
         Action::Resume => {
@@ -112,7 +113,7 @@ fn refuse_held(tx: &Tx, run: &Run) -> Result<()> {
     if tx.caller.is_guest() {
         refuse!("resuming a workflow is an owner action");
     }
-    if !matches!(tx.caller, Caller::Agent(_)) {
+    if !tx.caller.is_agent() {
         return Ok(());
     }
     let why = match run.paused_by.unwrap_or(PauseOrigin::Owner) {
@@ -198,7 +199,7 @@ pub fn edited(run: &Run, fields: &Value, profiles: &[String]) -> Result<(usize, 
     let checked = plan::check_steps(Some(&Value::from(vec![step])), profiles, &graph, "step");
     let (step, after) = checked.map_err(|why| invalid(&why.replace("step[0]", "step")))?.remove(0);
     // What it waits for now could make it one of those that a loop runs again.
-    graph.push(plan::link(&step, &after));
+    graph.push(link(&step, &after));
     let closing = graph.iter().find(|link| link.from.is_some_and(|from| body(&graph, from, link.id).contains(id)));
     if let Some(closing) = closing {
         return Err(invalid(&format!(
