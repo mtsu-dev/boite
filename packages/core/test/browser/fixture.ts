@@ -340,8 +340,9 @@ export function createBrowserFixture() {
    * answers as the app's webviews would. The app's own translation (one webview
    * per target) is tested in the UI; this is the core's side of the relay.
    * With `hold`, the core's messages reach Chromium, in order, only once it settles.
+   * A test that stops Chromium asks for `ownSession`, so that it is not a stopped member of the runner's process group.
    */
-  async function fakeHost(name = 'shell', extraArgs: string[] = [], hold?: Promise<void>) {
+  async function fakeHost(name = 'shell', extraArgs: string[] = [], hold?: Promise<void>, ownSession = false) {
     const dir = mkdtempSync(join(tmpdir(), 'boite-host-'));
     let browser: Bun.Subprocess | undefined, socket: TextSocket | undefined, app: CoreClient | undefined;
     let closing: Promise<void> | undefined;
@@ -375,7 +376,7 @@ export function createBrowserFixture() {
     hosts.add(close);
     try {
       const args = chromiumArgs(dir, 'linux').filter(arg => arg !== '--remote-debugging-pipe');
-      const started = browser = Bun.spawn([findChromium().path!, ...args, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', ...extraArgs], { stdout: 'ignore', stderr: 'pipe' });
+      const started = browser = Bun.spawn([findChromium().path!, ...args, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', ...extraArgs], { stdout: 'ignore', stderr: 'pipe', detached: ownSession });
       // Chromium blocks on a full pipe, so it is read to the end; the tail says why a browser exited at once.
       let stderrTail = '';
       void (async () => { for await (const chunk of started.stderr.pipeThrough(new TextDecoderStream())) stderrTail = (stderrTail + chunk).slice(-2000); })().catch(() => {});
