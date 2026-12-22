@@ -35,8 +35,6 @@ pub struct Muse {
     session: Session,
     /// Muse's own name for the conversation.
     name: Option<String>,
-    /// Nothing was said in it yet, not even what Boite tells every agent.
-    is_new: bool,
     state: State,
     /// What Muse has not been told yet, in order.
     waiting: Vec<Command>,
@@ -162,7 +160,6 @@ impl Muse {
                 let opened = &told["session"];
                 let id = text(&opened["sessionId"]);
                 (self.model, self.mode) = (text(&opened["modelId"]), text(&opened["approvalMode"]["mode"]));
-                self.is_new = self.name.is_none();
                 (self.state, self.name, self.session.resume_at) = (State::Ready, Some(id.clone()), None);
                 out.event(Event::Session { id, resume_at: None });
                 self.rpc.ask(out, "model/list", json!({}), Asked::Models);
@@ -276,10 +273,7 @@ impl Muse {
         true
     }
 
-    fn start(&mut self, mut prompt: Prompt, out: &mut Out) {
-        if take(&mut self.is_new) && !self.session.instructions.is_empty() {
-            prompt.text = format!("{}\n\n{}", self.session.instructions, prompt.text);
-        }
+    fn start(&mut self, prompt: Prompt, out: &mut Out) {
         let mut turn = json!({ "input": input(prompt) });
         if let Some(effort) = &self.session.effort {
             turn["reasoningEffort"] = json!(effort);

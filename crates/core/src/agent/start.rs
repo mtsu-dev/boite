@@ -9,7 +9,7 @@ use crate::{
     talk, team, threads, turns,
 };
 use api::{
-    ThreadId, Time,
+    ProjectId, ThreadId, Time,
     agent::{SpawnThreadParams, Spawned, ThreadLink},
     letters::{Address, HERE, Letter, Mode, Origin},
     messages::{Part, Text},
@@ -153,30 +153,35 @@ fn may_start(db: &Db, source: ThreadId, project: &Project) -> Result<Thread> {
     if from.agent_session_id.is_some() {
         return Ok(from);
     }
-    let config = talk::config(db, source)?;
+    may_reach(db, &from, Some(project.id), "start another", "agent.spawn")?;
+    Ok(from)
+}
+
+/// Refuses what an agent does beyond its own conversation, in a project or to their list, when its owner does not let it.
+pub fn may_reach(db: &Db, from: &Thread, to: Option<ProjectId>, what: &str, method: &str) -> Result<()> {
+    let config = talk::config(db, from.id)?;
     if config.mode == Mode::Off {
-        refuse!("agent.spawn: communication is off for this thread; the owner turns it on in Communication settings");
+        refuse!("{method}: communication is off for this thread; the owner turns it on in Communication settings");
     }
     if config.paused {
-        refuse!("agent.spawn: communication is paused for this thread; only the owner resumes it");
+        refuse!("{method}: communication is paused for this thread; only the owner resumes it");
     }
-    if !config.remote && from.project_id != Some(project.id) {
+    if !config.remote && (to.is_none() || from.project_id != to) {
         refuse!(
-            "agent.spawn: this thread may only reach its own project; the owner allows other projects in \
-             Communication settings"
+            "{method}: this thread may only reach its own project; the owner allows other projects in Communication \
+             settings"
         );
     }
     // Or one could start another without end, and nobody would have asked for any.
-    if let Some(Started { by, .. }) = started(db, source)?
-        && messages::prompts(db, source)? <= 1
+    if let Some(Started { by, .. }) = started(db, from.id)?
+        && messages::prompts(db, from.id)? <= 1
     {
         refuse!(
-            "a thread an agent started cannot start another until the user writes in it; ask the agent of {} that \
-             started it",
+            "a thread an agent started cannot {what} until the user writes in it; ask the agent of {} that started it",
             by.thread_id
         );
     }
-    Ok(from)
+    Ok(())
 }
 
 /// The conversation a request already made.

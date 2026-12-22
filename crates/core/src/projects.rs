@@ -61,7 +61,7 @@ pub fn routes(routes: &mut Routes) {
         },
         |view, _| list(view),
     );
-    routes.call::<Add, _>(|ctx, asked| async move { spawn_blocking(move || add(ctx, asked)).await? });
+    routes.call::<Add, _>(|ctx, asked| async move { spawn_blocking(move || add(ctx, asked, |_, _| Ok(()))).await? });
     routes.write::<Rename>(rename);
     routes.write::<Remove>(remove);
     routes.write::<Archive>(|tx, ArchiveParams { project_id, archived }| {
@@ -201,7 +201,7 @@ fn unfit(path: &Path, reason: &str, why: &str) -> Error {
     Error::Because(format!("{} {why}.", path.display()), data)
 }
 
-fn folder(path: &str) -> Result<PathBuf> {
+pub fn folder(path: &str) -> Result<PathBuf> {
     let folder = Path::new(path);
     if !folder.is_absolute() {
         return Err(unfit(folder, "relative", "is not a folder: projects.add.path must be an absolute path"));
@@ -230,8 +230,17 @@ fn away(path: &str) -> String {
     format!("removed/{path}")
 }
 
-/// A folder is one project however many times it is added.
-fn add(ctx: Ctx, AddParams { path, name }: AddParams) -> Result<Project> {
+/// The project of a folder.
+pub fn at(db: &Db, folder: &str) -> Result<Option<Project>> {
+    Ok(db.rows("WHERE data ->> 'path' = ?1", [folder])?.pop())
+}
+
+/// A folder is one project however many times it is added. `also` is what goes with it, or nothing is added.
+pub fn add(
+    ctx: Ctx,
+    AddParams { path, name }: AddParams,
+    also: impl FnOnce(&mut Tx, &Project) -> Result<()>,
+) -> Result<Project> {
     let folder = folder(&path)?;
     if ctx.caller.is_guest() && files::holds_logins(ctx.app, &folder) {
         let why =
@@ -239,14 +248,20 @@ fn add(ctx: Ctx, AddParams { path, name }: AddParams) -> Result<Project> {
         return Err(unfit(&folder, "device-kept", why));
     }
     let name = name.map(|name| named(&name, LONGEST_NAME)).transpose()?;
-    register(ctx, &folder, name, None)
+    register(ctx, &folder, name, None, also)
 }
 
-fn register(ctx: Ctx, folder: &Path, name: Option<String>, kind: Option<ProjectKind>) -> Result<Project> {
+fn register(
+    ctx: Ctx,
+    folder: &Path,
+    name: Option<String>,
+    kind: Option<ProjectKind>,
+    also: impl FnOnce(&mut Tx, &Project) -> Result<()>,
+) -> Result<Project> {
     let path = folder.to_string_lossy().into_owned();
     let looked = look(folder);
     let (project, new) = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| {
-        if let Some(known) = tx.rows::<Project>("WHERE data ->> 'path' = ?1", [&path])?.pop() {
+        if let Some(known) = at(tx, &path)? {
             return Ok((edit(tx, known.id, |project| project.archived = None)?, false));
         }
         if let Some(Away { project, open }) = tx.document::<Option<Away>>(&away(&path))? {
@@ -259,6 +274,7 @@ fn register(ctx: Ctx, folder: &Path, name: Option<String>, kind: Option<ProjectK
                     threads::archive(tx, ArchiveThread { thread_id, archived: Some(false), only_if_idle: false })?;
                 }
             }
+            also(tx, &project)?;
             return Ok((project, false));
         }
         let folder_name = folder.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into());
@@ -282,6 +298,7 @@ fn register(ctx: Ctx, folder: &Path, name: Option<String>, kind: Option<ProjectK
         };
         tx.put(&project)?;
         tx.emit(&Added(project.clone()));
+        also(tx, &project)?;
         Ok((project, true))
     })?;
     if new && kind.is_none() {
@@ -297,7 +314,7 @@ pub fn drafts(ctx: Ctx) -> Result<Project> {
     if let Err(error) = fs::create_dir_all(&folder) {
         refuse!("The folder of the drafts, {}, could not be made: {error}.", folder.display());
     }
-    register(ctx, &folder, Some("Drafts".into()), Some(ProjectKind::Drafts))
+    register(ctx, &folder, Some("Drafts".into()), Some(ProjectKind::Drafts), |_, _| Ok(()))
 }
 
 fn drafts_folder() -> Option<PathBuf> {
@@ -407,11 +424,11 @@ fn categories(tx: &mut Tx, categories: Vec<Category>) -> Result<Vec<Category>> {
 }
 
 /// The category of that name, whatever its case.
-fn same<'a>(categories: &'a [Category], name: &str) -> Option<&'a Category> {
+pub fn same<'a>(categories: &'a [Category], name: &str) -> Option<&'a Category> {
     categories.iter().find(|category| category.name.to_lowercase() == name.to_lowercase())
 }
 
-fn add_category(tx: &mut Tx, AddCategoryParams { name }: AddCategoryParams) -> Result<Category> {
+pub fn add_category(tx: &mut Tx, AddCategoryParams { name }: AddCategoryParams) -> Result<Category> {
     let name = named(&name, LONGEST_CATEGORY)?;
     let mut all: Vec<Category> = tx.document(CATEGORIES)?;
     if let Some(known) = same(&all, &name) {
@@ -423,7 +440,7 @@ fn add_category(tx: &mut Tx, AddCategoryParams { name }: AddCategoryParams) -> R
     Ok(category)
 }
 
-fn rename_category(tx: &mut Tx, asked: RenameCategoryParams) -> Result<Category> {
+pub fn rename_category(tx: &mut Tx, asked: RenameCategoryParams) -> Result<Category> {
     let name = named(&asked.name, LONGEST_CATEGORY)?;
     let mut all: Vec<Category> = tx.document(CATEGORIES)?;
     if let Some(taken) = same(&all, &name).filter(|taken| taken.id != asked.category_id) {
@@ -438,7 +455,7 @@ fn rename_category(tx: &mut Tx, asked: RenameCategoryParams) -> Result<Category>
 }
 
 /// Its projects stay, in no category.
-fn remove_category(tx: &mut Tx, CategoryParams { category_id }: CategoryParams) -> Result<Done> {
+pub fn remove_category(tx: &mut Tx, CategoryParams { category_id }: CategoryParams) -> Result<Done> {
     let mut all: Vec<Category> = tx.document(CATEGORIES)?;
     all.retain(|category| category.id != category_id);
     categories(tx, all)?;
@@ -448,7 +465,7 @@ fn remove_category(tx: &mut Tx, CategoryParams { category_id }: CategoryParams) 
     Ok(DONE)
 }
 
-fn order_categories(tx: &mut Tx, OrderParams { category_ids }: OrderParams) -> Result<Vec<Category>> {
+pub fn order_categories(tx: &mut Tx, OrderParams { category_ids }: OrderParams) -> Result<Vec<Category>> {
     let mut all: Vec<Category> = tx.document(CATEGORIES)?;
     let place = |category: &Category| category_ids.iter().position(|id| *id == category.id);
     if category_ids.len() != all.len() || !all.iter().all(|category| place(category).is_some()) {
@@ -458,7 +475,7 @@ fn order_categories(tx: &mut Tx, OrderParams { category_ids }: OrderParams) -> R
     categories(tx, all)
 }
 
-fn set_category(tx: &mut Tx, SetCategoryParams { project_id, category_id }: SetCategoryParams) -> Result<Project> {
+pub fn set_category(tx: &mut Tx, SetCategoryParams { project_id, category_id }: SetCategoryParams) -> Result<Project> {
     if let Some(id) = &category_id
         && !tx.document::<Vec<Category>>(CATEGORIES)?.iter().any(|category| category.id == *id)
     {

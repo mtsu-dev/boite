@@ -8,6 +8,7 @@ use api::{
     AccountId, Empty,
     accounts::{self, Account, AccountStatus, Login, LoginState, QuotaStatus},
     providers::Probed,
+    terminals::{self, Exited, Printed, WriteParams},
     turns::TurnStatus,
 };
 use serde_json::{Value, json};
@@ -146,6 +147,55 @@ async fn a_program_signs_someone_in() {
     core.call::<accounts::SignIn>(of(id)).await;
     core.call::<accounts::CancelSignIn>(of(id)).await;
     assert!(core.call::<accounts::SignIns>(Empty {}).await.is_empty(), "it is over once the answer is there");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_draws_its_sign_in_does_so_in_a_terminal() {
+    let folder = Folder::new();
+    let signs = folder.path().join("signs");
+    script(
+        &signs,
+        r#"
+        printf 'Code? '
+        read code
+        test "$code" = right && echo "$PLACE" > "$HERMES_HOME/auth.json"
+        echo "over in $PWD""#,
+    );
+    let login = json!({ "command": [signs, "it's"], "terminal": true, "env": { "PLACE": "{isolationDir}" } });
+    agent(&folder, "drawer", json!({ "login": login }));
+    let mut core = alone(&folder).await;
+    let account = add(&core, "drawer", true).await;
+    let (id, own) = (account.id, account.isolation_dir.unwrap());
+    let refused = core.client.call::<accounts::SignIn>(&of(id)).await.unwrap_err();
+    assert!(refused.message.contains("from a terminal"), "{}", refused.message);
+
+    for (code, status) in [("wrong", AccountStatus::Unauthenticated), ("right", AccountStatus::Ok)] {
+        let size = accounts::SignInTerminalParams { account_id: id, cols: 200, rows: 24 };
+        let shell = core.call::<accounts::SignInTerminal>(size).await;
+        assert_eq!((shell.id.to_string(), &shell.cwd), (format!("login:{id}"), &own));
+        core.call::<terminals::Write>(WriteParams { id: shell.id, data: format!("{code}\n") }).await;
+        let mut screen = shell.output;
+        core.hear::<Printed>(|event| {
+            screen += &event.data;
+            screen.contains(&format!("over in {own}"))
+        })
+        .await;
+        core.call::<terminals::Write>(WriteParams { id: shell.id, data: "exit\n".into() }).await;
+        core.hear::<Exited>(|event| event.id == shell.id).await;
+        if status == AccountStatus::Ok {
+            let updated = core.hear::<accounts::Updated>(|event| event.0.status == status).await.0;
+            assert!(updated.login_revision.is_some());
+            core.hear::<Probed>(|event| event.account_id == id && event.sign_in == Some(true)).await;
+        }
+        assert_eq!(list(&core).await.iter().find(|one| one.id == id).unwrap().status, status);
+    }
+
+    let size = accounts::SignInTerminalParams { account_id: id, cols: 80, rows: 24 };
+    let shell = core.call::<accounts::SignInTerminal>(size).await;
+    core.call::<accounts::Remove>(of(id)).await;
+    let gone = core.client.call::<terminals::Write>(&WriteParams { id: shell.id, data: "x".into() }).await;
+    assert!(gone.is_err() && !Path::new(&own).exists(), "its shell goes with it");
     core.stop().await;
 }
 

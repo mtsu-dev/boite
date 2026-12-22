@@ -11,6 +11,7 @@ mod install;
 mod logs;
 mod mochi;
 mod place;
+mod projects;
 mod pulls;
 mod report;
 mod resident;

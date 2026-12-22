@@ -27,8 +27,8 @@ use api::{
     policy::{Changed, Get, Policy},
     providers,
 };
-pub use file::{AuthKind, Install as Archive};
-use file::{File, Kind, Login, Profile};
+pub use file::{AuthKind, Install as Archive, Login};
+use file::{File, Kind, Profile};
 pub use find::behind;
 use find::{Found, Places, Program, Search, Unsure, Versions};
 use installs::Release;

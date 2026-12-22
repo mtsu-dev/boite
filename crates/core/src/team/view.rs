@@ -31,8 +31,8 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
     let root = root.parent_thread_id.unwrap_or(root.id);
     let children = children(view, root)?;
     let settlement = if children.iter().any(is_at_work) { Settlement::WaitingForChildren } else { Settlement::Settled };
-    let latest = "WHERE seq IN (SELECT seq FROM letters WHERE sender = ?1 OR reader = ?1 ORDER BY seq DESC LIMIT ?2)
-                  ORDER BY seq";
+    let latest = "WHERE seq IN (SELECT seq FROM letters WHERE (sender = ?1 OR reader = ?1) AND sender <> reader
+                                 ORDER BY seq DESC LIMIT ?2) ORDER BY seq";
     let Used { turns: turns_used, usage, .. } =
         used(view, "''", "WHERE parent = ?1", [root])?.into_iter().next().unwrap_or_default();
     Ok(Team {

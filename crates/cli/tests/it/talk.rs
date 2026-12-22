@@ -6,7 +6,7 @@ use crate::{
     workspace::{ask, refused},
 };
 use api::{
-    ThreadId, branches,
+    ThreadId, accounts, branches,
     letters::{LetterStatus, Origin},
     messages::Role,
     projects,
@@ -151,7 +151,10 @@ async fn an_agent_changes_its_model_and_that_of_its_subagent() {
     let id = core.thread_with(&folder, "lister").await.id;
 
     let told = said(&mut core, id, &run(&["thread model lister/huge", "thread model lister/large"])).await;
-    holds(&told, &["model: name an exact provider/model listed for this account", "Applies from your next turn, once"]);
+    holds(
+        &told,
+        &["model: name an exact provider/model listed for a connected account", "Applies from your next turn, once"],
+    );
     let card = core.hear::<Asked>(|_| true).await.0;
     decide(&core, &card, "allow").await;
     holds(
@@ -180,6 +183,75 @@ async fn an_agent_changes_its_model_and_that_of_its_subagent() {
     let read = core.messages(id).await.into_iter().filter(|message| message.head.role == Role::System);
     let read = read.map(|message| words(&message.parts)).collect::<Vec<_>>().join("\n");
     assert_eq!(read.matches(r#""origin":"result""#).count(), 1, "a turn stopped for the change has no result:\n{read}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_goes_on_with_the_model_of_another_agent() {
+    let folder = Folder::new();
+    let system = std::env::consts::OS;
+    let profile = json!({ system: {
+        "executable": [{ "kind": "file", "value": env!("CARGO_BIN_EXE_boite") }],
+        "env": { "BOITE_ECHO_MODELS": "small large" },
+        "isolation": { "HERMES_HOME": "{isolationDir}" },
+    } });
+    let more = json!({ "profiles": profile, "auth": { "kind": "api-key" } });
+    crate::providers::describe(&folder, "payer", json!([]), more);
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    let own = row(&core, id).await["accountId"].clone();
+    let add = |label: &str| json!({ "providerId": "payer", "label": label, "useDefaultLocation": false });
+    let [first, second] =
+        [ask::<accounts::Add>(&core, add("One")).await.id, ask::<accounts::Add>(&core, add("Two")).await.id];
+    for account in ask::<accounts::List>(&core, json!({})).await {
+        if account.provider_id == "payer" && ![first, second].contains(&account.id) {
+            ask::<accounts::Remove>(&core, json!({ "accountId": account.id })).await;
+        }
+    }
+
+    let tries = [
+        "thread model payer/large".to_string(),
+        format!("thread model payer/large --account {}", own.as_str().unwrap()),
+        format!("thread model payer/huge --account {second}"),
+        format!("thread model payer/large --account {first}"),
+    ];
+    let told = said(&mut core, id, &run(&tries.each_ref().map(String::as_str))).await;
+    holds(
+        &told,
+        &[
+            &format!("account: payer has 2 connected accounts this thread may use; name one: {first}, {second}"),
+            &format!("account: expected a connected payer account this thread may use: {first}, {second}"),
+            "model: name an exact provider/model listed for a connected account",
+            "Applies from your next turn, once",
+        ],
+    );
+    // The account is gone by the time the owner says yes.
+    let card = core.hear::<Asked>(|_| true).await.0;
+    ask::<accounts::Remove>(&core, json!({ "accountId": first })).await;
+    decide(&core, &card, "once").await;
+    assert_eq!(row(&core, id).await["accountId"], own);
+
+    // Only one is left, which needs no name.
+    said(&mut core, id, &run(&["thread model payer/large"])).await;
+    let card = core.hear::<Asked>(|_| true).await.0;
+    holds(
+        &card.text,
+        &[
+            &format!(" to payer/large (default effort) on account \"Two\" ({second}) from the next turn?"),
+            "A new session starts on that account",
+            "That account is billed per token.",
+        ],
+    );
+    assert!(!json!(card.options).to_string().contains("allow"), "who pays is asked every time");
+    decide(&core, &card, "once").await;
+    let now = row(&core, id).await;
+    assert_eq!(
+        (&now["providerId"], &now["accountId"], &now["model"]),
+        (&json!("payer"), &json!(second), &json!("large"))
+    );
+    let turn = core.prompt(id, "still there?").await.id;
+    let switch = core.finished(turn).await.switched.expect("the turn says where it went");
+    assert_eq!((json!(switch.from.account_id), switch.to.account_id), (own, second));
     core.stop().await;
 }
 

@@ -8,7 +8,7 @@ use crate::{
     App,
     attachments::{by_id, in_background},
     error::{Error, Result, log, refuse},
-    goals, projects,
+    goals, origin, projects,
     router::Ctx,
     store::{Db, Tx},
     threads, turns,
@@ -17,10 +17,10 @@ use api::{
     ThreadId, Time, TurnId,
     accounts::{Account, AccountStatus},
     activity::{SetActivityParams, Typed},
-    composer::{Choice, Input, Key, Queued, Record, Request, Value},
+    composer::{Choice, EnqueueParams, Enqueued, Input, Key, Queued, Record, Request, Standing, Value},
     messages::{Attachment, SentFrom},
     projects::Project,
-    threads::{CreateParams, NewWorktree, Thread, ThreadStatus},
+    threads::{ArchiveParams, CreateParams, NewWorktree, Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, StartParams, Turn, TurnStatus},
 };
 
@@ -30,6 +30,78 @@ const COMPACTION_FAILED: &str = "The compaction before this message failed; send
 /// The prompt a queue would send now.
 pub fn head(value: Option<&Value>) -> Option<&Queued> {
     value.filter(|value| !value.input.paused)?.input.queued.first()
+}
+
+/// A prompt from a terminal. It is said at once where nothing is in its way, and else waits where the person sees it.
+pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
+    let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
+    if prompt.trim().is_empty() {
+        return Err(Error::Invalid("composer.enqueue: expected a prompt".into()));
+    }
+    let mut record = find(tx, key_of(thread_id))?;
+    let thread = tx.get::<Thread>(thread_id)?;
+    let is_private = thread.incognito;
+    let sent = turns::made::<String>(tx, Some(&request_id))?;
+    // A subagent that was done with goes on when its owner speaks to it.
+    if thread.archived && thread.parent_thread_id.is_some() && sent.is_none() {
+        threads::archive(tx, ArchiveParams { thread_id, archived: Some(false), only_if_idle: false })?;
+    }
+    let is_empty = record.value.as_ref().is_none_or(|value| value.input.queued.is_empty());
+    // Nothing is written down of a private one: its prompt is the next turn from now on.
+    if sent.is_some() || is_private || is_empty && turns::is_free(tx, thread_id)? {
+        let turn_id = match sent {
+            Some(made) => made.parse().ok(),
+            None => {
+                let said = StartParams {
+                    thread_id,
+                    prompt,
+                    attachments: vec![],
+                    attachment_ids: vec![],
+                    expected_selection_version: None,
+                    client_request_id: Some(request_id.clone()),
+                };
+                Some(turns::start(tx, said)?.id)
+            }
+        };
+        let turn = turn_id.map(|id| tx.get::<Turn>(id)).transpose()?;
+        let waits = turn.is_some_and(|turn| turn.status == TurnStatus::Queued);
+        let status = if waits { Standing::Queued } else { Standing::Sent };
+        return Ok(Enqueued { request_id, status, turn_id, reason: None });
+    }
+    let before = record.value.clone();
+    let value = record.value.get_or_insert(Value {
+        input: Input::default(),
+        draft: None,
+        choice: None,
+        more: Default::default(),
+    });
+    match value.input.queued.iter().find(|item| item.id == request_id) {
+        Some(item) if item.text != prompt => refuse!("clientRequestId was already used for different content"),
+        Some(_) => {}
+        None => {
+            let request = Request {
+                id: request_id.clone(),
+                choice: None,
+                queued_at: tx.now,
+                failed: None,
+                more: Default::default(),
+            };
+            value.input.queued.push(Queued {
+                id: request_id.clone(),
+                text: prompt,
+                attachments: vec![],
+                after_compaction: None,
+                choice: None,
+                request: Some(request),
+                more: Default::default(),
+            });
+            origin::mark(tx, before.as_ref(), value);
+        }
+    }
+    let status = if value.input.paused { Standing::Held } else { Standing::Queued };
+    let first = value.input.queued.first().and_then(|first| first.request.as_ref()?.failed.clone());
+    save(tx, &mut record)?;
+    Ok(Enqueued { request_id, status, turn_id: None, reason: first })
 }
 
 /// Whether a person wrote something here that waits, be it for that person.

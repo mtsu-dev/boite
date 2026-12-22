@@ -18,8 +18,8 @@ use crate::{
 use api::{
     Json, ThreadId, Time,
     composer::{
-        Asset, AssetGet, AssetPut, Get, Key, List, ListPage, Named, Page, PageParams, Put, PutAnswer, PutParams,
-        Record, Section, Updated, Value,
+        Asset, AssetGet, AssetPut, Enqueue, Get, Key, List, ListPage, Named, Page, PageParams, Put, PutAnswer,
+        PutParams, Record, Section, Updated, Value,
     },
     messages::Attachment,
 };
@@ -34,6 +34,7 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<ListPage>(page);
     routes.read::<Get>(|view, key| find(view, key));
     routes.write::<Put>(put);
+    routes.write::<Enqueue>(queue::add);
     routes.call::<AssetPut, _>(|ctx, asked| {
         in_background(move || {
             public(asked.incognito)?;

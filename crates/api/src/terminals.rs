@@ -1,7 +1,7 @@
 //! The shells a person opens beside a conversation, and the commands they run from its composer.
 
 use crate::{
-    Audience, Done, MessageId, OWNER, ThreadId,
+    AccountId, Audience, Done, MessageId, OWNER, ThreadId,
     call::{events, methods},
     none,
 };
@@ -11,32 +11,48 @@ use std::{fmt, str::FromStr};
 /// The most shells a conversation has at once.
 pub const MOST: u8 = 16;
 
-/// A shell of a conversation: `terminal:<thread>` for the first, `terminal:<thread>:term-2` for the next, up to 16.
+/// A shell: `terminal:<thread>` for the first of a conversation, `terminal:<thread>:term-2` for the next, up to 16, and
+/// `login:<account>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TerminalId {
-    pub thread: ThreadId,
-    pub number: u8,
+pub enum TerminalId {
+    /// One beside a conversation, whose first is 1.
+    Beside(ThreadId, u8),
+    /// The one an account signs in from.
+    SignIn(AccountId),
 }
 
 impl TerminalId {
     /// `key` is what a client names the shells after the first by: `term-2`.
     pub fn of(thread: ThreadId, key: Option<&str>) -> Result<Self, String> {
-        let Some(key) = key else { return Ok(Self { thread, number: 1 }) };
+        let Some(key) = key else { return Ok(Self::Beside(thread, 1)) };
         let number = key.strip_prefix("term-").and_then(|number| number.parse().ok());
         match number.filter(|number| (2..=MOST).contains(number)) {
-            Some(number) => Ok(Self { thread, number }),
+            Some(number) => Ok(Self::Beside(thread, number)),
             None => Err(format!("terminalId must be term-2 to term-{MOST}, not {key:?}")),
         }
     }
 
     pub fn key(self) -> Option<String> {
-        (self.number > 1).then(|| format!("term-{}", self.number))
+        match self {
+            Self::Beside(_, number @ 2..) => Some(format!("term-{number}")),
+            _ => None,
+        }
+    }
+
+    pub fn thread(self) -> Option<ThreadId> {
+        match self {
+            Self::Beside(thread, _) => Some(thread),
+            Self::SignIn(_) => None,
+        }
     }
 }
 
 impl fmt::Display for TerminalId {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "terminal:{}", self.thread)?;
+        match self {
+            Self::Beside(thread, _) => write!(f, "terminal:{thread}")?,
+            Self::SignIn(account) => write!(f, "login:{account}")?,
+        }
         self.key().map_or(Ok(()), |key| write!(f, ":{key}"))
     }
 }
@@ -45,6 +61,9 @@ impl FromStr for TerminalId {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
+        if let Some(account) = text.strip_prefix("login:") {
+            return Ok(Self::SignIn(account.parse()?));
+        }
         let name = text.strip_prefix("terminal:").ok_or_else(|| format!("no terminal is called {text:?}"))?;
         let (thread, key) = name.split_once(':').map_or((name, None), |(thread, key)| (thread, Some(key)));
         Self::of(thread.parse()?, key)

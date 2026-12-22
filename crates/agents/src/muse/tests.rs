@@ -97,8 +97,8 @@ fn why(outcome: Outcome) -> Failure {
 }
 
 #[test]
-fn a_new_conversation_hears_what_boite_tells_every_agent_once() {
-    let session = Session { model: Some("m".into()), instructions: "Be good.".into(), ..in_mode(PermissionMode::Plan) };
+fn a_conversation_opens_and_takes_one_prompt_after_another() {
+    let session = Session { model: Some("m".into()), ..in_mode(PermissionMode::Plan) };
     let (mut talk, events, asked) = Talk::open(session.clone());
     assert_eq!(methods(&asked), ["initialized", "session/start"]);
     let start = &asked[1]["params"];
@@ -106,8 +106,8 @@ fn a_new_conversation_hears_what_boite_tells_every_agent_once() {
     assert_eq!((&start["modelId"], &start["providerId"]), (&json!("m"), &json!("meta")));
     assert_eq!(events[0], Event::Session { id: "s".into(), resume_at: None });
     assert!(matches!(&events[1], Event::Models(models) if models.len() == 1), "{events:?}");
-    for told in ["Be good.\n\ngo", "go"] {
-        let (_, asked) = talk.tell(prompt("go"));
+    for told in ["go", "go on"] {
+        let (_, asked) = talk.tell(prompt(told));
         assert_eq!(asked[0]["params"]["input"], json!([{ "type": "text", "text": told }]));
         let turn = text(&asked[0]["params"]["commandId"]);
         let (events, _) = talk.hear([notice("turn/started", json!({ "turnId": turn })), over(&turn, "completed")]);

@@ -148,7 +148,9 @@ pub fn ready(tx: &Tx, reader: &Thread) -> Result<Vec<Letter>> {
         return Ok(vec![]);
     }
     let held = team::is_held(tx, reader)?;
-    let mut letters = all(tx, "WHERE reader = ?1 AND status = 'queued' ORDER BY seq", [reader.id])?;
+    // Those of a conversation to itself have [a turn of their own](crate::wakes).
+    let queued = "WHERE reader = ?1 AND sender <> reader AND status = 'queued' ORDER BY seq";
+    let mut letters = all(tx, queued, [reader.id])?;
     let mut failed = Ok(());
     letters.retain(|letter| {
         if is_family(letter) {

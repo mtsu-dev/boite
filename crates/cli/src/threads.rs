@@ -8,14 +8,21 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use api::{
     Empty, ProjectId, ThreadId, accounts,
+    agent::env,
+    composer::{Enqueue, EnqueueParams, Standing},
     messages::{Message, Part, Role},
     permissions, projects,
     projects::Project,
     questions,
     threads::{Archive, Create, List, ListParams, Thread, Update},
     turns,
+    wakes::{JobWake, JobWakeParams, Outcome},
 };
 use serde_json::json;
+use std::{
+    env::var_os,
+    io::{self, IsTerminal, Read},
+};
 
 pub async fn list(boite: Boite) -> Result<Said> {
     if boite.args.words.first().is_some_and(|word| word != "list") {
@@ -102,6 +109,33 @@ pub async fn read(boite: Boite) -> Result<Said> {
     Said::new(shown, &messages)
 }
 
+/// The most of a job's words that is read, in bytes.
+const WORDS: u64 = 16 * 1024;
+
+/// BoiteOS runs this when a job ends, and reads the line: `docs/internals/job-wakes.md`.
+pub async fn job_wake(boite: Boite) -> Result<Said> {
+    // The wake script may still have the thread of the job, which alone makes no agent.
+    if [env::URL, env::TOKEN].iter().any(|name| var_os(name).is_some_and(|value| !value.is_empty())) {
+        bail!("boite threads job-wake is owner-only outside the agent environment: BoiteOS runs it as the owner");
+    }
+    boite.no_more_than(2)?;
+    let thread_id = boite.word(0, "a thread id and a BoiteOS job id, with the wake text on stdin")?.into();
+    let job = boite.word(1, "a BoiteOS job id after the thread id, with the wake text on stdin")?.into();
+    let mut said = vec![];
+    if !io::stdin().is_terminal() {
+        io::stdin().take(WORDS).read_to_end(&mut said)?;
+    }
+    let text = String::from_utf8_lossy(&said).into();
+    let outcome = boite.call::<JobWake>(JobWakeParams { thread_id, job, text }).await?;
+    let line = match &outcome {
+        Outcome::Started { .. } => "started".into(),
+        Outcome::Queued => "queued".into(),
+        Outcome::Duplicate => "duplicate".into(),
+        Outcome::Ignored { reason } => format!("ignored: {reason}"),
+    };
+    Said::new([format!("job-wake: {line}")], &outcome)
+}
+
 pub async fn show(boite: Boite) -> Result<Said> {
     boite.no_more_than(1)?;
     if boite.agent.is_some() {
@@ -167,6 +201,25 @@ pub async fn new(boite: Boite) -> Result<Said> {
         format!("turn: {}", turn.id),
     ];
     Said::new(lines, &json!({ "thread": thread, "turn": turn }))
+}
+
+/// What the owner says, as in the app. An agent writes a letter, as `send` does.
+pub async fn send(boite: Boite) -> Result<Said> {
+    if boite.agent.is_some() {
+        return delegate::send(boite).await;
+    }
+    let (thread_id, prompt) = (thread_id(&boite)?, boite.rest(1, "a text after the thread id")?);
+    let client_request_id = delegate::request(&boite);
+    let sent = boite.call::<Enqueue>(EnqueueParams { thread_id, prompt, client_request_id }).await?;
+    let status = match sent.status {
+        Standing::Queued => "queued",
+        Standing::Held => "held",
+        Standing::Sent => "sent",
+    };
+    let mut lines = vec![format!("request: {}", sent.request_id), format!("status: {status}")];
+    lines.extend(sent.turn_id.map(|turn| format!("turn: {turn}")));
+    lines.extend(sent.reason.clone());
+    Said::new(lines, &sent)
 }
 
 pub async fn rename(boite: Boite) -> Result<Said> {

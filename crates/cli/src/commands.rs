@@ -2,8 +2,8 @@
 //! [`COMMANDS`], which also is the help.
 
 use crate::{
-    args::Args, ask, browser, council, delegate, design, logs, mochi, place, pulls, report, resident, secrets,
-    settings, show, talk, threads, todos, view, workflow,
+    args::Args, ask, browser, council, delegate, design, logs, mochi, place, projects, pulls, report, resident,
+    secrets, settings, show, talk, threads, todos, view, workflow,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
@@ -36,17 +36,26 @@ macro_rules! commands {
 
 const COMMANDS: &[Command] = commands! {
     "where" "" [] place::here, "this thread: project, folder, branch, agent";
-    "projects" "" [] place::projects, "the projects of the user";
-    "projects add" "<folder> [--name <n>]" ["--name"] place::add, "make a folder a project (owner only)";
+    "projects" "" [] projects::list, "the projects of the user";
+    "projects add" "<folder> [--name <n>]" ["--name"] projects::add, "make a folder a project";
+    "projects categories" "" [] projects::categories, "how the user groups the projects";
+    "projects category add" "<name>" [] projects::add_category, "make a category";
+    "projects category rename" "<category> <name>" [] projects::rename_category, "give one another name";
+    "projects category remove" "<category>" [] projects::remove_category, "drop one; its projects stay, in none";
+    "projects category order" "<category>..." [] projects::order_categories, "put these first, in this order";
+    "projects category set" "<project> <category>" [] projects::set_category, "put a project in a category";
+    "projects category clear" "<project>" [] projects::clear_category, "take a project out of its category";
     "threads" "[list] [--project <p>] [--machine <m>] [--archived]" ["--project" "--machine" "--archived"] threads::list, "the threads you can reach, the last to move first; --archived lists those put away";
     "threads read" "<id> [--last <n>] [--before <ms>] [--entry <id> [--offset <n>] [--tool <id>]]" ["--last" "--before" "--entry" "--offset" "--tool"] threads::read, "what was said in a thread, or the rest of one entry";
     "threads find|search" "<words> [--machine <m>]" ["--machine"] talk::find, "the threads that have these words in their title, their project or what was said";
     "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
     "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
+    "threads job-wake" "<thread-id> <job-id>" [] threads::job_wake, "tell a thread that a BoiteOS job it started ended, with what it says on standard input (owner only)";
     "thread new" "<project> <prompt> [--title <t>] [--worktree] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
         ["--title" "--worktree" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
         threads::new, "start an independent thread; its first answer comes back to you as a message";
     "thread show" "<id>" [] threads::show, "state, questions, permissions and last answer; for an agent, of a thread its mochi leads";
+    "thread send" "<id> <text> [--request-id <id>]" ["--request-id"] threads::send, "say something in a thread, after what waits there";
     "thread rename|title" "<id> <title>" [] threads::rename, "give a thread another title; for an agent, one its mochi leads";
     "thread done" "[<id>] [--now]" ["--now"] threads::done, "put a thread that is not at work in Done; yours when this turn ends and the user has read the answer";
     "thread unarchive" "<id>" [] talk::unarchive, "reopen a thread that was put away, without a message to it";
@@ -54,7 +63,7 @@ const COMMANDS: &[Command] = commands! {
     "thread stop" "<id>" [] resident::stop, "stop what goes on in a thread, for a mochi that leads it";
     "thread recover" "<id> check|worktree|folder <project>" [] resident::recover, "give a thread whose folder is gone another one, for a mochi that leads it";
     "answer" "<thread-id> <question-id> <option or text ...> [--skip]" ["--skip"] resident::answer, "answer a question of a thread its mochi leads, or skip it";
-    "thread model" "[<provider/model>] [--effort <level>] [--thread <id>] [--now]" ["--effort" "--now"] talk::model, "what a thread runs on, or a switch from its next turn; --now for a subagent";
+    "thread model" "[<provider/model>] [--effort <level>] [--account <id>] [--thread <id>] [--now]" ["--effort" "--account" "--now"] talk::model, "what a thread runs on, or a switch from its next turn; --now for a subagent";
     "delegate models" "[--refresh]" ["--refresh"] delegate::models, "the models, reasoning levels and speeds a subagent can use";
     "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--request-id <id>]"
         ["--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]
@@ -75,6 +84,9 @@ const COMMANDS: &[Command] = commands! {
     "workflow" "[help]" [] workflow::help, "the plan format, with an example";
     "workflow check" "<plan>" [] workflow::check, "validate a JSON plan (file or inline)";
     "workflow run" "<plan> [--request-id <id>]" ["--request-id"] workflow::run, "start a JSON plan (file or inline)";
+    "workflow templates" "" [] workflow::templates, "the plans kept for this project";
+    "workflow save" "<name> <plan>" [] workflow::save, "keep a JSON plan for this project (file or inline)";
+    "workflow start" "<template> [--request-id <id>]" ["--request-id"] workflow::start, "run a plan that was kept, by its name or id";
     "workflow list" "" [] workflow::list, "runs of this thread";
     "workflow show|status" "<run-id> [<step-or-execution>|--details]" ["--details"] workflow::show, "each step's state, or one result, or everything";
     "workflow extend" "<run-id> <steps> [--request-id <id>]" ["--request-id"] workflow::extend, "add steps to a run that is not over";

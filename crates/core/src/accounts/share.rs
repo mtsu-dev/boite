@@ -54,7 +54,12 @@ pub fn homes(provider: &Provider) -> Vec<PathBuf> {
 }
 
 fn home(provider: &Provider, variable: &str) -> Option<PathBuf> {
-    if let Some(set) = set(provider, None, variable).or_else(|| env::var(variable).ok()).filter(|set| !set.is_empty()) {
+    set(provider, None, variable).filter(|set| !set.is_empty()).map(Into::into).or_else(|| usual(variable))
+}
+
+/// The folder that a variable stands for on this machine.
+pub fn usual(variable: &str) -> Option<PathBuf> {
+    if let Some(set) = env::var(variable).ok().filter(|set| !set.is_empty()) {
         return Some(set.into());
     }
     let home = env::home_dir()?;

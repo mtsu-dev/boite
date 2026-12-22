@@ -141,9 +141,8 @@ async fn an_agent_is_told_where_a_prompt_comes_from() {
     assert_eq!(ask(&mut core, "Two").await, "Two\n", "it knows");
 
     // Nobody who wants no guide is told.
-    let config = |path| brain::Config { path, enabled: false, boite_guide: Some(false) };
-    assert!(core.client.call::<brain::Configure>(&config(Some("/skills".into()))).await.is_err());
-    assert_eq!(core.call::<brain::Configure>(config(None)).await.config.boite_guide, Some(false));
+    let config = brain::Config { boite_guide: Some(false), ..brain::Config::default() };
+    core.call::<brain::Configure>(config).await;
     let model = json!({ "threadId": thread, "model": "other" });
     core.call::<threads::Update>(serde_json::from_value(model).unwrap()).await;
     core.prompt(thread, "Three").await;

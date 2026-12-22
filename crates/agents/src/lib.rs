@@ -380,6 +380,14 @@ impl Protocol {
         }
     }
 
+    /// Whether a session has a place for [instructions](Session::instructions). They go before a prompt otherwise.
+    pub fn takes_instructions(self) -> bool {
+        match self {
+            Self::Claude | Self::Codex | Self::Echo => true,
+            Self::Acp | Self::Muse => false,
+        }
+    }
+
     pub fn launch(self, session: &Session) -> Launch {
         match self {
             Self::Acp => acp::launch(session),

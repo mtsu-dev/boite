@@ -6,13 +6,17 @@
 
 use super::{Old, is_new, mark, used};
 use crate::{
+    brain,
     devices::{self, Paired},
     error::{Result, log},
     gateway, group, limits, providers, settings,
     store::Tx,
     token,
 };
-use api::{AccountId, Time};
+use api::{
+    AccountId, Time,
+    brain::{AutoPull, Config},
+};
 use serde_json::{Map, Value, json, value::RawValue};
 use std::{collections::BTreeMap, fs};
 
@@ -60,7 +64,14 @@ fn spent() -> String {
 impl Old {
     /// Each thing once, before the core serves.
     pub(super) fn machine(&self) -> Result<()> {
-        let (chosen, held) = self.chosen()?;
+        let (chosen, mut held) = self.chosen()?;
+        // Connected and told to the agents, as there. The links in their profiles are still those of the old Boite.
+        let mut folder = self.setting::<Option<Config>>("brain")?;
+        if let Some(config) = &mut folder {
+            held.extend((config.global_instructions.take() == Some(true)).then_some("brain.globalInstructions"));
+            let pulls = config.auto_pull.take().filter(|pull| *pull != AutoPull::default());
+            held.extend(pulls.map(|_| "brain.autoPull"));
+        }
         let switches = self.setting::<BTreeMap<String, bool>>("provider-switches")?;
         let asked = self.setting::<BTreeMap<AccountId, bool>>("quota-accounts")?;
         let unasked = asked.into_iter().filter(|(_, is_on)| !is_on).map(|(id, _)| id).collect::<Vec<_>>();
@@ -72,6 +83,7 @@ impl Old {
                 under(tx, settings::DOCUMENT, chosen.into())?;
                 under(tx, providers::SWITCHES, json!(switches))?;
                 under(tx, limits::OFF, json!(unasked))?;
+                under(tx, brain::KEPT, json!(folder))?;
                 under(tx, gateway::KEY, key)?;
                 self.agents()?;
                 if !held.is_empty() {

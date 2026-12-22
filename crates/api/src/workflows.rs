@@ -2,8 +2,8 @@
 
 use crate::{
     AGENT, AccountId,
-    Audience::Watchers,
-    DEVICE, RunId, ThreadId, Time,
+    Audience::{Everyone, Watchers},
+    DEVICE, OWNER, ProjectId, RunId, ThreadId, Time,
     call::{events, methods},
     context::{Asked, ContextMode},
     none,
@@ -299,6 +299,10 @@ methods! {
     Control = "workflows.control" (ControlParams) -> Run, DEVICE | AGENT;
     /// What a step answers with, from its own conversation.
     Output = "workflows.output" (OutputParams) -> Accepted, AGENT;
+    /// The plans that were kept for the project of a conversation.
+    ListTemplates = "workflows.templates.list" (ListParams) -> Vec<Template>, DEVICE | AGENT;
+    SaveTemplate = "workflows.templates.save" (SaveTemplateParams) -> Template, OWNER | AGENT;
+    RemoveTemplate = "workflows.templates.remove" (RemoveTemplateParams) -> RemovedTemplate, OWNER;
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -393,6 +397,52 @@ pub struct Accepted {
 
 events! {
     Changed = "workflows.changed", |event| Watchers(event.thread_id), DEVICE;
+    TemplatesChanged = "workflows.changed", |_| Everyone, DEVICE;
+}
+
+/// A plan that was kept for a project, or for the conversations that have none.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Template {
+    pub id: String,
+    pub project_id: Option<ProjectId>,
+    pub name: String,
+    pub plan: Plan,
+    pub created_at: Time,
+    pub updated_at: Time,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveTemplateParams {
+    pub thread_id: ThreadId,
+    pub name: String,
+    pub plan: Value,
+    /// The one whose place it takes. That of the same name, when nobody says.
+    #[serde(default, skip_serializing_if = "none")]
+    pub template_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveTemplateParams {
+    pub thread_id: ThreadId,
+    pub template_id: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct RemovedTemplate {
+    pub removed: bool,
+}
+
+/// The kept plans of a project are others now.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplatesChanged {
+    pub thread_id: ThreadId,
+    /// Of none: empty.
+    pub run_id: String,
+    pub templates_project_id: Option<ProjectId>,
 }
 
 /// A run did something, for its conversation and for each of its steps'.

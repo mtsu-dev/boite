@@ -4,7 +4,7 @@
 //! starts, before anybody connects.
 
 use crate::{
-    App, announcements, attachments, council,
+    App, announcements, attachments, brain, council,
     error::{Error, Result, log},
     goals, group, letters, limits, mochis,
     providers::updates,
@@ -83,6 +83,8 @@ pub enum Timer {
     Release,
     /// Something waits for another machine.
     Visit(String),
+    /// The folder of instructions is pulled.
+    Brain,
 }
 
 impl Timer {
@@ -120,6 +122,7 @@ impl Timer {
             Self::Announcements => announcements::due(tx),
             Self::Release => update::due(tx),
             Self::Visit(machine) => group::visit(tx, machine),
+            Self::Brain => brain::due(tx),
         }
     }
 }

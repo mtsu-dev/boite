@@ -42,7 +42,7 @@ pub use alone::said_go;
 pub use cards::declined;
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
-pub use profile::check_pick;
+pub use profile::{check_pick, may_run};
 pub use routines::due;
 pub use settings::outcome;
 pub use tidy::night;

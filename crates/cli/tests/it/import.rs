@@ -344,6 +344,10 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     }
 
     before.keep("settings", &json!({ "listenOnLan": true, "shortAnswers": false, "quotaOrder": [ACCOUNT] }));
+    let shared = before.folder.to_string_lossy().into_owned();
+    let pull = json!({ "onStartup": true, "intervalMinutes": 5 });
+    let brain = json!({ "path": shared, "enabled": true, "autoPull": pull, "globalInstructions": true });
+    before.keep("brain", &brain);
     before.keep("quota-accounts", &json!({ ACCOUNT: false }));
     before.keep("provider-switches", &json!({ "echo": true, "claude": false }));
     before.keep("subscription-proxy-key", &json!(["not a key, but a secret word"]));
@@ -369,6 +373,9 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     assert_eq!(kept("limits.off"), json!([account.id]).to_string());
     assert_eq!(serde_json::from_str::<Value>(&kept("providers")).unwrap()["claude"], false);
     assert!(folder.data().join("providers/mine.json").exists());
+    let brain = core.call::<api::brain::Get>(Empty {}).await;
+    assert_eq!(json!(brain.config), json!({ "path": shared, "enabled": true }), "its links wait for a person");
+    assert!(brain.links.is_empty());
     core.call::<devices::Revoke>(devices::RevokeParams { session_id: known[0].id }).await;
     core.stop().await;
 
@@ -376,6 +383,7 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     let logs = std::fs::read_dir(folder.data().join("logs")).unwrap();
     let log = logs.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect::<String>();
     assert!(log.contains("listenOnLan") && log.contains("subscription-proxy-key stays there"), "{log}");
+    assert!(log.contains("brain.globalInstructions, brain.autoPull"), "{log}");
     assert!(!log.contains("secret word"), "{log}");
 
     let next = before.thread(2, 1);

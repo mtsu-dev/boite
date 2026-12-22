@@ -1,12 +1,8 @@
-//! Where an agent is, and what is around it: `where`, `projects`, `state`.
+//! Where an agent is, and what is around it: `where`, `state`.
 
 use crate::commands::{Boite, Said};
 use anyhow::Result;
-use api::{
-    Empty,
-    agent::{InboxRow, Known, OwnParams, Projects, Reading, State, StateParams, Where},
-    projects::{Add, AddParams, List, Project},
-};
+use api::agent::{InboxRow, OwnParams, Reading, State, StateParams, Where};
 
 pub async fn here(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
@@ -21,39 +17,6 @@ pub async fn here(boite: Boite) -> Result<Said> {
         format!("agent: {} {}", place.provider_id, place.model),
     ];
     Said::new(lines, &place)
-}
-
-pub async fn projects(boite: Boite) -> Result<Said> {
-    boite.no_more_than(0)?;
-    let line = |id: String, name: &str, path: &str, repository: bool, current: bool| {
-        let (here, git) = (if current { " (this thread)" } else { "" }, if repository { "" } else { " no-git" });
-        format!("{id} {name:?} {path}{here}{git}")
-    };
-    if let Some(thread_id) = boite.agent {
-        let known = boite.call::<Projects>(OwnParams { thread_id }).await?;
-        let shown = |Known { id, name, path, repository, current, .. }: &Known| {
-            line(id.to_string(), name, path, *repository, *current)
-        };
-        return Said::new(known.iter().map(shown), &known);
-    }
-    let mut all = boite.call::<List>(Empty {}).await?;
-    all.retain(|project| project.archived != Some(true));
-    let shown =
-        |Project { id, name, path, repository, .. }: &Project| line(id.to_string(), name, path, *repository, false);
-    Said::new(all.iter().map(shown), &all)
-}
-
-pub async fn add(boite: Boite) -> Result<Said> {
-    let folder = std::path::absolute(boite.rest(0, "a folder")?)?.to_string_lossy().into_owned();
-    let name = boite.args.text("--name").map(Into::into);
-    let project = boite.call::<Add>(AddParams { path: folder, name }).await?;
-    let lines = [
-        format!("project: {}", project.id),
-        format!("name: {}", project.name),
-        format!("path: {}", project.path),
-        format!("git: {}", if project.repository { "yes" } else { "no" }),
-    ];
-    Said::new(lines, &project)
 }
 
 /// One part of what the user sees, or all that this version keeps.

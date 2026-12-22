@@ -1,13 +1,18 @@
 //! What a person writes: how it follows them from one device to another, and how it leaves by itself.
 
-use crate::core::{Core, Folder, words};
+use crate::{
+    commands::boite,
+    core::{Core, Folder, words},
+    team::spawn,
+    workspace::ask,
+};
 use api::{
     Json, ThreadId, branches, code,
-    composer::{self, Asset, AssetPutParams, Key, Named, PageParams, PutAnswer, Record, Section, Updated},
-    messages::{Attachment, Kind, Role},
+    composer::{self, Asset, AssetPutParams, Key, Named, PageParams, PutAnswer, Record, Section, Standing, Updated},
+    messages::{Attachment, Kind, Part, Role},
     permissions,
     threads::{self, Thread, ThreadParams},
-    turns::{self, StopParams, Turn, TurnStatus},
+    turns::{self, StopParams, ToolCompleted, Turn, TurnStatus},
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use client::Client;
@@ -362,9 +367,13 @@ async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
     let answer = json!({ "requestId": asked.id, "decision": "allow" });
     core.call::<permissions::Answer>(serde_json::from_value(answer).unwrap()).await;
 
+    let ended = core.hear::<ToolCompleted>(|event| event.turn_id == running.id).await;
     core.queue(&input, &["For another"]).await;
     assert_eq!(core.finished(running.id).await.status, TurnStatus::Done);
     let messages = core.messages(thread.id).await;
+    let (message, part) = ended.boundary.split_once(':').unwrap();
+    assert_eq!(message, messages[1].head.id.to_string());
+    assert!(matches!(messages[1].parts[part.parse::<usize>().unwrap()].read(), Ok(Part::Tool(_))), "{part}");
     let said: Vec<_> = messages.iter().take(4).map(|said| (said.head.role, said.head.turn_id == running.id)).collect();
     let (user, agent) = ((Role::User, true), (Role::Assistant, true));
     assert_eq!(said, [user, agent, user, agent], "what it says next is below what it was told");
@@ -469,5 +478,50 @@ async fn a_draft_that_is_sent_becomes_a_conversation() {
     put(&core.client, &three, 0, value).await;
     let held = core.hear::<Updated>(|Updated(record)| record.key == three && waiting(record).1.is_some()).await.0;
     assert!(waiting(&held).1.unwrap().starts_with("Choose an agent"), "{held:?}");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_prompt_from_a_terminal_waits_behind_the_others() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let input = key(Section::Inputs, thread.id);
+    let running = core.busy(thread.id).await;
+    put(&core.client, &input, 0, written("Not yet", json!([item("a", "One")]))).await;
+    let say = |request: &str, text: &str| {
+        boite(&folder, &["thread", "send", &thread.id.to_string(), text, "--request-id", request])
+    };
+    assert_eq!(say("two", "Two").unwrap(), "request: two\nstatus: queued");
+    assert_eq!(say("two", "Two").unwrap(), "request: two\nstatus: queued", "it is there once");
+    assert!(say("two", "Other").unwrap_err().contains("already used for different content"));
+    let kept = core.call::<composer::Get>(input.clone()).await;
+    assert_eq!((waiting(&kept).0, text(&kept)), (vec!["One", "Two"], "Not yet"));
+
+    core.stop_turn(&running).await;
+    core.queue(&input, &[]).await;
+    core.next_finished().await;
+    assert!(say("two", "Two").unwrap().starts_with("request: two\nstatus: sent\nturn: "));
+    // Nothing is in the way of this one.
+    assert!(say("three", "Three").unwrap().contains("status: sent"));
+    core.next_finished().await;
+    assert_eq!(core.said(thread.id).await, ["/busy No room.", "One", "Two", "Three"], "from two places");
+
+    let private = core.incognito("echo").await;
+    let running = core.busy(private.id).await;
+    let asked = json!({ "threadId": private.id, "prompt": "Secret plan", "clientRequestId": "four" });
+    let told = ask::<composer::Enqueue>(&core, asked.clone()).await;
+    assert_eq!(told.status, Standing::Queued);
+    assert!(folder.holding("Secret plan").is_empty(), "nothing of it is written");
+    core.stop_turn(&running).await;
+    core.next_finished().await;
+    assert_eq!(ask::<composer::Enqueue>(&core, asked).await.turn_id, told.turn_id);
+
+    let child = spawn(&core, thread.id, "A short answer").await;
+    core.hear::<turns::Finished>(|event| event.0.thread_id == child).await;
+    ask::<threads::Archive>(&core, json!({ "threadId": child, "onlyIfIdle": true })).await;
+    let asked = json!({ "threadId": child, "prompt": "One more thing", "clientRequestId": "five" });
+    assert_eq!(ask::<composer::Enqueue>(&core, asked).await.status, Standing::Sent);
+    assert!(!row(&core, child).await.archived, "it is brought back");
     core.stop().await;
 }

@@ -24,7 +24,7 @@ use crate::{
     attachments::{for_agent, settle},
     background, checkpoints, drafts,
     error::{Result, log, refuse},
-    goals, messages, mochis, origin,
+    goals, guide, messages, mochis, origin,
     providers::{models, updates},
     pulls,
     router::Routes,
@@ -34,7 +34,7 @@ use crate::{
     talk, tasks, team,
     threads::{self, UNTITLED},
     timers::{self, Timer},
-    titles, workflows, worktrees,
+    titles, wakes, workflows, worktrees,
 };
 use agents::{Command, Outcome, Prompt};
 use api::{
@@ -353,6 +353,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
     mochis::stopped(tx, thread_id)?;
     let turns = active(tx, thread_id)?;
     if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
+        wakes::forget(tx, thread_id)?;
         team::stopped(tx, thread_id)?;
         talk::stopped(tx, thread_id)?;
         pulls::stop(tx, thread_id)?;
@@ -377,7 +378,7 @@ pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
 /// Ends what goes on in a conversation without a turn.
 fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let Thread { background_work, wake, .. } = tx.get(thread)?;
-    let watched = pulls::stop(tx, thread)?;
+    let (watched, woken) = (pulls::stop(tx, thread)?, wakes::forget(tx, thread)?);
     if background_work.is_some() {
         tell(tx, thread, &Command::Interrupt)?;
     }
@@ -386,7 +387,7 @@ fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     }
     goals::stopped(tx, thread)?;
     let cancelled = resume::cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
-    Ok(cancelled || watched || background_work.is_some() || wake.is_some())
+    Ok(cancelled || watched || woken || background_work.is_some() || wake.is_some())
 }
 
 /// Stops the turn that runs, for a prompt that does not wait for it, and gives up what was planned instead of one. What
@@ -512,6 +513,8 @@ fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
         return Ok(Command::Compact);
     }
     let (said, attachments) = messages::prompt(tx, turn.id)?;
-    let text = mochis::before_prompt(tx, turn)? + &said;
+    // A command of the agent has to come first.
+    let guide = if said.starts_with('/') { String::new() } else { guide::before_prompt(tx, turn)? };
+    let text = guide + &mochis::before_prompt(tx, turn)? + &said;
     Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
 }

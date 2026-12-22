@@ -23,6 +23,7 @@ use crate::{
     router::Routes,
     settings::settings,
     store::{Db, Tx},
+    wakes,
 };
 use api::{
     ThreadId, Time,
@@ -88,6 +89,9 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
     if config.resources.chars().count() > 500 {
         refuse!("config: expected mode off/brief/team, resources up to 500 characters, remote and paused booleans");
     }
+    if config.paused {
+        wakes::forget(tx, thread_id)?;
+    }
     keep(tx, thread_id, &Kept { config, stopped: false })?;
     // What it no longer hears is not heard later either.
     for letter in letters::all(tx, "WHERE reader = ?1 AND status = 'queued'", [thread_id])? {
@@ -104,10 +108,17 @@ fn configure(tx: &mut Tx, ConfigureParams { thread_id, config }: ConfigureParams
 /// A person stopped its agent: letters do not wake it before that person writes again.
 pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Kept { config, .. } = kept(tx, thread)?;
-    if config.mode == Mode::Off || config.paused {
+    if config.paused {
         return Ok(());
     }
-    keep(tx, thread, &Kept { config: Config { paused: true, ..config }, stopped: true })
+    let paused = config.mode != Mode::Off;
+    keep(tx, thread, &Kept { config: Config { paused, ..config }, stopped: true })
+}
+
+/// Whether a person paused its agent, or stopped it and has not written since.
+pub fn is_held(db: &Db, thread: ThreadId) -> Result<bool> {
+    let Kept { config, stopped } = kept(db, thread)?;
+    Ok(config.paused || stopped)
 }
 
 /// A person writes in a conversation: a pause that was not that person's choice is over.

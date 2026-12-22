@@ -17,6 +17,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--title", true),
     ("--model", true),
     ("--effort", true),
+    ("--account", true),
     ("--speed", true),
     ("--profile", true),
     ("--worktree", false),

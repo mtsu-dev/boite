@@ -1,7 +1,7 @@
 //! What an agent asks about itself, through the `boite` command.
 
 use crate::{
-    AGENT, Json, ProjectId, ThreadId, Time, TurnId, call::methods, context::Asked, letters::Address, none,
+    AGENT, AccountId, Json, ProjectId, ThreadId, Time, TurnId, call::methods, context::Asked, letters::Address, none,
     threads::Thread,
 };
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,10 @@ methods! {
     Where = "agent.where" (OwnParams) -> Place, AGENT;
     /// Those it can name, its own among them.
     Projects = "agent.projects" (OwnParams) -> Vec<Known>, AGENT;
+    /// Makes a folder a project, as the user does.
+    AddProject = "agent.addProject" (AddProjectParams) -> AddedProject, AGENT;
+    /// Reads or changes how the user groups the projects. The answer is how they are then.
+    Categories = "agent.projectCategories" (CategoriesParams) -> Vec<Grouped>, AGENT;
     State = "agent.state" (StateParams) -> Reading, AGENT;
     /// Puts its own conversation in Done, once its turn is over and the user has read the answer.
     Finish = "agent.done" (FinishParams) -> Finished, AGENT;
@@ -58,6 +62,69 @@ pub struct Known {
     /// Whether each conversation has a folder of its own in it.
     pub drafts: bool,
     pub current: bool,
+    /// The name of its category.
+    #[serde(default, skip_serializing_if = "none")]
+    pub category: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddProjectParams {
+    pub thread_id: ThreadId,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub name: Option<String>,
+    /// Another machine of the group, on which the folder is.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AddedProject {
+    #[serde(flatten)]
+    pub project: Known,
+    /// Not when it was one already: nothing changed then.
+    pub added: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoriesParams {
+    pub thread_id: ThreadId,
+    pub action: Change,
+}
+
+/// What becomes of the categories. They and the projects go by id or by name.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Change {
+    List,
+    Add {
+        name: String,
+    },
+    Rename {
+        category: String,
+        name: String,
+    },
+    Remove {
+        category: String,
+    },
+    /// Those that are not named follow, as they were.
+    Order {
+        categories: Vec<String>,
+    },
+    Set {
+        project: String,
+        category: Option<String>,
+    },
+}
+
+/// A category with the names of its projects.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Grouped {
+    pub id: String,
+    pub name: String,
+    pub projects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -184,6 +251,9 @@ pub struct SetModelParams {
     /// `provider/model`. Without it and without an effort, nothing changes.
     #[serde(default, skip_serializing_if = "none")]
     pub model: Option<String>,
+    /// Which one a model of another agent runs on, where several can.
+    #[serde(default, skip_serializing_if = "none")]
+    pub account: Option<AccountId>,
     #[serde(default, skip_serializing_if = "none")]
     pub effort: Option<String>,
     /// Stops the turn of a subagent, which goes on with the new model.
@@ -202,7 +272,9 @@ pub struct Pick {
 #[serde(rename_all = "camelCase")]
 pub struct ModelSet {
     pub thread_id: ThreadId,
+    /// Where the choice runs, which `running` may not.
     pub provider_id: String,
+    pub account_id: AccountId,
     #[serde(flatten)]
     pub pick: Pick,
     pub when: Applies,

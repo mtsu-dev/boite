@@ -6,7 +6,7 @@
 use crate::{
     AccountId,
     Audience::Everyone,
-    DEVICE, Empty, Json, ProjectId, Time, TurnId,
+    DEVICE, Empty, Json, OWNER, ProjectId, ThreadId, Time, TurnId,
     call::{events, methods},
     messages::{Attachment, Kind},
     none,
@@ -22,6 +22,8 @@ methods! {
     ListPage = "composer.listPage" (PageParams) -> Page, DEVICE;
     Get = "composer.get" (Key) -> Record, DEVICE;
     Put = "composer.put" (PutParams) -> PutAnswer, DEVICE;
+    /// A prompt from a terminal, behind those that wait.
+    Enqueue = "composer.enqueue" (EnqueueParams) -> Enqueued, OWNER;
     /// A file for a record to name.
     AssetPut = "composer.asset.put" (AssetPutParams) -> Asset, DEVICE;
     AssetGet = "composer.asset.get" (Asset) -> Attachment, DEVICE;
@@ -109,6 +111,37 @@ pub struct Queued {
     pub request: Option<Request>,
     #[serde(flatten)]
     pub more: Map<String, Any>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnqueueParams {
+    pub thread_id: ThreadId,
+    pub prompt: String,
+    /// The same prompt sent again has the same one, and is not said twice.
+    pub client_request_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Enqueued {
+    pub request_id: String,
+    pub status: Standing,
+    /// The turn it became.
+    #[serde(default, skip_serializing_if = "none")]
+    pub turn_id: Option<TurnId>,
+    /// Why it stays in the queue.
+    #[serde(default, skip_serializing_if = "none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Standing {
+    Queued,
+    /// The queue waits for a person.
+    Held,
+    Sent,
 }
 
 /// A prompt that somebody tried to send.

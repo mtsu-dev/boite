@@ -7,6 +7,7 @@ mod acp;
 mod activity;
 mod artifacts;
 mod attachments;
+mod brain;
 mod browser;
 mod claude;
 mod codex;
@@ -40,6 +41,7 @@ mod mochis_passes;
 #[cfg(unix)]
 mod muse;
 mod policy;
+mod projects;
 mod providers;
 #[cfg(unix)]
 mod pulls;
@@ -63,5 +65,6 @@ mod update;
 #[cfg(unix)]
 mod updates;
 mod usage;
+mod wakes;
 mod workflows;
 mod workspace;

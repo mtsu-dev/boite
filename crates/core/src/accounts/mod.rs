@@ -227,7 +227,7 @@ pub fn set_status(tx: &mut Tx, id: AccountId, status: AccountStatus) -> Result<(
 /// The account goes with its login. Its conversations stay, and wait for another.
 async fn remove(ctx: Ctx, Named { account_id }: Named) -> Result<Done> {
     let app = ctx.app;
-    logins::cancel(app, account_id).await;
+    logins::cancel(app, account_id).await?;
     spawn_blocking(move || {
         app.write(|tx| {
             let account = tx.get::<Account>(account_id)?;

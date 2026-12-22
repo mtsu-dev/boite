@@ -12,6 +12,7 @@ use api::{
         PutOnDesk, Save, SaveBrain, SetLimits, Snapshot, Tell, WatchState, Who,
     },
     notebooks::{AddItem, CloseItem, ListItems, Note, Recall, Write},
+    projects::AddCategory,
     routines::{self, Outcome, Routine},
     settings::SettingAsk,
     talk,
@@ -289,6 +290,37 @@ async fn a_mochi_that_spent_its_budget_wakes_no_more_and_still_answers() {
 
     ask::<SetLimits>(&core, json!({ "paused": true })).await;
     assert_eq!(json!(snapshot(&core).await.status[0].state), "paused");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn it_adds_a_project_once_it_may() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (id, thread) = born(&mut core, &folder, "Pixel").await;
+    let known = folder.path().join("project");
+    let lib = known.join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    let add = format!("/run boite projects add {}", lib.display());
+
+    let turn = core.prompt(thread, &format!("{add}\n/run boite projects add {}", known.display())).await;
+    core.finished(turn.id).await;
+    let said = core.last_words(thread).await;
+    assert!(said.contains("the owner has not let Pixel add projects"), "{said}");
+    assert!(said.contains("Already a project; nothing changed."), "{said}");
+
+    let mut config = json!(core.call::<GetConfig>(MochiParams { agent_id: id }).await);
+    config["addProjects"] = json!(true);
+    let revision = snapshot(&core).await.profiles[0].revision;
+    ask::<Configure>(&core, json!({ "agentId": id, "expectedRevision": revision, "config": config })).await;
+    ask::<AddCategory>(&core, json!({ "name": "Games" })).await;
+    let group = |name: &str| format!("/run boite projects category set {name} Games");
+    let turn = core.prompt(thread, &[add, group("lib"), group("project")].join("\n")).await;
+    core.finished(turn.id).await;
+    let said = core.last_words(thread).await;
+    for expected in ["Added.", " \"Games\": \"lib\"\n", " \"Games\": \"project\", \"lib\""] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
     core.stop().await;
 }
 

@@ -6,6 +6,7 @@ use host::{Size, Spec};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
+    iter,
     path::{Path, PathBuf},
     process,
 };
@@ -55,6 +56,27 @@ pub fn spec(app: &App, size: Size) -> Result<(Spec, Shell)> {
         ..Spec::default()
     };
     Ok((spec, Shell { name, kind, integrated }))
+}
+
+/// The same shell, which runs a command before anything is typed. What that draws stays above the first prompt.
+pub fn after(app: &App, size: Size, first: Vec<String>) -> Result<(Spec, Shell)> {
+    let (mut spec, shell) = spec(app, size)?;
+    match shell.kind {
+        ShellKind::Posix => {
+            let quoted = |word: &String| format!("'{}'", word.replace('\'', r"'\''"));
+            let own: Vec<_> = iter::once(&spec.program).chain(&spec.args).map(quoted).collect();
+            let both = format!("\"$@\"\nexec {}", own.join(" "));
+            spec.args = ["-c".into(), both, "sign-in".into()].into_iter().chain(first).collect();
+            spec.program = "/bin/sh".into();
+        }
+        ShellKind::Powershell => {
+            let words = first.iter().map(|word| format!(" '{}'", word.replace('\'', "''")));
+            // The script that marks the prompts comes last in what it starts with.
+            spec.args.last_mut().expect("it is given its script").extend(iter::once("; &".into()).chain(words));
+        }
+        ShellKind::Cmd => spec.args.extend(iter::once("/K".into()).chain(first)),
+    }
+    Ok((spec, shell))
 }
 
 /// Puts a script where a shell can read it.

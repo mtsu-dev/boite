@@ -11,7 +11,7 @@ use std::process::Command;
 
 /// What the owner reads after a command, or why it was refused. These tests may themselves run in an agent of Boite,
 /// whose variables would lead to its core.
-fn boite(folder: &Folder, words: &[&str]) -> Result<String, String> {
+pub fn boite(folder: &Folder, words: &[&str]) -> Result<String, String> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_boite"));
     for name in [env::URL, env::TOKEN, env::THREAD] {
         command.env_remove(name);

@@ -10,7 +10,7 @@ use super::{
 use crate::{
     asks, background, designs,
     error::Result,
-    limits,
+    guide, limits,
     messages::{self, Place},
     mochis, processes,
     providers::models,
@@ -78,9 +78,10 @@ pub struct Run {
     /// What it is busy with, and since when.
     phase: Option<(Phase, Time)>,
     resume_at: Option<String>,
-    /// Whether a call just ended and no other runs: this is when an agent takes what is added to its turn.
+    /// The call that just ended while no other runs, as the clients name it: this is when an agent takes what is added
+    /// to its turn.
     #[serde(skip)]
-    pub between: bool,
+    pub between: Option<String>,
 }
 
 fn hash(env: &Env) -> String {
@@ -159,7 +160,7 @@ impl Run {
             unsure: String::new(),
             seen: Time::now(),
             turn: None,
-            between: false,
+            between: None,
             interrupted: false,
             background: vec![],
             writing: None,
@@ -233,6 +234,7 @@ impl Run {
                 self.put(tx, place, &part.0)?;
                 if let Part::Compaction { .. } = part.0 {
                     mochis::compacted(tx, self.thread)?;
+                    guide::compacted(tx, self.thread)?;
                 }
             }
             Event::Ask(ask) => {
@@ -447,7 +449,8 @@ impl Run {
         let writing = self.writing(tx)?;
         writing.unseen.remove(&id);
         writing.calls.insert(id, Call::new(place, since, runs.then_some(tool)));
-        self.between = !runs && writing.calls.values().all(|call| call.running.is_none());
+        let ended = !runs && writing.calls.values().all(|call| call.running.is_none());
+        self.between = ended.then(|| format!("{}:{}", writing.id, place.index));
         Ok(())
     }
 

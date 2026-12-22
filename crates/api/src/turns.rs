@@ -334,6 +334,7 @@ pub struct Cancelled {
 events! {
     Started = "turn.started", |event| Watchers(event.0.thread_id), DEVICE;
     Finished = "turn.finished", |_| Everyone, DEVICE;
+    ToolCompleted = "turn.toolCompleted", |event| Watchers(event.thread_id), DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -341,3 +342,13 @@ pub struct Started(pub Turn);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Finished(pub Turn);
+
+/// A call ended and no other runs. What is typed after it is not said together with what was typed before.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCompleted {
+    pub thread_id: ThreadId,
+    pub turn_id: TurnId,
+    /// The message and the part of that call: `msg_x:3`.
+    pub boundary: String,
+}

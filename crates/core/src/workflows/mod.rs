@@ -12,6 +12,7 @@ mod control;
 mod launch;
 mod notices;
 mod plan;
+mod templates;
 mod values;
 
 pub use notices::GUIDE;
@@ -32,8 +33,8 @@ use api::{
     turns::{Operation, Turn, TurnStatus, Usage},
     workflows::{
         Accepted, Changed, Check, CheckParams, Checked, Control, Edit, EditParams, Extend, ExtendParams, Get,
-        GetParams, LaunchedBy, List, ListParams, Output, OutputParams, Plan, Run, RunStatus, Start, StartParams, Step,
-        StepStatus,
+        GetParams, LaunchedBy, List, ListParams, ListTemplates, Output, OutputParams, Plan, RemoveTemplate, Run,
+        RunStatus, SaveTemplate, Start, StartParams, Step, StepStatus,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,9 @@ pub fn routes(routes: &mut Routes) {
         begun(ctx.app, asked.thread_id, &asked.run_id).await
     });
     routes.write::<Output>(output);
+    routes.read::<ListTemplates>(templates::list);
+    routes.write::<SaveTemplate>(templates::save);
+    routes.write::<RemoveTemplate>(templates::remove);
 }
 
 impl Row for Run {

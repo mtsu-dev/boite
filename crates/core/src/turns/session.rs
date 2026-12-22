@@ -13,7 +13,7 @@ use super::{
     stop_all,
 };
 use crate::{
-    App, accounts, agent, attachments, background, context, drafts,
+    App, accounts, agent, attachments, background, drafts,
     error::{Error, Result, log},
     guide, mcp, memory,
     providers::updates,
@@ -28,7 +28,7 @@ use api::{
     ThreadId,
     accounts::Account,
     threads::{BackgroundEnd, Thread},
-    turns::TurnStatus,
+    turns::{ToolCompleted, TurnStatus},
 };
 use bytes::{Buf, Bytes, BytesMut};
 use futures_util::FutureExt;
@@ -170,7 +170,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let turn = active(db, thread.id)?.into_iter().next();
     let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
     let account = db.get::<Account>(execution.account_id)?;
-    let (private, guide) = (thread.is_private(), guide::instructions(db, &thread)?);
+    let (private, instructions) = (thread.is_private(), guide::instructions(app, db, &thread)?);
     let servers = mcp::entries(app, db, &thread)?;
     let session = Session {
         cwd: thread.cwd,
@@ -180,7 +180,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         permission_mode: execution.permission_mode,
         resume: thread.session_id,
         resume_at: thread.session_resume_at,
-        instructions: context::instructions(thread.context_mode.as_ref(), guide),
+        instructions,
         private,
         context: thread.context_mode,
         servers,
@@ -466,10 +466,13 @@ impl Agent {
         let (saved, stdin) = app.write(|tx| {
             let Out { events, stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
-            if take(&mut run.between)
-                && let Some(turn) = run.turn.filter(|_| codec.steers() && !run.interrupted)
+            if let Some(boundary) = run.between.take()
+                && let Some(turn_id) = run.turn
             {
-                drafts::join(tx, turn)?;
+                tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
+                if codec.steers() && !run.interrupted {
+                    drafts::join(tx, turn_id)?;
+                }
             }
             run.written += stdin.len() as u64;
             run.unsure += &stdin;

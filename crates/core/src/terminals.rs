@@ -8,14 +8,16 @@ pub use run::spec as command;
 
 use crate::{
     App,
+    accounts::logins,
     error::{Error, Result, refuse},
     hub::ClientId,
     router::{Ctx, Routes},
     secrets::mask::Mask,
-    store::{Row, Tx, View},
+    store::{Db, Row, Tx, View},
 };
 use api::{
     Audience, DONE, Done, ThreadId,
+    accounts::SignInTerminalParams,
     terminals::{
         Close, Exited, History, HistoryAnswer, List, ListParams, Open, OpenParams, Printed, Resize, Shell, Terminal,
         TerminalId, TerminalParams, TerminalState, WindowsPty, Write,
@@ -75,6 +77,8 @@ struct Running {
     /// The journal knows where its history is.
     placed: bool,
     closing: bool,
+    /// Nobody wants what it was for any more.
+    cancelled: bool,
 }
 
 enum Ask {
@@ -89,7 +93,8 @@ enum Ask {
 struct Saved {
     #[serde(flatten)]
     terminal: Terminal,
-    thread_id: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<ThreadId>,
     child: ChildId,
     shell: Shell,
     /// The file it keeps its commands in, once it said so.
@@ -133,25 +138,44 @@ fn size(cols: u16, rows: u16) -> Result<Size> {
     Ok(Size { cols, rows })
 }
 
-/// Attaches a client to a shell, which is started when it does not run.
 fn open(app: &'static App, client: ClientId, asked: &OpenParams) -> Result<()> {
-    let id = named(asked)?;
     let size = size(asked.cols, asked.rows)?;
+    attach(app, client, named(asked)?, size, || {
+        let (spec, shell) = shell::spec(app, size)?;
+        Ok((Spec { cwd: app.read(|view| place(view, asked.thread_id))?, ..spec }, shell))
+    })
+}
+
+/// Attaches a client to the shell an account signs in from.
+pub fn sign_in(app: &'static App, client: ClientId, asked: &SignInTerminalParams) -> Result<()> {
+    let size = size(asked.cols, asked.rows)?;
+    attach(app, client, TerminalId::SignIn(asked.account_id), size, || {
+        let (first, env, cwd) = logins::in_terminal(app, asked.account_id)?;
+        let (mut spec, shell) = shell::after(app, size, first)?;
+        spec.env.extend(env);
+        Ok((Spec { cwd, ..spec }, shell))
+    })
+}
+
+/// Attaches a client to a shell, which is started when it does not run.
+fn attach(
+    app: &'static App,
+    client: ClientId,
+    id: TerminalId,
+    size: Size,
+    start: impl FnOnce() -> Result<(Spec, Shell)>,
+) -> Result<()> {
     let mut shells = app.terminals.shells.lock();
     match shells.get(&id) {
         Some(shell) if shell.closing => refuse!("This terminal is still closing. Open it again in a moment."),
         Some(shell) => drop(shell.asks.send(Ask::Resize(size))),
         None => {
-            let (spec, shell) = shell::spec(app, size)?;
+            let (spec, shell) = start()?;
             let child = Host::new_child()?;
             // The journal knows the shell before there is one, so no core can lose sight of it.
-            let cwd = app.write(|tx| {
-                let cwd = place(tx, id.thread)?;
-                let terminal = Terminal { id, terminal_id: id.key(), cwd: cwd.clone() };
-                tx.put(&Saved { terminal, thread_id: id.thread, child, shell, history: None })?;
-                Ok(cwd)
-            })?;
-            let child = app.host.spawn(child, Spec { cwd, ..spec });
+            let terminal = Terminal { id, terminal_id: id.key(), cwd: spec.cwd.clone() };
+            app.write(|tx| tx.put(&Saved { terminal, thread_id: id.thread(), child, shell, history: None }))?;
+            let child = app.host.spawn(child, spec);
             shells.insert(id, follow(app, id, child));
         }
     }
@@ -160,8 +184,8 @@ fn open(app: &'static App, client: ClientId, asked: &OpenParams) -> Result<()> {
 }
 
 /// Where the shells of a conversation start.
-fn place(tx: &Tx, thread: ThreadId) -> Result<String> {
-    let thread = tx.get::<Thread>(thread)?;
+fn place(db: &Db, thread: ThreadId) -> Result<String> {
+    let thread = db.get::<Thread>(thread)?;
     if thread.archived {
         refuse!("This conversation is archived. Restore it to use its terminals.");
     }
@@ -171,7 +195,7 @@ fn place(tx: &Tx, thread: ThreadId) -> Result<String> {
     Ok(thread.cwd)
 }
 
-fn state(view: &View, id: TerminalId) -> Result<TerminalState> {
+pub fn state(view: &View, id: TerminalId) -> Result<TerminalState> {
     // The shell before the view was taken is the same one, or it is gone.
     let Saved { terminal, shell, .. } = view.get(id)?;
     let shells = view.app.terminals.shells.lock();
@@ -213,12 +237,15 @@ fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
         if let Err(error) = app.write(|tx| tx.remove::<Saved>(id)) {
             crate::error::log!("{id}: could not be forgotten: {error:?}");
         }
-        shells.remove(&id);
+        let cancelled = shells.remove(&id).is_some_and(|shell| shell.cancelled);
         app.hub.lock().emit(&Exited { id, exit_code });
         drop(shells);
+        if let TerminalId::SignIn(account) = id {
+            logins::left_terminal(app, account, cancelled);
+        }
         app.providers.ended.notify_waiters();
     });
-    Running { asks, screen: String::new(), printed: 0, placed: false, closing: false }
+    Running { asks, screen: String::new(), printed: 0, placed: false, closing: false, cancelled: false }
 }
 
 /// Passes on what a shell prints and what is typed, until it ends.
@@ -298,6 +325,20 @@ fn print(app: &'static App, id: TerminalId, data: &str, end: u64) {
 }
 
 async fn close(Ctx { app, client, .. }: Ctx, TerminalParams { id }: TerminalParams) -> Result<Done> {
+    // Whoever closes it is not told that it ended.
+    app.hub.lock().unwatch(client, Audience::Terminal(id));
+    end(app, id).await
+}
+
+/// Ends the shell of a sign-in that nobody wants any more, if it runs, and waits until it is over.
+pub async fn cancel(app: &App, id: TerminalId) -> Result<Done> {
+    if let Some(shell) = app.terminals.shells.lock().get_mut(&id) {
+        shell.cancelled = true;
+    }
+    end(app, id).await
+}
+
+async fn end(app: &App, id: TerminalId) -> Result<Done> {
     let ends = {
         let mut shells = app.terminals.shells.lock();
         let Some(shell) = shells.get_mut(&id) else { return Ok(DONE) };
@@ -305,8 +346,6 @@ async fn close(Ctx { app, client, .. }: Ctx, TerminalParams { id }: TerminalPara
         let _ = shell.asks.send(Ask::Close);
         shell.asks.clone()
     };
-    // Whoever closes it is not told that it ended.
-    app.hub.lock().unwatch(client, Audience::Terminal(id));
     if timeout(Duration::from_secs(5), ends.closed()).await.is_err() {
         refuse!("The terminal does not end.");
     }
@@ -317,7 +356,7 @@ async fn close(Ctx { app, client, .. }: Ctx, TerminalParams { id }: TerminalPara
 pub fn close_all(tx: &mut Tx, thread: ThreadId) {
     tx.then(move |app| {
         app.terminals.runs.stop_all(thread);
-        for (_, shell) in app.terminals.shells.lock().iter_mut().filter(|(id, _)| id.thread == thread) {
+        for (_, shell) in app.terminals.shells.lock().iter_mut().filter(|(id, _)| id.thread() == Some(thread)) {
             shell.closing = true;
             let _ = shell.asks.send(Ask::Close);
         }

@@ -73,6 +73,11 @@ pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(from, to)
 }
 
+/// A file that is another one, elsewhere.
+pub fn link_file(from: &Path, to: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(from, to)
+}
+
 /// Makes `link` another folder. Whoever looks finds the one or the other.
 pub fn turn_link(link: &Path, to: &Path) -> io::Result<()> {
     let next = link.with_extension("next");

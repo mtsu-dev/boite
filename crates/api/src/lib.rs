@@ -81,6 +81,7 @@ pub mod trash;
 pub mod turns;
 pub mod update;
 pub mod usage;
+pub mod wakes;
 pub mod whips;
 pub mod workflows;
 pub mod worktrees;

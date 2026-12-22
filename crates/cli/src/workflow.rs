@@ -9,7 +9,8 @@ use api::{
     Time,
     workflows::{
         Action, Check, CheckParams, Control, ControlParams, Edit, EditParams, Extend, ExtendParams, Get, GetParams,
-        Instance, List, ListParams, Node, Output, OutputParams, Run, RunStatus, Start, StartParams, StepStatus,
+        Instance, List, ListParams, ListTemplates, Node, Output, OutputParams, Run, RunStatus, SaveTemplate,
+        SaveTemplateParams, Start, StartParams, StepStatus, Template,
     },
 };
 use serde_json::{Value, json};
@@ -117,6 +118,41 @@ pub async fn check(boite: Boite) -> Result<Said> {
 
 pub async fn run(boite: Boite) -> Result<Said> {
     let plan = plan(&boite, 0, "workflow run")?;
+    begin(boite, plan).await
+}
+
+/// Runs a plan that was kept.
+pub async fn start(boite: Boite) -> Result<Said> {
+    let name = boite.rest(0, "the name of a template: boite workflow templates lists them")?;
+    let all = kept(&boite).await?;
+    let is = |one: &&Template| one.id == name || one.name.to_lowercase() == name.to_lowercase();
+    let template = all.iter().find(is);
+    let template = template.with_context(|| format!("no template {name:?}; boite workflow templates lists them"))?;
+    begin(boite, json!(template.plan)).await
+}
+
+async fn kept(boite: &Boite) -> Result<Vec<Template>> {
+    boite.call::<ListTemplates>(ListParams { thread_id: boite.thread()? }).await
+}
+
+pub async fn templates(boite: Boite) -> Result<Said> {
+    boite.no_more_than(0)?;
+    let all = kept(&boite).await?;
+    if all.is_empty() {
+        return Said::new(["templates: none".into()], &all);
+    }
+    let line = |Template { id, name, plan, .. }: &Template| format!("{id} {name:?} {} steps", plan.steps.len());
+    Said::new(all.iter().map(line), &all)
+}
+
+pub async fn save(boite: Boite) -> Result<Said> {
+    let (name, plan) = (boite.word(0, "a name for the plan")?.into(), plan(&boite, 1, "workflow save")?);
+    let asked = SaveTemplateParams { thread_id: boite.thread()?, name, plan, template_id: None };
+    let template = boite.call::<SaveTemplate>(asked).await?;
+    Said::new([format!("template: {}", template.id), format!("name: {}", template.name)], &template)
+}
+
+async fn begin(boite: Boite, plan: Value) -> Result<Said> {
     let asked = StartParams { thread_id: boite.thread()?, plan, request_id: request(&boite) };
     let run = boite.call::<Start>(asked).await?;
     let mut lines = lines(&run);

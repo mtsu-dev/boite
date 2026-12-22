@@ -28,6 +28,18 @@ use tokio::{
 /// Longer than anything here takes, even on a machine that does ten other things.
 pub const PATIENCE: Duration = Duration::from_secs(90);
 
+/// What would lead a core to the real folders of whoever runs the tests, where it writes links.
+const PROFILES: [&str; 8] = [
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "GEMINI_HOME",
+    "GROK_HOME",
+    "PI_CODING_AGENT_DIR",
+    "VIBE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+];
+
 /// A folder that goes with the test.
 pub struct Folder(PathBuf);
 
@@ -138,7 +150,7 @@ impl Core {
     async fn run(mut command: Command, folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
         let home = folder.path().join("home");
         fs::create_dir_all(&home).unwrap();
-        for name in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+        for name in PROFILES {
             command.env_remove(name);
         }
         let mut process = command

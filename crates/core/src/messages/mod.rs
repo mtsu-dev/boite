@@ -11,7 +11,7 @@ pub use history::so_far;
 pub use moves::{copy_through, move_from, remove_all};
 
 use crate::{
-    attachments,
+    attachments, brain,
     error::{Error, Result},
     goals, letters, origin,
     router::Routes,
@@ -282,6 +282,7 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
         text = goals::told(own, &text);
     }
     let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
+    text = brain::expand(tx, head.thread_id, text)?;
     // A command of the agent has to come first.
     if !text.starts_with('/') {
         text = origin::note(tx, message, is_new)? + &text;

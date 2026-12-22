@@ -29,7 +29,7 @@ use tokio::{
     process::Command,
 };
 use windows_sys::Win32::{
-    Foundation::{HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation},
+    Foundation::{ERROR_PRIVILEGE_NOT_HELD, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation},
     Security::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         SECURITY_ATTRIBUTES,
@@ -71,6 +71,18 @@ pub fn link_folder(from: &Path, to: &Path) -> io::Result<()> {
     command.args(["/d", "/c", "mklink", "/J"]).arg(to).arg(from).creation_flags(CREATE_NO_WINDOW);
     let made = command.stdin(Stdio::null()).output()?;
     if made.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&made.stderr))) }
+}
+
+/// A file that is another one, elsewhere. Windows lets only an administrator do it, or a machine for developers.
+pub fn link_file(from: &Path, to: &Path) -> io::Result<()> {
+    std::os::windows::fs::symlink_file(from, to).map_err(|error| match error.raw_os_error() {
+        Some(code) if code == ERROR_PRIVILEGE_NOT_HELD as i32 => io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Windows refused a file symlink. Press Win+R, open ms-settings:developers, enable Developer Mode, then \
+             retry in Boite.",
+        ),
+        _ => error,
+    })
 }
 
 /// Makes `link` another folder. For a moment there is none, for Windows renames nothing over a junction.

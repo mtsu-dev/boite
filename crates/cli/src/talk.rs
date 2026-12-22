@@ -110,7 +110,8 @@ pub async fn model(boite: Boite) -> Result<Said> {
     let Some(source) = boite.agent else { bail!("thread model is for an agent: the owner picks a model in the app") };
     let params = json!({
         "threadId": source, "target": boite.args.text("--thread"), "model": boite.args.words.first(),
-        "effort": boite.args.text("--effort"), "now": boite.args.has("--now").then_some(true),
+        "account": boite.args.text("--account"), "effort": boite.args.text("--effort"),
+        "now": boite.args.has("--now").then_some(true),
     });
     let set = boite.call::<SetModel>(serde_json::from_value(params)?).await?;
     let or = |value: &Option<String>, other: &str| value.clone().unwrap_or_else(|| other.into());
@@ -126,9 +127,10 @@ pub async fn model(boite: Boite) -> Result<Said> {
 }
 
 fn applies(set: &ModelSet, source: ThreadId) -> String {
+    // Of the agent it has now, which may not be the one it goes to.
     let old = set.running.as_ref().map(|pick| {
         let (model, effort) = (pick.model.as_deref().unwrap_or("default"), pick.effort.as_deref().unwrap_or("default"));
-        format!("{}/{model} ({effort} effort)", set.provider_id)
+        format!("{model} ({effort} effort)")
     });
     match (set.when, &old) {
         (Applies::Current, _) => "current".into(),

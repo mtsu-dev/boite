@@ -215,7 +215,9 @@ says what and how many.
   loop is paused, the routines of a mochi are off, and so are the MCP servers and the ways of outside agents to a
   mochi, queued prompts wait for a person, and a letter that was on its way has expired.
 - What opens the machine to others, shares something or updates what both have
-  stays off (`HELD`), and the log names it.
+  stays off (`HELD`), and the log names it. The folder of a person's rules comes
+  in at work, but writes no link into the profiles of the agents, and pulls
+  nothing by itself, before the person says so here.
 - What does not come: deleted conversations, the letters of agents
   outside a team, watches of pull requests, contacts,
   where a device gets its notifications, and incognito conversations.
@@ -447,8 +449,13 @@ serves is read, and nothing is served yet.
 - `keybindings.json` has the keys that differ. It is read whenever somebody asks,
   and `Changes` of the host says when the person edits it. What makes no sense in
   it is told and left there.
-- `brain.rs` says what every agent is told beside its task. A folder of
-  instructions is refused until this core can read one.
+- `brain/` reads the folder of rules and skills a person shares with every agent
+  ([brain](brain.md)). It is read again for each prompt, so an edit counts from
+  the next one. An agent whose protocol has no place for instructions reads them
+  ahead of its first prompt, and again when they change (`guide.rs`).
+- What is written into the profiles of the agents, for what runs outside Boite,
+  waits for the person to turn it on. A file that was there is moved beside
+  itself first, and comes back when the link goes (`brain/links.rs`).
 - `announcements.rs` reads one public file at most every six hours, while a client
   is there to show it.
 

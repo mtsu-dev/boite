@@ -3,6 +3,7 @@
 
 mod done;
 mod model;
+mod projects;
 mod start;
 
 pub use done::{ended, read};
@@ -19,8 +20,8 @@ use agents::Env;
 use api::{
     ThreadId,
     agent::{
-        Finish, InboxRow, Known, OwnParams, Place, Projects, Reading, SetModel, SpawnThread, State, StateParams,
-        Version, Where, env,
+        AddProject, Categories, Finish, InboxRow, OwnParams, Place, Projects, Reading, SetModel, SpawnThread, State,
+        StateParams, Version, Where, env,
     },
     projects::Project,
     threads::{Thread, ThreadStatus},
@@ -29,7 +30,9 @@ use std::env::{consts, join_paths, split_paths, var_os};
 
 pub fn routes(routes: &mut Routes) {
     routes.read::<Where>(place);
-    routes.read::<Projects>(projects);
+    routes.read::<Projects>(projects::list);
+    routes.call::<AddProject, _>(projects::add);
+    routes.write::<Categories>(projects::categories);
     routes.read::<State>(state);
     routes.write::<Finish>(done::done);
     routes.call::<SpawnThread, _>(start::start);
@@ -65,20 +68,6 @@ fn place(view: &View, OwnParams { thread_id }: OwnParams) -> Result<Place> {
         provider_id: thread.provider_id,
         model: thread.model.unwrap_or_else(|| "default".into()),
     })
-}
-
-fn projects(view: &View, OwnParams { thread_id }: OwnParams) -> Result<Vec<Known>> {
-    let own = view.get::<Thread>(thread_id)?.project_id;
-    let known = |Project { id, name, path, repository, .. }| Known {
-        id,
-        name,
-        path,
-        repository,
-        drafts: false,
-        current: Some(id) == own,
-    };
-    let kept = view.rows::<Project>("WHERE NOT coalesce(data ->> 'archived', 0) ORDER BY rowid", [])?;
-    Ok(kept.into_iter().map(known).collect())
 }
 
 fn state(view: &View, StateParams { domain, .. }: StateParams) -> Result<Reading> {

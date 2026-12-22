@@ -4,7 +4,7 @@ use super::{Mochi, household, pass, pictures, put_household, routines, settings,
 use crate::{
     error::{Error, Result, refuse},
     providers::models,
-    store::Tx,
+    store::{Db, Tx},
     team, threads, turns,
 };
 use api::{
@@ -265,17 +265,17 @@ pub fn rewrite(tx: &mut Tx, mut mochi: Mochi, own: Draft, config: Option<Config>
 }
 
 /// Whether one may run on a model: its account is granted, and its settings list it.
-pub fn allows(tx: &Tx, mochi: &Mochi, config: &Config, to: &Selection) -> Result<bool> {
+pub fn allows(db: &Db, mochi: &Mochi, config: &Config, to: &Selection) -> Result<bool> {
     // A route names no model as an empty one.
     let model = to.model.as_deref().or(config.default_route.model.as_deref()).unwrap_or_default();
     let same = |route: &api::team::Profile| {
         route.provider_id == to.provider_id && route.account_id == to.account_id && route.model == model
     };
-    Ok(is_granted(tx, mochi.profile.id, to)? && config.allowed_routes.iter().any(same))
+    Ok(is_granted(db, mochi.profile.id, to)? && config.allowed_routes.iter().any(same))
 }
 
-pub fn is_granted(tx: &Tx, mochi: MochiId, to: &Selection) -> Result<bool> {
-    let grants = household(tx)?.grants;
+pub fn is_granted(db: &Db, mochi: MochiId, to: &Selection) -> Result<bool> {
+    let grants = household(db)?.grants;
     let of_account = grants.into_iter().find(|grant| grant.account_id == to.account_id);
     Ok(of_account.and_then(|grant| grant.agent_ids).is_none_or(|ids| ids.contains(&mochi)))
 }
@@ -285,20 +285,25 @@ pub fn check_pick(tx: &Tx, asked: &UpdateParams) -> Result<()> {
     if asked.account_id.is_none() && asked.model.is_none() {
         return Ok(());
     }
-    let Some(mochi) = super::of_thread(tx, asked.thread_id)? else { return Ok(()) };
     let thread = tx.get::<Thread>(asked.thread_id)?;
     let account = tx.get::<Account>(asked.account_id.unwrap_or(thread.account_id))?;
-    let to = Selection {
-        provider_id: account.provider_id,
-        account_id: account.id,
-        model: asked.model.clone().unwrap_or(thread.model),
-        ..mochi.profile.own.selection.clone()
-    };
-    if !allows(tx, &mochi, &mochi.config(), &to)? {
-        let name = mochi.name();
+    if !may_run(tx, thread.id, &account, asked.model.clone().unwrap_or(thread.model))? {
+        let name = super::of_thread(tx, thread.id)?.map(|mochi| mochi.name().to_string()).unwrap_or_default();
         refuse!("model: {name} runs only on the models its settings allow; change its model in its settings");
     }
     Ok(())
+}
+
+/// Whether a conversation may run on a model of an account. Only that of a mochi has limits.
+pub fn may_run(db: &Db, thread: ThreadId, account: &Account, model: Option<String>) -> Result<bool> {
+    let Some(mochi) = super::of_thread(db, thread)? else { return Ok(true) };
+    let to = Selection {
+        provider_id: account.provider_id.clone(),
+        account_id: account.id,
+        model,
+        ..mochi.profile.own.selection.clone()
+    };
+    allows(db, &mochi, &mochi.config(), &to)
 }
 
 pub fn configure(tx: &mut Tx, asked: ConfigureParams) -> Result<Profile> {

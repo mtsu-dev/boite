@@ -1,0 +1,280 @@
+//! What the folder holds: a few files of instructions, then the skills and the plugins below a few others. They are read,
+//! and nothing in there is ever run.
+
+use crate::error::{Error, Result, refuse};
+use anyhow::{Context, bail, ensure};
+use api::brain::{Entry, Kind};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// The bytes of one file, the files, the folders, and how far below their catalog these are read.
+const LARGEST: u64 = 64 * 1024;
+const MOST: usize = 500;
+const FOLDERS: usize = 2000;
+const DEEPEST: usize = 6;
+/// All that an agent is told of it, in bytes.
+const LONGEST: usize = 128 * 1024;
+const NAME: usize = 200;
+const DESCRIPTION: usize = 2000;
+
+pub const AGENTS: &str = "AGENTS.md";
+/// With the only agent that reads it, when it is not for all.
+const INSTRUCTIONS: [(&str, Option<&str>); 4] =
+    [(AGENTS, None), (".agents/AGENTS.md", None), ("CLAUDE.md", Some("claude")), ("GEMINI.md", Some("antigravity"))];
+const CATALOGS: [&str; 7] =
+    ["skills", ".agents/skills", ".claude/skills", ".codex/skills", "plugins", ".claude/plugins", ".codex/plugins"];
+const PLUGINS: [&str; 2] = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"];
+const SKIPPED: [&str; 5] = [".git", "node_modules", ".secrets", ".claude-plugin", ".codex-plugin"];
+const OUTSIDE: &str = "link points outside the brain folder";
+
+pub struct Folder {
+    pub root: PathBuf,
+    /// The same without its links, to tell what is in it.
+    real: PathBuf,
+    /// Each file, with what it says below its heading.
+    pub all: Vec<(Entry, String)>,
+    pub problems: Vec<String>,
+    seen: HashSet<PathBuf>,
+}
+
+impl Folder {
+    pub fn read(root: &str) -> Result<Self> {
+        let real = match fs::canonicalize(root) {
+            Ok(real) if real.is_dir() => real,
+            _ => refuse!("{root}: the folder of your instructions cannot be read. Choose it again in the settings."),
+        };
+        let mut folder = Self { root: root.into(), real, all: vec![], problems: vec![], seen: HashSet::new() };
+        for (file, _) in INSTRUCTIONS {
+            folder.add(Kind::Instructions, &folder.root.join(file));
+        }
+        for catalog in CATALOGS {
+            folder.walk(&folder.root.join(catalog), 0);
+        }
+        if folder.is_full() {
+            folder.problems.push(format!("Brain inventory reached {MOST} entries; some entries may be missing"));
+        }
+        Ok(folder)
+    }
+
+    /// What an agent is told of it, without the skills it finds by itself in `known`.
+    pub fn told(&self, provider: &str, known: &HashSet<PathBuf>) -> Result<String> {
+        let (mut blocks, mut skills) = (vec![], vec![]);
+        for (entry, text) in &self.all {
+            let whose = INSTRUCTIONS.iter().find(|(file, _)| *file == entry.path).and_then(|(_, whose)| *whose);
+            match entry.kind {
+                Kind::Instructions if whose.is_none_or(|whose| whose == provider) => {
+                    // Or the agent would work without a rule, and nobody would know.
+                    if let Some(error) = &entry.error {
+                        return Err(Error::Refused(error.clone()));
+                    }
+                    blocks.push(format!("Instructions from {}:\n{text}", entry.path));
+                }
+                Kind::Skill if entry.error.is_none() && entry.disable_model_invocation != Some(true) => {
+                    let file = self.root.join(&entry.path);
+                    if !file.canonicalize().is_ok_and(|file| known.contains(&file)) {
+                        skills.push(format!("{}: {}\nFile: {}", entry.name, entry.description, file.display()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !skills.is_empty() {
+            let skills = skills.join("\n");
+            blocks.push(format!("Available skills. Read the named SKILL.md before using a skill.\n{skills}"));
+        }
+        if blocks.is_empty() {
+            return Ok(String::new());
+        }
+        let text = format!(
+            "\nShared agent brain: {}. The instructions below apply to every turn of this session. Project \
+             instructions still apply.\n\n{}\n",
+            self.root.display(),
+            blocks.join("\n\n")
+        );
+        if text.len() > LONGEST {
+            refuse!("Brain instructions and skill catalog exceed {LONGEST} bytes; reduce the entry files or catalog");
+        }
+        Ok(text)
+    }
+
+    /// Where its skills are, by the name of their folder.
+    pub fn skills(&self) -> BTreeMap<String, PathBuf> {
+        let mut skills = BTreeMap::new();
+        for (entry, _) in self.all.iter().filter(|(entry, _)| entry.kind == Kind::Skill && entry.error.is_none()) {
+            let folder = self.root.join(&entry.path).parent().map(Path::to_path_buf).unwrap_or_default();
+            skills.entry(name(&folder)).or_insert(folder);
+        }
+        skills
+    }
+
+    /// The skills that only a person calls.
+    pub fn called(&self) -> impl Iterator<Item = &(Entry, String)> {
+        self.all.iter().filter(|(entry, _)| entry.error.is_none() && entry.disable_model_invocation == Some(true))
+    }
+
+    fn is_full(&self) -> bool {
+        self.all.len() >= MOST || self.seen.len() >= FOLDERS
+    }
+
+    fn walk(&mut self, folder: &Path, depth: usize) {
+        let Ok(real) = folder.canonicalize() else { return };
+        if !real.starts_with(&self.real) {
+            return self.problems.push(format!("{}: {OUTSIDE}", folder.display()));
+        }
+        if self.is_full() || !real.is_dir() || !self.seen.insert(real) {
+            return;
+        }
+        for file in PLUGINS {
+            self.add(Kind::Plugin, &folder.join(file));
+        }
+        // What is below a skill is its own: its scripts, its examples.
+        if self.add(Kind::Skill, &folder.join("SKILL.md")) {
+            return;
+        }
+        let inside = match fs::read_dir(folder) {
+            Ok(inside) => inside.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_file())),
+            Err(error) => return self.problems.push(format!("{}: {error}", folder.display())),
+        };
+        let mut inside: Vec<_> = inside.map(|entry| entry.path()).collect();
+        inside.retain(|folder| !SKIPPED.contains(&&*name(folder)));
+        inside.sort();
+        if depth == DEEPEST && !inside.is_empty() {
+            return self.problems.push(format!("{}: inventory depth limit reached", folder.display()));
+        }
+        inside.iter().for_each(|folder| self.walk(folder, depth + 1));
+    }
+
+    /// Whether there is such a file. One that cannot be read says why.
+    fn add(&mut self, kind: Kind, file: &Path) -> bool {
+        if fs::symlink_metadata(file).is_err() {
+            return false;
+        }
+        let path = file.strip_prefix(&self.root).unwrap_or(file).to_string_lossy().replace('\\', "/");
+        let named = if kind == Kind::Skill { file.parent().unwrap_or(file) } else { file };
+        let mut entry = Entry {
+            kind,
+            name: name(named),
+            description: String::new(),
+            error: None,
+            disable_model_invocation: None,
+            path,
+        };
+        let text = self.text(file).and_then(|text| describe(&mut entry, text)).unwrap_or_else(|error| {
+            entry.error = Some(format!("{}: {error}", entry.path));
+            String::new()
+        });
+        self.all.push((entry, text));
+        true
+    }
+
+    fn text(&self, file: &Path) -> anyhow::Result<String> {
+        let real = file.canonicalize()?;
+        ensure!(real.starts_with(&self.real), OUTSIDE);
+        let about = fs::metadata(&real)?;
+        ensure!(about.is_file() && about.len() <= LARGEST, "expected a file of at most {LARGEST} bytes");
+        Ok(String::from_utf8_lossy(&fs::read(&real)?).into_owned())
+    }
+}
+
+fn name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// Reads what a file says of itself, and gives the rest of it.
+fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
+    let (values, body) = match entry.kind {
+        Kind::Instructions => return Ok(text),
+        Kind::Plugin => {
+            let about: Value = serde_json::from_str(&text)?;
+            let value = |name: &str| Some((name.to_string(), about[name].as_str()?.to_string()));
+            (["name", "description"].iter().filter_map(|name| value(name)).collect(), String::new())
+        }
+        Kind::Skill => heading(&text).context("expected YAML frontmatter with name and description")?,
+    };
+    let value = |name: &str| values.get(name).map(|value| value.trim()).filter(|value| !value.is_empty());
+    let named = value("name").context("name must be a nonempty string")?;
+    let description = value("description");
+    ensure!(entry.kind == Kind::Plugin || description.is_some(), "description must be a nonempty string");
+    entry.disable_model_invocation = match value("disable-model-invocation") {
+        None => None,
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(_) => bail!("disable-model-invocation must be a boolean"),
+    };
+    let named = if entry.disable_model_invocation == Some(true) { named.trim_start_matches('/') } else { named };
+    if entry.disable_model_invocation == Some(true) && (named.is_empty() || named.contains(char::is_whitespace)) {
+        bail!("manual skill name must be a nonempty command token without whitespace");
+    }
+    entry.name = named.chars().take(NAME).collect();
+    entry.description = description.unwrap_or_default().chars().take(DESCRIPTION).collect();
+    Ok(body)
+}
+
+/// The `name: value` lines between the two `---` at the top of a text, and what follows them. It knows the few ways that
+/// YAML has to write a text, each of which comes out as one line.
+fn heading(text: &str) -> Option<(BTreeMap<String, String>, String)> {
+    let mut lines = text.split_inclusive('\n');
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    let mut values = BTreeMap::<String, String>::new();
+    let mut last = String::new();
+    for line in lines.by_ref() {
+        if line.trim_end() == "---" {
+            let values = values.into_iter().map(|(name, value)| (name, plain(&value))).collect();
+            return Some((values, lines.collect()));
+        }
+        match line.split_once(':').filter(|_| !line.starts_with([' ', '\t', '#', '-'])) {
+            Some((name, value)) => {
+                last = name.trim().into();
+                values.insert(last.clone(), value.trim().into());
+            }
+            None if line.trim().is_empty() => {}
+            None => values.entry(last.clone()).or_default().extend([" ", line.trim()]),
+        }
+    }
+    None
+}
+
+fn plain(value: &str) -> String {
+    let value = value.trim();
+    let is_quoted = |quote| value.len() > 1 && value.starts_with(quote) && value.ends_with(quote);
+    if is_quoted('"') {
+        return serde_json::from_str(value).unwrap_or_else(|_| value[1..value.len() - 1].into());
+    }
+    if is_quoted('\'') {
+        return value[1..value.len() - 1].replace("''", "'");
+    }
+    // `>-` and its like announce a text of several lines.
+    let (first, rest) = value.split_once(' ').unwrap_or((value, ""));
+    let is_mark = first.starts_with(['>', '|']) && first[1..].chars().all(|mark| "+-123456789".contains(mark));
+    if is_mark { rest.trim() } else { value }.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::heading;
+
+    #[test]
+    fn a_heading_is_read_as_people_write_it() {
+        for (written, expected) in [
+            ("description: Use it: often", Some("Use it: often")),
+            ("description: \"Say \\\"no\\\" # twice\"", Some("Say \"no\" # twice")),
+            ("description: 'It''s here'", Some("It's here")),
+            ("description: >-\n  One line\n  and: another\nother: x", Some("One line and: another")),
+            ("description: |\r\n  One\r\n\r\n  two\r", Some("One two")),
+            ("tools:\n- a: b\n- c", None),
+        ] {
+            let (values, body) = heading(&format!("---\nname: x\n{written}\n---\nThe rest\n---\n")).unwrap();
+            assert_eq!(values.get("description").map(String::as_str), expected, "{written}");
+            assert_eq!((&*values["name"], &*body), ("x", "The rest\n---\n"));
+        }
+        for none in ["", "# A title\n---\n", "---\nname: x\n"] {
+            assert!(heading(none).is_none(), "{none}");
+        }
+    }
+}

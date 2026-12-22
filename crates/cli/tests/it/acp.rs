@@ -5,7 +5,7 @@ use crate::{
     stage::{Line, Say, Stage},
 };
 use api::{
-    ThreadId,
+    ThreadId, brain,
     messages::{self, Decision, Document, Part, Tool, ToolStatus},
     permissions, settings, threads,
     turns::{self, TurnStatus},
@@ -382,4 +382,29 @@ async fn words_added_to_an_answer_come_after_it() {
 #[tokio::test]
 async fn opencode_2_takes_words_while_it_answers() {
     takes_more_words("opencode2").await;
+}
+
+/// It has no place for instructions of ours, so they come ahead of a prompt: once, and again when they changed.
+#[tokio::test]
+async fn it_is_told_the_rules_of_a_person_once() {
+    let says = ["One.", "Two.", "Three."].map(|text| vec![Say::Text(text)]);
+    let Some(scene) = Scene::open("opencode", says).await else { return };
+    let mut core = scene.core().await;
+    let root = scene.folder.path().join("brain");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("AGENTS.md"), "Always say please.").unwrap();
+    let path = Some(root.to_string_lossy().into_owned());
+    core.call::<brain::Configure>(brain::Config { path, enabled: true, ..brain::Config::default() }).await;
+    let thread = scene.warm(&core).await;
+    for prompt in ["first", "second", "third"] {
+        if prompt == "third" {
+            fs::write(root.join("AGENTS.md"), "Never say please.").unwrap();
+        }
+        let turn = core.prompt(thread, prompt).await.id;
+        core.finished(turn).await;
+    }
+    let asked = scene.stage.asked().iter().map(|request| request["messages"].to_string()).collect::<Vec<_>>();
+    let count = |rule: &str| asked.iter().map(|said| said.matches(rule).count()).collect::<Vec<_>>();
+    assert_eq!((count("Always say please."), count("Never say please.")), (vec![1, 1, 1], vec![0, 0, 1]));
+    core.stop().await;
 }

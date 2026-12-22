@@ -86,6 +86,7 @@ mod turns;
 pub mod update;
 mod usage;
 mod veil;
+mod wakes;
 mod web;
 mod whips;
 mod workflows;
@@ -159,6 +160,8 @@ pub struct App {
     /// Folders that hold too much to [copy](checkpoints) before every prompt.
     heavy: Mutex<HashSet<PathBuf>>,
     asides: Mutex<aside::Asides>,
+    /// One change at a time of the [folder of instructions](brain) and of what leads to it.
+    brain: tokio::sync::Mutex<()>,
     /// The agents that wait for a letter in a command.
     waiting: Mutex<Vec<talk::Waiting>>,
     /// The conversations whose [name](titles) is being written.
@@ -230,6 +233,7 @@ impl App {
             repositories: Turnstile::default(),
             heavy: Mutex::default(),
             asides: Mutex::default(),
+            brain: tokio::sync::Mutex::default(),
             waiting: Mutex::default(),
             naming: Mutex::default(),
             timers: Notify::new(),
@@ -262,6 +266,7 @@ impl App {
         resources::start(app);
         awake::start(app);
         keybindings::start(app);
+        brain::start(app).map_err(error::Error::into_anyhow)?;
         push::start(app);
         team::recover(app).map_err(error::Error::into_anyhow)?;
         group::start(app).map_err(error::Error::into_anyhow)?;
@@ -322,6 +327,7 @@ fn routes() -> Routes {
     turns::routes(&mut routes);
     update::routes(&mut routes);
     usage::routes(&mut routes);
+    wakes::routes(&mut routes);
     whips::routes(&mut routes);
     workflows::routes(&mut routes);
     worktrees::routes(&mut routes);

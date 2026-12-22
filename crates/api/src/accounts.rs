@@ -8,6 +8,7 @@ use crate::{
     gateway::{Display, EntryStatus, PoolCredit},
     none,
     settings::ProxyKind,
+    terminals::TerminalState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -175,6 +176,9 @@ methods! {
     SignInInput = "accounts.loginInput" (InputParams) -> Done, OWNER;
     CancelSignIn = "accounts.loginCancel" (Named) -> Done, OWNER;
     SignIns = "accounts.logins" (Empty) -> Vec<Login>, OWNER;
+    /// Attaches to a shell that begins with the sign-in of an agent that draws one. The account is looked at again once
+    /// the shell ends.
+    SignInTerminal = "accounts.loginTerminal" (SignInTerminalParams) -> TerminalState, OWNER;
     Quotas = "quotas.list" (QuotasParams) -> Vec<Quota>, DEVICE;
     ConfigureQuota = "quotas.configure" (ConfigureQuotaParams) -> Vec<Quota>, OWNER;
     /// The shares left at which a window of this period notifies. None at all turns it off.
@@ -233,6 +237,14 @@ pub enum ResetOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct Named {
     pub account_id: AccountId,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInTerminalParams {
+    pub account_id: AccountId,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
