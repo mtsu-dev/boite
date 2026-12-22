@@ -12,7 +12,7 @@ use crate::{
 };
 use egui::{
     AsIdSalt, Color32, Frame, Id, Key, Margin, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui,
-    UiBuilder, Vec2, WidgetInfo, epaint::RectShape, pos2, vec2,
+    UiBuilder, WidgetInfo, epaint::RectShape, pos2, vec2,
 };
 use std::{collections::HashMap, mem};
 
@@ -21,9 +21,9 @@ pub const WIDE: f32 = 920.0;
 const GUTTER: f32 = 32.0;
 const PAD: f32 = 20.0;
 const LINE: f32 = 64.0;
-const CONTROL: f32 = 36.0;
 /// What the name of a field needs beside it. With less, it goes over the field.
 const NAMED: f32 = 240.0;
+pub const CONTROL: f32 = 36.0;
 const SURE: Text = Text("Confirm: {}", "Confirmer\u{a0}: {}");
 /// The size of what names a line.
 pub const TEXT_HEAD: f32 = 15.0;
@@ -35,8 +35,8 @@ pub fn named(name: &str, text: &str) -> WidgetInfo {
     info
 }
 
-/// What is being written in the fields of a page, by their names, until it is taken.
-pub type Written = HashMap<String, String>;
+/// What is being written in the fields of a page, until it is taken.
+pub type Written = HashMap<Id, String>;
 
 pub struct Form<'a> {
     pub ui: &'a mut Ui,
@@ -73,15 +73,21 @@ pub fn page(
 }
 
 impl Form<'_> {
-    /// The title of the page, and where what it sets applies.
+    /// The title of the page, and beside it where what it sets applies.
     pub fn title(&mut self, title: &str, scope: &str) {
-        let set = self.view.set;
-        for (text, face, size, ink) in
-            [(title, Face::Title, 28.0, set.theme.foreground), (scope, Face::Text, TEXT_META, set.theme.muted)]
-        {
-            if !text.is_empty() {
-                self.words(set.text(text, Theme::text(face, size, ink), self.ui.available_width()), 0.0);
-            }
+        let (set, theme) = (self.view.set, self.view.set.theme);
+        let title = set.text(title, Theme::text(Face::Title, 28.0, theme.foreground), self.ui.available_width());
+        let after = title.size().x + 12.0;
+        let rect = self.words(title, 0.0);
+        if !scope.is_empty() {
+            let scope = set.line(scope, Theme::text(Face::Text, TEXT_META, theme.muted), rect.width() - after - 24.0);
+            let size = scope.size() + vec2(20.0, 6.0);
+            let chip = Rect::from_min_size(pos2(rect.left() + after, rect.center().y - size.y / 2.0), size);
+            let edge = Theme::hairline(theme.border);
+            self.ui.painter().rect_stroke(chip, size.y / 2.0, edge, StrokeKind::Inside);
+            let said = self.ui.interact(chip, self.ui.scope_id().with("scope"), Sense::hover());
+            said.widget_info(|| WidgetInfo::labeled(Role::Label, true, scope.text()));
+            self.ui.painter().galley(chip.min + vec2(10.0, 3.0), scope, theme.muted);
         }
         self.ui.add_space(12.0);
     }
@@ -111,7 +117,9 @@ impl Form<'_> {
         inside(&mut Form { ui, view: *view, written, orders, first: true });
         let rect = Rect::from_min_max(top, pos2(top.x + width, self.ui.cursor().top()));
         let edge = Theme::hairline(set.theme.border);
-        self.ui.painter().set(ground, RectShape::new(rect, RADIUS_LG, set.theme.card, edge, StrokeKind::Inside));
+        // White is what stands out on a light page.
+        let fill = if set.theme.is_dark() { set.theme.card } else { set.theme.surface_2 };
+        self.ui.painter().set(ground, RectShape::new(rect, RADIUS_LG, fill, edge, StrokeKind::Inside));
         self.ui.add_space(24.0);
     }
 
@@ -125,7 +133,7 @@ impl Form<'_> {
         rect.shrink2(vec2(PAD, 0.0))
     }
 
-    /// A line: its name, what it is for behind an `i`, and the room of a control this wide at its end.
+    /// A line: its name, what it is for under it, and the room of a control this wide at its end.
     pub fn line(&mut self, name: &str, about: &str, wide: f32) -> Rect {
         self.told(name, about, "", wide)
     }
@@ -135,41 +143,23 @@ impl Form<'_> {
         let (set, theme) = (self.view.set, self.view.set.theme);
         let room = self.ui.available_width() - 2.0 * PAD - wide - 60.0;
         let title = set.text(name, Theme::text(Face::Medium, TEXT_HEAD, theme.foreground), room);
+        let about = [about, under].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n");
         let under =
-            (!under.is_empty()).then(|| set.text(under, Theme::text(Face::Text, TEXT_META, theme.subtle), room));
+            (!about.is_empty()).then(|| set.text(&about, Theme::text(Face::Text, TEXT_META, theme.subtle), room));
         let tall = title.size().y + under.as_ref().map_or(0.0, |under| under.size().y + 2.0);
         let rect = self.room((tall + 24.0).max(LINE));
         let mut at = pos2(rect.left(), rect.center().y - tall / 2.0);
-        let end = at + vec2(title.size().x, title.size().y / 2.0);
-        let said = self.ui.interact(
-            Rect::from_min_size(at, title.size()),
-            self.ui.scope_id().with(("line", name)),
-            Sense::hover(),
-        );
-        said.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
-        self.ui.painter().galley(at, title.clone(), theme.foreground);
-        if !about.is_empty() {
-            self.about(end + vec2(16.0, 0.0), name, about);
-        }
-        if let Some(under) = under {
-            at.y += title.size().y + 2.0;
-            self.ui.painter().galley(at, under, theme.subtle);
+        let words = under.map(|galley| (&*about, galley, theme.subtle));
+        let title = (!name.is_empty()).then_some((name, title, theme.foreground));
+        for (text, galley, ink) in [title, words].into_iter().flatten() {
+            let id = self.ui.scope_id().with(("line", name, text));
+            let said = self.ui.interact(Rect::from_min_size(at, galley.size()), id, Sense::hover());
+            said.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+            let below = galley.size().y + 2.0;
+            self.ui.painter().galley(at, galley, ink);
+            at.y += below;
         }
         Rect::from_min_max(pos2(rect.right() - wide, rect.top()), rect.max)
-    }
-
-    /// What a line is for, under the pointer or the keyboard.
-    fn about(&self, center: egui::Pos2, name: &str, about: &str) {
-        let set = self.view.set;
-        let place = Rect::from_center_size(center, Vec2::splat(24.0));
-        let mark = press(self.ui, self.ui.scope_id().with(("about", name)), place, about, Look::Bare, set.theme);
-        let sign = set.icon(icon::INFO, 14.0, set.theme.muted);
-        self.ui.painter().galley(center - sign.size() / 2.0, sign, set.theme.muted);
-        if mark.has_focus() {
-            mark.show_tooltip_text(about);
-        } else {
-            mark.on_hover_text(about);
-        }
     }
 
     /// Lines of their own, that a person may change or only read. The id tells them from the same ones of another.
@@ -219,9 +209,9 @@ impl Form<'_> {
     /// The field itself, for who has another place for it.
     pub fn write(&mut self, place: Rect, name: &str, value: &str, look: Field) -> Option<String> {
         let theme = self.view.set.theme;
-        let id = self.ui.scope_id().with(("field", name));
+        let id = self.key(name);
         let held = self.ui.memory(|memory| memory.has_focus(id));
-        let mut text = self.written.get(name).cloned().unwrap_or_else(|| value.into());
+        let mut text = self.written.get(&id).cloned().unwrap_or_else(|| value.into());
         let edge = if held { theme.composer_focus } else { theme.edge };
         self.ui.painter().rect(place, RADIUS_MD, theme.surface_2, Theme::hairline(edge), StrokeKind::Inside);
         let middle = Theme::text(Face::Text, TEXT_BODY, theme.foreground);
@@ -239,12 +229,15 @@ impl Form<'_> {
             // The page goes on under the line, not under the field.
             self.ui.place(inside, edit.desired_width(place.width()).min_size(inside.size()).align(align))
         };
-        said.widget_info(|| named(name, if look.secret { "" } else { &text }));
+        said.widget_info(|| match look.secret {
+            true => WidgetInfo { role: Role::PasswordInput, ..named(name, "") },
+            false => named(name, &text),
+        });
         if said.changed() {
-            self.written.insert(name.into(), text);
+            self.written.insert(id, text);
         }
         let left = said.lost_focus() && !self.ui.input(|input| input.key_pressed(Key::Escape));
-        let written = said.lost_focus().then(|| self.written.remove(name)).flatten();
+        let written = said.lost_focus().then(|| self.written.remove(&id)).flatten();
         written.filter(|text| left && text != value)
     }
 
@@ -269,7 +262,12 @@ impl Form<'_> {
 
     /// What is being written in a field and not yet taken.
     pub fn held(&self, name: &str) -> Option<&str> {
-        self.written.get(name).map(|text| &**text)
+        self.written.get(&self.key(name)).map(|text| &**text)
+    }
+
+    /// Two parts of a page may have a field of the same name.
+    fn key(&self, name: &str) -> Id {
+        self.ui.scope_id().with(("field", name))
     }
 
     /// A line that opens what is known of something, with the logo of its agent. Says whether it is open.

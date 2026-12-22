@@ -46,6 +46,13 @@ impl Window<'_> {
         self.click(name);
     }
 
+    /// Presses the row of the panel with this name, which the list has too.
+    fn row(&mut self, name: &str) {
+        self.until(name, |window| window.query_all_by_role_and_label(Role::Button, name).count() == 2);
+        self.harness.get_all_by_role_and_label(Role::Button, name).last().unwrap().click();
+        self.harness.step();
+    }
+
     /// Writes in a field of a form, and leaves it.
     pub fn fill(&mut self, name: &str, text: &str) {
         let role = [Role::TextInput, Role::MultilineTextInput, Role::PasswordInput];
@@ -99,8 +106,8 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     // What it follows, and what it has not finished, which its brain keeps.
     window.see("Actions of Olive");
     window.press("Activity");
-    window.see("Working on");
-    window.press("The kitchen");
+    window.see("Take The kitchen off its desk");
+    window.row("The kitchen");
     window.see("Painted.");
     window.press("Olive");
     window.click("Actions of Olive");
@@ -119,6 +126,7 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     // Its menu.
     window.click("Actions of Olive");
     window.click("Rename");
+    window.until("the field of its name", |window| window.query_by_role(Role::TextInput).is_some());
     window.harness.get_by_role(Role::TextInput).type_text("Basil");
     window.key(Modifiers::NONE, Key::Enter);
     window.press("Basil's settings");
@@ -144,6 +152,8 @@ fn a_person_takes_back_what_a_mochi_tidied() {
         "expectedRevision": brain().revision,
     });
     core.call::<SaveBrain>(more);
+    // Its head changes as it goes from one thing to the next, and the button of its menu moves with it.
+    window.wait();
     window.click("Actions of Olive");
     window.click("Brain");
     window.reach("Tidy now");
@@ -220,6 +230,16 @@ fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
     window.gone("Decline");
     drop(card);
     core.call::<Create>(json!({ "threadId": thread, "name": "Ink", "projects": [] }));
+    window.see("Approve");
+    // On the desk of another it is said without half of its answers: all of them are on the card.
+    let mira = core.call::<Get>(json!({})).profiles.iter().find(|mochi| mochi.own.name == "Mira").unwrap().id;
+    core.call::<PutOnDesk>(json!({ "agentId": mira, "watchThreadId": thread, "watched": true }));
+    window.press("Mira");
+    window.see("Actions of Mira");
+    window.press("Activity");
+    window.see("Take Help off its desk");
+    assert!(window.harness.query_all_by_label_contains("Decline").next().is_none());
+    window.row("Help");
     window.click("Approve");
     window.until("the new mochi", |_| core.call::<Get>(json!({})).profiles.iter().any(|mochi| mochi.own.name == "Ink"));
     window.gone("Approve");

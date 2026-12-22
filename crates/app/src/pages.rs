@@ -3,6 +3,8 @@
 
 mod accounts;
 mod lines;
+mod machines;
+pub mod mcp;
 mod others;
 mod table;
 
@@ -122,6 +124,8 @@ impl Page {
 pub struct Pages {
     written: Written,
     sought: String,
+    servers: mcp::Servers,
+    machines: machines::Machines,
     /// The line that a link leads to, until it is in view.
     pub goal: Option<&'static str>,
 }
@@ -209,7 +213,14 @@ impl Pages {
                 _ => words.fill(THERE, &view.store.machine),
             };
             form.title(words.say(page.name()), &scope);
-            others::above(form, page);
+            match page {
+                Page::Mcp => self.servers.show(form),
+                Page::Machines => {
+                    machines::show(form, &mut self.machines);
+                    others::above(form, page);
+                }
+                _ => others::above(form, page),
+            }
             CARDS.iter().filter(|card| card.page == page).for_each(|card| card.show(form, &mut goal));
             others::below(form, page);
         });
