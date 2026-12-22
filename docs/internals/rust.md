@@ -121,6 +121,7 @@ counted. What is sent, and how a person turns it off, is in
 | `agent-desktop`, once (`desktop/tool.rs`) | when an agent first drives its desktop | `agentDesktop` |
 | MCP servers at an address, and their sign-in (`mcp/`) | when an agent calls one, or at a click | `mcp` |
 | Notice of a mochi to an agent outside (`mochis/remote.rs`) | when an answer is ready | `mochiRemoteAccess` |
+| Dictation by a service (`speech/cloud.rs`) | when a person dictates and chose it, or as the way out of the local one | `dictation` |
 
 Programs go out by themselves: the agents to their models, `gh` for pull requests
 (`pullRequests`) and for a report (`issueReports`), `git` to the remotes of a
