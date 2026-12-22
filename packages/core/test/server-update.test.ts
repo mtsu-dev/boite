@@ -960,6 +960,16 @@ function lowDisk(root: string, free: Record<string, number>, devices: Record<str
   return { disk, left };
 }
 
+/** A backup beside the installation, taken on `day` of January 2026 for `installation`, or by hand when null; `snapshot` false leaves out its data. */
+function olderBackup(root: string, c: string, installation: string | null, day: number, snapshot = true): string {
+  const path = join(root, `.boite-backup-${uuid(c)}`);
+  mkdirSync(path);
+  if (snapshot) mkdirSync(join(path, 'data'));
+  if (installation) writeFileSync(join(path, 'backup.json'), JSON.stringify({ installation, at: new Date(2026, 0, day).getTime() }));
+  utimesSync(path, new Date(2026, 0, day), new Date(2026, 0, day));
+  return path;
+}
+
 const APPLY_CASES = {
   installs: 'installs the complete bundle, checks the new process health and prunes only its own backups',
   fails: 'restores the previous binary, SQLite journal and pairing on a failed restart, on a disk left with only the spare room it checked',
@@ -968,19 +978,14 @@ const APPLY_CASES = {
 for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper ${APPLY_CASES[mode]}`, async () => {
   const fails = mode === 'fails';
   const f = await updateFixture();
-  // Two older snapshots of this installation: a successful update keeps the newest two in all.
-  const backup = (c: string, installation: string | null, day: number, snapshot = true) => {
-    const path = join(f.root, `.boite-backup-${uuid(c)}`);
-    mkdirSync(path);
-    if (snapshot) mkdirSync(join(path, 'data'));
-    if (installation) writeFileSync(join(path, 'backup.json'), JSON.stringify({ installation, at: new Date(2026, 0, day).getTime() }));
-    utimesSync(path, new Date(2026, 0, day), new Date(2026, 0, day));
-    return path;
-  };
-  const older = [backup('b', f.install, 1), backup('c', f.install, 2)];
+  // The two snapshots an earlier version kept for this installation: a successful update keeps only its own.
+  const older = [olderBackup(f.root, 'b', f.install, 1), olderBackup(f.root, 'c', f.install, 2)];
   // Newer backups another installation in the same folder made, and one the user made, are not this update's to prune;
-  // nor is the newest of this installation, whose snapshot a rollback used: it must not count as a kept one.
-  const foreign = [backup('d', join(f.root, 'other-install'), 3), backup('e', join(f.root, 'other-install'), 4), backup('f', null, 5), backup('9', f.install, 6, false)];
+  // nor is the newest of this installation, whose snapshot a rollback used: the next update's cleanup takes it.
+  const other = join(f.root, 'other-install');
+  const foreign = [olderBackup(f.root, 'd', other, 3), olderBackup(f.root, 'e', other, 4), olderBackup(f.root, 'f', null, 5), olderBackup(f.root, '9', f.install, 6, false)];
+  // Every older snapshot is still there when the new version is asked for its health.
+  const atHealth: boolean[] = [];
   writeFileSync(join(f.operation, 'admitted'), f.id);
   const spare = 1024;
   // A failed restart finds only the spare room the update checked: the snapshot took the rest.
@@ -988,7 +993,7 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
   try {
     const run = applyServerUpdate(f.file, f.platform, { pollMs: 5, healthTimeoutMs: 35,
       spareBytes: mode === 'full' ? Number.MAX_SAFE_INTEGER : fails ? spare : 0, disk: fails ? low.disk : undefined,
-      health: async () => fails ? null : { ok: true, version: '2.1.0', pid: 456 } });
+      health: async () => { atHealth.push(older.every(path => existsSync(join(path, 'data')))); return fails ? null : { ok: true, version: '2.1.0', pid: 456 }; } });
     if (mode === 'full') {
       expect(await thrown(run)).toThrow('Not enough disk space');
       // The core admitted the update and exits by itself; it is started again as it was.
@@ -996,6 +1001,7 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
       expect(existsSync(f.backup)).toBe(false);
       expect(readFileSync(join(f.install, 'boite-core'), 'utf8')).toBe('old executable');
       expect(f.result().error).toContain('Server update was not installed. Not enough disk space');
+      expect([...older, ...foreign].every(path => existsSync(path))).toBe(true);
     } else if (fails) {
       expect(await thrown(run)).toThrow('healthy');
       f.expectPrevious();
@@ -1017,8 +1023,9 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
       expect(existsSync(join(f.backup, 'data', 'agent-workspaces'))).toBe(false);
       expect(existsSync(join(f.backup, 'data.partial'))).toBe(false);
       expect(f.controls).toEqual(['stop', 'start']);
-      // The oldest snapshot of this installation goes; this one and the newest older one stay, and nobody else's is touched.
-      expect(older.map(path => existsSync(path))).toEqual([false, true]);
+      // Once the new version answered, the older snapshots of this installation go; this one stays, and nobody else's is touched.
+      expect(atHealth).toEqual([true]);
+      expect(older.map(path => existsSync(path))).toEqual([false, false]);
       expect(foreign.every(path => existsSync(path))).toBe(true);
       expect(JSON.parse(readFileSync(join(f.backup, 'backup.json'), 'utf8')).installation).toBe(f.install);
     }
@@ -1418,6 +1425,7 @@ const KILLED_AT = {
 for (const point of Object.keys(KILLED_AT) as (keyof typeof KILLED_AT)[]) test(`the recovery of a worker killed ${KILLED_AT[point]} restores the previous version and starts it`, async () => {
   const f = await updateFixture();
   const link = join(f.root, `.boite-recover-${f.id}`);
+  const older = [olderBackup(f.root, 'b', f.install, 1), olderBackup(f.root, 'c', f.install, 2)];
   try {
     writeFileSync(join(f.operation, 'admitted'), f.id);
     writeFileSync(link, 'recovery executable');
@@ -1460,25 +1468,34 @@ for (const point of Object.keys(KILLED_AT) as (keyof typeof KILLED_AT)[]) test(`
     expect(f.result().error).toBe('Server update failed; the previous version was restored. The update worker ended before it finished (oom-kill, killed, KILL)');
     // A snapshot cut short goes, and so does one that became the data again; one never used stays with the failure.
     expect(existsSync(f.backup)).toBe(point === 'switch');
+    // An update that did not land deletes no complete snapshot of an earlier one.
+    expect(older.map(path => existsSync(join(path, 'data')))).toEqual([true, true]);
     expect(existsSync(`${f.data}.rollback.json`)).toBe(false);
     expect(existsSync(f.operation)).toBe(false);
     expect(existsSync(link)).toBe(false);
   } finally { f.stop(); }
 });
 
-test('the recovery of a worker killed before it saw the new version healthy keeps that version', async () => {
+for (const lost of [false, true]) test(`the recovery of a worker killed before it saw the new version healthy keeps that version and ${lost ? 'the older backups when its own snapshot is gone' : 'its backup alone'}`, async () => {
   const f = await updateFixture();
+  const older = [olderBackup(f.root, 'b', f.install, 1), olderBackup(f.root, 'c', f.install, 2)];
+  const foreign = [olderBackup(f.root, 'd', join(f.root, 'other-install'), 3), olderBackup(f.root, 'f', null, 5)];
   try {
     writeFileSync(join(f.operation, 'admitted'), f.id);
     // A health check that never answers holds the worker where a kill would have cut it.
     const worker = applyServerUpdate(f.file, f.platform, { pollMs: 5, spareBytes: 0, health: () => new Promise(() => undefined) });
     await waitFor(() => f.state.pid === 456);
+    expect(older.every(path => existsSync(path))).toBe(true);
+    // Deleted by hand meanwhile, say: the older ones are then the only complete snapshots left.
+    if (lost) rmSync(join(f.backup, 'data'), { recursive: true });
     await recoverServerUpdate(f.file, f.platform, { pollMs: 5, healthTimeoutMs: 1000, health: async () => ({ ok: true, version: '2.1.0', pid: 456 }) });
     void worker;
     expect(readFileSync(join(f.install, 'boite-core'), 'utf8')).toBe('new executable');
     expect(f.result().error).toBeNull();
     expect(f.controls).toEqual(['stop', 'start']);
-    expect(existsSync(join(f.backup, 'data', 'journal.db'))).toBe(true);
+    expect(existsSync(join(f.backup, 'data', 'journal.db'))).toBe(!lost);
+    expect(older.map(path => existsSync(path))).toEqual([lost, lost]);
+    expect(foreign.every(path => existsSync(path))).toBe(true);
     expect(existsSync(f.operation)).toBe(false);
   } finally { f.stop(); }
 });

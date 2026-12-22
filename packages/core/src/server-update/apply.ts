@@ -10,8 +10,6 @@ export { UNSAVED_DATA };
 
 const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
 
-/** Snapshots kept beside the installation; each still holds a whole journal. */
-const KEPT_BACKUPS = 2;
 
 /**
  * Whether the data snapshot leaves `path` out: a bulk store in `UNSAVED_DATA`, or an account's
@@ -54,33 +52,34 @@ const SPARE_BYTES = 1024 ** 3;
 const BACKUP_MARKER = 'backup.json';
 const BACKUP_NAME = /^\.boite-backup-[a-f0-9-]{36}$/;
 
-/** The installation a backup was taken for and when, or null for a backup this flow did not mark. */
-function backupOwner(path: string): { installation: string; at: number } | null {
+/** The installation a backup was taken for, or null for a backup this flow did not mark. */
+function backupOwner(path: string): string | null {
   try {
     const owner = JSON.parse(readFileSync(join(path, BACKUP_MARKER), 'utf8')) as { installation?: unknown; at?: unknown };
-    return typeof owner.installation === 'string' && Number.isFinite(owner.at) ? { installation: owner.installation, at: owner.at as number } : null;
+    return typeof owner.installation === 'string' && Number.isFinite(owner.at) ? owner.installation : null;
   } catch { return null; }
 }
 
 /**
- * Keeps this update's snapshot and the newest older ones of the same
- * installation, `KEPT_BACKUPS` in all. Another installation can share the
- * folder and the user can keep copies there: a backup whose marker does not
- * name this installation, an unmarked one included, is never touched. Only a
- * backup holding a complete snapshot counts: one whose snapshot a rollback
- * used, or a kill cut short, must not push out a usable older one. A
- * failure here never fails an installed update.
+ * Deletes the older complete snapshots of this installation, each a whole
+ * journal, once the new version answered its health check: this update's is
+ * the only one kept, and must be complete itself. Another installation can
+ * share the folder and the user can keep copies there: a backup whose marker
+ * does not name this installation, an unmarked one included, is never touched.
+ * What a rollback or a kill left incomplete waits for `clearStaleUpdates`.
+ * A failure here never fails an installed update.
  */
 function pruneBackups(plan: ServerUpdatePlan): void {
   const parent = dirname(plan.installation.directory);
   const current = backupOf(plan);
+  const complete = (path: string) => existsSync(join(path, 'data'));
+  if (!complete(current)) return;
   try {
-    const backups = readdirSync(parent, { withFileTypes: true }).flatMap(entry => {
+    for (const entry of readdirSync(parent, { withFileTypes: true })) {
       const path = join(parent, entry.name);
-      const owner = entry.isDirectory() && BACKUP_NAME.test(entry.name) && path !== current && existsSync(join(path, 'data')) ? backupOwner(path) : null;
-      return owner?.installation === plan.installation.directory ? [{ path, at: owner.at }] : [];
-    }).sort((a, b) => b.at - a.at);
-    for (const old of backups.slice(KEPT_BACKUPS - 1)) rmSync(old.path, { recursive: true, force: true });
+      if (!entry.isDirectory() || !BACKUP_NAME.test(entry.name) || path === current || !complete(path)) continue;
+      if (backupOwner(path) === plan.installation.directory) rmSync(path, { recursive: true, force: true });
+    }
   } catch { /* The next update prunes again. */ }
 }
 const contains = (parent: string, path: string) => path === parent || path.startsWith(`${parent}/`);
@@ -361,7 +360,7 @@ export function clearStaleUpdates(parent: string, installation: string): void {
     const update = idOf(entry.name, 'update');
     if (update && own.has(update) && !existsSync(join(path, FINISHED))) rmSync(path, { recursive: true, force: true });
     const backup = idOf(entry.name, 'backup');
-    if (backup && !existsSync(join(path, 'data')) && (own.has(backup) || backupOwner(path)?.installation === installation)) rmSync(path, { recursive: true, force: true });
+    if (backup && !existsSync(join(path, 'data')) && (own.has(backup) || backupOwner(path) === installation)) rmSync(path, { recursive: true, force: true });
   }
   // A link whose operation is gone serves nobody; a live operation of another installation keeps its own.
   for (const entry of entries()) {

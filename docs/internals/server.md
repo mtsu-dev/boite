@@ -299,9 +299,12 @@ update as if nothing had happened; a newer version replaces it. The rejected dat
 the snapshot left out, which move back with the restored data.
 Pairings and conversations survive; clients reconnect normally.
 Backups remain private beside the installation as `.boite-backup-<id>`, each
-with a `backup.json` naming its installation. A successful update keeps its
-own and the newest older one of the same installation that still holds a
-complete snapshot, and deletes that installation's older ones. It never
+with a `backup.json` naming its installation. A successful update keeps only
+its own: once the new version answered its health check, it deletes the older
+complete ones of the same installation. An update that fails or is killed
+deletes none of them. The job runs the replaced version's code, so this rule
+applies from the first update that a core with it starts; earlier cores kept
+the newest older one too. It never
 touches a backup another installation in the same folder made, or one without
 that marker, older releases' included: remove those by hand.
 Failure artifacts also remain for diagnosis; inspect them before removing them.
