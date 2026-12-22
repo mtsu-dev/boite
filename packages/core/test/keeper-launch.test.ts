@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { keeperUnitCommand, userServiceOf } from './launch';
+import { keeperUnitCommand, userServiceOf } from '../src/keeper/launch.ts';
 
 test('a core in a user service gets its keeper a unit of its own, whichever process the service started', () => {
   // The desktop shell is the unit's main process and the core its child: stopping the unit ends both.
