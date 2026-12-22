@@ -163,6 +163,20 @@ one takes over from, so its words and its signed texts change in neither.
   (`talk/abroad.rs`). To give it again is to ask how it stands, until it was read
   or is too old. The agents of a machine read conversations here only once a
   person allowed it (`group/readers.rs`).
+- A child on another machine (`team/far/`) is an ordinary conversation there,
+  with the accounts, settings and limits of that machine, whose owner turned
+  `groupThreads` on. Each side has one row of it: `away` where its parent is,
+  with what that machine last said of it, and `guests` where it works.
+  `far::of` says whether a child is elsewhere and `Parent::of` whether its parent
+  is, and nothing else of a team asks. A child is written down before its machine
+  is asked for it, and the request that asked names it, so a machine that ends in
+  between neither loses it nor starts two.
+- What is new of a child goes to its parent on a visit (`far/news.rs`): `Tx`
+  stirs the row of a guest with every change of its conversation, and a row whose
+  `at` is after its `told` has news. A stop waits in the row of the child, with a
+  number: it ends nothing that its parent asked for later.
+- `boite thread new --machine` starts a conversation there that is no child
+  (`far/threads.rs`). Its first answer comes back as a letter.
 
 ## A key for an agent
 
@@ -244,7 +258,8 @@ at the next start with `--import`. What cannot be read stays there, and the log
 says what and how many.
 
 - What comes: conversations with their turns, messages, files, pull requests
-  and drafts, mochis, MCP servers with what opens them, teams with their tasks and letters, workflows, councils
+  and drafts, mochis, MCP servers with what opens them, teams with their tasks and letters and their children on other
+  machines, workflows, councils
   with what was said in them, goals and loops, to-dos, incidents, settings, the agents a person described, the
   devices that were let in, and what was spent, in deleted conversations too.
 - Nothing starts by itself. A turn, a workflow or a round of a council that ran there is stopped here, a goal or a

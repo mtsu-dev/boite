@@ -19,14 +19,17 @@ use crate::{
     policy,
     server::{Body, reply, whole},
     talk::{abroad, read::Query},
+    team::far::{here, news, threads, wire},
     token, web,
 };
 use anyhow::{Context, anyhow};
 use api::{
     Empty, Time,
+    agent::Spawned,
     letters::Letter,
     policy::Rule,
     talk::{Contact, Match, Transcript},
+    team::{Models, ResultPage},
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
@@ -108,6 +111,24 @@ operations! {
     /// The same for a machine that sends each only once.
     #[expect(dead_code, reason = "this one sends it again")]
     Stands = "receipt", abroad::Sent => abroad::Receipt, abroad::stands;
+
+    /// A child of a conversation here is to work there. Or whether it does.
+    Start = "delegation.start", wire::Asked => Option<wire::Started>, here::start;
+    /// How the children stand that work here for conversations there, and what they wrote.
+    Report = "delegation.report", wire::Reports => news::Heard, news::heard;
+    /// What a parent here says to its child there.
+    Steer = "delegation.letter", wire::Words => wire::Receipt, here::letter;
+    /// A page of what that child answered.
+    Output = "delegation.read", wire::Page => ResultPage, here::read;
+    /// Children there are to stop.
+    Stop = "delegation.stop", wire::Stops => wire::Stopped, here::stop;
+    /// Whether a child here that waited for its plan still is to go on.
+    #[expect(dead_code, reason = "a core before this one asks it")]
+    Resume = "delegation.resume", wire::GoesOn => wire::Allowed, here::goes_on;
+    /// The models that a child could run on there.
+    Catalog = "delegation.catalog", wire::Of => Models, here::catalog;
+    /// An ordinary conversation is to start there.
+    StartThread = "thread.start", wire::Brief => Spawned, threads::start;
 }
 
 /// The list as it is after that, or that whoever answers just learnt it is out.

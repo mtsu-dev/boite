@@ -229,6 +229,9 @@ pub struct Spawned {
     pub address: Address,
     /// The name of its project.
     pub project: String,
+    /// What to call the machine it is on, when that is another one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 /// A conversation that another one names in a message.
@@ -239,6 +242,9 @@ pub struct ThreadLink {
     pub title: String,
     pub project_id: Option<ProjectId>,
     pub project: Option<String>,
+    /// The name of its machine, when that is another one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

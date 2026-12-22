@@ -307,6 +307,7 @@ fn copy_to(
         activity_controls: None,
         background_wait: None,
         subagent_questions: vec![],
+        remote_subagents: None,
         created_at: tx.now,
         updated_at: tx.now,
         ..source

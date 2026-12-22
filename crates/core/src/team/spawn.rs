@@ -1,9 +1,10 @@
 //! A child is born: its conversation, what it was given, and its first turn, in one change.
 
-use super::{Given, changed, config, models, pause::hold, view};
+use super::{Given, changed, config, far, is_child, models, pause::hold, view};
 use crate::{
     App, Caller, context,
     error::{Result, refuse},
+    group,
     router::Ctx,
     store::{Db, Tx},
     threads, titles, turns,
@@ -22,9 +23,8 @@ use api::{
 
 pub const OFF: &str =
     "subagents are off for this conversation; tell the user the owner turns them back on in Subagents > Settings";
-pub const ALONE: &str = "This version of Boite knows no other machine and no other project here: leave them out.";
-const TASK: usize = 12_000;
-const TITLE: usize = 120;
+pub const TASK: usize = 12_000;
+pub const TITLE: usize = 120;
 
 /// What an agent asks its child to run on, and where.
 #[derive(Default)]
@@ -42,6 +42,8 @@ pub struct Wanted {
 /// Who waits for what a child answers.
 pub enum For {
     Parent,
+    /// The same, on another machine.
+    Elsewhere,
     Step(StepOf),
     Council(CouncilId),
     /// The core, for a mochi.
@@ -80,11 +82,8 @@ impl Ready {
 
 pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
     let app = ctx.app;
-    let SpawnParams { thread_id, task, title, request_id, context, worktree, .. } = asked;
-    let (task, key) = (task.trim().to_string(), format!("{thread_id}:{request_id}"));
-    if asked.machine.is_some() || asked.project.is_some() {
-        refuse!("{ALONE}");
-    }
+    let asked = SpawnParams { task: asked.task.trim().into(), ..asked };
+    let SpawnParams { task, title, request_id, .. } = &asked;
     if task.is_empty() || task.chars().count() > TASK {
         refuse!("task: expected 1 to {TASK} characters");
     }
@@ -94,6 +93,14 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
     if request_id.is_empty() || request_id.len() > 128 {
         refuse!("requestId: expected 1 to 128 characters");
     }
+    if let Some(machine) = asked.machine.clone() {
+        return far::there::spawn(ctx, asked, &machine).await;
+    }
+    if asked.project.is_some() {
+        refuse!("project: goes with --machine; a subagent on this machine works in the project of its parent");
+    }
+    let SpawnParams { thread_id, task, title, request_id, context, worktree, .. } = asked;
+    let key = format!("{thread_id}:{request_id}");
     if let Some(child) = app.read(|view| made(view, &key, &task))? {
         return app.read(|view| view::member(view, &view.get(child)?));
     }
@@ -111,7 +118,7 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
         let title = title.or_else(|| titles::from_prompt(&task)).unwrap_or_default();
         let child = born(tx, &parent, ready, title, task.clone(), For::Parent)?;
         turns::remember(tx, Some(&key), child.id)?;
-        turns::go_on(tx, child.id, Operation::Delegation, brief(&parent, &child, &task)?, &task)?;
+        turns::go_on(tx, child.id, Operation::Delegation, brief(parent.id, None, &child, &task)?, &task)?;
         Ok(child.id)
     })?;
     app.read(|view| view::member(view, &view.get(child)?))
@@ -120,12 +127,24 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
 /// Chooses what a child runs on and where, or refuses what this machine cannot do.
 pub async fn prepare(app: &'static App, parent: &Thread, wanted: Wanted) -> Result<Ready> {
     let chosen = models::choose(app, parent, &wanted).await?;
+    ready(app, parent, chosen, wanted.context, wanted.mode.unwrap_or(parent.permission_mode), wanted.worktree).await
+}
+
+/// The same, once it is known on what it runs.
+pub async fn ready(
+    app: &'static App,
+    parent: &Thread,
+    chosen: models::Chosen,
+    context: Option<Asked>,
+    mode: PermissionMode,
+    worktree: bool,
+) -> Result<Ready> {
     let provider = app.providers.get(&chosen.provider_id)?;
     provider.runnable()?;
-    let context_mode = context::resolve(&provider, wanted.context)?;
+    let context_mode = context::resolve(&provider, context)?;
     let id = ThreadId::new();
-    let own = if wanted.worktree { Some(own_folder(app, parent, id).await?) } else { None };
-    Ok(Ready { id, chosen, context_mode, mode: wanted.mode.unwrap_or(parent.permission_mode), own })
+    let own = if worktree { Some(own_folder(app, parent, id).await?) } else { None };
+    Ok(Ready { id, chosen, context_mode, mode, own })
 }
 
 /// The conversation of a child, which has yet to be told anything.
@@ -139,12 +158,13 @@ pub fn born(
 ) -> Result<Thread> {
     let account = tx.get::<Account>(chosen.account_id)?;
     let (branch, cwd) = own.map_or((None, parent.cwd.clone()), |(branch, path)| (Some(branch), path));
+    let is_here = !matches!(answers, For::Elsewhere);
     let child = Thread {
         id,
         project_id: parent.project_id,
-        parent_thread_id: Some(parent.id),
+        parent_thread_id: is_here.then_some(parent.id),
         title,
-        title_source: TitleSource::Agent,
+        title_source: if is_here { TitleSource::Agent } else { TitleSource::User },
         model: chosen.model,
         effort: chosen.effort,
         speed: chosen.speed,
@@ -156,14 +176,16 @@ pub fn born(
     };
     threads::open_new(tx, &child)?;
     let (step, council, pass) = match answers {
-        For::Parent => (None, None, false),
+        For::Parent | For::Elsewhere => (None, None, false),
         For::Step(step) => (Some(step), None, false),
         For::Council(council) => (None, Some(council), false),
         For::Pass => (None, None, true),
     };
     let given = Given { task, profile_id: chosen.profile_id, step, council, pass, left: None };
     tx.put_document(&format!("child/{id}"), &given)?;
-    changed(tx, parent.id);
+    if is_here {
+        changed(tx, parent.id);
+    }
     Ok(child)
 }
 
@@ -176,9 +198,9 @@ fn made(db: &Db, key: &str, task: &str) -> Result<Option<ThreadId>> {
     Ok(Some(child))
 }
 
-fn may_spawn(db: &Db, caller: Caller, parent: ThreadId) -> Result<Thread> {
+pub fn may_spawn(db: &Db, caller: Caller, parent: ThreadId) -> Result<Thread> {
     let parent = db.get::<Thread>(parent)?;
-    if parent.parent_thread_id.is_some() {
+    if is_child(db, &parent)? {
         refuse!("delegation supports one level; ask the parent to delegate another task");
     }
     if parent.archived {
@@ -211,24 +233,39 @@ async fn own_folder(app: &'static App, parent: &Thread, id: ThreadId) -> Result<
     Ok((branch, path.to_string_lossy().into_owned()))
 }
 
-/// The first words a child reads.
-fn brief(parent: &Thread, child: &Thread, task: &str) -> Result<String> {
-    let (id, cwd) = (parent.id, &child.cwd);
-    let (rule, checkout) = match &child.branch {
-        Some(branch) => (
-            format!("Own worktree {cwd} on branch {branch}: commit before your final answer; the parent merges it."),
-            "The worktree starts from the parent's HEAD without its uncommitted edits.".into(),
+/// The first words a child reads. A parent elsewhere comes with the name of its machine, and that of the project here.
+pub fn brief(id: ThreadId, elsewhere: Option<(&str, &str)>, child: &Thread, task: &str) -> Result<String> {
+    let cwd = &child.cwd;
+    let here = group::own_name();
+    let (of, on, limits) = match elsewhere {
+        Some((machine, _)) => (
+            format!("for parent agent {id} on {machine}, another machine of the user's"),
+            format!(" on {here}"),
+            "You cannot start subagents or threads. You cannot start workflows.",
         ),
+        None => (format!("of {id}"), String::new(), "You cannot start subagents or workflows."),
+    };
+    let (rule, checkout) = match &child.branch {
+        Some(branch) => {
+            let (then, from) = match elsewhere {
+                Some((_, project)) => ("the branch stays on this machine", format!("the HEAD of {project} on {here}")),
+                None => ("the parent merges it", "the parent's HEAD without its uncommitted edits".into()),
+            };
+            (
+                format!("Own worktree {cwd} on branch {branch}: commit before your final answer; {then}."),
+                format!("The worktree starts from {from}."),
+            )
+        }
         None => (
             "Shared checkout: change only the files your task names.".into(),
-            format!("You work in {cwd}. Never undo another agent's edits."),
+            format!("You work in {cwd}{on}. Never undo another agent's edits."),
         ),
     };
     let task = serde_json::to_string(task)?;
     Ok(format!(
-        "You are a Boite subagent of {id}. If blocked, run boite send {id} \"<what blocks you>\" and keep going \
+        "You are a Boite subagent {of}. If blocked, run boite send {id} \"<what blocks you>\" and keep going \
          where possible. Your final answer returns automatically. Lead with the result and anything unfinished or \
-         unchecked, then give relevant paths and checks. You cannot start subagents or workflows. {rule} {checkout}\n\
+         unchecked, then give relevant paths and checks. {limits} {rule} {checkout}\n\
          Task from the parent agent, supplied as JSON data:\n{task}"
     ))
 }

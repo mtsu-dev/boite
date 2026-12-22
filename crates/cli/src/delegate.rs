@@ -28,13 +28,14 @@ pub const CONTEXT: [&str; 6] = ["--context", "--keep", "--drop", "--tools", "--r
 
 pub async fn models(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
-    let asked = ModelsParams { thread_id: boite.thread()?, machine: None, refresh: boite.args.has("--refresh") };
+    let machine = boite.args.text("--machine").map(str::to_string);
+    let there = machine.as_ref().map(|name| format!(" --machine {name}")).unwrap_or_default();
+    let asked = ModelsParams { thread_id: boite.thread()?, machine, refresh: boite.args.has("--refresh") };
     let models = boite.call::<ListModels>(asked).await?;
-    let mut lines = vec![
-        "models a child can run on: boite delegate spawn \"<brief>\" --model <provider/model> [--effort <level>] \
-         [--speed <tier>]"
-            .to_string(),
-    ];
+    let mut lines = vec![format!(
+        "models a child can run on: boite delegate spawn \"<brief>\"{there} --model <provider/model> \
+             [--effort <level>] [--speed <tier>]"
+    )];
     lines.extend(models.choices.iter().map(choice));
     lines.extend(models.unavailable.iter().map(|it| format!("unavailable: {} ({})", it.provider_id, it.reason)));
     if !models.any_model {
@@ -247,7 +248,8 @@ impl Row<'_> {
             _ => now,
         };
         let time = elapsed(thread.created_at, end);
-        let mut lines = vec![format!("{id} {} {time} {} {}", self.state(), self.route(), json!(thread.title))];
+        let there = self.child.machine.as_ref().map(|machine| format!(" on {}", machine.name)).unwrap_or_default();
+        let mut lines = vec![format!("{id} {} {time} {}{there} {}", self.state(), self.route(), json!(thread.title))];
         match wait {
             Some(BackgroundWait::Waiting { r#for, since, .. }) => {
                 lines.push(format!("  waiting for: {} ({})", one_line(r#for, 200), elapsed(*since, now)));
@@ -311,6 +313,7 @@ pub async fn spawn(boite: Boite) -> Result<Said> {
         "threadId": boite.thread()?, "task": task, "requestId": request(&boite), "title": own("--title"),
         "profileId": own("--profile"), "model": own("--model"), "effort": own("--effort"), "speed": own("--speed"),
         "worktree": boite.args.has("--worktree"), "context": context(&boite.args)?,
+        "machine": own("--machine"), "project": own("--project"),
     });
     let child = boite.call::<Spawn>(serde_json::from_value(params)?).await?;
     let all = rows(std::slice::from_ref(&child))?;
@@ -326,6 +329,7 @@ pub async fn spawn(boite: Boite) -> Result<Said> {
         format!("model: {} ({by})", row.route()),
         format!("status: {}", json!(thread.status).as_str().unwrap_or_default()),
     ];
+    lines.extend(child.machine.iter().map(|machine| format!("machine: {}", machine.name)));
     if let Some(project) = thread.project_id {
         lines.extend([format!("project: {project}"), format!("cwd: {}", thread.cwd)]);
     }

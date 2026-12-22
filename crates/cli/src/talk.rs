@@ -86,6 +86,7 @@ pub async fn new(boite: Boite) -> Result<Said> {
         "title": boite.args.text("--title"), "worktree": boite.args.has("--worktree"),
         "model": boite.args.text("--model"), "effort": boite.args.text("--effort"),
         "speed": boite.args.text("--speed"), "context": context(&boite.args)?,
+        "machine": boite.args.text("--machine"),
     });
     let spawned = boite.call::<SpawnThread>(serde_json::from_value(params)?).await?;
     let thread = spawned.thread.read()?;
@@ -93,12 +94,14 @@ pub async fn new(boite: Boite) -> Result<Said> {
         format!("thread: {}", thread.id),
         format!("title: {}", thread.title),
         format!("project: {}", spawned.project),
-        format!("cwd: {}", thread.cwd),
     ];
+    lines.extend(spawned.machine.iter().map(|machine| format!("machine: {machine}")));
+    lines.push(format!("cwd: {}", thread.cwd));
     lines.extend(thread.branch.as_ref().map(|branch| format!("branch: {branch}")));
     lines.push(format!("agent: {} {}", thread.provider_id, thread.model.as_deref().unwrap_or("default")));
+    let there = spawned.machine.as_ref().map(|machine| format!("{machine}/")).unwrap_or_default();
     lines.push(format!(
-        "Its first answer comes back to you as a message; do not poll. boite send {} <text> steers it.",
+        "Its first answer comes back to you as a message; do not poll. boite send {there}{} <text> steers it.",
         thread.id
     ));
     Said::new(lines, &spawned)

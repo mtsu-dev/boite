@@ -102,6 +102,8 @@ fn a_person_follows_a_team() {
     window.gone("Received from Station");
     window.see("Count_the_station");
     window.key(Modifiers::ALT, Key::ArrowLeft);
+    // The card of the team comes a moment after what was said, and moves what is under it.
+    window.see("1 subagent");
     window.click("Received from Station");
     window.gone("Received from Station");
 }

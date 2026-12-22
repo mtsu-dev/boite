@@ -326,6 +326,7 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         activity_controls: None,
         background_wait: None,
         subagent_questions: vec![],
+        remote_subagents: None,
         last_user_message_at: None,
         created_at: now,
         updated_at: now,

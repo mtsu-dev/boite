@@ -51,8 +51,8 @@ const COMMANDS: &[Command] = commands! {
     "threads log" "<id>" [] talk::log, "what you and that thread wrote to each other";
     "threads wait" "[id] [--timeout <seconds>]" ["--timeout"] talk::wait, "the next message, from that thread or from any";
     "threads job-wake" "<thread-id> <job-id>" [] threads::job_wake, "tell a thread that a BoiteOS job it started ended, with what it says on standard input (owner only)";
-    "thread new" "<project> <prompt> [--title <t>] [--worktree] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
-        ["--title" "--worktree" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
+    "thread new" "<project> <prompt> [--title <t>] [--worktree] [--machine <name>] [--request-id <id>] [--model <provider/model>] [--effort <level>] [--speed <tier>] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>]"
+        ["--title" "--worktree" "--machine" "--request-id" "--model" "--effort" "--speed" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file"]
         threads::new, "start an independent thread; its first answer comes back to you as a message";
     "thread show" "<id>" [] threads::show, "state, questions, permissions and last answer; for an agent, of a thread its mochi leads";
     "thread send" "<id> <text> [--request-id <id>]" ["--request-id"] threads::send, "say something in a thread, after what waits there";
@@ -64,9 +64,9 @@ const COMMANDS: &[Command] = commands! {
     "thread recover" "<id> check|worktree|folder <project>" [] resident::recover, "give a thread whose folder is gone another one, for a mochi that leads it";
     "answer" "<thread-id> <question-id> <option or text ...> [--skip]" ["--skip"] resident::answer, "answer a question of a thread its mochi leads, or skip it";
     "thread model" "[<provider/model>] [--effort <level>] [--account <id>] [--thread <id>] [--now]" ["--effort" "--account" "--now"] talk::model, "what a thread runs on, or a switch from its next turn; --now for a subagent";
-    "delegate models" "[--refresh]" ["--refresh"] delegate::models, "the models, reasoning levels and speeds a subagent can use";
-    "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--request-id <id>]"
-        ["--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]
+    "delegate models" "[--machine <name>] [--refresh]" ["--machine" "--refresh"] delegate::models, "the models, reasoning levels and speeds a subagent can use";
+    "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--machine <name> [--project <name>]] [--request-id <id>]"
+        ["--machine" "--project" "--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]
         delegate::spawn, "give a subagent a bounded job and get its result as a message";
     "delegate council" "<request>|--request-file <path> [--models <provider/model>[:<effort>],...] [--effort <level>] [--role <member>=<text>]... [--timeout <minutes>] [--request-id <id>]"
         ["--request-file" "--models" "--effort" "--role" "--timeout" "--request-id"]

@@ -11,6 +11,7 @@ use crate::{
     goals, incognito, messages, secrets,
     settings::settings,
     store::{Tx, View},
+    team::far,
     terminals,
     timers::{self, Timer},
     turns, usage, windows, workflows, worktrees,
@@ -55,6 +56,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     }
     if archived {
         for id in all {
+            far::retire(tx, id)?;
             goals::pause(tx, id)?;
             workflows::stop(tx, id, "The thread was archived.")?;
             council::stop_round(tx, id, "The thread that started it was archived.")?;
@@ -113,6 +115,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         desktop::close_all(tx, id)?;
         // Or it would leave again the moment it comes back.
         let thread = Thread { archived, done_at: None, snoozed_until: None, ..tx.get(id)? };
+        far::removed(tx, id)?;
         if incognito {
             erase(tx, id)?;
         } else {
@@ -192,6 +195,7 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
 /// What was said in a conversation, and all else that is known of it.
 fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     super::branch::forget(tx, thread)?;
+    far::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;

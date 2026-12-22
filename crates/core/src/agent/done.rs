@@ -5,6 +5,7 @@ use crate::{
     drafts,
     error::{Result, refuse},
     store::{Db, Tx},
+    team,
     threads::{self, archive},
     turns,
 };
@@ -27,7 +28,7 @@ fn key(thread: ThreadId) -> String {
 
 pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Result<Finished> {
     let (thread, now) = (tx.get::<Thread>(thread_id)?, now == Some(true));
-    if thread.parent_thread_id.is_some() {
+    if team::is_child(tx, &thread)? {
         refuse!("a sub-thread is put away with its parent once its work is delivered");
     }
     if thread.archived {

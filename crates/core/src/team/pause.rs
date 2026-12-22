@@ -1,6 +1,6 @@
 //! Stopping a team and letting it go on. A pause says who made it, and so who may lift it.
 
-use super::{changed, child, children, config, is_at_work, put_config};
+use super::{changed, child, children, config, far, is_at_work, is_child, near, put_config};
 use crate::{
     Caller, council,
     error::{Result, refuse},
@@ -68,8 +68,8 @@ pub fn unpause(tx: &mut Tx, root: ThreadId) -> Result<()> {
 
 /// Stops every child that has something to do, and the round of a council. Says how many had.
 pub fn stop_children(tx: &mut Tx, root: ThreadId) -> Result<u32> {
-    let mut stopped = u32::from(stop_round(tx, root)?);
-    for child in children(tx, root)?.iter().filter(|child| is_at_work(child)) {
+    let mut stopped = u32::from(stop_round(tx, root)?) + far::stop_all(tx, root)?;
+    for child in near(tx, root)?.iter().filter(|child| is_at_work(child)) {
         turns::stop_all(tx, child.id)?;
         stopped += 1;
     }
@@ -83,7 +83,7 @@ fn stop_round(tx: &mut Tx, root: ThreadId) -> Result<bool> {
 /// The letters that waited for the end of a pause are read.
 pub fn let_read(tx: &mut Tx, root: ThreadId) -> Result<()> {
     turns::read_letters(tx, root)?;
-    children(tx, root)?.iter().try_for_each(|child| turns::read_letters(tx, child.id))
+    near(tx, root)?.iter().try_for_each(|child| turns::read_letters(tx, child.id))
 }
 
 /// A conversation is stopped, and by whom: a person who stops a parent wants its team to stop too. Says whether it
@@ -104,14 +104,18 @@ pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
 
 pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> Result<StoppedTeam> {
     let thread = tx.get::<Thread>(thread_id)?;
-    let one = match (agent_id, thread.parent_thread_id) {
-        (Some(id), None) if id != thread_id => Some(child(tx, thread_id, id)?),
-        (None, Some(_)) => Some(thread),
-        (Some(id), Some(_)) if id != thread_id => refuse!("an agent may stop only itself or its direct children"),
-        (Some(_), _) => Some(thread),
-        (None, None) => None,
+    let one = match (agent_id, is_child(tx, &thread)?) {
+        (Some(id), false) if id != thread_id => Some(child(tx, thread_id, id)?),
+        (Some(id), true) if id != thread_id => refuse!("an agent may stop only itself or its direct children"),
+        (None, false) => None,
+        _ => Some(thread),
     };
+    let elsewhere = one.as_ref().map(|one| far::of(tx, thread_id, one.id)).transpose()?.flatten();
     let stopped = match one {
+        Some(one) if let Some(away) = elsewhere => {
+            far::stop(tx, away, false)?;
+            u32::from(is_at_work(&one))
+        }
         Some(one) => {
             let works = is_at_work(&one) || !turns::active(tx, one.id)?.is_empty();
             turns::stop_all(tx, one.id)?;
@@ -130,7 +134,7 @@ pub fn stop(tx: &mut Tx, MemberParams { thread_id, agent_id }: MemberParams) -> 
 
 pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberParams) -> Result<Resumed> {
     let parent = tx.get::<Thread>(root)?;
-    if parent.parent_thread_id.is_some() {
+    if is_child(tx, &parent)? {
         refuse!("a subagent cannot resume its team; tell its parent what blocks you with boite send <parent> <text>");
     }
     if parent.archived {
@@ -142,9 +146,14 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
     }
     let (unpaused, since) = (before.paused, before.paused_at);
     unpause(tx, root)?;
+    if let Some(id) = agent_id
+        && let Some(away) = far::of(tx, root, id)?
+    {
+        refuse!("agentId: {id} works on {}; boite send {id} \"<instruction>\" has it go on", away.name);
+    }
     let members = match agent_id {
         Some(id) => vec![child(tx, root, id)?],
-        None => children(tx, root)?,
+        None => near(tx, root)?,
     };
     let mut agents = vec![];
     for member in members {

@@ -141,7 +141,7 @@ async fn refusal(core: &Core, hello: &Hello) -> Problem {
 }
 
 /// Puts two machines in one group, by the invitation of the first. Gives their names.
-async fn join(host: &mut Core, guest: &mut Core) -> (String, String) {
+pub async fn join(host: &mut Core, guest: &mut Core) -> (String, String) {
     host.call::<Create>(NameParams { name: "Home".into() }).await;
     let invite = host.call::<Invite>(Empty {}).await.invite;
     let own = host.client.call::<Join>(&JoinParams { invite: invite.clone() }).await.unwrap_err();

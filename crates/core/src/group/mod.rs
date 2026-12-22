@@ -24,6 +24,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx, View},
     talk::abroad,
+    team::far,
     timers::{self, Timer},
 };
 use api::{
@@ -201,6 +202,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     tx.put_document(DOCUMENT, &roster)?;
     clients::settle(tx, roster)?;
     abroad::settle(tx)?;
+    far::settle(tx)?;
     tx.execute("DELETE FROM timers WHERE what LIKE '{\"Visit\":%'", [])?;
     let own = &app.keys.id;
     let others = roster.into_iter().flat_map(Roster::members).map(|member| &member.card.core_id);
@@ -379,12 +381,19 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
         }
     }
     let asked = abroad::hand_over(app, member).await?;
-    app.write(|tx| match abroad::again(tx, id, &asked)? {
+    far::news::hand_over(app, member).await?;
+    app.write(|tx| match again(tx, id, &asked)? {
         // The list changed meanwhile: the timer is set for that already.
         _ if !agrees(tx, app, id)? => Ok(()),
         Some(again) => timers::set(tx, &Timer::Visit(id.clone()), again),
         None => timers::unset(tx, &Timer::Visit(id.clone())),
     })
+}
+
+/// When a machine is to be visited again, if something still waits for it after the letters that were `asked` about.
+fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
+    let news = far::news::again(tx, tx.now, id)?;
+    Ok(abroad::again(tx, id, asked)?.into_iter().chain(news).min())
 }
 
 /// Adds what another machine knows. Gives the list as it is then, or none if it takes this machine out.
@@ -407,7 +416,7 @@ fn absorb(tx: &mut Tx, from: &str, theirs: &Roster) -> Result<Option<Roster>> {
     if merged == *theirs {
         let (from, has) = (from.to_string(), Some(merged.clone()));
         // What else waits for it still does.
-        match abroad::again(tx, &from, &HashSet::new())? {
+        match again(tx, &from, &HashSet::new())? {
             Some(now) => timers::set(tx, &Timer::Visit(from.clone()), now)?,
             None => timers::unset(tx, &Timer::Visit(from.clone()))?,
         }

@@ -20,6 +20,7 @@ mod desktop;
 mod devices;
 mod drafts;
 mod echo;
+mod far;
 mod gateway;
 mod goals;
 mod group;

@@ -94,6 +94,17 @@ pub fn take_over(tx: &mut Tx, letter: &Letter) -> Result<()> {
     tx.execute(sql, [serde_json::to_string(letter)?]).map(drop)
 }
 
+/// What a conversation wrote to one of another machine that has yet to hear of it, the oldest first.
+pub fn for_machine(db: &Db, writer: ThreadId, machine: &str) -> Result<Vec<Letter>> {
+    let filter = "WHERE sender = ?1 AND status = 'queued' AND data ->> '$.to.coreId' = ?2 ORDER BY seq";
+    all(db, filter, (writer, machine))
+}
+
+/// Whoever a letter is for has it.
+pub fn delivered(tx: &mut Tx, id: &str) -> Result<()> {
+    tx.execute("UPDATE letters SET data = json_set(data, '$.status', 'delivered') WHERE id = ?1", [id]).map(drop)
+}
+
 /// What a letter tells of is over: nobody has to read it any more.
 pub fn withdraw(tx: &mut Tx, id: &str, why: &str) -> Result<()> {
     let sql = "UPDATE letters SET data = json_set(data, '$.status', 'expired', '$.error', ?2)
@@ -169,8 +180,7 @@ pub fn ready(tx: &Tx, reader: &Thread) -> Result<Vec<Letter>> {
 pub fn deliver(tx: &mut Tx, reader: &Thread, letters: &[Letter]) -> Result<()> {
     let mut roots = HashSet::new();
     for letter in letters {
-        let sql = "UPDATE letters SET data = json_set(data, '$.status', 'delivered') WHERE id = ?1";
-        tx.execute(sql, [&letter.id])?;
+        delivered(tx, &letter.id)?;
         if let Some(council) = council::of_letter(tx, letter)? {
             council::delivered(tx, council)?;
         }
@@ -207,7 +217,8 @@ pub fn take(tx: &mut Tx, reader: &Thread, rest: bool) -> Result<Option<Text>> {
     let (family, others): (Vec<_>, Vec<_>) = letters.into_iter().partition(is_family);
     let mut said = vec![];
     if !family.is_empty() {
-        let shown = family.iter().map(|letter| Shown::new(letter, reader)).collect::<Vec<_>>();
+        let is_guest = team::far::guest(tx, reader.id)?.is_some();
+        let shown = family.iter().map(|letter| Shown::new(letter, reader, is_guest)).collect::<Vec<_>>();
         said.push(format!("{LEAD}\n{}", serde_json::to_string(&shown)?));
     }
     if !others.is_empty() {
@@ -227,18 +238,21 @@ struct Shown<'a> {
     from: ThreadId,
     name: &'a str,
     #[serde(skip_serializing_if = "none")]
-    relation: Option<&'static str>,
+    relation: Option<String>,
     text: &'a str,
 }
 
 impl<'a> Shown<'a> {
-    fn new(letter: &'a Letter, reader: &Thread) -> Self {
+    fn new(letter: &'a Letter, reader: &Thread, is_guest: bool) -> Self {
         let Letter { id, origin, checkpoint, from, text, .. } = letter;
-        let relation = Some(match reader.parent_thread_id {
+        let relation = match reader.parent_thread_id {
             Some(parent) if parent == from.thread_id => "your parent",
             _ if id.starts_with(council::LETTER) => "your council",
+            _ if is_guest => "your parent",
             _ => "your subagent",
-        });
+        };
+        let there = if from.core_id == HERE { String::new() } else { format!(" on {}", from.machine) };
+        let relation = Some(format!("{relation}{there}"));
         Self { id, origin: *origin, checkpoint: *checkpoint, from: from.thread_id, name: &from.title, relation, text }
     }
 }

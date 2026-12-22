@@ -14,6 +14,7 @@ use crate::{
     permissions::Permission,
     pulls::PullRequestWatch,
     questions::Question,
+    team::Machine,
     turns::{Recovery, Retry, Turn},
     worktrees::{FolderGone, Start, WorktreeRemoved},
 };
@@ -127,6 +128,9 @@ pub struct Thread {
     /// Its subagents that asked something nobody answered yet.
     #[serde(default)]
     pub subagent_questions: Vec<Asking>,
+    /// Its subagents that work or ask on another machine, whose rows no client of this one has.
+    #[serde(default)]
+    pub remote_subagents: Option<Working>,
     #[serde(default)]
     pub last_user_message_at: Option<Time>,
     pub created_at: Time,
@@ -276,6 +280,18 @@ pub enum Interruption {
 pub struct Asking {
     pub thread_id: ThreadId,
     pub title: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<Machine>,
+}
+
+/// Several subagents in short.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Working {
+    pub count: u32,
+    /// When the first of them began.
+    pub since: Option<Time>,
+    /// How many wait for a person.
+    pub asking: u32,
 }
 
 /// One of them as it was last seen, running or not.

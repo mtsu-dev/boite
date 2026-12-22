@@ -132,7 +132,7 @@ fn may_start(db: &Db, thread: ThreadId) -> Result<Thread> {
     if thread.council_id.is_some() {
         refuse!("a council salon cannot start a council");
     }
-    if thread.parent_thread_id.is_some() {
+    if team::is_child(db, &thread)? {
         refuse!("a subagent cannot start a council; ask its parent");
     }
     may_ask(db, &thread, "a council")?;

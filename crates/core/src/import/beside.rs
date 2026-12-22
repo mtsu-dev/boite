@@ -9,7 +9,8 @@ use crate::{
     mochis::{self, Former},
     pulls,
     store::Tx,
-    team, workflows,
+    team::{self, far::former},
+    workflows,
 };
 use api::{
     ThreadId,
@@ -42,6 +43,9 @@ const GIVEN: &str = "
     UNION ALL SELECT json_object('task', data ->> 'request', 'profile_id', '', 'council', debate_id)
     FROM debate_children JOIN debates ON id = debate_id WHERE thread_id = ?1";
 
+const AWAY: &str = "
+    SELECT each.value FROM settings, json_each(settings.value) AS each WHERE settings.key = 'remote-delegates:' || ?1";
+
 /// Nobody can say whether an uncertain letter was read, so it is not read again. One that was still on its way may yet
 /// arrive over there.
 const LETTERS: &str = "
@@ -66,6 +70,9 @@ pub struct Beside {
     activity: Option<Activity>,
     config: Option<Config>,
     given: Option<team::Given>,
+    /// Its children on other machines, and its parent if that is on one.
+    away: Vec<former::Child>,
+    parent: Option<former::Parent>,
     letters: Vec<Letter>,
     runs: Vec<Run>,
     councils: Vec<Council>,
@@ -81,6 +88,8 @@ impl Old {
             activity: self.kept("activity", id)?,
             config: self.kept("delegation", id)?,
             given: self.beside(format!("the task of {id}"), GIVEN, [id])?.pop(),
+            away: self.beside(format!("a subagent of {id} on another machine"), AWAY, [id])?,
+            parent: self.kept("remote-parent", id)?,
             letters: self.beside(format!("a letter of {id}"), LETTERS, (id, LEFT))?,
             runs: self.beside(format!("a workflow of {id}"), RUNS, [id])?,
             councils: self.beside(format!("a council of {id}"), COUNCILS, [id])?,
@@ -134,6 +143,7 @@ impl Beside {
         pulls::take_over(tx, id, self.links)?;
         self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, LEFT))?;
         team::take_over(tx, id, self.config, self.given)?;
+        former::take_over(tx, id, self.away, self.parent, LEFT)?;
         self.letters.iter().try_for_each(|letter| letters::take_over(tx, letter))?;
         self.runs.into_iter().try_for_each(|run| workflows::take_over(tx, run, LEFT))?;
         self.councils.into_iter().try_for_each(|council| council::take_over(tx, council, &self.posts, LEFT))
