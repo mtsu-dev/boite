@@ -69,7 +69,9 @@ and no machine waits for another:
    calls ([agent updates](agent-updates.md#turns-in-flight)).
 2. Boite's own download starts beside their updaters, once each agent counts
    as updating: an update can first wait on a version check, and a quick
-   download must not reach the idle gate in that gap.
+   download must not reach the idle gate in that gap. A build published since
+   the card's last check installs in place of the one it showed
+   ([server](server.md#updating-from-the-app)).
 3. The release installs once no agent updater runs: the restart cannot cut a
    half-written agent install. Any other work hands off at once: running turns
    end their tool call, 30 seconds at most, and resume after the restart
