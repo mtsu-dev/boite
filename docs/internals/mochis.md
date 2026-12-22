@@ -604,8 +604,9 @@ or the owner's token.
 Pair one device per outside service, under the service's name, and give that
 service its own session key: the prompt then names it, and revoking that one
 device (`sessions.revoke`, [phone](phone.md#older-links)) cuts that service alone. A
-paired device can do more than send events ([access](#access)), so keep its
-key where only that service reads it.
+paired device can do more than send events ([access](#access)): it can prompt a
+thread and apply the setting card a mochi draws. Keep its key where only that
+service reads it.
 
 ## The context block and the Boite guide
 
@@ -1346,9 +1347,17 @@ or less than the user wants) proposes the change on its own instead of working
 around it. It never brings up its model or effort unless the user does
 (`OWN_ROUTE`, [the context block](#the-context-block-and-the-boite-guide)).
 The card is asked without stopping and outlives its turn.
-Apply (`agents.settings.apply`, owner only) goes through the same checks as the
-mochi's settings page. A model is named `<provider>/<model>` (`codex/gpt-6.3-astra`),
-on any provider signed in on the machine; a model id of the mochi's own provider
+Apply (`agents.settings.apply`) goes through the same checks as the
+mochi's settings page. The owner calls it, and so does any paired device, a
+phone or a script paired only to send `agents.event` alike: it is no right kept
+for phones. A device applies the card as proposed; one that sends a `value` is
+refused before anything changes (`deviceParamsRefusal` in
+`packages/contracts/src/access.ts`), and the settings page behind the card
+(`agents.profile.save`, `agents.runtime.configure`) stays the owner's. Agents,
+subagents and plugins never apply one, whatever a plugin was granted. The core
+announces it as `CoreInfo.features.deviceAgentSettings`; on an older core the
+card offers a device Refuse alone and says why. A model is named
+`<provider>/<model>` (`codex/gpt-6.3-astra`), on any provider signed in on the machine; a model id of the mochi's own provider
 needs no prefix. On its own provider the mochi keeps its account, on another it
 takes that provider's signed-in default; an account the owner granted only to
 other mochis is refused. A model outside the mochi's allowed routes can be
@@ -2684,8 +2693,10 @@ permission. A paired device reads
 `agents.checkpoints`, `agents.notebooks.list`, `agents.notebook.get`,
 `agents.domains.list`, `agents.open.list` and `agents.tidy.notes`
 (`packages/contracts/src/access.ts`), sends it outside events
-(`agents.event`) and talks to the mochi through its thread like any other;
-configuration, account grants and entrusting stay owner-only. No plugin reads
+(`agents.event`), applies an open setting card as proposed
+(`agents.settings.apply`, [above](#asking-to-change-a-mochis-settings)) and
+talks to the mochi through its thread like any other; its settings page,
+account grants and entrusting stay owner-only. No plugin reads
 its checkpoints, notebooks, open list or tidy notes: `agents.read` opens
 `agents.brain.get`, while `agents.checkpoints`, `agents.notebooks.list`,
 `agents.notebook.get`, `agents.domains.list`, `agents.open.list` and

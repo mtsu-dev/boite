@@ -173,6 +173,7 @@ export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'agents.domains.list', reason: 'a merged mochi\'s domains are read from its notebooks, which are for the owner and their paired devices' },
   { name: 'agents.open.list', reason: 'a mochi\'s open list is for the owner and their paired devices' },
   { name: 'agents.tidy.notes', reason: 'the notes of a mochi\'s nightly tidies are for the owner and their paired devices' },
+  { name: 'agents.settings.apply', reason: 'a mochi\'s setting card is for the owner and their paired devices to apply; no plugin permission opens it' },
   { name: 'accounts.', reason: 'the agents\' sign-ins and their settings are the owner\'s' },
   { name: 'drafts.media', reason: 'only the owner and paired devices can query the media formats of an account and model' },
   { name: 'quotas.alert', reason: 'an account\'s alert thresholds are the owner\'s account settings' },

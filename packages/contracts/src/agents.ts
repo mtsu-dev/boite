@@ -875,7 +875,11 @@ export interface AgentsRpcMethods extends AgentDomainsRpcMethods, AgentRemoteRpc
    * settings; the thread reads `applied`, `changed` or `refused`.
    */
   'agents.settings.request': { params: AgentSettingRequestParams; result: { questionId: RequestId; setting: AgentSettingAsk } };
-  /** Apply a pending agent setting card, or the user's edit of it. Owner only, like `agents.profile.save`. */
+  /**
+   * Apply a pending agent setting card, or the owner's edit of it. A paired
+   * device applies it as proposed (`CoreInfo.features.deviceAgentSettings`):
+   * a `value` from one is refused, and `agents.profile.save` stays the owner's.
+   */
   'agents.settings.apply': { params: AgentSettingApplyParams; result: AgentProfile };
 }
 export interface AgentsRpcEvents {

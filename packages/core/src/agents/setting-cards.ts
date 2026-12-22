@@ -4,7 +4,8 @@
  * its model. A card drawn with a key since retired (`projects`, `eventWakes`)
  * grants nothing: Apply refuses it and it closes unanswered.
  * The card is a question asked without stopping (threads/cards.ts); Apply is
- * the owner's `agents.settings.apply`, and any change to the agent, from the
+ * `agents.settings.apply`, the owner's or, with no value of its own, a paired
+ * device's (contracts/access.ts), and any change to the agent, from the
  * card or from its settings page, settles the cards it answers. The outcome
  * reaches the thread that asked as a message, the way a `boite ask` answer
  * does, on an agent's thread as on any other. Shared checks live in
@@ -174,7 +175,7 @@ export class AgentSettingCards {
     return { questionId, setting };
   }
 
-  /** The owner applies a card, or their edit of it: the change goes through the agent's own settings. */
+  /** The owner applies a card, or their edit of it, and a paired device the card as it stands: the change goes through the agent's own settings, under the same checks. */
   apply(params: AgentSettingApplyParams): AgentProfile {
     const request = this.#core.threads.listQuestions(params.threadId).find(question => question.id === params.questionId);
     const ask = request?.agentSetting;
