@@ -8,7 +8,7 @@ use api::{
         SummaryParams,
     },
     settings,
-    threads::Thread,
+    threads::{Thread, Update},
 };
 use serde_json::json;
 use std::{
@@ -42,6 +42,9 @@ async fn failed(folder: &Folder) -> (Core, Thread) {
     let path = std::env::join_paths(paths).unwrap().into_string().unwrap();
     let mut core = Core::start_with(folder, [("PATH", path)]).await;
     let thread = core.thread(folder).await;
+    // A person named it: no agent is asked for a title, which would be one more line.
+    let title = serde_json::from_value(json!({ "threadId": thread.id, "title": "Broken" })).unwrap();
+    core.call::<Update>(title).await;
     let file = folder.path().join("project").join("notes.txt");
     let turn = core.prompt(thread.id, &format!("/fail {KEY} is no key for {}", file.display())).await;
     let line = core.hear::<Line>(|line| line.source == "turns").await;
