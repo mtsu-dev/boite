@@ -261,6 +261,19 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
 }
 
 #[tokio::test]
+async fn a_machine_goes_by_the_name_its_owner_gave_it() {
+    let folder = Folder::new();
+    let named = [("BOITE_MACHINE_NAME", " Build server ".to_string())];
+    let core = Core::start_with(&folder, named).await;
+    let (_, welcome, _) = Client::connect(&core.url, &core.token, "test").await.unwrap();
+    assert_eq!(welcome.core.hostname, "Build server", "to the apps");
+    assert_eq!(core.call::<Identity>(Empty {}).await.name, "Build server", "to the agents of the others");
+    let group = core.call::<Create>(NameParams { name: "Home".into() }).await;
+    assert_eq!(group.cores[0].name, "Build server", "to the group");
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn two_machines_are_one_group() {
     let folders = [Folder::new(), Folder::new()];
     live(Core::start(&folders[0]).await, Core::start(&folders[1]).await, &folders).await;
