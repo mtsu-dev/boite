@@ -133,7 +133,7 @@ fn second(
     if let Some(badge) = view.store.pull(thread.id) {
         let failing = is_failing(thread, badge.number);
         let (mark, ink) = match badge.state {
-            PullState::Open if failing => (icon::PULL_FAILING, theme.danger),
+            PullState::Open if failing => (icon::PULL_FAILING, theme.pull_open),
             PullState::Open => (icon::PULL_OPEN, theme.pull_open),
             PullState::Merged => (icon::PULL_MERGED, theme.accent_text),
             PullState::Closed => (icon::PULL_CLOSED, theme.pull_closed),
