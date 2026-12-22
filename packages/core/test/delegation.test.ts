@@ -665,6 +665,8 @@ test('a conversation whose agent stopped listing its model still starts subagent
     expect(runs.get(id)!.ctx.thread).toMatchObject({ model: 'former-model', effort: 'high' });
   }
   // Named, it is a new choice, refused like any model the agent does not list.
+  expect(await thrown(owner.call('delegation.spawn', { threadId, task: 'Inspect src/example.ts', requestId: 'named-child', model: 'echo/former-model' }))).toThrow('no installed model matches "echo/former-model"');
+  expect(await thrown(owner.call('agent.spawn', { threadId, project: h.core.threads.require(threadId).projectId!, prompt: 'Inspect src/example.ts', requestId: 'named-thread', model: 'echo/former-model' }))).toThrow('no installed model matches "echo/former-model"');
   const { projectId, accountId } = h.core.threads.require(threadId);
   expect(await thrown(owner.call('threads.create', { projectId: projectId!, providerId: 'echo', accountId, model: 'former-model' }))).toThrow('the provider does not offer this model');
 });
