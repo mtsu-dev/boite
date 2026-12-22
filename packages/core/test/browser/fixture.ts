@@ -359,7 +359,7 @@ export function createBrowserFixture() {
               // One that ignores both fails here by name, instead of holding the test to its limit.
               stuck = setTimeout(() => attempt(() => {
                 browser!.kill('SIGKILL');
-                throw new Error('Chromium was still running 10 s after Browser.close and 5 s after SIGTERM');
+                throw new Error('Chromium did not exit when asked to close, ignored SIGTERM for 5 s and was killed');
               }), 5_000);
             }, 10_000);
             attempt(() => {
@@ -372,7 +372,7 @@ export function createBrowserFixture() {
       } finally {
         clearTimeout(stuck);
         attempt(() => socket?.close());
-        attempt(() => rmSync(dir, { recursive: true, force: true }));
+        attempt(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
         hosts.delete(close);
       }
       if (errors.length) throw new AggregateError(errors, 'desktop browser host cleanup failed');
