@@ -302,10 +302,11 @@ setting a glibc 2.35 floor. Both Linux apt steps, these packages and the X11
 capture tools, run `scripts/ci/ubuntu-apt.sh`: it reads only Ubuntu's sources,
 downloads the packages, then installs them. Each apt call has a time limit, and
 the whole script takes at most 195 seconds in the X11 step and 545 in the desktop
-jobs, which set `BOITE_APT_SECONDS`. On 2026-12-22 the image's mirror sent files at
-a trickle, which apt's own timeout never ends, and the X11 step outlasted its job. A
-stalled download gets a second attempt at the same mirror. If that stalls too, or
-when a mirror's name does not resolve, as no `ubuntu.com` name did for hours on
+jobs, which set `BOITE_APT_SECONDS`. On 2026-12-22 the logs of the desktop jobs showed
+the image's mirror sending files at a trickle, which apt's own timeout never ends. The
+same slowness likely explains the X11 step that outlasted its job, where `-qq` hid the
+downloads. A stalled download gets a second attempt at the same mirror. If that stalls
+too, or when a mirror's name does not resolve, as no `ubuntu.com` name did for hours on
 2026-11-11, the script tries Ubuntu's own archive, then slower mirrors on other
 domains (kernel.org, MIT, dotsrc) with more time for each download, and moves past
 one that fails. On arm64 Ubuntu's server comes last, since the image already reads it.

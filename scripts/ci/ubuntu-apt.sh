@@ -3,7 +3,8 @@
 # Usage: bash scripts/ci/ubuntu-apt.sh [apt-get install option...] package...
 # BOITE_APT_SECONDS is the time the whole script may take, 190 seconds when unset.
 # Every apt-get call has a time limit. On 2026-12-22 the image's mirror sent files at a
-# trickle: apt's own timeout only ends a silent connection, so a download outlasted its job.
+# trickle in the desktop jobs: apt's own timeout only ends a silent connection. The same
+# likely held the X11 step of ci.yml until its job was cancelled.
 # scripts/ci/linux-shell-dependencies.test.ts runs this file against a local signed archive.
 set -euo pipefail
 
