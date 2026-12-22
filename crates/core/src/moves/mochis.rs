@@ -32,6 +32,7 @@ use api::{
     threads::Thread,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
+use serde_json::json;
 use std::collections::HashSet;
 use tokio::task::spawn_blocking;
 
@@ -83,9 +84,26 @@ pub fn leaving_of(db: &Db, thread: ThreadId) -> Result<Option<Leaving>> {
     Ok(db.find::<Move>(thread)?.as_ref().and_then(leaving))
 }
 
-/// Whether nothing runs in the conversation of a mochi, nor in those that work for it.
-pub fn is_at_rest(db: &Db, thread: ThreadId) -> Result<bool> {
-    threads::family(db, thread)?.into_iter().try_fold(true, |all, id| Ok(all && turns::is_free(db, id)?))
+/// The conversation of a mochi, or one that works for it, where a turn runs or waits. Its memory learns in one of those
+/// after its own turn, and writes in the folder that would go.
+pub fn at_work(db: &Db, thread: ThreadId) -> Result<Option<Thread>> {
+    for id in threads::family(db, thread)? {
+        if !turns::is_free(db, id)? {
+            return db.find(id);
+        }
+    }
+    Ok(None)
+}
+
+fn refuse_at_work(db: &Db, thread: ThreadId) -> Result<()> {
+    let Some(Thread { id, title, status, .. }) = at_work(db, thread)? else { return Ok(()) };
+    let why = if id == thread {
+        format!("{title} has a turn running or queued; stop it or let it end before moving the mochi")
+    } else {
+        format!("\"{title}\" ({id}) still works for the mochi; stop it or let it end before moving the mochi")
+    };
+    let about = json!({ "threadId": thread, "busyThreadId": id, "reason": "turn-in-flight", "status": status });
+    Err(Error::Because(why, about))
 }
 
 /// Writes down that a mochi goes to a machine, or finds that it does.
@@ -126,9 +144,7 @@ async fn go(Ctx { app, .. }: Ctx, asked: MochiMoveParams) -> Result<MochiMoved> 
     let now = app.write(|tx| {
         let mut now = wish(tx, asked)?;
         if now.state == State::Waiting {
-            if !is_at_rest(tx, now.thread)? {
-                refuse!("The mochi has a turn running or queued; stop it or let it end before moving the mochi");
-            }
+            refuse_at_work(tx, now.thread)?;
             now.state = next(now.state, Event::Rested).0;
             put(tx, &now)?;
         }

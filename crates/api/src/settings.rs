@@ -12,6 +12,7 @@ use crate::{
         Dashboard, Folder, FolderName, Items, Name, Network, Origin, ProfileId, ProfileName, Program, PublicOrigin,
         Service, Socket, SyncKey, UserAgent, Whole, given, some, written,
     },
+    team::Machine,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -412,6 +413,9 @@ pub struct RequestParams {
     pub page: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub section: Option<String>,
+    /// The machine of the group whose setting it is, when it is another one.
+    #[serde(default, skip_serializing_if = "none")]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -433,6 +437,9 @@ pub enum SettingAsk {
         page: String,
         section: String,
         sensitive: bool,
+        /// The other machine of the group whose setting it is.
+        #[serde(default, skip_serializing_if = "none")]
+        machine: Option<Machine>,
     },
     Open {
         page: String,

@@ -21,7 +21,10 @@ use api::{
     messages::Part,
     push::{self, Kind},
     settings,
-    talk::{self, Changed, Identity, ListContacts, Peer, Read, Search, SendParams, Trust, TrustParams},
+    talk::{
+        self, Changed, Check, Identity, ListContacts, Peer, PeerParams, Read, Search, SendParams, Trust, TrustParams,
+        Untrust,
+    },
     threads::{self, ThreadParams},
     turns::Finished,
 };
@@ -213,6 +216,10 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     let ends = [End::new(&mut host, &folders[0], &host_id).await, End::new(&mut guest, &folders[1], &guest_id).await];
     write((&mut host, &ends[0]), (&mut guest, &ends[1]), "Is the shed blue?").await;
     write((&mut guest, &ends[1]), (&mut host, &ends[0]), "It is green.").await;
+    // One that may not read any more is still in the group, and answers.
+    guest.call::<Untrust>(PeerParams { core_id: host_id.clone() }).await;
+    refused::<Read>(&host, json!({ "threadId": ends[0].thread, "target": ends[1].address() })).await;
+    host.call::<Check>(PeerParams { core_id: guest_id.clone() }).await;
 
     guest.call::<Rename>(NameParams { name: "House".into() }).await;
     until(&mut host, |group| group.as_ref().unwrap().name == "House").await;
@@ -298,6 +305,7 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     let near = End::new(&mut host, &folders[0], &host_id).await;
     let far = End::new(&mut guest, &folders[1], &guest_id).await;
     guest.crash().await;
+    refused::<Check>(&host, json!({ "coreId": guest_id })).await;
 
     let letter = json!({ "threadId": near.thread, "to": far.address(), "text": "Are you up?", "requestId": "1" });
     let sent = ask::<talk::Send>(&host, letter).await.id;

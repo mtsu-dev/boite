@@ -592,6 +592,7 @@ name = "boite-host"
 version = "3.0.0-dev"
 dependencies = [
  "anyhow",
+ "base64",
  "bytes",
  "getrandom 0.4.4",
  "rustix 1.1.6",
@@ -5224,6 +5225,9 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "zerotrie"

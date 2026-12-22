@@ -15,6 +15,7 @@ use api::{
 pub async fn ask(boite: Boite) -> Result<Said> {
     let (thread_id, text) = (boite.thread()?, boite.word(0, "a question")?.to_string());
     let (options, multiple) = (boite.args.words[1..].to_vec(), boite.args.has("--multiple"));
+    let open = boite.args.text("--open").map(Into::into);
     let (options, decision) = match decision(&boite.args, &options)? {
         Some(decision) => (vec![], Some(decision)),
         None => (options, None),
@@ -24,7 +25,7 @@ pub async fn ask(boite: Boite) -> Result<Said> {
     } else {
         "Keep working. The answer arrives as a message quoting the question; without one, go on with a sensible default."
     };
-    let asked = boite.call::<Ask>(AskParams { thread_id, text, options, multiple, decision }).await?;
+    let asked = boite.call::<Ask>(AskParams { thread_id, text, options, multiple, open, decision }).await?;
     Said::new([format!("asked: {}", asked.question_id), next.into()], &asked)
 }
 

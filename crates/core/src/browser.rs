@@ -8,6 +8,7 @@ mod chromes;
 mod downloads;
 mod kinds;
 mod limits;
+mod pages;
 mod profiles;
 mod viewers;
 
@@ -21,8 +22,9 @@ use crate::{
 };
 use ::browser::Tab;
 use api::{
-    ThreadId,
+    QuestionId, ThreadId,
     browser::{self, Action, Changed, Command, CommandParams, Reply, Script, Status, StatusParams, Tabs},
+    questions::OpenPage,
     threads::Thread,
 };
 use parking_lot::Mutex;
@@ -43,6 +45,7 @@ const LISTENS: Duration = Duration::from_secs(20);
 pub fn routes(routes: &mut Routes) {
     routes.call::<Command, _>(command);
     routes.call::<Status, _>(status);
+    routes.call::<OpenPage, _>(pages::open);
     viewers::routes(routes);
 }
 
@@ -72,6 +75,8 @@ struct Held {
     tab: Arc<Tab>,
     /// When a person last acted in it.
     used: Option<Instant>,
+    /// The question that a person opened it from.
+    question: Option<QuestionId>,
 }
 
 impl Conversation {
@@ -85,7 +90,7 @@ impl Conversation {
 
     fn add(&mut self, profile: &str, tab: Arc<Tab>) -> Held {
         let name = format!("browser:{}", String::from_utf8_lossy(&api::random::<8>("")));
-        let held = Held { name: name.clone(), profile: profile.into(), tab, used: None };
+        let held = Held { name: name.clone(), profile: profile.into(), tab, used: None, question: None };
         self.active = Some(name);
         self.tabs.push(held.clone());
         held
