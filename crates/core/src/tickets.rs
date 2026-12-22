@@ -10,12 +10,13 @@ use hyper::{
     body::Frame,
     header::{
         ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderName,
-        HeaderValue, RANGE, X_CONTENT_TYPE_OPTIONS,
+        HeaderValue, RANGE, VARY, X_CONTENT_TYPE_OPTIONS,
     },
 };
 use std::{
     collections::HashMap,
     fmt::Write,
+    fs,
     io::SeekFrom,
     ops::Range,
     path::{Path, PathBuf},
@@ -36,6 +37,8 @@ pub type Tickets = HashMap<String, Ticket>;
 #[derive(Clone)]
 pub struct Ticket {
     file: Given,
+    /// Where the file really was when somebody was allowed to read it.
+    real: Option<PathBuf>,
     until: Instant,
 }
 
@@ -69,24 +72,42 @@ pub fn lasting(app: &'static App, file: Given) -> String {
     }
 }
 
+/// The address of a file for somebody who may hold one, which is good for longer then.
+pub fn renewed(app: &'static App, file: Given, held: Option<&str>) -> String {
+    let mut tickets = app.tickets.lock();
+    let now = Instant::now();
+    match held.and_then(|id| Some((id, tickets.get_mut(id)?))) {
+        Some((id, ticket)) if ticket.until > now && ticket.file == file => {
+            ticket.until = now + VALID;
+            format!("{ROUTE}{id}")
+        }
+        _ => issue(&mut tickets, file),
+    }
+}
+
 fn issue(tickets: &mut Tickets, file: Given) -> String {
     let id = String::from_utf8_lossy(&api::random::<32>("")).into_owned();
     let now = Instant::now();
     tickets.retain(|_, ticket| ticket.until > now);
-    tickets.insert(id.clone(), Ticket { file, until: now + VALID });
+    let real = fs::canonicalize(&file.path).ok();
+    tickets.insert(id.clone(), Ticket { file, real, until: now + VALID });
     format!("{ROUTE}{id}")
 }
 
 /// What a ticket that is still good stands for.
-pub fn given(app: &App, id: &str) -> Option<Given> {
-    app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).map(|ticket| ticket.file.clone())
+pub async fn given(app: &App, id: &str) -> Option<Given> {
+    let Ticket { file, real, .. } =
+        app.tickets.lock().get(id).filter(|ticket| ticket.until > Instant::now()).cloned()?;
+    // A folder on its way may be a link to somewhere else by now.
+    (tokio::fs::canonicalize(&file.path).await.ok() == real).then_some(file)
 }
 
 /// The file of a ticket, or the bytes of it a player asks for.
 pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
-    let Given { path, mime, name } = given(app, id)?;
+    let Given { path, mime, name } = given(app, id).await?;
     let saved = format!("attachment; filename*=UTF-8''{}", escaped(&name));
-    send(&path, &mime, headers, &[(CONTENT_DISPOSITION, &saved), (CACHE_CONTROL, "private, max-age=600")]).await
+    let own = [(CONTENT_DISPOSITION, &*saved), (CACHE_CONTROL, "private, max-age=600"), (VARY, "Origin")];
+    send(&path, &mime, headers, &own).await
 }
 
 /// A file as it is on the disk, or the bytes of it that these headers ask for, with some headers of its own.

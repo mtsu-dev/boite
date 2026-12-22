@@ -63,15 +63,17 @@ async fn names(root: PathBuf) -> Result<Names> {
     Ok(Names { files: names, capped: files.next().is_some() })
 }
 
-/// Every file below a folder that is in no repository.
+/// Every file below a folder that is in no repository. Of a `.gitignore` it has at its root, the plain names count.
 fn walk(root: &Path) -> Names {
+    let ignore = fs::read_to_string(root.join(".gitignore")).unwrap_or_default();
+    let ignored: Vec<_> = ignore.lines().map(|line| line.trim().trim_matches('/')).collect();
     let mut names = Names::default();
     let mut folders = vec![String::new()];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(root.join(&folder)).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(kind) = entry.file_type() else { continue };
-            if SKIPPED.contains(&&*name) {
+            if SKIPPED.contains(&&*name) || ignored.contains(&&*name) {
                 continue;
             }
             let path = format!("{folder}{name}");

@@ -132,6 +132,13 @@ async fn changes_and_files_are_shown_as_they_are() {
     {
         std::os::unix::fs::symlink(folder.data(), project.join("way out")).unwrap();
         refused::<files::Read>(&core, json!({ "threadId": id, "path": "way out/core.json" })).await;
+        // An address stands for the file somebody was allowed to read, not for what takes its place.
+        write(&project, "media/sound.wav", b"RIFF and more");
+        let FileContent { content: Content::Audio(sound), .. } = read("media/sound.wav").await else { panic!() };
+        fs::rename(project.join("media"), project.join("moved")).unwrap();
+        fs::write(folder.data().join("sound.wav"), "private").unwrap();
+        std::os::unix::fs::symlink(folder.data(), project.join("media")).unwrap();
+        assert_eq!(fetch(&core.url, &sound.url, "").0, "404");
     }
     core.stop().await;
 }
@@ -170,6 +177,8 @@ async fn a_conversation_has_a_worktree_until_nothing_in_it_is_missing_elsewhere(
 
     let clean = converse(&core, &project, json!({ "title": "Fix the Login!", "worktree": {} })).await.unwrap();
     assert!(clean.branch.as_ref().unwrap().starts_with("boite/fix-the-login-"), "{:?}", clean.branch);
+    let folder_of = Path::new(&clean.cwd).file_name().unwrap().to_string_lossy();
+    assert!(folder_of.starts_with("wt-"), "the branch gets a better name later: {folder_of}");
     assert_eq!(clean.worktree_start.unwrap().commit, git(&path, &["rev-parse", "HEAD"]));
     assert_eq!(git(Path::new(&clean.cwd), &["branch", "--show-current"]), clean.branch.unwrap());
     assert_eq!(git(&path, &["status", "--porcelain"]), "", "the project does not see its worktrees");
@@ -371,7 +380,8 @@ async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
     let last = core.said_by(Role::Assistant, source.id).await[0];
     let point = json!({ "threadId": source.id, "messageId": last, "worktree": true });
     let fork = ask::<branches::Fork>(&core, point).await.read().unwrap();
-    assert_eq!((&*fork.title, fork.fork_origin.unwrap().mode), ("One (fork)", branches::Memory::Seeded));
+    assert!(fork.title.ends_with(" (fork)"), "{}", fork.title);
+    assert_eq!(fork.fork_origin.unwrap().mode, branches::Memory::Seeded);
     assert!(fork.cwd != source.cwd && fork.branch != source.branch);
     assert_eq!(fs::read_to_string(Path::new(&fork.cwd).join("work.txt")).unwrap(), "committed");
     let turn = core.prompt(fork.id, "and here?").await;

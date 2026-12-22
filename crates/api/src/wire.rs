@@ -13,7 +13,15 @@ pub struct Request<'a> {
     pub method: Cow<'a, str>,
     #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
     pub params: Option<&'a RawValue>,
+    /// The client takes a long answer [in pieces](PIECE), to see it come.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub progress: bool,
 }
+
+/// An answer longer than this leaves in pieces of this size, for who asked. Each is a line of JSON after [`PIECE_MARK`],
+/// which says whose it is and how much there is, then the text itself.
+pub const PIECE: usize = 64 << 10;
+pub const PIECE_MARK: char = '\u{1e}';
 
 /// What a client receives: an event, which has a `method`, or the answer to the call that had this `id`.
 #[derive(Debug, Deserialize)]

@@ -133,8 +133,8 @@ impl Client {
         let strange = |error| strange::<M>(&error);
         let id = self.waiting.asked.fetch_add(1, Relaxed);
         let params = to_raw_value(params).map_err(strange)?;
-        let request =
-            Request { id: Some(to_raw_value(&id).map_err(strange)?), method: M::NAME.into(), params: Some(&params) };
+        let id_sent = Some(to_raw_value(&id).map_err(strange)?);
+        let request = Request { id: id_sent, method: M::NAME.into(), params: Some(&params), progress: false };
         let request = serde_json::to_string(&request).map_err(strange)?;
         self.waiting.calls.lock().as_mut().ok_or_else(gone)?.insert(id, asker);
         self.frames.send(request).map_err(|_| gone())?;

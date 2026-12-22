@@ -70,18 +70,20 @@ async fn make(app: &'static App, project: &Project, New { branch, title, start }
     if project.kind.is_some() || git.ask(["rev-parse", "--git-dir"]).await?.is_none() {
         refuse!("{} is not a git repository: a worktree needs one.", project.name);
     }
-    let branch = match branch.as_deref().map(str::trim) {
-        Some(branch) => chosen(&git, branch).await?,
+    let (branch, folder) = match branch.as_deref().map(str::trim) {
+        Some(branch) => (chosen(&git, branch).await?, branch.to_string()),
         None => {
             let title: String = title.as_deref().map(slug).unwrap_or_default().chars().take(40).collect();
-            format!("boite/{title}{}{}", if title.is_empty() { "" } else { "-" }, random())
+            let branch = format!("boite/{title}{}{}", if title.is_empty() { "" } else { "-" }, random());
+            // The branch gets a better name later, and a folder keeps the one it has.
+            (branch, format!("wt-{}{}", random(), random()))
         }
     };
     let start = match start {
         Some(start) => start,
         None => newest(&git).await?,
     };
-    let path = place(app, project, &branch).await?.to_string_lossy().into_owned();
+    let path = place(app, project, &folder).await?.to_string_lossy().into_owned();
     let _alone = app.repositories.lock(PathBuf::from(&project.path)).await;
     git.within(CHECKOUT).run(["worktree", "add", "--no-track", "-b", &branch, &path, &start.commit]).await?;
     Ok(Made { path, branch, start })

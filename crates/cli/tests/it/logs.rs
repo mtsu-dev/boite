@@ -46,7 +46,7 @@ async fn failed(folder: &Folder) -> (Core, Thread) {
     let title = serde_json::from_value(json!({ "threadId": thread.id, "title": "Broken" })).unwrap();
     core.call::<Update>(title).await;
     let file = folder.path().join("project").join("notes.txt");
-    let turn = core.prompt(thread.id, &format!("/fail {KEY} is no key for {}", file.display())).await;
+    let turn = core.prompt(thread.id, &format!("broken\n/fail {KEY} is no key for {}", file.display())).await;
     let line = core.hear::<Line>(|line| line.source == "turns").await;
     assert_eq!((line.level, line.thread_id, line.turn_id), (Level::Error, Some(thread.id), Some(turn.id)));
     assert!(line.message.contains("notes.txt") && !line.message.contains("BBBB"), "{}", line.message);

@@ -10,6 +10,7 @@ mod restart;
 mod resume;
 mod run;
 mod session;
+mod switched;
 
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, shown_last, stop_own, wake};
 pub use compact::due as compact_if_full;
@@ -23,7 +24,7 @@ use crate::{
     attachments::{for_agent, settle},
     background, checkpoints, drafts,
     error::{Result, log, refuse},
-    goals, messages, mochis,
+    goals, messages, mochis, origin,
     providers::{models, updates},
     pulls,
     router::Routes,
@@ -39,7 +40,7 @@ use agents::{Command, Outcome, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     composer::Choice,
-    messages::{Attachment, Head, Kind, MessageState, Part, Role},
+    messages::{Attachment, Head, Kind, MessageState, Part, Role, SentFrom},
     scheduler::{self, Queued, Running, Schedule},
     threads::{Compact, Phase, Thread, ThreadParams, ThreadStatus, TitleSource, TitleState},
     turns::{
@@ -133,25 +134,32 @@ pub fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     let typed = asked.prompt.clone();
-    start_with(tx, asked, &typed)
+    let from = origin::here(tx);
+    start_with(tx, asked, &typed, from)
 }
 
 /// The same for a prompt of which a person only `typed` a part. What an agent wrote in the rest may name a key that is
 /// gone, which is no reason to refuse.
-pub fn start_with(tx: &mut Tx, asked: StartParams, typed: &str) -> Result<Turn> {
+pub fn start_with(tx: &mut Tx, asked: StartParams, typed: &str, from: Option<SentFrom>) -> Result<Turn> {
     // Somebody is there.
     snooze::end(tx, asked.thread_id)?;
     talk::resumed(tx, asked.thread_id)?;
-    say_as(tx, asked, typed, None)
+    say_as(tx, asked, typed, None, from)
 }
 
 /// A prompt that waited becomes a turn, which runs on what it was written for while the conversation keeps its account.
-pub fn say_on(tx: &mut Tx, asked: StartParams, choice: Option<&Choice>) -> Result<Turn> {
+pub fn say_on(tx: &mut Tx, asked: StartParams, choice: Option<&Choice>, from: Option<SentFrom>) -> Result<Turn> {
     let typed = asked.prompt.clone();
-    say_as(tx, asked, &typed, choice)
+    say_as(tx, asked, &typed, choice, from)
 }
 
-fn say_as(tx: &mut Tx, asked: StartParams, typed: &str, choice: Option<&Choice>) -> Result<Turn> {
+fn say_as(
+    tx: &mut Tx,
+    asked: StartParams,
+    typed: &str,
+    choice: Option<&Choice>,
+    from: Option<SentFrom>,
+) -> Result<Turn> {
     if let Some(turn) = made(tx, asked.client_request_id.as_deref())? {
         return tx.get(turn);
     }
@@ -166,7 +174,9 @@ fn say_as(tx: &mut Tx, asked: StartParams, typed: &str, choice: Option<&Choice>)
     self::asked(tx, thread.id, &asked.prompt)?;
     goals::prompted(tx, thread.id, &asked.prompt)?;
     pastes::send(tx, &thread, turn.id, typed)?;
-    say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
+    let mut parts = messages::sent(asked.prompt, asked.attachments);
+    origin::sign(&mut parts, from);
+    say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
     remember(tx, asked.client_request_id.as_deref(), turn.id)?;
     pump(tx, thread.id)?;
@@ -228,6 +238,7 @@ fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
         error: None,
         checkpoint: None,
         quiet: None,
+        switched: None,
         queue_hold: None,
         execution: Execution { operation, ..execution(thread) },
     }
@@ -300,14 +311,28 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     if turn.status != TurnStatus::Running {
         return Ok(Steered { accepted: false });
     }
-    let thread = tx.get(turn.thread_id)?;
-    check_images(tx, &thread, &asked.attachments)?;
-    pastes::send(tx, &thread, turn.id, &asked.prompt)?;
-    pastes::lend(tx, thread.id, turn.id)?;
-    let message = say(tx, &turn, Role::User, &messages::sent(asked.prompt, asked.attachments))?;
+    let from = origin::here(tx);
+    say_in(tx, &turn, asked.prompt, asked.attachments, from)?;
     remember(tx, Some(&asked.client_request_id), turn.id)?;
-    add(tx, turn.thread_id, message)?;
     Ok(Steered { accepted: true })
+}
+
+/// Adds what a person says to a turn that runs.
+pub fn say_in(
+    tx: &mut Tx,
+    turn: &Turn,
+    prompt: String,
+    attachments: Vec<Attachment>,
+    from: Option<SentFrom>,
+) -> Result<()> {
+    let thread = tx.get(turn.thread_id)?;
+    check_images(tx, &thread, &attachments)?;
+    pastes::send(tx, &thread, turn.id, &prompt)?;
+    pastes::lend(tx, thread.id, turn.id)?;
+    let mut parts = messages::sent(prompt, attachments);
+    origin::sign(&mut parts, from);
+    let message = say(tx, turn, Role::User, &parts)?;
+    add(tx, turn.thread_id, message)
 }
 
 /// Has the agent hear in its turn what a person says in this message.
@@ -444,9 +469,11 @@ fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
 
 fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
     let now = tx.now;
+    let switched = switched::since(tx, &tx.get(turn)?)?;
     let turn = tx.edit(turn, |turn: &mut Turn| {
         turn.status = TurnStatus::Running;
         turn.started_at = Some(now);
+        turn.switched = switched;
     })?;
     tx.edit(turn.thread_id, |thread: &mut Thread| {
         thread.status = ThreadStatus::Running;

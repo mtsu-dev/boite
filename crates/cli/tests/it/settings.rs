@@ -209,10 +209,10 @@ async fn an_agent_asks_for_a_setting_and_a_person_decides() {
     assert_eq!(
         prompts,
         [
-            "Answer to \"windows\": refused: focusGuard stays true",
-            "Answer to \"look\": opened: the user opened Settings at machines#updates",
-            "Answer to \"presence\": applied: discordPresence is now true",
-            &format!("Answer to \"{gone}\": changed: the user set warmProcessMinutes to 9, not 7"),
+            "> windows\n\nrefused: focusGuard stays true",
+            "> look\n\nopened: the user opened Settings at machines#updates",
+            "> presence\n\napplied: discordPresence is now true",
+            &format!("> {gone}\n\nchanged: the user set warmProcessMinutes to 9, not 7"),
         ]
     );
     assert!(core.call::<questions::List>(ListParams { thread_id: None }).await.is_empty());

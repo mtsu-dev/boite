@@ -6,10 +6,11 @@ use crate::{
     devices::Known,
     error::{Error, Result},
     hub::{Frame, Outgoing, To},
+    origin,
 };
 use api::{
     PROTOCOL, Request as Call, close,
-    core::{Hello, Welcome},
+    core::{Hello, Named, Welcome},
 };
 use futures_util::{
     FutureExt, SinkExt, StreamExt,
@@ -89,8 +90,8 @@ async fn converse(
                 knock.refused().await;
             }
             let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
-            if let Some(answer) = answer {
-                let _ = to.send(text(answer)).await;
+            for bytes in answer.into_iter().flat_map(Frame::sent) {
+                let _ = to.send(WebFrame::text(bytes)).await;
             }
             return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
         }
@@ -99,8 +100,11 @@ async fn converse(
     let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
         let (client, outgoing) = hub.join(caller, key.clone(), is_sealed);
-        if program == "shell" {
+        if program.name == "shell" {
             hub.is_desktop(client, near);
+        }
+        if let Some(origin) = hub.origin(client) {
+            *origin = origin::of(caller, &program, near);
         }
         (client, outgoing, hub.reserve(client))
     };
@@ -110,7 +114,7 @@ async fn converse(
         return end(&mut to, close::UNAUTHORIZED, "This client was sent away.").await;
     }
     answer.fill(Frame::answer(&id, &Ok(Welcome { session: token, device, ..server.welcome(caller) })));
-    let ending = server.ending.subscribe();
+    let ending = server.app.ending.subscribe();
     let mut sending = tokio::spawn(async move {
         send(to, outgoing, near).await;
         drop(ending);
@@ -148,7 +152,7 @@ type Refusal = (u16, Option<Frame>);
 
 /// Who a client is, from the first thing it says. Also gives the id its answer carries, and the name of its program.
 /// One that is refused is told why before the connection closes: a device decides from it whether to try again.
-fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, String), Refusal> {
+fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, Named), Refusal> {
     let unknown = (close::UNAUTHORIZED, None);
     let hello = Some(frame.payload()).filter(|hello| hello.len() <= LARGEST_HELLO);
     let call = hello.and_then(|hello| serde_json::from_slice::<Call>(hello).ok());
@@ -165,7 +169,7 @@ fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, Str
         return refused(close::PROTOCOL_MISMATCH, apart);
     }
     match server.whose(&hello) {
-        Ok(known) => Ok((id, known, hello.client.name)),
+        Ok(known) => Ok((id, known, hello.client)),
         Err(error) => refused(close::UNAUTHORIZED, error),
     }
 }
@@ -175,20 +179,22 @@ async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
     let mut ping_at = Instant::now() + PING;
     loop {
         let mut next = tokio::select! {
-            frame = outgoing.next() => frame.map(text),
+            frame = outgoing.next() => frame,
             () = sleep_until(ping_at), if !near => {
                 ping_at = Instant::now() + PING;
-                Some(WebFrame::ping("boite"))
+                if to.send(WebFrame::ping("boite")).await.is_err() {
+                    return;
+                }
+                continue;
             }
         };
         while let Some(frame) = next {
-            if to.feed(frame).await.is_err() {
-                return;
+            for bytes in frame.sent() {
+                if to.feed(WebFrame::text(bytes)).await.is_err() {
+                    return;
+                }
             }
-            next = match outgoing.next().now_or_never() {
-                Some(frame) => frame.map(text),
-                None => break,
-            };
+            next = outgoing.next().now_or_never().flatten();
         }
         if to.flush().await.is_err() {
             return;
@@ -201,10 +207,6 @@ async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
             return end(&mut to, code, reason).await;
         }
     }
-}
-
-fn text(frame: Frame) -> WebFrame {
-    WebFrame::text(frame.bytes())
 }
 
 async fn end(to: &mut Sender, code: u16, reason: &str) {

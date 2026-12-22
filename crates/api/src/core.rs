@@ -1,12 +1,16 @@
 //! The first exchange of a connection: who calls, and which core answers.
 
-use crate::{AGENT, DEVICE, SessionId, ThreadId, Time, call::methods, none};
+use crate::{AGENT, DEVICE, Done, Empty, OWNER, SessionId, ThreadId, Time, call::methods, none};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 methods! {
     /// The first thing a client says. The same call later only asks whether the core is there.
     Greet = "hello" (Hello) -> Welcome, DEVICE | AGENT;
+    /// Ends the core and its agents.
+    Shutdown = "core.shutdown" (Empty) -> Done, OWNER;
+    /// Ends the core alone. The next one finds the agents where this one left them.
+    Restart = "core.restart" (Empty) -> Done, OWNER;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -78,13 +78,17 @@ pub struct Run {
     /// What it is busy with, and since when.
     phase: Option<(Phase, Time)>,
     resume_at: Option<String>,
+    /// Whether a call just ended and no other runs: this is when an agent takes what is added to its turn.
+    #[serde(skip)]
+    pub between: bool,
 }
 
 fn hash(env: &Env) -> String {
     token::hash(json!(env).to_string())
 }
 
-/// The message being written: one a turn, from the first thing the agent says.
+/// The message being written, from the first thing the agent says. A turn has another one after each file or prompt that
+/// was added to it, so that they stay where they came.
 #[derive(Serialize, Deserialize)]
 struct Writing {
     id: MessageId,
@@ -113,7 +117,7 @@ struct Open {
 }
 
 struct Call {
-    index: usize,
+    place: Place,
     since: Option<Time>,
     /// All that is known of it, for as long as it runs.
     running: Option<Tool>,
@@ -155,6 +159,7 @@ impl Run {
             unsure: String::new(),
             seen: Time::now(),
             turn: None,
+            between: false,
             interrupted: false,
             background: vec![],
             writing: None,
@@ -242,6 +247,10 @@ impl Run {
                 threads::count_asks(tx, self.thread)?;
             }
             Event::Progress { phase, detail } => {
+                let open = self.writing.as_ref().and_then(|writing| writing.open.as_ref());
+                if phase == Phase::Thinking && open.is_some_and(|open| !open.thinking) {
+                    self.settle(tx)?;
+                }
                 let since = self.phase.filter(|(before, _)| *before == phase).map_or(tx.now, |(_, since)| since);
                 self.phase = Some((phase, since));
                 progress(tx, self.thread, turn, phase, detail, since);
@@ -316,35 +325,57 @@ impl Run {
     /// The place of a new part. The text before it is complete.
     fn next(&mut self, tx: &mut Tx) -> Result<Place> {
         self.settle(tx)?;
+        self.turn_the_page(tx)?;
         let writing = self.writing(tx)?;
         writing.parts += 1;
         Ok(Place { message: writing.message, index: writing.parts - 1 })
     }
 
+    /// Goes on in a new message if something was added after this one.
+    fn turn_the_page(&mut self, tx: &mut Tx) -> Result<()> {
+        let Some((writing, turn)) = self.writing.as_ref().zip(self.turn) else { return Ok(()) };
+        let later = "SELECT 1 FROM messages WHERE turn = ?1 AND seq > ?2 LIMIT 1";
+        if tx.one::<i64>(later, (turn, writing.message))?.is_none() {
+            return Ok(());
+        }
+        // The end of a call that runs is still to be written there.
+        if writing.calls.values().all(|call| call.running.is_none()) {
+            messages::close(tx, turn, MessageState::Complete)?;
+        }
+        let Some(Writing { calls, unseen, .. }) = self.writing.take() else { return Ok(()) };
+        let new = self.writing(tx)?;
+        (new.calls, new.unseen) = (calls, unseen);
+        Ok(())
+    }
+
+    /// The name of the message a part is in.
+    fn message_of(&mut self, tx: &mut Tx, place: Place) -> Result<MessageId> {
+        let writing = self.writing(tx)?;
+        if writing.message == place.message { Ok(writing.id) } else { Ok(messages::head(tx, place.message)?.id) }
+    }
+
     /// Writes a part and shows it.
     fn put(&mut self, tx: &mut Tx, place: Place, part: &Part) -> Result<()> {
         let shown = messages::put(tx, place, part)?;
-        let (thread_id, message_id) = (self.thread, self.writing(tx)?.id);
+        let (thread_id, message_id) = (self.thread, self.message_of(tx, place)?);
         tx.emit(&PartChanged { thread_id, message_id, part_index: place.index, part: shown });
-        self.step(tx, place.index, part)?;
+        self.step(tx, message_id, place.index, part);
         tx.live(move |live| drop(live.edit(thread_id).parts.remove(&(message_id, place.index))));
         Ok(())
     }
 
     /// Tells those who only follow what is done.
-    fn step(&mut self, tx: &mut Tx, index: usize, part: &Part) -> Result<()> {
+    fn step(&self, tx: &mut Tx, message: MessageId, index: usize, part: &Part) {
         if let Some(turn) = self.turn {
-            let message = self.writing(tx)?.id;
             steps::tell(tx, self.thread, turn, message, index, part);
         }
-        Ok(())
     }
 
     /// Shows a part that the journal does not have yet, or not as it is now.
-    fn preview(&mut self, tx: &mut Tx, index: usize, part: Part) -> Result<()> {
-        let (thread_id, message_id) = (self.thread, self.writing(tx)?.id);
-        tx.emit(&PartChanged { thread_id, message_id, part_index: index, part: Json::new(&part) });
-        tx.live(move |live| drop(live.edit(thread_id).parts.insert((message_id, index), part)));
+    fn preview(&mut self, tx: &mut Tx, place: Place, part: Part) -> Result<()> {
+        let (thread_id, message_id, part_index) = (self.thread, self.message_of(tx, place)?, place.index);
+        tx.emit(&PartChanged { thread_id, message_id, part_index, part: Json::new(&part) });
+        tx.live(move |live| drop(live.edit(thread_id).parts.insert((message_id, part_index), part)));
         Ok(())
     }
 
@@ -363,13 +394,15 @@ impl Run {
             tx.live(move |live| live.edit(thread_id).append(message_id, part_index, &text));
             return Ok(());
         }
-        let Place { index, .. } = self.next(tx)?;
+        let place = self.next(tx)?;
         let mut mask = Mask::default();
-        let open = Open { index, thinking, text: mask.over(known, text), since: tx.now, mask };
+        let open = Open { index: place.index, thinking, text: mask.over(known, text), since: tx.now, mask };
         let part = open.part(None);
-        self.writing(tx)?.open = Some(open);
-        self.step(tx, index, &part)?;
-        self.preview(tx, index, part)
+        let writing = self.writing(tx)?;
+        writing.open = Some(open);
+        let message = writing.id;
+        self.step(tx, message, place.index, &part);
+        self.preview(tx, place, part)
     }
 
     /// The text that grew is complete: the journal gets it.
@@ -389,7 +422,7 @@ impl Run {
         let place = match writing.calls.get(&id) {
             Some(call) => {
                 tool.started_at = tool.started_at.or(call.since);
-                Place { message: writing.message, index: call.index }
+                call.place
             }
             None => {
                 tool.started_at = tool.started_at.or(Some(now));
@@ -412,7 +445,8 @@ impl Run {
         }
         let writing = self.writing(tx)?;
         writing.unseen.remove(&id);
-        writing.calls.insert(id, Call::new(place.index, since, runs.then_some(tool)));
+        writing.calls.insert(id, Call::new(place, since, runs.then_some(tool)));
+        self.between = !runs && writing.calls.values().all(|call| call.running.is_none());
         Ok(())
     }
 
@@ -420,18 +454,18 @@ impl Run {
     fn input(&mut self, tx: &mut Tx, id: &str, more: String) -> Result<()> {
         let thread_id = self.thread;
         let Some(writing) = &mut self.writing else { return Ok(()) };
-        let message_id = writing.id;
-        let Some(Call { index, running: Some(tool), input, .. }) = writing.calls.get_mut(id) else { return Ok(()) };
-        let (part_index, more) = (*index, input.over(&tx.app.secrets.known, more));
+        let Some(Call { place, running: Some(tool), input, .. }) = writing.calls.get_mut(id) else { return Ok(()) };
+        let (place, more) = (*place, input.over(&tx.app.secrets.known, more));
         if let Some(text) = &mut tool.input_text {
             text.push_str(&more);
+            let (message_id, part_index) = (self.message_of(tx, place)?, place.index);
             tx.emit(&Delta { thread_id, message_id, part_index, text: more.clone() });
             tx.live(move |live| live.edit(thread_id).append(message_id, part_index, &more));
             return Ok(());
         }
         tool.input_text = Some(more);
         let part = Part::Tool(tool.clone());
-        self.preview(tx, part_index, part)
+        self.preview(tx, place, part)
     }
 
     /// A call that runs says more. The clients are [shown](Self::show) it now and then, the journal only the end of it.
@@ -456,9 +490,9 @@ impl Run {
         let Some(writing) = &mut self.writing else { return Ok(()) };
         for id in take(&mut writing.unseen) {
             let writing = self.writing(tx)?;
-            if let Some(Call { index, running: Some(tool), .. }) = writing.calls.get(&id) {
-                let (index, part) = (*index, Part::Tool(tool.clone()));
-                self.preview(tx, index, part)?;
+            if let Some(Call { place, running: Some(tool), .. }) = writing.calls.get(&id) {
+                let (place, part) = (*place, Part::Tool(tool.clone()));
+                self.preview(tx, place, part)?;
             }
         }
         Ok(())
@@ -525,9 +559,13 @@ impl Run {
     /// Finds again what the row leaves out, and shows the clients what only the last core knew.
     pub fn recall(&mut self, tx: &mut Tx) -> Result<()> {
         let Some(writing) = &mut self.writing else { return Ok(()) };
-        writing.calls = calls(tx, writing.message)?;
+        let messages = "SELECT seq FROM messages WHERE turn = ?1 AND data ->> 'role' = 'assistant' ORDER BY seq";
+        for message in tx.all(messages, [self.turn], |row| row.get(0))? {
+            writing.calls.extend(calls(tx, message)?);
+        }
+        let message = writing.message;
         if let Some((index, part)) = writing.open.as_ref().map(|open| (open.index, open.part(None))) {
-            self.preview(tx, index, part)?;
+            self.preview(tx, Place { message, index }, part)?;
         }
         Ok(())
     }
@@ -542,14 +580,14 @@ fn account(db: &Db, turn: TurnId) -> Result<Account> {
 fn calls(db: &Db, message: i64) -> Result<HashMap<String, Call>> {
     let known = |(index, tool): (usize, Tool)| {
         let (since, runs) = (tool.started_at, tool.status == ToolStatus::Running);
-        (tool.tool_id.clone(), Call::new(index, since, runs.then_some(tool)))
+        (tool.tool_id.clone(), Call::new(Place { message, index }, since, runs.then_some(tool)))
     };
     Ok(messages::calls(db, message)?.into_iter().map(known).collect())
 }
 
 impl Call {
-    fn new(index: usize, since: Option<Time>, running: Option<Tool>) -> Self {
-        Self { index, since, running, input: Mask::default(), output: Mask::default() }
+    fn new(place: Place, since: Option<Time>, running: Option<Tool>) -> Self {
+        Self { place, since, running, input: Mask::default(), output: Mask::default() }
     }
 }
 
@@ -559,7 +597,7 @@ impl Open {
         if self.thinking {
             Part::Thinking(Thinking { text, started_at: Some(self.since), finished_at, ..Thinking::default() })
         } else {
-            Part::Text(Text { text, ..Text::default() })
+            Part::Text(Text { text, complete: finished_at.map(|_| true), ..Text::default() })
         }
     }
 }

@@ -40,7 +40,6 @@ use api::{
         Updated,
     },
     trash::{Deleted, Restore},
-    turns::Turn,
 };
 use rusqlite::Params;
 use serde_json::json;
@@ -180,15 +179,11 @@ fn snapshot(db: &Db, live: &Live, asked: GetParams) -> Result<Json<Snapshot>> {
     let page =
         PageParams { thread_id: thread, before: None, after: None, limit: asked.limit, max_bytes: asked.max_bytes };
     let page = messages::page(db, live, &page)?;
-    // Those whose messages are on the page, and whatever still waits.
-    let turns =
-        "WHERE thread = ?1 AND (status IN ('queued', 'running') OR id IN (SELECT turn FROM messages WHERE thread = ?1
-                 AND seq >= coalesce((SELECT seq FROM messages WHERE id = ?2), 0))) ORDER BY queued";
     let running = background::running(db, thread)?;
     let opened = Shown {
         messages: page.messages,
         messages_before: page.before,
-        turns: db.rows::<Turn>(turns, (thread, page.before))?,
+        turns: page.turns,
         commands: db.document(&commands(thread))?,
         background: running.iter().map(|record| record.task.clone()).collect(),
         background_history: [background::ended(db, thread)?, running].concat(),

@@ -5,8 +5,8 @@
 
 use crate::{Caller, error::Error};
 use api::{
-    Audience, Callers, Event, MessageId, ThreadId, Time, close,
-    messages::{Part, Text, Thinking, Tool},
+    Audience, Callers, Event, MessageId, PIECE, PIECE_MARK, ThreadId, Time, close,
+    messages::{Part, SentFrom, Text, Thinking, Tool},
     threads::{Load, Progress},
 };
 use bytes::Bytes;
@@ -16,6 +16,8 @@ use serde_json::value::RawValue;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io::Write,
+    iter,
+    mem::take,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
@@ -56,6 +58,8 @@ struct Client {
     watched: HashSet<Audience>,
     /// The conversation a person has before their eyes there, and until when that is believed.
     look: Option<(ThreadId, Time)>,
+    /// The app of the person who writes there, when it is one of Boite's.
+    origin: Option<SentFrom>,
     /// Nobody between it and this core can read what it says.
     is_sealed: bool,
     /// Goes with it, which tells whoever works for it.
@@ -119,7 +123,7 @@ impl State {
         self.stirred.notify_one();
         let outbox = Outbox { items, waiting: waiting.clone() };
         let here = watch::Sender::new(());
-        let client = Client { caller, key, desktop: None, outbox, watched, look: None, is_sealed, here };
+        let client = Client { caller, key, desktop: None, outbox, watched, look: None, origin: None, is_sealed, here };
         self.clients.insert(self.joined, client);
         (self.joined, Outgoing { items: rest, slot: None, waiting, end: (close::ENDING, "Boite is closing.") })
     }
@@ -136,6 +140,10 @@ impl State {
 
     pub fn desktop(&self, client: ClientId) -> Option<bool> {
         self.clients.get(&client)?.desktop
+    }
+
+    pub fn origin(&mut self, client: ClientId) -> Option<&mut Option<SentFrom>> {
+        Some(&mut self.clients.get_mut(&client)?.origin)
     }
 
     pub fn is_sealed(&self, client: ClientId) -> bool {
@@ -265,7 +273,11 @@ impl Running {
 
 /// One message for a client, written once however many receive it.
 #[derive(Clone, Debug)]
-pub struct Frame(Bytes);
+pub struct Frame {
+    bytes: Bytes,
+    /// Which request it answers, when a long answer to that one leaves in pieces.
+    pieces_of: Option<Box<RawValue>>,
+}
 
 impl Frame {
     pub fn event<E: Event>(event: &E) -> Self {
@@ -289,11 +301,27 @@ impl Frame {
         write!(text, "{start}").expect("memory takes every write");
         serde_json::to_writer(&mut text, value).expect("what crosses the wire serialises");
         text.push(b'}');
-        Self(text.into())
+        Self { bytes: text.into(), pieces_of: None }
     }
 
-    pub fn bytes(self) -> Bytes {
-        self.0
+    pub fn in_pieces(self, id: &RawValue) -> Self {
+        Self { pieces_of: Some(id.to_owned()), ..self }
+    }
+
+    /// What is sent, in order: all of it, or its pieces.
+    pub fn sent(self) -> impl Iterator<Item = Bytes> {
+        let Self { bytes: mut rest, pieces_of } = self;
+        let total = rest.len();
+        let id = pieces_of.filter(|_| total > PIECE);
+        iter::from_fn(move || {
+            let Some(id) = &id else { return Some(take(&mut rest)).filter(|all| !all.is_empty()) };
+            // Each piece is text by itself: no letter is cut in two.
+            let goes_on = |at: &usize| rest.get(*at).is_some_and(|byte| byte & 0xC0 == 0x80);
+            let end = (0..=rest.len().min(PIECE)).rev().find(|at| !goes_on(at)).filter(|end| *end > 0)?;
+            let mut piece = format!("{PIECE_MARK}{{\"id\":{id},\"bytes\":{end},\"total\":{total}}}\n").into_bytes();
+            piece.extend_from_slice(&rest.split_to(end));
+            Some(piece.into())
+        })
     }
 }
 
@@ -312,7 +340,7 @@ enum Item {
 impl Outbox {
     /// `false` once the client is gone or too far behind.
     fn push(&self, frame: Frame) -> bool {
-        let waiting = self.waiting.fetch_add(frame.0.len(), Relaxed);
+        let waiting = self.waiting.fetch_add(frame.bytes.len(), Relaxed);
         waiting < BEHIND && self.items.send(Item::Now(frame)).is_ok()
     }
 }
@@ -353,7 +381,7 @@ impl Outgoing {
             }
             match self.items.recv().await? {
                 Item::Now(frame) => {
-                    self.waiting.fetch_sub(frame.0.len(), Relaxed);
+                    self.waiting.fetch_sub(frame.bytes.len(), Relaxed);
                     return Some(frame);
                 }
                 Item::Later(slot) => self.slot = Some(slot),
@@ -369,5 +397,35 @@ impl Outgoing {
     /// Whether [`next`](Self::next) has nothing left to give, ever.
     pub fn is_closed(&self) -> bool {
         self.is_behind() || self.items.is_closed() && self.items.is_empty() && self.slot.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Frame;
+    use api::{PIECE, PIECE_MARK};
+    use serde_json::{Value, json, value::to_raw_value};
+
+    #[test]
+    fn a_long_answer_leaves_in_pieces_of_text() {
+        let id = to_raw_value(&7).unwrap();
+        for (letter, count, pieces) in [("a", 9, 1), ("\u{20ac}", PIECE, 4), ("a", 3 * PIECE, 4)] {
+            let whole = Frame::answer(&id, &Ok(letter.repeat(count)));
+            let sent = whole.clone().in_pieces(&id).sent().map(|piece| String::from_utf8(piece.into()).unwrap());
+            let sent = sent.collect::<Vec<_>>();
+            let whole = whole.sent().map(|all| String::from_utf8(all.into()).unwrap()).collect::<Vec<_>>();
+            assert_eq!((whole.len(), sent.len()), (1, pieces));
+            if pieces == 1 {
+                assert_eq!(sent, whole);
+                continue;
+            }
+            let texts = sent.iter().map(|piece| {
+                let (head, text) = piece.strip_prefix(PIECE_MARK).unwrap().split_once('\n').unwrap();
+                let head = serde_json::from_str::<Value>(head).unwrap();
+                assert_eq!(head, json!({ "id": 7, "bytes": text.len(), "total": whole[0].len() }));
+                text
+            });
+            assert_eq!(texts.collect::<String>(), whole[0]);
+        }
     }
 }

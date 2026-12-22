@@ -41,8 +41,15 @@ struct Call<'a> {
     app: &'static App,
     caller: Caller,
     client: ClientId,
-    id: Box<RawValue>,
+    reply: Reply,
     params: Option<&'a RawValue>,
+}
+
+/// How a request wants its answer.
+#[derive(Clone)]
+struct Reply {
+    id: Box<RawValue>,
+    in_pieces: bool,
 }
 
 /// What a slow method works with.
@@ -68,7 +75,7 @@ impl Routes {
         self.add::<M>(move |call, params| {
             before(call.app, call.client, &params)?;
             let (view, slot) = View::open(call.app, call.caller, |hub| hub.reserve(call.client))?;
-            slot.fill(call.frame(&run(&view, params)));
+            slot.fill(call.reply.frame(&run(&view, params)));
             Ok(())
         });
     }
@@ -87,7 +94,7 @@ impl Routes {
             before(call.app, &mut params)?;
             call.app.write_for(call.caller, Some(call.client), |tx| {
                 let answer = run(tx, params)?;
-                tx.answer = Some(call.frame(&Ok(answer)));
+                tx.answer = Some(call.reply.frame(&Ok(answer)));
                 Ok(())
             })
         });
@@ -98,11 +105,11 @@ impl Routes {
         F: Future<Output = Result<M::Answer>> + Send + 'static,
     {
         self.add::<M>(move |call, params| {
-            let (app, client, id) = (call.app, call.client, call.id.clone());
+            let (app, client, reply) = (call.app, call.client, call.reply.clone());
             let work = AssertUnwindSafe(run(Ctx { app, caller: call.caller, client }, params)).catch_unwind();
             tokio::spawn(async move {
                 let answer = work.await.unwrap_or_else(|_| Err(panicked(M::NAME)));
-                app.hub.lock().send(To::Client(client), Frame::answer(&id, &answer));
+                app.hub.lock().send(To::Client(client), reply.frame(&answer));
             });
             Ok(())
         });
@@ -118,9 +125,10 @@ impl Routes {
     }
 }
 
-impl Call<'_> {
+impl Reply {
     fn frame(&self, result: &Result<impl Serialize>) -> Frame {
-        Frame::answer(&self.id, result)
+        let frame = Frame::answer(&self.id, result);
+        if self.in_pieces { frame.in_pieces(&self.id) } else { frame }
     }
 }
 
@@ -149,11 +157,13 @@ impl App {
             let masked = self.secrets.known.over(params.get()).into_owned();
             RawValue::from_string(masked).unwrap_or_else(|_| to_raw_value(&()).expect("null"))
         });
-        let call = Call { app: self, caller, client, id, params: masked.as_deref().or(request.params) };
+        let reply = Reply { id, in_pieces: request.progress };
+        let call = Call { app: self, caller, client, reply, params: masked.as_deref().or(request.params) };
         let started = Instant::now();
         let done = match self.routes.0.get(&*request.method) {
             Some(route) if !caller.may(route.callers) => {
-                Err(Error::Unauthorized(format!("{} is not for you to call.", request.method)))
+                let whom = if caller.is_guest() { "for the owner only" } else { "not for you to call" };
+                Err(Error::Unauthorized(format!("{} is {whom}.", request.method)))
             }
             Some(_) if matches!(caller, Caller::Agent(own) if named(request.params) != Some(own)) => {
                 Err(Error::Unauthorized("An agent speaks for its own conversation only.".into()))
@@ -161,10 +171,10 @@ impl App {
             Some(route) => tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(|| (route.run)(&call))))
                 .unwrap_or_else(|_| Err(panicked(&request.method))),
             None => stub::answer(&request.method)
-                .map(|answer| self.hub.lock().send(To::Client(client), call.frame(&Ok(answer)))),
+                .map(|answer| self.hub.lock().send(To::Client(client), call.reply.frame(&Ok(answer)))),
         };
         if let Err(error) = done {
-            self.hub.lock().send(To::Client(client), call.frame(&Err::<(), _>(error)));
+            self.hub.lock().send(To::Client(client), call.reply.frame(&Err::<(), _>(error)));
         }
         if started.elapsed() > Duration::from_millis(50) {
             log!("slow: {} held its client for {:?}", request.method, started.elapsed());

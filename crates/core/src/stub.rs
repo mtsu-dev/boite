@@ -7,7 +7,6 @@ use crate::error::{Error, Result, log};
 use serde_json::value::RawValue;
 
 const ANSWERS: &[(&str, &str)] = &[
-    ("announcements.list", r#"{"items":[],"fetchedAt":null,"error":null,"blocked":null}"#),
     ("core.desktopUpdateStatus", "null"),
     (
         "core.updateStatus",
@@ -21,12 +20,17 @@ const ANSWERS: &[(&str, &str)] = &[
     ("drafts.media", "{}"),
     ("devices.sessions", r#"{"sessions":[],"control":{}}"#),
     ("group.get", "null"),
-    ("keybindings.get", r#"{"path":"","bindings":{},"errors":[]}"#),
     ("plugins.list", "[]"),
     ("plugins.ui", "[]"),
+    ("presence.set", r#"{"active":false,"targets":[]}"#),
     ("sharedProjects.list", "[]"),
+    // It has nowhere to send anything to, and says so.
+    ("telemetry.configure", TELEMETRY),
+    ("telemetry.state", TELEMETRY),
     ("workflows.templates.list", "[]"),
 ];
+
+const TELEMETRY: &str = r#"{"mode":"off","configured":false,"pendingDeletion":false}"#;
 
 /// What a client expects of a conversation's row and this core does not keep yet.
 pub const THREAD: &str = concat!(
@@ -41,13 +45,8 @@ pub const THREAD: &str = concat!(
 );
 
 /// The same, of one that it opens.
-pub const SNAPSHOT: &str = concat!(
-    r#"{"memoryEvents":[]"#,
-    r#","messageOffset":0"#,
-    r#","contactHold":null"#,
-    r#","contactToolsHeld":false"#,
-    "}"
-);
+pub const SNAPSHOT: &str =
+    concat!(r#"{"memoryEvents":[]"#, r#","contactHold":null"#, r#","contactToolsHeld":false"#, "}");
 
 pub fn answer(method: &str) -> Result<&'static RawValue> {
     let Some((_, answer)) = ANSWERS.iter().find(|(name, _)| *name == method) else {

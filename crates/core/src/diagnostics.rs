@@ -7,7 +7,6 @@ use crate::{
     logs,
     providers::Provider,
     router::{Ctx, Routes},
-    server,
     settings::settings,
     store::View,
     threads, tickets,
@@ -252,7 +251,7 @@ fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
     let started_at = logs::started();
     Ok(Environment {
         version: env!("CARGO_PKG_VERSION").into(),
-        channel: server::CHANNEL.into(),
+        channel: app.channel.clone(),
         bundle_hash: None,
         platform: OS.into(),
         os_release: machine::label().unwrap_or_default(),

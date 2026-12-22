@@ -4,7 +4,7 @@
 //! starts, before anybody connects.
 
 use crate::{
-    App, attachments, council,
+    App, announcements, attachments, council,
     error::{Error, Result, log},
     goals, letters, limits, mochis,
     providers::updates,
@@ -69,6 +69,8 @@ pub enum Timer {
     Facts(MochiId),
     /// A routine of a mochi is due.
     Routine(RoutineId),
+    /// The team of Boite may have something new to say.
+    Announcements,
 }
 
 impl Timer {
@@ -99,6 +101,7 @@ impl Timer {
             Self::Secrets => secrets::review(tx),
             Self::Facts(mochi) => mochis::consider(tx, mochi),
             Self::Routine(routine) => mochis::due(tx, routine),
+            Self::Announcements => announcements::due(tx),
         }
     }
 }

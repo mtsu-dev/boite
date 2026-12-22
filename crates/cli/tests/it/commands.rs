@@ -53,7 +53,7 @@ async fn an_agent_finds_the_command_of_its_own_core() {
         serde_json::json!({ "threadId": thread.id, "questionId": asked.id, "optionIds": [asked.options[0].id] });
     core.call::<questions::Answer>(serde_json::from_value(answer).unwrap()).await;
     core.hear::<Finished>(|next| next.0.id != turn.id).await;
-    assert_eq!(core.last_words(thread.id).await.trim(), "Answer to \"Which?\": Red");
+    assert_eq!(core.last_words(thread.id).await.trim(), "> Which?\n\nRed");
 }
 
 #[tokio::test]

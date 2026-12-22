@@ -1,6 +1,6 @@
 //! What Boite adds to the instructions of every agent. It names only commands that `boite help` lists.
 
-use crate::{error::Result, settings::settings, store::Db, talk, team};
+use crate::{brain, error::Result, settings::settings, store::Db, talk, team};
 use api::{letters::Mode, threads::Thread};
 
 pub const INSTRUCTIONS: &str = "\
@@ -42,11 +42,14 @@ text. Help without asking. Disrupt only with that agent's explicit go.
 /// What a mochi reads instead of all that.
 pub const OF_MOCHI: &str = include_str!("mochis/guide.md");
 
-/// All of it, for the agent of a conversation.
+/// All of it, for the agent of a conversation. Its place in a team is told whatever the person left out.
 pub fn instructions(db: &Db, thread: &Thread) -> Result<String> {
     let team = team::guide(db, thread)?.unwrap_or_default();
     if thread.agent_session_id.is_some() {
         return Ok(OF_MOCHI.to_string() + &team);
+    }
+    if !brain::guides(db)? {
+        return Ok(team);
     }
     let incidents = if settings(db)?.incidents { INCIDENTS } else { "" };
     let own = if thread.parent_thread_id.is_none() { OWN } else { "" };

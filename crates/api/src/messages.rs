@@ -9,7 +9,9 @@ use crate::{
     none,
     questions::{QuestionAnswer, QuestionOption},
     secrets::{CardStatus, Lifetime},
+    settings::Language,
     steps::Deed,
+    turns::Turn,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -142,6 +144,9 @@ pub enum Part {
 #[serde(rename_all = "camelCase")]
 pub struct Text {
     pub text: String,
+    /// Nothing more comes, though its message goes on.
+    #[serde(default, skip_serializing_if = "none")]
+    pub complete: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub sent_from: Option<SentFrom>,
     /// How many letters a page left out.
@@ -342,12 +347,13 @@ pub enum Kind {
 }
 
 /// Which client a prompt was typed in.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SentFrom {
     pub client: String,
     pub device: Option<String>,
+    /// The one the app is in.
     #[serde(default, skip_serializing_if = "none")]
-    pub language: Option<String>,
+    pub language: Option<Language>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -395,6 +401,9 @@ pub struct Page {
     pub before: Option<MessageId>,
     #[serde(default, skip_serializing_if = "none")]
     pub after: Option<Option<MessageId>>,
+    /// Those of the messages. The last page also has whatever still waits.
+    #[serde(default)]
+    pub turns: Vec<Turn>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

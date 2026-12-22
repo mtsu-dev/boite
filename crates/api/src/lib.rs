@@ -25,9 +25,11 @@ mod wire;
 pub mod accounts;
 pub mod activity;
 pub mod agent;
+pub mod announcements;
 pub mod artifacts;
 pub mod asides;
 pub mod attachments;
+pub mod brain;
 pub mod branches;
 pub mod browser;
 pub mod capabilities;
@@ -42,6 +44,7 @@ pub mod gateway;
 pub mod git;
 pub mod incidents;
 pub mod installs;
+pub mod keybindings;
 pub mod letters;
 pub mod logs;
 pub mod messages;
@@ -72,6 +75,7 @@ pub mod trace;
 pub mod trash;
 pub mod turns;
 pub mod usage;
+pub mod whips;
 pub mod workflows;
 pub mod worktrees;
 
@@ -82,7 +86,7 @@ pub use id::{
 };
 pub use json::{Json, merge, none};
 pub use time::Time;
-pub use wire::{Incoming, Problem, Request, close, code};
+pub use wire::{Incoming, PIECE, PIECE_MARK, Problem, Request, close, code};
 
 /// The version of the conversation between a client and a core.
 pub const PROTOCOL: u32 = 2;

@@ -22,6 +22,7 @@ mod view;
 mod workflow;
 
 use anyhow::{Context, Result, bail};
+use boite_core::server::{self, Start};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -36,6 +37,7 @@ Usage: boite <command>, or boite help for those of agents and their owner
   core                runs the core of the data folder (BOITE_DATA_DIR)
     --port <n>          on this port
     --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
+    --channel <name>    as stable, or as dev beside the one of every day
   host <folder>       runs the agents of a core, which starts it itself
   echo                an agent that repeats what it is told, for the tests";
 
@@ -62,21 +64,26 @@ fn main() -> ExitCode {
 }
 
 fn core(options: &[&str]) -> Result<()> {
-    let (mut port, mut import) = (None, None);
+    let mut start = Start { channel: "stable".into(), ..Start::default() };
     let mut options = options.iter();
     while let Some(option) = options.next() {
         match *option {
             "--port" => {
-                port = Some(options.next().context("--port needs a number")?.parse().context("--port needs a number")?)
+                let port = options.next().and_then(|port| port.parse().ok());
+                start.port = Some(port.context("--port needs a number")?);
             }
-            "--import" => import = Some(Path::new(options.next().context("--import needs a data folder")?)),
+            "--import" => start.import = Some(Path::new(options.next().context("--import needs a data folder")?)),
+            "--channel" => {
+                let known = options.next().filter(|channel| ["stable", "dev"].contains(channel));
+                start.channel = known.context("--channel is stable or dev")?.to_string();
+            }
             unknown => bail!("unknown option {unknown}\n\n{USAGE}"),
         }
     }
     host::share_memory();
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
-    runtime.block_on(boite_core::server::run(&data_dir()?, &env::current_exe()?, port, import))
+    runtime.block_on(server::run(&data_dir()?, &env::current_exe()?, start))
 }
 
 fn host(folder: &Path) -> Result<()> {

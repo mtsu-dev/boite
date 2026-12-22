@@ -79,6 +79,7 @@ pub fn used(db: &Db, by: &str, rest: &str, params: impl Params) -> Result<Vec<Us
             cache_write_tokens: tokens(6)?,
             cache_write_hour_tokens: Some(tokens(7)?).filter(|tokens| *tokens > 0),
             cost_usd_equivalent: row.get(8)?,
+            buckets: None,
         };
         Ok(Used { by: row.get(0)?, turns: row.get(1)?, known: row.get(2)?, usage })
     })

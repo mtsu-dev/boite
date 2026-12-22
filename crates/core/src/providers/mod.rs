@@ -8,7 +8,7 @@ mod find;
 mod installs;
 mod local;
 pub mod models;
-mod newest;
+pub mod newest;
 pub mod updates;
 
 use crate::{

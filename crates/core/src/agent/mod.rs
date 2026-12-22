@@ -13,7 +13,6 @@ use crate::{
     App, asks,
     error::{Result, refuse},
     router::Routes,
-    server::CHANNEL,
     store::View,
 };
 use agents::Env;
@@ -87,7 +86,7 @@ fn state(view: &View, StateParams { domain, .. }: StateParams) -> Result<Reading
         "version" => Reading::Version {
             version: Version {
                 version: env!("CARGO_PKG_VERSION").into(),
-                channel: CHANNEL.into(),
+                channel: view.app.channel.clone(),
                 track: None,
                 platform: consts::OS.into(),
                 arch: consts::ARCH.into(),

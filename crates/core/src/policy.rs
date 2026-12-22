@@ -1,13 +1,13 @@
 //! What the administrator of this machine decided for everyone on it, which no switch of a person overrides.
 //!
-//! Their file is read whenever a rule is asked for, so an edit counts at once. This core follows the rules about agents
-//! and previews. It names every other one as a rule it does not follow, for the administrator to see. What makes no
-//! sense is as strict as it can be.
+//! Their file is read whenever a rule is asked for, so an edit counts at once. This core follows the rules about
+//! agents, updates and previews. It names every other one as a rule it does not follow, for the administrator to see.
+//! What makes no sense is as strict as it can be.
 
 use crate::error::Error;
 use api::{
     Time,
-    policy::{Block, Fault, Policy, Rules, UpdateRule},
+    policy::{Block, Fault, Policy, Rules, UpdateRule, UpdateRules},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -16,6 +16,8 @@ use std::{
     path::PathBuf,
 };
 
+const NO_UPDATES: UpdateRules =
+    UpdateRules { app: Some(UpdateRule::Off), server: Some(UpdateRule::Off), agents: Some(UpdateRule::Off) };
 /// Far more than every rule takes.
 const MOST: u64 = 256 << 10;
 
@@ -73,7 +75,7 @@ fn closed(file: String, why: &str) -> Policy {
     let message = format!("{file} {why}. Every rule is as strict as it can be until it is fixed.");
     let fault = Fault { file: file.clone(), field: "(file)".into(), expected: "a JSON object".into(), message };
     let mut policy = Policy { present: true, failed_closed: true, problems: vec![fault], ..empty(file) };
-    policy.values.updates.agents = Some(UpdateRule::Off);
+    policy.values.updates = NO_UPDATES;
     policy.values.providers.allow = Some(vec![]);
     policy.values.previews.remote_resources = Some(false);
     lock(policy)
@@ -108,7 +110,9 @@ fn follow(rules: &mut Rules, field: &str, value: &Value) -> Result<(), &'static 
         // Nothing may run when `deny` made no sense, whatever this one says.
         "providers.allow" => ids(value).map(|allow| agents.allow = Some(agents.allow.take().unwrap_or(allow))),
         "providers.deny" => ids(value).map(|deny| agents.deny = Some(deny)),
-        "updates.agents" => serde_json::from_value(value.clone()).ok().map(|rule| updates.agents = Some(rule)),
+        "updates.app" => update(value).map(|rule| updates.app = Some(rule)),
+        "updates.server" => update(value).map(|rule| updates.server = Some(rule)),
+        "updates.agents" => update(value).map(|rule| updates.agents = Some(rule)),
         "previews.remoteResources" => value.as_bool().map(|rule| rules.previews.remote_resources = Some(rule)),
         _ => None,
     };
@@ -118,18 +122,20 @@ fn follow(rules: &mut Rules, field: &str, value: &Value) -> Result<(), &'static 
             agents.allow = Some(vec![]);
             Err("allow and deny, each a list of ids of agents")
         }
-        "updates" | "updates.agents" => {
-            updates.agents = Some(UpdateRule::Off);
-            Err(r#"agents, which is "off", "check" or "auto""#)
+        "updates" | "updates.app" | "updates.server" | "updates.agents" => {
+            *updates = NO_UPDATES;
+            Err(r#"app, server and agents, each "off", "check" or "auto""#)
         }
         "previews" | "previews.remoteResources" => {
             rules.previews.remote_resources = Some(false);
             Err("remoteResources, which is true or false")
         }
-        _ => Err(
-            "one that this version of Boite follows: providers.allow, providers.deny, updates.agents or previews.remoteResources",
-        ),
+        _ => Err("one that this version of Boite follows: those of providers, updates and previews"),
     }
+}
+
+fn update(value: &Value) -> Option<UpdateRule> {
+    serde_json::from_value(value.clone()).ok()
 }
 
 fn ids(value: &Value) -> Option<Vec<String>> {
@@ -139,6 +145,8 @@ fn ids(value: &Value) -> Option<Vec<String>> {
 fn lock(mut policy: Policy) -> Policy {
     let Rules { updates, providers, previews } = &policy.values;
     let rules = [
+        ("updates.app", updates.app.is_some()),
+        ("updates.server", updates.server.is_some()),
         ("updates.agents", updates.agents.is_some()),
         ("providers.allow", providers.allow.is_some()),
         ("providers.deny", providers.deny.is_some()),
@@ -168,7 +176,7 @@ mod tests {
             (r#"{"providers":{"allow":["one"],"deny":"two"}}"#, [false, false], None, 1),
             (r#"{"providers":{"deny":["one",2]}}"#, [false, false], None, 1),
             (r#"{"providers":["one"],"updates":"auto"}"#, [false, false], Some(UpdateRule::Off), 2),
-            (r#"{"updates":{"agents":"never","app":"off"},"mcp":false}"#, [true, true], Some(UpdateRule::Off), 3),
+            (r#"{"updates":{"agents":"never","app":"off"},"mcp":false}"#, [true, true], Some(UpdateRule::Off), 2),
             (r#"{"previews":{"remoteResources":true}}"#, [true, true], None, 0),
             (r#"{"previews":{"remoteResources":"no"}}"#, [true, true], None, 1),
             ("{\"providers\":", [false, false], Some(UpdateRule::Off), 1),

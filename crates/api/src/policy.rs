@@ -55,6 +55,10 @@ pub struct Rules {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UpdateRules {
     #[serde(default, skip_serializing_if = "none")]
+    pub app: Option<UpdateRule>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub server: Option<UpdateRule>,
+    #[serde(default, skip_serializing_if = "none")]
     pub agents: Option<UpdateRule>,
 }
 

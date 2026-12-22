@@ -38,7 +38,10 @@ impl Codex {
 
     fn item_started(&mut self, item: &Value, out: &mut Out) {
         let phase = match item["type"].as_str() {
-            Some("reasoning") => Phase::Thinking,
+            Some("reasoning") => {
+                self.turn.writing = None;
+                Phase::Thinking
+            }
             Some("agentMessage") => Phase::Working,
             Some("contextCompaction") => {
                 self.turn.compacting = Some(self.context);

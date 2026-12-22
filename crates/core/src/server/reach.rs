@@ -60,7 +60,7 @@ pub struct Listening {
 impl Listening {
     pub fn open(server: &'static Server, listener: TcpListener) -> Self {
         let (open, mut closed) = watch::channel(());
-        let mut ending = server.ending.subscribe();
+        let mut ending = server.app.ending.subscribe();
         let ended = tokio::spawn(async move {
             loop {
                 tokio::select! {

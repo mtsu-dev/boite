@@ -52,7 +52,7 @@ pub struct Thread {
     pub speed: Option<String>,
     pub permission_mode: PermissionMode,
     /// What it starts with, when that is not everything.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub context_mode: Option<ContextMode>,
     pub cwd: String,
     pub branch: Option<String>,

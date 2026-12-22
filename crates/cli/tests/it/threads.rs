@@ -104,7 +104,9 @@ async fn a_fork_goes_on_from_where_it_was_taken() {
     let whole = fork(core.said_by(Role::Assistant, id).await[0]).await;
     let cut = fork(core.said_by(Role::User, id).await[1]).await;
 
-    assert_eq!((whole.title.as_str(), whole.fork_origin.unwrap().mode), ("one (fork)", Memory::Native));
+    // The agent may have named the first one by now.
+    assert!(whole.title.ends_with("one (fork)"), "{}", whole.title);
+    assert_eq!(whole.fork_origin.unwrap().mode, Memory::Native);
     assert_eq!(cut.fork_origin.unwrap().mode, Memory::Seeded, "the agent had not answered yet");
     assert_eq!((core.messages(whole.id).await.len(), core.messages(cut.id).await.len()), (2, 3));
     core.call::<threads::Subscribe>(ThreadParams { thread_id: whole.id }).await;

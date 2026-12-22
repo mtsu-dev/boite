@@ -9,7 +9,7 @@ use api::settings::{DesktopExperiments, Prefer, Preferences, Preferred};
 
 /// The builds, from the one everybody has.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
-enum Build {
+pub enum Build {
     Release,
     Nightly,
     Dev,
@@ -55,7 +55,7 @@ pub fn runs(setting: &str) -> bool {
     EXPERIMENTS.iter().all(|(_, first, name)| *name != setting || build(env!("CARGO_PKG_VERSION")) >= *first)
 }
 
-fn build(version: &str) -> Build {
+pub fn build(version: &str) -> Build {
     match version.split_once('-') {
         None => Release,
         Some((_, suffix)) if suffix.split('.').next() == Some("nightly") => Nightly,
@@ -63,8 +63,11 @@ fn build(version: &str) -> Build {
     }
 }
 
-async fn prefer(ctx: Ctx, Preferences { experiments, .. }: Preferences) -> Result<Preferred> {
+async fn prefer(ctx: Ctx, Preferences { experiments, language, .. }: Preferences) -> Result<Preferred> {
     let mut hub = ctx.app.hub.lock();
+    if let Some(Some(origin)) = hub.origin(ctx.client) {
+        origin.language = Some(language);
+    }
     // A phone may say so too.
     let near = hub.desktop(ctx.client).filter(|_| ctx.caller == Caller::Owner);
     let mut desktop = ctx.app.desktop.lock();

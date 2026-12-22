@@ -55,6 +55,9 @@ pub struct ReadParams {
     /// Whether the address is one to frame, for a page.
     #[serde(default)]
     pub view: bool,
+    /// The address it has already, for one that shows it longer than an address is good for.
+    #[serde(default, skip_serializing_if = "none")]
+    pub renew: Option<String>,
     #[serde(flatten)]
     pub copy: CopyParams,
 }

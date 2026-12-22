@@ -13,7 +13,7 @@ use super::{
     stop_all,
 };
 use crate::{
-    App, accounts, agent, attachments, background, context,
+    App, accounts, agent, attachments, background, context, drafts,
     error::{Error, Result, log},
     guide, memory,
     providers::updates,
@@ -457,6 +457,11 @@ impl Agent {
         let (saved, stdin) = app.write(|tx| {
             let Out { events, stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
+            if take(&mut run.between)
+                && let Some(turn) = run.turn.filter(|_| codec.steers() && !run.interrupted)
+            {
+                drafts::join(tx, turn)?;
+            }
             run.written += stdin.len() as u64;
             run.unsure += &stdin;
             // Text that only grows is not worth a write: the host still has it, and a core that restarts reads it again.

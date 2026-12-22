@@ -14,14 +14,14 @@ use crate::{
     threads, turns,
 };
 use api::{
-    ThreadId, Time,
+    ThreadId, Time, TurnId,
     accounts::{Account, AccountStatus},
     activity::{SetActivityParams, Typed},
     composer::{Choice, Input, Key, Queued, Record, Request, Value},
-    messages::Attachment,
+    messages::{Attachment, SentFrom},
     projects::Project,
-    threads::{CreateParams, NewWorktree, Thread},
-    turns::{RecoveryKind, StartParams, Turn, TurnStatus},
+    threads::{CreateParams, NewWorktree, Thread, ThreadStatus},
+    turns::{Execution, RecoveryKind, StartParams, Turn, TurnStatus},
 };
 
 /// In the words of `COMPACTION_FAILED` in `packages/contracts/src/composer.ts`, which the clients look for.
@@ -100,35 +100,79 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
     {
         refuse!("{COMPACTION_FAILED}");
     }
-    let (mut count, mut attachments) = (1, by_id(tx.app, tx, &first.attachments)?);
-    while let Some(next) = queued.get(count).filter(|next| join(first, next)) {
-        let files = queued[..count].iter().chain([next]).flat_map(|item| item.attachments.clone()).collect::<Vec<_>>();
-        // As many as one turn carries the files of.
-        let Ok(more) = by_id(tx.app, tx, &files) else { break };
-        (count, attachments) = (count + 1, more);
-    }
+    let Batch { count, prompt, attachments, from } = batch(tx, first, queued)?;
     let made = match Typed::read(&first.text) {
         Some(Err(lacking)) => refuse!("{lacking}"),
         Some(Ok(typed)) => begin(tx, thread_id, typed, attachments)?.to_string(),
         None => {
             let said = StartParams {
                 thread_id,
-                prompt: queued[..count].iter().map(|item| &*item.text).collect::<Vec<_>>().join("\n\n"),
+                prompt,
                 attachments,
                 attachment_ids: vec![],
                 expected_selection_version: None,
                 client_request_id: None,
             };
-            turns::say_on(tx, said, choice(first))?.id.to_string()
+            turns::say_on(tx, said, choice(first), from)?.id.to_string()
         }
     };
-    for item in &queued[..count] {
-        turns::remember(tx, Some(&item.id), &made)?;
+    remember(tx, &queued[..count], &made)?;
+    Ok(count)
+}
+
+/// The first prompts of a queue as one.
+struct Batch {
+    count: usize,
+    prompt: String,
+    attachments: Vec<Attachment>,
+    from: Option<SentFrom>,
+}
+
+fn batch(tx: &Tx, first: &Queued, queued: &[Queued]) -> Result<Batch> {
+    let (mut count, mut attachments) = (1, by_id(tx.app, tx, &first.attachments)?);
+    while let Some(next) = queued.get(count).filter(|next| is_with(first, next)) {
+        let files = queued[..count].iter().chain([next]).flat_map(|item| item.attachments.clone()).collect::<Vec<_>>();
+        // As many as one turn carries the files of.
+        let Ok(more) = by_id(tx.app, tx, &files) else { break };
+        (count, attachments) = (count + 1, more);
+    }
+    let prompt = queued[..count].iter().map(|item| &*item.text).collect::<Vec<_>>().join("\n\n");
+    let from = first.more.get("sentFrom").cloned().map(serde_json::from_value).transpose()?.flatten();
+    Ok(Batch { count, prompt, attachments, from })
+}
+
+/// A client that lost the answer may send these again.
+fn remember(tx: &mut Tx, sent: &[Queued], made: &str) -> Result<()> {
+    for item in sent {
+        turns::remember(tx, Some(&item.id), made)?;
         if let Some(request) = item.request.as_ref().filter(|request| request.id != item.id) {
-            turns::remember(tx, Some(&request.id), &made)?;
+            turns::remember(tx, Some(&request.id), made)?;
         }
     }
-    Ok(count)
+    Ok(())
+}
+
+/// The first prompts join a turn whose agent takes additions, if they were written for what it runs on. What does not
+/// waits for its end, and says there why it cannot leave.
+pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
+    let turn = tx.get::<Turn>(turn)?;
+    let mut record = find(tx, key_of(turn.thread_id))?;
+    let Some(first) = head(record.value.as_ref()) else { return Ok(()) };
+    let waits = first.request.is_some() || first.after_compaction.is_some() || Typed::read(&first.text).is_some();
+    let is_asked = tx.get::<Thread>(turn.thread_id)?.status != ThreadStatus::Running;
+    if waits || is_asked || !first.choice.as_ref().is_none_or(|choice| is_for(choice, &turn.execution)) {
+        return Ok(());
+    }
+    let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
+    let Batch { count, prompt, attachments, from } = batch(tx, &input.queued[0], &input.queued)?;
+    match turns::say_in(tx, &turn, prompt, attachments, from) {
+        Err(Error::Internal(error)) => return Err(Error::Internal(error)),
+        Err(_) => return Ok(()),
+        Ok(()) => {}
+    }
+    remember(tx, &input.queued[..count], &turn.id.to_string())?;
+    input.queued.drain(..count);
+    save(tx, &mut record)
 }
 
 /// Sets a goal or a loop, which makes its own turns. Gives the conversation that has it.
@@ -145,8 +189,16 @@ fn choice(item: &Queued) -> Option<&Choice> {
     item.choice.as_ref().or_else(|| item.request.as_ref()?.choice.as_ref())
 }
 
+/// Whether a prompt was written for what a turn runs on.
+fn is_for(choice: &Choice, turn: &Execution) -> bool {
+    let Choice { provider_id, account_id, permission_mode, model, effort, speed } = choice;
+    (provider_id, account_id, permission_mode) == (&turn.provider_id, &turn.account_id, &turn.permission_mode)
+        && (model, effort) == (&turn.model, &turn.effort)
+        && speed.as_ref().and_then(Option::as_ref) == turn.speed.as_ref()
+}
+
 /// Whether a prompt can be said with the first one, as `packages/contracts/src/composer-batch.ts` has it.
-fn join(first: &Queued, next: &Queued) -> bool {
+fn is_with(first: &Queued, next: &Queued) -> bool {
     let alone = |item: &Queued| item.request.is_some() || Typed::read(&item.text).is_some();
     let same = |field| first.more.get(field) == next.more.get(field);
     !alone(first)
@@ -292,7 +344,7 @@ mod tests {
                 "model": model, "effort": null } })
         };
         let request = json!({ "request": { "id": "r", "choice": null, "queuedAt": 1 } });
-        let compaction = json!({ "afterCompaction": api::TurnId::new() });
+        let compaction = json!({ "afterCompaction": TurnId::new() });
         let cases = [
             (json!({}), json!({}), true),
             (compaction.clone(), compaction.clone(), true),
@@ -305,7 +357,7 @@ mod tests {
             (json!({}), json!({ "afterBoundary": "tool" }), false),
         ];
         for (first, next, together) in cases {
-            assert_eq!(join(&item(&first), &item(&next)), together, "{first} then {next}");
+            assert_eq!(is_with(&item(&first), &item(&next)), together, "{first} then {next}");
         }
     }
 }

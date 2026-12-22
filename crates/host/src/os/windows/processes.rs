@@ -33,8 +33,9 @@ use windows_sys::{
     },
 };
 
-/// How the core hears of the processes of an agent, in the words of the contract: its job tells.
-pub const FOLLOWS: (&str, &str) = ("events", "jobs");
+/// How the core hears of the processes of an agent, in the words of the contract and in ours.
+pub const FOLLOWS: (&str, &str, &str) =
+    ("events", "jobs", "every process of an agent is in its job, which tells when one starts and ends");
 
 /// How many that ended wait for somebody to ask. A build starts thousands, and the last ones are what one looks for.
 const MOST: usize = 200;

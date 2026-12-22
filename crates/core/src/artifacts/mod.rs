@@ -136,8 +136,12 @@ async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
             let Given { path, mime, .. } = given;
             format!("data:{mime};base64,{}", files::base64(&fs::read(path)?))
         } else {
-            let url = tickets::lasting(app, given);
-            // As a page and not as a file to keep.
+            // A page to frame, or a small copy, is what it was: one address does for as long as somebody asks.
+            let url = if asked.view || asked.copy.preview_max.is_some() {
+                tickets::lasting(app, given)
+            } else {
+                tickets::renewed(app, given, asked.renew.as_deref())
+            };
             if asked.view && view.is_some() { url.replace(tickets::ROUTE, views::ROUTE) } else { url }
         };
         Ok(Fetched { url, bytes, mime_type, name })

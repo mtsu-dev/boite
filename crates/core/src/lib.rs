@@ -8,6 +8,7 @@
 
 mod accounts;
 mod agent;
+mod announcements;
 mod artifacts;
 mod aside;
 mod ask;
@@ -15,6 +16,7 @@ mod asks;
 mod attachments;
 mod awake;
 mod background;
+mod brain;
 mod browser;
 mod checkpoints;
 mod context;
@@ -38,6 +40,7 @@ mod icons;
 mod import;
 mod incidents;
 mod incognito;
+mod keybindings;
 mod keys;
 mod letters;
 mod limits;
@@ -46,6 +49,7 @@ mod markup;
 mod memory;
 mod messages;
 mod mochis;
+mod origin;
 mod panel;
 mod policy;
 mod prices;
@@ -80,6 +84,7 @@ mod turns;
 mod usage;
 mod veil;
 mod web;
+mod whips;
 mod workflows;
 mod worktrees;
 
@@ -105,7 +110,7 @@ use std::{
 };
 use store::Store;
 use tickets::Tickets;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use turns::Sessions;
 
 /// The core. There is one a process, it lives as long as the process does, and everything borrows it.
@@ -116,8 +121,11 @@ pub struct App {
     program: PathBuf,
     /// Where it listens, for the agents of this machine.
     url: String,
+    /// Which of the Boites of this machine it is.
+    channel: String,
     store: Store,
     keys: Keys,
+    keybindings: keybindings::Told,
     hub: Hub,
     door: Mutex<Door>,
     reach: Reach,
@@ -160,6 +168,8 @@ pub struct App {
     terminals: terminals::Terminals,
     secrets: secrets::Secrets,
     browsers: browser::Browsers,
+    /// Set once the core has to end.
+    ending: watch::Sender<Option<server::Ending>>,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
 }
@@ -167,7 +177,13 @@ pub struct App {
 impl App {
     /// Opens the data folder `dir` and takes back whatever still runs from before. What the Boite of the folder
     /// `import` knows comes in too.
-    pub async fn open(dir: &Path, program: &Path, url: String, import: Option<&Path>) -> anyhow::Result<&'static Self> {
+    pub async fn open(
+        dir: &Path,
+        program: &Path,
+        url: String,
+        channel: String,
+        import: Option<&Path>,
+    ) -> anyhow::Result<&'static Self> {
         let store = Store::open(&dir.join("boite.db")).map_err(error::Error::into_anyhow)?;
         // A phone knows a machine by its key. This core takes that of the one before, unless a device knows it by its own.
         let known = "SELECT 1 FROM sessions LIMIT 1";
@@ -178,8 +194,10 @@ impl App {
             dir: dir.into(),
             program: program.into(),
             url,
+            channel,
             store,
             keys,
+            keybindings: keybindings::Told::default(),
             hub: Hub::default(),
             door: Mutex::default(),
             reach: Reach::default(),
@@ -211,6 +229,7 @@ impl App {
             terminals: terminals::Terminals::default(),
             secrets: secrets::Secrets::default(),
             browsers: browser::Browsers::default(),
+            ending: watch::Sender::new(None),
             incoming: Mutex::default(),
         }));
         logs::start(app)?;
@@ -229,6 +248,7 @@ impl App {
         titles::recover(app).map_err(error::Error::into_anyhow)?;
         resources::start(app);
         awake::start(app);
+        keybindings::start(app);
         push::start(app);
         team::recover(app).map_err(error::Error::into_anyhow)?;
         timers::start(app).map_err(error::Error::into_anyhow)?;
@@ -242,11 +262,13 @@ fn routes() -> Routes {
     let mut routes = Routes::default();
     accounts::routes(&mut routes);
     agent::routes(&mut routes);
+    announcements::routes(&mut routes);
     artifacts::routes(&mut routes);
     aside::routes(&mut routes);
     asks::routes(&mut routes);
     attachments::routes(&mut routes);
     awake::routes(&mut routes);
+    brain::routes(&mut routes);
     browser::routes(&mut routes);
     council::routes(&mut routes);
     designs::routes(&mut routes);
@@ -259,6 +281,7 @@ fn routes() -> Routes {
     git::routes(&mut routes);
     goals::routes(&mut routes);
     incidents::routes(&mut routes);
+    keybindings::routes(&mut routes);
     limits::routes(&mut routes);
     messages::routes(&mut routes);
     mochis::routes(&mut routes);
@@ -271,6 +294,7 @@ fn routes() -> Routes {
     resources::routes(&mut routes);
     search::routes(&mut routes);
     secrets::routes(&mut routes);
+    server::routes(&mut routes);
     settings::routes(&mut routes);
     steps::routes(&mut routes);
     tasks::routes(&mut routes);
@@ -281,6 +305,7 @@ fn routes() -> Routes {
     todos::routes(&mut routes);
     turns::routes(&mut routes);
     usage::routes(&mut routes);
+    whips::routes(&mut routes);
     workflows::routes(&mut routes);
     worktrees::routes(&mut routes);
     routes

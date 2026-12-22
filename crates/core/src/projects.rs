@@ -204,7 +204,7 @@ fn unfit(path: &Path, reason: &str, why: &str) -> Error {
 fn folder(path: &str) -> Result<PathBuf> {
     let folder = Path::new(path);
     if !folder.is_absolute() {
-        return Err(unfit(folder, "relative", "does not start at the root of the machine"));
+        return Err(unfit(folder, "relative", "is not a folder: projects.add.path must be an absolute path"));
     }
     // Without `..` or a slash at the end, whatever was typed.
     let folder = std::path::absolute(folder)?.components().collect::<PathBuf>();
@@ -234,7 +234,9 @@ fn away(path: &str) -> String {
 fn add(ctx: Ctx, AddParams { path, name }: AddParams) -> Result<Project> {
     let folder = folder(&path)?;
     if ctx.caller.is_guest() && files::holds_logins(ctx.app, &folder) {
-        return Err(unfit(&folder, "device-kept", "holds logins of this machine: add it on the machine itself"));
+        let why =
+            "holds logins of this machine, and a paired device does not add boite's data folder or another of those";
+        return Err(unfit(&folder, "device-kept", why));
     }
     let name = name.map(|name| named(&name, LONGEST_NAME)).transpose()?;
     register(ctx, &folder, name, None)

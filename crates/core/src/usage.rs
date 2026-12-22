@@ -175,6 +175,7 @@ fn over(db: &Db, which: &str, params: impl Params, mut tell: impl FnMut(&Over)) 
                 cache_write_tokens: count(7)?,
                 cache_write_hour_tokens: row.get::<_, Option<i64>>(8)?.map(i64::cast_unsigned),
                 cost_usd_equivalent: row.get(9)?,
+                buckets: None,
             })
         });
         tell(&Over {
@@ -190,7 +191,7 @@ fn over(db: &Db, which: &str, params: impl Params, mut tell: impl FnMut(&Over)) 
 }
 
 /// The first and the last edge.
-fn span(edges: &[Time]) -> Result<(Time, Time)> {
+pub fn span(edges: &[Time]) -> Result<(Time, Time)> {
     match edges {
         [first, .., last] if edges.len() <= MOST_EDGES && edges.is_sorted_by(|one, next| one < next) => {
             Ok((*first, *last))

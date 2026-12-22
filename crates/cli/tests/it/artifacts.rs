@@ -89,7 +89,10 @@ async fn what_an_agent_publishes_stays_as_it_was() {
     let read = json!({ "threadId": thread, "messageId": film.head.id, "artifactId": id });
     let film = core.call::<artifacts::Read>(params(read.clone())).await;
     assert_eq!((film.bytes, &*film.mime_type, &*film.name), (LARGEST + 1, "video/mp4", "film.mp4"));
-    assert_eq!(core.call::<artifacts::Read>(params(read)).await.url, film.url, "a player goes on");
+    let mut held = read.clone();
+    held["renew"] = film.url.trim_start_matches("/file/").into();
+    assert_eq!(core.call::<artifacts::Read>(params(held)).await.url, film.url, "a player goes on");
+    assert_ne!(core.call::<artifacts::Read>(params(read)).await.url, film.url);
     let (status, bytes) = fetch(&core.url, &film.url, "");
     assert_eq!((&*status, bytes.len() as u64), ("200", LARGEST + 1));
 

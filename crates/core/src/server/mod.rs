@@ -13,13 +13,15 @@ use crate::{
     devices::{self, Known},
     error::{Error, Result as Answer, log},
     incognito, logs,
+    router::Routes,
     settings::settings,
+    store::Tx,
     tickets, token,
 };
 use anyhow::{Context, Result, bail};
 use api::{
-    PROTOCOL, Time,
-    core::{CoreInfo, DeviceHello, Endpoint, Hello, Principal, Welcome},
+    DONE, Done, PROTOCOL, Time,
+    core::{CoreInfo, DeviceHello, Endpoint, Hello, Principal, Restart, Shutdown, Welcome},
     devices::Role,
 };
 use bytes::Bytes;
@@ -27,7 +29,10 @@ use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue, ORIGIN},
+    header::{
+        ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderMap, HeaderName,
+        HeaderValue, ORIGIN,
+    },
     server::conn::http1,
     service::service_fn,
 };
@@ -39,7 +44,7 @@ use std::{
     convert::Infallible,
     env,
     fs::{self, File},
-    io,
+    io::{self, Write},
     net::IpAddr,
     path::{Path, PathBuf},
     process,
@@ -56,7 +61,6 @@ pub use reach::Reach;
 
 /// Where a core of this channel listens when nobody says: the first of these that is free.
 const PORTS: std::ops::RangeInclusive<u16> = 7347..=7356;
-pub(crate) const CHANNEL: &str = "dev";
 /// What this machine calls itself.
 pub(crate) const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
@@ -70,17 +74,28 @@ struct Server {
     info: CoreInfo,
     ui: PathBuf,
     strangers: Strangers,
-    /// Set once the core has to end.
-    ending: watch::Sender<Option<Ending>>,
 }
 
 /// What ends with the core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ending {
+pub enum Ending {
     /// The agents too.
     All,
     /// Nothing else: the next core finds the agents where this one left them.
     Core,
+}
+
+pub fn routes(routes: &mut Routes) {
+    routes.write::<Shutdown>(|tx, _| Ok(end(tx, Ending::All)));
+    // Whoever started it does it again: the desktop app, or a service.
+    routes.write::<Restart>(|tx, _| Ok(end(tx, Ending::Core)));
+}
+
+fn end(tx: &mut Tx, what: Ending) -> Done {
+    tx.then(move |app| {
+        app.ending.send_replace(Some(what));
+    });
+    DONE
 }
 
 /// How this core is found, in the data folder. The next one keeps its token and its port, so that the clients come
@@ -99,11 +114,22 @@ struct Record {
     version: String,
 }
 
-/// Runs the core of the data folder `dir` until it is told to end. `import` is the data folder of the Boite it takes
-/// over from.
-pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&Path>) -> Result<()> {
+/// How a core starts.
+#[derive(Default)]
+pub struct Start<'a> {
+    pub port: Option<u16>,
+    /// The data folder of the Boite it takes over from.
+    pub import: Option<&'a Path>,
+    /// Which of the Boites of this machine it is, `stable` or `dev`: a client tells them apart by it.
+    pub channel: String,
+}
+
+/// Runs the core of the data folder `dir` until it is told to end.
+pub async fn run(dir: &Path, program: &Path, Start { port, import, channel }: Start<'_>) -> Result<()> {
     host::private_folder(dir).with_context(|| format!("could not create {}", dir.display()))?;
-    let lock = File::create(dir.join("core.lock"))?;
+    let mut lock = File::options().write(true).create(true).truncate(false).open(dir.join("core.lock"))?;
+    let record = dir.join("core.json");
+    let last = fs::read(&record).ok().and_then(|text| serde_json::from_slice::<Record>(&text).ok());
     // A program that the last core was starting when it died holds it a moment longer.
     let free = async {
         while lock.try_lock().is_err() {
@@ -111,15 +137,20 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
         }
     };
     if timeout(Duration::from_secs(1), free).await.is_err() {
-        bail!("another core already runs on {}", dir.display());
+        bail!(
+            "another core is already running on {}{}. Close it, or give this one another folder with BOITE_DATA_DIR.",
+            dir.display(),
+            last.map_or_else(String::new, |last| format!(" (pid {})", last.pid)),
+        );
     }
-    let record = dir.join("core.json");
-    let last = fs::read(&record).ok().and_then(|text| serde_json::from_slice::<Record>(&text).ok());
+    // For a core that has no other way to know who holds it, as those before this one.
+    lock.set_len(0)?;
+    write!(lock, "{}", json!({ "pid": process::id(), "osLock": true }))?;
     let listener = listen(port, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
 
-    let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port()), import).await?;
+    let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port()), channel, import).await?;
     let started_at = Time::now();
     let version = env!("CARGO_PKG_VERSION").to_string();
     let endpoint = Endpoint { host: address.ip().to_string(), port: address.port() };
@@ -132,6 +163,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
         version,
     };
     write_private(&record, &serde_json::to_vec(&written)?)?;
+    let (mode, reason, note) = host::FOLLOWS;
     let server: &'static Server = Box::leak(Box::new(Server {
         app,
         token,
@@ -142,19 +174,18 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
             core_id: app.keys.id.clone(),
             hostname: hostname(),
             os: env::consts::OS.into(),
-            channel: CHANNEL.into(),
+            channel: app.channel.clone(),
             pid: process::id(),
             started_at,
             now: started_at,
             endpoint,
             data_dir: dir.to_string_lossy().into(),
-            trace: json!({ "os": env::consts::OS, "mode": host::FOLLOWS.0, "reason": host::FOLLOWS.1, "note": "" }),
+            trace: json!({ "os": env::consts::OS, "mode": mode, "reason": reason, "note": note }),
         },
         ui: env::var_os("BOITE_UI_DIR")
             .filter(|ui| !ui.is_empty())
             .map_or_else(|| program.with_file_name("ui"), PathBuf::from),
         strangers: Strangers::new(),
-        ending: watch::Sender::new(None),
     }));
     log!(Info, "Boite {} started on {address}, process {}", server.info.version, server.info.pid);
     println!("boite-core ready http://{address}");
@@ -162,7 +193,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
     tokio::spawn(reach::follow(server));
     let ending = server.ended().await;
     // No door lets anybody in from here on.
-    server.ending.send_replace(Some(ending));
+    app.ending.send_replace(Some(ending));
     app.hub.lock().close();
     app.secrets.wipe();
     browser::stop(app).await;
@@ -172,7 +203,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&
         app.host.stop().await;
     }
     // Every connection holds on to this until it said goodbye.
-    let _ = timeout(Duration::from_secs(1), server.ending.closed()).await;
+    let _ = timeout(Duration::from_secs(1), app.ending.closed()).await;
     drop(here);
     log!(Info, "ended: {ending:?}");
     logs::close().await;
@@ -193,6 +224,7 @@ fn features() -> Map<String, serde_json::Value> {
         "browserStream",
         "catalogDrops",
         "chunkedUploads",
+        "chunkedAnswers",
         "composerPersistence",
         "composerPages",
         "deviceKeys",
@@ -218,7 +250,6 @@ async fn listen(port: Option<u16>, last: Option<u16>) -> Result<TcpListener> {
 
 /// A file that only this user can read, written whole or not at all.
 pub(crate) fn write_private(path: &Path, content: &[u8]) -> Result<()> {
-    use std::io::Write;
     let draft = path.with_extension("new");
     let mut options = File::options();
     options.write(true).create(true).truncate(true);
@@ -235,7 +266,7 @@ pub fn hostname() -> String {
 
 impl Server {
     async fn ended(&self) -> Ending {
-        let mut ending = self.ending.subscribe();
+        let mut ending = self.app.ending.subscribe();
         tokio::select! {
             Ok(ending) = ending.wait_for(Option::is_some) => ending.unwrap_or(Ending::All),
             () = told_to_end() => Ending::Core,
@@ -282,8 +313,15 @@ impl Server {
                 self.end(path, request.headers(), near)
             }
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
-                let answer = tickets::answer(self.app, &path[tickets::ROUTE.len()..], request.headers()).await;
-                answer.unwrap_or_else(too_old)
+                let headers = request.headers();
+                let Some(mut answer) = tickets::answer(self.app, &path[tickets::ROUTE.len()..], headers).await else {
+                    return too_old();
+                };
+                // A page of the owner on another address copies the pixels of a picture.
+                if let Some(page) = headers.get(ORIGIN).filter(|_| self.trusts(headers)) {
+                    answer.headers_mut().insert(ACCESS_CONTROL_ALLOW_ORIGIN, page.clone());
+                }
+                answer
             }
             (&Method::GET, path) if path.starts_with(views::ROUTE) => {
                 views::answer(self.app, &path[views::ROUTE.len()..]).await.unwrap_or_else(too_old)
@@ -306,8 +344,8 @@ impl Server {
         if path == "/shutdown-if-idle" && busy() {
             return reply(StatusCode::CONFLICT, &json!({ "error": "An agent is running." }));
         }
-        self.ending.send_replace(Some(if path == "/shutdown" { Ending::All } else { Ending::Core }));
-        reply(StatusCode::ACCEPTED, &json!({ "ok": true }))
+        self.app.ending.send_replace(Some(if path == "/shutdown" { Ending::All } else { Ending::Core }));
+        reply(StatusCode::ACCEPTED, &json!({ "ok": true, "pid": self.info.pid }))
     }
 
     /// Takes the same time however much of the token is right.

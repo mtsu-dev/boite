@@ -1,6 +1,9 @@
 //! The processes of Linux, as `/proc` shows them.
 
+mod changes;
 pub mod machine;
+
+pub use changes::Changes;
 
 use super::{Process as Shown, Usage};
 use rustix::process::{Pid, Signal, WaitOptions, getpid, kill_process, set_child_subreaper, waitpid};
@@ -20,8 +23,9 @@ use tokio::{
 /// A variable a child hands on to all it starts. It tells whose a process is that left the group and lost its parent.
 const MARK: &str = "BOITE_GROUP";
 
-/// How the core hears of the processes of an agent, in the words of the contract: all of them, when it looks.
-pub const FOLLOWS: (&str, &str) = ("poll", "port-failed");
+/// How the core hears of the processes of an agent, in the words of the contract and in ours.
+pub const FOLLOWS: (&str, &str, &str) =
+    ("poll", "port-failed", "every process of an agent, when the core looks: one between two looks is missed");
 
 /// What holds the machine back from its sleep, the first that is allowed to. To hold back only what follows idleness
 /// is allowed to anybody, but it also keeps the screen from locking.

@@ -14,7 +14,7 @@ use crate::{
     error::{Error, Result},
     goals,
     hub::Live,
-    letters,
+    letters, origin,
     router::Routes,
     steps,
     store::{Db, Tx, View},
@@ -29,7 +29,7 @@ use api::{
         ToolOutputAnswer, ToolParams, ToolPart,
     },
     threads::Thread,
-    turns::Turn,
+    turns::{Handover, Turn},
 };
 use rusqlite::{Params, ToSql};
 use serde::de::DeserializeOwned;
@@ -213,7 +213,7 @@ pub fn page(db: &Db, live: &Live, asked: &ListParams) -> Result<Page> {
     let found =
         db.all(sql, (asked.thread_id, from, limit as i64 + 1), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
 
-    let (mut messages, mut last, mut bytes, mut more) = (vec![], None, 0, false);
+    let (mut messages, mut seqs, mut last, mut bytes, mut more) = (vec![], vec![], None, 0, false);
     for (seq, id, data) in found {
         let message = shown(db, live, asked.thread_id, seq, id, data)?;
         bytes += message.text().len();
@@ -222,14 +222,19 @@ pub fn page(db: &Db, live: &Live, asked: &ListParams) -> Result<Page> {
             break;
         }
         messages.push(message);
+        seqs.push(seq);
         last = Some(id);
     }
     let next = last.filter(|_| more);
+    let is_last = asked.after.is_none() && asked.before.is_none();
+    let turns = "WHERE thread = ?1 AND (?4 AND status IN ('queued', 'running') OR id IN (
+                 SELECT turn FROM messages WHERE thread = ?1 AND seq BETWEEN ?2 AND ?3)) ORDER BY queued";
+    let turns = db.rows::<Turn>(turns, (asked.thread_id, seqs.iter().min(), seqs.iter().max(), is_last))?;
     if asked.after.is_some() {
-        return Ok(Page { messages, before: None, after: Some(next) });
+        return Ok(Page { messages, before: None, after: Some(next), turns });
     }
     messages.reverse();
-    Ok(Page { messages, before: next, after: None })
+    Ok(Page { messages, before: next, after: None, turns })
 }
 
 /// A message as a page shows it: what the journal has, under what is still being written.
@@ -341,10 +346,25 @@ pub fn prompt(tx: &Tx, turn: TurnId) -> Result<(String, Vec<Attachment>)> {
     if let Some(own) = activity_of(tx, turn)?.filter(|_| head.role == Role::User) {
         text = goals::told(own, &text);
     }
-    if tx.get::<Thread>(head.thread_id)?.session_id.is_none() {
+    let is_new = tx.get::<Thread>(head.thread_id)?.session_id.is_none();
+    // A command of the agent has to come first.
+    if !text.starts_with('/') {
+        text = origin::note(tx, message, is_new)? + &text;
+    }
+    if is_new {
         text = history::tell(tx, head.thread_id, message, text)?;
     }
     Ok((text, attachments))
+}
+
+/// What a turn has an agent told that knows nothing of its conversation.
+pub fn handover(tx: &Tx, turn: TurnId) -> Result<Option<Handover>> {
+    let message = opening(tx, turn)?;
+    let thread = head(tx, message)?.thread_id;
+    if tx.get::<Thread>(thread)?.session_id.is_some() {
+        return Ok(None);
+    }
+    Ok(so_far(tx, thread, message)?.map(|(_, handover)| handover))
 }
 
 fn opening(db: &Db, turn: TurnId) -> Result<i64> {

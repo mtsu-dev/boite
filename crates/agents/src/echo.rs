@@ -2,39 +2,45 @@
 //!
 //! It runs as `boite echo`, one JSON object a line. A prompt can carry directives, each on its own line:
 //! `/tool <output>` makes a call, `/ask <question>` waits for an answer, `/allow <command>` for a permission,
-//! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the
-//! first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
-//! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, and `/run <command>`
-//! says what that command prints. With `/say <text>` the rest is not repeated: the last such text is the answer.
-//! `/hear` waits for something to be added to its turn, and repeats it. With `/deaf` it takes something too, and gives
-//! it back.
+//! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done,
+//! the first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
+//! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, `/shout <text>` says
+//! it in capitals, and `/run <command>` says what that command prints. With `/say <text>` the rest is not repeated: the
+//! last such text is the answer. `/hear` waits for something to be added to its turn, and repeats it. With `/deaf` it
+//! takes something too, and gives it back.
 //!
-//! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose` for
-//! want of the conversation, unless it is told what was said in it before. After its answer,
-//! `/leave <ms> <text>` keeps something running for that long, then says the text in a turn of its own, and
-//! `/linger <ms>` takes that long to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`, and
-//! pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`, 15 ms without it.
+//! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
+//! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
+//! keeps something running for that long, then says the text in a turn of its own, and `/linger <ms>` takes that long
+//! to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`, and pauses for `BOITE_ECHO_PACE`
+//! between words when nobody says `/slow`, 15 ms without it.
 //!
-//! What follows `/aside` is for the [bare](Session::bare) session that is shown the prompt, which hears nothing else.
+//! The end-to-end suite speaks to it as to the test agent of the TypeScript core, with words in brackets anywhere in
+//! a line. `BRACKETS` in `prompt.rs` says which directive each one is. A prompt that has any also takes what is added
+//! to its turn.
+//!
+//! In a [bare](Session::bare) session it says what follows `/aside` in the prompt, which nothing else hears. Without
+//! any, it makes a title of the first words, or an answer of the question.
 
-use crate::{About, Ask, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, PartEvent, Reply, Session};
+mod agent;
+mod prompt;
+
+pub use agent::run;
+
+use crate::{
+    About, Ask, Attachment, Background, Codec, Command, Event, Failure, Launch, Out, Outcome, PartEvent, Reply, Session,
+};
 use api::{
-    Time,
     accounts::{Limits, Window},
-    messages::{Part, Tool, ToolStatus, Trigger},
+    messages::{Part, Tool, Trigger},
     providers::Model,
-    threads::{BackgroundKind, Task, TaskStatus},
+    questions::QuestionOption,
+    threads::{self, BackgroundKind, PermissionMode, Task},
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    env,
-    io::{BufRead, Write, stdin, stdout},
-    process,
-    thread::sleep,
-    time::Duration,
-};
+use std::path::Path;
 
 /// Set for a session that only answers.
 const BARE: &str = "BOITE_ECHO_BARE";
@@ -44,7 +50,13 @@ const BARE: &str = "BOITE_ECHO_BARE";
 #[serde(rename_all = "snake_case")]
 enum Input {
     Prompt(String),
-    Answer(Value),
+    /// More for the turn that runs, and the message it is from.
+    Add {
+        text: String,
+        message: Option<i64>,
+    },
+    /// Nothing when the question was skipped.
+    Answer(Option<String>),
     Interrupt,
     Compact,
 }
@@ -55,27 +67,46 @@ enum Input {
 enum Output {
     Session(String),
     Models(Vec<Model>),
+    Commands(Vec<threads::Command>),
     Text(String),
     Thinking(String),
     Tool(Box<Tool>),
-    Ask {
+    /// More of the input of a call, or of its output.
+    Typed {
         id: String,
         text: String,
     },
+    Printed {
+        id: String,
+        text: String,
+    },
+    Ask {
+        id: String,
+        text: String,
+        options: Vec<QuestionOption>,
+    },
     Allow {
         id: String,
-        command: String,
+        tool: String,
+        input: Value,
+        description: Option<String>,
     },
     Tasks(Vec<Task>),
     Suggest(String),
     Context(u64),
     /// How much of its plan is used, in percent.
     Used(f64),
-    Compacted,
+    Notice(String),
+    Compacted {
+        before: Option<u64>,
+        after: u64,
+    },
     /// What runs beside its turns.
     Left(Option<String>),
     /// It starts a turn by itself.
     Begin(String),
+    /// This message came after its turn.
+    Untold(i64),
     Failed(String),
     Busy(String),
     Limit(i64),
@@ -102,11 +133,29 @@ pub struct Echo {
     /// Whether its prompt has it take an addition, and whether it then gives that back.
     hears: bool,
     deaf: bool,
+    /// It does what it wants without asking.
+    #[serde(default)]
+    trusted: bool,
+    /// The letters of its instructions and of its prompt, which stand for how full its window is, and whether this
+    /// turn said that by itself.
+    #[serde(default)]
+    told: u64,
+    #[serde(default)]
+    written: u64,
+    #[serde(default)]
+    measured: bool,
+}
+
+const WINDOW: Option<u64> = Some(1000);
+
+/// Whether nothing is to be asked in this mode.
+fn trusts(session: &Session) -> bool {
+    matches!(session.permission_mode, PermissionMode::Yolo | PermissionMode::BypassPermissions)
 }
 
 impl Echo {
-    pub fn open(_: &Session, _: &mut Out) -> Self {
-        Self::default()
+    pub fn open(session: &Session, _: &mut Out) -> Self {
+        Self { trusted: trusts(session), told: session.instructions.len() as u64, ..Self::default() }
     }
 }
 
@@ -119,24 +168,26 @@ impl Codec for Echo {
                 Event::Session { id, resume_at: None }
             }
             Output::Models(models) => Event::Models(models),
+            Output::Commands(commands) => Event::Commands(commands),
             Output::Text(text) => Event::Text(text),
             Output::Thinking(text) => Event::Thinking(text),
             Output::Tool(tool) => Event::Tool(tool),
-            Output::Ask { id, text } => Event::Ask(Box::new(Ask {
+            Output::Typed { id: tool_id, text } => Event::Input { tool_id, text },
+            Output::Printed { id: tool_id, text } => Event::Output { tool_id, text },
+            Output::Ask { id, text, options } => Event::Ask(Box::new(Ask {
                 id,
-                about: About::Question { text, options: vec![], allow_text: true, multiple: false },
+                about: About::Question { text, options, allow_text: true, multiple: false },
             })),
-            Output::Allow { id, command } => Event::Ask(Box::new(Ask {
-                id,
-                about: About::Permission {
-                    tool: "Shell".into(),
-                    input: json!({ "command": command }),
-                    description: None,
-                },
-            })),
+            Output::Allow { .. } if self.trusted => return out.send(&Input::Answer(Some("allowed".into()))),
+            Output::Allow { id, tool, input, description } => {
+                Event::Ask(Box::new(Ask { id, about: About::Permission { tool, input, description } }))
+            }
             Output::Tasks(tasks) => Event::Tasks(tasks),
             Output::Suggest(text) => Event::Suggestion(text),
-            Output::Context(tokens) => Event::Context { tokens, window: Some(1000) },
+            Output::Context(tokens) => {
+                self.measured = true;
+                Event::Context { tokens, window: WINDOW }
+            }
             Output::Used(used_percent) => {
                 let window = Window {
                     id: "session".into(),
@@ -148,10 +199,13 @@ impl Codec for Echo {
                 };
                 Event::Limits(Limits { windows: vec![window], ..Limits::default() })
             }
-            Output::Compacted => {
-                out.event(Event::Context { tokens: 10, window: Some(1000) });
-                let trigger = Trigger::Manual;
-                let part = Part::Compaction { trigger, pre_tokens: None, post_tokens: Some(10), summary: None };
+            Output::Notice(message) => Event::Part(Box::new(PartEvent(Part::Error { message }))),
+            Output::Compacted { before, after } => {
+                self.measured = true;
+                out.event(Event::Context { tokens: after, window: WINDOW });
+                // It says how much there was when it compacts by itself.
+                let trigger = if before.is_some() { Trigger::Auto } else { Trigger::Manual };
+                let part = Part::Compaction { trigger, pre_tokens: before, post_tokens: Some(after), summary: None };
                 Event::Part(Box::new(PartEvent(part)))
             }
             Output::Left(work) => Event::Background(
@@ -165,16 +219,20 @@ impl Codec for Echo {
                     .collect(),
             ),
             Output::Begin(text) => Event::Begin { text, label: None },
+            Output::Untold(message) => Event::Untold(message),
             Output::Failed(message) => failed(Failure::Other, &message),
             Output::Busy(message) => failed(Failure::Busy, &message),
             Output::Limit(resets_at) => {
-                failed(Failure::Limit { resets_at: Some(resets_at) }, "You have reached your limit.")
+                failed(Failure::Limit { resets_at: Some(resets_at) }, "You've hit your usage limit.")
             }
             Output::Lost => failed(Failure::Lost, "The agent no longer has this conversation."),
             Output::SignedOut => failed(Failure::SignedOut, "401"),
             Output::Stopped => Event::Done(Outcome::Stopped),
             Output::Done { words } => {
                 (self.turns, self.hears) = (self.turns + 1, false);
+                if !self.measured {
+                    out.event(Event::Context { tokens: self.told + self.written, window: WINDOW });
+                }
                 out.event(Event::Session { id: self.session.clone(), resume_at: Some(format!("turn-{}", self.turns)) });
                 out.event(Event::Usage(Usage { input_tokens: self.prompt, output_tokens: words, ..Usage::default() }));
                 Event::Done(Outcome::Done)
@@ -185,37 +243,40 @@ impl Codec for Echo {
 
     fn command(&mut self, command: Command, out: &mut Out) {
         out.send(&match command {
-            Command::Steer(prompt) => {
+            Command::Steer(prompt) if self.deaf => {
+                // The core would give it again and again.
                 self.hears = false;
-                if self.deaf {
-                    return out.untold(&prompt);
-                }
-                Input::Prompt(prompt.split().0)
+                return out.untold(&prompt);
             }
+            Command::Steer(prompt) => Input::Add { message: prompt.added, text: prompt.split().0 },
             Command::Prompt(prompt) => {
+                let seen: String = prompt.attachments.iter().filter_map(seen).collect();
                 let (text, _) = prompt.split();
-                self.deaf = lines(&text).any(|line| line == "/deaf");
-                self.hears = self.deaf || lines(&text).any(|line| line == "/hear");
+                (self.deaf, self.hears) = prompt::hears(&text);
                 self.prompt = text.split_whitespace().count() as u64;
-                Input::Prompt(text)
+                (self.written, self.measured) = (text.len() as u64, false);
+                Input::Prompt(seen + &text)
             }
             Command::Interrupt => Input::Interrupt,
             Command::Compact => Input::Compact,
             Command::Answer { reply, .. } => Input::Answer(match reply {
-                Reply::Allow { .. } => json!("allowed"),
-                Reply::Deny => json!("denied"),
-                Reply::Answered(answer) => json!(answer.text),
-                Reply::Skipped => json!("skipped"),
+                Reply::Allow { .. } => Some("allowed".into()),
+                Reply::Deny => Some("denied".into()),
+                Reply::Answered(answer) => {
+                    Some(answer.option_ids.into_iter().chain(answer.text).collect::<Vec<_>>().join(" "))
+                }
+                Reply::Skipped => None,
             }),
         });
     }
 
     /// It repeats whatever it may do, so only its permissions can change on the way.
     fn adapt(&mut self, from: &Session, to: &Session, _: &mut Out) -> bool {
+        self.trusted = trusts(to);
         Session { permission_mode: to.permission_mode, ..from.clone() } == *to
     }
 
-    /// It reads the next thing once it is done with this one, unless it was told to wait for one more.
+    /// What is added to the others waits for the next turn, as it does with an agent that takes nothing more.
     fn steers(&self) -> bool {
         self.hears
     }
@@ -225,173 +286,18 @@ impl Codec for Echo {
     }
 }
 
+/// The line it says of an image it was given.
+fn seen(file: &Attachment) -> Option<String> {
+    let Attachment::Image { mime_type, path, data } = file else { return None };
+    let bytes = data.trim_end_matches('=').len() * 3 / 4;
+    let name = Path::new(path).file_name()?.to_string_lossy();
+    // The core puts this before the name of a file it keeps.
+    let name = name.strip_prefix("file-").unwrap_or(&name);
+    Some(format!("[image {mime_type}, {bytes} bytes, {name}]\n"))
+}
+
 fn failed(why: Failure, message: &str) -> Event {
     Event::Done(Outcome::Failed { why, message: message.into() })
-}
-
-/// What it does once it has answered.
-#[derive(Default)]
-struct After {
-    leave: Option<(Duration, String)>,
-    linger: Duration,
-}
-
-/// The agent itself: `boite echo`.
-pub fn run() {
-    let mut inputs = stdin().lock().lines().map_while(Result::ok).filter_map(|line| serde_json::from_str(&line).ok());
-    say(&Output::Session(format!("echo-{}", process::id())));
-    if let Ok(models) = env::var("BOITE_ECHO_MODELS") {
-        let model = |id: &str| Model { id: id.into(), name: id.to_uppercase(), ..Model::default() };
-        say(&Output::Models(models.split(' ').map(model).collect()));
-    }
-    let bare = env::var_os(BARE).is_some();
-    let mut after = After::default();
-    while let Some(input) = inputs.next() {
-        match input {
-            Input::Prompt(prompt) if bare => {
-                let aside: Vec<_> = prompt.lines().filter_map(|line| line.strip_prefix("/aside ")).collect();
-                say(&answer(&aside.join("\n"), &mut inputs, &mut after));
-            }
-            Input::Prompt(prompt) => say(&answer(&prompt, &mut inputs, &mut after)),
-            Input::Compact => {
-                say(&Output::Compacted);
-                say(&Output::Done { words: 0 });
-            }
-            Input::Answer(_) | Input::Interrupt => {}
-        }
-        if let Some((time, text)) = after.leave.take() {
-            sleep(time);
-            say(&Output::Left(None));
-            say(&Output::Begin("It is over.".into()));
-            say(&Output::Text(text));
-            say(&Output::Done { words: 1 });
-        }
-    }
-    sleep(after.linger);
-}
-
-fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut After) -> Output {
-    let pace = env::var("BOITE_ECHO_PACE").ok().and_then(|pace| pace.parse().ok());
-    let (mut pause, mut words) = (Duration::from_millis(pace.unwrap_or(15)), 0);
-    // What comes next, or nothing when the turn was interrupted instead.
-    let mut wait = || match inputs.next() {
-        Some(Input::Answer(answer)) => Some(answer.as_str().unwrap_or_default().to_string()),
-        Some(Input::Prompt(more)) => Some(more),
-        _ => None,
-    };
-    let only = lines(prompt).filter_map(|line| line.strip_prefix("/say ").map(str::to_string)).last();
-    for (number, line) in lines(prompt).enumerate() {
-        let line = &*line;
-        let id = format!("echo-{number}");
-        let (directive, rest) = line.split_once(' ').unwrap_or((line, ""));
-        match directive {
-            "/slow" => pause = Duration::from_millis(rest.parse().unwrap_or(100)),
-            "/linger" => after.linger = Duration::from_millis(rest.parse().unwrap_or(100)),
-            "/leave" => {
-                let (time, text) = rest.split_once(' ').unwrap_or((rest, ""));
-                say(&Output::Left(Some(text.into())));
-                after.leave = Some((Duration::from_millis(time.parse().unwrap_or(100)), text.into()));
-            }
-            "/aside" | "/deaf" | "/say" => {}
-            "/fail" => return Output::Failed(rest.into()),
-            "/busy" => return Output::Busy(rest.into()),
-            "/limit" => return Output::Limit(Time::now().0 + rest.parse::<i64>().unwrap_or(0)),
-            "/lose" if number == 0 => return Output::Lost,
-            "/signout" => return Output::SignedOut,
-            "/suggest" => say(&Output::Suggest(rest.into())),
-            "/context" => say(&Output::Context(rest.parse().unwrap_or(0))),
-            "/used" => say(&Output::Used(rest.parse().unwrap_or_default())),
-            "/tasks" => say(&Output::Tasks(tasks(rest))),
-            "/wake" => {
-                let (seconds, prompt) = rest.split_once(' ').unwrap_or((rest, ""));
-                say(&Output::Tool(Box::new(Tool {
-                    tool_id: id,
-                    name: "ScheduleWakeup".into(),
-                    input: json!({ "delaySeconds": seconds.parse::<u64>().unwrap_or(60), "prompt": prompt }),
-                    status: ToolStatus::Done,
-                    ..Tool::default()
-                })));
-            }
-            "/think" => say(&Output::Thinking(rest.into())),
-            "/tool" => {
-                let call = Tool {
-                    tool_id: id,
-                    name: "Shell".into(),
-                    input: json!({ "command": format!("echo {rest}") }),
-                    ..Tool::default()
-                };
-                say(&Output::Tool(Box::new(call.clone())));
-                sleep(pause);
-                say(&Output::Tool(Box::new(Tool {
-                    status: ToolStatus::Done,
-                    output: Some(rest.into()),
-                    exit_code: Some(0),
-                    ..call
-                })));
-            }
-            "/run" => {
-                let mut words = rest.split_whitespace();
-                let ran = process::Command::new(words.next().unwrap_or_default()).args(words).output();
-                say(&Output::Text(ran.map_or_else(
-                    |error| error.to_string(),
-                    |ran| [ran.stdout, ran.stderr].map(|text| String::from_utf8_lossy(&text).into_owned()).concat(),
-                )));
-            }
-            "/ask" | "/allow" => {
-                let asked = if directive == "/ask" {
-                    Output::Ask { id, text: rest.into() }
-                } else {
-                    Output::Allow { id, command: rest.into() }
-                };
-                say(&asked);
-                let Some(answer) = wait() else { return Output::Stopped };
-                say(&Output::Text(format!("{answer}\n")));
-            }
-            "/hear" => {
-                let Some(more) = wait() else { return Output::Stopped };
-                say(&Output::Text(format!("{more}\n")));
-            }
-            _ if only.is_some() => {}
-            _ => {
-                for word in line.split_inclusive(' ') {
-                    words += 1;
-                    say(&Output::Text(word.into()));
-                    sleep(pause);
-                }
-                say(&Output::Text("\n".into()));
-            }
-        }
-    }
-    if let Some(text) = only {
-        say(&Output::Text(text));
-    }
-    Output::Done { words }
-}
-
-/// What it is told, line by line. A subagent has its task as one JSON string, which stands for the lines in it.
-fn lines(prompt: &str) -> impl Iterator<Item = String> {
-    prompt.lines().flat_map(|line| {
-        let text = serde_json::from_str::<String>(line).unwrap_or_else(|_| line.into());
-        text.split('\n').map(str::to_string).collect::<Vec<_>>()
-    })
-}
-
-fn tasks(list: &str) -> Vec<Task> {
-    let status = |index| if index == 0 { TaskStatus::Completed } else { TaskStatus::Pending };
-    let task = |(index, text): (usize, &str)| Task {
-        id: format!("t{}", index + 1),
-        text: text.trim().into(),
-        status: status(index),
-    };
-    list.split(';').enumerate().map(task).collect()
-}
-
-fn say(output: &Output) {
-    let mut out = stdout().lock();
-    // Nobody left to read it: the core and its host are gone, so there is nothing to finish for.
-    if serde_json::to_writer(&mut out, output).is_err() || out.write_all(b"\n").and_then(|()| out.flush()).is_err() {
-        process::exit(0);
-    }
 }
 
 #[cfg(test)]
@@ -409,6 +315,8 @@ mod tests {
         echo.line(r#"{"done":{"words":2}}"#, &mut out);
         let usage = Usage { input_tokens: 2, output_tokens: 2, ..Usage::default() };
         let point = Event::Session { id: String::new(), resume_at: Some("turn-1".into()) };
-        assert_eq!(out.events, [Event::Text("one ".into()), point, Event::Usage(usage), Event::Done(Outcome::Done)]);
+        let full = Event::Context { tokens: 7, window: WINDOW };
+        let said = [Event::Text("one ".into()), full, point, Event::Usage(usage), Event::Done(Outcome::Done)];
+        assert_eq!(out.events, said);
     }
 }

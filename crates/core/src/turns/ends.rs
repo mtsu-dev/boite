@@ -43,6 +43,9 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             (Some(before), Some(more)) => Some(before + more),
             (before, more) => before.or(more),
         };
+        if let Some(usage) = &mut turn.usage {
+            usage.buckets = Some(1);
+        }
     })?;
     let account = turn.execution.account_id;
     match end {

@@ -24,9 +24,10 @@ async fn a_prompt_is_answered_and_kept() {
     let Part::Tool(call) = said[1].parts[1].read().unwrap() else { panic!("the call comes between the two texts") };
     assert_eq!((call.status, call.output.as_deref()), (ToolStatus::Done, Some("out")));
 
-    let row =
-        core.hear::<threads::Updated>(|row| row.0.read().unwrap().status == ThreadStatus::Idle).await.0.read().unwrap();
-    assert_eq!((row.title.as_str(), row.unread), ("hello there", false));
+    // The agent names the conversation while it answers: its title may come before the end of the turn or after.
+    let named = |row: &threads::Thread| row.status == ThreadStatus::Idle && row.title == "Echo: hello there bye";
+    let row = core.hear::<threads::Updated>(|row| named(&row.0.read().unwrap())).await.0.read().unwrap();
+    assert!(!row.unread);
     core.stop().await;
 }
 

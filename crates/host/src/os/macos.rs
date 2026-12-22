@@ -2,11 +2,11 @@
 
 use super::{Process, Usage};
 use rustix::process::{Pid, Signal, kill_process_group};
-use std::{future::pending, io};
+use std::{future::pending, io, path::Path};
 use tokio::process::{Child, Command};
 
-/// How the core hears of the processes of an agent, in the words of the contract: it does not.
-pub const FOLLOWS: (&str, &str) = ("none", "children");
+/// How the core hears of the processes of an agent, in the words of the contract and in ours.
+pub const FOLLOWS: (&str, &str, &str) = ("none", "children", "nothing on macOS says which processes an agent started");
 
 /// What holds the machine back from its sleep, the first that is allowed to.
 pub const AWAKE: &[&[&str]] = &[&["caffeinate", "-i"]];
@@ -25,6 +25,19 @@ pub const BROWSERS: &[&str] = &[
 pub fn graphics() -> Option<&'static [&'static str]> {
     let asked = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.hv_vmm_present"]).output();
     asked.is_ok_and(|said| said.stdout.starts_with(b"0")).then_some(&[])
+}
+
+/// What changes in a folder: nobody tells yet.
+pub struct Changes;
+
+impl Changes {
+    pub fn of(_folder: &Path) -> io::Result<Self> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub fn wait(&self) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 pub struct Table;

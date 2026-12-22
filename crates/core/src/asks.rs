@@ -247,10 +247,10 @@ pub fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) 
             Some(setting) => asked::words(setting, &answer),
             None => words(&held.asked.options, answer),
         };
-        let prompt = format!("Answer to \"{}\": {words}", held.asked.text);
+        let prompt = format!("> {}\n\n{words}", held.asked.text);
         let thread_id = held.asked.thread_id;
         let asked = serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?;
-        turns::start_with(tx, asked, &typed)?;
+        turns::start_with(tx, asked, &typed, None)?;
     }
     threads::count_asks(tx, held.asked.thread_id)?;
     Ok(DONE)

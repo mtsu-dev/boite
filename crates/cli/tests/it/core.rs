@@ -267,8 +267,13 @@ impl Core {
     }
 
     /// Ends the core, the host and the agents.
-    pub async fn stop(mut self) {
+    pub async fn stop(self) {
         assert!(shut_down(&self.url, &self.token), "the core takes the order");
+        self.ended().await;
+    }
+
+    /// It was told to end, and does.
+    pub async fn ended(mut self) {
         assert!(timeout(PATIENCE, self.process.wait()).await.expect("it ends").unwrap().success());
     }
 }

@@ -321,6 +321,17 @@ CREATE TABLE requests (
   at   INTEGER NOT NULL
 );
 
+-- The cracks of the Whip, with what their conversation was then: `whips.rs`.
+CREATE TABLE whips (
+  at       INTEGER NOT NULL,
+  thread   TEXT,
+  title    TEXT,
+  project  TEXT,
+  provider TEXT,
+  model    TEXT
+);
+CREATE INDEX whips_at ON whips (at);
+
 -- What has to happen at some moment.
 CREATE TABLE timers (
   what TEXT PRIMARY KEY,

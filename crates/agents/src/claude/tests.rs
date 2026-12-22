@@ -260,7 +260,7 @@ fn an_answer_goes_back_as_it_was_asked() {
 fn a_context_leaves_out_what_it_does_not_keep() {
     let started = |context: Option<ContextMode>| {
         let Launch { args, env, .. } = launch(&Session { context, ..Session::default() });
-        let set = |name: &str| env.iter().find(|it| it.0 == name).and_then(|it| it.1.clone()).unwrap_or_default();
+        let set = |name: &str| env.iter().rev().find(|it| it.0 == name).and_then(|it| it.1.clone()).unwrap_or_default();
         let marks = ["BOITE_CONTEXT", "BOITE_GUIDES", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"].map(set);
         (args.join(" "), marks.join(","))
     };

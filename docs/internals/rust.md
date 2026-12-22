@@ -52,6 +52,10 @@ Reads and writes run where they are called and borrow what they need. They hold
 the other requests of that client, so they take milliseconds. Above 50 the log
 says so. Anything slower is a `call`.
 
+An answer longer than `PIECE` leaves in pieces for a client that asks for them
+(`progress`). It shows how much has come, and knows a link that says nothing for
+a dead one.
+
 Who may call a method stands beside its name: the owner always, a paired device
 (`DEVICE`), an agent (`AGENT`). An agent speaks for its own conversation: the
 router refuses any other `threadId`. A test compares these with
@@ -91,6 +95,9 @@ closing one ends the connections that came through it.
   order lets one through.
 - Whoever comes from elsewhere and cannot say who they are waits longer each
   time, then is refused (`server/strangers.rs`).
+
+A data folder has one core. It holds `core.lock` for as long as it runs, and the
+next one names it and leaves.
 
 The other way, `web.rs` alone asks something of the internet. The tests stand
 in for all of it (`BOITE_WEB`).
@@ -201,6 +208,11 @@ write: the host keeps it until the journal has it.
 - What a person adds to a turn goes to its agent (`Command::Steer`) when the
   agent takes it (`Codec::steers`). If not, or if it gives it back
   (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
+- What is added to a turn stands where it came: the answer goes on in another
+  message after it (`Run::turn_the_page`).
+- A prompt keeps the app it was written in (`origin.rs`), and its agent is told
+  when that changes. A turn keeps what it runs on that the one before did not
+  (`turns/switched.rs`), and no agent reads that.
 - A host that dies takes its agents with it: their turns end with the reason,
   and the next agent brings another host.
 - A host whose core never comes back ends its agents an hour after their last
@@ -271,6 +283,8 @@ merges.
   finds no turn to begin, the first ones become one, in the change that takes
   them out of the record. Their ids go to `requests`, so a client that sends one
   again makes no second turn.
+- A turn that runs takes them too, as soon as a call of it ends (`drafts::join`),
+  when its agent can hear them and they were written for what it runs on.
 - A conversation that is free never has a queue that could go. Whoever takes
   away what a queue waits for calls `pump`, or holds the queue (`drafts::pause`).
 - A prompt that is refused stays first, says why, and holds the others.
@@ -322,6 +336,16 @@ merges.
   is, not by what the updater claims.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.
+
+## What a person sets by hand
+
+- `keybindings.json` has the keys that differ. It is read whenever somebody asks,
+  and `Changes` of the host says when the person edits it. What makes no sense in
+  it is told and left there.
+- `brain.rs` says what every agent is told beside its task. A folder of
+  instructions is refused until this core can read one.
+- `announcements.rs` reads one public file at most every six hours, while a client
+  is there to show it.
 
 ## What it cost and what went wrong
 
@@ -430,5 +454,8 @@ one file at a time. It should look like one person wrote it on a good day.
   `cli/tests/it/stage` is a model that says what the test wrote, behind the HTTP
   API that agent calls. Its test skips itself, and says so, where the agent is
   not installed.
+- The test agent does what a prompt says, a line each (`/run boite where`), or in
+  brackets as the end-to-end suite does (`[sleep:5000]`). One table in
+  `agents/src/echo/prompt.rs` turns the second into the first.
 - A codec, a parser or a calculation has unit tests, by cases.
 - A test waits for an event, never for a delay.

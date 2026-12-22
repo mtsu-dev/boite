@@ -78,7 +78,7 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let red = QuestionAnswer { option_ids: vec!["2".into()], ..QuestionAnswer::default() };
     core.call::<questions::Answer>(AnswerParams { thread_id, question_id, answer: red }).await;
     core.hear::<turns::Finished>(|_| true).await;
-    assert_eq!(core.last_words(thread_id).await.trim(), "Answer to \"Which one?\": Red");
+    assert_eq!(core.last_words(thread_id).await.trim(), "> Which one?\n\nRed");
     assert!(core.call::<questions::List>(serde_json::from_str("{}").unwrap()).await.is_empty());
     core.stop().await;
 }

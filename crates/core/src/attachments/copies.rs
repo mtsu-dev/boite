@@ -55,8 +55,11 @@ pub async fn read(ctx: Ctx, ReadParams { part, copy, display, thumb }: ReadParam
     .await
 }
 
-/// A file, or the copy of a picture whose longest side fits. One that already does, that moves or that we cannot draw
-/// is its own copy.
+/// A picture lighter than this needs no copy to be shown at its own size.
+const LIGHT: u64 = 256 << 10;
+
+/// A file, or the copy of a picture whose longest side fits. One that already does and is light, that moves or that we
+/// cannot draw is its own copy.
 pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyParams) -> Result<Given> {
     let whole = Given { path: file.path(app), mime, name };
     let Some(most) = asked.preview_max else { return Ok(whole) };
@@ -67,7 +70,8 @@ pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyPa
         )));
     }
     let side = file.outline.width.max(file.outline.height);
-    if side.is_none_or(|side| side <= most) || whole.mime == "image/gif" {
+    let fits = side.is_none_or(|side| side <= most);
+    if fits && file.bytes() <= LIGHT || side.is_none() || whole.mime == "image/gif" {
         return Ok(whole);
     }
     /// One at a time: the screenshots of a page together would take all of the machine.
@@ -84,7 +88,7 @@ pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyPa
     }
     let Some((decoder, turn)) = opened(&whole.path) else { return Ok(whole) };
     let Ok(picture) = DynamicImage::from_decoder(decoder) else { return Ok(whole) };
-    let mut picture = picture.resize(most, most, FilterType::Triangle);
+    let mut picture = if fits { picture } else { picture.resize(most, most, FilterType::Triangle) };
     picture.apply_orientation(turn);
     let (picture, mut bytes) = (picture.to_rgba8(), Cursor::new(vec![]));
     // A JPEG is several times smaller, and has no holes.

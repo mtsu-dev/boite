@@ -33,6 +33,48 @@ pub struct Turn {
     /// A [mochi](crate::mochis) woke and had nothing for its person to read.
     #[serde(default, skip_serializing_if = "none")]
     pub quiet: Option<bool>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub switched: Option<Switch>,
+}
+
+/// It runs on something else than the turn before it, which the conversation shows above its first message.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Switch {
+    pub from: Side,
+    pub to: Side,
+    /// What another account or agent was told of the conversation, when there was something to tell.
+    #[serde(default, skip_serializing_if = "none")]
+    pub handover: Option<Handover>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Side {
+    pub provider_id: String,
+    pub account_id: AccountId,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub speed: Option<String>,
+    /// How the account was called then: it may be gone since.
+    pub account: String,
+}
+
+/// How many messages were told whole, shortened and not at all, and how many letters that made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Handover {
+    pub session: Given,
+    pub full: usize,
+    pub cut: usize,
+    pub omitted: usize,
+    pub chars: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Given {
+    /// A new session, which knew nothing.
+    #[default]
+    Fresh,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -159,6 +201,9 @@ pub struct Usage {
     #[serde(default, skip_serializing_if = "none")]
     pub cache_write_hour_tokens: Option<u64>,
     pub cost_usd_equivalent: Option<f64>,
+    /// 1 on what a turn used: each count has tokens no other has. A sum does not say it.
+    #[serde(default, skip_serializing_if = "none")]
+    pub buckets: Option<u8>,
 }
 
 impl Usage {
@@ -185,6 +230,7 @@ impl Add for Usage {
             cache_write_tokens: self.cache_write_tokens + more.cache_write_tokens,
             cache_write_hour_tokens: both(self.cache_write_hour_tokens, more.cache_write_hour_tokens),
             cost_usd_equivalent: both(self.cost_usd_equivalent, more.cost_usd_equivalent),
+            buckets: None,
         }
     }
 }

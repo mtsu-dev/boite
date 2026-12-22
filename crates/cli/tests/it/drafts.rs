@@ -5,6 +5,7 @@ use api::{
     Json, ThreadId, branches, code,
     composer::{self, Asset, AssetPutParams, Key, Named, PageParams, PutAnswer, Record, Section, Updated},
     messages::{Attachment, Kind, Role},
+    permissions,
     threads::{self, Thread, ThreadParams},
     turns::{self, StopParams, Turn, TurnStatus},
 };
@@ -343,6 +344,33 @@ async fn a_prompt_that_cannot_wait_takes_the_place_of_what_runs() {
     core.queue(&input, &[]).await;
     assert_eq!(core.next_finished().await.status, TurnStatus::Done);
     assert_eq!(core.said(thread).await, ["/busy No room.", "Now"]);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let thread = core.thread(&folder).await;
+    let input = key(Section::Inputs, thread.id);
+    let running = core.prompt(thread.id, "[permission] Then [tool:1] on [sleep:100][tool:1] at last").await;
+    let asked = core.hear::<permissions::Requested>(|_| true).await.0;
+    let mut other = item("b", "For another");
+    other["choice"] = json!({ "providerId": "echo", "accountId": thread.account_id, "permissionMode": "default",
+        "model": "another", "effort": null });
+    put(&core.client, &input, 0, written("", json!([item("a", "Look here"), other]))).await;
+    let answer = json!({ "requestId": asked.id, "decision": "allow" });
+    core.call::<permissions::Answer>(serde_json::from_value(answer).unwrap()).await;
+
+    core.queue(&input, &["For another"]).await;
+    assert_eq!(core.finished(running.id).await.status, TurnStatus::Done);
+    let messages = core.messages(thread.id).await;
+    let said: Vec<_> = messages.iter().take(4).map(|said| (said.head.role, said.head.turn_id == running.id)).collect();
+    let (user, agent) = ((Role::User, true), (Role::Assistant, true));
+    assert_eq!(said, [user, agent, user, agent], "what it says next is below what it was told");
+    assert_eq!(words(&messages[2].parts), "Look here");
+    let answer = [&messages[1], &messages[3]].map(|said| words(&said.parts));
+    assert!(answer.concat().contains("Look here\n") && answer[1].ends_with(" at last\n"), "{answer:?}");
     core.stop().await;
 }
 

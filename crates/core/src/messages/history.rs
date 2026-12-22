@@ -5,6 +5,7 @@ use crate::{attachments, error::Result, store::Tx};
 use api::{
     ThreadId,
     messages::{Part, Role, Text, Tool},
+    turns::Handover,
 };
 
 /// How much is told in all, of one message, and of what one call gave back. An agent reads files again by itself.
@@ -22,42 +23,46 @@ const AFTER: &str = "\n</conversation-history>\n\nCurrent user request:\n";
 /// fits.
 pub fn tell(tx: &Tx, thread: ThreadId, seq: i64, prompt: String) -> Result<String> {
     Ok(match so_far(tx, thread, seq)? {
-        Some(said) => [BEFORE, &said, AFTER, &prompt].concat(),
+        Some((said, _)) => [BEFORE, &said, AFTER, &prompt].concat(),
         None => prompt,
     })
 }
 
-/// What was said before the message at `seq`, for an agent to read.
-pub fn so_far(db: &Tx, thread: ThreadId, seq: i64) -> Result<Option<String>> {
-    let mut entries = vec![];
+/// What was said before the message at `seq`, for an agent to read, and how much of the conversation that is.
+pub fn so_far(db: &Tx, thread: ThreadId, seq: i64) -> Result<Option<(String, Handover)>> {
+    let (mut entries, mut handover) = (vec![], Handover::default());
     let (mut room, mut at) = (WHOLE, seq);
     while room > 0 {
         let before = "SELECT max(seq) FROM messages WHERE thread = ?1 AND seq < ?2";
         let Some(seq) = db.one::<Option<i64>>(before, (thread, at))?.flatten() else { break };
-        let entry = entry(db, seq)?;
+        let entry = entry(db, seq, &mut handover)?;
         room = room.saturating_sub(entry.len());
         entries.push(entry);
         at = seq;
     }
-    let first = db.one::<Option<i64>>("SELECT min(seq) FROM messages WHERE thread = ?1 AND seq < ?2", (thread, at))?;
-    if let Some(first) = first.flatten() {
+    let older = "SELECT min(seq), count(*) FROM messages WHERE thread = ?1 AND seq < ?2";
+    let older = db.all(older, (thread, at), |row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)?)))?;
+    if let Some((Some(first), count)) = older.first() {
         entries.push("[Some messages are left out here.]".into());
-        entries.push(entry(db, first)?);
+        entries.push(entry(db, *first, &mut handover)?);
+        handover.omitted = *count as usize - 1;
     }
     entries.retain(|entry| !entry.is_empty());
     entries.reverse();
-    Ok(Some(entries.join("\n\n")).filter(|said| !said.is_empty()))
+    let said = entries.join("\n\n");
+    handover.chars = said.chars().count();
+    Ok((!said.is_empty()).then_some((said, handover)))
 }
 
-fn entry(db: &Tx, message: i64) -> Result<String> {
+fn entry(db: &Tx, message: i64, handover: &mut Handover) -> Result<String> {
     let heads =
         db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [message], |row| row.get::<_, String>(0))?;
-    let mut said = vec![];
+    let (mut said, mut is_cut) = (vec![], false);
     for (index, head) in heads.iter().enumerate() {
         let part = serde_json::from_str(head)?;
         // It was not given these, and can still open them.
         let at = attachments::path(db, Place { message, index })?.map(|path| format!(", at {path}"));
-        said.extend(line(&part, &at.unwrap_or_default()));
+        said.extend(line(&part, &at.unwrap_or_default(), &mut is_cut));
     }
     let said = said.join("\n");
     let who = match super::head(db, message)?.role {
@@ -65,10 +70,15 @@ fn entry(db: &Tx, message: i64) -> Result<String> {
         Role::Assistant => "Assistant",
         Role::System => "Boite",
     };
-    Ok(if said.is_empty() { said } else { format!("{who}: {}", cut(&said, MESSAGE)) })
+    if said.is_empty() {
+        return Ok(said);
+    }
+    let entry = format!("{who}: {}", cut(&said, MESSAGE, &mut is_cut));
+    *if is_cut { &mut handover.cut } else { &mut handover.full } += 1;
+    Ok(entry)
 }
 
-fn line(part: &Part, at: &str) -> Option<String> {
+fn line(part: &Part, at: &str, is_cut: &mut bool) -> Option<String> {
     let name = |name: &Option<String>| name.clone().unwrap_or_else(|| "unnamed".into());
     match part {
         Part::Text(Text { text, .. }) => Some(text.trim().to_string()).filter(|text| !text.is_empty()),
@@ -78,17 +88,19 @@ fn line(part: &Part, at: &str) -> Option<String> {
         Part::Error { message } => Some(format!("[Error: {message}]")),
         Part::Tool(Tool { name, input, output, .. }) => {
             let output = output.as_deref().unwrap_or("no output");
-            Some(format!("[Tool {name} {}: {}]", cut(&input.to_string(), OUTPUT), cut(output, OUTPUT)))
+            let input = cut(&input.to_string(), OUTPUT, is_cut);
+            Some(format!("[Tool {name} {input}: {}]", cut(output, OUTPUT, is_cut)))
         }
         _ => None,
     }
 }
 
-/// The start and the end of a text that is too long.
-fn cut(text: &str, most: usize) -> String {
+/// The start and the end of a text that is too long, and whether it was.
+fn cut(text: &str, most: usize, is_cut: &mut bool) -> String {
     if text.len() <= most {
         return text.into();
     }
+    *is_cut = true;
     let (start, end) = (text.floor_char_boundary(most / 2), text.ceil_char_boundary(text.len() - most / 2));
     format!("{}\n[{} bytes left out]\n{}", &text[..start], end - start, &text[end..])
 }
@@ -99,8 +111,11 @@ mod tests {
 
     #[test]
     fn a_long_text_keeps_both_ends() {
-        assert_eq!(cut("short", 10), "short");
-        assert_eq!(cut("0123456789abcdef", 8), "0123\n[8 bytes left out]\ncdef");
-        assert_eq!(cut("éééééééé", 6), "é\n[12 bytes left out]\né");
+        let mut is_cut = false;
+        assert_eq!(cut("short", 10, &mut is_cut), "short");
+        assert!(!is_cut);
+        assert_eq!(cut("0123456789abcdef", 8, &mut is_cut), "0123\n[8 bytes left out]\ncdef");
+        assert!(is_cut);
+        assert_eq!(cut("éééééééé", 6, &mut is_cut), "é\n[12 bytes left out]\né");
     }
 }

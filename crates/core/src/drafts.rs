@@ -5,11 +5,12 @@
 
 mod queue;
 
-pub use queue::{next, pause, start, waits};
+pub use queue::{join, next, pause, start, waits};
 
 use crate::{
     attachments::{by_id, give_back, hold_all, in_background, receive},
     error::{Error, Result, refuse},
+    origin,
     router::Routes,
     store::{Db, Tx, View},
     turns::{self, REPEATED},
@@ -93,6 +94,9 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
     }
     if value.is_none() && record.value.is_none() {
         return Ok(PutAnswer { accepted: true, record });
+    }
+    if let Some(value) = &mut value {
+        origin::mark(tx, record.value.as_ref(), value);
     }
     let now = send_now && value.as_mut().is_some_and(|value| queue::insist(value, send_now_for.as_deref()));
     let before = std::mem::replace(&mut record.value, value);

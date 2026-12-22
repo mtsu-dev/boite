@@ -1,12 +1,14 @@
 //! Windows.
 
 mod awake;
+mod changes;
 mod group;
 pub mod machine;
 mod processes;
 mod screen;
 
 pub use awake::Awake;
+pub use changes::Changes;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};

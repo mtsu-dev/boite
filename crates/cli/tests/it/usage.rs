@@ -3,6 +3,7 @@ use api::{
     Empty, Time,
     threads::{Remove, ThreadParams, Update},
     trash,
+    turns::Usage,
     usage::{GetParams, History, HistoryParams, OfThread, Origin, Past, Totals},
 };
 use serde_json::json;
@@ -40,6 +41,8 @@ async fn what_was_spent_is_known_even_of_what_is_gone() {
     core.call::<Update>(serde_json::from_value(model).unwrap()).await;
     let turn = core.prompt(id, "one two three").await;
     let used = core.finished(turn.id).await.usage.expect("the agent says what it used");
+    // A sum has no word for how the numbers of a turn are to be read.
+    let used = Usage { buckets: None, ..used };
     assert_eq!((used.input_tokens, used.cost_usd_equivalent), (3, None));
 
     // No build knows this model. Whoever sells it does, and nobody waits for the answer.
