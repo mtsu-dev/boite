@@ -3,8 +3,8 @@
 use super::{TABS, failed, profiles};
 use crate::{
     App,
+    disk::write_private,
     error::{Result, log},
-    server::write_private,
 };
 use ::browser::{Chrome, Tab, Told};
 use api::ThreadId;
@@ -48,7 +48,7 @@ impl App {
         if profile != profiles::PRIVATE {
             let kept = async {
                 let cookies = serde_json::to_vec(&chrome.passing_cookies().await?)?;
-                write_private(&self.profile_folder(profile).join(COOKIES), &cookies)
+                anyhow::Ok(write_private(&self.profile_folder(profile).join(COOKIES), &cookies)?)
             };
             if let Err(error) = kept.await {
                 log!("the sign-ins of browser profile {profile} that last as long as it runs are lost: {error:#}");

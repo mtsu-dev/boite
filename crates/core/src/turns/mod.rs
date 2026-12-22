@@ -4,58 +4,61 @@
 //! told waits in the journal ([`tell`]) until the [`session`] of its conversation hands it over.
 
 mod alone;
+mod begin;
 mod compact;
 mod ends;
+mod limited;
+mod now;
 mod pause;
+mod requests;
 mod restart;
 mod resume;
 mod run;
 mod session;
+mod stop;
 mod switched;
 
-pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, shown_last, stop_own, wake};
+pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, stop_own, wake};
+pub use begin::{begin_waiting, let_go, pump};
 pub use compact::due as compact_if_full;
+pub use limited::{forget_limits, freed, moved};
+pub use now::{
+    active, has_running, is_free, is_quiet, last, last_begun, programs, running, schedule, shown_last, working,
+};
 pub use pause::{Update, paused, unpause};
+pub use requests::{REPEATED, forget_requests, made, remember, request_in};
 pub use restart::{abandon, recover};
-pub use resume::{due, forget_limits, freed, last, lose_session, moved, take_up};
+pub use resume::{due, forget_session, lose_session, take_up};
 pub use run::Run;
 pub use session::{Sessions, cut, review};
+pub use stop::{make_way, stop, stop_all, stop_one};
 
 use crate::{
-    App, agent,
     attachments::{for_agent, settle},
-    background, checkpoints, drafts,
-    error::{Result, log, refuse},
-    goals, guide, messages, mochis, moves, origin,
-    providers::{models, updates},
-    pulls,
+    error::{Result, refuse},
+    goals, messages, moves, origin,
+    providers::models,
     router::Routes,
     secrets::pastes,
     snooze,
-    store::{Db, Row, Tx},
-    talk, tasks, team,
+    store::{Row, Tx},
+    talk,
     threads::{self, UNTITLED},
-    timers::{self, Timer},
-    titles, wakes, workflows, worktrees,
+    titles,
 };
-use agents::{Command, Outcome, Prompt};
+use agents::{Command, Prompt};
 use api::{
     MessageId, ThreadId, Time, TurnId,
     composer::Choice,
     messages::{Attachment, Head, Kind, MessageState, Part, Role, SentFrom},
-    scheduler::{self, Queued, Running, Schedule},
-    threads::{Compact, Phase, Thread, ThreadParams, ThreadStatus, TitleSource, TitleState},
+    scheduler,
+    threads::{Compact, Thread, ThreadStatus, TitleSource, TitleState},
     turns::{
-        CancelRetry, Execution, Operation, Recover, Resume, Start, StartParams, Started, Steer, SteerParams, Steered,
-        Stop, StopParams, Stopped, Turn, TurnStatus,
+        CancelRetry, Execution, Operation, Recover, Resume, Start, StartParams, Steer, SteerParams, Steered, Stop,
+        Turn, TurnStatus,
     },
 };
-use ends::{Again, End, end};
-use rusqlite::types::{FromSql, ToSql};
-use std::{fmt::Display, time::Duration};
-
-/// How long a client may repeat a request whose answer it lost: a phone may be put away for days.
-pub const REPEATED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+use begin::{opening, prepare, started};
 
 impl Row for Turn {
     const TABLE: &'static str = "turns";
@@ -80,66 +83,6 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Recover>(resume::recover);
     routes.write::<Resume>(resume::resume);
     routes.write::<CancelRetry>(resume::cancel);
-}
-
-/// What runs and what waits, across every conversation.
-pub fn schedule(db: &Db) -> Result<Schedule> {
-    let mut schedule = Schedule::default();
-    for turn in db.rows::<Turn>("WHERE status = 'queued' OR status = 'running' ORDER BY queued", [])? {
-        let Turn { id: turn_id, thread_id, queued_at, started_at, queue_hold, .. } = turn;
-        match started_at {
-            Some(started_at) => schedule.running.push(Running { turn_id, thread_id, started_at }),
-            None => {
-                let position = schedule.queued.len();
-                schedule.queued.push(Queued { turn_id, thread_id, position, queued_at, queue_hold });
-            }
-        }
-    }
-    Ok(schedule)
-}
-
-/// What every agent at work was started from.
-pub fn programs(db: &Db) -> Result<Vec<String>> {
-    db.all("SELECT data ->> '$.session.program' FROM runs", [], |row| row.get(0))
-}
-
-/// The conversations an agent works in: a turn runs that does not [stand still](pause), or something it left running.
-pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
-    let sql = "SELECT thread FROM turns WHERE status = 'running' AND data ->> '$.execution.providerId' = ?1
-        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = 'paused')
-        UNION SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
-        WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
-    db.all(sql, [provider], |row| row.get(0))
-}
-
-/// Whether no agent works, for whoever has to end them all.
-pub fn is_quiet(db: &Db) -> Result<bool> {
-    let sql = "SELECT 1 FROM turns WHERE status = 'running'
-        UNION SELECT 1 FROM runs WHERE json_array_length(data, '$.background') > 0";
-    Ok(db.one::<i64>(sql, [])?.is_none())
-}
-
-/// Ends the processes of an agent that [is held](updates::is_held) and has nothing to do. Says how many there still are.
-pub fn let_go(tx: &mut Tx, provider: &str) -> Result<usize> {
-    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> 'providerId' = ?1";
-    let open: Vec<ThreadId> = tx.all(sql, [provider], |row| row.get(0))?;
-    open.iter().for_each(|thread| review(tx, *thread));
-    Ok(open.len())
-}
-
-/// Begins what waited for an agent that was held.
-pub fn begin_waiting(tx: &mut Tx) -> Result<()> {
-    let waiting: Vec<ThreadId> =
-        tx.all("SELECT DISTINCT thread FROM turns WHERE status = 'queued'", [], |row| row.get(0))?;
-    waiting.into_iter().try_for_each(|thread| pump(tx, thread))
-}
-
-/// The turns of a conversation that are not over: the one that runs, then those that wait for it.
-pub fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
-    db.rows(
-        "WHERE thread = ?1 AND (status = 'queued' OR status = 'running') ORDER BY status = 'queued', queued, rowid",
-        [thread],
-    )
 }
 
 pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
@@ -305,39 +248,10 @@ pub fn add_done(tx: &mut Tx, thread: &Thread, Elsewhere { asked, answered, ended
     tx.put(&turn)
 }
 
-/// What a request is remembered by when a client names it for one conversation. Another may have one of the same name.
-pub fn request_in(thread: impl Display, request: &str) -> String {
-    format!("{thread}/{request}")
-}
-
 /// A turn that was had elsewhere.
 pub fn add_past(tx: &mut Tx, thread: &Thread, id: TurnId, began: Time, ended: Time) -> Result<()> {
     let new = new_turn(thread, began, None);
     tx.put(&Turn { id, status: TurnStatus::Done, started_at: Some(began), finished_at: Some(ended), ..new })
-}
-
-/// The turn a request already made, when a client that lost the answer repeats it.
-pub fn made<T: FromSql>(db: &Db, request: Option<&str>) -> Result<Option<T>> {
-    db.one("SELECT made FROM requests WHERE id = ?1", [request])
-}
-
-pub fn remember(tx: &mut Tx, request: Option<&str>, made: impl ToSql) -> Result<()> {
-    let Some(request) = request else { return Ok(()) };
-    let now = tx.now;
-    if tx.one::<i64>("SELECT 1 FROM requests LIMIT 1", [])?.is_none() {
-        timers::set(tx, &Timer::Requests, now + REPEATED)?;
-    }
-    tx.execute("INSERT INTO requests (id, made, at) VALUES (?1, ?2, ?3)", (request, made, now)).map(drop)
-}
-
-/// Forgets the requests nobody will repeat any more.
-pub fn forget_requests(tx: &mut Tx) -> Result<()> {
-    let old = Time(tx.now.0 - REPEATED.as_millis() as i64);
-    tx.execute("DELETE FROM requests WHERE at <= ?1", [old])?;
-    match tx.one::<Time>("SELECT at FROM requests ORDER BY at LIMIT 1", [])? {
-        Some(oldest) => timers::set(tx, &Timer::Requests, oldest + REPEATED),
-        None => Ok(()),
-    }
 }
 
 fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
@@ -380,178 +294,9 @@ fn add(tx: &mut Tx, thread: ThreadId, message: i64) -> Result<()> {
     tell(tx, thread, &Command::Steer(Prompt { text, attachments, added: Some(message) }))
 }
 
-pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopParams) -> Result<Stopped> {
-    mochis::stopped(tx, thread_id)?;
-    let turns = active(tx, thread_id)?;
-    if let Some(turn) = turns.iter().find(|turn| expected_turn_id.is_none_or(|expected| expected == turn.id)) {
-        wakes::forget(tx, thread_id)?;
-        team::stopped(tx, thread_id)?;
-        talk::stopped(tx, thread_id)?;
-        pulls::stop(tx, thread_id)?;
-        stop(tx, turn)?;
-        return Ok(Stopped { stopped: true });
-    }
-    let team = turns.is_empty() && team::stopped(tx, thread_id)?;
-    let rest = turns.is_empty() && expected_turn_id.is_none() && stop_rest(tx, thread_id)?;
-    Ok(Stopped { stopped: team || rest })
-}
-
-/// Ends a turn, or has the agent that works on it do so.
-pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
-    pause::forget(tx, turn.id)?;
-    let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
-    if tx.one::<i64>(at_work, (turn.thread_id, turn.id))?.is_some() {
-        return tell(tx, turn.thread_id, &Command::Interrupt);
-    }
-    tx.edit(turn.thread_id, |thread: &mut Thread| thread.retry = None)?;
-    end(tx, turn.id, End::Said(Outcome::Stopped), None)
-}
-
-/// Ends what goes on in a conversation without a turn.
-fn stop_rest(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
-    let Thread { background_work, wake, .. } = tx.get(thread)?;
-    let (watched, woken) = (pulls::stop(tx, thread)?, wakes::forget(tx, thread)?);
-    if background_work.is_some() {
-        tell(tx, thread, &Command::Interrupt)?;
-    }
-    if wake.is_some() {
-        tx.edit(thread, |thread: &mut Thread| thread.wake = None)?;
-    }
-    goals::stopped(tx, thread)?;
-    let cancelled = resume::cancel(tx, ThreadParams { thread_id: thread })?.cancelled;
-    Ok(cancelled || watched || woken || background_work.is_some() || wake.is_some())
-}
-
-/// Stops the turn that runs, for a prompt that does not wait for it, and gives up what was planned instead of one. What
-/// the agent left running goes on.
-pub fn make_way(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let Some(Thread { status, retry, .. }) = tx.find(thread)? else { return Ok(()) };
-    match active(tx, thread)?.first() {
-        // A person has something to answer first.
-        _ if status == ThreadStatus::Waiting => Ok(()),
-        Some(turn) if turn.status == TurnStatus::Running => stop(tx, turn),
-        None if retry.is_some() => tx.edit(thread, |thread: &mut Thread| thread.retry = None).map(drop),
-        _ => Ok(()),
-    }
-}
-
-pub fn stop_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    drafts::pause(tx, thread)?;
-    pulls::stop(tx, thread)?;
-    // Nobody is left to say these to, and no turn is to be made of them.
-    tx.execute("DELETE FROM commands WHERE thread = ?1 AND data LIKE '{\"Steer\"%'", [thread])?;
-    // The ones that wait first, or the end of the one that runs would start them.
-    active(tx, thread)?.iter().rev().try_for_each(|turn| stop(tx, turn))?;
-    stop_rest(tx, thread).map(drop)
-}
-
 /// Leaves something for the agent of a conversation. It is told as soon as this is true, however often the core stops.
 pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
     tx.execute("INSERT INTO commands (thread, data) VALUES (?1, ?2)", (thread, serde_json::to_string(command)?))?;
     tx.then(move |app| session::wake(app, thread));
     Ok(())
-}
-
-pub fn has_running(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(active(db, thread)?.iter().any(|turn| turn.status == TurnStatus::Running))
-}
-
-/// Whether nothing runs in a conversation, nor waits to.
-pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
-    Ok(active(db, thread)?.is_empty())
-}
-
-/// Begins the next turn of a conversation, unless one still runs, or its agent or Boite is being updated. When there is
-/// none, what a person queued makes one.
-pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if tx.app.update.is_near() || moves::is_held(tx, thread)? {
-        return Ok(());
-    }
-    let turns = active(tx, thread)?;
-    match turns.iter().find(|turn| turn.queue_hold.is_none()) {
-        Some(turn) if turn.status == TurnStatus::Queued && !updates::is_held(tx.app, &turn.execution.provider_id) => {
-            begin(tx, turn.id)
-        }
-        None if turns.is_empty() => drafts::next(tx, thread),
-        _ => Ok(()),
-    }
-}
-
-fn begin(tx: &mut Tx, turn: TurnId) -> Result<()> {
-    let turn = started(tx, turn)?;
-    pastes::lend(tx, turn.thread_id, turn.id)?;
-    run::progress(tx, turn.thread_id, turn.id, Phase::Starting, None, tx.now);
-    let mut command = opening(tx, &turn)?;
-    if let Command::Prompt(prompt) = &mut command
-        && let Some(lost) = background::take_loss(tx, turn.thread_id)?
-    {
-        prompt.text = format!("{lost}\n\n{}", prompt.text);
-    }
-    let held = "INSERT INTO commands (thread, data, held) VALUES (?1, ?2, ?3)";
-    tx.execute(held, (turn.thread_id, serde_json::to_string(&command)?, turn.id))?;
-    tx.then(move |app| prepare(app, turn.thread_id, turn.id));
-    Ok(())
-}
-
-/// Makes what a prompt is held for: a folder to work in, and a copy of its files as they are. Then it is told.
-fn prepare(app: &'static App, thread: ThreadId, turn: TurnId) {
-    tokio::spawn(async move {
-        let ready = worktrees::ready(app, thread, Some(turn)).await;
-        if let Ok(thread) = &ready {
-            checkpoints::before(app, thread, turn).await;
-        }
-        let told = app.write(|tx| match ready {
-            Ok(_) => tx.execute("UPDATE commands SET held = NULL WHERE held = ?1", [turn]).map(drop),
-            Err(error) if tx.find::<Turn>(turn)?.is_some_and(|turn| turn.status == TurnStatus::Running) => {
-                end(tx, turn, End::Cut { why: error.problem().message, again: Again::IfAsked }, None)
-            }
-            // Somebody stopped it meanwhile.
-            Err(_) => Ok(()),
-        });
-        if let Err(error) = told {
-            log!("turn {turn}: {error:?}");
-        }
-        session::wake(app, thread);
-    });
-}
-
-fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
-    let now = tx.now;
-    let switched = switched::since(tx, &tx.get(turn)?)?;
-    let turn = tx.edit(turn, |turn: &mut Turn| {
-        turn.status = TurnStatus::Running;
-        turn.started_at = Some(now);
-        turn.switched = switched;
-    })?;
-    tx.edit(turn.thread_id, |thread: &mut Thread| {
-        thread.status = ThreadStatus::Running;
-        thread.running_since = Some(now);
-        thread.agent_done_at = None;
-        // Making room says nothing of the task.
-        if turn.execution.operation != Some(Operation::Compact) {
-            thread.background_wait = None;
-        }
-    })?;
-    if turn.execution.operation != Some(Operation::Compact) {
-        workflows::taken_up(tx, &turn)?;
-    }
-    resume::begun(tx, &turn)?;
-    agent::moved(tx, turn.thread_id)?;
-    tasks::suggest(tx, turn.thread_id, None)?;
-    mochis::began(tx, turn.thread_id)?;
-    tx.emit(&Started(turn.clone()));
-    Ok(turn)
-}
-
-/// What the agent of a turn is told first.
-fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
-    if turn.execution.operation == Some(Operation::Compact) {
-        return Ok(Command::Compact);
-    }
-    moves::begun(tx, turn)?;
-    let (said, attachments) = messages::prompt(tx, turn.id)?;
-    // A command of the agent has to come first.
-    let guide = if said.starts_with('/') { String::new() } else { guide::before_prompt(tx, turn)? };
-    let text = guide + &mochis::before_prompt(tx, turn)? + &said;
-    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx.app, tx, attachments)?, added: None }))
 }

@@ -15,7 +15,7 @@ use crate::{
     router::{Ctx, Routes},
     store::{Db, Tx, View},
     tickets::{self, Given},
-    words,
+    turns, words,
 };
 use api::{
     MessageId, ThreadId, TurnId,
@@ -120,9 +120,8 @@ pub fn say_now(tx: &mut Tx, thread: ThreadId, parts: &[Part]) -> Result<Message>
 }
 
 pub fn last_turn(db: &Db, thread: ThreadId) -> Result<TurnId> {
-    let last = "SELECT id FROM turns WHERE thread = ?1 AND status <> 'queued' ORDER BY rowid DESC LIMIT 1";
-    match db.one::<TurnId>(last, [thread])? {
-        Some(turn) => Ok(turn),
+    match turns::last_begun(db, thread)? {
+        Some(turn) => Ok(turn.id),
         None => refuse!("Nothing was said in this conversation yet: there is no answer to add this to."),
     }
 }

@@ -13,8 +13,8 @@ use ::browser::Picture;
 use api::{
     DONE, Done, ThreadId, Time,
     browser::{
-        self, FrameAnswer, FrameParams, Gesture, InputAnswer, InputParams, SelectionAnswer, SelectionParams,
-        StreamAsked, StreamParams, StreamPath, StreamTold, WatchParams,
+        self, FrameAnswer, FrameParams, Gesture, InputAnswer, InputParams, STREAM, SelectionAnswer, SelectionParams,
+        StreamAsked, StreamParams, StreamPath, StreamTold, WatchParams, stream_close,
     },
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -30,8 +30,6 @@ use tokio::{
 };
 use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::CloseCode};
 
-/// Where the sockets of pictures are opened.
-pub const ROUTE: &str = "/browser-stream/";
 const TICKET: Duration = Duration::from_secs(30);
 const WIDTH: u32 = 1280;
 const QUALITY: u32 = 70;
@@ -47,7 +45,7 @@ const SILENCE: Duration = Duration::from_secs(70);
 const HOLD: Duration = Duration::from_secs(15);
 
 /// Why a socket of pictures closes, as its client understands it.
-const GONE: (u16, &str) = (4404, "tab closed");
+const GONE: (u16, &str) = (stream_close::TAB_GONE, "tab closed");
 const AGAIN: (u16, &str) = (1012, "reconnect");
 const LEFT: (u16, &str) = (1000, "viewer gone");
 
@@ -126,7 +124,7 @@ async fn offer(Ctx { app, client, .. }: Ctx, asked: StreamParams) -> Result<Stre
     let now = Instant::now();
     tickets.retain(|ticket| ticket.until > now);
     tickets.push(Ticket { id: id.clone(), until: now + TICKET, client, held, width, quality });
-    Ok(StreamPath { path: format!("{ROUTE}{id}") })
+    Ok(StreamPath { path: format!("{STREAM}{id}") })
 }
 
 /// Opens the socket of a ticket, or gives `None` when there is no such ticket.
@@ -135,7 +133,7 @@ pub fn upgrade(
     request: &mut Request<Incoming>,
     door: watch::Receiver<()>,
 ) -> Option<Response<Body>> {
-    let id = request.uri().path().strip_prefix(ROUTE)?;
+    let id = request.uri().path().strip_prefix(STREAM)?;
     let ticket = {
         let mut tickets = app.browsers.tickets.lock();
         let at = tickets.iter().position(|ticket| ticket.id == id && ticket.until > Instant::now())?;

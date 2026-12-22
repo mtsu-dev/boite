@@ -302,7 +302,7 @@ impl Row {
         let after = left + title.size().x + 8.0;
         sheet.mark(Align2::LEFT_CENTER, pos2(left, middle), title);
         if !self.after.is_empty() && after < end - 20.0 {
-            let said = set.line(&*self.after, Theme::text(Face::Text, TEXT_META, theme.faint), end - after);
+            let said = set.line(&*self.after, Theme::text(Face::Text, TEXT_META, theme.muted), end - after);
             sheet.mark(Align2::LEFT_CENTER, pos2(after, middle), said);
         }
         if !self.under.is_empty() {

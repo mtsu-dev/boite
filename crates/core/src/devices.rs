@@ -185,10 +185,7 @@ fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams
     if let Some(thread) = thread_id {
         tx.get::<Thread>(thread)?;
         if let Some(idle) = idle {
-            tx.execute(
-                "DELETE FROM news WHERE thread = ?1 AND at <= ?2",
-                (thread, tx.now.0 - idle.as_millis() as i64),
-            )?;
+            tx.execute("DELETE FROM news WHERE thread = ?1 AND at <= ?2", (thread, tx.now - idle))?;
         }
     }
     let looks = attentive && idle.is_none_or(|idle| idle < IDLE);

@@ -11,16 +11,17 @@ use crate::{
     router::Ctx,
     snooze,
     store::{Db, Row, Tx},
-    threads, words,
+    threads, turns, words,
 };
 use api::{
-    DONE, Done, RequestId, Time, TurnId,
+    DONE, Done, RequestId, Time,
     messages::Part,
     secrets::{
         AnswerParams, AskAnswer, AskParams, CardStatus, Lifetime, Requested, Resolved, SecretHeld, SecretRef,
         SecretRequest, Storage,
     },
     threads::Thread,
+    turns::Turn,
 };
 use rusqlite::Params;
 use serde::{Deserialize, Serialize};
@@ -102,8 +103,7 @@ fn open(tx: &mut Tx, asked: AskParams) -> Result<RequestId> {
         refuse!("This conversation is archived: nobody would see the card.");
     }
     let (name, reason, minutes) = check(asked.name, &asked.reason, asked.timeout_minutes.unwrap_or(PATIENCE))?;
-    let running = "SELECT id FROM turns WHERE thread = ?1 AND status = 'running'";
-    let Some(turn_id) = tx.one::<TurnId>(running, [thread_id])? else {
+    let Some(Turn { id: turn_id, .. }) = turns::running(tx, thread_id)? else {
         refuse!("A key is asked for while a turn runs.");
     };
     let placeholder = words::start(asked.placeholder.unwrap_or_default().trim(), 200);

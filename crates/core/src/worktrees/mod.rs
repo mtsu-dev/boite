@@ -56,18 +56,6 @@ async fn look(app: &'static App, project: &Project, wanted: impl Fn(&Worktree) -
         Err(Error::Because(..)) => return Ok(vec![]),
         output => output?,
     };
-    // Where it is, the commit in it, and its branch.
-    let mut known: Vec<(String, String, Option<String>)> = vec![];
-    for record in records(&output) {
-        let record = String::from_utf8_lossy(record);
-        if let Some(path) = record.strip_prefix("worktree ") {
-            known.push((path.into(), String::new(), None));
-        } else if let (Some(head), Some(last)) = (record.strip_prefix("HEAD "), known.last_mut()) {
-            last.1 = head.into();
-        } else if let (Some(branch), Some(last)) = (record.strip_prefix("branch refs/heads/"), known.last_mut()) {
-            last.2 = Some(branch.into());
-        }
-    }
     let threads = app.read(|view| {
         // One that works there counts before one that is over.
         let sql = "SELECT data ->> 'cwd', id, data ->> 'title', archived FROM threads
@@ -78,7 +66,7 @@ async fn look(app: &'static App, project: &Project, wanted: impl Fn(&Worktree) -
     })?;
     let base = make::default_branch(&git, None).await?.map(|(_, commit)| commit);
     // The first is the main checkout. Four at once keep the disk busy and the machine free.
-    let others = known.into_iter().skip(1).filter(|(path, ..)| Path::new(path) != Path::new(&project.path));
+    let others = known(&output).into_iter().skip(1).filter(|(path, ..)| Path::new(path) != Path::new(&project.path));
     let others = others.map(|(path, head, branch)| {
         let here = threads.iter().find(|(cwd, ..)| cwd.starts_with(&path));
         let worktree = Worktree {
@@ -101,11 +89,27 @@ async fn look(app: &'static App, project: &Project, wanted: impl Fn(&Worktree) -
     stream::iter(looks.collect::<Vec<_>>()).buffered(4).try_collect().await
 }
 
+/// Where each worktree of a list of git's is, the commit in it, and its branch.
+fn known(output: &[u8]) -> Vec<(String, String, Option<String>)> {
+    let mut known: Vec<(String, String, Option<String>)> = vec![];
+    for record in records(output) {
+        let record = String::from_utf8_lossy(record);
+        if let Some(path) = record.strip_prefix("worktree ") {
+            known.push((path.into(), String::new(), None));
+        } else if let (Some(head), Some(last)) = (record.strip_prefix("HEAD "), known.last_mut()) {
+            last.1 = head.into();
+        } else if let (Some(branch), Some(last)) = (record.strip_prefix("branch refs/heads/"), known.last_mut()) {
+            last.2 = Some(branch.into());
+        }
+    }
+    known
+}
+
 /// Finds out what removing it would lose. `git` is in the project, which is there when the worktree is not.
 async fn weigh(git: &Git, worktree: &mut Worktree, head: &str, base: Option<&str>) -> Result<()> {
     worktree.missing = !fs::try_exists(&worktree.path).await?;
     if !worktree.missing {
-        worktree.dirty = !Git::at(&worktree.path).run(["status", "--porcelain", "-z"]).await?.is_empty();
+        worktree.dirty = Git::at(&worktree.path).is_dirty().await?;
     }
     let others = worktree.branch.iter().map(|branch| format!("--exclude={branch}"));
     let lonely = ["rev-list", "--max-count=1", head, "--not"].map(String::from).into_iter().chain(others);
@@ -256,7 +260,7 @@ pub async fn leave(app: &'static App, thread: &Thread) -> Result<Left> {
         return Ok(Left::default());
     };
     let git = Git::at(&thread.cwd);
-    let dirty = !git.run(["status", "--porcelain", "-z"]).await?.is_empty();
+    let dirty = git.is_dirty().await?;
     let commits = git.line(["rev-list", "--count", &format!("{}..HEAD", start.commit)]).await?;
     let commits = commits.parse().unwrap_or_default();
     let project = app.read(|view| view.get::<Project>(project))?;

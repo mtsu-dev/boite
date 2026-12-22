@@ -35,7 +35,7 @@ pub struct Told {
 impl Told {
     pub async fn of(ctx: Ctx, asked: SummaryParams, focus: Option<ThreadId>, limit: usize) -> Result<Self> {
         let app = ctx.app;
-        let since = asked.since.unwrap_or(Time(Time::now().0 - DAY.as_millis() as i64));
+        let since = asked.since.unwrap_or_else(|| Time::now() - DAY);
         let (veil, family) = app.read(|view| {
             let family = reach(view, ctx.caller, asked.thread_id)?;
             let focus = focus.filter(|_| family.is_none()).map(|thread| threads::family(view, thread)).transpose()?;

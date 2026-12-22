@@ -20,6 +20,8 @@ pub struct Letter {
     pub from: Correspondent,
     pub to: Address,
     pub to_title: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub to_project: Option<String>,
     pub to_machine: String,
     pub text: String,
     pub reply_to: Option<String>,

@@ -12,7 +12,7 @@ mod pages;
 mod profiles;
 mod viewers;
 
-pub use viewers::{ROUTE, upgrade};
+pub use viewers::upgrade;
 
 use crate::{
     App, Caller,

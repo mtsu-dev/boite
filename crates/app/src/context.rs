@@ -16,8 +16,8 @@ const SPENT: u32 = 10;
 const RADIUS: f32 = 5.25;
 const WIDE: f32 = 250.0;
 
-/// Draws the ring so that it ends at a point. Says where it begins.
-pub fn show(ui: &Ui, view: &View, thread: &Thread, (end, top): (Pos2, f32), orders: &mut Vec<Order>) -> f32 {
+/// Draws the ring so that it ends at a point, with its words when they begin after `from`. Says where it begins.
+pub fn show(ui: &Ui, view: &View, thread: &Thread, (end, top, from): (Pos2, f32, f32), orders: &mut Vec<Order>) -> f32 {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
     let read = thread.context.as_ref().and_then(|read| Some((read.tokens, read.window.filter(|window| *window > 0)?)));
     let used = read.map(|(tokens, window)| (tokens as f32 / window as f32).clamp(0.0, 1.0));
@@ -25,7 +25,8 @@ pub fn show(ui: &Ui, view: &View, thread: &Thread, (end, top): (Pos2, f32), orde
     let ink = if left.is_some_and(|left| left <= SPENT) { theme.live } else { theme.muted };
     let said = left
         .filter(|left| *left <= SHORT)
-        .map(|left| set.line(words.room_left(left), Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY));
+        .map(|left| set.line(words.room_left(left), Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY))
+        .filter(|said| end.x - said.size().x - 35.0 > from);
     let wide = 30.0 + said.as_ref().map_or(0.0, |said| said.size().x + 5.0);
     let place = Rect::from_min_max(pos2(end.x - wide, end.y - 14.0), pos2(end.x, end.y + 14.0));
     let name = left.map_or_else(|| words.no_reading.to_string(), |left| words.room_left(left));

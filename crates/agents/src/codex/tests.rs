@@ -295,10 +295,12 @@ fn a_failure_calls_for_something() {
         (json!("usageLimitExceeded"), "", Failure::Limit { resets_at: Some(9000) }),
         (Value::Null, "You\u{2019}ve hit your usage limit.", Failure::Limit { resets_at: Some(9000) }),
         (json!("gatewaySpendLimitExceeded"), "Ask Ada for more.", Failure::Limit { resets_at: Some(9000) }),
+        (json!("organizationSpendLimitExceeded"), "", Failure::Limit { resets_at: Some(9000) }),
         (json!("unauthorized"), "", Failure::SignedOut),
         (status(401), "", Failure::SignedOut),
         (status(429), "", Failure::Busy),
         (json!("serverOverloaded"), "", Failure::Busy),
+        (json!("rateLimitExceeded"), "", Failure::Busy),
         (status(400), "", Failure::Other),
     ];
     let limits = json!({ "rateLimits": { "limitId": "codex", "primary": { "usedPercent": 100, "resetsAt": 9 },

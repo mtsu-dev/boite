@@ -2,14 +2,13 @@
 
 use super::{Core, Window};
 use api::{
-    MochiId, ThreadId, accounts,
-    call::Method,
+    Method, MochiId, ThreadId, accounts,
     mochis::{Create, Get, GetBrain, PutOnDesk, PutPicture, PutPictureParams, Save},
     notebooks::ListItems,
     questions,
 };
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use serde_json::{Value, from_value, json};
 
 /// Three pixels by three, all of a red.
@@ -38,8 +37,17 @@ impl Core {
 }
 
 impl Window<'_> {
+    /// Presses a button of a page, which may be below what is in view.
+    pub fn reach(&mut self, name: &str) {
+        self.until(name, |window| window.query_by_role_and_label(Role::Button, name).is_some());
+        self.harness.get_by_role_and_label(Role::Button, name).scroll_to_me();
+        // The page glides there.
+        self.harness.run_steps(30);
+        self.click(name);
+    }
+
     /// Writes in a field of a form, and leaves it.
-    fn fill(&mut self, name: &str, text: &str) {
+    pub fn fill(&mut self, name: &str, text: &str) {
         let role = [Role::TextInput, Role::MultilineTextInput, Role::PasswordInput];
         let found = |window: &egui_kittest::Harness<app::App>| {
             role.into_iter().find(|role| window.query_by_role_and_label(*role, name).is_some())
@@ -55,7 +63,7 @@ impl Window<'_> {
         self.harness.get_by_role_and_label(role, name).type_text(text);
         self.harness.step();
         self.harness.step();
-        self.harness.get_by_role_and_label(role, name).blur();
+        self.key(Modifiers::NONE, Key::Tab);
     }
 }
 
@@ -89,11 +97,13 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     let mut window = core.window();
     window.press("Olive, Done");
     // What it follows, and what it has not finished, which its brain keeps.
-    window.click("Activity");
+    window.see("Actions of Olive");
+    window.press("Activity");
+    window.see("Working on");
     window.press("The kitchen");
     window.see("Painted.");
     window.press("Olive");
-    window.click("Actions for Olive");
+    window.click("Actions of Olive");
     window.click("Brain");
     window.fill("Add something to follow", "Buy the paint");
     window.until("the new item", |_| {
@@ -107,13 +117,13 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     window.click("Info");
     window.see("He likes green");
     // Its menu.
-    window.click("Actions for Olive");
+    window.click("Actions of Olive");
     window.click("Rename");
     window.harness.get_by_role(Role::TextInput).type_text("Basil");
     window.key(Modifiers::NONE, Key::Enter);
     window.press("Basil's settings");
     window.click("Back to the conversation");
-    window.click("Actions for Basil");
+    window.click("Actions of Basil");
     window.click("Pause");
     window.see("Paused");
 }
@@ -130,16 +140,16 @@ fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
     window.until("the rights", |_| {
         own(&core).profiles[0].own.rights.as_ref().is_some_and(|rights| rights.alone == ["read", "search"])
     });
-    window.click("Add a routine");
+    window.reach("Add a routine");
     window.fill("What should it do?", "/say The news.");
     window.see("Every day at 09:00");
-    window.click("Plan it");
+    window.reach("Plan it");
     window
         .until("the routine", |_| own(&core).routines.iter().any(|one| one.prompt == "/say The news." && one.enabled));
-    window.click("Run now");
+    window.reach("Run now");
     window.until("its run", |_| own(&core).routines.iter().any(|one| one.last_outcome.is_some()));
-    window.click("Pause");
-    window.until("its pause", |_| own(&core).routines.iter().all(|one| !one.enabled));
+    window.reach("Pause");
+    window.until("its pause", |_| own(&core).routines.iter().any(|one| one.prompt == "/say The news." && !one.enabled));
     window.fill("Daily budget for its own wakes, in dollars", "2,5");
     window.wait();
     window.click("Back to the conversation");
@@ -156,12 +166,12 @@ fn the_key_of_a_remote_access_is_shown_once() {
     window.press("Olive, Done");
     window.press("Olive's settings");
     window.fill("Add remote access", "Hosted");
-    window.click("Hide token");
+    window.reach("Hide token");
     window.gone("Hide token");
     let made = core.call::<Get>(json!({})).remote_accesses;
     assert_eq!(made.len(), 1);
     // Taken back, at the second press.
-    window.press("Remove");
+    window.reach("Remove");
     window.press("Remove");
     window.until("no access", |_| core.call::<Get>(json!({})).remote_accesses.is_empty());
 }
@@ -173,7 +183,7 @@ fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
     let mut window = core.window();
     window.click("New mochi");
     window.fill("Name", "Mira");
-    window.click("Create");
+    window.reach("Create");
     window.see("Mira's settings");
     window.press("Help");
     window.see("Hello.");
@@ -185,8 +195,7 @@ fn a_person_makes_a_mochi_and_approves_that_of_an_agent() {
     drop(card);
     core.call::<Create>(json!({ "threadId": thread, "name": "Ink", "projects": [] }));
     window.click("Approve");
-    window.see("Ink");
-    let known = core.call::<Get>(json!({}));
-    assert!(known.profiles.iter().any(|mochi| mochi.own.name == "Ink"));
+    window.until("the new mochi", |_| core.call::<Get>(json!({})).profiles.iter().any(|mochi| mochi.own.name == "Ink"));
+    window.gone("Approve");
     assert!(core.call::<questions::List>(json!({})).is_empty());
 }

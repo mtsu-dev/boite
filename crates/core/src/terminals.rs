@@ -15,6 +15,7 @@ use crate::{
     router::{Ctx, Routes},
     secrets::mask::Mask,
     store::{Db, Row, Tx, View},
+    words,
 };
 use api::{
     Audience, DONE, Done, ThreadId,
@@ -319,9 +320,9 @@ fn print(app: &'static App, id: TerminalId, data: &str, end: u64) {
         }
     }
     if shell.screen.len() > 2 * KEPT {
-        let from = shell.screen.ceil_char_boundary(shell.screen.len() - KEPT);
-        let line = shell.screen[from..].find('\n').map_or(0, |end| end + 1);
-        shell.screen.drain(..from + line);
+        words::keep_end(&mut shell.screen, KEPT);
+        let line = shell.screen.find('\n').map_or(0, |end| end + 1);
+        shell.screen.drain(..line);
     }
     app.hub.lock().emit(&Printed { id, data: data.into(), sequence: shell.printed });
 }

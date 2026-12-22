@@ -10,14 +10,14 @@
 //! The first two are quick by contract, for the other requests of the client wait behind them.
 
 use crate::{
-    App, Caller,
+    App,
     error::{Error, Result, log},
     hub::{ClientId, Frame, To},
     mochis, policy,
     store::{Tx, View},
     stub,
 };
-use api::{Method, Request, ThreadId, policy::Rule, secrets};
+use api::{Method, Request, SessionId, ThreadId, devices::Role, policy::Rule, secrets};
 use futures_util::{FutureExt, future::BoxFuture};
 use serde::Serialize;
 use serde_json::value::{RawValue, to_raw_value};
@@ -26,6 +26,38 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     time::{Duration, Instant},
 };
+
+/// Who asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    /// The core itself.
+    Core,
+    /// Whoever holds the owner's token.
+    Owner,
+    /// A device the owner let in: a phone, a browser, or another computer that may do all the owner may.
+    Paired(SessionId, Role),
+    /// The agent of a conversation.
+    Agent(ThreadId),
+}
+
+impl Caller {
+    pub fn may(self, callers: api::Callers) -> bool {
+        match self {
+            Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
+            Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
+            Self::Agent(_) => callers & api::AGENT != 0,
+        }
+    }
+
+    pub fn is_agent(self) -> bool {
+        matches!(self, Self::Agent(_))
+    }
+
+    /// Whether it is a device that may do less than the owner.
+    pub fn is_guest(self) -> bool {
+        matches!(self, Self::Paired(_, Role::Device))
+    }
+}
 
 #[derive(Default)]
 pub struct Routes(HashMap<&'static str, Route>);

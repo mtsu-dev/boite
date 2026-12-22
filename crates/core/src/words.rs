@@ -26,6 +26,13 @@ pub fn end(text: &str, most: usize) -> String {
     text.chars().skip(text.chars().count().saturating_sub(most)).collect()
 }
 
+/// Leaves only the last `most` bytes of a text that grows. Gives how many left it.
+pub fn keep_end(text: &mut String, most: usize) -> usize {
+    let over = text.ceil_char_boundary(text.len().saturating_sub(most));
+    text.drain(..over);
+    over
+}
+
 /// Its start, with a sign that there was more.
 pub fn cut(text: &str, most: usize) -> String {
     let mut cut = start(text, most);

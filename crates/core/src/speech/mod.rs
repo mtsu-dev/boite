@@ -9,11 +9,11 @@ mod sound;
 
 use crate::{
     App,
+    disk::write_private,
     error::{Error, Result, log, refuse},
     hub::ClientId,
     policy,
     router::{Ctx, Routes},
-    server::write_private,
     store::View,
     token,
 };
