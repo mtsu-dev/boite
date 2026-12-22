@@ -91,7 +91,7 @@ impl Words {
 
     /// When a mochi wakes by itself, and for what.
     pub fn next_wake(&self, at: api::Time, what: &str) -> String {
-        let (when, what) = (self.moment(at), what.trim_end_matches(['.', ' ']));
+        let (when, what) = (self.due(at), what.trim_end_matches(['.', ' ']));
         self.either(format!("Next: {when}, {what}"), format!("Prochain réveil : {when}, {what}"))
     }
 

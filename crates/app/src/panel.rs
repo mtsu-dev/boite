@@ -96,7 +96,7 @@ impl Surface {
             Self::Desk => (icon::CLOCK, words.say(ACTIVITY).into()),
             Self::Card => (icon::SLIDERS, words.say(Text("Info", "Sa fiche")).into()),
             Self::Browser => (icon::MONITOR, words.say(Text("Screen", "Son écran")).into()),
-            Self::Agents | Self::Changes | Self::Files | Self::File(_) | Self::Tasks => {
+            _ => {
                 let (icon, name, _) = self.card(words);
                 (icon, name)
             }
