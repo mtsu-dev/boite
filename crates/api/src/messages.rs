@@ -105,6 +105,9 @@ pub enum Part {
         /// The same about a setting of a mochi, an [`Ask`](crate::mochi_settings::Ask).
         #[serde(default, skip_serializing_if = "none")]
         agent_setting: Option<Value>,
+        /// The [`DecisionAsk`](crate::questions::DecisionAsk) it is the card of, or one of an older Boite.
+        #[serde(default, skip_serializing_if = "none")]
+        decision: Option<Value>,
     },
     /// Its ids are plain text: those of an older Boite look otherwise.
     SecretRequest {

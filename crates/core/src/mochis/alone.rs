@@ -3,15 +3,20 @@
 //! Its person answers Go to something it asked. It may then propose, once, that this kind of thing needs no Go from
 //! now on: a line for its rights, on a [card](super::settings). One they refuse is never proposed again.
 
-use super::{Mochi, of_thread, profile::text};
+use super::{
+    Mochi,
+    kept::Kept,
+    of_thread,
+    words::{line, text},
+};
 use crate::{
     error::{Result, refuse},
-    store::{Db, Tx},
+    store::Tx,
 };
 use api::{ThreadId, mochis::Draft};
 use serde::{Deserialize, Serialize};
 
-/// The document `alone/<conversation>`.
+/// What became of those of a conversation.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Proposals {
@@ -20,17 +25,13 @@ struct Proposals {
     refused: Vec<String>,
 }
 
-fn of(db: &Db, thread: ThreadId) -> Result<Proposals> {
-    db.document(&format!("alone/{thread}"))
-}
-
-fn put(tx: &mut Tx, thread: ThreadId, proposals: &Proposals) -> Result<()> {
-    tx.put_document(&format!("alone/{thread}"), proposals)
+impl Kept for Proposals {
+    const NAME: &'static str = "alone";
 }
 
 /// A line as it is compared: whatever its capitals and its spaces.
-fn plain(line: &str) -> String {
-    line.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+fn plain(typed: &str) -> String {
+    line(typed).to_lowercase()
 }
 
 /// A person answered Go to a question.
@@ -38,14 +39,13 @@ pub fn said_go(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     if of_thread(tx, thread)?.is_none() {
         return Ok(());
     }
-    let proposals = of(tx, thread)?;
-    put(tx, thread, &Proposals { go: true, ..proposals })
+    Proposals { go: true, ..Proposals::of(tx, thread)? }.put(tx, thread)
 }
 
 pub fn refused(tx: &mut Tx, thread: ThreadId, line: &str) -> Result<()> {
-    let mut proposals = of(tx, thread)?;
+    let mut proposals = Proposals::of(tx, thread)?;
     proposals.refused.push(plain(line));
-    put(tx, thread, &proposals)
+    proposals.put(tx, thread)
 }
 
 pub fn propose(tx: &mut Tx, thread: ThreadId, mochi: &Mochi, line: &str) -> Result<()> {
@@ -55,7 +55,7 @@ pub fn propose(tx: &mut Tx, thread: ThreadId, mochi: &Mochi, line: &str) -> Resu
             "alone: only {name} proposes a line for its own Alone list, from its own conversation; the user edits the lists in its settings"
         );
     }
-    let proposals = of(tx, thread)?;
+    let proposals = Proposals::of(tx, thread)?;
     if proposals.refused.contains(&plain(line)) {
         refuse!("alone: the user refused {line:?} for Alone before; it is never proposed again");
     }
@@ -64,12 +64,12 @@ pub fn propose(tx: &mut Tx, thread: ThreadId, mochi: &Mochi, line: &str) -> Resu
             "alone: propose a line for Alone only after the user answered Go to one of your questions, once per Go"
         );
     }
-    put(tx, thread, &Proposals { go: false, ..proposals })
+    Proposals { go: false, ..proposals }.put(tx, thread)
 }
 
 /// One line more. No card changes what the mochi never does.
-pub fn with(own: Draft, line: String) -> Result<Draft> {
-    let line = text("alone", &line.split_whitespace().collect::<Vec<_>>().join(" "), 120, true)?;
+pub fn with(own: Draft, given: &str) -> Result<Draft> {
+    let line = text("alone", &line(given), 120, true)?;
     let mut rights = own.rights.clone().unwrap_or_default();
     if rights.never.iter().any(|never| plain(never) == plain(&line)) {
         refuse!("alone: {line:?} is on the Never list, which no card changes");

@@ -1,6 +1,9 @@
 //! The mochis as their person sees them.
 
-use super::{Household, Mochi, desk, household, memory, pass, remote, root, routines, wakes};
+use super::{
+    Household, Mochi, desk, household, memory, pass, remote, root, routines, wakes,
+    words::{line, start},
+};
 use crate::{
     error::Result,
     messages,
@@ -86,13 +89,12 @@ fn state(mochi: &Mochi, thread: Option<&Thread>, all_paused: bool) -> State {
 }
 
 fn activity(thread: &Thread) -> Option<String> {
-    let doing = match thread.status {
-        ThreadStatus::Running => "Working",
-        ThreadStatus::Waiting => "Waits for an answer",
-        ThreadStatus::Queued => "Waits for its turn",
-        ThreadStatus::Error | ThreadStatus::Idle => return None,
-    };
-    Some(doing.into())
+    match thread.status {
+        ThreadStatus::Running => Some("Working".into()),
+        ThreadStatus::Waiting => Some("Waits for an answer".into()),
+        ThreadStatus::Queued => Some("Waits for its turn".into()),
+        ThreadStatus::Error | ThreadStatus::Idle => None,
+    }
 }
 
 fn problem(view: &View, mochi: &Mochi, thread: Option<&Thread>) -> Result<Option<String>> {
@@ -102,11 +104,8 @@ fn problem(view: &View, mochi: &Mochi, thread: Option<&Thread>) -> Result<Option
     if let Err(error) = view.app.providers.get(&thread.provider_id).and_then(|provider| provider.runnable().map(drop)) {
         return Ok(Some(error.problem().message));
     }
-    let budget = mochi.config().daily_budget_usd;
-    if budget.is_some_and(|budget| wakes::spent_today(view, thread.id, Time::now()).unwrap_or_default() >= budget) {
-        return Ok(Some("Its daily budget is spent: it wakes by itself again tomorrow.".into()));
-    }
-    Ok(None)
+    let is_spent = wakes::is_spent(view, mochi, Time::now())?;
+    Ok(is_spent.then(|| "Its daily budget is spent: it wakes by itself again tomorrow.".into()))
 }
 
 /// The last thing it said that was not for itself.
@@ -115,7 +114,7 @@ fn last(db: &Db, mochi: &Mochi) -> Result<Option<Said>> {
     let sql = "WHERE thread = ?1 AND status <> 'queued' AND data ->> 'quiet' IS NULL ORDER BY rowid DESC LIMIT 3";
     for turn in db.rows::<Turn>(sql, [mochi.thread()])? {
         if let Some(answer) = messages::answer(db, turn.id)? {
-            let text = answer.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST).collect();
+            let text = start(&line(&answer), LONGEST);
             return Ok(Some(Said { text, at: turn.finished_at.or(turn.started_at).unwrap_or(turn.queued_at) }));
         }
     }

@@ -6,8 +6,12 @@ use super::{
     folder,
     notebooks::{FOLDER, LONGEST, MOST, all, named},
     quotes,
+    rewrite::Edit,
 };
-use crate::error::{Result, refuse};
+use crate::{
+    error::{Result, refuse},
+    token::hash,
+};
 use api::{Time, notebooks::Notebook};
 use serde_json::json;
 use std::{collections::HashSet, path::Path};
@@ -54,11 +58,9 @@ impl Shelf {
         );
         let mut data = vec![];
         if !self.listed.is_empty() {
-            let listed = self
-                .listed
-                .iter()
-                .map(|one| json!({ "name": one.name, "about": one.about, "characters": one.characters }));
-            data.push(format!("The other notebooks, as JSON data: {}", json!(listed.collect::<Vec<_>>())));
+            let one = |one: &Notebook| json!({ "name": one.name, "about": one.about, "characters": one.characters });
+            let listed: Vec<_> = self.listed.iter().map(one).collect();
+            data.push(format!("The other notebooks, as JSON data: {}", json!(listed)));
         } else if self.shown.is_empty() {
             data.push("There is no notebook yet.".into());
         }
@@ -80,24 +82,25 @@ pub fn lost_most(before: usize, after: usize) -> bool {
 }
 
 /// What the notebooks named in an answer are to hold, by file, with what they held. Nothing is written yet.
-pub fn plan(brain: &Path, blocks: &[(String, String)], shown: &Files) -> Result<Vec<(String, String, String)>> {
-    let (mut count, mut plans) = (all(brain)?.len(), Vec::<(String, String, String)>::new());
+pub fn plan(brain: &Path, blocks: &[(String, String)], shown: &Files) -> Result<Vec<Edit>> {
+    let (mut count, mut edits) = (all(brain)?.len(), Vec::<Edit>::new());
     for (typed, text) in blocks {
         let name = match named(typed) {
             Ok(name) => name,
             Err(error) => refuse!("The pass named a notebook {}: {}", json!(typed), error.problem().message),
         };
         let file = file(&name);
-        let planned = plans.iter().position(|(other, ..)| *other == file).map(|at| plans.remove(at));
-        let before = folder::file(&brain.join(&file))?;
-        let now = planned.map_or_else(|| before.clone(), |(_, _, text)| text);
+        let before = folder::held(&brain.join(&file))?;
+        let was = before.as_deref().unwrap_or_default();
+        let planned = edits.iter().position(|edit| edit.name == file).map(|at| edits.remove(at).after);
+        let now = planned.unwrap_or_else(|| was.into());
         let lines: Vec<_> = text.lines().map(str::trim_end).collect();
         let after = if let Some(seen) = shown.get(&file) {
-            if folder::hex(before.as_bytes()) != *seen {
+            if hash(was) != *seen {
                 refuse!("{file} changed during the pass");
             }
             let after = format!("{}\n", lines.join("\n").trim());
-            if lost_most(before.chars().count(), after.chars().count()) {
+            if lost_most(was.chars().count(), after.chars().count()) {
                 refuse!("The rewrite of {file} dropped most of it");
             }
             after
@@ -112,11 +115,11 @@ pub fn plan(brain: &Path, blocks: &[(String, String)], shown: &Files) -> Result<
         if count > MOST {
             refuse!("A new notebook {name} would pass the {MOST} a mochi keeps");
         }
-        if after != before {
-            plans.push((file, before, after));
+        if after != was {
+            edits.push(Edit { name: file, before, after });
         }
     }
-    Ok(plans)
+    Ok(edits)
 }
 
 /// Lines at the end of a notebook, each of them once.

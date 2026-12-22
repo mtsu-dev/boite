@@ -3,7 +3,7 @@
 //! A text is kept once under its hash, in a folder of the core, and [`Files`] in the journal say which file held it.
 
 use super::{Mochi, folder};
-use crate::{App, disk, error::Result, store::Tx};
+use crate::{App, disk, error::Result, store::Tx, token::hash};
 use api::MochiId;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,7 +26,7 @@ pub fn place(app: &App, mochi: MochiId) -> PathBuf {
 
 /// Keeps a text, and says under which hash.
 pub fn keep(app: &App, mochi: MochiId, text: &str) -> Result<String> {
-    let hash = folder::hex(text.as_bytes());
+    let hash = hash(text);
     let path = place(app, mochi).join(&hash);
     if !path.exists() {
         disk::write_whole(&path, text)?;
@@ -68,20 +68,19 @@ pub fn put_back(tx: &mut Tx, mochi: &Mochi, before: &Files) -> Result<Vec<String
     let names: BTreeSet<_> =
         before.keys().chain(now.keys()).filter(|name| before.get(*name) != now.get(*name)).collect();
     for name in &names {
-        restore(tx, mochi, name, before.get(*name))?;
+        let held = before.get(*name).map(|hash| text(tx.app, mochi.profile.id, hash)).transpose()?;
+        restore(tx, mochi, name, held.as_deref())?;
     }
     Ok(names.into_iter().cloned().collect())
 }
 
-/// Gives one file the text of a hash, or takes it away.
-pub fn restore(tx: &mut Tx, mochi: &Mochi, name: &str, hash: Option<&String>) -> Result<()> {
-    let Some(hash) = hash else {
-        fs::remove_file(mochi.brain.join(name))?;
+/// Gives a file a text, or takes it away.
+pub fn restore(tx: &mut Tx, mochi: &Mochi, name: &str, text: Option<&str>) -> Result<()> {
+    let Some(text) = text else {
         tx.mochis_changed();
-        return Ok(());
+        return Ok(fs::remove_file(mochi.brain.join(name))?);
     };
-    let text = text(tx.app, mochi.profile.id, hash)?;
-    folder::write(tx, mochi, name, &text)
+    folder::write(tx, mochi, name, text)
 }
 
 /// Takes away what is old and that no row of the journal refers to.

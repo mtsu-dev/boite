@@ -99,7 +99,8 @@ const COMMANDS: &[Command] = commands! {
     "workflow retry" "<run-id> [step]" [] workflow::retry, "run again what failed, of one step or of all";
     "workflow output" "<json>" [] workflow::output, "a step's structured result, checked on the spot";
     "send" "<to> <text> [--wait] [--timeout <seconds>] [--request-id <id>]" ["--wait" "--timeout" "--request-id"] delegate::send, "write to a thread you can reach, to a subagent, to your parent, or to whoever wrote a message";
-    "ask" "<question> [option ...] [--multiple]" ["--multiple"] ask::ask, "ask while you work: the answer arrives as a message";
+    "ask" "<question> [option ...] [--multiple], or for a mochi <title> <line> ... --decide --not-done <text> [--review diff[:<path>]|<file>[:line]|<url>]"
+        ["--multiple" "--decide" "--not-done" "--review"] ask::ask, "ask while you work: the answer arrives as a message; --decide shows exactly what goes, and waits for a Go";
     "ask list" "" [] ask::list, "the questions of this thread that wait";
     "show" "<file>[:line]" [] show::file, "open a file in the panel, at a line";
     "diff" "[file]" [] show::diff, "open the changes, or one file's diff";

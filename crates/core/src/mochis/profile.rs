@@ -1,6 +1,6 @@
 //! What a person says of a mochi: who it is, what it runs on, what it may spend.
 
-use super::{Mochi, household, pass, pictures, put_household, routines, settings, tidy, wakes};
+use super::{Mochi, household, pass, pictures, put_household, routines, settings, tidy, wakes, words::text};
 use crate::{
     error::{Error, Result, refuse},
     providers::models,
@@ -15,7 +15,7 @@ use api::{
         Selection, Session, Standing,
     },
     providers::Model,
-    threads::{ArchiveParams, Thread, TitleSource, UpdateParams},
+    threads::{ArchiveParams, PermissionMode, Thread, TitleSource, UpdateParams},
     turns::Operation,
 };
 use serde_json::{Map, Value, json};
@@ -112,14 +112,6 @@ pub fn checked(tx: &Tx, draft: Draft, before: Option<&Mochi>) -> Result<Draft> {
     })
 }
 
-pub fn text(field: &str, text: &str, longest: usize, needed: bool) -> Result<String> {
-    let text = text.trim();
-    if needed && text.is_empty() || text.chars().count() > longest {
-        refuse!("{field}: expected {} to {longest} characters", if needed { 1 } else { 0 });
-    }
-    Ok(text.into())
-}
-
 /// Each line once, and nothing when there is none.
 fn rights(rights: Option<Rights>) -> Result<Option<Rights>> {
     const LINES: usize = 8;
@@ -162,6 +154,12 @@ fn runnable(tx: &Tx, wanted: Selection, before: Option<&Selection>) -> Result<Se
     };
     let is_level = |wanted: &String| effort.iter().flat_map(|known| &known.levels).any(|level| level.id == *wanted);
     Ok(Selection { model: Some(id.clone()), effort: wanted.effort.filter(is_level), ..wanted })
+}
+
+/// What a mochi runs on, of what the agents of this machine have.
+pub fn on(chosen: team::Chosen, permission_mode: PermissionMode) -> Selection {
+    let team::Chosen { provider_id, account_id, model, effort, .. } = chosen;
+    Selection { provider_id, account_id, model, effort, permission_mode }
 }
 
 /// A new one, in a conversation where it introduces itself.
@@ -323,8 +321,8 @@ pub fn checked_config(tx: &Tx, mochi: &Mochi, mut config: Config) -> Result<Conf
     if config.allowed_routes.len() > ROUTES {
         refuse!("allowedRoutes: expected at most {ROUTES} routes");
     }
-    if config.allowed_routes.iter().map(|route| &route.id).collect::<HashSet<_>>().len() != config.allowed_routes.len()
-    {
+    let ids: HashSet<_> = config.allowed_routes.iter().map(|route| &route.id).collect();
+    if ids.len() != config.allowed_routes.len() {
         refuse!("allowedRoutes: route ids must be unique");
     }
     for route in &config.allowed_routes {

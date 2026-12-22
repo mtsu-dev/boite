@@ -3,19 +3,22 @@
 //! The files are the truth. A person edits them as they are, and so does the mochi: whoever saves one says which it
 //! read.
 
-use super::{Household, Mochi, all, called, household, notes, pass, profile::text, put_household, root};
+use super::{
+    Household, Mochi, all, called, household, notes, pass, put_household, root, schedule,
+    words::{line, text},
+};
 use crate::{
     disk,
     error::{Result, refuse},
     store::Tx,
     threads,
+    token::hash,
 };
 use api::{
     MochiId,
     mochis::{Brain, Root, RootParams, SaveBrainParams},
     notebooks::NoteParams,
 };
-use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -62,22 +65,23 @@ pub fn create(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The text of a file, if there is one.
+pub fn held(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        read => Ok(Some(read?)),
+    }
+}
+
 /// The text of a file, which is empty when there is none.
 pub fn file(path: &Path) -> Result<String> {
-    match fs::read_to_string(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        read => Ok(read?),
-    }
+    Ok(held(path)?.unwrap_or_default())
 }
 
 pub fn read(folder: &Path) -> Result<Brain> {
     let (instructions, memory) = (file(&folder.join(INSTRUCTIONS))?, file(&folder.join(MEMORY))?);
-    let revision = hex(serde_json::to_string(&[&instructions, &memory])?.as_bytes());
+    let revision = hash(serde_json::to_string(&[&instructions, &memory])?);
     Ok(Brain { path: folder.to_string_lossy().into_owned(), instructions, memory, revision })
-}
-
-pub fn hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub fn save(tx: &mut Tx, asked: SaveBrainParams) -> Result<Brain> {
@@ -133,8 +137,7 @@ pub fn with_older(before: &str, lines: &[String]) -> String {
 /// A note on one line, with its day.
 pub fn dated(note: &str) -> Result<String> {
     let note = text("text", note, 1_000, true)?;
-    let words = note.lines().map(str::trim).collect::<Vec<_>>().join(" ");
-    Ok(format!("- {} {words}", super::schedule::today()))
+    Ok(format!("- {} {}", schedule::today(), line(&note)))
 }
 
 /// Every folder goes to another one, or none does.

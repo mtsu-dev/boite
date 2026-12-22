@@ -6,6 +6,7 @@ use crate::{
     DEVICE, Done, QuestionId, ThreadId, Time, TurnId,
     call::{events, methods},
     mochi_settings, none,
+    panel::Surface,
     permissions::ListParams,
     settings::SettingAsk,
 };
@@ -34,14 +35,30 @@ pub struct Question {
     /// Its answer changes what a conversation runs on, and nobody but the owner gives it.
     #[serde(default, skip_serializing_if = "none")]
     pub model_switch: Option<bool>,
+    /// It is the card of a mochi that waits for a Go.
+    #[serde(default, skip_serializing_if = "none")]
+    pub decision: Option<DecisionAsk>,
     pub created_at: Time,
 }
 
 impl Question {
     /// Nobody else says what becomes of it: no parent, and no mochi.
     pub fn is_for_owner(&self) -> bool {
-        self.setting.is_some() || self.agent_setting.is_some() || self.model_switch.is_some()
+        self.setting.is_some() || self.agent_setting.is_some() || self.model_switch.is_some() || self.decision.is_some()
     }
+}
+
+/// What a mochi is about to do.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionAsk {
+    /// Exactly what goes.
+    pub lines: Vec<String>,
+    /// What it leaves undone.
+    pub not_done: String,
+    /// What a person may look at first: a file, the changes or a page.
+    #[serde(default, skip_serializing_if = "none")]
+    pub review: Option<Surface>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +86,8 @@ methods! {
     List = "questions.list" (ListParams) -> Vec<Question>, DEVICE | AGENT;
     Answer = "questions.answer" (AnswerParams) -> Done, DEVICE;
     Skip = "questions.skip" (SkipParams) -> Done, DEVICE;
+    /// Shows what the card of a decision has a person look at.
+    OpenPage = "questions.openPage" (SkipParams) -> Done, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -97,6 +116,9 @@ pub struct AskParams {
     pub options: Vec<String>,
     #[serde(default)]
     pub multiple: bool,
+    /// Makes the card of a decision, which only a mochi has.
+    #[serde(default, skip_serializing_if = "none")]
+    pub decision: Option<DecisionAsk>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

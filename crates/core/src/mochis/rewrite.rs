@@ -5,14 +5,18 @@ use super::{
     copies::Files,
     folder::{self, ARCHIVE, LONGEST_MEMORY, MEMORY},
     followed::{self, Change},
-    open,
-    quotes::{Checked, plain},
+    notebooks, open,
+    pass::{End, Pass, Purpose},
+    quotes::{Checked, Said, plain},
     schedule, shelf,
+    words::start,
 };
 use crate::{
     error::{Result, refuse},
     store::Tx,
+    token::hash,
 };
+use serde::{Deserialize, Serialize};
 
 /// How long a memory is to be.
 pub const TARGET: usize = 12_000;
@@ -50,7 +54,7 @@ impl Answer {
         let note = last(blocks(&mut rest, "note")).filter(|note| !note.is_empty() && !note.starts_with("<two to five"));
         let memory = last(blocks(&mut rest, "memory")).filter(|text| !text.is_empty() && text != PLACE);
         let summary = rest.lines().rev().find_map(|line| line.trim().strip_prefix("SUMMARY:"));
-        let summary = summary.map(|line| line.trim().chars().take(300).collect::<String>());
+        let summary = summary.map(|line| start(line.trim(), 300));
         let is_same = |line: &String| line.trim_end_matches('.').eq_ignore_ascii_case("no change");
         if summary.as_ref().is_some_and(is_same) {
             return Self { note, notebooks, changes, ..Self::default() };
@@ -80,67 +84,122 @@ fn blocks(text: &mut String, kind: &str) -> Vec<(String, String)> {
     found
 }
 
-/// What is to be written, once all of it is checked.
-#[derive(Default)]
+/// A file that changes: what it holds after, and what it held before, if it was there.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Edit {
+    pub name: String,
+    pub before: Option<String>,
+    pub after: String,
+}
+
+impl Edit {
+    pub fn before(&self) -> &str {
+        self.before.as_deref().unwrap_or_default()
+    }
+}
+
+/// What is written of an answer, once all of it is checked.
 pub struct Plan {
-    /// The files that change, with what they held and what they will. The memory comes last: until then what leaves it
-    /// is twice there, and never lost.
-    pub files: Vec<(String, String, String)>,
-    pub notebooks: Vec<String>,
+    /// The memory comes last: until then what leaves it is twice there, and never lost.
+    pub edits: Vec<Edit>,
+    /// What the pass says it did.
+    pub told: Option<String>,
+    /// What it had wrong.
+    pub wrong: Option<String>,
     /// What became of the open list.
-    pub followed: Vec<String>,
+    followed: Vec<String>,
     /// How many lines left the memory for the archive.
-    pub put_away: usize,
+    put_away: usize,
+}
+
+/// Writes what a pass answered, or says why nothing was written.
+pub fn write(tx: &mut Tx, mochi: &Mochi, pass: &Pass, end: End) -> Result<Result<Plan, String>> {
+    let answer = match end {
+        End::Stopped => return Ok(Err("The pass was stopped; nothing was written.".into())),
+        End::Failed(cause) => return Ok(Err(format!("{cause} Nothing was written."))),
+        End::Answer(answer) => Answer::of(&answer),
+    };
+    let planned = match &pass.purpose {
+        Purpose::Memory { said, first: Some(first) } => {
+            Plan::of(mochi, &pass.files, answer.after(Answer::of(first)), said, false)
+        }
+        Purpose::Memory { said, first: None } => Plan::of(mochi, &pass.files, answer, said, false),
+        Purpose::Tidy { said, .. } => Plan::of(mochi, &pass.files, answer, said, true),
+        Purpose::Routine(_) => return Ok(Err("A routine writes no memory.".into())),
+    };
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(error) => return Ok(Err(format!("{}; nothing was written.", error.problem().message))),
+    };
+    for Edit { name, after, .. } in &plan.edits {
+        folder::write(tx, mochi, name, after)?;
+    }
+    Ok(Ok(plan))
 }
 
 impl Plan {
     /// Checks an answer against what its pass saw. One that `tidies` keeps every line it drops, and marks what is stale.
-    pub fn of(mochi: &Mochi, seen: &Files, answer: &Answer, words: &mut Checked, tidies: bool) -> Result<Self> {
+    fn of(mochi: &Mochi, seen: &Files, answer: Answer, said: &[Said], tidies: bool) -> Result<Self> {
+        let mut words = Checked::against(said);
         let current = folder::file(&mochi.brain.join(MEMORY))?;
-        if answer.memory.is_some() && seen.get(MEMORY) != Some(&folder::hex(current.as_bytes())) {
+        if answer.memory.is_some() && seen.get(MEMORY) != Some(&hash(&current)) {
             refuse!("MEMORY.md changed during the pass");
         }
-        let memory = answer.memory.as_ref().map(|text| words.text(text, &current)).filter(|text| *text != current);
-        if memory.as_ref().is_some_and(|text| text.chars().count() > LONGEST_MEMORY) {
+        let long = |text: &str| text.chars().count();
+        let memory = answer.memory.map(|text| words.text(&text, &current)).filter(|text| *text != current);
+        if memory.as_ref().is_some_and(|text| long(text) > LONGEST_MEMORY) {
             refuse!("The rewritten MEMORY.md ran past {LONGEST_MEMORY} characters");
         }
-        let mut files = shelf::plan(&mochi.brain, &answer.notebooks, seen)?;
-        for (_, before, after) in &mut files {
-            *after = words.text(after, before);
+        let mut edits = shelf::plan(&mochi.brain, &answer.notebooks, seen)?;
+        for edit in &mut edits {
+            edit.after = words.text(&edit.after, edit.before());
         }
-        let notebooks = files.iter().map(|(file, ..)| file.clone()).collect();
-        let settled = followed::settle(mochi, answer.changes.clone(), words, tidies)?;
-        let mut archived = settled.archived;
-        let long = |text: &str| text.chars().count();
+        let settled = followed::settle(mochi, answer.changes, &mut words, tidies)?;
+        let (mut archived, mut put_away) = (settled.archived, 0);
         if let Some(memory) = &memory {
-            let grown = |(_, before, after): &(_, String, String)| long(after).saturating_sub(long(before));
-            let moved = files.iter().map(grown).sum::<usize>() + settled.added;
+            let grown = |edit: &Edit| long(&edit.after).saturating_sub(long(edit.before()));
+            let moved = edits.iter().map(grown).sum::<usize>() + settled.added;
             if shelf::lost_most(long(&current).min(LONGEST_MEMORY), long(memory) + moved) {
                 refuse!("The rewrite dropped most of MEMORY.md");
             }
+            if tidies {
+                let mut kept: Vec<&str> = edits.iter().map(|edit| edit.after.as_str()).collect();
+                kept.extend(settled.file.iter().chain(&archived).map(String::as_str));
+                let out = out_of(&current, memory, &kept.join("\n"));
+                put_away = out.len();
+                archived.extend(out);
+            }
         }
-        let mut put_away = 0;
-        if let Some(memory) = memory.as_ref().filter(|_| tidies) {
-            let mut kept: Vec<&str> = files.iter().map(|(_, _, after)| after.as_str()).collect();
-            kept.extend(settled.file.iter().chain(&archived).map(String::as_str));
-            let out = out_of(&current, memory, &kept.join("\n"));
-            put_away = out.len();
-            archived.extend(out);
+        let older = folder::file(&mochi.brain.join(ARCHIVE))?;
+        let archive = (!archived.is_empty()).then(|| folder::with_older(&older, &archived));
+        for (name, after) in [(open::FILE, settled.file), (ARCHIVE, archive), (MEMORY, memory)] {
+            if let Some(after) = after {
+                let before = folder::held(&mochi.brain.join(name))?;
+                edits.push(Edit { name: name.into(), before, after });
+            }
         }
-        let mut put = |name: &str, after: Option<String>| -> Result<()> {
-            let before = folder::file(&mochi.brain.join(name))?;
-            files.extend(after.map(|after| (name.into(), before, after)));
-            Ok(())
-        };
-        put(open::FILE, settled.file)?;
-        let archive = folder::file(&mochi.brain.join(ARCHIVE))?;
-        put(ARCHIVE, (!archived.is_empty()).then(|| folder::with_older(&archive, &archived)))?;
-        put(MEMORY, memory)?;
-        Ok(Self { files, notebooks, followed: settled.done, put_away })
+        let note = answer.note.map(|note| start(&words.text(&note, ""), 1_200));
+        Ok(Self { edits, told: note.or(answer.summary), wrong: words.note(), followed: settled.done, put_away })
     }
 
-    pub fn write(&self, tx: &mut Tx, mochi: &Mochi) -> Result<()> {
-        self.files.iter().try_for_each(|(name, _, after)| folder::write(tx, mochi, name, after))
+    /// What changed, as its person reads it.
+    pub fn changes(&self) -> String {
+        let long = |text: &str| text.chars().count();
+        let memory = self.edits.iter().find(|edit| edit.name == MEMORY);
+        let mut parts: Vec<String> = memory
+            .map(|edit| format!("MEMORY.md from {} to {} characters", long(edit.before()), long(&edit.after)))
+            .into_iter()
+            .collect();
+        let of_notebooks = |edit: &&Edit| edit.name.starts_with(notebooks::FOLDER);
+        parts.extend(self.edits.iter().filter(of_notebooks).map(|edit| edit.name.clone()));
+        if !self.followed.is_empty() {
+            parts.push(format!("open list: {}", self.followed.join("; ")));
+        }
+        if self.put_away > 0 {
+            let s = if self.put_away == 1 { "" } else { "s" };
+            parts.push(format!("{} line{s} out of MEMORY.md kept in {ARCHIVE}", self.put_away));
+        }
+        format!("Boite: {}.", parts.join("; "))
     }
 }
 

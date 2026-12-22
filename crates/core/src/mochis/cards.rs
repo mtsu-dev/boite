@@ -2,7 +2,8 @@
 
 use super::{
     Mochi,
-    profile::{self, first_rights, text},
+    profile::{self, first_rights},
+    words::text,
 };
 use crate::{
     asks::{self, Draw},
@@ -30,25 +31,15 @@ pub async fn create(ctx: Ctx, asked: CreateParams) -> Result<AskedCreation> {
             "projects: mochis are no longer entrusted projects; a personal mochi reaches every active project, drafts aside, so create it without projects"
         );
     }
-    let mut selection = Selection {
-        provider_id: parent.provider_id.clone(),
-        account_id: parent.account_id,
-        model: parent.model.clone(),
-        effort: None,
-        permission_mode: PermissionMode::BypassPermissions,
+    let permission_mode = PermissionMode::BypassPermissions;
+    let named = |given: Option<String>| given.filter(|given| !given.trim().is_empty());
+    let selection = match (named(asked.model), named(asked.effort)) {
+        (None, None) => {
+            let Thread { provider_id, account_id, model, .. } = parent;
+            Selection { provider_id, account_id, model, effort: None, permission_mode }
+        }
+        (model, effort) => profile::on(team::choose_for(ctx.app, &parent, model, effort, None).await?, permission_mode),
     };
-    let named = |given: &Option<String>| given.clone().filter(|given| !given.trim().is_empty());
-    let (model, effort) = (named(&asked.model), named(&asked.effort));
-    if model.is_some() || effort.is_some() {
-        let chosen = team::choose_for(ctx.app, &parent, model, effort, None).await?;
-        selection = Selection {
-            provider_id: chosen.provider_id,
-            account_id: chosen.account_id,
-            model: chosen.model,
-            effort: chosen.effort,
-            ..selection
-        };
-    }
     let bot = Bearings {
         name: text("name", &asked.name, 100, true)?,
         domain: text("domain", &asked.domain.unwrap_or_default(), 500, false)?,

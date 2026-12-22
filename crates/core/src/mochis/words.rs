@@ -1,0 +1,62 @@
+//! What is done to a text all over a mochi: put it on one line, cut it, hold it to a length.
+
+use crate::error::{Result, refuse};
+
+/// What somebody typed in a field, if it has a length that the field holds.
+pub fn text(field: &str, text: &str, longest: usize, needed: bool) -> Result<String> {
+    let text = text.trim();
+    if needed && text.is_empty() || text.chars().count() > longest {
+        refuse!("{field}: expected {} to {longest} characters", if needed { 1 } else { 0 });
+    }
+    Ok(text.into())
+}
+
+/// Its words on one line, a space between each.
+pub fn line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn start(text: &str, most: usize) -> String {
+    text.chars().take(most).collect()
+}
+
+pub fn end(text: &str, most: usize) -> String {
+    text.chars().skip(text.chars().count().saturating_sub(most)).collect()
+}
+
+/// Its start, with a sign that there was more.
+pub fn cut(text: &str, most: usize) -> String {
+    let mut cut = start(text, most);
+    if cut.len() < text.len() {
+        cut += "...";
+    }
+    cut
+}
+
+/// Its start, with a line that says it was cut and what there is to know of the `rest`.
+pub fn capped(text: &str, most: usize, rest: &str) -> String {
+    let capped = start(text, most);
+    if capped.len() < text.len() { format!("{capped}\n[Cut at {most} characters{rest}.]") } else { capped }
+}
+
+/// How many of these lines fit in so many characters. The first always does.
+pub fn fitting(lines: &[String], room: usize) -> usize {
+    let mut long = 0;
+    let fits = |line: &&String| {
+        long += line.chars().count() + 1;
+        long <= room
+    };
+    lines.iter().take_while(fits).count().max(1).min(lines.len())
+}
+
+/// The lines that fit, and how many are left: `12 <more>`.
+pub fn list(lines: &[String], room: usize, more: &str) -> String {
+    let fits = fitting(lines, room);
+    let shown = lines[..fits].join("\n");
+    if fits == lines.len() { shown } else { format!("{shown}\n{} {more}", lines.len() - fits) }
+}
+
+/// The parts of a text that are there, one after the other.
+pub fn joined(parts: impl IntoIterator<Item = Option<String>>, between: &str) -> String {
+    parts.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(between)
+}

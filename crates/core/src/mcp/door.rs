@@ -48,13 +48,9 @@ pub async fn answer(app: &'static App, thread: ThreadId, request: Request<Incomi
         return reply(StatusCode::METHOD_NOT_ALLOWED, &json!({ "error": "This server speaks when it is asked." }));
     }
     let entry = request.uri().path()[ROUTE.len()..].trim_matches('/').to_string();
-    let Ok(body) = Limited::new(request.into_body(), LARGEST).collect().await else {
-        return reply(StatusCode::PAYLOAD_TOO_LARGE, &failure(&Value::Null, -32600, "This is too large."));
-    };
-    let mut message = match serde_json::from_slice::<Value>(&body.to_bytes()) {
-        Ok(message) if message.is_object() => message,
-        Ok(_) => return reply(StatusCode::BAD_REQUEST, &failure(&Value::Null, -32600, "One message at a time.")),
-        Err(_) => return reply(StatusCode::BAD_REQUEST, &failure(&Value::Null, -32700, "This is no JSON.")),
+    let mut message = match message(request, LARGEST).await {
+        Ok(message) => message,
+        Err((status, code, why)) => return refused(status, code, why),
     };
     let (id, params) = (message["id"].take(), message["params"].take());
     let call = |id: &Value| (thread, entry.clone(), id.to_string());
@@ -75,6 +71,23 @@ pub async fn answer(app: &'static App, thread: ThreadId, request: Request<Incomi
     let (heard, hears) = unbounded_channel();
     let work = ask(app, thread, entry, method, params, heard).boxed();
     talk(Talk { id, work, hears, stopped, _done: Done(app, call) })
+}
+
+/// The message of a request, or the status, the code and the words of what is wrong with it.
+pub async fn message(request: Request<Incoming>, largest: usize) -> Result<Value, (StatusCode, i64, &'static str)> {
+    let Ok(body) = Limited::new(request.into_body(), largest).collect().await else {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, -32600, "This is too large."));
+    };
+    match serde_json::from_slice::<Value>(&body.to_bytes()) {
+        Ok(message) if message.is_object() => Ok(message),
+        Ok(_) => Err((StatusCode::BAD_REQUEST, -32600, "One message at a time.")),
+        Err(_) => Err((StatusCode::BAD_REQUEST, -32700, "This is no JSON.")),
+    }
+}
+
+/// The answer to a request that asks nothing this door can name.
+pub fn refused(status: StatusCode, code: i64, why: &str) -> Response<Body> {
+    reply(status, &failure(&Value::Null, code, why))
 }
 
 /// An answer on its way.
@@ -136,7 +149,7 @@ fn event(message: &Value) -> String {
     format!("event: message\ndata: {message}\n\n")
 }
 
-fn failure(id: &Value, code: i64, message: &str) -> Value {
+pub fn failure(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 

@@ -1,10 +1,10 @@
 //! What a mochi does regularly. A routine that is due is a [fact](super::wakes) like another, whose text is its prompt.
 
 use super::{
-    Mochi, apart, called, checks, pass,
-    profile::text,
-    schedule, settings,
-    wakes::{self, Fact},
+    Mochi, apart, called, checks,
+    facts::{self, Fact},
+    pass, schedule, settings, wakes,
+    words::text,
 };
 use crate::{
     Caller,
@@ -135,12 +135,16 @@ pub fn save(tx: &mut Tx, asked: SaveParams) -> Result<Routine> {
     Ok(routine)
 }
 
+/// Whether a command runs without a question.
+fn has_full_access(mode: PermissionMode) -> bool {
+    matches!(mode, PermissionMode::BypassPermissions | PermissionMode::Yolo)
+}
+
 /// What only its person changes in the routine of a mochi.
 fn refuse_agent(tx: &Tx, mochi: &Mochi, before: Option<&Routine>, routine: &Routine) -> Result<()> {
     let name = mochi.name();
     if routine.check.is_some() && routine.check != before.and_then(|before| before.check.clone()) {
-        let mode = tx.get::<Thread>(mochi.thread())?.permission_mode;
-        if !matches!(mode, PermissionMode::BypassPermissions | PermissionMode::Yolo) {
+        if !has_full_access(tx.get::<Thread>(mochi.thread())?.permission_mode) {
             refuse!(
                 "check: {name} runs in a mode that asks before a command, so it cannot give a routine one that runs by itself; the owner adds it in the routine's editor, or gives {name} full access"
             );
@@ -213,10 +217,10 @@ fn brief(db: &Db, mochi: MochiId) -> Result<Option<Routine>> {
 
 /// When the morning brief of a mochi comes, if it does.
 pub fn brief_at(db: &Db, mochi: MochiId) -> Result<Option<String>> {
-    Ok(brief(db, mochi)?.filter(|routine| routine.enabled).and_then(|routine| match routine.schedule {
-        Schedule::Daily { time, .. } => Some(time),
-        Schedule::Once { .. } | Schedule::Interval { .. } | Schedule::Monthly { .. } | Schedule::Yearly { .. } => None,
-    }))
+    Ok(match brief(db, mochi)? {
+        Some(Routine { enabled: true, schedule: Schedule::Daily { time, .. }, .. }) => Some(time),
+        _ => None,
+    })
 }
 
 /// The brief comes at another time, or no more.
@@ -233,10 +237,7 @@ pub fn move_brief(tx: &mut Tx, mochi: MochiId, time: Option<&str>) -> Result<()>
 }
 
 pub fn has_brief(db: &Db, mochi: MochiId, besides: TurnId) -> Result<bool> {
-    let is_one = |routine: &Routine| {
-        routine.builtin == Some(Builtin::Morning) && routine.enabled && routine.last_turn_id != Some(besides)
-    };
-    Ok(of(db, mochi)?.iter().any(is_one))
+    Ok(brief(db, mochi)?.is_some_and(|routine| routine.enabled && routine.last_turn_id != Some(besides)))
 }
 
 pub fn remove(tx: &mut Tx, asked: RoutineParams) -> Result<Removed> {
@@ -304,7 +305,7 @@ pub fn due(tx: &mut Tx, id: RoutineId) -> Result<()> {
         return Ok(());
     }
     let mochi = tx.get::<Mochi>(routine.agent_id)?;
-    if !wakes::is_awake(tx, &mochi)? || wakes::is_spent(tx, &mochi)? {
+    if !wakes::is_awake(tx, &mochi)? || wakes::is_spent(tx, &mochi, tx.now)? {
         return came_to(tx, id, Outcome::Skipped);
     }
     if routine.check.is_some() {
@@ -324,8 +325,7 @@ fn still_runs(db: &Db, routine: &Routine) -> Result<bool> {
 }
 
 fn wake(tx: &mut Tx, routine: &Routine, text: String, needs: bool) -> Result<()> {
-    let fact = Fact { key: key(routine.id), text, thread: None, wakes: true, needs, at: tx.now };
-    wakes::tell(tx, routine.agent_id, fact)
+    facts::tell(tx, routine.agent_id, Fact { key: key(routine.id), text, needs, ..Fact::default() })
 }
 
 pub fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
@@ -336,12 +336,11 @@ pub fn came_to(tx: &mut Tx, id: RoutineId, outcome: Outcome) -> Result<()> {
 pub fn looked(tx: &mut Tx, id: RoutineId, found: &checks::Found) -> Result<()> {
     let Some(routine) = tx.find::<Routine>(id)? else { return Ok(()) };
     let Some(command) = &routine.check else { return Ok(()) };
+    // What stopped printing is news again the day it prints the same.
+    tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;
     if found.print.is_none() || found.print == routine.check_seen {
-        // What stopped printing is news again the day it prints the same.
-        tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;
         return came_to(tx, id, Outcome::Nothing);
     }
-    tx.edit(id, |routine: &mut Routine| routine.check_seen = found.print.clone())?;
     if routine.apart == Some(true) && !found.failed {
         let mochi = tx.get::<Mochi>(routine.agent_id)?;
         return apart::due(tx, &mochi, &routine, Some(found));
@@ -368,9 +367,7 @@ pub fn ended(tx: &mut Tx, mochi: MochiId, turn: TurnId, outcome: Outcome) -> Res
 /// A mochi that wakes for nothing again and again is told of a cheaper way.
 fn quiet_run_hint(mochi: &Mochi, routine: &Routine) -> String {
     let Some(times @ 3..) = routine.quiet_run else { return String::new() };
-    let full =
-        matches!(mochi.profile.own.selection.permission_mode, PermissionMode::BypassPermissions | PermissionMode::Yolo);
-    let how = if full {
+    let how = if has_full_access(mochi.profile.own.selection.permission_mode) {
         let command = format!(r#"boite mochi schedule '{{"id":"{}","check":"<command>"}}'"#, routine.id);
         format!("Add one with {command}; the rest of the routine stays as it is.")
     } else {

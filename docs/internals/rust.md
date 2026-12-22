@@ -197,7 +197,7 @@ all that a server says is masked before anybody reads it.
   that is open and the tokens. One that ends is renewed once however many calls
   wait for it.
 
-The other way, an agent outside Boite reaches one mochi (`mochis/remote.rs`). It
+The other way, an agent outside Boite reaches one mochi (`mochis/remote`). It
 has a token and an address of its own, `/mcp/mochi/<id>`. What it sends is a
 fact that has a turn to itself, for the last message of that turn is the reply
 it reads. A notice tells it to look, without a word of the reply: a timer sends
@@ -357,8 +357,8 @@ goes back as one letter, `council:<id>:<round>`.
 A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
 `agentSessionId`. Everything it does is a turn there.
 
-- What wakes it is a fact, a row of `facts`. One of the same key takes its
-  place. `wakes::consider` alone decides whether those that wait begin a turn
+- What wakes it is a fact, a row of `facts` (`facts.rs`). One of the same key
+  takes its place. `wakes::consider` alone decides whether those that wait begin a turn
   now or at `Timer::Facts`: whoever adds a fact calls it, and so does all that
   sets a mochi free. The facts of a turn stay until it answered, and wait again
   if it could not.
@@ -366,7 +366,7 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
   `schedule::next`, and is set before anything else happens.
 - `desk.rs` turns what happens in the conversations it follows into facts. Those
   are the only ones it hears of. It acts in all the others too, but for the
-  drafts (`desk::leads`): a mochi is given no projects.
+  drafts (`resident::leads`): a mochi is given no projects.
 - Its memory, notebooks and open list are files in its folder (`folder.rs`). The
   disk is the truth: they are read when needed and never copied in the journal.
 - `told.rs` puts who it is in front of a prompt: whole in a new session and
@@ -377,13 +377,22 @@ A mochi is a row of `mochis` that owns one ordinary conversation, whose row says
   what `pass::READS` lists; the memory and the tidy have no tool at all and
   answer with files, which the core reads, checks and writes. What a pass
   changed in the folder by itself is put back from the hashes taken before.
+- The pass after an answer (`memory.rs`) and the one of the night (`tidy.rs`) are
+  the same: `memory::begin` starts both, on the one prompt of `task.rs`, over one
+  list of what was said. They part again in what they keep of their end.
 - `rewrite.rs` is the one way an answer becomes files: a quote nobody said is
   dropped, and an answer that forgets most of the memory is refused whole.
   Before a night (`Timer::Night`) writes, `copies.rs` keeps the files under
   their hash. An undo puts them back, unless somebody wrote there since.
+- What is remembered beside the rows is a document for each conversation, routine
+  or mochi: `kept.rs` names, reads and writes them all. What is done to a text
+  (one line, a cut, a list that fits) is in `words.rs`, once.
 - `settings.rs` holds the cards on which an agent asks to change a setting of a
   mochi. A value is tried on the mochi before its card is drawn, and all that
   changes a mochi calls `settings::changed`, which closes the cards it settles.
+- `decisions.rs` is the card of `boite ask --decide`: exactly what goes, and a Go
+  good once. The same card is refused while it is open and for a day after a Not
+  yet. Its answer counts for `alone.rs` as any other Go does.
 - `resident.rs` is what a mochi does in the conversations it leads, and signs.
 
 ## What is not sent yet

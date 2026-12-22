@@ -35,7 +35,7 @@ pub fn show(app: &App, thread_id: ThreadId, surface: Surface) -> bool {
 }
 
 /// The same surface once it is one that a panel can show, its path told from the folder.
-fn checked(cwd: &Path, surface: Surface) -> Result<Surface> {
+pub fn checked(cwd: &Path, surface: Surface) -> Result<Surface> {
     Ok(match surface {
         Surface::File { path, line } => {
             let (found, metadata) = files::existing(cwd, &path)?;

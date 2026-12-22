@@ -2,7 +2,10 @@
 //! only by quoting them, and the quotes are looked for in what it read: a "yes" that answered something else is no
 //! agreement.
 
-use super::schedule;
+use super::{
+    schedule,
+    words::{end, joined, line, start},
+};
 use crate::{error::Result, store::Db};
 use api::Time;
 use rusqlite::Params;
@@ -17,15 +20,36 @@ pub struct Said {
     pub text: String,
 }
 
-/// What a person and their mochi said to each other, the last first. What the core wrote is not of it.
-pub fn said(db: &Db, which: &str, params: impl Params) -> Result<Vec<Said>> {
+/// The characters a pass reads of all that was said.
+const READ: usize = 40_000;
+
+/// What a person and their mochi said to each other, the oldest first: so many characters of a message of the person,
+/// and of an answer. What the core wrote is not of it.
+pub fn said(db: &Db, which: &str, params: impl Params, (asked, answered): (usize, usize)) -> Result<Vec<Said>> {
     let sql = format!(
         "SELECT messages.data ->> 'role' = 'user', messages.data ->> 'createdAt', group_concat(head ->> 'text', char(10) ORDER BY idx) AS said
          FROM messages JOIN parts ON message = messages.seq JOIN turns ON turns.id = turn
          WHERE messages.data ->> 'role' IN ('user', 'assistant') AND head ->> 'type' = 'text' AND {which}
          GROUP BY message HAVING trim(said, char(9, 10, 13, 32)) <> '' ORDER BY message DESC LIMIT 400"
     );
-    db.all(&sql, params, |row| Ok(Said { by_user: row.get(0)?, at: row.get(1)?, text: row.get(2)? }))
+    let mut said = db.all(&sql, params, |row| Ok(Said { by_user: row.get(0)?, at: row.get(1)?, text: row.get(2)? }))?;
+    for one in &mut said {
+        // The end of an answer holds what it proposes, and the start of a message what it asks.
+        one.text = if one.by_user { start(&one.text, asked) } else { end(&one.text, answered) };
+    }
+    said.reverse();
+    Ok(latest(said))
+}
+
+/// As much of what was said last as a pass reads.
+pub fn latest(mut said: Vec<Said>) -> Vec<Said> {
+    let mut long = 0;
+    let fits = |one: &&Said| {
+        long += one.text.chars().count();
+        long <= READ
+    };
+    let kept = said.iter().rev().take_while(fits).count();
+    said.split_off(said.len() - kept)
 }
 
 pub fn rule(name: &str) -> String {
@@ -93,21 +117,17 @@ impl<'a> Checked<'a> {
     }
 
     pub fn note(&self) -> Option<String> {
-        let s = |count: usize| if count == 1 { "" } else { "s" };
-        let Self { waiting, dropped, skipped, .. } = *self;
+        let part = |count: usize, one: &str, rest: &str| {
+            let s = if count == 1 { "" } else { "s" };
+            (count > 0).then(|| format!("{count} {one}{s} {rest}"))
+        };
         let parts = [
-            (
-                waiting,
-                format!(
-                    "{waiting} agreement{} not found in the conversation, left waiting for the user's answer",
-                    s(waiting)
-                ),
-            ),
-            (dropped, format!("{dropped} line{} quoting words the user did not say left out", s(dropped))),
-            (skipped, format!("{skipped} open change{} skipped", s(skipped))),
+            part(self.waiting, "agreement", "not found in the conversation, left waiting for the user's answer"),
+            part(self.dropped, "line", "quoting words the user did not say left out"),
+            part(self.skipped, "open change", "skipped"),
         ];
-        let parts: Vec<_> = parts.into_iter().filter(|(count, _)| *count > 0).map(|(_, part)| part).collect();
-        (!parts.is_empty()).then(|| format!("Boite: {}.", parts.join("; ")))
+        let parts = joined(parts, "; ");
+        (!parts.is_empty()).then(|| format!("Boite: {parts}."))
     }
 }
 
@@ -135,7 +155,7 @@ fn quoted(text: &str) -> Option<(&str, &str)> {
 pub fn plain(text: &str) -> String {
     let letters = text.nfkc().flat_map(char::to_lowercase);
     let words: String = letters.map(|letter| if letter.is_alphanumeric() { letter } else { ' ' }).collect();
-    format!(" {} ", words.split_whitespace().collect::<Vec<_>>().join(" "))
+    format!(" {} ", line(&words))
 }
 
 pub fn holds(text: &str, words: &str) -> bool {

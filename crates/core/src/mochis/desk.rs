@@ -4,9 +4,10 @@
 //! fails or waits for a person, with its next turn unless its person wants it woken for that.
 
 use super::{
-    Mochi, all, called,
-    profile::text,
-    wakes::{self, BATCH, Fact},
+    Mochi, called,
+    facts::{self, BATCH, Fact},
+    resident,
+    words::{cut, text},
 };
 use crate::{
     Caller, asks,
@@ -22,7 +23,6 @@ use api::{
         WatchedQuestion,
     },
     permissions::Permission,
-    projects::Project,
     pulls as api_pulls,
     questions::Question,
     threads::{Thread, ThreadStatus},
@@ -33,7 +33,7 @@ use rusqlite::{
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
 use serde_json::json;
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 /// The conversations that are not archived. The oldest leave the desk.
 const MOST: usize = 200;
@@ -128,16 +128,16 @@ pub fn watch(tx: &mut Tx, asked: WatchParams) -> Result<Option<Watch>> {
         return Ok(None);
     }
     let thread = refuse_unwatchable(tx, asked.watch_thread_id)?;
-    let is_there = of(tx, &mochi, tx.now)?.iter().any(|followed| followed.thread.id == thread.id);
-    if matches!(tx.caller, Caller::Agent(_)) && !is_there && !leads(tx, &thread)? {
+    let is_it = |followed: &Followed| followed.thread.id == thread.id;
+    let is_there = of(tx, &mochi, tx.now)?.iter().any(is_it);
+    if matches!(tx.caller, Caller::Agent(_)) && !is_there && !resident::leads(tx, &thread)? {
         refuse!(
             "watch: {} is outside the active projects available to you; the user can put it on your desk",
             thread.id
         );
     }
     follow(tx, mochi.profile.id, thread.id, Origin::Followed)?;
-    let now = tx.now;
-    let followed = of(tx, &mochi, now)?.into_iter().find(|followed| followed.thread.id == thread.id);
+    let followed = of(tx, &mochi, tx.now)?.into_iter().find(is_it);
     followed.map(|followed| shown(tx, mochi.profile.id, followed)).transpose()
 }
 
@@ -170,8 +170,7 @@ pub fn entrust(tx: &mut Tx, asked: EntrustParams) -> Result<Option<Entrusted>> {
         json!(objective)
     );
     let key = format!("entrusted:{thread_id}");
-    let fact = Fact { key, text, thread: Some(thread_id), wakes: true, needs: false, at: tx.now };
-    wakes::tell(tx, agent_id, fact)?;
+    facts::tell(tx, agent_id, Fact { key, text, thread: Some(thread_id), ..Fact::default() })?;
     Ok(entrusted(tx, Some(thread_id))?.pop())
 }
 
@@ -269,95 +268,78 @@ pub fn pull_moved(tx: &mut Tx, id: ThreadId) -> Result<()> {
             continue;
         };
         let key = format!("pull:{}", pull.url);
-        let fact = Fact { key, text, thread: Some(id), wakes: true, needs, at: tx.now + BATCH };
-        wakes::tell(tx, mochi, fact)?;
+        facts::tell(tx, mochi, Fact { key, text, thread: Some(id), needs, after: BATCH, ..Fact::default() })?;
     }
     Ok(())
 }
 
-/// The mochis that have a conversation on their desk, and whether what happens there wakes them.
-fn listeners(tx: &Tx, thread: &Thread) -> Result<Vec<(MochiId, bool)>> {
+/// Has every mochi that follows a conversation told something about it: at once, or with its next turn if that
+/// conversation is not to wake it. What nobody has to act on waits longer, by how often the last news was nothing.
+fn tell_all(tx: &mut Tx, thread: &Thread, fact: &Fact) -> Result<()> {
     if thread.archived {
-        return Ok(vec![]);
+        return Ok(());
     }
-    let on = "SELECT mochi, origin FROM desk WHERE thread = ?1";
-    let mut on = tx.all(on, [thread.id], |row| Ok((row.get(0)?, row.get::<_, Word>(1)?.0 > Origin::Touched)))?;
-    let active: Vec<_> = all(tx)?.into_iter().map(|mochi| mochi.profile).collect();
-    on.retain(|(id, _)| active.iter().any(|mochi| mochi.id == *id && mochi.own.status == Standing::Active));
-    Ok(on)
+    let on = "SELECT mochis.id, origin, quiet FROM desk JOIN mochis ON mochis.id = mochi
+        WHERE desk.thread = ?1 AND mochis.data ->> '$.profile.status' = 'active'";
+    let on = tx.all(on, [thread.id], |row| Ok((row.get(0)?, row.get::<_, Word>(1)?.0, row.get::<_, i64>(2)?)))?;
+    for (mochi, origin, quiet) in on {
+        let waits = origin == Origin::Touched;
+        let after = if fact.needs { fact.after } else { PACE[(quiet as usize).min(PACE.len() - 1)] };
+        facts::tell(tx, mochi, Fact { thread: Some(thread.id), waits, after, ..fact.clone() })?;
+    }
+    Ok(())
 }
 
 /// A turn of some conversation is over, and nothing goes on there by itself.
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let thread = tx.get::<Thread>(turn.thread_id)?;
-    let failed = turn.status == TurnStatus::Error;
-    let goes_on = !failed && (thread.retry.is_some() || thread.wake.is_some() || thread.background_work.is_some());
+    let needs = turn.status == TurnStatus::Error;
+    let goes_on = !needs && (thread.retry.is_some() || thread.wake.is_some() || thread.background_work.is_some());
     if goes_on || turn.execution.operation == Some(Operation::Compact) {
         return Ok(());
     }
-    for (id, wakes) in listeners(tx, &thread)? {
-        let status = json!(turn.status);
-        let title = json!(thread.title);
-        let head = format!("Turn {} in thread {}, titled {title}.", status.as_str().unwrap_or_default(), thread.id);
-        let answer = messages::answer(tx, turn.id)?.map(|answer| cut(&answer, TOLD));
-        let answer = answer.map_or("No text answer.".into(), |answer| format!("Its final answer: {}", json!(answer)));
-        let quiet = "SELECT quiet FROM desk WHERE mochi = ?1 AND thread = ?2";
-        let quiet = tx.one::<i64>(quiet, (id, thread.id))?.unwrap_or_default() as usize;
-        let at = tx.now + if failed { BATCH } else { PACE[quiet.min(PACE.len() - 1)] };
-        let (key, text) = (format!("turn:{}", thread.id), format!("{head}\n{answer}"));
-        let fact = Fact { key, text, thread: Some(thread.id), wakes, needs: failed, at };
-        wakes::tell(tx, id, fact)?;
-    }
-    Ok(())
-}
-
-pub fn cut(answer: &str, most: usize) -> String {
-    let mut cut: String = answer.chars().take(most).collect();
-    if cut.len() < answer.len() {
-        cut += "...";
-    }
-    cut
+    let (id, title, status) = (thread.id, json!(thread.title), json!(turn.status));
+    let answer = match messages::answer(tx, turn.id)? {
+        Some(answer) => format!("Its final answer: {}", json!(cut(&answer, TOLD))),
+        None => "No text answer.".into(),
+    };
+    let text = format!("Turn {} in thread {id}, titled {title}.\n{answer}", status.as_str().unwrap_or_default());
+    tell_all(tx, &thread, &Fact { key: format!("turn:{id}"), text, needs, after: BATCH, ..Fact::default() })
 }
 
 /// A conversation waits for a person: its mochi may know the answer.
 pub fn asked(tx: &mut Tx, asked: &Question) -> Result<()> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
-    let options: serde_json::Map<_, _> =
-        asked.options.iter().map(|option| (option.id.clone(), json!(option.label))).collect();
+    let options: BTreeMap<_, _> = asked.options.iter().map(|option| (&option.id, &option.label)).collect();
     let options = if options.is_empty() { String::new() } else { format!("\nOptions, by id: {}", json!(options)) };
-    for (mochi, wakes) in listeners(tx, &thread)? {
-        let (id, title, question) = (thread.id, json!(thread.title), json!(cut(&asked.text, TOLD)));
-        let text = format!(
-            "Thread {id}, titled {title}, asks the user, ask {} (still pending when you read this only if boite thread show lists it).\nQuestion: {question}{options}",
-            asked.id
-        );
-        let (key, at) = (format!("ask:{}", asked.id), tx.now + BATCH);
-        let fact = Fact { key, text, thread: Some(id), wakes, needs: true, at };
-        wakes::tell(tx, mochi, fact)?;
-    }
-    Ok(())
+    let text = format!(
+        "Thread {}, titled {}, asks the user, ask {} (still pending when you read this only if boite thread show lists it).\nQuestion: {}{options}",
+        thread.id,
+        json!(thread.title),
+        asked.id,
+        json!(cut(&asked.text, TOLD))
+    );
+    let fact = Fact { key: format!("ask:{}", asked.id), text, needs: true, after: BATCH, ..Fact::default() };
+    tell_all(tx, &thread, &fact)
 }
 
 pub fn wants_permission(tx: &mut Tx, asked: &Permission) -> Result<()> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
-    for (mochi, wakes) in listeners(tx, &thread)? {
-        let (id, title, tool) = (thread.id, json!(thread.title), json!(asked.tool_name));
-        let text = format!(
-            "Thread {id}, titled {title}, waits on the user's permission for the tool {tool}. Only the user can allow it."
-        );
-        let key = format!("permission:{}", asked.id);
-        let fact = Fact { key, text, thread: Some(id), wakes, needs: true, at: tx.now + GRACE };
-        wakes::tell(tx, mochi, fact)?;
-    }
-    Ok(())
+    let text = format!(
+        "Thread {}, titled {}, waits on the user's permission for the tool {}. Only the user can allow it.",
+        thread.id,
+        json!(thread.title),
+        json!(asked.tool_name)
+    );
+    let fact = Fact { key: format!("permission:{}", asked.id), text, needs: true, after: GRACE, ..Fact::default() };
+    tell_all(tx, &thread, &fact)
 }
 
 /// A turn began, or a conversation came on a desk: its mochi hears of a turn that says nothing more.
 pub fn began(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let at = tx.now + SILENT;
     let on_desk = "SELECT 1 FROM desk JOIN threads ON id = thread WHERE thread = ?1 AND threads.data ->> 'status' = 'running' LIMIT 1";
-    let is_on = tx.one::<i64>(on_desk, [thread])?.is_some();
-    if is_on { timers::set(tx, &Timer::Silence(thread), at) } else { Ok(()) }
+    tx.one::<i64>(on_desk, [thread])?.map_or(Ok(()), |_| timers::set(tx, &Timer::Silence(thread), at))
 }
 
 /// When the agent of a turn that runs and waits for nobody last did something.
@@ -379,17 +361,13 @@ pub fn silence(tx: &mut Tx, id: ThreadId) -> Result<()> {
     }
     let turn = "SELECT id FROM turns WHERE thread = ?1 AND status = 'running'";
     let Some(turn) = tx.one::<TurnId>(turn, [id])? else { return Ok(()) };
-    for (mochi, wakes) in listeners(tx, &thread)? {
-        let text = format!(
-            "Thread {id}, titled {}, has a running turn that produced nothing for {} minutes. Read it with boite thread show {id}; steer it with boite send, or stop it with boite thread stop {id}.",
-            json!(thread.title),
-            (tx.now.0 - last.0) / 60_000
-        );
-        let key = format!("stall:{turn}");
-        let at = tx.now + BATCH;
-        let fact = Fact { key, text, thread: Some(id), wakes, needs: true, at };
-        wakes::tell(tx, mochi, fact)?;
-    }
+    let text = format!(
+        "Thread {id}, titled {}, has a running turn that produced nothing for {} minutes. Read it with boite thread show {id}; steer it with boite send, or stop it with boite thread stop {id}.",
+        json!(thread.title),
+        (tx.now - last).as_secs() / 60
+    );
+    let fact = Fact { key: format!("stall:{turn}"), text, needs: true, after: BATCH, ..Fact::default() };
+    tell_all(tx, &thread, &fact)?;
     tx.mochis_changed();
     Ok(())
 }
@@ -407,18 +385,4 @@ pub fn heard(tx: &mut Tx, mochi: MochiId, turn: TurnId, quiet: bool) -> Result<(
         "UPDATE desk SET quiet = {count} WHERE mochi = ?1 AND thread IN (SELECT thread FROM facts WHERE turn = ?2)"
     );
     tx.execute(&sql, (mochi, turn)).map(drop)
-}
-
-/// The projects where the mochis work: those that are there, but for the drafts of their person.
-pub fn projects(db: &Db) -> Result<Vec<Project>> {
-    db.rows(
-        "WHERE NOT coalesce(data ->> 'archived', 0) AND coalesce(data ->> 'kind', '') <> 'drafts' ORDER BY rowid",
-        [],
-    )
-}
-
-/// Whether a mochi does in a conversation what its person would.
-pub fn leads(db: &Db, thread: &Thread) -> Result<bool> {
-    let is_other = thread.agent_session_id.is_some() || thread.parent_thread_id.is_some();
-    Ok(!is_other && projects(db)?.iter().any(|project| Some(project.id) == thread.project_id))
 }

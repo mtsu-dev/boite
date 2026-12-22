@@ -3,7 +3,10 @@
 //! It does there what a person would, but to delete one or to allow a tool. A line under the last turn says each time
 //! that it was the mochi.
 
-use super::{Mochi, called, desk, of_thread, pass, profile::text, wakes};
+use super::{
+    Mochi, called, desk, of_thread, pass, wakes,
+    words::{cut, text},
+};
 use crate::{
     asks,
     error::{Result, refuse},
@@ -32,7 +35,7 @@ pub fn view(view: &View, asked: OwnParams) -> Result<Viewed> {
         return Ok(Viewed { agent_id: None, name: None, projects: vec![] });
     };
     let ward = |project: Project| Ward { id: project.id, name: project.name, path: project.path };
-    let projects = desk::projects(view)?.into_iter().map(ward).collect();
+    let projects = projects(view)?.into_iter().map(ward).collect();
     Ok(Viewed { agent_id: Some(profile.id), name: Some(profile.own.name), projects })
 }
 
@@ -42,7 +45,7 @@ pub fn list(view: &View, asked: ListParams) -> Result<Vec<Row>> {
     called(view, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
     let projects = match &asked.project {
         Some(name) => vec![project(view, name)?],
-        None => desk::projects(view)?,
+        None => projects(view)?,
     };
     let sql = "WHERE project = ?1 AND parent IS NULL AND archived = ?2 ORDER BY updated DESC";
     let mut found: Vec<Thread> = vec![];
@@ -55,11 +58,25 @@ pub fn list(view: &View, asked: ListParams) -> Result<Vec<Row>> {
     found.iter().map(|thread| row(view, thread)).collect()
 }
 
+/// The projects where the mochis work: those that are there, but for the drafts of their person.
+pub fn projects(db: &Db) -> Result<Vec<Project>> {
+    db.rows(
+        "WHERE NOT coalesce(data ->> 'archived', 0) AND coalesce(data ->> 'kind', '') <> 'drafts' ORDER BY rowid",
+        [],
+    )
+}
+
+/// Whether a mochi does in a conversation what its person would.
+pub fn leads(db: &Db, thread: &Thread) -> Result<bool> {
+    let is_other = thread.agent_session_id.is_some() || thread.parent_thread_id.is_some();
+    Ok(!is_other && projects(db)?.iter().any(|project| Some(project.id) == thread.project_id))
+}
+
 /// One of the projects, by its id or its name.
 fn project(db: &Db, asked: &str) -> Result<Project> {
     let asked = asked.trim();
     let is_it = |project: &Project| asked == project.id.as_str() || project.name.eq_ignore_ascii_case(asked);
-    match desk::projects(db)?.into_iter().find(is_it) {
+    match projects(db)?.into_iter().find(is_it) {
         Some(project) => Ok(project),
         None => refuse!("{asked:?} is no active project; boite projects lists them"),
     }
@@ -101,7 +118,7 @@ fn led(db: &Db, asked: &ReadParams) -> Result<(Mochi, Thread)> {
     refuse_elsewhere(asked.machine.as_ref())?;
     let mochi = called(db, Who { thread_id: Some(asked.thread_id), agent_id: None })?;
     match db.find::<Thread>(asked.target)? {
-        Some(thread) if desk::leads(db, &thread)? => Ok((mochi, thread)),
+        Some(thread) if leads(db, &thread)? => Ok((mochi, thread)),
         _ => refuse!("{} is not an accessible project conversation", asked.target),
     }
 }
@@ -116,20 +133,18 @@ pub fn read(view: &View, asked: ReadParams) -> Result<Detail> {
         thread: row(view, &thread)?,
         questions: asks::questions(view, Some(thread.id))?,
         permissions: asks::permissions(view, Some(thread.id))?,
-        last_answer: answer.map(|answer| desk::cut(&answer, LONGEST)),
+        last_answer: answer.map(|answer| cut(&answer, LONGEST)),
         wake: thread.wake,
     })
 }
 
 pub async fn act(ctx: Ctx, asked: ActParams) -> Result<Acted> {
     let (app, caller, client) = (ctx.app, ctx.caller, ctx.client);
-    let recovered = match asked.action {
-        Action::Recover => recover(ctx, &asked).await?,
-        Action::Archive | Action::Done | Action::Unarchive | Action::Stop | Action::Rename | Action::Move => None,
-    };
+    let recovered = if asked.action == Action::Recover { recover(ctx, &asked).await? } else { None };
     app.write_for(caller, Some(client), |tx| {
         let (mochi, thread) = led(tx, &asked.on)?;
-        if let Some(done) = recovered.map_or_else(|| change(tx, &thread, &asked), |done| Ok(Some(done)))? {
+        let done = if asked.action == Action::Recover { recovered } else { change(tx, &thread, &asked)? };
+        if let Some(done) = done {
             sign(tx, &mochi, &thread, &done, "")?;
         }
         Ok(Acted { thread: row(tx, &tx.get(thread.id)?)? })

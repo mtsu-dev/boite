@@ -3,9 +3,8 @@
 use super::{
     Mochi, called, desk,
     folder::{self, ARCHIVE, dated},
-    notes,
-    profile::text,
-    session,
+    notes, session,
+    words::{line, start, text},
 };
 use crate::{
     error::{Result, refuse},
@@ -69,21 +68,21 @@ fn about(path: &Path, name: &str, text: &str) -> Notebook {
 fn subject(name: &str, text: &str) -> String {
     let first = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
     let Some((_, title)) = notes::heading(first) else { return String::new() };
-    let is_name = |start: &str| start.to_lowercase().replace(['-', '_'], " ") == name.replace(['-', '_'], " ");
+    let is_name = |title: &str| title.to_lowercase().replace(['-', '_'], " ") == name.replace(['-', '_'], " ");
     let rest = match title.char_indices().nth(name.chars().count()).map(|(at, _)| title.split_at(at)) {
         None if is_name(title) => "",
-        Some((start, rest)) if is_name(start) && !rest.starts_with(char::is_alphanumeric) => rest,
+        Some((named, rest)) if is_name(named) && !rest.starts_with(char::is_alphanumeric) => rest,
         _ => title,
     };
     let rest = rest.trim_start_matches(|letter: char| !letter.is_alphanumeric());
-    rest.chars().take(ABOUT).collect()
+    start(rest, ABOUT)
 }
 
 /// The name a notebook has for what an agent typed: a file on any machine.
 pub fn named(typed: &str) -> Result<String> {
     const LETTERS: usize = 40;
     let words: String = typed.trim().nfc().flat_map(char::to_lowercase).collect();
-    let name = words.split_whitespace().collect::<Vec<_>>().join("-");
+    let name = line(&words).replace(' ', "-");
     let is_plain = name.chars().all(|letter| letter.is_alphanumeric() || "-_".contains(letter));
     if !is_plain || !name.starts_with(char::is_alphanumeric) || name.chars().count() > LETTERS {
         refuse!(
@@ -138,8 +137,7 @@ pub fn write(tx: &mut Tx, asked: WriteParams) -> Result<Written> {
 }
 
 fn begun(name: &str, about: Option<&str>) -> Result<String> {
-    let about =
-        text("about", about.unwrap_or_default(), ABOUT, false)?.split_whitespace().collect::<Vec<_>>().join(" ");
+    let about = line(&text("about", about.unwrap_or_default(), ABOUT, false)?);
     Ok(if about.is_empty() { format!("# {name}\n\n") } else { format!("# {name}: {about}\n\n") })
 }
 

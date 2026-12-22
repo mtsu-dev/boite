@@ -64,7 +64,7 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let mut core = Core::start(&folder).await;
     let (agent, _, mut events) = Client::connect(&core.url, &token, "boite").await.unwrap();
     let options = vec!["Blue".into(), "Red".into()];
-    let aside = AskParams { thread_id, text: "Which one?".into(), options, multiple: false };
+    let aside = AskParams { thread_id, text: "Which one?".into(), options, multiple: false, decision: None };
     let question_id = agent.call::<Ask>(&aside).await.unwrap().question_id;
 
     let said = QuestionAnswer { text: Some("yes".into()), ..QuestionAnswer::default() };

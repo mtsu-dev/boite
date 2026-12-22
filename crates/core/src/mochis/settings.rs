@@ -5,9 +5,8 @@
 //! mochi before its card is drawn, so that nobody is asked for what cannot be.
 
 use super::{
-    Mochi, all, alone, meant,
-    profile::{self, text},
-    route_named, routines, schedule,
+    Mochi, all, alone, meant, profile, route_named, routines, schedule,
+    words::{start, text},
 };
 use crate::{
     App, asks,
@@ -51,21 +50,7 @@ pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
             let own = models.iter().find(|model| model.current)?;
             Some(own.efforts.iter().map(|level| choice(level, level)).collect())
         }
-        Key::Name
-        | Key::Domain
-        | Key::Instructions
-        | Key::Avatar
-        | Key::AutoMemory
-        | Key::NightlyTidy
-        | Key::AddProjects
-        | Key::Subagents
-        | Key::DailyBudget
-        | Key::Notify
-        | Key::Watch
-        | Key::MorningBrief
-        | Key::Alone
-        | Key::Projects
-        | Key::EventWakes => None,
+        _ => None,
     };
     let settings = Key::ALL.map(|key| Setting { key, value: state.value(key), choices: choices(key) }).into();
     let Mochi { profile, .. } = state.mochi;
@@ -112,7 +97,7 @@ impl State {
             Key::Status => Draft { status: read_as(key, wanted)?, ..own },
             Key::Notify => Draft { notify: read_as(key, wanted)?, ..own },
             Key::Watch => Draft { watch_minutes: read_as(key, wanted)?, ..own },
-            Key::Alone => alone::with(own, read_as(key, wanted)?)?,
+            Key::Alone => alone::with(own, &read_as::<String>(key, wanted)?)?,
             Key::Model => return self.on(tx, route.unwrap_or(own.selection)),
             Key::Effort => Draft { selection: route.unwrap_or(own.selection.clone()), ..own },
             Key::MorningBrief => {
@@ -205,21 +190,18 @@ async fn route(app: &'static App, mochi: &Mochi, key: Key, wanted: &Value) -> Re
         return Ok(None);
     }
     let own = mochi.profile.own.selection.clone();
-    let wanted = read_as::<Option<String>>(key, wanted.clone())?;
-    let wanted = wanted.map(|wanted| wanted.trim().to_string()).filter(|wanted| !wanted.is_empty());
-    let thread = app.read(|view| view.get::<Thread>(mochi.thread()))?;
-    let Some(wanted) = wanted else {
-        if key == Key::Model {
-            refuse!("model: expected a model id");
-        }
-        return Ok(Some(Selection { effort: None, ..own }));
+    let wanted = read_as::<Option<String>>(key, wanted.clone())?.unwrap_or_default().trim().to_string();
+    let (model, effort) = match (key, wanted.is_empty()) {
+        (Key::Model, true) => refuse!("model: expected a model id"),
+        (Key::Model, false) => (Some(wanted), None),
+        (_, true) => return Ok(Some(Selection { effort: None, ..own })),
+        (_, false) => (None, Some(wanted)),
     };
-    let (model, effort) = if key == Key::Model { (Some(wanted), None) } else { (None, Some(wanted)) };
-    let chosen = team::choose_for(app, &thread, model, effort, None).await?;
+    let thread = app.read(|view| view.get::<Thread>(mochi.thread()))?;
+    let chosen = profile::on(team::choose_for(app, &thread, model, effort, None).await?, own.permission_mode);
     // A level that another model does not have is left when the choice is checked.
-    let effort = if key == Key::Model { own.effort.clone() } else { chosen.effort };
-    let (provider_id, account_id, model) = (chosen.provider_id, chosen.account_id, chosen.model);
-    Ok(Some(Selection { provider_id, account_id, model, effort, ..own }))
+    let effort = if key == Key::Model { own.effort } else { chosen.effort };
+    Ok(Some(Selection { effort, ..chosen }))
 }
 
 pub async fn request(ctx: Ctx, asked: RequestParams) -> Result<Requested> {
@@ -336,9 +318,6 @@ pub fn outcome(tx: &mut Tx, thread: ThreadId, ask: &Ask, answer: &QuestionAnswer
 /// The instructions of a mochi may be long, and its agent knows what it asked.
 fn capped(value: String) -> String {
     const MOST: usize = 200;
-    let length = value.chars().count();
-    if length <= MOST {
-        return value;
-    }
-    format!("{}... ({length} characters)", value.chars().take(MOST).collect::<String>())
+    let long = value.chars().count();
+    if long <= MOST { value } else { format!("{}... ({long} characters)", start(&value, MOST)) }
 }

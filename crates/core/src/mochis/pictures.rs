@@ -1,11 +1,12 @@
 //! The pictures that mochis wear, each a file named after its bytes. A robot needs none.
 
-use super::{all, folder::hex, meant, profile};
+use super::{all, meant, profile};
 use crate::{
     App, disk,
     error::{Error, Result, refuse},
     router::Ctx,
     store::Tx,
+    token::hash,
 };
 use api::mochis::{Picture, PictureData, Profile, PutPictureParams, SetAvatarParams};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -43,7 +44,7 @@ pub async fn put(ctx: Ctx, asked: PutPictureParams) -> Result<Picture> {
         refuse!("dataUrl: the bytes are not a {kind} image");
     }
     forget_unworn(ctx.app)?;
-    let id = hex(&bytes)[..16].to_string();
+    let id = hash(&bytes)[..16].to_string();
     disk::write_whole(&folder(ctx.app).join(format!("{id}.{extension}")), bytes)?;
     Ok(Picture { avatar: format!("img:{id}") })
 }

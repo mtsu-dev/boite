@@ -17,7 +17,8 @@ use api::{
         Configure, Entrust, GetBrain, GetConfig, MochiParams, Notify, PutOnDesk, SetGrants, SetLimits, SetRoot, Tell,
         Who,
     },
-    questions::{Answer, Asked, Question},
+    panel::Requested,
+    questions::{Answer, Asked, OpenPage, Question},
     residents::{Act, View},
     routines,
     threads::{Snooze, Subscribe, ThreadParams},
@@ -317,5 +318,52 @@ async fn its_desk_tells_it_what_fails_and_what_waits_for_a_person() {
     ask::<api::pulls::Linked>(&core, refresh).await;
     let merged = "SELECT count(*) FROM facts WHERE key LIKE 'pull:%' AND text LIKE 'Pull request #1%was merged%'";
     assert_eq!(count(&folder, merged), 1);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_go_is_good_once_for_the_lines_of_its_card() {
+    let folder = Folder::new();
+    let mut core = alone(&folder).await;
+    let (_, thread) = born(&mut core, &folder, "Pixel").await;
+    let other = core.thread(&folder).await.id;
+    let publish = "ask Publish? site:ink.dev --decide --not-done mail".to_string();
+    let card = raised(&mut core, thread, &format!("{publish} --review https://ink.dev/")).await;
+    let decision = json!({ "lines": ["site:ink.dev"], "notDone": "mail",
+        "review": { "kind": "browser", "url": "https://ink.dev/" } });
+    assert_eq!((&*card.text, json!(card.decision)), ("Publish?", decision));
+    let read = json!(core.messages(thread).await);
+    assert!(read.to_string().contains("\"notDone\":\"mail\""), "{read}");
+    for thread_id in [thread, other] {
+        core.call::<Subscribe>(ThreadParams { thread_id }).await;
+    }
+    let about = json!({ "threadId": thread, "questionId": card.id });
+    ask::<OpenPage>(&core, about).await;
+    let shown = core.hear::<Requested>(|_| true).await;
+    assert_eq!(json!(shown.surface)["url"], "https://ink.dev/");
+
+    // It is a mochi's, for its owner, and not asked twice at a time.
+    let said = run(&mut core, thread, &[publish.clone(), "ask list".into()]).await;
+    for expected in ["this same card is still open", "goes: site:ink.dev", "only the owner answers it"] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
+    let said = run(&mut core, other, &[publish.clone()]).await;
+    assert!(said.contains("a decision card is a mochi's"), "{said}");
+    let words = json!({ "threadId": thread, "questionId": card.id, "optionIds": [], "text": "Go" });
+    assert!(refused::<Answer>(&core, words).await.message.contains("Go or Not yet"));
+
+    // The same waits for a day after a Not yet. What changed may be asked, and a Go lets it propose to do it alone.
+    choose(&core, thread, card.id, "later").await;
+    let told = next(&mut core, thread).await;
+    assert!(told.contains("nothing goes"), "{told}");
+    let said = run(&mut core, thread, &[publish.clone()]).await;
+    assert!(said.contains("the user answered Not yet to this same card"), "{said}");
+    let alone = json!({ "threadId": thread, "key": "alone", "value": "publish the site", "reason": "Why." });
+    refused::<Request>(&core, alone.clone()).await;
+    let card = raised(&mut core, thread, &publish.replace("ink.dev", "ink.test")).await;
+    choose(&core, thread, card.id, "go").await;
+    let told = next(&mut core, thread).await;
+    assert!(told.contains("once, for exactly the lines of this card"), "{told}");
+    ask::<Request>(&core, alone).await;
     core.stop().await;
 }

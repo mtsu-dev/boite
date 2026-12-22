@@ -2,7 +2,7 @@
 //!
 //! The conversation goes on for its person. Only the agent begins again, with who it is and one note from before.
 
-use super::{Mochi, called, profile::text, told, wakes};
+use super::{Mochi, called, kept::Kept, told, wakes, words::text};
 use crate::{
     Caller,
     error::{Result, refuse},
@@ -32,7 +32,7 @@ pub enum By {
     User,
 }
 
-/// The document `session/<conversation>`.
+/// The sessions of a conversation.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Sessions {
@@ -52,8 +52,8 @@ struct Asked {
     note: Option<String>,
 }
 
-fn sessions(db: &Db, thread: ThreadId) -> Result<Sessions> {
-    db.document(&format!("session/{thread}"))
+impl Kept for Sessions {
+    const NAME: &'static str = "session";
 }
 
 pub fn ask(tx: &mut Tx, asked: NewSessionParams) -> Result<NewSessionAnswer> {
@@ -62,7 +62,7 @@ pub fn ask(tx: &mut Tx, asked: NewSessionParams) -> Result<NewSessionAnswer> {
     let by = if matches!(tx.caller, Caller::Agent(_)) { By::Mochi } else { By::User };
     let note = asked.note.map(|note| text("agents.session.new.note", &note, 4_000, false)).transpose()?;
     let asked = Asked { by, note: note.filter(|note| !note.is_empty()) };
-    let sessions = sessions(tx, thread_id)?;
+    let sessions = Sessions::of(tx, thread_id)?;
     if by == By::Mochi
         && let Some((By::Mochi, last)) = sessions.began
         && now - last < GAP
@@ -74,7 +74,7 @@ pub fn ask(tx: &mut Tx, asked: NewSessionParams) -> Result<NewSessionAnswer> {
         );
     }
     let is_busy = threads::is_busy(tx, thread_id)?;
-    tx.put_document(&format!("session/{thread_id}"), &Sessions { asked: Some(asked), ..sessions })?;
+    Sessions { asked: Some(asked), ..sessions }.put(tx, thread_id)?;
     if !is_busy {
         apply(tx, &mochi)?;
     }
@@ -85,7 +85,7 @@ pub fn ask(tx: &mut Tx, asked: NewSessionParams) -> Result<NewSessionAnswer> {
 /// Begins the session that was asked for, if there is one.
 pub fn apply(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     let (thread_id, now) = (mochi.thread(), tx.now);
-    let Some(Asked { by, note }) = sessions(tx, thread_id)?.asked else { return Ok(()) };
+    let Some(Asked { by, note }) = Sessions::of(tx, thread_id)?.asked else { return Ok(()) };
     let notice = note.as_ref().map_or(json!({ "by": by }), |note| json!({ "by": by, "note": note }));
     let more = [("newConversation".to_string(), notice)].into_iter().collect();
     wakes::remark(tx, thread_id, Text { text: SAID.into(), more, ..Text::default() })?;
@@ -95,8 +95,7 @@ pub fn apply(tx: &mut Tx, mochi: &Mochi) -> Result<()> {
     })?;
     turns::review(tx, thread_id);
     told::begin_again(tx, thread_id, handoff(by, note.as_deref()))?;
-    let sessions = Sessions { began: Some((by, now)), ..Sessions::default() };
-    tx.put_document(&format!("session/{thread_id}"), &sessions)
+    Sessions { began: Some((by, now)), ..Sessions::default() }.put(tx, thread_id)
 }
 
 /// What the new session reads once of the one before.
@@ -113,19 +112,18 @@ fn handoff(by: By, note: Option<&str>) -> String {
 
 /// A session that was made shorter knows less of who it is.
 pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let sessions = sessions(tx, thread)?;
-    let (compactions, compacted) = (sessions.compactions + 1, Some(tx.now));
-    tx.put_document(&format!("session/{thread}"), &Sessions { compactions, compacted, ..sessions })
+    let sessions = Sessions::of(tx, thread)?;
+    Sessions { compactions: sessions.compactions + 1, compacted: Some(tx.now), ..sessions }.put(tx, thread)
 }
 
 /// Since when its agent knows all that was said, if that is not the beginning.
 pub fn since(db: &Db, thread: ThreadId) -> Result<Option<Time>> {
-    let Sessions { began, compacted, .. } = sessions(db, thread)?;
+    let Sessions { began, compacted, .. } = Sessions::of(db, thread)?;
     Ok(began.map(|(_, at)| at).max(compacted))
 }
 
 pub fn is_long(db: &Db, thread: ThreadId) -> Result<Option<String>> {
-    let Sessions { compactions, began, .. } = sessions(db, thread)?;
+    let Sessions { compactions, began, .. } = Sessions::of(db, thread)?;
     if compactions < LONG {
         return Ok(None);
     }

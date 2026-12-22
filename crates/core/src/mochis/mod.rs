@@ -13,9 +13,12 @@ mod apart;
 mod cards;
 mod checks;
 mod copies;
+mod decisions;
 mod desk;
+mod facts;
 mod folder;
 mod followed;
+mod kept;
 mod memory;
 mod notebooks;
 mod notes;
@@ -25,6 +28,7 @@ mod pictures;
 mod profile;
 mod quotes;
 pub mod remote;
+mod report;
 mod resident;
 mod rewrite;
 mod routines;
@@ -33,13 +37,16 @@ mod schedule;
 mod session;
 mod settings;
 mod shelf;
+mod task;
 mod tidy;
 mod told;
 mod view;
 mod wakes;
+mod words;
 
 pub use alone::said_go;
 pub use cards::declined;
+pub use decisions::{ask as decide, decided};
 pub use desk::{answered, asked, began, pull_moved, silence, wants_permission};
 pub use pass::{GUIDE as PASS, ended as pass_ended, late, refuse_call};
 pub use profile::{check_pick, may_run};
@@ -152,7 +159,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Note>(folder::note);
     routes.write::<PutOnDesk>(desk::watch);
     routes.write::<Entrust>(desk::entrust);
-    routes.write::<Tell>(wakes::from_outside);
+    routes.write::<Tell>(facts::from_outside);
     remote::routes(routes);
     routes.write::<routine::Save>(routines::save);
     routes.write::<routine::Remove>(routines::remove);
@@ -226,7 +233,7 @@ pub fn reached(tx: &mut Tx, from: ThreadId, to: &Thread, how: Origin) -> Result<
 
 /// Whether one conversation is that of a mochi, which leads the other, whatever that one allows to agents.
 pub fn leads(db: &Db, from: ThreadId, to: &Thread) -> Result<bool> {
-    Ok(of_thread(db, from)?.is_some() && desk::leads(db, to)?)
+    Ok(of_thread(db, from)?.is_some() && resident::leads(db, to)?)
 }
 
 /// The mochi that lives in a conversation.

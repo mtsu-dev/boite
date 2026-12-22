@@ -9,7 +9,7 @@ use super::{
     Mochi, apart,
     copies::{self, Files},
     memory,
-    quotes::Said as Message,
+    quotes::Said,
     tidy,
 };
 use crate::{
@@ -40,9 +40,9 @@ pub enum Purpose {
     /// A routine, away from the conversation of its mochi.
     Routine(RoutineId),
     /// The memory learns from what was `said`. The `first` answer was too long.
-    Memory { said: Vec<Message>, first: Option<String> },
+    Memory { said: Vec<Said>, first: Option<String> },
     /// The memory is put in order after a day, until then.
-    Tidy { said: Vec<Message>, until: Time },
+    Tidy { said: Vec<Said>, until: Time },
 }
 
 /// One that runs. The row leaves as it ends.
@@ -73,7 +73,7 @@ impl Row for Pass {
 }
 
 /// How one ended.
-pub enum Said {
+pub enum End {
     Answer(String),
     Failed(String),
     /// A person stopped it, or the mochi whose it is.
@@ -93,6 +93,14 @@ impl Purpose {
     /// Whether it works as its mochi does, with all of its tools. Another is a question and its answer.
     pub fn acts(&self) -> bool {
         matches!(self, Self::Routine(_))
+    }
+
+    /// What one over a memory reads.
+    pub fn said(&self) -> &[Said] {
+        match self {
+            Self::Routine(_) => &[],
+            Self::Memory { said, .. } | Self::Tidy { said, .. } => said,
+        }
     }
 }
 
@@ -130,15 +138,15 @@ pub fn bare(tx: &Tx, mochi: &Mochi) -> Result<team::Ready> {
     Ok(team::Ready::beside(&parent, runs_on, has_none.then_some(bare), mode))
 }
 
-/// Starts one: `title` is that of its conversation, `label` what a person sees of its `prompt`.
+/// Starts one. Its conversation has a title, and a person sees a label in the place of its `prompt`.
 pub fn begin(
     tx: &mut Tx,
     mochi: &Mochi,
     purpose: Purpose,
     files: Files,
     ready: team::Ready,
-    title: String,
-    (label, prompt): (String, String),
+    (title, label): (String, String),
+    prompt: String,
 ) -> Result<Turn> {
     let parent = tx.get::<Thread>(mochi.thread())?;
     let child = team::born(tx, &parent, ready, title, label.clone(), team::For::Pass)?;
@@ -155,12 +163,17 @@ pub fn of(db: &Db, mochi: MochiId) -> Result<Vec<Pass>> {
     db.rows("WHERE mochi = ?1 ORDER BY rowid", [mochi])
 }
 
+/// Whether one runs that writes the memory of a mochi.
+pub fn writes(db: &Db, mochi: MochiId) -> Result<bool> {
+    Ok(of(db, mochi)?.iter().any(|pass| !pass.purpose.acts()))
+}
+
 pub fn shown(passes: &[Pass]) -> Vec<Apart> {
-    let shown = passes.iter().map(|pass| match pass.purpose {
+    let shown = passes.iter().filter_map(|pass| match pass.purpose {
         Purpose::Routine(routine_id) => Some(Apart { thread_id: pass.thread, routine_id, started_at: pass.at }),
-        Purpose::Memory { .. } | Purpose::Tidy { .. } => None,
+        _ => None,
     });
-    shown.flatten().collect()
+    shown.collect()
 }
 
 /// The conversation as whose agent one reads: that of its mochi, while it runs. Any other is itself.
@@ -222,32 +235,32 @@ pub fn refuse_call(db: &Db, from: ThreadId, method: &str) -> Result<()> {
 /// The turn of one is over, and nothing more comes.
 pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let Some(pass) = tx.find::<Pass>(turn.thread_id)? else { return Ok(()) };
-    let said = match turn.status {
-        TurnStatus::Stopped => Said::Stopped,
+    let end = match turn.status {
+        TurnStatus::Stopped => End::Stopped,
         TurnStatus::Done => match messages::answer(tx, turn.id)? {
-            Some(answer) => Said::Answer(answer),
-            None => Said::Failed("The pass ended with no answer.".into()),
+            Some(answer) => End::Answer(answer),
+            None => End::Failed("The pass ended with no answer.".into()),
         },
         TurnStatus::Error | TurnStatus::Queued | TurnStatus::Running => {
-            Said::Failed(turn.error.clone().unwrap_or_else(|| "The pass failed.".into()))
+            End::Failed(turn.error.clone().unwrap_or_else(|| "The pass failed.".into()))
         }
     };
-    if let Said::Answer(answer) = &said
+    if let End::Answer(answer) = &end
         && memory::shortens(tx, &tx.get::<Mochi>(pass.mochi)?, &pass, answer)?
     {
         return turns::pump(tx, pass.thread);
     }
-    over(tx, &pass, said)
+    over(tx, &pass, end)
 }
 
 /// It took too long.
 pub fn late(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let Some(pass) = tx.find::<Pass>(thread)? else { return Ok(()) };
     let minutes = pass.purpose.limit().as_secs() / 60;
-    over(tx, &pass, Said::Failed(format!("The pass ran past {minutes} minutes and was stopped.")))
+    over(tx, &pass, End::Failed(format!("The pass ran past {minutes} minutes and was stopped.")))
 }
 
-fn over(tx: &mut Tx, pass: &Pass, said: Said) -> Result<()> {
+fn over(tx: &mut Tx, pass: &Pass, end: End) -> Result<()> {
     // First: putting its conversation away stops what still runs there, which would come back here.
     tx.remove::<Pass>(pass.thread)?;
     tx.mochis_changed();
@@ -255,9 +268,9 @@ fn over(tx: &mut Tx, pass: &Pass, said: Said) -> Result<()> {
     threads::archive(tx, ArchiveParams { thread_id: pass.thread, archived: Some(true), only_if_idle: false })?;
     let mochi = tx.get::<Mochi>(pass.mochi)?;
     match &pass.purpose {
-        Purpose::Routine(routine) => return apart::ended(tx, &mochi, pass, *routine, said),
-        Purpose::Memory { said: read, first } => memory::ended(tx, &mochi, pass, read, first.as_deref(), said)?,
-        Purpose::Tidy { said: read, until } => tidy::ended(tx, &mochi, pass, read, *until, said)?,
+        Purpose::Routine(routine) => return apart::ended(tx, &mochi, pass, *routine, end),
+        Purpose::Memory { .. } => memory::ended(tx, &mochi, pass, end)?,
+        Purpose::Tidy { until, .. } => tidy::ended(tx, &mochi, pass, *until, end)?,
     }
     // What was said meanwhile, and the nights of the other mochis.
     memory::resume(tx, &mochi)?;

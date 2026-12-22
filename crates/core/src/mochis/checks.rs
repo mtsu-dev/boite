@@ -1,11 +1,12 @@
 //! The check of a routine: a command that prints what there is to wake for, and nothing when all is as before.
 
-use super::{Mochi, folder::hex, routines};
+use super::{Mochi, routines, words::capped};
 use crate::{
     App,
     errand::{Errand, Said},
     error::{Result, log},
     terminals,
+    token::hash,
 };
 use api::{RoutineId, routines::Routine, threads::Thread};
 use host::Spec;
@@ -27,14 +28,9 @@ pub struct Found {
 
 impl Found {
     fn new(text: &str, failed: bool) -> Self {
-        let text = text.trim();
-        let left = text.chars().count().saturating_sub(TOLD);
-        let mut told: String = text.chars().take(TOLD).collect();
-        if left > 0 {
-            told += &format!("\n[cut: {left} more characters]");
-        }
-        let print = (!told.is_empty()).then(|| hex(told.as_bytes())[..32].into());
-        Self { text: told, failed, print }
+        let text = capped(text.trim(), TOLD, "");
+        let print = (!text.is_empty()).then(|| hash(&text)[..32].into());
+        Self { text, failed, print }
     }
 }
 

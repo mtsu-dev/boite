@@ -1,6 +1,6 @@
 //! What each run of a routine apart left for the next: `runs/<routine>/<time>.md`, in the folder of its mochi.
 
-use super::{Mochi, called, folder, routines};
+use super::{Mochi, called, folder, routines, words::capped};
 use crate::{
     disk,
     error::Result,
@@ -58,10 +58,7 @@ pub fn write(tx: &Tx, mochi: &Mochi, routine: RoutineId, text: &str) -> Result<P
     let name = |at: Time| at.iso().replace('T', "-").replace([':', 'Z'], "") + ".md";
     let free = (0..).map(|later| place.join(name(tx.now + Duration::from_secs(later)))).find(|path| !path.exists());
     let path = free.unwrap_or(place);
-    let long = text.chars().count() > LONGEST;
-    let cut = || text.chars().take(LONGEST - 40).collect::<String>();
-    let text = if long { format!("{}\n\n[Cut at {LONGEST} characters.]\n", cut().trim_end()) } else { text.into() };
-    disk::write_whole(&path, text)?;
+    disk::write_whole(&path, capped(text, LONGEST, ""))?;
     for (nth, run) in of(&mochi.brain, routine).iter().enumerate().skip(1) {
         if nth >= MOST || tx.now - run.at > KEPT {
             fs::remove_file(&run.path)?;

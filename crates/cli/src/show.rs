@@ -27,7 +27,7 @@ pub async fn file(boite: Boite) -> Result<Said> {
 }
 
 /// `src/main.rs:12` is a line of a file.
-fn at_line(word: &str) -> (&str, Option<u32>) {
+pub fn at_line(word: &str) -> (&str, Option<u32>) {
     match word.rsplit_once(':').and_then(|(path, line)| Some((path, line.parse().ok()?))) {
         Some((path, line)) if !path.is_empty() => (path, Some(line)),
         _ => (word, None),
