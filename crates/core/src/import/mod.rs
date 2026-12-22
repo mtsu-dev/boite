@@ -61,19 +61,20 @@ const PROJECT_ROWS: &str = "
       'category', (SELECT value ->> ('$.placed.' || projects.id) FROM settings WHERE key = 'project-categories'))
     FROM projects WHERE removed_at IS NULL ORDER BY rowid";
 
-/// Those of a council are part of something else, which does not come in yet.
 const THREAD_IDS: &str = "
     SELECT threads.id FROM threads LEFT JOIN projects ON projects.id = project_id
     WHERE removed_at IS NULL AND threads.id NOT IN (SELECT thread_id FROM thread_deletions)
-      AND team_id IS NULL AND debate_id IS NULL AND NOT coalesce(incognito, 0)
+      AND team_id IS NULL AND NOT coalesce(incognito, 0)
       AND (agent_session_id IS NULL OR agent_session_id IN (
         SELECT sessions.id FROM agent_entities AS sessions JOIN agent_entities AS profiles
           ON profiles.kind = 'profile' AND profiles.id = sessions.data ->> 'agentId'
         WHERE sessions.kind = 'session' AND profiles.data ->> 'builtin' IS NULL))
     ORDER BY agent_session_id IS NULL, updated_at DESC";
 
+/// The salon of a council is a child here, of the conversation that started it.
 const THREAD_ROW: &str = "
-    SELECT json_object('id', id, 'projectId', project_id, 'parentThreadId', parent_thread_id,
+    SELECT json_object('id', id, 'projectId', project_id, 'councilId', debate_id, 'parentThreadId',
+      coalesce(parent_thread_id, (SELECT parent_thread_id FROM debates WHERE debates.id = debate_id)),
       'forkOrigin', json(fork_origin), 'title', title, 'titleSource', title_source,
       'agentSessionId', agent_session_id, 'providerId', provider_id,
       'accountId', account_id, 'model', model, 'effort', effort, 'speed', speed, 'permissionMode', permission_mode,

@@ -151,15 +151,15 @@ at the next start with `--import`. What cannot be read stays there, and the log
 says what and how many.
 
 - What comes: conversations with their turns, messages, files, pull requests
-  and drafts, mochis, teams with their tasks and letters, workflows, goals and
-  loops, to-dos, incidents, settings, the agents a person described, the
+  and drafts, mochis, teams with their tasks and letters, workflows, councils
+  with what was said in them, goals and loops, to-dos, incidents, settings, the agents a person described, the
   devices that were let in, and what was spent, in deleted conversations too.
-- Nothing starts by itself. A turn or a workflow that ran there is stopped
-  here, a goal or a loop is paused, the routines of a mochi are off, queued
+- Nothing starts by itself. A turn, a workflow or a round of a council that
+  ran there is stopped here, a goal or a loop is paused, the routines of a mochi are off, queued
   prompts wait for a person, and a letter that was on its way has expired.
 - What opens the machine to others, shares something or updates what both have
   stays off (`HELD`), and the log names it.
-- What does not come: deleted conversations, councils, the letters of agents
+- What does not come: deleted conversations, the letters of agents
   outside a team, watches of pull requests, the group of machines, contacts,
   where a device gets its notifications, and incognito conversations.
 

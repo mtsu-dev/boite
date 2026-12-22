@@ -1,9 +1,9 @@
 //! What the old journal keeps beside a conversation: what was being written in it, what it goes on with by itself, its
-//! team, and the workflows it ran.
+//! team, and the workflows and councils it ran.
 
 use super::{Old, is_due, mark};
 use crate::{
-    attachments, drafts,
+    attachments, council, drafts,
     error::{Error, Result},
     goals, letters,
     mochis::{self, Former},
@@ -12,15 +12,23 @@ use crate::{
     team, workflows,
 };
 use api::{
-    ThreadId, activity::Activity, composer::Record, letters::Letter, messages::Attachment, pulls::LinkedPullRequest,
-    team::Config, threads::Thread, workflows::Run,
+    ThreadId,
+    activity::Activity,
+    composer::Record,
+    council::{Council, Post},
+    letters::Letter,
+    messages::Attachment,
+    pulls::LinkedPullRequest,
+    team::Config,
+    threads::Thread,
+    workflows::Run,
 };
 use std::fmt::Display;
 
 /// Why something is over, or waits: the old Boite may still be at it.
 const LEFT: &str = "This was under way in the Boite before this one, which may have gone on with it.";
 
-/// What a child was asked, for which step, and what its worktree had that was new.
+/// What a child was asked, for which step or council, and what its worktree had that was new.
 const GIVEN: &str = "
     SELECT json_object('task', task, 'profile_id', profile_id,
       'step', json((SELECT json_object('run', run_id, 'key', step_key) FROM workflow_steps
@@ -28,7 +36,9 @@ const GIVEN: &str = "
       'left', json((SELECT json_object('commits', coalesce(value ->> 'commits', 0),
           'dirty', json(iif(value ->> 'dirty', 'true', 'false')), 'error', value ->> 'error')
         FROM settings WHERE key = 'delegation-worktree:' || thread_id)))
-    FROM delegated_agents WHERE thread_id = ?1";
+    FROM delegated_agents WHERE thread_id = ?1
+    UNION ALL SELECT json_object('task', data ->> 'request', 'profile_id', '', 'council', debate_id)
+    FROM debate_children JOIN debates ON id = debate_id WHERE thread_id = ?1";
 
 /// Nobody can say whether an uncertain letter was read, so it is not read again. One that was still on its way may yet
 /// arrive over there.
@@ -40,6 +50,14 @@ const LETTERS: &str = "
 
 const RUNS: &str = "SELECT data FROM workflow_runs WHERE root_id = ?1 ORDER BY rowid";
 
+const COUNCILS: &str = "SELECT data FROM debates WHERE parent_thread_id = ?1 ORDER BY created_at, rowid";
+
+/// What was said in their salons.
+const POSTS: &str = "
+    SELECT json_object('id', debate_posts.id, 'councilId', debate_id, 'seq', seq, 'round', round, 'author', author,
+      'text', text, 'to', to_id, 'inReplyTo', in_reply_to, 'createdAt', debate_posts.created_at)
+    FROM debate_posts JOIN debates ON debates.id = debate_id WHERE parent_thread_id = ?1 ORDER BY debate_id, seq";
+
 pub struct Beside {
     mochi: Option<Former>,
     links: Vec<LinkedPullRequest>,
@@ -48,6 +66,8 @@ pub struct Beside {
     given: Option<team::Given>,
     letters: Vec<Letter>,
     runs: Vec<Run>,
+    councils: Vec<Council>,
+    posts: Vec<Post>,
 }
 
 impl Old {
@@ -61,6 +81,8 @@ impl Old {
             given: self.beside(format!("the task of {id}"), GIVEN, [id])?.pop(),
             letters: self.beside(format!("a letter of {id}"), LETTERS, (id, LEFT))?,
             runs: self.beside(format!("a workflow of {id}"), RUNS, [id])?,
+            councils: self.beside(format!("a council of {id}"), COUNCILS, [id])?,
+            posts: self.beside(format!("a word of a council of {id}"), POSTS, [id])?,
         })
     }
 
@@ -111,6 +133,7 @@ impl Beside {
         self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, LEFT))?;
         team::take_over(tx, id, self.config, self.given)?;
         self.letters.iter().try_for_each(|letter| letters::take_over(tx, letter))?;
-        self.runs.into_iter().try_for_each(|run| workflows::take_over(tx, run, LEFT))
+        self.runs.into_iter().try_for_each(|run| workflows::take_over(tx, run, LEFT))?;
+        self.councils.into_iter().try_for_each(|council| council::take_over(tx, council, &self.posts, LEFT))
     }
 }

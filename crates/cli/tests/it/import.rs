@@ -10,7 +10,7 @@ use api::{
     attachments::Read,
     composer::{self, Key, Section},
     core::Principal,
-    devices, incidents,
+    council, devices, incidents,
     letters::LetterStatus,
     messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
     mochis, projects,
@@ -51,6 +51,9 @@ const TABLES: &str = "
     CREATE TABLE delegation_messages (id TEXT PRIMARY KEY, root_id, status, created_at, data);
     CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, root_id, data);
     CREATE TABLE workflow_steps (thread_id TEXT PRIMARY KEY, run_id, step_key);
+    CREATE TABLE debates (id TEXT PRIMARY KEY, parent_thread_id, data, created_at);
+    CREATE TABLE debate_posts (debate_id, seq, id TEXT UNIQUE, round, author, text, to_id, in_reply_to, created_at);
+    CREATE TABLE debate_children (thread_id TEXT PRIMARY KEY, debate_id);
     CREATE TABLE composer_records (section, id, revision, updated_at, value, PRIMARY KEY (section, id));
     CREATE TABLE composer_assets (id TEXT PRIMARY KEY, attachment);
     CREATE TABLE removed_turn_usage (finished_at, provider_id, model, usage);
@@ -381,6 +384,54 @@ async fn a_phone_and_what_a_person_chose_come_too() {
     let next = before.thread(2, 1);
     let core = before.taken_over(&folder, next).await;
     assert_eq!(core.call::<devices::List>(Empty {}).await.len(), 1, "one that was sent away here stays away");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_council_comes_in_with_what_was_said_and_its_round_is_over() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let (parent, member) = (before.thread(1, 900), before.thread(2, 800));
+    before.set(member, &format!("parent_thread_id = '{parent}'"));
+    let convene = |id: &str, number, status: &str| {
+        let salon = before.thread(number, 700);
+        before.set(salon, &format!("debate_id = '{id}'"));
+        let seat = json!({ "id": "p1", "name": "One", "handle": "One", "providerId": "echo", "model": "default",
+            "effort": null, "threadId": member, "readOnly": "native", "absent": [], "pending": status == "running",
+            "scores": [8.5] });
+        let whole = json!({ "id": id, "request": "Is it good?", "parentThreadId": parent, "salonThreadId": salon,
+            "round": 1, "roundsDone": 1, "status": status, "members": [seat], "timeoutMinutes": 30, "note": null,
+            "delivered": status != "running", "roundDeadline": 1, "warnings": [], "createdAt": number, "updatedAt": 1,
+            "finishedAt": null, "version": 7, "internal": { "options": {} } });
+        let sql = "INSERT INTO debates VALUES (?1, ?2, ?3, ?4)";
+        before.db.execute(sql, params![id, parent.to_string(), whole.to_string(), number]).unwrap();
+        for (seq, author) in [(1, "p1"), (2, "owner")] {
+            let sql = "INSERT INTO debate_posts VALUES (?1, ?2, ?1 || ?2, 1, ?3, 'said', NULL, NULL, 1)";
+            before.db.execute(sql, params![id, seq, author]).unwrap();
+        }
+        salon
+    };
+    let (open, cut) = ("cnl_00000000000000000001", "cnl_00000000000000000002");
+    convene(open, 3, "waiting");
+    let last = convene(cut, 4, "running");
+    before.db.execute("INSERT INTO debate_children VALUES (?1, ?2)", params![member.to_string(), cut]).unwrap();
+
+    before.taken_over(&folder, last).await.stop().await;
+    before.set(parent, "updated_at = updated_at + 1000");
+    let last = before.thread(5, 1);
+    let core = before.taken_over(&folder, last).await;
+    let get = |id: &str| core.call::<council::Get>(council::CouncilParams { council_id: id.into() });
+    let (open, cut) = (get(open).await, get(cut).await);
+    assert_eq!(open.council.status, council::Status::Waiting, "its members can be asked again");
+    assert_eq!(open.posts.iter().map(|post| (post.seq, &*post.author)).collect::<Vec<_>>(), [(1, "p1"), (2, "owner")]);
+    assert_eq!((cut.council.status, cut.council.members[0].pending), (council::Status::Stopped, false));
+    assert_eq!((cut.posts.len(), &*cut.posts[2].author), (3, "system"), "it says why, once");
+
+    let threads = core.threads().await;
+    let salon = threads.iter().find(|thread| thread.id == cut.council.salon_thread_id).unwrap();
+    assert_eq!((salon.council_id, salon.parent_thread_id), (Some(cut.council.id), Some(parent)));
+    let team = core.call::<team::Get>(team::GetParams { thread_id: parent }).await;
+    assert!(team.agents.is_empty(), "who sits on a council is on the council's own page");
     core.stop().await;
 }
 

@@ -261,6 +261,20 @@ fn stop(tx: &mut Tx, mut council: Council, why: &str) -> Result<Council> {
     perform(tx, &mut council, acts, None)
 }
 
+/// Takes over a council of the core before this one, with its own among `said`. No round of it goes on here.
+pub fn take_over(tx: &mut Tx, mut council: Council, said: &[Post], why: &str) -> Result<()> {
+    tx.execute("DELETE FROM posts WHERE council = ?1", [council.id])?;
+    for one in said.iter().filter(|one| one.council_id == council.id) {
+        post(tx, one.clone())?;
+    }
+    if council.status == Status::Running {
+        advance::stop(&mut council, why, tx.now);
+        post(tx, blank(tx, &council, SYSTEM, why.into()))?;
+    }
+    council.delivered = true;
+    tx.put(&council)
+}
+
 fn find(db: &Db, id: &str) -> Result<Council> {
     let found = id.parse::<CouncilId>().ok().map(|id| db.find::<Council>(id)).transpose()?.flatten();
     found.ok_or_else(|| Error::NotFound(format!("council {id} not found; boite delegate list shows those of a thread")))
