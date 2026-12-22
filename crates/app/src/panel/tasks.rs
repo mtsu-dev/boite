@@ -208,10 +208,10 @@ fn watched(rows: &mut Rows, view: &View, thread_id: ThreadId, watch: &PullReques
     let failing = checks.as_ref().is_some_and(|checks| checks.failed > 0);
     let conflict = watch.seen.as_ref().filter(|seen| seen.conflicting).map(|seen| words.conflict(&seen.base));
     let checks = checks.map(|checks| words.checks_of(checks.total, checks.running, checks.failed));
-    let (mark, ink) = if failing { (icon::PULL_FAILING, theme.danger) } else { (icon::PULL_OPEN, theme.pull_open) };
+    let mark = if failing { icon::PULL_FAILING } else { icon::PULL_OPEN };
     let stop = Order::call::<Unwatch>(WatchParams { thread_id, url: Some(watch.url.clone()) });
     rows.row(Row {
-        mark: Some(Mark::Icon(mark, ink)),
+        mark: Some(Mark::Icon(mark, theme.pull_open)),
         title: format!("{} #{}", watch.repository, watch.number),
         under: [conflict, checks].into_iter().flatten().collect::<Vec<_>>().join(", "),
         order: Some(Order::Visit(watch.url.clone())),

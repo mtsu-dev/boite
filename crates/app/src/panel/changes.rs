@@ -171,7 +171,7 @@ fn review(rows: &mut Rows, view: &View, pull: &LinkedPullRequest, review: Option
     let (failed, others): (Vec<_>, Vec<_>) = checks.iter().partition(|check| state(check) == State::Failed);
     let (running, passed): (Vec<_>, Vec<_>) = others.into_iter().partition(|check| state(check) == State::Works);
     let (mark, ink) = match pull.state {
-        PullState::Open if !failed.is_empty() => (icon::PULL_FAILING, theme.danger),
+        PullState::Open if !failed.is_empty() => (icon::PULL_FAILING, theme.pull_open),
         PullState::Open => (icon::PULL_OPEN, theme.pull_open),
         PullState::Merged => (icon::PULL_MERGED, theme.accent_text),
         PullState::Closed => (icon::PULL_CLOSED, theme.pull_closed),

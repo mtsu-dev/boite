@@ -40,6 +40,8 @@ mod panel;
 #[cfg(unix)]
 #[path = "window/settings.rs"]
 mod settings;
+#[path = "window/speed.rs"]
+mod speed;
 #[cfg(unix)]
 #[path = "window/terminal.rs"]
 mod terminal;

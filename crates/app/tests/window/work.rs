@@ -19,6 +19,14 @@ fn a_person_opens_what_an_agent_did() {
     window.see("$ echo one");
     window.press("Ran 2 commands");
     window.until("the end of the steps", |window| window.query_all_by_label_contains("echo one").next().is_none());
+    // One alone is counted too: what it ran is in its card.
+    core.conversation("One command", "/tool three\nIt is done");
+    window.click("One command");
+    window.see("It is done");
+    window.see("Worked for");
+    assert!(window.harness.query_by_label_contains("echo three").is_none(), "nothing is open at first");
+    window.press("Ran 1 command");
+    window.see("$ echo three");
 }
 
 #[test]
