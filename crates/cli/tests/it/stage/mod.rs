@@ -4,6 +4,7 @@
 //! One dialect a file. It answers the requests of its path, each with the next [`Line`] of the script.
 
 mod anthropic;
+mod chat;
 mod responses;
 
 use bytes::Bytes;
@@ -74,6 +75,9 @@ fn dialect(path: &str) -> Option<Dialect> {
         }
         "/v1/responses" => {
             Some(Dialect { answer: responses::answer, refusal: responses::refusal, limit: &[], aside: None })
+        }
+        "/v1/chat/completions" => {
+            Some(Dialect { answer: chat::answer, refusal: chat::refusal, limit: &[], aside: None })
         }
         _ => None,
     }

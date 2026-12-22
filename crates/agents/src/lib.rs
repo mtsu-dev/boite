@@ -7,6 +7,7 @@
 //! A new agent is one file here: `launch`, `open` and a [`Codec`], added to [`Protocol`]. Those that speak JSON-RPC
 //! share [`rpc`].
 
+pub mod acp;
 pub mod claude;
 pub mod codex;
 pub mod echo;
@@ -268,6 +269,8 @@ pub type Env = Vec<(String, Option<String>)>;
 /// The protocols Boite speaks, under the names the provider files use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Protocol {
+    #[serde(rename = "acp")]
+    Acp,
     #[serde(rename = "claude-sdk")]
     Claude,
     #[serde(rename = "codex-appserver")]
@@ -281,11 +284,13 @@ impl Protocol {
     pub fn goes_back(self) -> bool {
         match self {
             Self::Claude | Self::Codex | Self::Echo => true,
+            Self::Acp => false,
         }
     }
 
     pub fn launch(self, session: &Session) -> Launch {
         match self {
+            Self::Acp => acp::launch(session),
             Self::Claude => claude::launch(session),
             Self::Codex => codex::launch(session),
             Self::Echo => echo::launch(session),
@@ -295,6 +300,7 @@ impl Protocol {
     /// A conversation with a process that has just started. It may already have something to say to it.
     pub fn open(self, session: &Session, out: &mut Out) -> Box<dyn Codec> {
         match self {
+            Self::Acp => Box::new(acp::Acp::open(session, out)),
             Self::Claude => Box::new(claude::Claude::open(session, out)),
             Self::Codex => Box::new(codex::Codex::open(session, out)),
             Self::Echo => Box::new(echo::Echo::open(session, out)),
@@ -304,6 +310,7 @@ impl Protocol {
     /// The conversation a previous core [saved](Codec::save).
     pub fn resume(self, saved: Value) -> serde_json::Result<Box<dyn Codec>> {
         Ok(match self {
+            Self::Acp => Box::new(serde_json::from_value::<acp::Acp>(saved)?),
             Self::Claude => Box::new(serde_json::from_value::<claude::Claude>(saved)?),
             Self::Codex => Box::new(serde_json::from_value::<codex::Codex>(saved)?),
             Self::Echo => Box::new(serde_json::from_value::<echo::Echo>(saved)?),
