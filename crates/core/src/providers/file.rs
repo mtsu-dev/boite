@@ -2,7 +2,7 @@
 
 mod install;
 
-pub use install::{Format, Install, InstallFile, Publisher, is_digest, is_plain};
+pub use install::{Format, Install, InstallFile, is_digest, is_plain};
 
 use api::providers::{Model, Rejected};
 use serde::Deserialize;

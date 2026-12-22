@@ -327,7 +327,7 @@ fn signs_in(link: &str) -> bool {
 }
 
 /// A text without what only a terminal understands: colours, and links behind words.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let mut letters = text.chars().peekable();
     let mut plain = String::new();
     while let Some(letter) = letters.next() {
