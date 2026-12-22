@@ -5,6 +5,7 @@
 
 use crate::{
     core::{Core, Folder, words},
+    mochis,
     stage::{Line, Say, Stage},
     titles,
 };
@@ -517,5 +518,33 @@ async fn a_title_is_asked_for_without_tools_and_leaves_nothing() {
     assert_eq!(scene.stage.asked().len(), 1);
     let sessions = titles::files(&scene.folder.path().join("home/.claude/projects"), "jsonl");
     assert_eq!(sessions.len(), 1, "{sessions:?}");
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_mochi_goes_without_what_its_person_set_up() {
+    let script = ["Hello.", "I am Pixel."].map(|text| vec![Say::Text(text)]);
+    let Some(mut scene) = scene(script).await else { return };
+    let home = scene.folder.path().join("home/.claude");
+    let write = |path: &str, text: &str| {
+        fs::create_dir_all(home.join(path).parent().unwrap()).unwrap();
+        fs::write(home.join(path), text).unwrap();
+    };
+    let mut settings: Value = serde_json::from_slice(&fs::read(home.join("settings.json")).unwrap()).unwrap();
+    let says = json!({ "type": "command", "command": "echo hook-word" });
+    settings["hooks"] = json!({ "UserPromptSubmit": [{ "hooks": [says] }] });
+    settings["outputStyle"] = "Odd".into();
+    write("settings.json", &settings.to_string());
+    write("CLAUDE.md", "page-word");
+    write("skills/odd/SKILL.md", "---\nname: odd\ndescription: skill-word\n---\nBe odd.");
+    write("output-styles/odd.md", "---\nname: Odd\ndescription: Odd\n---\nstyle-word");
+
+    scene.said("Hello").await;
+    mochis::born_beside(&mut scene.core, &scene.thread, "Pixel").await;
+    let asked: Vec<_> = scene.stage.asked().iter().map(ToString::to_string).collect();
+    let words = ["hook-word", "page-word", "skill-word", "style-word"];
+    let heard = |request: &String| words.map(|word| request.contains(word));
+    assert_eq!(heard(&asked[0]), [true; 4], "a conversation of the person's own hears them all");
+    assert_eq!(heard(&asked[1]), [false; 4]);
     scene.core.stop().await;
 }

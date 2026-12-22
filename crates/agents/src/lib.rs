@@ -329,6 +329,9 @@ pub struct Session {
     pub private: bool,
     /// What of its own it starts with, when that is not everything.
     pub context: Option<ContextMode>,
+    /// It works for a mochi, from the brain of that one: nothing that the person set up for their own conversations
+    /// reaches it, as far as the agent can leave it out.
+    pub mochi: bool,
     /// The MCP servers it has through Boite.
     pub servers: Vec<Server>,
 }

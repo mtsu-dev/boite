@@ -56,9 +56,12 @@ pub fn launch(session: &Session) -> Launch {
         if !context.mcp {
             say(&["--strict-mcp-config"]);
         }
-        if !context.hooks {
-            settings["disableAllHooks"] = true.into();
-        }
+    }
+    if !keeps(session, |context| context.hooks) {
+        settings["disableAllHooks"] = true.into();
+    }
+    if session.mochi {
+        settings["outputStyle"] = "default".into();
     }
     say(&["--settings", &settings.to_string()]);
     if let Some(model) = &session.model {
@@ -90,14 +93,20 @@ pub fn launch(session: &Session) -> Launch {
     let mut env = marks.map(|name| (name, None)).collect::<Vec<_>>();
     env.push(("CLAUDE_CODE_ENTRYPOINT".into(), Some("sdk-ts".into())));
     env.extend(session.home.clone().map(|home| ("CLAUDE_CONFIG_DIR".into(), Some(home))));
-    if let Some(ContextMode { label, instructions, guides, .. }) = &session.context {
-        let off = |kept: &bool, value: &str| (!kept).then(|| value.to_string());
-        // The first two tell the hooks of a person that they may stay quiet.
+    if let Some(ContextMode { label, guides, .. }) = &session.context {
+        // They tell the hooks of a person that they may stay quiet.
         env.push(("BOITE_CONTEXT".into(), Some(label.clone())));
-        env.push(("BOITE_GUIDES".into(), off(guides, "0")));
-        env.push(("CLAUDE_CODE_DISABLE_CLAUDE_MDS".into(), off(instructions, "1")));
+        env.push(("BOITE_GUIDES".into(), (!guides).then(|| "0".into())));
+    }
+    if !keeps(session, |context| context.instructions) {
+        env.push(("CLAUDE_CODE_DISABLE_CLAUDE_MDS".into(), Some("1".into())));
     }
     Launch { program: session.program.clone(), args, env }
+}
+
+/// Whether the program starts with a part of what the person set up.
+fn keeps(session: &Session, part: fn(&ContextMode) -> bool) -> bool {
+    !session.mochi && session.context.as_ref().is_none_or(part)
 }
 
 /// The model as the program knows it, without the provider in front.
@@ -163,19 +172,20 @@ struct Turn {
 
 impl Claude {
     pub fn open(session: &Session, out: &mut Out) -> Self {
-        request(
-            out,
-            &json!({
-                "subtype": "initialize",
-                "appendSystemPrompt": session.instructions,
-                // What changes from one day or folder to the next goes in a message, so the prompt stays in the cache.
-                "excludeDynamicSections": true,
-                // Boite names its conversations itself: with a title, the program asks no model for one.
-                "title": "Boite",
-                // Where its own check of an action cannot run, a person decides instead of nobody.
-                "askWhenAutoModeCannotCheck": true,
-            }),
-        );
+        let mut asked = json!({
+            "subtype": "initialize",
+            "appendSystemPrompt": session.instructions,
+            // What changes from one day or folder to the next goes in a message, so the prompt stays in the cache.
+            "excludeDynamicSections": true,
+            // Boite names its conversations itself: with a title, the program asks no model for one.
+            "title": "Boite",
+            // Where its own check of an action cannot run, a person decides instead of nobody.
+            "askWhenAutoModeCannotCheck": true,
+        });
+        if session.mochi {
+            asked["skills"] = json!([]);
+        }
+        request(out, &asked);
         Self {
             mode: session.permission_mode,
             running_mode: mode(session.permission_mode).into(),

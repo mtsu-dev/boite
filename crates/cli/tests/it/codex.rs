@@ -2,14 +2,17 @@
 
 use crate::{
     core::{Core, Folder, words},
+    mochis,
+    mochis_passes::{apart, run},
     stage::{Line, Say, Stage},
     titles,
+    workspace::ask,
 };
 use api::{
     ThreadId, TurnId,
     branches::Memory,
     messages::{self, Decision, Part, Role, Tool, ToolStatus},
-    permissions, questions, settings,
+    permissions, questions, routines, settings,
     threads::{self, PermissionMode, Thread},
     turns::{self, Turn, TurnStatus},
 };
@@ -83,10 +86,10 @@ fn free_shell(command: &str) -> Say {
     Say::Call("exec_command", ask)
 }
 
-async fn change(core: &Core, thread: ThreadId, change: Value) {
+async fn change(core: &Core, thread: ThreadId, change: Value) -> Thread {
     let mut params = change;
     params["threadId"] = json!(thread);
-    core.call::<threads::Update>(serde_json::from_value(params).unwrap()).await;
+    core.call::<threads::Update>(serde_json::from_value(params).unwrap()).await.read().unwrap()
 }
 
 /// A conversation that runs whatever it wants.
@@ -393,5 +396,49 @@ async fn a_title_is_asked_for_without_tools_and_leaves_nothing() {
     assert_eq!((&*named.title, asked), ("aside", vec![]));
     let sessions = titles::files(&set.folder.path().join("codex/sessions"), "jsonl");
     assert_eq!(sessions.len(), 1, "{sessions:?}");
+    core.stop().await;
+}
+
+/// The hook of a person says `hook-word`, and the page of their project `page-word`.
+fn set_up(set: &Set) {
+    let hooks = set.folder.path().join("codex/hooks.json");
+    let says = json!({ "type": "command", "command": "echo hook-word" });
+    fs::write(&hooks, json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [says] }] } }).to_string()).unwrap();
+    // Codex runs none that its person did not trust, by what it is.
+    let trust = format!(
+        r#"
+        [hooks.state."{}:user_prompt_submit:0:0"]
+        trusted_hash = "sha256:24db06f847553d38fe233846826551ce7fa9a50c384fcb59855b04ab9a0eda7a"
+        "#,
+        hooks.display()
+    );
+    let config = set.folder.path().join("codex/config.toml");
+    let had = fs::read_to_string(&config).unwrap();
+    fs::write(config, had + &trust).unwrap();
+    // It reads the pages from the root of the repository down.
+    fs::create_dir(set.folder.path().join(".git")).unwrap();
+    fs::write(set.folder.path().join("AGENTS.md"), "page-word").unwrap();
+}
+
+#[tokio::test]
+async fn a_mochi_goes_without_the_hooks_and_the_pages_of_its_person() {
+    let Some(set) = Set::open([]).await else { return };
+    set_up(&set);
+    let mut core = set.core().await;
+    let own = core.thread_with(&set.folder, "codex").await;
+    // A newer model is given its tools elsewhere, and the stage would take its requests for some on the side.
+    let own = change(&core, own.id, json!({ "model": "gpt-5.5" })).await;
+    let turn = core.prompt(own.id, "Hello").await;
+    done(&mut core, turn.id).await;
+
+    let (id, thread) = mochis::born_beside(&mut core, &own, "Pixel").await;
+    let tray = apart(&core, id, "Look at the tray.").await;
+    ask::<routines::Run>(&core, run(&tray, "one")).await;
+    mochis::woken(&mut core, thread, turns::Operation::Event).await;
+    let asked: Vec<_> = set.stage.asked().iter().map(ToString::to_string).collect();
+    let heard = |request: &String| ["hook-word", "page-word"].map(|word| request.contains(word));
+    assert_eq!(heard(&asked[0]), [true; 2], "a conversation of the person's own hears both");
+    assert!(asked.iter().any(|request| request.contains("Look at the tray.")), "{asked:?}");
+    assert_eq!(asked[1..].iter().find(|request| heard(request) != [false; 2]), None);
     core.stop().await;
 }

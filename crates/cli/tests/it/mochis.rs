@@ -24,8 +24,13 @@ use serde_json::{Value, json};
 /// A mochi that has introduced itself. What it is told goes by at once.
 pub async fn born(core: &mut Core, folder: &Folder, name: &str) -> (MochiId, ThreadId) {
     let other = core.thread(folder).await;
-    let selection = json!({ "providerId": "echo", "accountId": other.account_id, "model": null, "effort": null,
-        "permissionMode": "default" });
+    born_beside(core, &other, name).await
+}
+
+/// The same on the agent of another conversation.
+pub async fn born_beside(core: &mut Core, other: &Thread, name: &str) -> (MochiId, ThreadId) {
+    let selection = json!({ "providerId": other.provider_id, "accountId": other.account_id, "model": other.model,
+        "effort": null, "permissionMode": "default" });
     let value = json!({ "name": name, "domain": "the printer", "instructions": "/slow 0\nWatch the printer.",
         "avatar": "", "selection": selection });
     let id = ask::<Save>(core, json!({ "value": value })).await.id;

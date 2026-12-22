@@ -206,6 +206,8 @@ fn a_conversation_opens_with_the_settings_its_codex_takes() {
         assert_eq!((config["features.multi_agent"] == false, config["agents.enabled"] == false), (true, has_key));
         assert_eq!((&config["features.hooks"], &config["mcp_servers"]), (&Value::Null, &Value::Null), "the person's");
     }
+    let mochi = config(&Session { mochi: true, ..plain.clone() }, "boite/0.179.0 (Linux)");
+    assert_eq!((&mochi["features.hooks"], &mochi["project_doc_max_bytes"]), (&json!(false), &json!(0)));
     let config = config(&bare, "boite/0.179.0 (Linux)");
     assert_eq!((&config["features.shell_tool"], &config["features.hooks"]), (&json!(false), &json!(false)));
     assert_eq!((&config["mcp_servers"]["own"]["enabled"], &config["web_search"]), (&json!(false), &json!("disabled")));

@@ -29,13 +29,13 @@ fn go(folder: &Folder) {
     fs::write(folder.path().join("go"), "").unwrap();
 }
 
-async fn apart(core: &Core, id: MochiId, prompt: &str) -> Routine {
+pub async fn apart(core: &Core, id: MochiId, prompt: &str) -> Routine {
     let made = routine(core, id, json!({ "kind": "interval", "everyMinutes": 60 }), prompt).await;
     let change = json!({ "id": made.id, "expectedRevision": made.revision, "value": { "apart": true } });
     ask::<SaveRoutine>(core, change).await
 }
 
-fn run(routine: &Routine, request: &str) -> Value {
+pub fn run(routine: &Routine, request: &str) -> Value {
     json!({ "routineId": routine.id, "requestId": request })
 }
 

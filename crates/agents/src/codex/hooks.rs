@@ -6,9 +6,9 @@ use api::hooks::{Outcome, Ran};
 use serde_json::{Value, json};
 
 impl Codex {
-    /// Codex runs none that nobody reviewed in it, and says so only when it is asked.
+    /// Codex runs none that nobody reviewed in it, and says so only when it is asked. A mochi goes without any.
     pub(super) fn list_hooks(&mut self, out: &mut Out) {
-        if !self.session.bare {
+        if !self.session.bare && !self.session.mochi {
             self.rpc.ask(out, "hooks/list", json!({ "cwds": [self.session.cwd] }), Asked::Hooks);
         }
     }

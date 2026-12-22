@@ -34,6 +34,10 @@ impl Codex {
             set["web_search"] = json!("disabled");
             return set;
         }
+        if self.session.mochi {
+            set["features.hooks"] = json!(false);
+            set["project_doc_max_bytes"] = json!(0);
+        }
         set["tools.update_plan.enabled"] = json!(true);
         if !self.has_grace {
             // Codex leaves out the servers that are not up by then, and a cold `npx` takes a while.
