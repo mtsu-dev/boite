@@ -90,6 +90,16 @@ pub enum Operation {
     /// Something changed on a pull request it watches, or all of them are merged.
     #[serde(rename = "pull-request")]
     PullRequest,
+    /// It has letters to read, or a task from the conversation that started this one.
+    Delegation,
+    /// Another conversation wrote to it.
+    Coordination,
+    /// It keeps what the provider remembers of the conversation from going cold.
+    Keepalive,
+    /// The moment of something that a persistent agent does regularly.
+    Routine,
+    /// Something happened that a persistent agent follows.
+    Event,
 }
 
 /// What the core will try again by itself, and when.

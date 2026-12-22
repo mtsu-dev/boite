@@ -129,6 +129,8 @@ async fn all_that_was_said_before_is_here() {
     let card = json!([{ "id": "todo", "projectId": "prj_00000000000000000001", "text": "a card", "status": "open",
         "threadId": old, "goalThreadId": null, "createdAt": 1, "updatedAt": 1 }]);
     before.keep(&format!("linked-pull-requests:{old}"), &link);
+    let removed = json!({ "path": "/gone", "branch": "b", "branchDeleted": true, "reason": "clean", "removedAt": 1 });
+    before.keep(&format!("worktree-removed:{old}"), &removed);
     before.keep("todos:prj_00000000000000000001", &card);
 
     before.say(old, 1, "user", &text("a common word"));
@@ -158,6 +160,7 @@ async fn all_that_was_said_before_is_here() {
     let thread = &threads[0];
     assert_eq!((thread.account_id, thread.project_id, thread.pinned), (echo[0].id, Some(project.id), true));
     assert_eq!(json!([thread.status, thread.last_user_message_at]), json!(["idle", 2]));
+    assert_eq!(json!(threads[1].worktree_removed), removed);
 
     let said = core.messages(recent).await;
     assert_eq!(head(&said[0])["state"], "complete", "nothing is under way any more");

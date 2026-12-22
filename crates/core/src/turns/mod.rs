@@ -353,11 +353,9 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
 
 /// What the agent of a turn is told first.
 fn opening(tx: &Tx, turn: &Turn) -> Result<Command> {
-    match turn.execution.operation {
-        Some(Operation::Compact) => Ok(Command::Compact),
-        Some(Operation::Background | Operation::Resume | Operation::PullRequest) | None => {
-            let (text, attachments) = messages::prompt(tx, turn.id)?;
-            Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx, attachments)?, added: None }))
-        }
+    if turn.execution.operation == Some(Operation::Compact) {
+        return Ok(Command::Compact);
     }
+    let (text, attachments) = messages::prompt(tx, turn.id)?;
+    Ok(Command::Prompt(Prompt { text, attachments: for_agent(tx, attachments)?, added: None }))
 }
