@@ -73,7 +73,7 @@ fn a_person_adds_a_server_and_tests_it() {
     assert_eq!(core.servers()[0].secret_env_keys, ["PAINT_KEY"]);
     window.see("Paint shop");
     window.reach("Edit");
-    window.press("Remove PAINT_KEY");
+    window.reach("Remove PAINT_KEY");
     window.reach("Save");
     window.shut("Server name");
     assert!(core.servers()[0].secret_env_keys.is_empty());

@@ -131,6 +131,9 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
     window.key(Modifiers::NONE, Key::Enter);
     window.press("Basil's settings");
     window.click("Back to the conversation");
+    // Its routine has a button of that name too, in the panel.
+    window.click("Hide the panel");
+    window.gone("Pause");
     window.click("Actions of Basil");
     window.click("Pause");
     window.see("Paused");
