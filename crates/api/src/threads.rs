@@ -3,7 +3,8 @@
 use crate::{
     AccountId,
     Audience::{Everyone, Watchers},
-    DEVICE, Done, Json, MessageId, ProjectId, ThreadId, Time, TurnId,
+    DEVICE, Done, Json, MessageId, OWNER, ProjectId, ThreadId, Time, TurnId,
+    branches::ForkOrigin,
     call::{events, methods},
     messages::Message,
     none,
@@ -22,6 +23,8 @@ pub struct Thread {
     /// The conversation that started this one, for a subagent.
     #[serde(default, skip_serializing_if = "none")]
     pub parent_thread_id: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub fork_origin: Option<ForkOrigin>,
     pub title: String,
     pub title_source: TitleSource,
 
@@ -41,8 +44,10 @@ pub struct Thread {
 
     /// The provider's own conversation, for the next prompt to continue it.
     pub session_id: Option<String>,
+    /// Counts them: an agent at work in an older one has no more say.
     #[serde(default)]
     pub session_generation: u64,
+    /// Where in it to go on from, when the end of it was taken back.
     #[serde(default, skip_serializing_if = "none")]
     pub session_resume_at: Option<String>,
 
@@ -201,7 +206,12 @@ methods! {
     Archive = "threads.archive" (ArchiveParams) -> Json<Thread>, DEVICE;
     Pin = "threads.pin" (PinParams) -> Json<Thread>, DEVICE;
     Remove = "threads.remove" (ThreadParams) -> Done, DEVICE;
-    MarkRead = "threads.markRead" (ThreadParams) -> Done, DEVICE;
+    MarkRead = "threads.markRead" (MarkReadParams) -> Done, DEVICE;
+    /// Names it again after its first prompt.
+    Retitle = "threads.retitle" (ThreadParams) -> Json<Thread>, DEVICE;
+    Stats = "threads.stats" (ThreadParams) -> StatsAnswer, DEVICE;
+    /// A conversation and its first prompt, for a command line that knows a project and little else.
+    CreateFromPrompt = "threads.createFromPrompt" (FromPromptParams) -> FromPrompt, OWNER;
     Subscribe = "threads.subscribe" (ThreadParams) -> Done, DEVICE;
     Unsubscribe = "threads.unsubscribe" (ThreadParams) -> Done, DEVICE;
 }
@@ -325,6 +335,9 @@ pub struct UpdateParams {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub account_id: Option<AccountId>,
+    /// The choices the person had on screen. The change is refused when they are no longer the current ones.
+    #[serde(default, skip_serializing_if = "none")]
+    pub expected_selection_version: Option<u64>,
     #[serde(default, skip_serializing_if = "none", with = "given")]
     pub model: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "none", with = "given")]
@@ -355,6 +368,55 @@ pub struct ArchiveParams {
     /// Absent archives it; `false` brings it back.
     #[serde(default, skip_serializing_if = "none")]
     pub archived: Option<bool>,
+    /// Marks it done, and refuses while something still works in it.
+    #[serde(default)]
+    pub only_if_idle: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkReadParams {
+    pub thread_id: ThreadId,
+    /// Only the interruption of that moment was seen, not the messages.
+    #[serde(default, skip_serializing_if = "none")]
+    pub interruption_at: Option<Time>,
+}
+
+/// What the whole conversation holds, past the pages a client has.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsAnswer {
+    pub thread_id: ThreadId,
+    pub compactions: u32,
+    pub prompts: u32,
+}
+
+/// What is left out is as in the last conversation of the project.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FromPromptParams {
+    /// Its id, its name or its folder.
+    pub project: String,
+    pub prompt: String,
+    pub client_request_id: String,
+    #[serde(default, skip_serializing_if = "none")]
+    pub source_thread_id: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub speed: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FromPrompt {
+    pub thread: Json<Thread>,
+    pub turn: Turn,
+    /// The name of the project.
+    pub project: String,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -385,6 +447,9 @@ pub struct Created(pub Json<Thread>);
 #[serde(rename_all = "camelCase")]
 pub struct Removed {
     pub thread_id: ThreadId,
+    /// Whether it can come back.
+    #[serde(default, skip_serializing_if = "none")]
+    pub undoable: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

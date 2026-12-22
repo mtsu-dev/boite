@@ -1,0 +1,132 @@
+//! Conversations put away: archived, done, or deleted until they are gone for good.
+//!
+//! A deleted one leaves the `threads` table for `trash`, so nothing else has to know that it exists. What was said in it
+//! stays in place until [`tidy`] finds that its time has come.
+
+use super::{edit, family, refuse_busy, row, shown};
+use crate::{
+    error::{Error, Result, refuse},
+    messages,
+    settings::settings,
+    store::{Tx, View},
+    timers::{self, Timer},
+    turns,
+};
+use api::{
+    DONE, Done, Empty, Json, ThreadId, Time, merge,
+    projects::Project,
+    threads::{ArchiveParams, Created, Removed, Thread, ThreadParams},
+    trash::{DeletedThread, DeletionsUpdated},
+};
+use std::time::Duration;
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Off the list, and out of the way of the machine: whatever works in it stops, and in those it started.
+pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
+    let ArchiveParams { thread_id, only_if_idle, .. } = asked;
+    let archived = asked.archived.unwrap_or(true);
+    if archived {
+        for id in family(tx, thread_id)? {
+            if only_if_idle {
+                refuse_busy(tx, &tx.get(id)?)?;
+            }
+            turns::stop_all(tx, id)?;
+            turns::review(tx, id);
+        }
+    }
+    let now = tx.now;
+    let row = edit(tx, thread_id, |thread| {
+        // One that was away already keeps its dates: nothing new was put away.
+        thread.archived_at = archived.then(|| thread.archived_at.unwrap_or(now));
+        thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
+        thread.archived = archived;
+    })?;
+    tidy(tx)?;
+    Ok(row)
+}
+
+/// Hides a conversation and those it started, whose work ends here.
+pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
+    if tx.get::<Thread>(thread_id)?.parent_thread_id.is_some() {
+        refuse!("This conversation belongs to another one. Delete that one instead.");
+    }
+    delete(tx, thread_id)?;
+    tidy(tx)?;
+    Ok(DONE)
+}
+
+fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
+    let now = tx.now;
+    for id in family(tx, root)? {
+        turns::cut(tx, id)?;
+        // Or it would leave again the moment it comes back.
+        let thread = Thread { done_at: None, ..tx.get(id)? };
+        let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";
+        tx.execute(sql, (id, serde_json::to_string(&thread)?, root, now))?;
+        tx.remove::<Thread>(id)?;
+        tx.emit(&Removed { thread_id: id, undoable: Some(true) });
+    }
+    tx.emit(&DeletionsUpdated {});
+    Ok(())
+}
+
+pub fn deleted(view: &View, _: Empty) -> Result<Json<Vec<DeletedThread>>> {
+    let rows = view.all("SELECT data, at FROM trash WHERE id = root ORDER BY at DESC, rowid DESC", [], |row| {
+        Ok(merge(&shown(row.get_ref(0)?.as_str()?, None), &format!(r#"{{"deletedAt":{}}}"#, row.get::<_, i64>(1)?)))
+    })?;
+    Ok(Json::list(rows))
+}
+
+pub fn restore(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Json<Thread>> {
+    let rows =
+        tx.all("SELECT data FROM trash WHERE root = ?1 ORDER BY rowid", [thread_id], |row| row.get::<_, String>(0))?;
+    let threads = rows.iter().map(|row| serde_json::from_str(row)).collect::<serde_json::Result<Vec<Thread>>>()?;
+    let Some(root) = threads.first() else { return Err(Error::missing("deleted conversation", thread_id)) };
+    if let Some(project) = root.project_id {
+        tx.get::<Project>(project)?;
+    }
+    tx.execute("DELETE FROM trash WHERE root = ?1", [thread_id])?;
+    for thread in &threads {
+        tx.put(thread)?;
+        let row = row(tx, thread)?;
+        tx.emit(&Created(row));
+    }
+    tx.emit(&DeletionsUpdated {});
+    row(tx, root)
+}
+
+/// Deletes what has been done for long, forgets what has been deleted for long, and says when to look again. The
+/// settings count these in days, and 0 is never.
+pub fn tidy(tx: &mut Tx) -> Result<()> {
+    let settings = settings(tx)?;
+    let kinds: [(u32, &str, fn(&mut Tx, ThreadId) -> Result<()>); 2] = [
+        (
+            settings.thread_done_retention_days,
+            "SELECT id, done AS at FROM threads WHERE done > 0 AND parent IS NULL",
+            delete,
+        ),
+        (settings.thread_deletion_retention_days, "SELECT id, at FROM trash", forget),
+    ];
+    let mut next: Option<Time> = None;
+    for (days, kind, act) in kinds.into_iter().filter(|(days, ..)| *days > 0) {
+        let before = Time(tx.now.0 - (DAY * days).as_millis() as i64);
+        for id in tx.all(&format!("SELECT id FROM ({kind}) WHERE at <= ?1"), [before], |row| row.get(0))? {
+            act(tx, id)?;
+        }
+        let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
+        next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
+    }
+    next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
+}
+
+/// For good: what was said in it goes too.
+fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    super::branch::forget(tx, thread)?;
+    messages::remove_all(tx, thread)?;
+    tx.execute("DELETE FROM documents WHERE id = ?1", [super::commands(thread)])?;
+    tx.execute("DELETE FROM trash WHERE id = ?1", [thread])?;
+    tx.emit(&Removed { thread_id: thread, undoable: None });
+    tx.emit(&DeletionsUpdated {});
+    Ok(())
+}

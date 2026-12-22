@@ -13,6 +13,10 @@ use serde_json::{Map, Value};
 pub struct Settings {
     /// Minutes an agent process stays ready after its turn. Zero closes it at once.
     pub warm_process_minutes: u32,
+    /// Days a conversation marked done stays before it is deleted. Zero is for ever.
+    pub thread_done_retention_days: u32,
+    /// Days a deleted one can still be brought back. Zero is for ever.
+    pub thread_deletion_retention_days: u32,
     /// Settings the core only keeps for the clients.
     #[serde(flatten)]
     pub more: Map<String, Value>,

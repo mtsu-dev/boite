@@ -3,10 +3,18 @@
 //! A row leaves the journal as the text it is stored as, with what is known only while it runs [added](shown) on the
 //! way out.
 
+mod away;
+mod branch;
+mod capabilities;
+mod from_prompt;
+
+pub use away::tidy;
+pub use branch::forget as forget_rewound;
+
 use crate::{
     App, asks,
     error::{Error, Result, refuse},
-    hub::{ClientId, Running},
+    hub::{ClientId, Live, Running},
     messages,
     router::Routes,
     store::{Db, Row, Tx, View},
@@ -14,16 +22,20 @@ use crate::{
 };
 use api::{
     Audience::Watchers,
-    DONE, Done, Json, ThreadId,
+    DONE, Json, ThreadId,
     accounts::Account,
+    branches::{Fork, Rewind, Unrewind},
+    capabilities::Get as Capabilities,
     merge,
     messages::ListParams as PageParams,
     projects::Project,
     threads::{
-        Archive, ArchiveParams, Changes, ChangesParams, Create, CreateParams, Created, Cursor, Get, GetParams, List,
-        ListChanges, ListParams, MarkRead, Opened, Pin, PinParams, Remove, Removed, Shown, Snapshot, Subscribe, Thread,
-        ThreadParams, ThreadStatus, TitleSource, Unsubscribe, Update, UpdateParams, Updated,
+        Archive, Changes, ChangesParams, Create, CreateFromPrompt, CreateParams, Created, Cursor, Get, GetParams, List,
+        ListChanges, ListParams, MarkRead, MarkReadParams, Opened, Pin, PinParams, Remove, Retitle, Shown, Snapshot,
+        Stats, StatsAnswer, Subscribe, Thread, ThreadParams, ThreadStatus, TitleSource, Unsubscribe, Update,
+        UpdateParams, Updated,
     },
+    trash::{Deleted, Restore},
     turns::Turn,
 };
 use rusqlite::Params;
@@ -56,12 +68,24 @@ pub fn routes(routes: &mut Routes) {
     routes.open::<Unsubscribe>(unwatch, |_, _| Ok(DONE));
     routes.write::<Create>(create);
     routes.write::<Update>(update);
-    routes.write::<Archive>(archive);
+    routes.write::<Archive>(away::archive);
     routes.write::<Pin>(|tx, PinParams { thread_id, pinned }| {
         edit(tx, thread_id, |thread| thread.pinned = pinned.unwrap_or(true))
     });
-    routes.write::<MarkRead>(|tx, ThreadParams { thread_id }| mark_read(tx, thread_id).map(|()| DONE));
-    routes.write::<Remove>(remove);
+    routes.write::<MarkRead>(|tx, MarkReadParams { thread_id, interruption_at }| match interruption_at {
+        Some(_) => Ok(DONE),
+        None => mark_read(tx, thread_id).map(|()| DONE),
+    });
+    routes.write::<Retitle>(retitle);
+    routes.read::<Stats>(stats);
+    routes.write::<CreateFromPrompt>(from_prompt::create);
+    routes.write::<Remove>(away::remove);
+    routes.read::<Deleted>(away::deleted);
+    routes.write::<Restore>(away::restore);
+    routes.write::<Rewind>(branch::rewind);
+    routes.write::<Unrewind>(branch::unrewind);
+    routes.write::<Fork>(branch::fork);
+    routes.read::<Capabilities>(capabilities::of);
 }
 
 /// A row as the clients receive it.
@@ -126,12 +150,22 @@ fn open(app: &'static App, client: ClientId, asked: &GetParams) -> Result<()> {
 }
 
 fn get(view: &View, asked: GetParams) -> Result<Json<Snapshot>> {
+    snapshot(view, &view.live, asked)
+}
+
+/// A conversation nothing works in, as it is in the middle of a change.
+fn whole(tx: &Tx, thread_id: ThreadId) -> Result<Json<Snapshot>> {
+    let asked = GetParams { thread_id, limit: None, max_bytes: None, open: None };
+    snapshot(tx, &Live::default(), asked)
+}
+
+fn snapshot(db: &Db, live: &Live, asked: GetParams) -> Result<Json<Snapshot>> {
     let thread = asked.thread_id;
-    let row = view.one::<String>("SELECT data FROM threads WHERE id = ?1", [thread])?;
+    let row = db.one::<String>("SELECT data FROM threads WHERE id = ?1", [thread])?;
     let row = row.ok_or_else(|| Error::missing(Thread::NAME, thread))?;
     let page =
         PageParams { thread_id: thread, before: None, after: None, limit: asked.limit, max_bytes: asked.max_bytes };
-    let page = messages::page(view, &page)?;
+    let page = messages::page(db, live, &page)?;
     // Those whose messages are on the page, and whatever still waits.
     let turns =
         "WHERE thread = ?1 AND (status IN ('queued', 'running') OR id IN (SELECT turn FROM messages WHERE thread = ?1
@@ -139,14 +173,14 @@ fn get(view: &View, asked: GetParams) -> Result<Json<Snapshot>> {
     let opened = Shown {
         messages: page.messages,
         messages_before: page.before,
-        turns: view.rows::<Turn>(turns, (thread, page.before))?,
-        commands: view.document(&commands(thread))?,
+        turns: db.rows::<Turn>(turns, (thread, page.before))?,
+        commands: db.document(&commands(thread))?,
         opened: Opened {
-            permissions: asks::permissions(view, Some(thread))?,
-            questions: asks::questions(view, Some(thread))?,
+            permissions: asks::permissions(db, Some(thread))?,
+            questions: asks::questions(db, Some(thread))?,
         },
     };
-    let row = shown(&row, view.live.get(thread));
+    let row = shown(&row, live.get(thread));
     Ok(Json::trusted(merge(&merge(stub::SNAPSHOT, &row), &serde_json::to_string(&opened)?)))
 }
 
@@ -166,6 +200,7 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Json<Thread>> {
         id: ThreadId::new(),
         project_id: Some(project.id),
         parent_thread_id: None,
+        fork_origin: None,
         title_source: if title.is_some() { TitleSource::User } else { TitleSource::Prompt },
         title: title.unwrap_or_else(|| UNTITLED.into()),
         provider_id: asked.provider_id,
@@ -215,8 +250,14 @@ fn edit(tx: &mut Tx, id: ThreadId, change: impl FnOnce(&mut Thread)) -> Result<J
 
 fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
-    if asked.account_id.is_some_and(|account| account != thread.account_id) && thread.session_id.is_some() {
-        refuse!("This conversation has started: it stays with its account.");
+    if asked.expected_selection_version.is_some_and(|seen| seen != thread.selection_version) {
+        refuse!("The account or the model of this conversation has just changed. Check them, then choose again.");
+    }
+    let moves = asked.account_id.filter(|account| *account != thread.account_id);
+    let moves = moves.map(|account| tx.get::<Account>(account)).transpose()?;
+    if moves.is_some() {
+        refuse_busy(tx, &thread)?;
+        turns::review(tx, thread.id);
     }
     edit(tx, asked.thread_id, |thread| {
         let before = (thread.account_id, thread.model.clone(), thread.effort.clone(), thread.speed.clone());
@@ -224,7 +265,15 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
             thread.title = title;
             thread.title_source = TitleSource::User;
         }
-        thread.account_id = asked.account_id.unwrap_or(thread.account_id);
+        // Another account does not have what this one said: its first prompt is told.
+        if let Some(account) = moves {
+            if account.provider_id != thread.provider_id {
+                (thread.model, thread.effort, thread.speed) = (None, None, None);
+            }
+            (thread.account_id, thread.provider_id) = (account.id, account.provider_id);
+            (thread.session_id, thread.session_resume_at, thread.context) = (None, None, None);
+            thread.session_generation += 1;
+        }
         thread.permission_mode = asked.permission_mode.unwrap_or(thread.permission_mode);
         for (given, field) in
             [(asked.model, &mut thread.model), (asked.effort, &mut thread.effort), (asked.speed, &mut thread.speed)]
@@ -239,20 +288,6 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     })
 }
 
-/// Off the list, and out of the way of the machine: whatever works in it stops.
-fn archive(tx: &mut Tx, ArchiveParams { thread_id, archived }: ArchiveParams) -> Result<Json<Thread>> {
-    let archived = archived.unwrap_or(true);
-    if archived {
-        turns::stop_all(tx, thread_id)?;
-    }
-    let now = tx.now;
-    edit(tx, thread_id, |thread| {
-        thread.archived = archived;
-        thread.archived_at = archived.then_some(now);
-        thread.done_at = None;
-    })
-}
-
 fn mark_read(tx: &mut Tx, id: ThreadId) -> Result<()> {
     if tx.get::<Thread>(id)?.unread {
         tx.edit(id, |thread: &mut Thread| thread.unread = false)?;
@@ -260,18 +295,47 @@ fn mark_read(tx: &mut Tx, id: ThreadId) -> Result<()> {
     Ok(())
 }
 
-/// For good: what was said in it goes too.
-fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
-    let thread = tx.get::<Thread>(thread_id)?;
-    if is_busy(tx, thread_id)? {
+/// A conversation, then those it started and those that they did.
+fn family(db: &Db, thread: ThreadId) -> Result<Vec<ThreadId>> {
+    let sql = "WITH RECURSIVE family (id) AS (
+                 SELECT id FROM threads WHERE id = ?1 UNION SELECT threads.id FROM threads JOIN family ON parent = family.id
+               ) SELECT id FROM family";
+    match db.all(sql, [thread], |row| row.get(0))? {
+        found if found.is_empty() => Err(Error::missing(Thread::NAME, thread)),
+        found => Ok(found),
+    }
+}
+
+fn refuse_busy(db: &Db, thread: &Thread) -> Result<()> {
+    if is_busy(db, thread.id)? {
         refuse!("{} is running. Stop it first.", thread.title);
     }
-    tx.execute("DELETE FROM messages WHERE thread = ?1", [thread_id])?;
-    tx.execute("DELETE FROM turns WHERE thread = ?1", [thread_id])?;
-    tx.execute("DELETE FROM documents WHERE id = ?1", [commands(thread_id)])?;
-    tx.remove::<Thread>(thread_id)?;
-    tx.emit(&Removed { thread_id });
-    Ok(DONE)
+    Ok(())
+}
+
+/// Until a model can write it, the title is that of the first prompt.
+fn retitle(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Json<Thread>> {
+    tx.get::<Thread>(thread_id)?;
+    let first = "SELECT min(seq) FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'";
+    let Some(first) = tx.one::<Option<i64>>(first, [thread_id])?.flatten() else {
+        refuse!("There is nothing to name this conversation after yet. Send a prompt first.");
+    };
+    let title = title(&messages::said(tx, first)?.text);
+    edit(tx, thread_id, |thread| {
+        thread.title = title.unwrap_or_else(|| UNTITLED.into());
+        thread.title_source = TitleSource::Prompt;
+    })
+}
+
+fn stats(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<StatsAnswer> {
+    let count = |sql| view.one::<u32>(sql, [thread_id]).map(Option::unwrap_or_default);
+    Ok(StatsAnswer {
+        thread_id,
+        compactions: count(
+            "SELECT count(*) FROM messages JOIN parts ON message = seq WHERE thread = ?1 AND head LIKE '{\"type\":\"compaction\"%'",
+        )?,
+        prompts: count("SELECT count(*) FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'")?,
+    })
 }
 
 fn is_busy(db: &Db, thread: ThreadId) -> Result<bool> {

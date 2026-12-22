@@ -50,6 +50,9 @@ pub fn launch(session: &Session) -> Launch {
 pub struct Echo {
     /// Words of the prompt, which stand for tokens.
     prompt: u64,
+    /// Its name for the conversation, and how many turns that has.
+    session: String,
+    turns: u64,
 }
 
 impl Echo {
@@ -62,7 +65,10 @@ impl Codec for Echo {
     fn line(&mut self, line: &str, out: &mut Out) {
         let Ok(output) = serde_json::from_str(line) else { return };
         let event = match output {
-            Output::Session(id) => Event::Session { id, resume_at: None },
+            Output::Session(id) => {
+                self.session = id.clone();
+                Event::Session { id, resume_at: None }
+            }
             Output::Text(text) => Event::Text(text),
             Output::Thinking(text) => Event::Thinking(text),
             Output::Tool(tool) => Event::Tool(tool),
@@ -81,6 +87,8 @@ impl Codec for Echo {
             Output::Failed(message) => Event::Done(Outcome::Failed { why: Failure::Other, message }),
             Output::Stopped => Event::Done(Outcome::Stopped),
             Output::Done { words } => {
+                self.turns += 1;
+                out.event(Event::Session { id: self.session.clone(), resume_at: Some(format!("turn-{}", self.turns)) });
                 out.event(Event::Usage(Usage { input_tokens: self.prompt, output_tokens: words, ..Usage::default() }));
                 Event::Done(Outcome::Done)
             }
@@ -205,6 +213,7 @@ mod tests {
         echo.line(r#"{"text":"one "}"#, &mut out);
         echo.line(r#"{"done":{"words":2}}"#, &mut out);
         let usage = Usage { input_tokens: 2, output_tokens: 2, ..Usage::default() };
-        assert_eq!(out.events, [Event::Text("one ".into()), Event::Usage(usage), Event::Done(Outcome::Done)]);
+        let point = Event::Session { id: String::new(), resume_at: Some("turn-1".into()) };
+        assert_eq!(out.events, [Event::Text("one ".into()), point, Event::Usage(usage), Event::Done(Outcome::Done)]);
     }
 }

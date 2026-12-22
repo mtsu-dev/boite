@@ -32,6 +32,7 @@ pub struct Provider {
     /// Its executable, `None` when this machine does not have it.
     pub program: Option<String>,
     pub args: Vec<String>,
+    pub can: Can,
     env: HashMap<String, String>,
     /// Variables that keep an account of its own apart, with `{isolationDir}` for its folder.
     isolation: HashMap<String, String>,
@@ -45,8 +46,19 @@ struct File {
     name: String,
     protocol: Value,
     #[serde(default)]
+    capabilities: Can,
+    #[serde(default)]
     env: HashMap<String, String>,
     profiles: HashMap<String, Profile>,
+}
+
+/// What its agent can do, besides what its protocol says.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Can {
+    pub images: bool,
+    pub plan_mode: bool,
+    pub approvals: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -113,6 +125,7 @@ impl Provider {
             protocol: serde_json::from_value(file.protocol).ok(),
             program: program.or_else(|| profile.executable.iter().find_map(Place::find)),
             args: profile.launch.args,
+            can: file.capabilities,
             env: file.env.into_iter().chain(profile.env).collect(),
             isolation: profile.isolation,
             shown: Json::trusted("{}".into()),

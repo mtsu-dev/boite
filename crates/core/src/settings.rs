@@ -4,6 +4,7 @@ use crate::{
     error::{Error, Result},
     router::Routes,
     store::{Db, Tx},
+    threads,
 };
 use api::settings::{Get, Set, Settings, Updated};
 use serde_json::{Map, Value};
@@ -53,5 +54,6 @@ fn set(tx: &mut Tx, change: Map<String, Value>) -> Result<Settings> {
     let settings = resolve(chosen.clone())?;
     tx.put_document(DOCUMENT, &chosen)?;
     tx.emit(&Updated(settings.clone()));
+    threads::tidy(tx)?;
     Ok(settings)
 }

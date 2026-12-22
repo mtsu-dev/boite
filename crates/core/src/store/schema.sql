@@ -19,9 +19,11 @@ CREATE TABLE threads (
   project  TEXT    AS (data ->> 'projectId'),
   parent   TEXT    AS (data ->> 'parentThreadId'),
   archived INTEGER AS (data ->> 'archived'),
-  updated  INTEGER AS (data ->> 'updatedAt')
+  updated  INTEGER AS (data ->> 'updatedAt'),
+  done     INTEGER AS (data ->> 'doneAt')
 );
 CREATE INDEX threads_shown ON threads (updated) WHERE NOT archived;
+CREATE INDEX threads_done ON threads (done) WHERE done > 0;
 CREATE INDEX threads_parent ON threads (parent) WHERE parent IS NOT NULL;
 
 -- The last change of each conversation. A client that was away asks for what came after the one it saw, removed
@@ -31,6 +33,7 @@ CREATE TABLE changes (
   thread TEXT NOT NULL UNIQUE
 );
 CREATE TRIGGER threads_added AFTER INSERT ON threads BEGIN
+  DELETE FROM changes WHERE thread = new.id;
   INSERT INTO changes (thread) VALUES (new.id);
 END;
 CREATE TRIGGER threads_changed AFTER UPDATE ON threads BEGIN
@@ -41,6 +44,15 @@ CREATE TRIGGER threads_removed AFTER DELETE ON threads BEGIN
   DELETE FROM changes WHERE thread = old.id;
   INSERT INTO changes (thread) VALUES (old.id);
 END;
+
+-- Deleted conversations, until it is too late to bring them back. What was said in them stays in its tables.
+-- `root` is the one a person deleted, which took the others with it.
+CREATE TABLE trash (
+  id   TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  root TEXT NOT NULL,
+  at   INTEGER NOT NULL
+);
 
 CREATE TABLE turns (
   id     TEXT PRIMARY KEY,

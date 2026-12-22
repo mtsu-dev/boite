@@ -4,7 +4,7 @@
 //! same the other way with what the agent writes. The journal hears of everything first: whatever moment the core
 //! stops at, [`recover`] goes on from there.
 
-use super::{Turn, active, finish, run::Run};
+use super::{Turn, active, finish, run::Run, stop_all};
 use crate::{
     App,
     error::{Error, Result, log},
@@ -45,6 +45,31 @@ pub struct Followed {
 /// Something waits for the agent of a conversation: it is told now, and started if it has to be.
 pub fn wake(app: &'static App, thread: ThreadId) {
     app.sessions.lock().entry(thread).or_insert_with(|| follow(app, thread, None)).bell.notify_one();
+}
+
+/// Has the agent of a conversation that changed look at it again, if there is one.
+pub fn review(tx: &mut Tx, thread: ThreadId) {
+    tx.then(move |app| {
+        if let Some(followed) = app.sessions.lock().get(&thread) {
+            followed.bell.notify_one();
+        }
+    });
+}
+
+/// Ends at once whatever works in a conversation that goes away.
+pub fn cut(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    stop_all(tx, thread)?;
+    if tx.find::<Run>(thread).is_ok_and(|run| run.is_some()) {
+        tx.edit(thread, |run: &mut Run| run.interrupted = true)?;
+    }
+    // Its task first, or it would take the end of its process for an accident.
+    tx.then(move |app| {
+        if let Some(followed) = app.sessions.lock().remove(&thread) {
+            followed.task.abort();
+        }
+    });
+    lost(tx, thread, "This conversation was deleted.")?;
+    tx.execute("DELETE FROM commands WHERE thread = ?1", [thread]).map(drop)
 }
 
 /// The core ends and its agents with it. The next one finds each conversation as it is now.
@@ -248,7 +273,7 @@ impl Agent {
                 env: [env, launch.env].concat(),
                 cwd: session.cwd.clone(),
             };
-            let run = Run::new(thread, Host::new_child()?, protocol, session, codec.save());
+            let run = Run::new(&tx.get(thread)?, Host::new_child()?, protocol, session, codec.save());
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
             Ok(Some((run, codec, spec)))
@@ -299,6 +324,9 @@ impl Agent {
         let (app, mut full) = (self.app, self.closed);
         self.commit(|run, codec, tx| {
             let mut out = Out::default();
+            let thread = tx.get::<Thread>(run.thread)?;
+            // Put away, or gone back to before what this one knows.
+            full = full || thread.archived || thread.session_generation != run.generation;
             let sql = "SELECT seq, data FROM commands WHERE thread = ?1 ORDER BY seq";
             let waiting = tx.all(sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             for (seq, data) in waiting {

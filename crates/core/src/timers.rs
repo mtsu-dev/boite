@@ -7,7 +7,7 @@ use crate::{
     App,
     error::{Error, Result, log},
     store::Tx,
-    turns,
+    threads, turns,
 };
 use api::Time;
 use serde::{Deserialize, Serialize};
@@ -24,12 +24,15 @@ const LOOK: Duration = Duration::from_secs(60);
 pub enum Timer {
     /// Some requests are too old for a client to repeat.
     Requests,
+    /// A conversation has been done, or deleted, for long enough.
+    Tidy,
 }
 
 impl Timer {
     fn fire(self, tx: &mut Tx) -> Result<()> {
         match self {
             Self::Requests => turns::forget_requests(tx),
+            Self::Tidy => threads::tidy(tx),
         }
     }
 }

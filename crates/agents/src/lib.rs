@@ -239,6 +239,7 @@ pub struct Session {
     pub permission_mode: PermissionMode,
     /// The conversation to go on with, as [`Event::Session`] named it.
     pub resume: Option<String>,
+    /// Where in it to go on from, after a rewind or in a fork: the agent works on a copy, and the original stays whole.
     pub resume_at: Option<String>,
     /// The folder the account's credentials live in, when it is not the agent's own default.
     pub home: Option<String>,
@@ -265,6 +266,13 @@ pub enum Protocol {
 }
 
 impl Protocol {
+    /// Whether it can go on from a [point](Session::resume_at) of a conversation. The others are told what was said.
+    pub fn goes_back(self) -> bool {
+        match self {
+            Self::Echo => true,
+        }
+    }
+
     pub fn launch(self, session: &Session) -> Launch {
         match self {
             Self::Echo => echo::launch(session),

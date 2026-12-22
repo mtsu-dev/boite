@@ -4,6 +4,7 @@ use crate::{
     AccountId,
     Audience::{Everyone, Watchers},
     DEVICE, ThreadId, Time, TurnId,
+    branches::Checkpoint,
     call::{events, methods},
     messages::Attachment,
     none,
@@ -23,6 +24,8 @@ pub struct Turn {
     pub usage: Option<Usage>,
     pub error: Option<String>,
     pub execution: Execution,
+    #[serde(default, skip_serializing_if = "none")]
+    pub checkpoint: Option<Checkpoint>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -6,7 +6,7 @@
 mod run;
 mod session;
 
-pub use session::{Sessions, abandon, recover};
+pub use session::{Sessions, abandon, cut, recover, review};
 
 use crate::{
     asks,
@@ -83,7 +83,7 @@ fn active(db: &Db, thread: ThreadId) -> Result<Vec<Turn>> {
     )
 }
 
-fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
+pub fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     if let Some(turn) = made(tx, asked.client_request_id.as_deref())? {
         return tx.get(turn);
     }
@@ -105,6 +105,7 @@ fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
         finished_at: None,
         usage: None,
         error: None,
+        checkpoint: None,
         execution: Execution {
             provider_id: thread.provider_id.clone(),
             account_id: thread.account_id,
@@ -123,6 +124,7 @@ fn start(tx: &mut Tx, asked: StartParams) -> Result<Turn> {
     } else {
         None
     };
+    threads::forget_rewound(tx, thread.id)?;
     say(tx, &turn, asked.prompt, asked.attachments)?;
     tx.put(&turn)?;
     let now = tx.now;
@@ -154,7 +156,7 @@ fn say(tx: &mut Tx, turn: &Turn, text: String, attachments: Vec<Attachment>) -> 
 }
 
 /// The turn a request already made, when a client that lost the answer repeats it.
-fn made(db: &Db, request: Option<&str>) -> Result<Option<TurnId>> {
+pub fn made(db: &Db, request: Option<&str>) -> Result<Option<TurnId>> {
     db.one("SELECT made FROM requests WHERE id = ?1", [request])
 }
 

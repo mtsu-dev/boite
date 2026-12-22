@@ -1,0 +1,52 @@
+//! Messages that change conversation: cut by a rewind, copied by a fork, gone with the conversation they were in.
+
+use crate::{error::Result, store::Tx};
+use api::{
+    MessageId, ThreadId, TurnId,
+    messages::{Head, MessageState},
+    turns::{Turn, TurnStatus},
+};
+use std::collections::HashMap;
+
+/// Gives another conversation the messages of one from `seq` on, and the turns that start there.
+pub fn move_from(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Result<()> {
+    let starts = "UPDATE turns SET data = json_set(data, '$.threadId', ?3)
+                  WHERE thread = ?1 AND NOT EXISTS (SELECT 1 FROM messages WHERE turn = turns.id AND seq < ?2)";
+    tx.execute(starts, (from, seq, to))?;
+    let said = "UPDATE messages SET data = json_set(data, '$.threadId', ?3) WHERE thread = ?1 AND seq >= ?2";
+    tx.execute(said, (from, seq, to)).map(drop)
+}
+
+pub fn remove_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    for table in ["messages", "turns"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE thread = ?1"), [thread])?;
+    }
+    Ok(())
+}
+
+/// Says again in another conversation all that was said in one up to `seq`, that message included.
+pub fn copy_through(tx: &mut Tx, from: ThreadId, seq: i64, to: ThreadId) -> Result<()> {
+    let mut turns = HashMap::<TurnId, TurnId>::new();
+    let said =
+        tx.all("SELECT seq, data FROM messages WHERE thread = ?1 AND seq <= ?2 ORDER BY seq", (from, seq), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+    for (seq, data) in said {
+        let head = serde_json::from_str::<Head>(&data)?;
+        let state = if head.state == MessageState::Streaming { MessageState::Complete } else { head.state };
+        let turn_id = *turns.entry(head.turn_id).or_insert_with(TurnId::new);
+        let head = Head { id: MessageId::new(), thread_id: to, turn_id, state, ..head };
+        let copy = tx.insert("INSERT INTO messages (data) VALUES (?1)", [serde_json::to_string(&head)?])?;
+        let parts =
+            "INSERT INTO parts (message, idx, head, body) SELECT ?2, idx, head, body FROM parts WHERE message = ?1";
+        tx.execute(parts, (seq, copy))?;
+    }
+    for (old, new) in turns {
+        let turn = tx.get::<Turn>(old)?;
+        let over = !matches!(turn.status, TurnStatus::Queued | TurnStatus::Running);
+        let status = if over { turn.status } else { TurnStatus::Stopped };
+        // What it cost was paid once, in the conversation it comes from.
+        tx.put(&Turn { id: new, thread_id: to, status, usage: None, ..turn })?;
+    }
+    Ok(())
+}

@@ -4,7 +4,7 @@ use crate::{
     error::Result,
     messages::{self, Place},
     router::Routes,
-    store::{Row, Tx, View},
+    store::{Db, Row, Tx},
     threads, turns,
 };
 use agents::{About, Ask, Command, Reply};
@@ -65,21 +65,21 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<questions::Skip>(|tx, given| answer(tx, given.question_id, None));
 }
 
-pub fn permissions(view: &View, thread: Option<ThreadId>) -> Result<Vec<Permission>> {
-    waiting::<Permission>(view, thread)
+pub fn permissions(db: &Db, thread: Option<ThreadId>) -> Result<Vec<Permission>> {
+    waiting::<Permission>(db, thread)
 }
 
-pub fn questions(view: &View, thread: Option<ThreadId>) -> Result<Vec<Question>> {
-    waiting::<Question>(view, thread)
+pub fn questions(db: &Db, thread: Option<ThreadId>) -> Result<Vec<Question>> {
+    waiting::<Question>(db, thread)
 }
 
-fn waiting<T>(view: &View, thread: Option<ThreadId>) -> Result<Vec<T>>
+fn waiting<T>(db: &Db, thread: Option<ThreadId>) -> Result<Vec<T>>
 where
     Held<T>: Row,
 {
     let held = match thread {
-        Some(thread) => view.rows::<Held<T>>("WHERE thread = ?1 ORDER BY rowid", [thread])?,
-        None => view.rows::<Held<T>>("ORDER BY rowid", [])?,
+        Some(thread) => db.rows::<Held<T>>("WHERE thread = ?1 ORDER BY rowid", [thread])?,
+        None => db.rows::<Held<T>>("ORDER BY rowid", [])?,
     };
     Ok(held.into_iter().map(|held| held.asked).collect())
 }

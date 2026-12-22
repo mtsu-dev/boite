@@ -23,6 +23,8 @@ mod time;
 mod wire;
 
 pub mod accounts;
+pub mod branches;
+pub mod capabilities;
 pub mod core;
 pub mod messages;
 pub mod permissions;
@@ -32,6 +34,7 @@ pub mod questions;
 pub mod scheduler;
 pub mod settings;
 pub mod threads;
+pub mod trash;
 pub mod turns;
 
 pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};

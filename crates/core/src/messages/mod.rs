@@ -2,10 +2,15 @@
 //!
 //! A part is kept twice when it is large: the [light copy](light) that a page shows, and the whole of it, compressed.
 
+mod history;
 mod light;
+mod moves;
+
+pub use moves::{copy_through, move_from, remove_all};
 
 use crate::{
     error::{Error, Result},
+    hub::Live,
     router::Routes,
     store::{Db, Tx, View},
 };
@@ -16,6 +21,7 @@ use api::{
         Attachment, Completed, File, Head, List, ListParams, Message, MessageState, Page, Part, PartChanged, Started,
         Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolParams, ToolPart,
     },
+    threads::Thread,
 };
 use rusqlite::Params;
 
@@ -23,7 +29,7 @@ use rusqlite::Params;
 const PAGE: usize = 40;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<List>(|view, asked| page(view, &asked));
+    routes.read::<List>(|view, asked| page(view, &view.live, &asked));
     routes.read::<ToolPart>(|view, asked| Ok(ToolAnswer { part: Json::new(&call(view, &asked)?) }));
     routes.read::<ToolOutput>(|view, asked| match call(view, &asked)? {
         Part::Tool(tool) => Ok(ToolOutputAnswer { output: tool.output }),
@@ -83,16 +89,16 @@ pub fn close(tx: &mut Tx, turn: TurnId, state: MessageState) -> Result<()> {
     Ok(())
 }
 
-fn head(db: &Db, message: i64) -> Result<Head> {
+pub fn head(db: &Db, message: i64) -> Result<Head> {
     let data = db.one::<String>("SELECT data FROM messages WHERE seq = ?1", [message])?;
     Ok(serde_json::from_str(&data.ok_or_else(|| Error::missing("message", message))?)?)
 }
 
 /// The last messages of a conversation, or those on one side of a message, as many as fit.
-pub fn page(view: &View, asked: &ListParams) -> Result<Page> {
+pub fn page(db: &Db, live: &Live, asked: &ListParams) -> Result<Page> {
     let limit = asked.limit.unwrap_or(PAGE);
     let place = |id: Option<MessageId>| match id {
-        Some(id) => view
+        Some(id) => db
             .one::<i64>("SELECT seq FROM messages WHERE id = ?1", [id])?
             .ok_or_else(|| Error::missing("message", id))
             .map(Some),
@@ -108,11 +114,11 @@ pub fn page(view: &View, asked: &ListParams) -> Result<Page> {
         ),
     };
     let found =
-        view.all(sql, (asked.thread_id, from, limit as i64 + 1), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        db.all(sql, (asked.thread_id, from, limit as i64 + 1), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
 
     let (mut messages, mut last, mut bytes, mut more) = (vec![], None, 0, false);
     for (seq, id, data) in found {
-        let message = shown(view, asked.thread_id, seq, id, data)?;
+        let message = shown(db, live, asked.thread_id, seq, id, data)?;
         bytes += message.text().len();
         if messages.len() == limit || (!messages.is_empty() && bytes > asked.max_bytes.unwrap_or(usize::MAX)) {
             more = true;
@@ -130,10 +136,10 @@ pub fn page(view: &View, asked: &ListParams) -> Result<Page> {
 }
 
 /// A message as a page shows it: what the journal has, under what is still being written.
-fn shown(view: &View, thread: ThreadId, seq: i64, id: MessageId, data: String) -> Result<Json<Message>> {
+fn shown(db: &Db, live: &Live, thread: ThreadId, seq: i64, id: MessageId, data: String) -> Result<Json<Message>> {
     let mut parts =
-        view.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [seq], |row| row.get::<_, String>(0))?;
-    for (index, part) in view.live.get(thread).into_iter().flat_map(|running| running.parts_of(id)) {
+        db.all("SELECT head FROM parts WHERE message = ?1 ORDER BY idx", [seq], |row| row.get::<_, String>(0))?;
+    for (index, part) in live.get(thread).into_iter().flat_map(|running| running.parts_of(id)) {
         let part = Json::new(part).text().to_string();
         match parts.get_mut(index) {
             Some(place) => *place = part,
@@ -189,9 +195,19 @@ pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
     std::iter::once(Part::from(text)).chain(attached).collect()
 }
 
-/// The prompt of a turn, read back from its first message.
+/// What an agent is told for a turn: the prompt, after what was said before when it knows nothing of it.
 pub fn prompt(db: &Db, turn: TurnId) -> Result<Prompt> {
     let message = db.one::<i64>("SELECT min(seq) FROM messages WHERE turn = ?1", [turn])?.unwrap_or_default();
+    let mut prompt = said(db, message)?;
+    let thread = db.get::<Thread>(head(db, message)?.thread_id)?;
+    if thread.session_id.is_none() {
+        prompt.text = history::tell(db, thread.id, message, prompt.text)?;
+    }
+    Ok(prompt)
+}
+
+/// What a person sent, read back from the message at a place.
+pub fn said(db: &Db, message: i64) -> Result<Prompt> {
     let count = db.one::<i64>("SELECT count(*) FROM parts WHERE message = ?1", [message])?.unwrap_or_default();
     let mut prompt = Prompt::default();
     for index in 0..count {

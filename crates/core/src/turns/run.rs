@@ -14,6 +14,7 @@ use crate::{
 use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
+    branches::Checkpoint,
     messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
     threads::{BackgroundTask, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, TurnStatus, Usage},
@@ -33,6 +34,8 @@ const TAIL: usize = 16 << 10;
 pub struct Run {
     pub thread: ThreadId,
     pub child: ChildId,
+    /// Of its conversation as it started. One that went back since has nothing more to hear from it.
+    pub generation: u64,
     pub protocol: Protocol,
     /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
     pub session: Session,
@@ -103,10 +106,11 @@ impl Row for Run {
 }
 
 impl Run {
-    pub fn new(thread: ThreadId, child: ChildId, protocol: Protocol, session: Session, codec: Value) -> Self {
+    pub fn new(thread: &Thread, child: ChildId, protocol: Protocol, session: Session, codec: Value) -> Self {
         Self {
-            thread,
+            thread: thread.id,
             child,
+            generation: thread.session_generation,
             protocol,
             session: Session { resume: None, resume_at: None, ..session },
             codec,
@@ -223,9 +227,15 @@ impl Run {
 
     /// The agent says which conversation of its own this is.
     fn name(&mut self, tx: &mut Tx, id: String, resume_at: Option<String>) -> Result<()> {
+        let thread = tx.get::<Thread>(self.thread)?;
+        if thread.session_generation != self.generation {
+            return Ok(());
+        }
         self.resume_at = resume_at;
-        if tx.get::<Thread>(self.thread)?.session_id.as_ref() != Some(&id) {
-            tx.edit(self.thread, |thread: &mut Thread| thread.session_id = Some(id))?;
+        if thread.session_id.as_ref() != Some(&id) || thread.session_resume_at.is_some() {
+            tx.edit(self.thread, |thread: &mut Thread| {
+                (thread.session_id, thread.session_resume_at) = (Some(id), None);
+            })?;
         }
         Ok(())
     }
@@ -407,8 +417,8 @@ impl Run {
         self.settle(tx)?;
         self.writing = None;
         self.show_context(tx)?;
-        if let Some(resume_at) = self.resume_at.take() {
-            tx.edit(self.thread, |thread: &mut Thread| thread.session_resume_at = Some(resume_at))?;
+        if let Some((entry, session_id)) = self.resume_at.take().zip(tx.get::<Thread>(self.thread)?.session_id) {
+            tx.edit(turn, |turn: &mut Turn| turn.checkpoint = Some(Checkpoint { session_id, entry }))?;
         }
         (self.turn, self.phase, self.interrupted) = (None, None, false);
         finish(tx, turn, status, error, self.usage.take())
