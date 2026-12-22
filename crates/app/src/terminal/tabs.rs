@@ -11,19 +11,17 @@ use crate::{
     app::{Order, View},
     sheet::{Look, icon_button, press},
     texts::Text,
-    theme::{Face, RADIUS_SM, TEXT_META, Theme, icon},
+    theme::{CONTROL_HEAD, Face, RADIUS_SM, TEXT_META, Theme, icon},
 };
 use api::{
     ThreadId,
     terminals::{MOST, TerminalId},
 };
 use egui::{
-    Id, PointerButton, Pos2, Rangef, Rect, ScrollArea, Stroke, Ui, UiBuilder, pos2,
+    Id, PointerButton, Pos2, Rangef, Rect, ScrollArea, Ui, UiBuilder, pos2,
     scroll_area::ScrollBarVisibility::AlwaysHidden, vec2,
 };
 
-const DOWN: Text = Text("Split down", "Diviser en bas");
-const RIGHT: Text = Text("Split right", "Diviser à droite");
 /// The room of the cross of a tab.
 const CROSS: f32 = 22.0;
 
@@ -37,7 +35,7 @@ struct Said {
 impl Drawer {
     pub fn head(&self, ui: &mut Ui, view: &View, thread: ThreadId, deck: &Deck, place: Rect, orders: &mut Vec<Order>) {
         let right = buttons(ui, view, TerminalId::Beside(thread, deck.at), deck, place, orders);
-        let room = Rect::from_min_max(place.min + vec2(8.0, 4.0), pos2(right - 8.0, place.bottom()));
+        let room = Rect::from_min_max(place.min + vec2(13.0, 4.0), pos2(right, place.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("shells"), |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(room));
             let tabs = ScrollArea::horizontal().scroll_bar_visibility(AlwaysHidden);
@@ -81,16 +79,17 @@ impl Drawer {
             (Some(_), _) => Some(theme.accent),
             (None, failed) => failed.map(|_| colours::failed(theme)),
         };
-        let cross = if alone { 0.0 } else { CROSS };
+        // One alone is a title, and has no ground.
+        let (inset, cross) = if alone { (0.0, 0.0) } else { (8.0, CROSS) };
         let texts = label.size().x + 8.0 + beside.size().x + if dot.is_some() { 14.0 } else { 0.0 };
-        let place = ui.allocate_space(vec2(16.0 + texts + cross, 24.0)).1;
+        let place = ui.allocate_space(vec2(inset + texts + 8.0 + cross, 24.0)).1;
         if front && !alone {
             ui.painter().rect_filled(place, RADIUS_SM, theme.active);
         }
         let ground = place.with_max_x(place.right() - cross);
         let spoken = format!("{name}, {}", beside.text());
         let pressed = press(ui, Id::unique("shell tab").with(number), ground, &spoken, Look::Drawn, theme);
-        let mut left = place.left() + 8.0;
+        let mut left = place.left() + inset;
         for galley in [label, beside] {
             let width = galley.size().x;
             ui.painter().galley(pos2(left, place.center().y - galley.size().y / 2.0), galley, theme.foreground);
@@ -140,26 +139,24 @@ fn buttons(ui: &Ui, view: &View, id: TerminalId, deck: &Deck, place: Rect, order
     let all = [
         (icon::CLOSE, Text("Close the shell", "Fermer le shell"), Some(Wish::Close(deck.at)), true),
         (icon::CHEVRON_DOWN, Text("Hide the terminal", "Masquer le terminal"), Some(Wish::Toggle), true),
-        (icon::SQUARE, DOWN, Some(Wish::Split(true)), splits),
-        (icon::SQUARE, RIGHT, Some(Wish::Split(false)), splits),
+        (icon::ROWS, Text("Split down", "Diviser en bas"), Some(Wish::Split(true)), splits),
+        (icon::COLUMNS, Text("Split right", "Diviser à droite"), Some(Wish::Split(false)), splits),
         (icon::PLUS, Text("New terminal", "Nouveau terminal"), Some(Wish::New), more),
-        (icon::CLOCK, RECENT, None, true),
+        (icon::HISTORY, RECENT, None, true),
         (icon::SEARCH, FIND, None, true),
     ];
-    let mut right = place.right() - 6.0;
+    let mut right = place.right() - 7.0;
     for (mark, name, wish, on) in all {
-        let center = pos2(right - 13.0, place.center().y);
-        right -= 28.0;
         if name == RECENT {
             // What is about the shell, then what is about the drawer.
-            let line = Rangef::point(center.y).expand(7.0);
-            ui.painter().vline(right + 28.0, line, Theme::hairline(view.set.theme.border));
+            let line = Rangef::point(place.center().y).expand(7.0);
+            ui.painter().vline(right - 2.0, line, Theme::hairline(view.set.theme.border));
+            right -= 13.0;
         }
-        let pressed = icon_button(ui, view.set, center, mark, 15.0, view.set.words.say(name), on);
-        if mark == icon::SQUARE {
-            let ink = if on { view.set.theme.muted } else { view.set.theme.faint };
-            halves(ui, center, name == DOWN, Theme::hairline(ink));
-        }
+        let center = pos2(right - CONTROL_HEAD / 2.0, place.center().y);
+        right -= CONTROL_HEAD + 8.0;
+        let size = if name == FIND { 14.0 } else { 15.0 };
+        let pressed = icon_button(ui, view.set, center, mark, size, view.set.words.say(name), on);
         match (wish, view.store.shells.get(id).filter(|_| pressed)) {
             (Some(wish), _) if pressed => orders.extend(does(wish, id)),
             (None, Some(shell)) => {
@@ -171,13 +168,4 @@ fn buttons(ui: &Ui, view: &View, id: TerminalId, deck: &Deck, place: Rect, order
         }
     }
     right
-}
-
-/// Cuts the square of a split in two.
-fn halves(ui: &Ui, center: Pos2, down: bool, ink: Stroke) {
-    if down {
-        ui.painter().hline(Rangef::point(center.x).expand(5.0), center.y, ink);
-    } else {
-        ui.painter().vline(center.x, Rangef::point(center.y).expand(5.0), ink);
-    }
 }
