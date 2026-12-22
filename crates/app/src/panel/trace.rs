@@ -76,9 +76,12 @@ fn process(rows: &mut Rows, view: &View, one: &ProcessRecord) {
     let code = failed.map(|code| code.to_string());
     let memory = one.peak_memory_bytes.map(|bytes| format!("{} MB", bytes / 1_000_000));
     let cpu = one.cpu_ms.map(|spent| format!("CPU {}", words.lasted(spent as f32 / 1000.0)));
+    // How long it lasted and what it took are why a person opens this.
+    let used = [memory.clone(), cpu.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let details = [Some(format!("PID {}", one.pid)), cpu, memory, code.clone()].into_iter().flatten();
     rows.row(Row {
         title: super::files::split(&one.exe).0.into(),
+        after: used,
         under: line.clone(),
         state: failed.map(|_| State::Failed),
         end: [code, took].into_iter().flatten().collect::<Vec<_>>().join(", "),

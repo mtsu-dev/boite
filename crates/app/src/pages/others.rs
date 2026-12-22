@@ -3,6 +3,7 @@
 use super::{Page, accounts, quotas};
 use crate::{
     app::Order,
+    chords,
     form::{Field, Form},
     popover::meter,
     sheet::Look,
@@ -14,7 +15,7 @@ use crate::{
 use api::{
     Method, Time,
     brain::{self, Config},
-    installs,
+    group, installs,
     keybindings::{self, Key, Keys},
     logs::{self, Level},
     resources,
@@ -26,6 +27,7 @@ use std::collections::BTreeMap;
 
 const DAY: i64 = 86_400_000;
 const OPEN: Text = Text("Open", "Ouvrir");
+const ONE_READY: Text = Text("{} ready", "{} prêt");
 const READY: Text = Text("{} ready", "{} prêts");
 const SPENT: Text = Text("Last 30 days", "30 derniers jours");
 const NO_TURN: Text = Text("No turn finished in the last 30 days.", "Aucun tour terminé sur les 30 derniers jours.");
@@ -110,7 +112,7 @@ fn home(form: &mut Form) {
     let limits = left.collect::<Vec<_>>().join(" · ");
     form.card("", |form| {
         for (page, under) in [
-            (Page::Accounts, words.fill(READY, ready)),
+            (Page::Accounts, words.fill(if ready < 2 { ONE_READY } else { READY }, ready)),
             (Page::Limits, limits),
             (Page::Machines, version(store).unwrap_or_default()),
         ] {
@@ -170,30 +172,15 @@ fn brain(form: &mut Form, status: &brain::Status) {
     });
 }
 
-/// The keys of this window, then those a person chose for the others.
+/// The commands of the window and their keys, then what the file of a person says that makes no sense.
 fn keys(form: &mut Form, chosen: &keybindings::Keybindings) {
     let words = form.view.set.words;
-    for (name, keys) in [
-        (words.search, "Ctrl K"),
-        (words.new_conversation, "Ctrl N"),
-        (words.sidebar, "Ctrl S"),
-        (words.back, "Alt ←"),
-        (words.forward, "Alt →"),
-        (words.say(Text("Previous conversation", "Conversation précédente")), "Alt ↑"),
-        (words.say(Text("Next conversation", "Conversation suivante")), "Alt ↓"),
-    ] {
-        form.fact(name, keys);
+    for command in chords::ALL {
+        let keys = form.view.store.chords.label(command.id, words.french);
+        form.fact(words.say(command.name), keys.as_deref().unwrap_or("-"));
     }
-    for (command, keys) in &chosen.bindings {
-        let one = |key: &Key| match key {
-            Key::Anywhere(key) | Key::Somewhere { key, .. } => key.clone(),
-        };
-        let said = match keys {
-            None => "-".into(),
-            Some(Keys::One(key)) => key.clone(),
-            Some(Keys::Several(keys)) => keys.iter().map(one).collect::<Vec<_>>().join(", "),
-        };
-        form.fact(command, &said);
+    for (name, keys) in [(words.back, "Alt \u{2190}"), (words.forward, "Alt \u{2192}")] {
+        form.fact(name, keys);
     }
     chosen.errors.iter().for_each(|error| form.note(error, form.view.set.theme.danger));
 }

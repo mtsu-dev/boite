@@ -68,7 +68,7 @@ impl Chip<'_> {
 
     fn draw(&self, ui: &Ui, set: &Setter, at: Pos2, (said, opens): (Option<Arc<Galley>>, bool)) -> Response {
         let place = Rect::from_min_size(at - vec2(0.0, TALL / 2.0), vec2(width(said.as_ref(), opens), TALL));
-        let id = Id::unique(("chip", &self.name[..self.name.find(':').unwrap_or(0)]));
+        let id = known(&self.name[..self.name.find(':').unwrap_or(0)]);
         let pressed = press(ui, id, place, &self.name, Look::Drawn, set.theme);
         if pressed.hovered() || Popup::is_id_open(ui.ctx(), Popup::default_response_id(&pressed)) {
             ui.painter().rect_filled(place, RADIUS_MD, set.theme.hover);
@@ -126,6 +126,16 @@ pub fn row(ui: &Ui, set: &Setter, chips: &[Chip], mut at: Pos2, room: f32) -> Ve
         pressed
     };
     chips.iter().zip(said).map(draw).collect()
+}
+
+/// The control that sets this.
+fn known(what: &str) -> Id {
+    Id::unique(("chip", what))
+}
+
+/// Opens the card of the control that sets this, as a press would.
+pub fn open(ctx: &egui::Context, what: &str) {
+    Popup::open_id(ctx, known(what).with("popup"));
 }
 
 /// The card a control opens, over the box whose top this is. Says whether it is open.

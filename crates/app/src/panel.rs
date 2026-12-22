@@ -11,7 +11,7 @@ mod files;
 mod frame;
 mod letters;
 mod page;
-mod tasks;
+pub mod tasks;
 mod trace;
 mod window;
 

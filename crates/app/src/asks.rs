@@ -1,7 +1,8 @@
 //! What waits on a person: a permission, as a card in the conversation, and a question, above the box they type in.
 
 use crate::{
-    app::Order,
+    app::{Order, Shown},
+    decision,
     sheet::{Look, Setter, Sheet, meta},
     store::Request,
     texts::Text,
@@ -14,6 +15,7 @@ use api::{
     messages::{Decision, Tool},
     permissions::{self, Permission},
     questions::{Question, SkipParams},
+    threads::Thread,
     windows::{Answer, Ask, CaptureKind, Consent, ConsentParams},
 };
 use egui::{Align2, Color32, CornerRadius, Rect, Vec2, pos2, vec2};
@@ -34,14 +36,14 @@ pub fn about(words: &Words, asked: &Request) -> String {
 
 /// The call an agent waits to make, and the answers to it.
 pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
-    let title = asked.description.as_deref().unwrap_or(&asked.tool_name);
+    let title = decision::title(set.words, asked);
     let answer = |decision, always| Order::Decide(permissions::AnswerParams { request_id: asked.id, decision, always });
     let answers = [
         (set.words.allow_once, Look::Primary, answer(Decision::Allow, false)),
         (set.words.always_allow, Look::Outline, answer(Decision::Allow, true)),
         (set.words.deny, Look::Outline, answer(Decision::Deny, false)),
     ];
-    card(set, (icon::TERMINAL, title, &call(asked)), answers, width)
+    card(set, (icon::TERMINAL, &title, &call(asked)), answers, width)
 }
 
 /// A program that an agent waits to look at, and the answers to it.
@@ -79,6 +81,7 @@ pub fn looked(words: &Words, asked: &Ask) -> Option<String> {
     Some(words.fill(said, &asked.process))
 }
 
+const ASKED_BY: Text = Text("Asked by {}", "Demandé par {}");
 const CAPTURES: Text = Text("{} wants to capture {}", "{} veut capturer {}");
 const WAITS: Text = Text("The capture waits until {}.", "La capture attend votre réponse jusqu'à {}.");
 
@@ -124,13 +127,26 @@ fn card<'a>(
 }
 
 /// The question at the top of the box, with what can be picked. `picked` are the options chosen so far.
-pub fn question(set: &Setter, asked: &Question, picked: &[String], width: f32) -> Sheet {
+/// One of a subagent is `of` it.
+pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[String], width: f32) -> Sheet {
     let theme = set.theme;
     let title = set.text(&asked.text, Theme::text(Face::Title, TEXT_TITLE, theme.foreground), width - 80.0);
     let mut sheet = Sheet::default();
-    sheet.fill(Rect::from_center_size(pos2(22.0, 26.0), Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
-    let mut top = 14.0 + title.size().y;
-    sheet.text(pos2(38.0, 14.0), title);
+    let mut top = 0.0;
+    if let Some(of) = of {
+        top = 26.0;
+        sheet.mark(Align2::CENTER_CENTER, pos2(22.0, 20.0), set.icon(icon::BOT, 14.0, theme.muted));
+        let by = Theme::text(Face::Text, TEXT_META, theme.muted);
+        let by = set.line(set.words.fill(ASKED_BY, &of.title), by, width - 160.0);
+        sheet.text(pos2(38.0, 20.0 - by.size().y / 2.0), by);
+        sheet.button(set, width - 8.0, 20.0, set.words.open, Look::Bare, Order::Show(Shown::Thread(of.id)));
+    }
+    let dot = Rect::from_center_size(pos2(22.0, top + 26.0), Vec2::splat(6.0));
+    sheet.fill(dot, 3, theme.live, Color32::TRANSPARENT);
+    top += 14.0;
+    let below = top + title.size().y;
+    sheet.text(pos2(38.0, top), title);
+    top = below;
     for (number, option) in asked.options.iter().enumerate() {
         let on = picked.contains(&option.id);
         let label = set.line(&option.label, Theme::text(Face::Text, TEXT_BODY, theme.foreground), width - 80.0);

@@ -4,18 +4,24 @@ use crate::{
     app::{Order, Shown, View},
     naming::Named,
     panel::{Surface, Wish},
+    search::{HERE, Sought},
     sheet::{Look, Setter, press},
+    texts::Text,
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
+    words::Words,
 };
 use api::{
     Time,
     branches::{ForkParams, PointParams},
+    moves::{self, MoveParams},
+    projects::Project,
     pulls::Badge,
     threads::{ArchiveParams, PinParams, SnoozeParams, Thread},
 };
 use chrono::{DateTime, Datelike, Days, Local, NaiveTime, Weekday};
 use egui::{
-    Id, Key, Modifiers, Popup, Rect, Response, Sense, SetOpenCommand, Ui, containers::menu::SubMenu, pos2, vec2,
+    Color32, Id, Key, Modifiers, Popup, Rect, Response, ScrollArea, Sense, SetOpenCommand, Ui,
+    containers::menu::SubMenu, pos2, vec2,
 };
 
 const LINE: f32 = 34.0;
@@ -35,20 +41,45 @@ pub fn beside(ui: &Ui, row: &Response, inside: impl FnOnce(&mut Ui)) {
 }
 
 fn line(ui: &mut Ui, set: &Setter, mark: Option<char>, name: &str, end: Option<char>) -> Response {
+    lines(ui, set, (mark, end, set.theme.foreground), name, None)
+}
+
+/// A line, with what comes of it under its name.
+fn lines(
+    ui: &mut Ui,
+    set: &Setter,
+    (mark, end, ink): (Option<char>, Option<char>, Color32),
+    name: &str,
+    about: Option<&str>,
+) -> Response {
     let theme = set.theme;
-    let text = set.line(name, Theme::text(Face::Text, TEXT_BODY, theme.foreground), 320.0);
-    let width = 54.0 + text.size().x + if end.is_some() { 26.0 } else { 0.0 };
-    let place = ui.allocate_response(vec2(width.max(212.0), LINE), Sense::hover()).rect;
+    let text = set.line(name, Theme::text(Face::Text, TEXT_BODY, ink), 320.0);
+    let about = about.map(|about| set.line(about, Theme::text(Face::Text, TEXT_META, theme.subtle), 320.0));
+    let under = about.as_ref().map_or(0.0, |about| about.size().y);
+    let wide = text.size().x.max(about.as_ref().map_or(0.0, |about| about.size().x));
+    let width = 54.0 + wide + if end.is_some() { 26.0 } else { 0.0 };
+    let place = ui.allocate_response(vec2(width.max(212.0), LINE + under), Sense::hover()).rect;
     let pressed = press(ui, ui.scope_id().with(name), place, name, Look::Bare, theme);
-    let middle = place.center().y;
+    let middle = place.top() + LINE / 2.0;
+    let quiet = if ink == theme.foreground { theme.muted } else { ink };
     for (mark, x) in [(mark, place.left() + 18.0), (end, place.right() - 17.0)] {
         if let Some(mark) = mark {
-            let mark = set.icon(mark, 16.0, theme.muted);
-            ui.painter().galley(pos2(x, middle) - mark.size() / 2.0, mark, theme.muted);
+            let mark = set.icon(mark, 16.0, quiet);
+            ui.painter().galley(pos2(x, middle) - mark.size() / 2.0, mark, quiet);
         }
     }
-    ui.painter().galley(pos2(place.left() + 37.0, middle - text.size().y / 2.0), text, theme.foreground);
+    ui.painter().galley(pos2(place.left() + 37.0, middle - text.size().y / 2.0), text, ink);
+    if let Some(about) = about {
+        ui.painter().galley(pos2(place.left() + 37.0, place.bottom() - 7.0 - under), about, theme.subtle);
+    }
     pressed
+}
+
+/// The name of the lines that follow.
+pub fn head(ui: &mut Ui, set: &Setter, name: &str) {
+    let name = set.line(name, Theme::text(Face::Title, TEXT_META, set.theme.foreground), f32::INFINITY);
+    let place = ui.allocate_response(vec2(name.size().x + 24.0, 30.0), Sense::hover()).rect;
+    ui.painter().galley(place.left_center() + vec2(12.0, -name.size().y / 2.0), name, set.theme.foreground);
 }
 
 /// One line. Says whether it was chosen, which closes the menu.
@@ -63,6 +94,11 @@ pub fn item(ui: &mut Ui, set: &Setter, mark: char, name: &str) -> bool {
 /// One line that opens others beside it.
 pub fn more(ui: &mut Ui, set: &Setter, mark: char, name: &str) -> Response {
     line(ui, set, Some(mark), name, Some(icon::CHEVRON_RIGHT))
+}
+
+/// One line that takes something away, and opens the one that does it.
+pub fn grave(ui: &mut Ui, set: &Setter, name: &str, about: Option<&str>) -> Response {
+    lines(ui, set, (Some(icon::TRASH), Some(icon::CHEVRON_RIGHT), set.theme.danger), name, about)
 }
 
 /// One line, with the key that does the same.
@@ -87,9 +123,9 @@ pub fn numbered(ui: &mut Ui, set: &Setter, number: usize, name: &str) -> bool {
     line.clicked()
 }
 
-/// A line that is on or off.
-pub fn choice(ui: &mut Ui, set: &Setter, on: bool, name: &str) -> bool {
-    let line = line(ui, set, on.then_some(icon::CHECK), name, None);
+/// A line that is on or off, with what it does under its name.
+pub fn choice(ui: &mut Ui, set: &Setter, on: bool, name: &str, about: Option<&str>) -> bool {
+    let line = lines(ui, set, (on.then_some(icon::CHECK), None, set.theme.foreground), name, about);
     line.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
     line.clicked()
 }
@@ -113,7 +149,7 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
             orders.push(Order::Archive(ArchiveParams { thread_id, archived: Some(false), only_if_idle: false }));
         }
     } else {
-        put_away(ui, set, thread, orders);
+        put_away(ui, view, thread, orders);
     }
     let last = view.store.open.as_ref().filter(|open| open.thread == thread_id).and_then(|open| open.messages.last());
     if let Some(last) = last
@@ -122,6 +158,9 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
         let point = PointParams { thread_id, message_id: last.head.id };
         orders.push(Order::Fork(ForkParams { point, worktree: false }));
     }
+    if last.is_some() && item(ui, set, icon::SEARCH, words.say(HERE)) {
+        orders.push(Order::Seek(Sought::Here));
+    }
     let has_crew = view.store.threads.iter().any(|other| other.parent_thread_id == Some(thread_id));
     if has_crew && item(ui, set, icon::BOT, words.crew_of()) {
         orders.push(Order::Show(Shown::Thread(thread_id)));
@@ -129,9 +168,12 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
     }
     rule(ui, set);
     place(ui, set, thread, view.store.pull(thread_id), orders);
+    move_to(ui, view, thread, orders);
     rule(ui, set);
-    // What cannot be taken back is asked for twice.
-    let delete = line(ui, set, Some(icon::TRASH), words.delete, Some(icon::CHEVRON_RIGHT));
+    // It goes for good once its time is over, and is asked for twice.
+    let days = days(view, "threadDeletionRetentionDays", 30);
+    let purged = words.after(days, PURGED, PURGED_DAY).unwrap_or_default();
+    let delete = grave(ui, set, words.delete, (days > 0).then_some(&*purged));
     SubMenu::new().show(ui, &delete, |ui| {
         if item(ui, set, icon::TRASH, &words.delete_named(&thread.title)) {
             orders.push(Order::Delete(thread_id));
@@ -140,12 +182,12 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
 }
 
 /// The ways to have it out of the list, from the lightest.
-fn put_away(ui: &mut Ui, set: &Setter, thread: &Thread, orders: &mut Vec<Order>) {
-    let (words, thread_id) = (set.words, thread.id);
+fn put_away(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
+    let (set, words, thread_id) = (view.set, view.set.words, thread.id);
     if item(ui, set, icon::PIN, if thread.pinned { words.unpin } else { words.pin }) {
         orders.push(Order::Pin(PinParams { thread_id, pinned: Some(!thread.pinned) }));
     }
-    let later = line(ui, set, Some(icon::MOON), words.snooze, Some(icon::CHEVRON_RIGHT));
+    let later = line(ui, set, Some(icon::ALARM), words.snooze, Some(icon::CHEVRON_RIGHT));
     SubMenu::new().show(ui, &later, |ui| {
         for (name, until) in later_than(set, Local::now()) {
             if item(ui, set, icon::CLOCK, name) {
@@ -153,16 +195,62 @@ fn put_away(ui: &mut Ui, set: &Setter, thread: &Thread, orders: &mut Vec<Order>)
             }
         }
     });
-    for (mark, name, only_if_idle) in [(icon::CHECK, words.mark_done, true), (icon::ARCHIVE, words.archive, false)] {
-        if item(ui, set, mark, name) {
+    let days = days(view, "threadDoneRetentionDays", 3);
+    let kept = words.after(days, DONE, DONE_DAY).unwrap_or_else(|| words.say(DONE_FOR_GOOD).into());
+    for (mark, name, about, only_if_idle) in [
+        (icon::CIRCLE_CHECK, words.mark_done, &*kept, true),
+        (icon::ARCHIVE, words.archive, words.say(ARCHIVED), false),
+    ] {
+        if lines(ui, set, (Some(mark), None, set.theme.foreground), name, Some(about)).clicked() {
+            ui.close();
             orders.push(Order::Archive(ArchiveParams { thread_id, archived: None, only_if_idle }));
         }
     }
 }
 
+const DONE: Text = Text("Done · Deleted after {} days", "Terminés · Suppression après {} jours");
+const DONE_DAY: Text = Text("Done · Deleted after 1 day", "Terminés · Suppression après 1 jour");
+const DONE_FOR_GOOD: Text = Text("Done · Never deleted by itself", "Terminés · Sans suppression automatique");
+const ARCHIVED: Text = Text("Archived until restored", "Archivés jusqu’à restauration");
+const PURGED: Text = Text("Purged after {} days", "Purge après {} jours");
+const PURGED_DAY: Text = Text("Purged after 1 day", "Purge après 1 jour");
+const MOVE: Text = Text("Move to a project", "Déplacer vers un projet");
+
+/// How many days the core keeps something.
+fn days(view: &View, key: &str, usual: u64) -> u64 {
+    view.store.settings.get(key).and_then(serde_json::Value::as_u64).unwrap_or(usual)
+}
+
+impl Words {
+    /// What comes after that many days, or nothing when it never does.
+    fn after(&self, days: u64, many: Text, one: Text) -> Option<String> {
+        (days > 0).then(|| if days == 1 { self.say(one).into() } else { self.fill(many, days) })
+    }
+}
+
+/// The other projects it can go to. A subagent stays with its parent, and a mochi has no project.
+fn move_to(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
+    let own = |project: &&Project| Some(project.id) != thread.project_id;
+    let projects: Vec<_> = view.store.projects.iter().filter(own).collect();
+    if projects.is_empty() || thread.project_id.is_none() || thread.parent_thread_id.is_some() {
+        return;
+    }
+    let to = more(ui, view.set, icon::MOVE, view.set.words.say(MOVE));
+    SubMenu::new().show(ui, &to, |ui| {
+        ScrollArea::vertical().max_height(LINE * 9.0).show(ui, |ui| {
+            for project in projects {
+                if item(ui, view.set, icon::FOLDER, &project.name) {
+                    let params = MoveParams { thread_id: thread.id, project_id: project.id, stop_background: None };
+                    orders.push(Order::call::<moves::Move>(params));
+                }
+            }
+        });
+    });
+}
+
 /// Where it works: its folder, its branch and its pull request, by their names.
 fn place(ui: &mut Ui, set: &Setter, thread: &Thread, pull: Option<&Badge>, orders: &mut Vec<Order>) {
-    if item(ui, set, icon::HASH, set.words.copy_id) {
+    if item(ui, set, icon::COPY, set.words.copy_id) {
         orders.push(Order::Copy(thread.id.to_string()));
     }
     if item(ui, set, icon::FOLDER, set.words.copy_path) {

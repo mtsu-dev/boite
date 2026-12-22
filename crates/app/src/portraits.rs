@@ -14,10 +14,11 @@ use crate::{
 use api::{
     MochiId,
     mochis::{GetPicture, Picture},
+    projects::{self, Project, ProjectIcon, ProjectParams},
 };
 use egui::{
     Align2, Color32, ColorImage, Context, FontId, Id, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, Ui,
-    Vec2, emath::GuiRounding, pos2,
+    Vec2, emath::GuiRounding, epaint::RectShape, pos2,
 };
 use std::{collections::HashMap, f32::consts::TAU};
 
@@ -203,7 +204,7 @@ fn paint(ui: &Ui, texture: &TextureHandle, middle: Pos2, round: f32) {
     let place = place.translate(place.min.round_to_pixels(ui.pixels_per_point()) - place.min);
     let size = texture.resolution_vec2();
     let part = Rect::from_center_size(pos2(0.5, 0.5), Vec2::splat(size.min_elem()) / size);
-    let disc = egui::epaint::RectShape::filled(place, round, Color32::WHITE).with_texture(texture.id(), part);
+    let disc = RectShape::filled(place, round, Color32::WHITE).with_texture(texture.id(), part);
     ui.painter().add(disc);
 }
 
@@ -212,6 +213,28 @@ pub fn fetch(link: &Link, avatar: String) {
     link.ask::<GetPicture>(Picture { avatar: avatar.clone() }, move |answer| {
         News::Portrait(avatar, answer.ok().and_then(|picture| pictures::decode(&picture.data_url, LARGEST)))
     });
+}
+
+/// Asks the core for the logo of a project, once for each version of it.
+pub fn fetch_logo(ctx: &Context, link: &Link, project: &Project) {
+    let Some(name) = logo(project).filter(|name| given(ctx, name).is_none()) else { return };
+    link.ask::<projects::Icon>(ProjectParams { project_id: project.id }, move |answer| {
+        News::Portrait(name, answer.ok().and_then(|icon| pictures::decode(&icon.data_url, LARGEST)))
+    });
+}
+
+fn logo(project: &Project) -> Option<String> {
+    let Some(ProjectIcon::Image { version }) = &project.icon else { return None };
+    Some(format!("{} {version}", project.id))
+}
+
+/// Draws the logo of a project. Says whether it has one that is here.
+pub fn show_logo(ui: &Ui, project: &Project, place: Rect) -> bool {
+    let known = logo(project).and_then(|name| known(ui.ctx(), |known| known.given.get(&name).cloned()));
+    let Some(Given::Here([_, texture])) = known else { return false };
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    ui.painter().add(RectShape::filled(place, 4, Color32::WHITE).with_texture(texture.id(), whole));
+    true
 }
 
 /// Keeps one that came.

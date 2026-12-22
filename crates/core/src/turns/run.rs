@@ -13,7 +13,7 @@ use super::{
 use crate::{
     asks, background,
     error::Result,
-    limits, processes,
+    hooks, limits, processes,
     providers::models,
     store::{Document, Row, Tx},
     tasks,
@@ -173,6 +173,7 @@ impl Run {
                 let last = last_begun(tx, thread_id)?;
                 last.map_or(Ok(()), |turn| tasks::suggest(tx, thread_id, Some((turn.id, text))))
             }
+            (Event::Hook(ran), _) => hooks::ran(tx, thread_id, ran),
             // Between two turns there is no message to say the rest in.
             (_, None) => Ok(()),
             (Event::Text(text), _) => {

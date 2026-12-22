@@ -20,6 +20,7 @@ use crate::{
 use api::{
     Time,
     branches::{ForkParams, PointParams},
+    hooks::Outcome,
     messages::{Part, Role},
     providers::Model,
     threads::Thread,
@@ -259,7 +260,7 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
     let (from, width) = ((message.head.id, index), scene.width - IN);
     Some(match &message.parts[index] {
         Part::Text(text) if message.head.role == Role::System && mail::is(&text.text) => {
-            mail::cards(set, &text.text, width)
+            mail::cards(set, scene.store, open.thread, &text.text, width)
         }
         Part::Text(text) => {
             let ink = if bare { set.theme.muted } else { set.theme.foreground };
@@ -282,8 +283,20 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
             sheet.size.y += AROUND;
             sheet
         }
-        Part::Compaction { .. } => event(set, set.words.compacted, width),
+        Part::Compaction { pre_tokens, post_tokens, .. } => {
+            let [pre, post] = [pre_tokens, post_tokens].map(|count| count.map(|count| set.words.short(count)));
+            let said = match (pre, post) {
+                (Some(pre), Some(post)) => set.words.fill(FROM_TO, pre).replace("{to}", &post),
+                (Some(pre), None) => set.words.fill(FROM, pre),
+                _ => set.words.compacted.into(),
+            };
+            divider(set, &said, width)
+        }
         Part::Notice { detail, .. } => event(set, detail, width),
+        Part::Hook { outcome, message: why, .. } => {
+            let said = set.words.fill(if *outcome == Outcome::Blocked { BLOCKED } else { STOPPED }, why);
+            event(set, said.trim_end_matches([' ', ':']), width)
+        }
         Part::Error { message: why } => wrong(scene, message, why),
         Part::WindowConsent(asked) => event(set, &asks::looked(set.words, asked)?, width),
         Part::WindowCapture(taken) => captured::card(set, taken, from, width),
@@ -412,7 +425,31 @@ fn foot(scene: &Scene, message: &Message, turn: Option<&Turn>, at: Pos2, ends: b
     sheet.aside(Rect::from_min_size(Pos2::ZERO, vec2(scene.width, at.y + 14.0)), more);
 }
 
+const BLOCKED: Text = Text("A hook blocked this message: {}", "Un hook a bloqué ce message : {}");
+const STOPPED: Text = Text("A hook stopped the turn: {}", "Un hook a arrêté le tour : {}");
+const FROM_TO: Text = Text(
+    "Older messages summarized to make room, from {} to {to} tokens",
+    "Anciens messages résumés pour faire de la place, de {} à {to} jetons",
+);
+const FROM: Text = Text(
+    "Older messages summarized to make room, from {} tokens",
+    "Anciens messages résumés pour faire de la place, depuis {} jetons",
+);
 const COUNCIL: Text = Text("Started a council about {}", "A réuni un conseil sur {}");
+
+/// A line across the conversation that says what became of the messages above it.
+fn divider(set: &Setter, text: &str, width: f32) -> Sheet {
+    let mut sheet = Sheet::default();
+    let said = set.line(text, Theme::text(Face::Text, TEXT_META, set.theme.muted), width - 60.0);
+    let (middle, room) = (12.0, (width - said.size().x) / 2.0 - 14.0);
+    for left in [0.0, width - room] {
+        let line = Rect::from_min_size(pos2(left, middle), vec2(room, 1.0));
+        sheet.fill(line, 0, set.theme.border, Color32::TRANSPARENT);
+    }
+    sheet.text(pos2(width / 2.0, middle) - said.size() / 2.0, said);
+    sheet.size.y = middle * 2.0;
+    sheet
+}
 
 /// Something that happened, on a line.
 fn event(set: &Setter, text: &str, width: f32) -> Sheet {

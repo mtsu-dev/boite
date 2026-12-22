@@ -8,19 +8,21 @@ use crate::{
     order::Card,
     pages::Page,
     sheet::{Look, press},
-    texts::{ACTIVITY, SETTINGS},
+    texts::{ACTIVITY, SETTINGS, Text},
     theme::{Face, RADIUS_MD, TEXT_META, Theme, icon},
     updates,
 };
-use egui::{Id, Rect, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Id, Pos2, Rect, StrokeKind, Ui, Vec2, pos2, vec2};
 
 pub const TALL: f32 = 32.0;
+const CREW: Text = Text("Subagents at work: {}", "Sous-agents au travail : {}");
 
 /// Draws them. The counts go to the page that says what they count.
 pub fn show<'a>(ui: &Ui, view: &View, place: Rect, cards: impl Iterator<Item = &'a Card>, orders: &mut Vec<Order>) {
     let (set, theme, words) = (view.set, view.set.theme, view.set.words);
-    let (needs, works) = cards.flat_map(|card| &card.rows).fold((0, 0), |(needs, works), row| {
-        (needs + usize::from(row.state.needs()), works + usize::from(row.state.is_busy()))
+    let (needs, works, agents) = cards.flat_map(|card| &card.rows).fold((0, 0, 0), |(needs, works, agents), row| {
+        let of = |is| usize::from(is);
+        (needs + of(row.state.needs()), works + of(row.state.is_busy()), agents + row.crew + row.asking)
     });
     let here = view.shown == Shown::Activity;
     let mut left = place.left() + 1.0;
@@ -56,7 +58,25 @@ pub fn show<'a>(ui: &Ui, view: &View, place: Rect, cards: impl Iterator<Item = &
         }
         left = button.right() + 2.0;
     }
+    crew(ui, view, pos2(left, place.top()), agents, orders);
     ways(ui, view, place, orders);
+}
+
+/// How many subagents work for them.
+fn crew(ui: &Ui, view: &View, at: Pos2, count: usize, orders: &mut Vec<Order>) {
+    let (set, ink) = (view.set, view.set.theme.accent_text);
+    if count == 0 {
+        return;
+    }
+    let said = set.line(count.to_string(), Theme::text(Face::Title, TEXT_META, ink), 60.0);
+    let button = Rect::from_min_size(at, vec2(said.size().x + 35.0, TALL));
+    let name = set.words.fill(CREW, count);
+    if press(ui, Id::unique("foot crew"), button, &name, Look::Bare, set.theme).on_hover_text(name).clicked() {
+        orders.push(Order::Show(Shown::Activity));
+    }
+    let mark = set.icon(icon::BOT, 16.0, set.theme.muted);
+    ui.painter().galley(pos2(button.left() + 14.0, button.center().y) - mark.size() / 2.0, mark, ink);
+    ui.painter().galley(pos2(button.left() + 28.0, button.center().y - said.size().y / 2.0), said, ink);
 }
 
 /// What stands at its right end.

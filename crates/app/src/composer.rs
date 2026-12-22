@@ -2,15 +2,18 @@
 
 use crate::{
     app::{Order, Shown, View},
-    asks, chip, choices, context,
-    drafts::Drafts,
+    aside::Aside,
+    asks, chip, choices, commands, context,
+    drafts::{Drafts, Written},
     files::{self, Given},
     limit, menu,
     mochis::approval,
     models::Picker,
+    ongoing,
     sheet::{Look, Setter, meta, press},
     store::{Conversation, Request},
     suggest::Suggest,
+    texts::Text,
     theme::{Face, LEADING_READING, RADIUS_BUBBLE, TEXT_READING, Theme, icon},
     waiting::{self, Wish},
 };
@@ -22,22 +25,31 @@ use api::{
     questions::{AnswerParams, Question, QuestionAnswer},
 };
 use egui::{
-    Color32, Event, FontId, Frame, Id, ImeEvent, Key, KeyboardShortcut, Margin, Modifiers, Pos2, Rect, RichText,
-    ScrollArea, StrokeKind, TextBuffer, TextEdit, Ui, UiBuilder, Vec2, pos2,
+    Color32, Context, Event, FontId, Frame, Id, ImeEvent, Key, KeyboardShortcut, Margin, Modifiers, Pos2, Rect,
+    RichText, ScrollArea, StrokeKind, TextBuffer, TextEdit, Ui, UiBuilder, Vec2, pos2,
     text::{CCursor, CCursorRange},
     text_edit::TextEditState,
     vec2,
 };
 
-/// What the plus and the choices take at their narrowest.
-const CHOSEN: f32 = 189.0;
+/// Under this width, what is left of the context is only a number.
+const SNUG: f32 = 620.0;
+const WORKTREE: Text = Text("Worktree", "Worktree");
+const WORKTREE_ABOUT: Text =
+    Text("Start in a git worktree on its own branch", "Démarrer dans un worktree git sur sa propre branche");
 
 #[derive(Default)]
 pub struct Composer {
     /// What is written and not sent yet, wherever it was written.
     pub drafts: Drafts,
     pub suggest: Suggest,
+    /// A question beside the turn.
+    pub aside: Option<Aside>,
     picker: Picker,
+    /// Where the box and what is over it begin.
+    pub top: f32,
+    /// The tasks of the agent are listed at the head of the box.
+    tasks: bool,
     /// The options chosen for the question in view.
     picked: (Option<QuestionId>, Vec<String>),
     /// An input method is choosing letters.
@@ -61,6 +73,24 @@ impl Composer {
     /// Whether nothing is written for what is in view.
     pub fn is_blank(&self, shown: Shown) -> bool {
         self.drafts.get(shown).is_none_or(|written| written.text.trim().is_empty())
+    }
+
+    /// Puts what is written aside, or takes back what was once the box is empty.
+    pub fn set_aside(&mut self, ctx: &Context, shown: Shown) {
+        let written = self.drafts.of(shown);
+        std::mem::swap(&mut written.text, &mut written.stashed);
+        written.typed(ctx.input(|input| input.time));
+        put_caret(ctx, written.text.chars().count());
+    }
+
+    /// Names a file at the end of what is written, for the person to go on from there.
+    pub fn mention(&mut self, ctx: &Context, shown: Shown, path: &str) {
+        let written = self.drafts.of(shown);
+        let space = if written.text.is_empty() || written.text.ends_with(char::is_whitespace) { "" } else { " " };
+        written.text += &format!("{space}@{path} ");
+        written.typed(ctx.input(|input| input.time));
+        put_caret(ctx, written.text.chars().count());
+        ctx.memory_mut(|memory| memory.request_focus(field()));
     }
 
     /// Chooses an option. A question with a single answer has it at once.
@@ -88,14 +118,26 @@ impl Composer {
             self.picked = (question.map(|asked| asked.id), Vec::new());
         }
         given(ui, orders);
+        if let Shown::Draft(project) = shown {
+            let default = store.project(project).is_some_and(|project| project.worktree_default == Some(true));
+            self.drafts.of(shown).worktree.get_or_insert(default);
+        }
         let deck = question.map(|asked| {
             let card = approval::show(view, asked, area.width());
-            card.unwrap_or_else(|| asks::question(set, asked, &self.picked.1, area.width()))
+            // One of a subagent says whose it is.
+            let of = store.thread(asked.thread_id).filter(|_| Shown::Thread(asked.thread_id) != shown);
+            card.unwrap_or_else(|| asks::question(set, asked, of, &self.picked.1, area.width()))
         });
-        let deck = deck.unwrap_or_default();
+        let open = store.open.as_ref().filter(|open| Shown::Thread(open.thread) == shown);
+        let (deck, folds) = match (deck, open) {
+            (Some(deck), _) => (deck, None),
+            (None, Some(open)) => ongoing::head(set, open.thread, &open.doing.activity, self.tasks, area.width()),
+            (None, None) => Default::default(),
+        };
         let places = self.places(view, area, deck.size.y);
         let rect = places.rect;
         let above = self.above(ui, view, rect, orders);
+        self.top = rect.top() - above;
         if self.height != rect.height() + above {
             self.height = rect.height() + above;
             // The conversation ends higher or lower: this frame is already wrong.
@@ -110,6 +152,11 @@ impl Composer {
         };
         ui.painter().add(theme.shadow().as_shape(rect, RADIUS_BUBBLE));
         ui.painter().rect(rect, RADIUS_BUBBLE, theme.surface_2, Theme::hairline(edge), StrokeKind::Inside);
+        let folds = folds.map(|folds| folds.translate(rect.min.to_vec2()));
+        if folds.is_some_and(|at| press(ui, field().with("tasks"), at, set.words.tasks(), Look::Bare, theme).clicked())
+        {
+            self.tasks = !self.tasks;
+        }
         deck.draw(ui, field().with("deck"), rect.min, orders);
         files::show(ui, view, &self.drafts.of(shown).files, places.files, orders);
         let entered = self.text(ui, view, asked, &places, orders);
@@ -142,7 +189,7 @@ impl Composer {
     }
 
     /// What is on top of the box: what waits to be sent, then what stopped. Says how much room it takes.
-    fn above(&self, ui: &mut Ui, view: &View, rect: Rect, orders: &mut Vec<Order>) -> f32 {
+    fn above(&mut self, ui: &mut Ui, view: &View, rect: Rect, orders: &mut Vec<Order>) -> f32 {
         let Shown::Thread(id) = view.shown else { return 0.0 };
         let mut under = rect;
         if let Some(written) = self.drafts.get(view.shown) {
@@ -150,6 +197,12 @@ impl Composer {
         }
         if let Some(thread) = view.store.thread(id) {
             under.min.y -= limit::show(ui, view, thread, under, orders);
+        }
+        if let Some(open) = view.store.open.as_ref().filter(|open| open.thread == id) {
+            under.min.y -= ongoing::team(ui, view, open, under, orders);
+        }
+        if let Some(aside) = self.aside.as_mut().filter(|aside| aside.about.thread_id == id) {
+            under.min.y -= aside.show(ui, view, under, orders);
         }
         rect.top() - under.top()
     }
@@ -166,8 +219,9 @@ impl Composer {
         let composed = self.composes(ui);
         let written = self.drafts.of(view.shown);
         let before = written.text.clone();
-        if let Some(caret) = self.suggest.show(ui, view, (&mut written.text, caret(ui)), at.rect, orders) {
-            put_caret(ui, caret);
+        let writing = (&mut written.text, caret(ui), !written.queued.is_empty());
+        if let Some(caret) = self.suggest.show(ui, view, writing, at.rect, orders) {
+            put_caret(ui.ctx(), caret);
         }
         let focused = ui.memory(|memory| memory.has_focus(field()));
         if let Some(last) = written.queued.last().filter(|_| focused && written.text.is_empty())
@@ -204,8 +258,8 @@ impl Composer {
     fn row(&mut self, ui: &mut Ui, view: &View, at: &Places, orders: &mut Vec<Order>) {
         let top = at.rect.top();
         let plus = pos2(at.left + 15.0, at.middle);
-        if let Some(sign) = more(ui, view, plus, top, orders) {
-            let written = self.drafts.of(view.shown);
+        let written = self.drafts.of(view.shown);
+        if let Some(sign) = more(ui, view, written, (plus, top), orders) {
             // A command begins a prompt; a file can be anywhere.
             let begins = written.text.is_empty() || written.text.ends_with(char::is_whitespace);
             written.text = match sign {
@@ -213,13 +267,13 @@ impl Composer {
                 _ if begins => format!("{}{sign}", written.text),
                 _ => format!("{} {sign}", written.text),
             };
-            put_caret(ui, if sign == "/" { 1 } else { written.text.chars().count() });
+            put_caret(ui.ctx(), if sign == "/" { 1 } else { written.text.chars().count() });
             ui.memory_mut(|memory| memory.request_focus(field()));
         }
         let thread = if let Shown::Thread(id) = view.shown { view.store.thread(id) } else { None };
         let mut end = at.right - 32.0 - 8.0;
         if let Some(thread) = thread {
-            end = context::show(ui, view, thread, (pos2(end, at.middle), top, at.left + CHOSEN), orders);
+            end = context::show(ui, view, thread, (pos2(end, at.middle), top, at.rect.width() < SNUG), orders);
         }
         let choice = match thread {
             Some(thread) => Some(choices::of(thread)),
@@ -252,6 +306,16 @@ impl Composer {
                 let text = (!words.is_empty()).then(|| words.to_string());
                 orders.push(answer(asked, self.picked.1.clone(), text));
                 written.leave();
+            }
+            return;
+        }
+        let own = commands::read(view, &written.text, !written.queued.is_empty()).filter(|_| written.files.is_empty());
+        if let Some(own) = own {
+            if round(ui, set, end, icon::ARROW_UP, set.words.send, true) || entered {
+                if own.is_ok() {
+                    written.leave();
+                }
+                orders.push(own.unwrap_or_else(Order::Say));
             }
             return;
         }
@@ -309,7 +373,13 @@ fn hint(view: &View, asked: Option<&Request>, chosen: Option<&Choice>) -> String
 }
 
 /// What can be added to the message. Gives the sign a mention or a command begins with.
-fn more(ui: &Ui, view: &View, center: Pos2, top: f32, orders: &mut Vec<Order>) -> Option<&'static str> {
+fn more(
+    ui: &Ui,
+    view: &View,
+    written: &mut Written,
+    (center, top): (Pos2, f32),
+    orders: &mut Vec<Order>,
+) -> Option<&'static str> {
     let (set, words) = (view.set, view.set.words);
     let place = Rect::from_center_size(center, Vec2::splat(30.0));
     let button = press(ui, Id::unique("add"), place, words.add_to_message, Look::Bare, set.theme);
@@ -327,6 +397,16 @@ fn more(ui: &Ui, view: &View, center: Pos2, top: f32, orders: &mut Vec<Order>) -
         for (mark, name, key) in [(icon::AT, words.mention, "@"), (icon::SLASH, words.commands, "/")] {
             if menu::keyed(ui, set, mark, name, key) {
                 sign = Some(key);
+            }
+        }
+        // Only a conversation that does not exist yet chooses where it works.
+        let project = if let Shown::Draft(project) = view.shown { view.store.project(project) } else { None };
+        if project.is_some_and(|project| project.repository) {
+            menu::rule(ui, set);
+            let about = Some(words.say(WORKTREE_ABOUT));
+            let on = written.worktree == Some(true);
+            if menu::choice(ui, set, on, words.say(WORKTREE), about) {
+                written.isolate(!on);
             }
         }
     });
@@ -359,10 +439,10 @@ fn caret(ui: &Ui) -> usize {
     state.and_then(|state| state.cursor.char_range()).map_or(0, |range| range.primary.index.0)
 }
 
-fn put_caret(ui: &Ui, at: usize) {
-    let mut state = TextEditState::load(ui.ctx(), field()).unwrap_or_default();
+fn put_caret(ctx: &Context, at: usize) {
+    let mut state = TextEditState::load(ctx, field()).unwrap_or_default();
     state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
-    state.store(ui.ctx(), field());
+    state.store(ctx, field());
 }
 
 /// The text itself. Says whether Enter was pressed; with Shift it starts a line.

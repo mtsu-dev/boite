@@ -9,14 +9,20 @@ use crate::{
     titles,
 };
 use api::{
+    Empty,
     branches::Memory,
+    hooks::{self, Counts, Outcome},
     messages::{Attachment, Decision, Delta, Document, Kind, Part, PartChanged, Role, Tool, ToolStatus},
     permissions, providers, questions, settings,
     threads::{self, Thread, ThreadStatus},
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
-use std::{env, fs, path::PathBuf, time::Duration};
+use std::{
+    env, fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// A conversation with Claude Code.
 pub struct Scene {
@@ -456,6 +462,42 @@ async fn an_image_is_seen_and_a_conversation_compacted() {
     assert_eq!(turn.usage.unwrap().output_tokens, 50, "a summary costs what it costs");
     let parts = scene.parts().await;
     assert!(matches!(&parts[..], [Part::Compaction { pre_tokens: Some(_), .. }]), "{parts:?}");
+    scene.core.stop().await;
+}
+
+#[tokio::test]
+async fn a_hook_refuses_a_prompt_and_a_stop_does_not_wait_for_another() {
+    let Some(mut scene) = scene([vec![Say::Text("Fine.")]]).await else { return };
+    let file = scene.folder.path().join("home/.claude/settings.json");
+    let mut set = serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap();
+    let mut hook = |event: &str, command: &str| {
+        set["hooks"] = json!({ event: [{ "hooks": [{ "type": "command", "command": command }] }] });
+        fs::write(&file, set.to_string()).unwrap();
+    };
+    hook("UserPromptSubmit", "if grep -q secret; then echo 'Not that word.' >&2; exit 2; fi");
+    let turn = scene.said("tell me the secret").await;
+    assert_eq!((turn.status, turn.error), (TurnStatus::Done, None));
+    let parts = scene.parts().await;
+    let [Part::Hook { event, outcome: Outcome::Blocked, message }] = &parts[..] else { panic!("{parts:?}") };
+    assert_eq!((&**event, &**message), ("UserPromptSubmit", "Not that word."));
+    assert_eq!(scene.said("hello").await.status, TurnStatus::Done);
+    let status = scene.core.call::<hooks::Read>(Empty {}).await;
+    let claude = status.providers.iter().find(|provider| provider.provider_id == "claude").unwrap();
+    assert_eq!((claude.reports, claude.counts), (true, Counts { runs: 2, blocked: 1, ..Counts::default() }));
+    let [run] = &status.recent[..] else { panic!("{:?}", status.recent) };
+    assert_eq!((run.thread_id, run.ran.message.as_deref()), (scene.thread.id, Some("Not that word.")));
+
+    // Until this one has run, the program answers nothing.
+    let held = scene.folder.path().join("held");
+    hook("SessionStart", &format!("touch '{}'; sleep 60", held.display()));
+    let turn = scene.core.prompt(scene.thread.id, "and now?").await;
+    while !held.exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let asked = Instant::now();
+    scene.core.call::<turns::Stop>(turns::StopParams { thread_id: scene.thread.id, expected_turn_id: None }).await;
+    assert_eq!(scene.core.finished(turn.id).await.status, TurnStatus::Stopped);
+    assert!(asked.elapsed() < Duration::from_secs(3), "{:?}", asked.elapsed());
     scene.core.stop().await;
 }
 

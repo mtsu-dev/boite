@@ -160,6 +160,8 @@ pub struct App {
     /// Whether agents work, and what then holds the machine back from its sleep.
     wake: Wake,
     logins: Mutex<Logins>,
+    /// What came of the person's [hooks].
+    hooks: hooks::Ledger,
     /// Accounts, and gateways, that are being asked what is left of their plans.
     limits: limits::Asking,
     pools: Shared<String, Pools>,
@@ -248,6 +250,7 @@ impl App {
             desktop: Mutex::default(),
             sessions: Mutex::default(),
             tickets: Mutex::default(),
+            hooks: hooks::Ledger::default(),
             limits: Shared::default(),
             pools: Shared::default(),
             designs: Mutex::default(),

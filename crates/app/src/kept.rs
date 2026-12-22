@@ -15,6 +15,8 @@ pub struct Kept {
     pub hidden: bool,
     pub display: Display,
     pub folded: HashSet<ProjectId>,
+    /// The projects as the person ordered them.
+    pub order: Vec<ProjectId>,
     /// Those that are on.
     pub experiments: Experiments,
     pub panel: Layout,

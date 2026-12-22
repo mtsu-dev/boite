@@ -8,8 +8,10 @@ use tokio::time::Instant;
 
 /// How often the clients see the output of a call that runs, which a person watches rather than reads.
 const GLANCE: Duration = Duration::from_millis(100);
-/// How long an agent has to do as it is told, before it is ended instead.
+/// How long an agent has to end by itself, before it is killed.
 pub const PATIENCE: Duration = Duration::from_secs(10);
+/// How long it has to stop its turn. A person waits for it.
+const STOPS: Duration = Duration::from_secs(4);
 /// How long an agent that alone knows its conversation is kept for the next prompt, in minutes.
 const ONLY_COPY: u32 = 60;
 
@@ -37,7 +39,7 @@ impl Agent {
         if self.run.turn.is_some() {
             self.close_at = None;
             if self.run.interrupted {
-                self.kill_at.get_or_insert(now + PATIENCE);
+                self.kill_at.get_or_insert(if self.codec.hears() { now + STOPS } else { now });
             }
         } else {
             self.kill_at = None;

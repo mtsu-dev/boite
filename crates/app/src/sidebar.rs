@@ -12,6 +12,7 @@ use crate::{
     row,
     sheet::{Look, Setter, press},
     store::Store,
+    texts::Text,
     theme::{FRAME_GAP, Face, RADIUS_LG, TEXT_BODY, TEXT_META, Theme, icon},
     words::Counted,
 };
@@ -152,11 +153,24 @@ impl Sidebar {
         };
         if !self.made.is_some_and(same) {
             let still = held && self.made.is_some_and(|made| made.1 == from.1);
-            let listing = Listing::of(store, self.kept.display);
+            let mut listing = Listing::of(store, self.kept.display);
+            if self.kept.display.own_order {
+                listing.sort(&self.kept.order);
+            }
             self.listing = if still { listing.held(&self.listing) } else { listing };
         }
         self.made = Some(from);
         ui.ctx().request_repaint_after_secs(60.0);
+    }
+
+    /// Puts a project a place higher or lower: from then on the order is the person's.
+    pub fn shift(&mut self, project: ProjectId, up: bool) {
+        let shown = self.listing.cards.iter().chain(&self.listing.idle).filter_map(|card| card.project);
+        let mut order: Vec<_> = shown.collect();
+        let Some(from) = order.iter().position(|id| *id == project) else { return };
+        let to = if up { from.saturating_sub(1) } else { (from + 1).min(order.len() - 1) };
+        order.swap(from, to);
+        (self.kept.order, self.kept.display.own_order, self.made) = (order, true, None);
     }
 
     /// Every conversation that is listed, whatever is folded.
@@ -304,12 +318,11 @@ impl Sidebar {
         match line {
             Line::Row(row) => {
                 let mut place = place;
-                let project = view.store.thread(row.thread).and_then(|thread| thread.project_id);
+                let project = view.store.thread(row.thread).and_then(|thread| view.store.project(thread.project_id?));
                 if let Some(project) = project.filter(|_| card.project.is_none()) {
-                    let name = view.store.project(project).map_or("", |project| &project.name);
                     let mark = place.with_max_x(place.left() + 27.0);
-                    tile(ui, view.set, name, pos2(mark.left() + 15.0, mark.top() + 19.0));
-                    ui.interact(mark, Id::unique(("of", row.thread)), Sense::hover()).on_hover_text(name);
+                    tile(ui, view.set, project, pos2(mark.left() + 15.0, mark.top() + 19.0));
+                    ui.interact(mark, Id::unique(("of", row.thread)), Sense::hover()).on_hover_text(&project.name);
                     place = place.with_min_x(mark.right());
                 }
                 row::show(ui, view, (row, self.crews.contains(&row.thread)), place, naming, orders)
@@ -339,24 +352,41 @@ impl Sidebar {
     pub fn options(&mut self, button: &Response, set: &Setter) {
         let (words, display) = (set.words, &mut self.kept.display);
         menu::under(button, |ui| {
+            menu::head(ui, set, words.say(VIEW));
             for (recent, name) in [(false, words.projects), (true, words.recent)] {
-                if menu::choice(ui, set, display.recent == recent, name) {
+                if menu::choice(ui, set, display.recent == recent, name, None) {
                     display.recent = recent;
                 }
             }
             menu::rule(ui, set);
-            for (on, name) in [
-                (&mut display.group_working, words.group_working),
-                (&mut display.group_idle, words.group_idle),
-                (&mut display.done, words.show_done),
+            menu::head(ui, set, words.say(SORT));
+            for (own, name) in [(false, LATEST), (true, OWN)] {
+                if menu::choice(ui, set, display.own_order == own, words.say(name), None) {
+                    display.own_order = own;
+                }
+            }
+            menu::rule(ui, set);
+            menu::head(ui, set, words.display);
+            for (on, name, about) in [
+                (&mut display.group_working, words.group_working, WORKING),
+                (&mut display.done, words.show_done, DONE),
+                (&mut display.group_idle, words.group_idle, IDLE),
             ] {
-                if menu::choice(ui, set, *on, name) {
+                if menu::choice(ui, set, *on, name, Some(words.say(about))) {
                     *on = !*on;
                 }
             }
         });
     }
 }
+
+const VIEW: Text = Text("View", "Vue");
+const SORT: Text = Text("Sort projects by", "Trier les projets par");
+const LATEST: Text = Text("Latest activity", "Dernière activité");
+const OWN: Text = Text("Own order", "Ordre personnel");
+const WORKING: Text = Text("Folds the conversations at work", "Replie les conversations au travail");
+const DONE: Text = Text("Shows the conversations marked done", "Affiche les conversations marquées terminées");
+const IDLE: Text = Text("Folds the projects at rest", "Replie les projets au repos");
 
 /// How many are at work, on a line of its own that shows them or not.
 fn works(ui: &Ui, set: &Setter, (card, count): (&Card, usize), place: Rect, open: bool) -> bool {

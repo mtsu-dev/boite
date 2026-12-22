@@ -2,7 +2,7 @@
 
 use crate::{
     app::{Order, Shown, View},
-    asks,
+    asks, decision,
     form::{self, Form, TEXT_HEAD},
     menu,
     naming::Named,
@@ -26,7 +26,7 @@ const ENDED: Text = Text("Done by their agent", "Terminés par leur agent");
 const NOTHING: Text = Text("Nothing needs you", "Rien ne vous attend");
 const EMPTY: Text = Text("All caught up", "Rien en attente");
 const READ: Text = Text("Move to Done ({})", "Classer dans Terminés ({})");
-const RUN: Text = Text("Wants to run:", "Veut lancer\u{a0}:");
+const ALL: Text = Text("All", "Toutes");
 const LOOK: Text = Text("Wants to capture:", "Veut capturer\u{a0}:");
 const REVIEW: Text = Text("Review", "Examiner");
 const QUESTION: Text = Text("Question", "Question");
@@ -42,6 +42,14 @@ struct Entry<'a> {
     thread: &'a Thread,
     row: &'a Row,
     asks: Option<&'a Request>,
+}
+
+/// What the person is to do about one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wants {
+    Answer,
+    Leave,
+    Review,
 }
 
 pub fn show<'a>(
@@ -67,7 +75,8 @@ pub fn show<'a>(
             return empty(form, page);
         }
         head(form, needs.len(), needs.iter().chain(&ended));
-        needs.iter().for_each(|entry| entry.show(form));
+        let kind = kinds(form, &needs);
+        needs.iter().filter(|entry| kind.is_none_or(|kind| entry.wants() == kind)).for_each(|entry| entry.show(form));
         if !ended.is_empty() {
             let title = Theme::text(Face::Title, TEXT_META, set.theme.foreground);
             let place = form.ui.allocate_space(vec2(COLUMN, if needs.is_empty() { 34.0 } else { 58.0 })).1;
@@ -111,6 +120,45 @@ fn head<'a>(form: &mut Form, needs: usize, entries: impl Iterator<Item = &'a Ent
     }
 }
 
+/// What needs the person by its kind, once there is more than one: the one that is picked is alone in the list.
+fn kinds(form: &mut Form, needs: &[Entry]) -> Option<Wants> {
+    let (set, theme, id) = (form.view.set, form.view.set.theme, Id::unique("activity kind"));
+    let count =
+        |kind: Option<Wants>| needs.iter().filter(|entry| kind.is_none_or(|kind| entry.wants() == kind)).count();
+    let known =
+        [Some(Wants::Answer), Some(Wants::Leave), Some(Wants::Review)].into_iter().filter(|kind| count(*kind) > 0);
+    let known: Vec<_> = known.collect();
+    if known.len() < 2 {
+        return None;
+    }
+    let picked =
+        form.ui.data(|data| data.get_temp::<Option<Wants>>(id)).flatten().filter(|kind| known.contains(&Some(*kind)));
+    let place = form.ui.allocate_space(vec2(form.ui.available_width(), 38.0)).1;
+    let mut left = place.left();
+    for kind in [None].into_iter().chain(known) {
+        let name = set.words.say(match kind {
+            None => ALL,
+            Some(Wants::Answer) => Text("Questions", "Questions"),
+            Some(Wants::Leave) => Text("Permissions", "Permissions"),
+            Some(Wants::Review) => Text("Failures", "Échecs"),
+        });
+        let name = format!("{name}  {}", count(kind));
+        let text = set.line(&*name, Theme::text(Face::Text, TEXT_META, theme.foreground), COLUMN);
+        let pill = Rect::from_min_size(pos2(left, place.top()), vec2(text.size().x + 20.0, 26.0));
+        left = pill.right() + 6.0;
+        let on = picked == kind;
+        let pressed = press(form.ui, id.with(&name), pill, &name, Look::Drawn, theme);
+        pressed.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
+        let ground = if on || pressed.hovered() { theme.surface_3 } else { theme.card };
+        form.ui.painter().rect_filled(pill, 13, ground);
+        form.ui.painter().galley(pill.center() - text.size() / 2.0, text, theme.foreground);
+        if pressed.clicked() {
+            form.ui.data_mut(|data| data.insert_temp(id, kind));
+        }
+    }
+    picked
+}
+
 /// Nothing waits: the one thing left is to begin something.
 fn empty(form: &mut Form, page: Rect) {
     let (set, words) = (form.view.set, form.view.set.words);
@@ -128,6 +176,14 @@ fn empty(form: &mut Form, page: Rect) {
 }
 
 impl Entry<'_> {
+    fn wants(&self) -> Wants {
+        match (self.row.state, self.asks) {
+            (State::Waits, Some(Request::Permission(_) | Request::Window(..))) => Wants::Leave,
+            (State::Waits, _) => Wants::Answer,
+            _ => Wants::Review,
+        }
+    }
+
     fn show(&self, form: &mut Form) {
         let (set, view) = (form.view.set, form.view);
         let wide = form.ui.available_width();
@@ -222,8 +278,8 @@ impl Entry<'_> {
                 sheet.mark(Align2::LEFT_TOP, pos2(INSET, top), said.clone());
                 return top + said.size().y;
             }
-            Request::Permission(asked) => (asked.description.as_deref().unwrap_or(set.words.say(RUN)), whole(asked)),
-            Request::Window(_, asked) => (set.words.say(LOOK), asked.process.clone()),
+            Request::Permission(asked) => (decision::title(set.words, asked), whole(asked)),
+            Request::Window(_, asked) => (set.words.say(LOOK).into(), asked.process.clone()),
         };
         let run = set.line(run, Theme::text(Face::Text, TEXT_BODY, theme.foreground), wide - INSET - PAD);
         sheet.mark(Align2::LEFT_TOP, pos2(INSET, top), run);

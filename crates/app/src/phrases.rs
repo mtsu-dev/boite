@@ -186,9 +186,17 @@ impl Words {
         self.either(format!("{percent}% context left"), format!("{percent} % de contexte restant"))
     }
 
-    pub fn tokens_of(&self, tokens: u64, window: u64) -> String {
-        let (tokens, window) = (tokens.div_ceil(1000), window / 1000);
-        self.either(format!("{tokens}k of {window}k tokens"), format!("{tokens} k jetons sur {window} k"))
+    /// A number whose thousands are apart.
+    pub fn grouped(&self, number: u64) -> String {
+        let digits = number.to_string();
+        let mut said = String::new();
+        for (at, digit) in digits.chars().enumerate() {
+            if at > 0 && (digits.len() - at).is_multiple_of(3) {
+                said.push(if self.french { '\u{202f}' } else { ',' });
+            }
+            said.push(digit);
+        }
+        said
     }
 
     pub fn not_sent(&self, why: &str) -> String {

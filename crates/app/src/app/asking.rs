@@ -10,7 +10,7 @@ use crate::{
     work::Source,
 };
 use api::{
-    Empty, MessageId, Method, ProjectId, ThreadId, accounts, installs,
+    Empty, MessageId, Method, ProjectId, ThreadId, accounts, installs, keybindings,
     mcp::{Listed, ServerParams, Standing},
     messages::{self, Part},
     mochis, permissions, projects, providers, pulls, questions, settings,
@@ -35,6 +35,7 @@ impl App {
         self.link.ask::<questions::List>(permissions::ListParams::default(), |answer| {
             News::or_refused(answer, News::Questions)
         });
+        self.link.ask::<keybindings::Get>(Empty {}, |answer| News::or_refused(answer, News::Keys));
         for errand in [
             Errand::learn::<accounts::Quotas>(accounts::QuotasParams { refresh: false, request_id: None }),
             Errand::learn::<update::Get>(update::StatusParams { refresh: false }),

@@ -352,6 +352,9 @@ write: the host keeps it until the journal has it.
 - What a person adds to a turn goes to its agent (`Command::Steer`) when the
   agent takes it (`Codec::steers`). If not, or if it gives it back
   (`Event::Untold`), it becomes the next turn: nothing a person said is lost.
+- A person who presses stop waits for it: an agent has four seconds to end its
+  turn before its process is ended, and one that still starts is ended at once
+  (`Codec::hears`, `turns/session/due.rs`). The next prompt resumes its session.
 - What is added to a turn stands where it came: the answer goes on in another
   message after it (`Run::turn_the_page`).
 - A prompt keeps the app it was written in (`origin.rs`), and its agent is told
@@ -600,6 +603,10 @@ the last request.
   what looks like one, and `logs.rs` says which line may hold what.
 - What leaves the owner (an agent that reads the log, an export, an issue) also
   goes through the `Veil`: names, paths and addresses become placeholders.
+- The hooks of a person run in the agent. Claude Code and Codex tell what came of
+  each (`Event::Hook`), which `hooks.rs` counts in memory for the settings. One
+  that ended the turn is also a line of the conversation (`Part::Hook`): the agent
+  writes nothing else of it.
 
 ## What runs
 

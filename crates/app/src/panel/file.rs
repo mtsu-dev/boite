@@ -121,6 +121,15 @@ impl Pane for File {
             let slash = if folder.starts_with('/') { "" } else { "/" };
             orders.push(Order::Visit(format!("file://{slash}{folder}/{}", self.path)));
         }
+        for (mark, name, order) in [
+            (icon::AT, words.mention, Order::Mention(self.path.clone())),
+            (icon::COPY, words.copy_path, Order::Copy(self.path.clone())),
+        ] {
+            right -= 32.0;
+            if icon_button(ui, set, pos2(right, middle), mark, 14.0, name, true) {
+                orders.push(order);
+            }
+        }
         if self.is_prose() {
             right -= 32.0;
             let name = if self.source { words.rendered() } else { words.source() };
@@ -130,7 +139,9 @@ impl Pane for File {
         }
         let (name, folder) = split(&self.path);
         let name = set.line(name, Theme::text(Face::Title, CODE, theme.foreground), right - head.left() - 40.0);
-        let folder = meta(set, folder, theme.muted);
+        let weight = self.content.as_ref().and_then(|content| Some(words.weight(content.as_ref().ok()?.bytes)));
+        let folder = [weight.unwrap_or_default(), folder.into()].into_iter().filter(|part| !part.is_empty());
+        let folder = meta(set, folder.collect::<Vec<_>>().join("  "), theme.muted);
         let painter = ui.painter().with_clip_rect(head.with_max_x(right - 16.0));
         let after = head.left() + 26.0 + name.size().x;
         painter.galley(pos2(head.left() + 16.0, middle - name.size().y / 2.0), name, theme.foreground);

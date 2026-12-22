@@ -7,6 +7,7 @@ use crate::{
     cut,
     search::Sought,
     sheet::{Look, press},
+    texts::Text,
     theme::{COLUMN, Face, RADIUS_MD, TEXT_META, Theme, icon},
 };
 use api::projects::Project;
@@ -18,6 +19,7 @@ const TALL: f32 = 54.0;
 const NAME: f32 = 41.0;
 const END: f32 = 35.0;
 const GAP: f32 = 8.0;
+const IN_WORKTREE: Text = Text("in a worktree", "dans un worktree");
 
 pub fn show(ui: &mut Ui, view: &View, page: Rect, composer: &mut Composer, orders: &mut Vec<Order>) {
     let center = pos2(page.center().x, page.top() + page.height() * 0.354);
@@ -28,6 +30,10 @@ pub fn show(ui: &mut Ui, view: &View, page: Rect, composer: &mut Composer, order
         let mut place = LayoutJob::default();
         place.append(view.set.words.in_folder, 0.0, Theme::text(Face::Text, TEXT_META, view.set.theme.subtle));
         place.append(&project.path, 4.0, Theme::text(Face::Mono, TEXT_META, view.set.theme.muted));
+        if composer.drafts.get(view.shown).is_some_and(|written| written.worktree == Some(true)) {
+            let isolated = view.set.words.say(IN_WORKTREE);
+            place.append(isolated, 8.0, Theme::text(Face::Text, TEXT_META, view.set.theme.accent_text));
+        }
         (place.wrap.max_width, place.wrap.max_rows) = (room, 1);
         let place = view.set.job(place);
         ui.painter().galley(center + vec2(0.0, 48.5) - place.size() / 2.0, place, Color32::PLACEHOLDER);
@@ -63,8 +69,8 @@ fn sentence(ui: &Ui, view: &View, project: Option<&Project>, (center, room): (Po
     let fill = if pressed.hovered() { theme.card.blend(theme.hover) } else { theme.card };
     ui.painter().rect(place, RADIUS_MD, fill, Theme::hairline(theme.border), StrokeKind::Inside);
     let sign = pos2(place.left() + 23.0, center.y);
-    if project.is_some() {
-        tile(ui, set, of, sign);
+    if let Some(project) = project {
+        tile(ui, set, project, sign);
     } else {
         let mark = set.icon(icon::FOLDER_PLUS, 18.0, theme.muted);
         ui.painter().galley(sign - mark.size() / 2.0, mark, theme.muted);

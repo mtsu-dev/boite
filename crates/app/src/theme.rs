@@ -310,7 +310,6 @@ pub mod icon {
     pub const AT: char = '\u{e02b}';
     pub const SLASH: char = '\u{e02c}';
     pub const FOLDER_UP: char = '\u{e02d}';
-    pub const HASH: char = '\u{e02e}';
     pub const INBOX: char = '\u{e02f}';
     pub const FILE_TEXT: char = '\u{e030}';
     pub const LOCK_OPEN: char = '\u{e031}';
@@ -361,6 +360,8 @@ pub mod icon {
     pub const HISTORY: char = '\u{e05e}';
     pub const COLUMNS: char = '\u{e05f}';
     pub const ROWS: char = '\u{e060}';
+    pub const MOVE: char = '\u{e061}';
+    pub const ALARM: char = '\u{e062}';
 }
 
 impl Theme {
