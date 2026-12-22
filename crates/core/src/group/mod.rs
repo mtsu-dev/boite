@@ -77,8 +77,8 @@ struct Peer {
     address: Option<String>,
     /// How far its clock is ahead of ours, in milliseconds.
     ahead: i64,
-    /// Whether it has the list as it is.
-    agrees: bool,
+    /// The list it has, as far as is known.
+    has: Option<Roster>,
     /// How many times in a row it was asked, without a word from it since.
     missed: u32,
     /// Whether the last time it did not answer.
@@ -213,7 +213,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     let is_over = roster.is_none();
     tx.then(move |app| {
         let mut peers = app.group.peers.lock();
-        peers.values_mut().for_each(|peer| (peer.agrees, peer.missed) = (false, 0));
+        peers.values_mut().for_each(|peer| peer.missed = 0);
         if is_over {
             peers.clear();
             app.group.invited.lock().clear();
@@ -361,9 +361,15 @@ pub fn visit(tx: &mut Tx, id: String) -> Result<()> {
     Ok(())
 }
 
+/// Whether a machine has the list as it is.
+fn agrees(db: &Db, app: &App, id: &str) -> Result<bool> {
+    let mine = roster(db)?;
+    Ok(app.group.peers.lock().get(id).is_some_and(|peer| peer.has.is_some() && peer.has == mine))
+}
+
 async fn tell(app: &'static App, member: &Member) -> Result<()> {
     let id = &member.card.core_id;
-    if !app.group.peers.lock().get(id).is_some_and(|peer| peer.agrees) {
+    if !app.read(|view| agrees(view, app, id))? {
         let mine = app.read(|view| required(view))?;
         let told = ask::ask::<ask::Sync>(app, member, &mine).await?;
         if let Some(theirs) = told.roster {
@@ -372,12 +378,12 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
             app.write(|tx| if self::member(tx, id).is_ok() { absorb(tx, id, &theirs).map(drop) } else { Ok(()) })?;
         }
     }
-    let agrees = app.group.peers.lock().get(id).is_some_and(|peer| peer.agrees);
     let asked = abroad::hand_over(app, member).await?;
     app.write(|tx| match abroad::again(tx, id, &asked)? {
+        // The list changed meanwhile: the timer is set for that already.
+        _ if !agrees(tx, app, id)? => Ok(()),
         Some(again) => timers::set(tx, &Timer::Visit(id.clone()), again),
-        None if agrees => timers::unset(tx, &Timer::Visit(id.clone())),
-        None => Ok(()),
+        None => timers::unset(tx, &Timer::Visit(id.clone())),
     })
 }
 
@@ -399,7 +405,7 @@ fn absorb(tx: &mut Tx, from: &str, theirs: &Roster) -> Result<Option<Roster>> {
         keep(tx, Some(&merged))?;
     }
     if merged == *theirs {
-        let from = from.to_string();
+        let (from, has) = (from.to_string(), Some(merged.clone()));
         // What else waits for it still does.
         match abroad::again(tx, &from, &HashSet::new())? {
             Some(now) => timers::set(tx, &Timer::Visit(from.clone()), now)?,
@@ -408,7 +414,7 @@ fn absorb(tx: &mut Tx, from: &str, theirs: &Roster) -> Result<Option<Roster>> {
         tx.then(move |app| {
             let mut peers = app.group.peers.lock();
             let peer = peers.entry(from).or_default();
-            (peer.agrees, peer.missed) = (true, 0);
+            (peer.has, peer.missed) = (has, 0);
         });
     }
     Ok(Some(merged))
