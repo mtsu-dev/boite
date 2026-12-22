@@ -16,7 +16,8 @@ use crate::{
 };
 use api::{
     DONE, Empty,
-    talk::{Check, Identity, Peer, PeerParams, Peers, Trust, TrustParams, Untrust},
+    group::MachineParams,
+    talk::{Check, Identity, Peer, Peers, Trust, TrustParams, Untrust},
 };
 use std::collections::BTreeMap;
 
@@ -34,13 +35,13 @@ pub fn routes(routes: &mut Routes) {
             .collect()
     });
     routes.write::<Trust>(|tx, TrustParams { peer }| trust(tx, peer));
-    routes.write::<Untrust>(|tx, PeerParams { core_id }| {
+    routes.write::<Untrust>(|tx, MachineParams { core_id }| {
         let mut readers: BTreeMap<String, Stay> = tx.document(DOCUMENT)?;
         readers.remove(&core_id);
         tx.put_document(DOCUMENT, &readers)?;
         Ok(DONE)
     });
-    routes.call::<Check, _>(|ctx, PeerParams { core_id }| async move {
+    routes.call::<Check, _>(|ctx, MachineParams { core_id }| async move {
         let other = ctx.app.read(|view| member(view, &core_id))?;
         ask::<Directory>(ctx.app, &other, &Empty {}).await?;
         Ok(DONE)

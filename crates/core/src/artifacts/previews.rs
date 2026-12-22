@@ -15,7 +15,8 @@ use crate::{
 };
 use api::{
     DONE, Done, ThreadId,
-    artifacts::{PageParams, Previewing},
+    artifacts::Previewing,
+    files::FileParams,
     panel::{Previewed, Surface},
     policy::Rule,
 };
@@ -67,7 +68,7 @@ impl Drop for Preview {
     }
 }
 
-pub async fn open(ctx: Ctx, PageParams { thread_id, path }: PageParams) -> Result<Previewing> {
+pub async fn open(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Result<Previewing> {
     let app = ctx.app;
     let cwd = files::folder(app, thread_id).await?;
     app.read(|view| super::in_use(view, thread_id))?;
@@ -102,7 +103,7 @@ pub async fn open(ctx: Ctx, PageParams { thread_id, path }: PageParams) -> Resul
 }
 
 /// It works too once the file is gone.
-pub async fn close(ctx: Ctx, PageParams { thread_id, path }: PageParams) -> Result<Done> {
+pub async fn close(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Result<Done> {
     let path = files::inside(&files::folder(ctx.app, thread_id).await?, &path)?.relative;
     ctx.app.previews.lock().retain(|open| open.thread != thread_id || open.path != path);
     Ok(DONE)

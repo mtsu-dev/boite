@@ -3,7 +3,7 @@
 use crate::{
     AccountId,
     Audience::{Everyone, Watchers},
-    DEVICE, ThreadId, Time, TurnId,
+    Cancelled, DEVICE, Stopped, ThreadId, Time, TurnId,
     branches::Checkpoint,
     call::{events, methods},
     messages::Attachment,
@@ -294,11 +294,6 @@ pub struct StopParams {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Stopped {
-    pub stopped: bool,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoverParams {
     pub thread_id: ThreadId,
@@ -325,11 +320,6 @@ pub struct ResumeParams {
     pub effort: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "none")]
     pub expected_selection_version: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Cancelled {
-    pub cancelled: bool,
 }
 
 events! {

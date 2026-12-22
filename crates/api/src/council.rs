@@ -7,6 +7,7 @@ use crate::{
     call::{events, methods},
     is_false, none,
     text::words,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -183,7 +184,7 @@ methods! {
     /// The same members review again, from zero.
     Again = "council.again" (AgainParams) -> Council, AGENT;
     /// Those of one conversation, or all of them, the newest first.
-    List = "council.list" (ListParams) -> Councils, DEVICE | AGENT;
+    List = "council.list" (AboutParams) -> Councils, DEVICE | AGENT;
     Get = "council.get" (CouncilParams) -> Whole, DEVICE;
     Table = "council.table" (OwnParams) -> Scores, AGENT;
     /// The owner writes in the salon, for the next round.
@@ -230,13 +231,6 @@ pub struct AgainParams {
     pub thread_id: Option<ThreadId>,
     #[serde(default, skip_serializing_if = "none")]
     pub request_id: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListParams {
-    #[serde(default, skip_serializing_if = "none")]
-    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -295,3 +289,6 @@ pub struct Changed {
     pub salon_thread_id: ThreadId,
     pub version: u64,
 }
+
+// For the callers that have not moved yet.
+pub type ListParams = AboutParams;

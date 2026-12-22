@@ -2,7 +2,7 @@
 
 use crate::{
     Audience::Everyone,
-    DEVICE, OWNER, Time,
+    DEVICE, OWNER, Refresh, Time,
     accounts::Window,
     call::{events, methods},
     none,
@@ -15,7 +15,7 @@ methods! {
     Configure = "subscriptionProxy.configure" (ConfigureParams) -> Settings, OWNER;
     /// Turns the one the owner has set up on or off, and nothing else.
     SetEnabled = "subscriptionProxy.setEnabled" (SetEnabledParams) -> Settings, DEVICE;
-    Quotas = "subscriptionProxy.quotas" (QuotasParams) -> Pools, DEVICE;
+    Quotas = "subscriptionProxy.quotas" (Refresh) -> Pools, DEVICE;
 }
 
 events! {
@@ -35,12 +35,6 @@ pub struct ConfigureParams {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct SetEnabledParams {
     pub enabled: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct QuotasParams {
-    pub refresh: bool,
 }
 
 /// The accounts of the gateway by provider, and how much of its plan each has used.
@@ -127,3 +121,6 @@ pub struct PoolCredit {
     #[serde(default, skip_serializing_if = "none")]
     pub resets_at: Option<Time>,
 }
+
+// For the callers that have not moved yet.
+pub type QuotasParams = Refresh;

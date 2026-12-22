@@ -7,6 +7,7 @@ use crate::{
     DEVICE, Done, OWNER, ProjectId, RequestId, ThreadId, Time,
     call::{events, methods},
     none,
+    projects::ProjectParams,
     rules::{Name, Program},
     text::texts,
     threads::ThreadParams,
@@ -48,7 +49,7 @@ methods! {
     Close = "windows.close" (ThreadParams) -> Closed, DEVICE | AGENT;
     /// What a person answers on a card.
     Consent = "windows.consent" (ConsentParams) -> Done, DEVICE;
-    Allowlist = "windows.allowlist" (AllowlistParams) -> Allowed, OWNER;
+    Allowlist = "windows.allowlist" (ProjectParams) -> Allowed, OWNER;
     Revoke = "windows.revoke" (RevokeParams) -> Allowed, OWNER;
 }
 
@@ -347,12 +348,6 @@ pub struct Allowed {
     pub apps: Vec<AllowedApp>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AllowlistParams {
-    pub project_id: ProjectId,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RevokeParams {
@@ -366,3 +361,6 @@ pub struct Changed {
     pub thread_id: ThreadId,
     pub watch: Option<Watched>,
 }
+
+// For the callers that have not moved yet.
+pub type AllowlistParams = ProjectParams;

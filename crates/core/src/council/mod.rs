@@ -30,11 +30,11 @@ use advance::Act;
 use api::{
     CouncilId, ThreadId,
     council::{
-        AUTHOR, Again, AgainParams, Changed, CloseRound, Council, CouncilParams, Councils, Get, List, ListParams,
-        Member, OWNER, OwnParams, Post, SYSTEM, Scores, Start, Status, Stop, Table, Whole, Write, WriteParams,
+        AUTHOR, Again, AgainParams, Changed, CloseRound, Council, CouncilParams, Councils, Get, List, Member, OWNER,
+        OwnParams, Post, SYSTEM, Scores, Start, Status, Stop, Table, Whole, Write, WriteParams,
     },
     letters::{Letter, Origin},
-    threads::Thread,
+    threads::{AboutParams, Thread},
     turns::{Operation, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -290,7 +290,7 @@ fn own(db: &Db, caller: Caller, id: &str) -> Result<Council> {
     Ok(council)
 }
 
-fn list(view: &View, ListParams { thread_id }: ListParams) -> Result<Councils> {
+fn list(view: &View, AboutParams { thread_id }: AboutParams) -> Result<Councils> {
     let thread = if let Caller::Agent(own) = view.caller { Some(own) } else { thread_id };
     // Those of a deleted conversation come back with it.
     let latest = "WHERE (?1 IS NULL OR thread = ?1) AND thread IN (SELECT id FROM threads)

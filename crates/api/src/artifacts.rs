@@ -1,6 +1,6 @@
 //! What an agent publishes in its conversation: a file as it is now, the proof of what it says, a page it wrote.
 
-use crate::{AGENT, DEVICE, Done, MessageId, ThreadId, call::methods, messages::Message, none};
+use crate::{AGENT, DEVICE, Done, MessageId, ThreadId, call::methods, files::FileParams, messages::Message, none};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -9,7 +9,7 @@ pub const HEAVIEST: u64 = 512 << 20;
 
 methods! {
     /// Keeps a file of the folder of the conversation as it is now, and shows it there.
-    Publish = "artifacts.publish" (PublishParams) -> Message, AGENT;
+    Publish = "artifacts.publish" (FileParams) -> Message, AGENT;
     /// Quotes a line that a command of the conversation printed, with a capture beside it if there is one.
     Prove = "artifacts.prove" (ProveParams) -> Message, AGENT;
     /// Draws a page of the folder in the conversation.
@@ -19,17 +19,10 @@ methods! {
     /// Where to frame a page that an answer has in its own text.
     Block = "artifacts.viewBlock" (BlockParams) -> Address, DEVICE;
     /// Serves a page of the folder as it is on the disk, with the files beside it, and opens it in the panel.
-    Preview = "artifacts.preview" (PageParams) -> Previewing, AGENT;
-    ClosePreview = "artifacts.previewClose" (PageParams) -> Done, AGENT;
+    Preview = "artifacts.preview" (FileParams) -> Previewing, AGENT;
+    ClosePreview = "artifacts.previewClose" (FileParams) -> Done, AGENT;
     /// Where to fetch a published file that does not travel with its message.
     Read = "artifacts.read" (ReadParams) -> Fetched, DEVICE | AGENT;
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PublishParams {
-    pub thread_id: ThreadId,
-    pub path: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -155,17 +148,13 @@ pub struct Address {
     pub url: String,
 }
 
-/// A page, by its path in the folder of the conversation.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PageParams {
-    pub thread_id: ThreadId,
-    pub path: String,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Previewing {
     pub url: String,
     /// Whether anybody had the conversation open.
     pub shown: bool,
 }
+
+// For the callers that have not moved yet.
+pub type PublishParams = FileParams;
+pub type PageParams = FileParams;

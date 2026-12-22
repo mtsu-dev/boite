@@ -11,11 +11,11 @@ use crate::{
 };
 use api::{
     RunId, ThreadId, Time,
-    threads::Thread,
+    threads::{Thread, ThreadParams},
     turns::Usage,
     workflows::{
-        Accepted, CheckParams, Checked, EditParams, ExtendParams, GetParams, LaunchedBy, ListParams, OutputParams,
-        Plan, Run, RunStatus, StartParams, Step,
+        Accepted, CheckParams, Checked, EditParams, ExtendParams, GetParams, LaunchedBy, OutputParams, Plan, Run,
+        RunStatus, StartParams, Step,
     },
 };
 use std::{collections::HashMap, time::Duration};
@@ -31,7 +31,7 @@ pub fn root_of(db: &Db, thread: ThreadId) -> Result<ThreadId> {
     Ok(db.get::<Thread>(thread)?.parent_thread_id.unwrap_or(thread))
 }
 
-pub fn list(view: &View, ListParams { thread_id }: ListParams) -> Result<Vec<Run>> {
+pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Run>> {
     let filter = "WHERE thread = ?1 ORDER BY data ->> 'createdAt' DESC, rowid DESC LIMIT ?2";
     let runs = view.rows::<Run>(filter, (root_of(view, thread_id)?, SHOWN))?;
     runs.into_iter().map(|run| with_usage(view, run)).collect()

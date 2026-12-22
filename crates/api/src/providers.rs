@@ -5,7 +5,9 @@ use crate::{
     Audience::Everyone,
     DEVICE, Empty, Json, OWNER, Time,
     call::{events, methods},
+    installs::ProviderParams,
     none,
+    policy::Fault,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -16,23 +18,14 @@ methods! {
     Reload = "providers.reload" (Empty) -> Listing, OWNER;
     SetEnabled = "providers.setEnabled" (SetEnabledParams) -> Listing, OWNER;
     AddLocal = "providers.addLocal" (LocalAgent) -> Added, OWNER;
-    RemoveLocal = "providers.removeLocal" (RemoveLocalParams) -> Listing, OWNER;
+    RemoveLocal = "providers.removeLocal" (ProviderParams) -> Listing, OWNER;
     Probe = "providers.probe" (ProbeParams) -> Catalog, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Listing {
     pub loaded: Vec<Json<Provider>>,
-    pub rejected: Vec<Rejected>,
-}
-
-/// A file that cannot be used: what is wrong with it, and what it should say there.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Rejected {
-    pub file: String,
-    pub field: String,
-    pub expected: String,
-    pub message: String,
+    pub rejected: Vec<Fault>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -57,13 +50,7 @@ pub struct LocalAgent {
 pub struct Added {
     pub provider_id: String,
     pub loaded: Vec<Json<Provider>>,
-    pub rejected: Vec<Rejected>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoveLocalParams {
-    pub provider_id: String,
+    pub rejected: Vec<Fault>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -176,3 +163,6 @@ impl Choice {
         Self { id: id.into(), label, description: None }
     }
 }
+
+// For the callers that have not moved yet.
+pub type RemoveLocalParams = ProviderParams;

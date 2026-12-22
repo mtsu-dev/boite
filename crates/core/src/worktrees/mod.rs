@@ -18,10 +18,10 @@ use crate::{
 };
 use api::{
     Empty, ThreadId, Time,
-    projects::Project,
+    projects::{Project, ProjectParams},
     threads::Thread,
     worktrees::{
-        Action, Cleanup, CleanupParams, Item, ItemKind, List, ListParams, RecoverFolder, Recoveries, Recovery, Remove,
+        Action, Cleanup, CleanupParams, Item, ItemKind, List, RecoverFolder, Recoveries, Recovery, Remove,
         RemoveParams, Removed, RemovedBecause, Report, Worktree, WorktreeRemoved,
     },
 };
@@ -40,7 +40,7 @@ pub const REGRET: Duration = Duration::from_secs(10 * 60);
 const KEPT: &str = "refs/boite/kept/";
 
 pub fn routes(routes: &mut Routes) {
-    routes.call::<List, _>(|ctx, ListParams { project_id }| async move {
+    routes.call::<List, _>(|ctx, ProjectParams { project_id }| async move {
         look(ctx.app, &ctx.app.read(|view| view.get(project_id))?, |_| true).await
     });
     routes.call::<Remove, _>(remove);

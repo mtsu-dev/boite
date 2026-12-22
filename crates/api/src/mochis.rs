@@ -20,7 +20,7 @@ use crate::{
     remote::Access,
     routines::Routine,
     rules::given,
-    settings::SettingAsk,
+    settings::{Requested, SettingAsk},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -83,7 +83,7 @@ methods! {
     Get = "agents.snapshot" (GetParams) -> Snapshot, DEVICE | AGENT;
     Save = "agents.profile.save" (SaveParams) -> Profile, OWNER;
     /// An agent proposes a new one, on a card its person answers.
-    Create = "agents.create" (CreateParams) -> AskedCreation, AGENT;
+    Create = "agents.create" (CreateParams) -> Requested, AGENT;
     Approve = "agents.create.approve" (CardParams) -> Created, OWNER;
     /// The conversation of one, made again when it was lost.
     Open = "agents.open" (MochiParams) -> Opened, DEVICE;
@@ -152,13 +152,6 @@ pub struct CreateParams {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "none")]
     pub projects: Option<Vec<String>>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AskedCreation {
-    pub question_id: QuestionId,
-    pub setting: SettingAsk,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -21,10 +21,10 @@ use agents::Env;
 use api::{
     ThreadId,
     agent::{
-        AddProject, Categories, Finish, InboxRow, OwnParams, Place, Projects, Reading, SetModel, SpawnThread, State,
-        StateParams, Version, Where, env,
+        AddProject, Categories, Finish, InboxRow, Place, Projects, Reading, SetModel, SpawnThread, State, StateParams,
+        Version, Where, env,
     },
-    threads::{Thread, ThreadStatus},
+    threads::{Thread, ThreadParams, ThreadStatus},
 };
 use std::env::{consts, join_paths, split_paths, var_os};
 
@@ -54,7 +54,7 @@ pub fn env(app: &App, thread: ThreadId, token: &str, mut own: Env) -> Result<Env
     Ok(own)
 }
 
-fn place(view: &View, OwnParams { thread_id }: OwnParams) -> Result<Place> {
+fn place(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Place> {
     let thread = view.get::<Thread>(thread_id)?;
     let project = crate::projects::of(view, &thread)?;
     Ok(Place {

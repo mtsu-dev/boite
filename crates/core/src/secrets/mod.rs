@@ -22,11 +22,12 @@ use crate::{
 };
 use api::{
     RequestId, ThreadId, Time, TurnId,
+    incidents::Scope,
     secrets::{
-        AboutParams, Answer, Ask, CardStatus, CommandUse, Door, Held, HeldAnswer, HeldChanged, Lifetime, List, Listed,
-        Pending, Protect, Revoke, Revoked, ScopeParams, SecretHeld, SecretRef, Storage, Use, UseParams, Used,
+        Answer, Ask, CardStatus, CommandUse, Door, Held, HeldAnswer, HeldChanged, Lifetime, List, Listed, Pending,
+        Protect, Revoke, Revoked, SecretHeld, SecretRef, Storage, Use, UseParams, Used,
     },
-    threads::Thread,
+    threads::{AboutParams, Thread},
     turns::Turn,
 };
 use mask::Known;
@@ -78,7 +79,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<List, _>(list);
 }
 
-async fn list(Ctx { app, client, .. }: Ctx, _: ScopeParams) -> Result<Listed> {
+async fn list(Ctx { app, client, .. }: Ctx, _: Scope) -> Result<Listed> {
     let encrypted = app.hub.lock().is_sealed(client);
     Ok(Listed { secrets: [], storage: Storage::Memory, encrypted, protect_paste: true })
 }

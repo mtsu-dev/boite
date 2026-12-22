@@ -17,20 +17,19 @@ use crate::{
 };
 use api::{
     Done,
-    agent::OwnParams,
     messages::Text,
     mochis::{Origin, Who},
     projects::Project,
     pulls::Badge,
     questions::QuestionAnswer,
     residents::{ActParams, Acted, Action, AnswerParams, Detail, ListParams, ReadParams, Row, Viewed, Ward},
-    threads::{ArchiveParams, Thread},
+    threads::{ArchiveParams, Thread, ThreadParams},
     turns::{StopParams, Turn},
     worktrees::{FolderAction, RecoverParams},
 };
 use serde_json::json;
 
-pub fn view(view: &View, asked: OwnParams) -> Result<Viewed> {
+pub fn view(view: &View, asked: ThreadParams) -> Result<Viewed> {
     let Some(Mochi { profile, .. }) = of_thread(view, pass::reader(view, asked.thread_id)?)? else {
         return Ok(Viewed { agent_id: None, name: None, projects: vec![] });
     };

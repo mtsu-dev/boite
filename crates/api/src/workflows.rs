@@ -7,12 +7,13 @@ pub use plan::*;
 use crate::{
     AGENT, AccountId,
     Audience::{Everyone, Watchers},
-    DEVICE, OWNER, ProjectId, RunId, ThreadId, Time,
+    DEVICE, OWNER, ProjectId, Removed, RunId, ThreadId, Time,
     call::{events, methods},
     context::ContextMode,
     none,
     team::{OwnFolder, PauseOrigin},
     text::words,
+    threads::ThreadParams,
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -166,7 +167,7 @@ pub struct Run {
 
 methods! {
     /// The runs of a conversation, or of the one a step works for, the newest first.
-    List = "workflows.list" (ListParams) -> Vec<Run>, DEVICE | AGENT;
+    List = "workflows.list" (ThreadParams) -> Vec<Run>, DEVICE | AGENT;
     Get = "workflows.get" (GetParams) -> Run, DEVICE | AGENT;
     /// Says what is wrong with a plan, or in what order its steps would run.
     Check = "workflows.check" (CheckParams) -> Checked, AGENT;
@@ -179,15 +180,9 @@ methods! {
     /// What a step answers with, from its own conversation.
     Output = "workflows.output" (OutputParams) -> Accepted, AGENT;
     /// The plans that were kept for the project of a conversation.
-    ListTemplates = "workflows.templates.list" (ListParams) -> Vec<Template>, DEVICE | AGENT;
+    ListTemplates = "workflows.templates.list" (ThreadParams) -> Vec<Template>, DEVICE | AGENT;
     SaveTemplate = "workflows.templates.save" (SaveTemplateParams) -> Template, OWNER | AGENT;
-    RemoveTemplate = "workflows.templates.remove" (RemoveTemplateParams) -> RemovedTemplate, OWNER;
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListParams {
-    pub thread_id: ThreadId,
+    RemoveTemplate = "workflows.templates.remove" (RemoveTemplateParams) -> Removed, OWNER;
 }
 
 /// A run is named by whatever was typed, so that an answer can say there is none.
@@ -309,11 +304,6 @@ pub struct RemoveTemplateParams {
     pub template_id: String,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct RemovedTemplate {
-    pub removed: bool,
-}
-
 /// The kept plans of a project are others now.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -331,3 +321,6 @@ pub struct Changed {
     pub thread_id: ThreadId,
     pub run_id: RunId,
 }
+
+// For the callers that have not moved yet.
+pub type ListParams = ThreadParams;

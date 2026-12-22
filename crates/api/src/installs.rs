@@ -2,7 +2,7 @@
 
 use crate::{
     Audience::Everyone,
-    DEVICE, OWNER, ThreadId, Time,
+    DEVICE, OWNER, Refresh, ThreadId, Time,
     call::{events, methods},
     none,
 };
@@ -10,19 +10,19 @@ use serde::{Deserialize, Serialize};
 
 methods! {
     /// Downloads the release that the agent's file names, and uses it from then on.
-    Install = "providers.install" (Named) -> InstallState, OWNER;
+    Install = "providers.install" (ProviderParams) -> InstallState, OWNER;
     Cancel = "providers.installCancel" (CancelParams) -> InstallState, OWNER;
-    Uninstall = "providers.uninstall" (Named) -> InstallState, OWNER;
+    Uninstall = "providers.uninstall" (ProviderParams) -> InstallState, OWNER;
     /// What the last check found.
-    Updates = "providers.updates" (UpdatesParams) -> Vec<AgentUpdate>, OWNER;
-    Update = "providers.update" (Named) -> AgentUpdate, OWNER;
+    Updates = "providers.updates" (Refresh) -> Vec<AgentUpdate>, OWNER;
+    Update = "providers.update" (ProviderParams) -> AgentUpdate, OWNER;
     /// Says no to one version. A later one is offered again.
     Skip = "providers.updateSkip" (SkipParams) -> AgentUpdate, OWNER;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Named {
+pub struct ProviderParams {
     pub provider_id: String,
 }
 
@@ -31,13 +31,6 @@ pub struct Named {
 pub struct CancelParams {
     pub provider_id: String,
     pub operation_id: String,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct UpdatesParams {
-    /// Check now, and answer with what that finds.
-    #[serde(default)]
-    pub refresh: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -159,3 +152,7 @@ pub struct UpdatesChanged(pub Vec<AgentUpdate>);
 pub struct CatalogsDropped {
     pub provider_ids: Vec<String>,
 }
+
+// For the callers that have not moved yet.
+pub type UpdatesParams = Refresh;
+pub type Named = ProviderParams;

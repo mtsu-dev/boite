@@ -9,7 +9,10 @@ use crate::{
     router::Ctx,
     token, words,
 };
-use api::providers::{Added, Listing, LocalAgent, RemoveLocalParams};
+use api::{
+    installs::ProviderParams,
+    providers::{Added, Listing, LocalAgent},
+};
 use serde_json::json;
 use std::{
     env, fs,
@@ -49,7 +52,7 @@ pub async fn add(ctx: Ctx, asked: LocalAgent) -> Result<Added> {
 }
 
 /// The file goes, and its agent with it. Its accounts and its conversations stay, for the day it comes back.
-pub async fn remove(ctx: Ctx, asked: RemoveLocalParams) -> Result<Listing> {
+pub async fn remove(ctx: Ctx, asked: ProviderParams) -> Result<Listing> {
     spawn_blocking(move || {
         let provider = ctx.app.providers.get(&asked.provider_id)?;
         let Some(path) = &provider.own else {

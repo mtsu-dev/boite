@@ -12,8 +12,8 @@ use api::{
     ThreadId, Time,
     letters::{HERE, Mode},
     messages::{Part, Text},
-    talk::{Archived, Config, Contact, Match, Named, Of, UnarchiveParams},
-    threads::{ArchiveParams, Thread},
+    talk::{Archived, Config, Contact, Match, Named, UnarchiveParams},
+    threads::{ArchiveParams, Thread, ThreadParams},
 };
 use std::collections::HashMap;
 
@@ -77,7 +77,7 @@ fn may_reopen(db: &Db, own: &Thread, target: &Thread) -> Result<bool> {
     Ok(kept && open && may_reach(own, &config, target, &theirs, reach(db)?).is_none())
 }
 
-pub fn archived(view: &View, Of { thread_id }: Of) -> Result<Vec<Archived>> {
+pub fn archived(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Archived>> {
     let own = view.get::<Thread>(thread_id)?;
     let mut found = vec![];
     for thread in view.rows::<Thread>("WHERE archived AND parent IS NULL ORDER BY updated DESC", [])? {

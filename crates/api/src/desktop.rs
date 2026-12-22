@@ -1,7 +1,7 @@
 //! The desktop of a conversation: a screen nobody sees, where an agent runs programs that have windows and drives them
 //! through `agent-desktop`.
 
-use crate::{AGENT, ThreadId, Time, call::methods, none, threads::ThreadParams, windows::Support};
+use crate::{AGENT, Stopped, ThreadId, Time, call::methods, none, threads::ThreadParams, windows::Support};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -115,11 +115,6 @@ pub struct RunParams {
 pub struct Ran {
     pub app: Running,
     pub session: Session,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Stopped {
-    pub stopped: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

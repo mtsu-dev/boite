@@ -118,3 +118,34 @@ pub struct Done {
 }
 
 pub const DONE: Done = Done { ok: true };
+
+/// Parameters of a method about one thing, that its domain knows by an id of its own.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ById {
+    pub id: String,
+}
+
+/// Whether to look now and answer with what that finds, or to answer with what is known.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Refresh {
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+/// Whether there was something to take away.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Removed {
+    pub removed: bool,
+}
+
+/// Whether something was running.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Stopped {
+    pub stopped: bool,
+}
+
+/// Whether something was still waiting.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Cancelled {
+    pub cancelled: bool,
+}

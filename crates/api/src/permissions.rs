@@ -6,6 +6,7 @@ use crate::{
     call::{events, methods},
     messages::Decision,
     none,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,15 +25,8 @@ pub struct Permission {
 }
 
 methods! {
-    List = "permissions.list" (ListParams) -> Vec<Permission>, DEVICE;
+    List = "permissions.list" (AboutParams) -> Vec<Permission>, DEVICE;
     Answer = "permissions.answer" (AnswerParams) -> Done, DEVICE;
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListParams {
-    #[serde(default, skip_serializing_if = "none")]
-    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -60,3 +54,6 @@ pub struct Resolved {
     pub thread_id: ThreadId,
     pub decision: Decision,
 }
+
+// For the callers that have not moved yet.
+pub type ListParams = AboutParams;

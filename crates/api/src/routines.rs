@@ -1,7 +1,7 @@
 //! What a [mochi](crate::mochis) does regularly, and when.
 
 use crate::{
-    AGENT, DEVICE, MochiId, OWNER, RoutineId, ThreadId, Time, TurnId,
+    AGENT, DEVICE, MochiId, OWNER, Removed, RoutineId, ThreadId, Time, TurnId,
     call::methods,
     mochis::{Began, Who},
     none,
@@ -122,11 +122,6 @@ pub struct RoutineParams {
     pub routine_id: RoutineId,
     #[serde(default, skip_serializing_if = "none")]
     pub thread_id: Option<ThreadId>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Removed {
-    pub removed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

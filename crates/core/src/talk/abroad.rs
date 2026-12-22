@@ -14,8 +14,8 @@ use api::{
     Empty, ThreadId,
     letters::{Address, HERE, Mode},
     settings::Reach,
-    talk::{Contact, Directory, Match, Matches, Of, ReadParams, SearchParams, Transcript},
-    threads::Thread,
+    talk::{Contact, Directory, Match, Matches, ReadParams, SearchParams, Transcript},
+    threads::{Thread, ThreadParams},
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,7 @@ pub fn ours(app: &App, contact: Contact) -> Contact {
     Contact { core_id: app.keys.id.clone(), machine: group::own_name(), title, ..contact }
 }
 
-pub async fn directory(Ctx { app, caller, .. }: Ctx, Of { thread_id }: Of) -> Result<Directory> {
+pub async fn directory(Ctx { app, caller, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Directory> {
     let (mut agents, machines) =
         app.read(|view| Ok((directory::reachable(view, thread_id)?, reached(view, thread_id)?)))?;
     let (found, unavailable) = everywhere::<ask::Directory>(app, machines, Empty {}).await;

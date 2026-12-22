@@ -32,10 +32,10 @@ use api::{
     letters::{Address, HERE, Letter, Mode},
     settings::Reach,
     talk::{
-        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Of, Read, Relation,
+        Changed, Config, Configure, ConfigureParams, Get, ListArchived, ListContacts, MergeBack, Read, Relation,
         Search, Seen, Send, Talk, Unarchive, Wait,
     },
-    threads::Thread,
+    threads::{Thread, ThreadParams},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -45,7 +45,7 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const SHOWN: u32 = 100;
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<Get>(|view, Of { thread_id }| Ok(told(view.app, view.caller, talk(view, thread_id)?)));
+    routes.read::<Get>(|view, ThreadParams { thread_id }| Ok(told(view.app, view.caller, talk(view, thread_id)?)));
     routes.write::<Configure>(configure);
     routes.call::<ListContacts, _>(abroad::directory);
     routes.read::<ListArchived>(directory::archived);

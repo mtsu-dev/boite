@@ -1,7 +1,7 @@
 //! Files that go with a prompt: sent ahead of it, whole or in pieces, and read back from the message that holds them.
 
 use crate::{
-    AccountId, DEVICE, Done, ProjectId,
+    AccountId, ById, DEVICE, Done, ProjectId,
     artifacts::CopyParams,
     call::methods,
     messages::{Attachment, PartParams},
@@ -23,7 +23,7 @@ methods! {
     Begin = "attachments.begin" (BeginParams) -> Sent, DEVICE;
     /// The next piece. The last one gives the file, to put beside a prompt.
     Append = "attachments.append" (AppendParams) -> Appended, DEVICE;
-    Cancel = "attachments.cancel" (CancelParams) -> Done, DEVICE;
+    Cancel = "attachments.cancel" (ById) -> Done, DEVICE;
     /// A whole file, ahead of the prompt that will name it by this id.
     Upload = "attachments.upload" (UploadParams) -> Sent, DEVICE;
     /// The prompt will not name these after all.
@@ -60,11 +60,6 @@ pub struct Appended {
     pub offset: u64,
     #[serde(default, skip_serializing_if = "none")]
     pub file: Option<Attachment>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CancelParams {
-    pub id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

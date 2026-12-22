@@ -25,10 +25,10 @@ use crate::{
     token,
 };
 use api::{
-    MochiId, RemoteId,
+    MochiId, RemoteId, Removed,
     mochis::Standing,
     policy::Rule,
-    remote::{Access, AccessParams, Leave, Notify, Remove, Removed, Rotate, Rotated, Save, SaveParams, Saved, Try},
+    remote::{Access, AccessParams, Leave, Notify, Remove, Rotate, Rotated, Save, SaveParams, Saved, Try},
 };
 use hyper::Uri;
 use serde_json::json;

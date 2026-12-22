@@ -20,10 +20,11 @@ use crate::{
 use api::{
     MessageId, ThreadId, TurnId,
     artifacts::{
-        Block, Check, ClosePreview, Fetched, HEAVIEST, Preview, Prove, ProveParams, Publish, PublishParams, Read,
-        ReadParams, View as Show,
+        Block, Check, ClosePreview, Fetched, HEAVIEST, Preview, Prove, ProveParams, Publish, Read, ReadParams,
+        View as Show,
     },
     attachments::LARGEST,
+    files::FileParams,
     messages::{Artifact, File, Head, Message, MessageState, Outline, Part, Role},
     threads::Thread,
 };
@@ -42,7 +43,7 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<ClosePreview, _>(previews::close);
 }
 
-async fn publish(ctx: Ctx, PublishParams { thread_id, path }: PublishParams) -> Result<Message> {
+async fn publish(ctx: Ctx, FileParams { thread_id, path }: FileParams) -> Result<Message> {
     let cwd = files::folder(ctx.app, thread_id).await?;
     spawn_blocking(move || {
         let part = kept(ctx.app, &cwd, &path)?;

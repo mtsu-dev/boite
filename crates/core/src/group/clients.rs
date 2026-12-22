@@ -19,12 +19,12 @@ use crate::{
     store::{Db, Tx},
 };
 use api::{
-    DONE, Done, Time, close,
+    ById, DONE, Done, Time, close,
     core::Named,
     devices::{Link, PairParams, Role},
     group::{
-        AddDevice, CancelDevice, CancelParams, DeviceLink, DeviceParams, EnrollDevice, EnrollParams, Enrolled,
-        GetTicket, Group, RevokeDevice,
+        AddDevice, CancelDevice, CancelParams, DeviceLink, EnrollDevice, EnrollParams, Enrolled, GetTicket, Group,
+        RevokeDevice,
     },
 };
 use serde_json::json;
@@ -190,7 +190,7 @@ fn enroll(tx: &mut Tx, EnrollParams { public_key, name, at, sig }: EnrollParams)
     Ok(Enrolled { id, group })
 }
 
-fn revoke(tx: &mut Tx, DeviceParams { id }: DeviceParams) -> Result<Group> {
+fn revoke(tx: &mut Tx, ById { id }: ById) -> Result<Group> {
     let roster = change(tx, |_, roster, rev| {
         if roster.device_keys.get(&id).is_some_and(|device| !device.removed) {
             end_key(roster, &id, rev);

@@ -116,7 +116,7 @@ pub enum UpdateRule {
     Auto,
 }
 
-/// One thing wrong with the file.
+/// One thing wrong with a file somebody wrote: what is there, and what it should say.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fault {
     pub file: String,

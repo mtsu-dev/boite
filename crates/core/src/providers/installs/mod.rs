@@ -21,7 +21,7 @@ use crate::{
     store::Db,
     token, turns, web,
 };
-use api::installs::{CancelParams, InstallState, Named, Progress};
+use api::installs::{CancelParams, InstallState, Progress, ProviderParams};
 use futures_util::FutureExt;
 use parking_lot::Mutex;
 use std::{collections::HashMap, fs, sync::Arc};
@@ -131,7 +131,7 @@ fn operation(state: &InstallState) -> Option<&String> {
 }
 
 /// Its conversations go on with the release until they are over, and it is deleted after that.
-pub async fn uninstall(ctx: Ctx, Named { provider_id: id }: Named) -> Result<InstallState> {
+pub async fn uninstall(ctx: Ctx, ProviderParams { provider_id: id }: ProviderParams) -> Result<InstallState> {
     let app = ctx.app;
     let provider = app.providers.get(&id)?;
     spawn_blocking(move || {

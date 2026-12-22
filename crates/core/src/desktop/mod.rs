@@ -19,10 +19,10 @@ use crate::{
     token,
 };
 use api::{
-    ThreadId, Time,
+    Stopped, ThreadId, Time,
     desktop::{
         Backend, DesktopSupport, Kind, LONGEST, MARK, Ran, Run, RunParams, SIDES, Session, Start, StartParams, Started,
-        Status, StatusAnswer, Stop, Stopped, Tool, USUAL, WORDS,
+        Status, StatusAnswer, Stop, Tool, USUAL, WORDS,
     },
     policy::Rule,
     threads::{Thread, ThreadParams},

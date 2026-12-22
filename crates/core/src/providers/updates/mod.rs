@@ -21,10 +21,8 @@ use crate::{
 };
 use anyhow::Context;
 use api::{
-    ThreadId, Time,
-    installs::{
-        AgentUpdate, InstallState, Named, Phase, Route, SkipParams, UpdateState, UpdatesChanged, UpdatesParams,
-    },
+    Refresh, ThreadId, Time,
+    installs::{AgentUpdate, InstallState, Phase, ProviderParams, Route, SkipParams, UpdateState, UpdatesChanged},
     policy::Rule,
 };
 use serde::{Deserialize, Serialize};
@@ -86,14 +84,14 @@ pub fn bring(app: &'static App, id: &str) -> Result<()> {
     if is_held(app, id) || installs::is_at_work(app, id) { Ok(()) } else { begin(app, &app.providers.get(id)?) }
 }
 
-pub async fn updates(ctx: Ctx, UpdatesParams { refresh }: UpdatesParams) -> Result<Vec<AgentUpdate>> {
+pub async fn updates(ctx: Ctx, Refresh { refresh }: Refresh) -> Result<Vec<AgentUpdate>> {
     if refresh {
         check(ctx.app).await?;
     }
     ctx.app.read(|view| rows(view, ctx.app))
 }
 
-pub async fn update(ctx: Ctx, Named { provider_id }: Named) -> Result<AgentUpdate> {
+pub async fn update(ctx: Ctx, ProviderParams { provider_id }: ProviderParams) -> Result<AgentUpdate> {
     let provider = ctx.app.providers.get(&provider_id)?;
     begin(ctx.app, &provider)?;
     ctx.app.read(|view| Ok(row(ctx.app, &provider, &known(view, &provider_id)?)))

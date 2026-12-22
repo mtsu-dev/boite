@@ -77,6 +77,14 @@ pub struct ThreadParams {
     pub thread_id: ThreadId,
 }
 
+/// Of one conversation, or of all.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AboutParams {
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListParams {

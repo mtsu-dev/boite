@@ -24,9 +24,9 @@ use crate::{
 use ::browser::Tab;
 use api::{
     QuestionId, ThreadId,
-    browser::{self, Action, Changed, Command, CommandParams, Reply, Script, Status, StatusParams, Tabs},
+    browser::{self, Action, Changed, Command, CommandParams, Reply, Script, Status, Tabs},
     questions::OpenPage,
-    threads::Thread,
+    threads::{Thread, ThreadParams},
 };
 use parking_lot::Mutex;
 use serde_json::json;
@@ -135,7 +135,7 @@ impl App {
     }
 }
 
-async fn status(Ctx { app, .. }: Ctx, StatusParams { thread_id }: StatusParams) -> Result<Tabs> {
+async fn status(Ctx { app, .. }: Ctx, ThreadParams { thread_id }: ThreadParams) -> Result<Tabs> {
     app.read(|view| view.get::<Thread>(thread_id).map(drop))?;
     let (live, tabs) = app.tabs(thread_id);
     let reason = ::browser::find().err().map(|error| format!("{error:#}"));

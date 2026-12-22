@@ -7,8 +7,10 @@ use crate::{
     Audience::Everyone,
     DEVICE, Done, ProjectId, RequestId, ThreadId, Time, TurnId,
     call::{events, methods},
+    incidents::Scope,
     none,
     text::texts,
+    threads::AboutParams,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
@@ -134,7 +136,7 @@ methods! {
     Held = "secrets.held" (AboutParams) -> HeldAnswer, DEVICE | AGENT;
     Revoke = "secrets.revoke" (RevokeParams) -> Revoked, DEVICE | AGENT;
     /// Nothing is kept for a project any more. It still tells a client whether it may send a value.
-    List = "secrets.list" (ScopeParams) -> Listed, DEVICE | AGENT;
+    List = "secrets.list" (Scope) -> Listed, DEVICE | AGENT;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -202,14 +204,6 @@ pub struct ProtectParams {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Protected {
     pub refs: Vec<SecretRef>,
-}
-
-/// Of one conversation, or of all.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AboutParams {
-    #[serde(default, skip_serializing_if = "none")]
-    pub thread_id: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -298,16 +292,6 @@ pub struct Revoked {
     pub revoked: bool,
 }
 
-/// One or the other.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScopeParams {
-    #[serde(default, skip_serializing_if = "none")]
-    pub thread_id: Option<ThreadId>,
-    #[serde(default, skip_serializing_if = "none")]
-    pub project_id: Option<ProjectId>,
-}
-
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listed {
@@ -346,3 +330,6 @@ pub struct HeldChanged {
     pub thread_id: ThreadId,
     pub held: Vec<SecretHeld>,
 }
+
+// For the callers that have not moved yet.
+pub type AboutParams = AboutParams;

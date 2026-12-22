@@ -26,11 +26,11 @@ use crate::{
 };
 use anyhow::ensure;
 use api::{
-    Time,
+    Refresh, Time,
     policy::Rule,
     update::{
         Cancel, Changed, Channel, Everything, EverythingParams, Follow, FollowParams, Get, Install, InstallParams,
-        Mode, NotStarted, Started, Status, StatusParams,
+        Mode, NotStarted, Started, Status,
     },
 };
 use change::Note;
@@ -127,7 +127,7 @@ pub fn settle(app: &'static App) -> Result<()> {
     Ok(())
 }
 
-async fn get(Ctx { app, .. }: Ctx, StatusParams { refresh }: StatusParams) -> Result<Status> {
+async fn get(Ctx { app, .. }: Ctx, Refresh { refresh }: Refresh) -> Result<Status> {
     if refresh {
         policy::check(Rule::UpdatesServer)?;
         app.write(look)?;

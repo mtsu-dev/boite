@@ -14,9 +14,9 @@ use crate::{
 };
 use api::{
     ProjectId, ThreadId, Time,
-    threads::Thread,
+    threads::{AboutParams, Thread},
     turns::{Turn, Usage},
-    usage::{Detail, Get, GetParams, History, MOST_EDGES, MOST_TURNS, OfThread, Spender, Spent, ThreadParams, Totals},
+    usage::{Detail, Get, History, MOST_EDGES, MOST_TURNS, OfThread, Spender, Spent, ThreadParams, Totals},
 };
 use std::{collections::HashMap, sync::Arc};
 use sums::{Models, Sorted, Sums, Total, add, over};
@@ -84,7 +84,7 @@ struct Place {
 }
 
 impl Spending<'_> {
-    fn totals(&self, asked: GetParams) -> Result<Totals> {
+    fn totals(&self, asked: AboutParams) -> Result<Totals> {
         let mut totals = Totals { by_thread: HashMap::new(), total: Usage::default() };
         if let Some(id) = asked.thread_id {
             self.thread(id)?;

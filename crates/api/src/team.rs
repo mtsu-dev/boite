@@ -13,6 +13,7 @@ use crate::{
     letters::Letter,
     none,
     providers::Choice,
+    threads::ThreadParams,
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
@@ -100,7 +101,7 @@ pub struct Machine {
 }
 
 methods! {
-    Get = "delegation.get" (GetParams) -> Team, DEVICE | AGENT;
+    Get = "delegation.get" (ThreadParams) -> Team, DEVICE | AGENT;
     Configure = "delegation.configure" (ConfigureParams) -> Team, OWNER;
     /// Gives work to a new child, which starts at once.
     Spawn = "delegation.spawn" (SpawnParams) -> Child, AGENT;
@@ -114,12 +115,6 @@ methods! {
     ReadResult = "delegation.result" (ResultParams) -> ResultPage, DEVICE | AGENT;
     /// Answers once a child has something to say, or none is at work.
     Wait = "delegation.wait" (WaitParams) -> Waited, DEVICE | AGENT;
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetParams {
-    pub thread_id: ThreadId,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -293,3 +288,6 @@ events! {
 pub struct Changed {
     pub thread_id: ThreadId,
 }
+
+// For the callers that have not moved yet.
+pub type GetParams = ThreadParams;

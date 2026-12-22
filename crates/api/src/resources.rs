@@ -3,7 +3,7 @@
 use crate::{
     DEVICE, Empty, OWNER, ProjectId, ThreadId, Time,
     call::methods,
-    threads::{Load, ThreadStatus},
+    threads::{Load, ThreadParams, ThreadStatus},
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ methods! {
     Machine = "resources.machine" (Empty) -> MachineSnapshot, DEVICE;
     Memory = "resources.memoryStatus" (Empty) -> MemoryStatus, OWNER;
     /// Ends the agent of a conversation and everything it started.
-    KillTree = "resources.killTree" (KillTreeParams) -> KillTreeAnswer, OWNER;
+    KillTree = "resources.killTree" (ThreadParams) -> KillTreeAnswer, OWNER;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -164,13 +164,10 @@ pub struct MemoryLimits {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KillTreeParams {
-    pub thread_id: ThreadId,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct KillTreeAnswer {
     /// How many processes there were.
     pub killed: u32,
 }
+
+// For the callers that have not moved yet.
+pub type KillTreeParams = ThreadParams;

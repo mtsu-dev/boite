@@ -3,7 +3,7 @@
 
 use crate::{
     Audience::Everyone,
-    DEVICE, Done, Empty, OWNER, Time,
+    ById, DEVICE, Done, Empty, OWNER, Time,
     call::{events, methods},
     devices::Role,
     none,
@@ -32,7 +32,7 @@ methods! {
     AddDevice = "group.addDevice" (Empty) -> DeviceLink, OWNER;
     /// The link is worth nothing any more.
     CancelDevice = "group.cancelDevice" (CancelParams) -> Done, OWNER;
-    RevokeDevice = "group.revokeDevice" (DeviceParams) -> Group, OWNER;
+    RevokeDevice = "group.revokeDevice" (ById) -> Group, OWNER;
     /// A device that has a token here gives the key it made since, and every machine lets it in.
     EnrollDevice = "group.enrollDevice" (EnrollParams) -> Enrolled, DEVICE;
 }
@@ -169,11 +169,6 @@ pub struct CancelParams {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct DeviceParams {
-    pub id: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnrollParams {
     pub public_key: String,
@@ -188,3 +183,6 @@ pub struct Enrolled {
     pub id: String,
     pub group: Group,
 }
+
+// For the callers that have not moved yet.
+pub type DeviceParams = ById;

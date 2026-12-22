@@ -1,8 +1,12 @@
 //! What an agent asks about itself, through the `boite` command.
 
 use crate::{
-    AGENT, AccountId, Json, ProjectId, ThreadId, Time, TurnId, call::methods, context::Asked, letters::Address, none,
-    threads::Thread,
+    AGENT, AccountId, Json, ProjectId, ThreadId, Time, TurnId,
+    call::methods,
+    context::Asked,
+    letters::Address,
+    none,
+    threads::{Thread, ThreadParams},
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,9 +18,9 @@ pub mod env {
 }
 
 methods! {
-    Where = "agent.where" (OwnParams) -> Place, AGENT;
+    Where = "agent.where" (ThreadParams) -> Place, AGENT;
     /// Those it can name, its own among them.
-    Projects = "agent.projects" (OwnParams) -> Vec<Known>, AGENT;
+    Projects = "agent.projects" (ThreadParams) -> Vec<Known>, AGENT;
     /// Makes a folder a project, as the user does.
     AddProject = "agent.addProject" (AddProjectParams) -> AddedProject, AGENT;
     /// Reads or changes how the user groups the projects. The answer is how they are then.
@@ -28,13 +32,6 @@ methods! {
     SpawnThread = "agent.spawn" (SpawnThreadParams) -> Spawned, AGENT;
     /// What a conversation runs on, or what it is to run on.
     SetModel = "agent.model" (SetModelParams) -> ModelSet, AGENT;
-}
-
-/// The conversation of the agent that asks. The core refuses any other.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OwnParams {
-    pub thread_id: ThreadId,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -302,3 +299,6 @@ pub enum Applies {
     TurnEnd,
     Now,
 }
+
+// For the callers that have not moved yet.
+pub type OwnParams = ThreadParams;

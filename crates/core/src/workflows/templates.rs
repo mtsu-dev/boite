@@ -7,11 +7,9 @@ use crate::{
     token,
 };
 use api::{
-    ProjectId, ThreadId,
-    threads::Thread,
-    workflows::{
-        ListParams, Plan, RemoveTemplateParams, RemovedTemplate, SaveTemplateParams, Template, TemplatesChanged,
-    },
+    ProjectId, Removed, ThreadId,
+    threads::{Thread, ThreadParams},
+    workflows::{Plan, RemoveTemplateParams, SaveTemplateParams, Template, TemplatesChanged},
 };
 
 /// The project whose plans a conversation sees. That of a step sees those of the one it works for.
@@ -23,7 +21,7 @@ fn document(project: Option<ProjectId>) -> String {
     format!("templates/{}", project.map(|id| id.to_string()).unwrap_or_default())
 }
 
-pub fn list(view: &View, ListParams { thread_id }: ListParams) -> Result<Vec<Template>> {
+pub fn list(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Vec<Template>> {
     view.document(&document(project(view, thread_id)?))
 }
 
@@ -71,7 +69,7 @@ fn new_id() -> String {
     token::id::<24>("wft_")
 }
 
-pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<RemovedTemplate> {
+pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<Removed> {
     let project = project(tx, asked.thread_id)?;
     let mut all: Vec<Template> = tx.document(&document(project))?;
     let count = all.len();
@@ -80,7 +78,7 @@ pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<RemovedTemplat
     if removed {
         put(tx, asked.thread_id, project, &all)?;
     }
-    Ok(RemovedTemplate { removed })
+    Ok(Removed { removed })
 }
 
 fn put(tx: &mut Tx, thread_id: ThreadId, project: Option<ProjectId>, all: &[Template]) -> Result<()> {

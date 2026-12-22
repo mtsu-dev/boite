@@ -4,10 +4,7 @@ mod install;
 
 pub use install::{Format, Install, InstallFile, is_digest, is_plain};
 
-use api::{
-    hooks,
-    providers::{Model, Rejected},
-};
+use api::{hooks, policy::Fault, providers::Model};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
@@ -202,11 +199,10 @@ pub enum Kind {
 }
 
 /// Reads a file, or says what is wrong with it.
-pub fn read(name: &str, text: &str) -> Result<File, Rejected> {
+pub fn read(name: &str, text: &str) -> Result<File, Fault> {
     let mut json = serde_json::Deserializer::from_str(text);
-    let wrong = |field: String, expected: String, message: String| {
-        Err(Rejected { file: name.into(), field, expected, message })
-    };
+    let wrong =
+        |field: String, expected: String, message: String| Err(Fault { file: name.into(), field, expected, message });
     let file: File = match serde_path_to_error::deserialize(&mut json) {
         Ok(file) => file,
         Err(error) if error.inner().is_data() => {

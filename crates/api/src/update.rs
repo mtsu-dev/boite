@@ -2,14 +2,14 @@
 
 use crate::{
     Audience::Everyone,
-    Empty, OWNER, Time,
+    Empty, OWNER, Refresh, Time,
     call::{events, methods},
     none,
 };
 use serde::{Deserialize, Serialize};
 
 methods! {
-    Get = "core.updateStatus" (StatusParams) -> Status, OWNER;
+    Get = "core.updateStatus" (Refresh) -> Status, OWNER;
     /// Brings the release that the owner was shown, or a newer one that the channel has since, and goes on as that one.
     Install = "core.updateInstall" (InstallParams) -> Status, OWNER;
     Cancel = "core.updateCancel" (Empty) -> Status, OWNER;
@@ -17,13 +17,6 @@ methods! {
     Follow = "core.updateChannel" (FollowParams) -> Status, OWNER;
     /// The agents, and Boite itself.
     Everything = "core.updateEverything" (EverythingParams) -> Started, OWNER;
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct StatusParams {
-    /// Look now, and answer with what that finds.
-    #[serde(default)]
-    pub refresh: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -130,3 +123,6 @@ events! {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Changed(pub Status);
+
+// For the callers that have not moved yet.
+pub type StatusParams = Refresh;

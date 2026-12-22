@@ -12,6 +12,7 @@ use crate::{
     AGENT, Audience, DEVICE, Done, OWNER, ThreadId,
     call::{events, methods},
     is_false, none,
+    threads::ThreadParams,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,7 +29,7 @@ pub mod stream_close {
 methods! {
     /// One thing done in the browser of a conversation, or read from it.
     Command = "browser.command" (CommandParams) -> Reply, AGENT;
-    Status = "browser.remoteStatus" (StatusParams) -> Tabs, DEVICE;
+    Status = "browser.remoteStatus" (ThreadParams) -> Tabs, DEVICE;
     /// The socket the pictures of a tab come on.
     Stream = "browser.remoteStream" (StreamParams) -> StreamPath, DEVICE;
     /// One picture, for a client that cannot open such a socket.
@@ -82,12 +83,6 @@ pub struct Screenshot {
     pub base64: String,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StatusParams {
-    pub thread_id: ThreadId,
-}
-
 /// The tabs of a conversation, and whether its machine can open one.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tabs {
@@ -132,3 +127,6 @@ pub struct Changed {
     #[serde(default, skip_serializing_if = "is_false")]
     pub show: bool,
 }
+
+// For the callers that have not moved yet.
+pub type StatusParams = ThreadParams;

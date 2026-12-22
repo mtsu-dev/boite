@@ -28,10 +28,10 @@ use crate::{
     store::{Db, Document, Row, Tx},
 };
 use api::{
-    MochiId, ProjectId, ThreadId,
+    ById, MochiId, ProjectId, Removed, ThreadId,
     mcp::{
-        Changed, Connect, ConnectParams, Connector, Connectors, ConnectorsAnswer, List, Listed, Probe, Remove, Removed,
-        Save, SaveParams, Scope, Server, ServerParams, Test, Toggle, ToggleParams, Tool, Way,
+        Changed, Connect, ConnectParams, Connector, Connectors, ConnectorsAnswer, List, Listed, Probe, Remove, Save,
+        SaveParams, Scope, Server, Test, Toggle, ToggleParams, Tool, Way,
     },
     policy::Rule,
     projects::Project,
@@ -93,7 +93,7 @@ pub fn routes(routes: &mut Routes) {
         end(tx, &server.id);
         Ok(server)
     });
-    routes.write::<Remove>(|tx, ServerParams { id }| {
+    routes.write::<Remove>(|tx, ById { id }| {
         if !tx.remove::<Server>(id.clone())? {
             return Err(Error::missing(Server::NAME, id));
         }
@@ -259,7 +259,7 @@ fn end(tx: &mut Tx, id: &str) {
     tx.then(move |app| links::close(app, &id));
 }
 
-async fn test(Ctx { app, .. }: Ctx, ServerParams { id }: ServerParams) -> Result<Probe> {
+async fn test(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<Probe> {
     policy::check(Rule::Mcp)?;
     let (server, kept, folder) = app.read(|view| {
         let server = view.get::<Server>(id)?;

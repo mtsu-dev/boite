@@ -18,10 +18,9 @@ use crate::{
     token,
 };
 use api::{
-    Time,
+    ById, Time,
     mcp::{
-        Changed, Complete, CompleteParams, Disconnect, Server, ServerParams, SignIn, SignInState, Standing, Start,
-        StartParams, Way,
+        Changed, Complete, CompleteParams, Disconnect, Server, SignIn, SignInState, Standing, Start, StartParams, Way,
     },
     policy::Rule,
 };
@@ -63,7 +62,7 @@ struct Open {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<Standing>(|view, ServerParams { id }| standing(view, &id));
+    routes.read::<Standing>(|view, ById { id }| standing(view, &id));
     routes.call::<Start, _>(start);
     routes.call::<Complete, _>(complete);
     routes.call::<Disconnect, _>(disconnect);
@@ -311,7 +310,7 @@ async fn finish(app: &'static App, address: &str) -> Option<bool> {
 }
 
 /// Gives up a sign-in that is open, else signs out. The clients stay: they are good for the next sign-in.
-async fn disconnect(Ctx { app, .. }: Ctx, ServerParams { id }: ServerParams) -> Result<SignIn> {
+async fn disconnect(Ctx { app, .. }: Ctx, ById { id }: ById) -> Result<SignIn> {
     app.read(|view| view.get::<Server>(id.clone()).map(drop))?;
     let left = app.mcp.attempts.lock().remove(&id);
     if left.is_none_or(|left| left.open.is_none()) {

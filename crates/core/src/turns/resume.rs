@@ -19,13 +19,10 @@ use crate::{
 };
 use agents::{Command, Failure, Outcome, Prompt};
 use api::{
-    ThreadId, Time, TurnId,
+    Cancelled, ThreadId, Time, TurnId,
     messages::{Part, Role, Text},
     threads::{Phase, Thread, ThreadParams, ThreadStatus},
-    turns::{
-        Cancelled, Held, Operation, RecoverParams, Recovery, RecoveryKind, ResumeParams, Retry, RetryKind, Turn,
-        TurnStatus,
-    },
+    turns::{Held, Operation, RecoverParams, Recovery, RecoveryKind, ResumeParams, Retry, RetryKind, Turn, TurnStatus},
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
