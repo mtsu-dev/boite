@@ -17,7 +17,7 @@ use crate::{
     token,
 };
 use api::{
-    MochiId, RemoteId, Time, TurnId, random,
+    MochiId, RemoteId, Time, TurnId,
     remote::{Access, LeaveParams, Left, Note},
     turns::{Turn, TurnStatus},
 };
@@ -200,7 +200,7 @@ pub fn send(tx: &mut Tx, access: &Access, mochi: &Mochi, given: &Value) -> Resul
     };
     let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "_-".contains(letter);
     let request = match given.get("request_id") {
-        None => String::from_utf8_lossy(&random::<24>("req_")).into_owned(),
+        None => token::id::<24>("req_"),
         Some(Value::String(id)) if (1..=64).contains(&id.len()) && id.chars().all(is_plain) => id.clone(),
         Some(_) => refuse!("request_id: expected 1 to 64 letters, digits, underscores or hyphens"),
     };

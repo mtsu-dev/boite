@@ -4,6 +4,7 @@ use super::{asked::root_of, plan};
 use crate::{
     error::{Error, Result, refuse},
     store::{Db, Tx, View},
+    token,
 };
 use api::{
     ProjectId, ThreadId,
@@ -67,7 +68,7 @@ pub fn save(tx: &mut Tx, asked: SaveTemplateParams) -> Result<Template> {
 }
 
 fn new_id() -> String {
-    String::from_utf8_lossy(&api::random::<24>("wft_")).into()
+    token::id::<24>("wft_")
 }
 
 pub fn remove(tx: &mut Tx, asked: RemoveTemplateParams) -> Result<RemovedTemplate> {

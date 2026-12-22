@@ -145,7 +145,7 @@ pub fn woken_today(db: &Db, thread: ThreadId, now: Time) -> Result<u32> {
 
 /// A line of the core in a conversation, under its last turn.
 pub fn remark(tx: &mut Tx, thread_id: ThreadId, text: Text) -> Result<()> {
-    let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY rowid DESC LIMIT 1";
+    let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY queued DESC, rowid DESC LIMIT 1";
     let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { return Ok(()) };
     let state = MessageState::Complete;
     let head = Head { id: MessageId::new(), thread_id, turn_id, role: Role::System, state, created_at: tx.now };
@@ -229,7 +229,7 @@ pub fn news(db: &Db, mochi: &Mochi, since: Time) -> Result<Option<String>> {
         return Ok(None);
     }
     let sql = "WHERE thread = ?1 AND queued > ?2 AND status = 'done' AND data ->> '$.execution.operation' IN ('routine', 'event')
-        AND data ->> 'quiet' IS NULL ORDER BY rowid DESC LIMIT ?3";
+        AND data ->> 'quiet' IS NULL ORDER BY queued DESC, rowid DESC LIMIT ?3";
     let mut lines = vec![];
     for turn in db.rows::<Turn>(sql, (mochi.thread(), since, SHOWN as i64))?.iter().rev() {
         if let Some(answer) = messages::answer(db, turn.id)? {

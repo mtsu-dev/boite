@@ -6,7 +6,10 @@ use crate::{
     error::{Result, refuse},
 };
 use agents::{Out, Session, codex, rpc};
-use api::accounts::{Account, Limits};
+use api::{
+    accounts::{Account, Limits},
+    code,
+};
 use serde_json::{Value, json};
 use std::mem::take;
 
@@ -46,7 +49,12 @@ impl Talk {
                         refuse!("Codex could not read the limits of this account. Look at its sign-in in Providers.")
                     }
                     Some(rpc::Message::Request { id, method, .. }) => {
-                        rpc::refuse(&mut out, &id, -32601, &format!("no {method} outside a conversation"));
+                        rpc::refuse(
+                            &mut out,
+                            &id,
+                            code::UNKNOWN_METHOD,
+                            &format!("no {method} outside a conversation"),
+                        );
                     }
                     Some(rpc::Message::Notice { .. }) | None => {}
                 },

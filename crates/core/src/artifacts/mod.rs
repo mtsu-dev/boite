@@ -150,7 +150,7 @@ async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
         let mime_type = given.mime.clone();
         let url = if asked.copy.ticket == Some(false) {
             let Given { path, mime, .. } = given;
-            words::data_url(mime, &fs::read(path)?)
+            words::data_url(&mime, &fs::read(path)?)
         } else {
             // A small copy is what it was: one address does for as long as somebody asks. Each frame of a page has its
             // own, without which it would not load again.

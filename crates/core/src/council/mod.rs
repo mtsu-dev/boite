@@ -24,7 +24,7 @@ use crate::{
     store::{Db, Row, Tx, View},
     team,
     timers::{self, Timer},
-    turns,
+    token, turns,
 };
 use advance::Act;
 use api::{
@@ -365,7 +365,7 @@ fn write(tx: &mut Tx, asked: WriteParams) -> Result<Post> {
 
 fn blank(tx: &Tx, council: &Council, author: &str, text: String) -> Post {
     Post {
-        id: String::from_utf8_lossy(&api::random::<24>("cpo_")).into(),
+        id: token::id::<24>("cpo_"),
         council_id: council.id,
         seq: 0,
         round: council.round,

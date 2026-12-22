@@ -5,6 +5,7 @@ use agents::{
     Out,
     rpc::{self, Message, Rpc},
 };
+use api::code;
 use serde_json::{Value, json};
 
 pub struct Talk {
@@ -76,7 +77,7 @@ impl Talk {
             }
             // An agent that signs in has nothing to ask of a client.
             (Some(Message::Request { id, method, .. }), _) => {
-                rpc::refuse(out, &id, -32601, &format!("no {method} during a sign-in"));
+                rpc::refuse(out, &id, code::UNKNOWN_METHOD, &format!("no {method} during a sign-in"));
                 Heard::Nothing
             }
             // Some print a line of text among their messages.

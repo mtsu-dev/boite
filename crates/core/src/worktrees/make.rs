@@ -11,7 +11,7 @@ use crate::{
     settings::settings,
     store::{Db, Tx},
     team::far,
-    threads, words,
+    threads, token, words,
 };
 use api::{
     Json, ThreadId, TurnId,
@@ -147,7 +147,7 @@ pub async fn name_branch(app: &'static App, thread: &Thread, old: &str, slug: &s
 }
 
 pub fn random() -> String {
-    String::from_utf8_lossy(&api::random::<4>("")).into()
+    token::id::<4>("")
 }
 
 /// Letters every branch and folder can have.

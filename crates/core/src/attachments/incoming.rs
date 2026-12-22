@@ -6,6 +6,7 @@ use crate::{
     error::{Error, Result, refuse},
     hub::ClientId,
     router::Ctx,
+    token,
 };
 use api::{
     DONE, Done,
@@ -46,7 +47,7 @@ pub fn folder(app: &App) -> PathBuf {
 /// Where a file is written until it is complete.
 pub fn draft(app: &App) -> Result<PathBuf> {
     fs::create_dir_all(folder(app))?;
-    Ok(folder(app).join(String::from_utf8_lossy(&api::random::<24>("")).as_ref()))
+    Ok(folder(app).join(token::id::<24>("")))
 }
 
 pub async fn begin(ctx: Ctx, asked: BeginParams) -> Result<Sent> {

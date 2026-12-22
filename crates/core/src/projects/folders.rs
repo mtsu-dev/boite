@@ -5,6 +5,7 @@ use super::edit;
 use crate::{
     App,
     error::{Error, Result, log},
+    token,
 };
 use api::{
     ProjectId,
@@ -100,7 +101,7 @@ pub fn folder_of(project: &Project) -> Result<String> {
     if project.kind != Some(ProjectKind::Drafts) {
         return Ok(project.path.clone());
     }
-    let name = String::from_utf8_lossy(&api::random::<8>("")).into_owned();
+    let name = token::id::<8>("");
     let folder = Path::new(&project.path).join(name);
     fs::create_dir_all(&folder)?;
     Ok(folder.to_string_lossy().into())

@@ -4,6 +4,7 @@ use super::{Stored, folder, holds::await_prompt, incoming, limits, picture::outl
 use crate::{
     App,
     error::{Result, refuse},
+    token,
 };
 use api::messages::Attachment;
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -78,7 +79,7 @@ pub(super) fn keep(app: &'static App, draft: &Path, hash: [u8; 32], name: &str, 
 
 /// The start of a hash in the shape of a random UUID, which is what the clients take for the name of a file.
 fn id(hash: [u8; 32]) -> String {
-    let mut hex = hash[..16].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let mut hex = token::hex(&hash[..16]);
     hex.replace_range(12..13, "4");
     hex.replace_range(16..17, ["8", "9", "a", "b"][usize::from(hash[8] % 4)]);
     [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-")

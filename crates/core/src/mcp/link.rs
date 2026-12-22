@@ -12,7 +12,10 @@ use agents::{
     Out,
     rpc::{self, Fault},
 };
-use api::mcp::{Failure, Server, Way};
+use api::{
+    code,
+    mcp::{Failure, Server, Way},
+};
 use program::Program;
 use serde_json::{Value, json};
 use std::{
@@ -156,6 +159,6 @@ impl Link {
 fn reply(out: &mut Out, id: &Value, method: &str) {
     match method {
         "ping" => rpc::answer(out, id, json!({})),
-        _ => rpc::refuse(out, id, -32601, "Boite offers nothing of the kind."),
+        _ => rpc::refuse(out, id, code::UNKNOWN_METHOD, "Boite offers nothing of the kind."),
     }
 }

@@ -11,10 +11,10 @@ use crate::{
     router::Ctx,
     store::{Document, Tx},
     timers::{self, Timer},
-    web,
+    token, web,
 };
 use api::{
-    RemoteId, Time, random,
+    RemoteId, Time,
     remote::{Access, AccessParams, Outcome, Tried, Went},
 };
 use hyper::{
@@ -92,7 +92,7 @@ pub async fn test(Ctx { app, .. }: Ctx, AccessParams { access_id }: AccessParams
     if access.notify.url.is_none() {
         refuse!("Set a notify URL before testing it.");
     }
-    let (cursor, at) = (String::from_utf8_lossy(&random::<25>("test-")).into(), Time::now());
+    let (cursor, at) = (token::id::<25>("test-"), Time::now());
     let notice = Item { cursor, request_id: None, kind: Kind::Test, state: State::Done, text: String::new(), at };
     let (outcome, _) = post(app, &access, &notice).await?;
     app.write(|tx| {

@@ -9,6 +9,7 @@ use crate::{
     store::{Db, Tx},
     talk, team,
     timers::{self, Timer},
+    token,
 };
 use api::{
     ThreadId,
@@ -47,7 +48,7 @@ pub fn is_family(letter: &Letter) -> bool {
 }
 
 pub fn name() -> String {
-    String::from_utf8_lossy(&api::random::<24>("ltr_")).into()
+    token::id::<24>("ltr_")
 }
 
 /// A letter from one conversation to another. Whoever sends it can still change what it says of itself.

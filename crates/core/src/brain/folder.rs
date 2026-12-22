@@ -213,8 +213,8 @@ fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
     if entry.disable_model_invocation == Some(true) && (named.is_empty() || named.contains(char::is_whitespace)) {
         bail!("manual skill name must be a nonempty command token without whitespace");
     }
-    entry.name = words::start(&named, NAME);
-    entry.description = words::start(&description.unwrap_or_default(), DESCRIPTION);
+    entry.name = words::start(named, NAME);
+    entry.description = words::start(description.unwrap_or_default(), DESCRIPTION);
     Ok(body.into())
 }
 

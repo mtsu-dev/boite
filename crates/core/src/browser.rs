@@ -188,7 +188,7 @@ async fn command(
 }
 
 /// A conversation that is put away has no browser.
-fn living(app: &App, thread: ThreadId) -> Result<()> {
+fn living(app: &'static App, thread: ThreadId) -> Result<()> {
     if app.read(|view| view.get::<Thread>(thread))?.archived {
         refuse!("This conversation is put away; its browser is closed.");
     }
