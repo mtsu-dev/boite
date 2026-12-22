@@ -164,6 +164,11 @@ fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams
     Ok(DONE)
 }
 
+/// Lets in a device that the core before this one knew, by the same token or key.
+pub fn take_over(tx: &mut Tx, device: &Paired) -> Result<()> {
+    if known(tx, &device.key)?.is_some() { Ok(()) } else { tx.put(device) }
+}
+
 /// The device a request comes from.
 pub fn own(db: &Db, caller: Caller) -> Result<Paired> {
     let Caller::Paired(session, _) = caller else { refuse!("Notifications are for a paired device.") };

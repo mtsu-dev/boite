@@ -154,14 +154,32 @@ fn named(value: &Value) -> impl Iterator<Item = &[Named]> {
     std::iter::once(&*value.input.attachments).chain(queued)
 }
 
-/// Writes a record, and tells every device.
-fn save(tx: &mut Tx, record: &mut Record) -> Result<()> {
-    (record.revision, record.updated_at) = (record.revision + 1, tx.now);
+/// The same, to change what they are called.
+pub fn files(value: &mut Value) -> impl Iterator<Item = &mut Vec<Named>> {
+    let queued = value.input.queued.iter_mut().map(|item| &mut item.attachments);
+    std::iter::once(&mut value.input.attachments).chain(queued)
+}
+
+/// Takes over a record of the core before this one. What it would send by itself waits for a person.
+pub fn take_over(tx: &mut Tx, mut record: Record) -> Result<()> {
+    if let Some(Value { input, .. }) = &mut record.value {
+        input.paused |= !input.queued.is_empty();
+    }
+    write(tx, &record)
+}
+
+fn write(tx: &mut Tx, record: &Record) -> Result<()> {
     let name = name(&record.key);
     let sql = "INSERT INTO drafts (id, data) VALUES (?1, ?2) ON CONFLICT (id) DO UPDATE SET data = ?2";
     tx.execute(sql, (&name, serde_json::to_string(record)?))?;
     let files = record.value.iter().flat_map(named).flatten().map(|file| &*file.asset_id).collect();
-    hold_all(tx, &name, &files)?;
+    hold_all(tx, &name, &files)
+}
+
+/// Writes a record, and tells every device.
+fn save(tx: &mut Tx, record: &mut Record) -> Result<()> {
+    (record.revision, record.updated_at) = (record.revision + 1, tx.now);
+    write(tx, record)?;
     if record.value.is_none() {
         // Those of the conversations go with them.
         let old = "DELETE FROM drafts WHERE id < 'inputs/' AND data ->> 'value' IS NULL AND data ->> 'updatedAt' <= ?1";

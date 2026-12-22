@@ -1,18 +1,28 @@
 //! Taking over from the Boite before this one.
 
-use crate::core::{Core, Folder, words};
+use crate::{
+    core::{Core, Folder, words},
+    devices::Phone,
+};
 use api::{
-    Empty, MessageId, ThreadId, accounts,
+    AccountId, Empty, MessageId, ThreadId, Time, accounts,
+    activity::CourseStatus,
     attachments::Read,
-    incidents,
+    composer::{self, Key, Section},
+    core::Principal,
+    devices, incidents,
+    letters::LetterStatus,
     messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
     mochis, projects,
     pulls::{Linked, LookParams},
     search::{Search, SearchParams},
-    settings,
+    settings, team,
     threads::{self, Thread, ThreadParams},
     todos,
+    usage::{History, HistoryParams},
+    workflows::{self, RunStatus, StepStatus},
 };
+use client::Client;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -28,7 +38,7 @@ const TABLES: &str = "
     CREATE TABLE threads (id TEXT PRIMARY KEY, project_id, parent_thread_id, fork_origin, title, title_source,
       provider_id, account_id, model, effort, speed, permission_mode, cwd, branch, worktree_start, selection_version,
       session_id, session_generation, session_resume_at, status, context, unread, archived, pinned, done_at,
-      archived_at, created_at, updated_at, team_id, debate_id, agent_session_id, incognito);
+      archived_at, created_at, updated_at, team_id, debate_id, agent_session_id, incognito, context_mode);
     CREATE TABLE agent_entities (kind, id, revision, created_at, updated_at, data);
     CREATE TABLE thread_deletions (thread_id TEXT PRIMARY KEY);
     CREATE TABLE turns (id TEXT PRIMARY KEY, thread_id, status, queued_at, started_at, finished_at, usage, error,
@@ -36,6 +46,14 @@ const TABLES: &str = "
     CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id, turn_id, role, parts, state, created_at);
     CREATE TABLE part_blobs (message_id, part_index, field, data, codec,
       PRIMARY KEY (message_id, part_index, field));
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, token_hash, client_name, client_version, created_at, last_seen_at, role);
+    CREATE TABLE delegated_agents (thread_id TEXT PRIMARY KEY, root_id, profile_id, task);
+    CREATE TABLE delegation_messages (id TEXT PRIMARY KEY, root_id, status, created_at, data);
+    CREATE TABLE workflow_runs (id TEXT PRIMARY KEY, root_id, data);
+    CREATE TABLE workflow_steps (thread_id TEXT PRIMARY KEY, run_id, step_key);
+    CREATE TABLE composer_records (section, id, revision, updated_at, value, PRIMARY KEY (section, id));
+    CREATE TABLE composer_assets (id TEXT PRIMARY KEY, attachment);
+    CREATE TABLE removed_turn_usage (finished_at, provider_id, model, usage);
     INSERT INTO settings VALUES ('project-categories',
       '{\"categories\":[{\"id\":\"mine\",\"name\":\"Mine\"}],\"placed\":{\"prj_00000000000000000001\":\"mine\"}}');
     INSERT INTO accounts VALUES ('acc_00000000000000000001', 'echo', 'Default', NULL, 'ok', NULL, 1);
@@ -63,7 +81,7 @@ impl Before {
         let id = format!("thr_{number:020}");
         let sql = "INSERT INTO threads VALUES (?1, 'prj_00000000000000000001', NULL, NULL, 'Before ' || ?2, 'user', 'echo',
             'acc_00000000000000000001', NULL, NULL, NULL, 'default', '/', NULL, NULL, 0, NULL, 0, NULL, 'running', NULL, 1,
-            0, 0, NULL, NULL, 1, ?3, NULL, NULL, NULL, 0)";
+            0, 0, NULL, NULL, 1, ?3, NULL, NULL, NULL, 0, NULL)";
         self.db.execute(sql, params![id, number, moved]).unwrap();
         id.parse().unwrap()
     }
@@ -75,6 +93,12 @@ impl Before {
 
     fn set(&self, thread: ThreadId, change: &str) {
         self.db.execute(&format!("UPDATE threads SET {change} WHERE id = ?1"), [thread.to_string()]).unwrap();
+    }
+
+    /// What is being written: `revision` says when.
+    fn write(&self, section: &str, id: impl ToString, revision: i64, value: &Value) {
+        let sql = "INSERT OR REPLACE INTO composer_records VALUES (?1, ?2, ?3, ?3, ?4)";
+        self.db.execute(sql, params![section, id.to_string(), revision, value.to_string()]).unwrap();
     }
 
     /// Something said in a turn of its own.
@@ -279,5 +303,214 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     core.finished(turn.id).await;
     let told = core.last_words(own).await;
     assert!(told.contains("Watch it.") && told.contains("and now"), "it goes on as the same mochi: {told}");
+    core.stop().await;
+}
+
+const ACCOUNT: &str = "acc_00000000000000000001";
+
+#[tokio::test]
+async fn a_phone_and_what_a_person_chose_come_too() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let last = before.thread(1, 500);
+    // The key as the old core writes it: 32 bytes, without the public half that goes with them.
+    let own = Phone::new();
+    std::fs::write(before.folder.join("coordination-key.pem"), own.pem()).unwrap();
+    let (phone, lost, other) = (Phone::new(), Phone::new(), "0".repeat(64));
+    let device = |phone: &Phone, removed: bool| {
+        json!({ "id": phone.id, "publicKey": phone.public, "name": "Phone", "role": "device", "at": 5, "rev": 1,
+            "admit": { "by": other, "sig": "" }, "removed": removed })
+    };
+    let group = json!({ "cores": [{ "coreId": other }], "deviceKeys": [device(&phone, false), device(&lost, true)] });
+    before.keep("group", &group);
+    before.keep("group:sessions", &json!({ "ses_00000000000000000002": format!("core:{other}") }));
+    for (id, token) in [("ses_00000000000000000001", "a token of a browser"), ("ses_00000000000000000002", "a machine")]
+    {
+        let sql = "INSERT INTO sessions VALUES (?1, ?2, 'Browser', '1', 1, 2, 'owner')";
+        before.db.execute(sql, params![id, crate::devices::hex(token.as_bytes())]).unwrap();
+    }
+
+    before.keep("settings", &json!({ "listenOnLan": true, "shortAnswers": false, "quotaOrder": [ACCOUNT] }));
+    before.keep("quota-accounts", &json!({ ACCOUNT: false }));
+    before.keep("provider-switches", &json!({ "echo": true, "claude": false }));
+    before.keep("delegation-default-route", &json!("not a route, but a secret word"));
+    std::fs::create_dir(before.folder.join("providers")).unwrap();
+    std::fs::write(before.folder.join("providers/mine.json"), "{}").unwrap();
+
+    // Somebody had a look at this core first: it has an account and a key of its own.
+    Core::start(&folder).await.stop().await;
+    let core = before.taken_over(&folder, last).await;
+    let id = own.core_id();
+    let (_, welcome, _) = Client::open(&core.url, &phone.proof(&id, Time::now())).await.unwrap();
+    assert_eq!(welcome.principal, Principal::Session, "it is the machine that the phone knows");
+    assert!(Client::open(&core.url, &lost.proof(&id, Time::now())).await.is_err(), "it was sent away there");
+    assert!(Client::connect(&core.url, "a token of a browser", "browser").await.is_ok());
+    assert!(Client::connect(&core.url, "a machine", "boite").await.is_err());
+    let known = core.call::<devices::List>(Empty {}).await;
+    assert_eq!(known.iter().map(|device| &*device.client.name).collect::<Vec<_>>(), ["Browser", "Phone"]);
+
+    let settings = core.call::<settings::Get>(Empty {}).await;
+    assert!(!settings.short_answers && !settings.listen_on_lan, "one was chosen, the other waits for a person");
+    let account =
+        core.call::<accounts::List>(Empty {}).await.into_iter().find(|one| one.provider_id == "echo").unwrap();
+    assert_ne!(account.id, ACCOUNT.parse::<AccountId>().unwrap(), "it has another name here");
+    assert_eq!(json!(settings.quota_order), json!([account.id]));
+    let kept = "SELECT data FROM documents WHERE id = ?1";
+    let kept = |name: &str| folder.journal().query_row(kept, [name], |row| row.get::<_, String>(0)).unwrap();
+    assert_eq!(kept("limits.off"), json!([account.id]).to_string());
+    assert_eq!(serde_json::from_str::<Value>(&kept("providers")).unwrap()["claude"], false);
+    assert!(folder.data().join("providers/mine.json").exists());
+    core.call::<devices::Revoke>(devices::RevokeParams { session_id: known[0].id }).await;
+    core.stop().await;
+
+    // The log is of the core, and has no word of a person.
+    let logs = std::fs::read_dir(folder.data().join("logs")).unwrap();
+    let log = logs.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect::<String>();
+    assert!(log.contains("listenOnLan") && log.contains("delegation-default-route stays there"), "{log}");
+    assert!(!log.contains("secret word"), "{log}");
+
+    let next = before.thread(2, 1);
+    let core = before.taken_over(&folder, next).await;
+    assert_eq!(core.call::<devices::List>(Empty {}).await.len(), 1, "one that was sent away here stays away");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn nothing_goes_on_by_itself() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    std::fs::write(before.folder.join("coordination-key.pem"), "-----BEGIN\ntorn\n").unwrap();
+    let (parent, child) = (before.thread(1, 900), before.thread(2, 800));
+    before.set(child, &format!("parent_thread_id = '{parent}'"));
+    before.say(child, 1, "user", &text("whole"));
+    let torn = before.say(child, 2, "assistant", &json!([]));
+    before.db.execute("UPDATE messages SET parts = '[{' WHERE id = ?1", [torn.to_string()]).unwrap();
+    let course = json!({ "status": "active", "iterations": 1, "error": null });
+    let mut again = json!({ "prompt": "again", "intervalMs": 1, "maxIterations": null, "nextRunAt": 1,
+        "history": [{ "iteration": 1, "turnId": "trn_00000000000000000009", "status": "running", "summary": "",
+            "startedAt": 1, "finishedAt": null }] });
+    again.as_object_mut().unwrap().extend(course.as_object().unwrap().clone());
+    before.keep(
+        &format!("activity:{child}"),
+        &json!({ "goal": null, "loop": again, "tasks": [], "tasksDismissed": false }),
+    );
+
+    let sql = "INSERT INTO composer_assets VALUES ('digest', ?1)";
+    let file = json!({ "kind": "file", "mimeType": "text/plain", "data": "YSBmaWxl", "name": "note.txt" });
+    before.db.execute(sql, [file.to_string()]).unwrap();
+    let named = json!([{ "kind": "file", "mimeType": "text/plain", "name": "note.txt", "assetId": "digest" }]);
+    let waits = json!([{ "id": "waits", "text": "later", "attachments": named }]);
+    let written = |text: &str, queued: &Value| {
+        json!({ "input": { "text": text, "attachments": [], "queued": queued, "paused": false },
+            "draft": { "projectId": "prj_00000000000000000001", "worktree": false } })
+    };
+    before.write("inputs", parent, 5, &written("half a thought", &waits));
+    before.write("inputs", child, 5, &written("first", &json!([])));
+    before.write("drafts", "draft", 5, &written("", &waits));
+
+    let run = "wfr_00000000000000000001";
+    let step = json!({ "id": "build", "task": "build it" });
+    let one = json!({ "key": "build", "index": null, "label": "", "threadId": child, "providerId": null, "model": null,
+        "effort": null, "contextMode": null, "usage": null, "status": "running", "attempts": 1, "task": null,
+        "result": null, "output": null, "error": null, "startedAt": 1, "finishedAt": null });
+    let node = json!({ "id": "build", "title": "build", "profileId": null, "after": [], "forEach": null,
+        "status": "running", "instances": [one], "error": null, "startedAt": 1, "finishedAt": null });
+    let nothing = json!({ "inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0, "cacheWriteTokens": 0,
+        "costUsdEquivalent": null });
+    let whole = json!({ "id": run, "rootThreadId": parent, "name": "Ship", "status": "running",
+        "plan": { "name": "Ship", "steps": [step] }, "nodes": [node], "limits": { "maxConcurrent": 4, "maxSteps": 40 },
+        "error": null, "launchedBy": "agent", "templateId": null, "delivered": false, "usage": nothing, "createdAt": 1,
+        "updatedAt": 1, "finishedAt": null });
+    before
+        .db
+        .execute("INSERT INTO workflow_runs VALUES (?1, ?2, ?3)", params![run, parent.to_string(), whole.to_string()])
+        .unwrap();
+    before.db.execute("INSERT INTO workflow_steps VALUES (?1, ?2, 'build')", params![child.to_string(), run]).unwrap();
+    let sql = "INSERT INTO delegated_agents VALUES (?1, ?2, 'default', 'build it')";
+    before.db.execute(sql, params![child.to_string(), parent.to_string()]).unwrap();
+    before.keep(&format!("delegation-worktree:{child}"), &json!({ "state": "kept", "commits": 2, "dirty": true }));
+    let config = json!({ "enabled": true, "paused": false, "anyModel": false, "profiles": [{ "id": "own", "name": "Own",
+        "providerId": "echo", "accountId": ACCOUNT, "model": "default", "effort": null }] });
+    before.keep(&format!("delegation:{parent}"), &config);
+    let letter = |id: &str, status: &str| {
+        let from = json!({ "coreId": "local", "threadId": child, "title": "", "machine": "", "resources": "",
+            "status": "idle", "mode": "team" });
+        let data = json!({ "id": id, "origin": "result", "from": from, "toTitle": "", "toMachine": "", "text": "done",
+            "to": { "coreId": "local", "threadId": parent }, "replyTo": null, "createdAt": 1, "status": status,
+            "expiresAt": 9_007_199_254_740_991_i64, "error": null });
+        let sql = "INSERT INTO delegation_messages VALUES (?1, ?2, ?3, ?4, ?5)";
+        before.db.execute(sql, params![id, parent.to_string(), status, id.len() as i64, data.to_string()]).unwrap();
+    };
+    letter("one", "uncertain");
+    letter("other", "queued");
+    before
+        .db
+        .execute("INSERT INTO delegation_messages VALUES ('bad', ?1, 'queued', 9, '{}')", [parent.to_string()])
+        .unwrap();
+
+    // What was spent in a conversation that is gone, in the journal still or not.
+    let deleted = before.thread(3, 700);
+    before.say(deleted, 7, "user", &text("a word that nobody wants back"));
+    before.db.execute("INSERT INTO thread_deletions VALUES (?1)", [deleted.to_string()]).unwrap();
+    let used =
+        json!({ "inputTokens": 100, "outputTokens": 5, "cacheReadTokens": 60, "cacheWriteTokens": 0 }).to_string();
+    before.db.execute("UPDATE turns SET finished_at = 7, usage = ?1 WHERE id LIKE '%7'", [&used]).unwrap();
+    before.db.execute("INSERT INTO removed_turn_usage VALUES (8, 'codex', 'a-model', ?1)", [&used]).unwrap();
+
+    before.taken_over(&folder, child).await.stop().await;
+    // The second core finds all of it as a crash would leave it.
+    let mut core = before.taken_over(&folder, child).await;
+    let running = "SELECT count(*) FROM turns WHERE status IN ('queued', 'running')";
+    let idle = |folder: &Folder| folder.journal().query_row(running, [], |row| row.get::<_, i64>(0)).unwrap() == 0;
+    assert!(idle(&folder));
+    assert_eq!(core.last_words(child).await, "whole", "it comes without the message that nobody can read");
+    let shown = core.open(child).await;
+    let it = &shown["activity"]["loop"];
+    assert_eq!(
+        (&it["status"], &it["nextRunAt"], &it["history"][0]["status"]),
+        (&json!("paused"), &json!(null), &json!("stopped"))
+    );
+    assert!(it["error"].as_str().unwrap().contains("before this one"), "it says why");
+    let row = core.threads().await.into_iter().find(|thread| thread.id == child).unwrap();
+    assert_eq!(row.activity_controls.unwrap().r#loop, Some(CourseStatus::Paused));
+
+    let runs = core.call::<workflows::List>(workflows::ListParams { thread_id: parent }).await;
+    assert_eq!(
+        (runs.len(), runs[0].status, runs[0].nodes[0].instances[0].status),
+        (1, RunStatus::Stopped, StepStatus::Stopped)
+    );
+    let seen = core.call::<team::Get>(team::GetParams { thread_id: parent }).await;
+    assert_eq!((seen.agents[0].task.as_str(), seen.agents[0].profile_id.as_str()), ("build it", "default"));
+    assert_eq!((seen.config.any_model, seen.config.profiles.len()), (Some(false), 1));
+    let letters = seen.messages.iter().map(|letter| (&*letter.id, letter.status)).collect::<Vec<_>>();
+    assert_eq!(letters, [("one", LetterStatus::Delivered), ("other", LetterStatus::Expired)]);
+
+    let find = |section, id: String| core.call::<composer::Get>(Key { section, id });
+    for (section, id) in [(Section::Inputs, parent.to_string()), (Section::Drafts, "draft".into())] {
+        let input = find(section, id).await.value.unwrap().input;
+        assert!(input.paused && input.queued[0].text == "later", "it waits for a person");
+        let asset_id = input.queued[0].attachments[0].asset_id.clone();
+        assert_eq!(core.call::<composer::AssetGet>(composer::Asset { asset_id }).await.data, "YSBmaWxl");
+    }
+    let asked = HistoryParams { edges: vec![Time(1), Time(9)], provider_id: None, project_id: None };
+    let past = core.call::<History>(asked).await.rows;
+    let codex = past.iter().find(|row| row.provider_id == "codex").unwrap();
+    assert_eq!((codex.turns, codex.usage.input_tokens), (1, 40), "what the cache gave is not counted twice");
+    assert_eq!(past.iter().map(|row| row.reported).sum::<u64>(), 2, "each of them once");
+
+    // One box went on here, the other there.
+    let here =
+        json!({ "section": "inputs", "id": parent, "expectedRevision": 5, "value": written("mine", &json!([])) });
+    core.call::<composer::Put>(serde_json::from_value(here).unwrap()).await;
+    core.stop().await;
+    before.write("inputs", parent, 6, &written("theirs", &json!([])));
+    before.write("inputs", child, 6, &written("theirs", &json!([])));
+    let last = before.thread(4, 1);
+    core = before.taken_over(&folder, last).await;
+    for (thread, text) in [(parent, "mine"), (child, "theirs")] {
+        let key = Key { section: Section::Inputs, id: thread.to_string() };
+        assert_eq!(core.call::<composer::Get>(key).await.value.unwrap().input.text, text);
+    }
+    assert!(idle(&folder));
     core.stop().await;
 }

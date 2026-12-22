@@ -91,9 +91,10 @@ fn put(tx: &mut Tx, thread: ThreadId, pulls: &Pulls) -> Result<()> {
     tx.put_document(&format!("pulls/{thread}"), pulls)
 }
 
-/// Takes over the links of a conversation that was held elsewhere.
+/// Takes over the links of a conversation that was held elsewhere. If they need its agent, it was asked there.
 pub fn take_over(tx: &mut Tx, thread: ThreadId, links: Vec<LinkedPullRequest>) -> Result<()> {
-    put(tx, thread, &Pulls { links, ..Pulls::default() })
+    let asked = links.iter().map(|link| link.url.clone()).collect();
+    put(tx, thread, &Pulls { links, asked, ..Pulls::default() })
 }
 
 /// The one a conversation is known by: the last that is open, or the last.

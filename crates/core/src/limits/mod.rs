@@ -49,7 +49,7 @@ const TOGETHER: usize = 2;
 /// The protocols whose agents say it.
 const TELL: [&str; 3] = ["claude-sdk", "codex-appserver", "muse"];
 /// The accounts whose owner does not want to know.
-const OFF: &str = "limits.off";
+pub const OFF: &str = "limits.off";
 
 /// The accounts that are being asked about.
 pub type Asking = Shared<AccountId, ()>;

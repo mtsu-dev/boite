@@ -58,7 +58,7 @@ const SHIPPED: [(&str, &str); 11] =
 const ECHO: [(&str, &str); 1] = shipped!("echo");
 
 /// The agents a person turned on or off, by id.
-const SWITCHES: &str = "providers";
+pub const SWITCHES: &str = "providers";
 const VERSIONS: &str = "programs";
 
 #[derive(Default)]

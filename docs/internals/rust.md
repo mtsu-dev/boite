@@ -16,6 +16,7 @@ cargo test -p boite-app            # the window at work: it compiles a graphics 
 cargo clippy --workspace --all-targets
 bun scripts/port/wire.ts           # all that those tests heard, against the TypeScript contract
 bun scripts/port/suite.ts          # the end-to-end suite on this core: what passes, and the methods it lacks
+bun scripts/port/compare.ts        # what an import brought in, against the journal it came from
 bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 ```
 
@@ -129,15 +130,46 @@ the document (`schema.sql`).
 ## Taking over
 
 `boite core --import <folder>` brings in what the Boite of that data folder
-knows (`import.rs`). That folder is only read, so both can be tried side by
-side, and importing again brings what went on there since, except in a
-conversation that went on here too.
+knows (`import/`). That folder is only read, so both can be tried side by side,
+and importing again brings what never came or went on there since, except what
+went on here too. What a person removed here does not come back.
 
-Accounts and projects come before the core serves. Conversations follow behind
-everything else, the last ones to move first, a few messages at a time. Each
-row passes through its Rust type, while a part keeps the very text it had: a
-field this build does not know stays in it. A conversation shows once all of it
-is there, because its own row is written last.
+Accounts, projects and what is of the machine (`machine.rs`) come before the
+core serves. Conversations follow behind everything else, the last ones to move
+first, a few messages at a time. Each row passes through its Rust type, while a
+part keeps the very text it had: a field this build does not know stays in it.
+A conversation shows once all of it is there, because its own row is written
+last, with what is kept beside it (`beside.rs`). An import that was cut goes on
+at the next start with `--import`. What cannot be read stays there, and the log
+says what and how many.
+
+- What comes: conversations with their turns, messages, files, pull requests
+  and drafts, teams with their tasks and letters, workflows, goals and loops,
+  to-dos, incidents, settings, the agents a person described, the devices that
+  were let in, and what was spent, in deleted conversations too.
+- Nothing starts by itself. A turn or a workflow that ran there is stopped
+  here, a goal or a loop is paused, queued prompts wait for a person, and a
+  letter that was on its way has expired.
+- What opens the machine to others, shares something or updates what both have
+  stays off (`HELD`), and the log names it.
+- What does not come: deleted conversations, councils, the letters of agents
+  outside a team, watches of pull requests, the group of machines, contacts,
+  where a device gets its notifications, and incognito conversations.
+
+A core that no device knows yet takes the key of the old one, so a phone finds
+the same machine at the same address, with the token or the key it had. A core
+that has devices of its own keeps its key, and phones are let in again.
+
+To change over: import while the old Boite runs, and look around. Then close
+it, start this core once more with `--import` and the port of the old one, and
+turn on what the log named. Each phone has to allow notifications again.
+Nothing says whether a Boite is gone for good or closed for the night, so they
+do not come. Keep the old folder: accounts with a login of their own have it
+in there, and nothing is copied out of it but files of conversations and agents.
+
+To come back: stop this core and start the old Boite. Its folder is as it was,
+and what was said here meanwhile stays here. A device that is removed in one is
+still let in by the other.
 
 ## A turn
 

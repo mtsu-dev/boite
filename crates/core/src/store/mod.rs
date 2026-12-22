@@ -51,7 +51,7 @@ impl Store {
         Ok(Self { path: path.into(), writer: Mutex::new(writer), readers: Mutex::default(), wrote })
     }
 
-    fn reader(&self) -> Result<Db> {
+    pub fn reader(&self) -> Result<Db> {
         let idle = self.readers.lock().pop();
         idle.map_or_else(|| Db::open(&self.path, "PRAGMA query_only = ON; PRAGMA cache_size = -2000;"), Ok)
     }

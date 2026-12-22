@@ -188,6 +188,15 @@ pub fn recover(tx: &mut Tx, closed: bool, old: Time) -> Result<()> {
     Ok(())
 }
 
+/// Takes over a run of the core before this one. It is over, for nobody here works on its steps.
+pub fn take_over(tx: &mut Tx, mut run: Run, why: &str) -> Result<()> {
+    if matches!(run.status, RunStatus::Running | RunStatus::Paused) {
+        advance::stop(&mut run, why, tx.now);
+    }
+    run.delivered = true;
+    tx.put(&run)
+}
+
 /// Whether a turn is the answer of a step, whatever that left running.
 pub fn has_answered(db: &Db, step: &StepOf, turn: &Turn) -> Result<bool> {
     let Some(run) = db.find::<Run>(step.run)? else { return Ok(false) };

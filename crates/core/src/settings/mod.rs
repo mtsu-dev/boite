@@ -16,7 +16,7 @@ use api::settings::{Follow, FollowParams, Get, Instruct, InstructParams, ProxyMo
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
-const DOCUMENT: &str = "settings";
+pub const DOCUMENT: &str = "settings";
 
 /// What an older version had, and an older client still sends.
 const RETIRED: [&str; 5] =

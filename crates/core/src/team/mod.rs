@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// Where the route of children that nobody chose one for is kept.
-const DEFAULT_ROUTE: &str = "subagents";
+pub const DEFAULT_ROUTE: &str = "subagents";
 const PROFILES: usize = 16;
 
 pub fn routes(routes: &mut Routes) {
@@ -64,7 +64,7 @@ pub fn routes(routes: &mut Routes) {
 
 /// What a child was asked: the document `child/<conversation>`.
 #[derive(Default, Serialize, Deserialize)]
-struct Given {
+pub struct Given {
     task: String,
     profile_id: String,
     /// The step of a workflow that it is for.
@@ -111,6 +111,12 @@ fn put_config(tx: &mut Tx, root: ThreadId, config: &Config) -> Result<()> {
     tx.put_document(&format!("team/{root}"), config)?;
     changed(tx, root);
     Ok(())
+}
+
+/// Takes over what a conversation of the core before this one has as a parent, and as a child.
+pub fn take_over(tx: &mut Tx, id: ThreadId, config: Option<Config>, given: Option<Given>) -> Result<()> {
+    config.map_or(Ok(()), |config| tx.put_document(&format!("team/{id}"), &config))?;
+    given.map_or(Ok(()), |given| tx.put_document(&format!("child/{id}"), &given))
 }
 
 /// Tells whoever looks at a team, or waits for it, to look again.

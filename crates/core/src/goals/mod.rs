@@ -285,6 +285,15 @@ fn hold(now: &mut Activity, why: Option<&str>) {
     }
 }
 
+/// Takes over what a conversation was up to in the core before this one. It goes on when a person says so.
+pub fn take_over(tx: &mut Tx, id: ThreadId, mut there: Activity, why: &str) -> Result<()> {
+    hold(&mut there, Some(why));
+    if let Some(it) = &mut there.r#loop {
+        settle(it, IterationStatus::Stopped, String::new(), tx.now);
+    }
+    save(tx, id, there).map(drop)
+}
+
 /// The conversation is put away.
 pub fn pause(tx: &mut Tx, id: ThreadId) -> Result<()> {
     pause_for(tx, id, None)

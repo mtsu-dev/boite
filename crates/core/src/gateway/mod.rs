@@ -32,7 +32,7 @@ use serde_json::{Map, Value, json};
 use std::{ops::Deref, path::Path};
 
 /// The key is here alone: the settings, which every client reads, say nothing of it.
-const KEY: &str = "gateway.key";
+pub const KEY: &str = "gateway.key";
 /// What a gateway that asks for no key is told.
 const NO_KEY: &str = "boite-subscription-proxy";
 /// The variable that agents read the key from, where their configuration names one. A command line would show it.

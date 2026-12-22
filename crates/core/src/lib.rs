@@ -168,13 +168,17 @@ impl App {
     /// `import` knows comes in too.
     pub async fn open(dir: &Path, program: &Path, url: String, import: Option<&Path>) -> anyhow::Result<&'static Self> {
         let store = Store::open(&dir.join("boite.db")).map_err(error::Error::into_anyhow)?;
+        // A phone knows a machine by its key. This core takes that of the one before, unless a device knows it by its own.
+        let known = "SELECT 1 FROM sessions LIMIT 1";
+        let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(error::Error::into_anyhow)?;
+        let keys = Keys::load(dir, import.filter(|_| is_known.is_none()))?;
         let (host, survivors) = Host::connect(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
             program: program.into(),
             url,
             store,
-            keys: Keys::load(dir)?,
+            keys,
             hub: Hub::default(),
             door: Mutex::default(),
             reach: Reach::default(),

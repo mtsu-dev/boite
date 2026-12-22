@@ -82,6 +82,12 @@ pub fn write(tx: &mut Tx, letter: &Letter) -> Result<()> {
     tx.execute(sql, [serde_json::to_string(letter)?]).map(drop)
 }
 
+/// Writes a letter of the core before this one, as it is there now.
+pub fn take_over(tx: &mut Tx, letter: &Letter) -> Result<()> {
+    let sql = "INSERT INTO letters (data) VALUES (?1) ON CONFLICT (id) DO UPDATE SET data = ?1";
+    tx.execute(sql, [serde_json::to_string(letter)?]).map(drop)
+}
+
 /// What a letter tells of is over: nobody has to read it any more.
 pub fn withdraw(tx: &mut Tx, id: &str, why: &str) -> Result<()> {
     let sql = "UPDATE letters SET data = json_set(data, '$.status', 'expired', '$.error', ?2)

@@ -2,7 +2,7 @@
 //!
 //! They are in a file of their own, so that a copy of the journal opens nothing.
 
-use crate::server::write_private;
+use crate::{error::log, server::write_private};
 use anyhow::{Context, Result};
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use ring::{
@@ -32,10 +32,11 @@ struct Kept {
 }
 
 impl Keys {
-    /// They are made once: with others, every device would have to be let in again.
-    pub fn load(dir: &Path) -> Result<Self> {
+    /// They are made once: with others, every device would have to be let in again. The core of the folder `before` had
+    /// one already, and this one goes on under its name.
+    pub fn load(dir: &Path, before: Option<&Path>) -> Result<Self> {
         let (path, random) = (dir.join("keys.json"), SystemRandom::new());
-        let kept = match fs::read(&path) {
+        let mut kept = match fs::read(&path) {
             Ok(text) => serde_json::from_slice::<Kept>(&text).with_context(|| format!("{}", path.display()))?,
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 let kept = Kept {
@@ -47,7 +48,11 @@ impl Keys {
             }
             Err(error) => return Err(error).with_context(|| format!("could not read {}", path.display())),
         };
-        let own = Ed25519KeyPair::from_pkcs8(&BASE64.decode(kept.own)?)?;
+        if let Some(own) = before.and_then(former).filter(|own| *own != kept.own) {
+            kept.own = own;
+            write_private(&path, &serde_json::to_vec(&kept)?)?;
+        }
+        let own = pair(&kept.own)?;
         let push = &BASE64.decode(kept.push)?;
         let push = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, push, &random)?;
         let public = BASE64.encode([&SPKI, own.public_key().as_ref()].concat());
@@ -58,6 +63,22 @@ impl Keys {
     pub fn sign(&self, text: &str) -> String {
         BASE64.encode(self.own.sign(text.as_bytes()))
     }
+}
+
+/// The key of the core before this one comes without its public half.
+fn pair(own: &str) -> Result<Ed25519KeyPair> {
+    Ok(Ed25519KeyPair::from_pkcs8_maybe_unchecked(&BASE64.decode(own)?)?)
+}
+
+/// The own key of the Boite that this one takes over from, in the same format: its file has it between two lines.
+fn former(folder: &Path) -> Option<String> {
+    let file = folder.join("coordination-key.pem");
+    let read = || -> Result<String> {
+        let own = fs::read_to_string(&file)?.lines().filter(|line| !line.starts_with('-')).collect::<String>();
+        pair(&own).map(|_| own)
+    };
+    let own = file.exists().then(read)?;
+    own.inspect_err(|error| log!("import: the key of this machine stays there: {error}")).ok()
 }
 
 /// Whether a device signed this with the key whose public half it gave.

@@ -86,17 +86,19 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
 /// A device with a key of its own.
 pub struct Phone {
     key: Ed25519KeyPair,
-    public: String,
-    id: String,
+    /// The 32 bytes it is made from.
+    seed: Vec<u8>,
+    pub public: String,
+    pub id: String,
 }
 
 impl Phone {
     pub fn new() -> Self {
-        let key = Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref());
-        let key = key.unwrap();
+        let made = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+        let key = Ed25519KeyPair::from_pkcs8(made.as_ref()).unwrap();
         let public = BASE64_URL.encode(key.public_key());
         let id = hex(key.public_key().as_ref());
-        Self { key, public, id }
+        Self { key, seed: made.as_ref()[16..48].into(), public, id }
     }
 
     fn sign(&self, text: &str) -> String {
@@ -109,7 +111,22 @@ impl Phone {
         Hello { grant: Some(grant.into()), nonce: Some("a nonce of the page".into()), device: Some(device), ..nobody() }
     }
 
-    fn proof(&self, core: &str, at: Time) -> Hello {
+    /// The key of a core, as the one before this one keeps it, and the name of a core with that key.
+    pub fn pem(&self) -> String {
+        let head = [0x30, 0x2e, 2, 1, 0, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 4, 0x22, 4, 0x20];
+        format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            BASE64.encode([&head, &*self.seed].concat())
+        )
+    }
+
+    pub fn core_id(&self) -> String {
+        let head = [0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0];
+        let public = BASE64.encode([&head, self.key.public_key().as_ref()].concat());
+        hex(format!("-----BEGIN PUBLIC KEY-----\n{public}\n-----END PUBLIC KEY-----\n").as_bytes())
+    }
+
+    pub fn proof(&self, core: &str, at: Time) -> Hello {
         let nonce = "0123456789abcdef".to_string() + &ThreadId::new().to_string();
         let sig = self.sign(&format!("boite-device-hello\n{core}\n{}\n{nonce}", at.0));
         Hello { device: Some(DeviceHello::Proof { id: self.id.clone(), at, nonce, sig }), ..nobody() }
@@ -121,7 +138,7 @@ fn nobody() -> Hello {
     Hello { token: None, grant: None, nonce: None, device: None, protocol_version: PROTOCOL, client }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     digest(&SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
