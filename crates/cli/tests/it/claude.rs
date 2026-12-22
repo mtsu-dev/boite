@@ -483,7 +483,10 @@ async fn a_hook_refuses_a_prompt_and_a_stop_does_not_wait_for_another() {
     assert_eq!(scene.said("hello").await.status, TurnStatus::Done);
     let status = scene.core.call::<hooks::Read>(Empty {}).await;
     let claude = status.providers.iter().find(|provider| provider.provider_id == "claude").unwrap();
-    assert_eq!((claude.reports, claude.counts), (true, Counts { runs: 2, blocked: 1, ..Counts::default() }));
+    // The administrator of a machine may have hooks of their own, which run too.
+    let Counts { runs, blocked, failed, skipped } = claude.counts;
+    assert!(claude.reports && runs >= 2, "{:?}", claude.counts);
+    assert_eq!((blocked, failed, skipped), (1, 0, 0));
     let [run] = &status.recent[..] else { panic!("{:?}", status.recent) };
     assert_eq!((run.thread_id, run.ran.message.as_deref()), (scene.thread.id, Some("Not that word.")));
 
