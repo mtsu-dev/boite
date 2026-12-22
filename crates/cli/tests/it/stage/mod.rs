@@ -11,7 +11,7 @@ use http_body_util::{BodyExt, Either, Full, StreamBody};
 use hyper::{
     Method, Request, Response,
     body::{Frame, Incoming},
-    header::CONTENT_TYPE,
+    header::{CONTENT_TYPE, HeaderValue},
     server::conn::http1,
     service::service_fn,
 };
@@ -59,11 +59,18 @@ struct Play {
 struct Dialect {
     answer: fn(&Value, &[Say], &mut Pieces),
     refusal: fn(u16, &str) -> Value,
+    /// The headers of a 429, which say when to come back.
+    limit: &'static [(&'static str, &'static str)],
+    /// An answer in one piece, where a request can want that.
+    aside: Option<fn(&Value) -> Value>,
 }
 
 fn dialect(path: &str) -> Option<Dialect> {
     match path {
-        "/v1/messages" => Some(Dialect { answer: anthropic::answer, refusal: anthropic::refusal }),
+        "/v1/messages" => {
+            let aside = Some(anthropic::aside as fn(&Value) -> Value);
+            Some(Dialect { answer: anthropic::answer, refusal: anthropic::refusal, limit: &anthropic::LIMIT, aside })
+        }
         _ => None,
     }
 }
@@ -122,9 +129,12 @@ type Body = Either<Full<Bytes>, StreamBody<BoxStream<'static, Result<Frame<Bytes
 
 async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Response<Body>, Infallible> {
     let known = dialect(request.uri().path()).filter(|_| request.method() == Method::POST);
-    let Some(Dialect { answer, refusal }) = known else { return Ok(whole(404, "{}".into())) };
+    let Some(Dialect { answer, refusal, limit, aside }) = known else { return Ok(whole(404, "{}".into())) };
     let body = request.into_body().collect().await.map(|body| body.to_bytes()).unwrap_or_default();
     let request = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    if let Some(aside) = aside.filter(|_| request["stream"] != true) {
+        return Ok(whole(200, aside(&request).to_string()));
+    }
     // An agent also asks for a title or a summary on the side. Those bring no tools, and are not in the script.
     let line = if request["tools"].as_array().is_some_and(|tools| !tools.is_empty()) {
         let mut play = play.lock().unwrap();
@@ -134,7 +144,11 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
         vec![Say::Text("aside")]
     };
     if let [Say::Fail(status, message)] = line[..] {
-        return Ok(whole(status, refusal(status, message).to_string()));
+        let mut response = whole(status, refusal(status, message).to_string());
+        for (name, value) in limit.iter().filter(|_| status == 429) {
+            response.headers_mut().insert(*name, HeaderValue::from_static(value));
+        }
+        return Ok(response);
     }
     let mut pieces = Pieces::default();
     answer(&request, &line, &mut pieces);

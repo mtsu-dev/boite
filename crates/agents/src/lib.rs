@@ -7,6 +7,7 @@
 //! A new agent is one file here: `launch`, `open` and a [`Codec`], added to [`Protocol`]. Those that speak JSON-RPC
 //! share [`rpc`].
 
+pub mod claude;
 pub mod echo;
 pub mod rpc;
 
@@ -142,7 +143,7 @@ pub enum Event {
 }
 
 /// Something that runs beside the conversation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Background {
     pub id: String,
     pub kind: BackgroundKind,
@@ -266,6 +267,8 @@ pub type Env = Vec<(String, Option<String>)>;
 /// The protocols Boite speaks, under the names the provider files use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Protocol {
+    #[serde(rename = "claude-sdk")]
+    Claude,
     #[serde(rename = "echo")]
     Echo,
 }
@@ -274,12 +277,13 @@ impl Protocol {
     /// Whether it can go on from a [point](Session::resume_at) of a conversation. The others are told what was said.
     pub fn goes_back(self) -> bool {
         match self {
-            Self::Echo => true,
+            Self::Claude | Self::Echo => true,
         }
     }
 
     pub fn launch(self, session: &Session) -> Launch {
         match self {
+            Self::Claude => claude::launch(session),
             Self::Echo => echo::launch(session),
         }
     }
@@ -287,6 +291,7 @@ impl Protocol {
     /// A conversation with a process that has just started. It may already have something to say to it.
     pub fn open(self, session: &Session, out: &mut Out) -> Box<dyn Codec> {
         match self {
+            Self::Claude => Box::new(claude::Claude::open(session, out)),
             Self::Echo => Box::new(echo::Echo::open(session, out)),
         }
     }
@@ -294,6 +299,7 @@ impl Protocol {
     /// The conversation a previous core [saved](Codec::save).
     pub fn resume(self, saved: Value) -> serde_json::Result<Box<dyn Codec>> {
         Ok(match self {
+            Self::Claude => Box::new(serde_json::from_value::<claude::Claude>(saved)?),
             Self::Echo => Box::new(serde_json::from_value::<echo::Echo>(saved)?),
         })
     }

@@ -56,7 +56,7 @@ fn line(part: &Part) -> Option<String> {
     let name = |name: &Option<String>| name.clone().unwrap_or_else(|| "unnamed".into());
     match part {
         Part::Text(Text { text, .. }) => Some(text.trim().to_string()).filter(|text| !text.is_empty()),
-        Part::Image(file) => Some(format!("[Image: {}]", name(&file.name))),
+        Part::Image(image) => Some(format!("[Image: {}]", name(&image.alt))),
         Part::File(file) => Some(format!("[File: {}]", name(&file.name))),
         Part::Error { message } => Some(format!("[Error: {message}]")),
         Part::Tool(Tool { name, input, output, .. }) => {

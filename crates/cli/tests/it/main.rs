@@ -2,6 +2,7 @@
 //! client. A test here says what a person would see.
 
 mod activity;
+mod claude;
 mod commands;
 mod conversations;
 mod core;

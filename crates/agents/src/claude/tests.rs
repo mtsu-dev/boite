@@ -1,0 +1,246 @@
+//! Lines Claude Code 2.1 really wrote, cut down to what is read of them.
+
+use super::*;
+use crate::{Failure, Protocol, Reply};
+use api::{
+    messages::{Document, ToolStatus},
+    threads::BackgroundKind,
+};
+
+/// A conversation that moves to another core after every line.
+struct Talk(Box<dyn Codec>);
+
+impl Talk {
+    fn new(session: &Session) -> Self {
+        Self(Protocol::Claude.open(session, &mut Out::default()))
+    }
+
+    fn does(&mut self, act: impl FnOnce(&mut dyn Codec, &mut Out)) -> (Vec<Event>, Vec<Value>) {
+        let mut out = Out::default();
+        act(&mut *self.0, &mut out);
+        self.0 = Protocol::Claude.resume(self.0.save()).unwrap();
+        (out.events, out.stdin.lines().map(|line| serde_json::from_str(line).unwrap()).collect())
+    }
+
+    fn reads(&mut self, lines: impl IntoIterator<Item = Value>) -> Vec<Event> {
+        let read = |line: Value| self.does(|codec, out| codec.line(&line.to_string(), out)).0;
+        lines.into_iter().flat_map(read).collect()
+    }
+
+    fn command(&mut self, command: Command) -> Vec<Value> {
+        self.does(|codec, out| codec.command(command, out)).1
+    }
+
+    /// Sends a prompt, and gives the name it goes by.
+    fn prompt(&mut self, text: &str) -> String {
+        let sent = self.command(Command::Prompt(Prompt { text: text.into(), attachments: vec![] }));
+        sent.last().unwrap()["uuid"].as_str().unwrap().into()
+    }
+
+    fn asks(&mut self, tool: &str, about: Value) -> (Vec<Event>, Vec<Value>) {
+        let mut request = json!({ "subtype": "can_use_tool", "tool_name": tool, "input": { "command": "ls" } });
+        request.as_object_mut().unwrap().extend(about.as_object().unwrap().clone());
+        let line = json!({ "type": "control_request", "request_id": "r1", "request": request });
+        self.does(|codec, out| codec.line(&line.to_string(), out))
+    }
+}
+
+fn state(id: &str, state: &str) -> Value {
+    json!({ "type": "command_lifecycle", "command_uuid": id, "state": state })
+}
+
+fn init() -> Value {
+    json!({ "type": "system", "subtype": "init", "session_id": "s1", "model": "claude-sonnet-5-6[1m]",
+        "permissionMode": "default" })
+}
+
+fn stream(event: Value) -> Value {
+    json!({ "type": "stream_event", "event": event, "parent_tool_use_id": null })
+}
+
+fn result(more: Value) -> Value {
+    let mut line = json!({ "type": "result", "subtype": "success", "is_error": false, "result": "",
+        "modelUsage": { "claude-sonnet-5-6[1m]": { "contextWindow": 1_000_000 } },
+        "model_usage_since_last_result": { "claude-sonnet-5-6[1m]": { "inputTokens": 1000, "outputTokens": 50,
+            "cacheReadInputTokens": 200, "cacheCreationInputTokens": 0, "costUSD": 0.5 } } });
+    line.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    line
+}
+
+fn usage(results: u32) -> Event {
+    let times = u64::from(results);
+    Event::Usage(Usage {
+        input_tokens: 1000 * times,
+        output_tokens: 50 * times,
+        cache_read_tokens: 200 * times,
+        cache_write_tokens: 0,
+        cost_usd_equivalent: Some(0.5 * f64::from(results)),
+    })
+}
+
+#[test]
+fn an_edit_is_written_then_done() {
+    let mut talk = Talk::new(&Session::default());
+    let prompt = talk.prompt("fix it");
+    let events = talk.reads([state(&prompt, "queued"), state(&prompt, "started"), init()]);
+    assert_eq!(events, [Event::Session { id: "s1".into(), resume_at: None }]);
+
+    let input = json!({ "file_path": "/a", "old_string": "x", "new_string": "y" });
+    let written = [
+        json!({ "type": "message_start", "message": { "id": "m1", "model": "claude-sonnet-5-6",
+            "usage": { "input_tokens": 1000, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 200 } } }),
+        json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "I fix." } }),
+        json!({ "type": "content_block_start", "index": 1,
+            "content_block": { "type": "tool_use", "id": "t1", "name": "Edit", "input": {} } }),
+        json!({ "type": "content_block_delta", "index": 1,
+            "delta": { "type": "input_json_delta", "partial_json": "{\"file" } }),
+    ];
+    let call = Tool { tool_id: "t1".into(), name: "Edit".into(), input: json!({}), ..Tool::default() };
+    let begun = Tool { input_text: Some(String::new()), ..call.clone() };
+    let text = Event::Input { tool_id: "t1".into(), text: "{\"file".into() };
+    let context = |window| Event::Context { tokens: 1230, window };
+    let expected = [context(None), Event::Text("I fix.".into()), Event::Tool(Box::new(begun)), text];
+    assert_eq!(talk.reads(written.map(stream)), expected);
+
+    let says = |block: Value, parent: Value| {
+        let message = json!({ "id": "m1", "content": [block] });
+        json!({ "type": "assistant", "message": message, "parent_tool_use_id": parent })
+    };
+    // The text came in pieces already, and the last line is a subagent's.
+    let whole = [
+        says(json!({ "type": "text", "text": "I fix." }), Value::Null),
+        says(json!({ "type": "tool_use", "id": "t1", "name": "Edit", "input": input }), Value::Null),
+        says(json!({ "type": "tool_use", "id": "t9", "name": "Bash", "input": {} }), json!("t0")),
+    ];
+    let documents = vec![Document::Diff { path: "/a".into(), old_text: "x".into(), new_text: "y".into() }];
+    let call = Tool { input, documents, ..call };
+    assert_eq!(talk.reads(whole), [Event::Tool(Box::new(call.clone()))]);
+
+    let content =
+        json!([{ "type": "tool_result", "tool_use_id": "t1", "content": [{ "type": "text", "text": "ok" }] }]);
+    let results = json!({ "type": "user", "uuid": "u7", "message": { "content": content } });
+    let done = Tool { status: ToolStatus::Done, output: Some("ok".into()), ..call };
+    let point = Event::Session { id: "s1".into(), resume_at: Some("u7".into()) };
+    let end = [Event::Tool(Box::new(done)), context(Some(1_000_000)), point, usage(1), Event::Done(Outcome::Done)];
+    assert_eq!(talk.reads([results, result(json!({}))]), end);
+}
+
+#[test]
+fn a_turn_ends_once_every_prompt_is_answered() {
+    let mut talk = Talk::new(&Session::default());
+    let (first, late) = (talk.prompt("one"), talk.prompt("two"));
+    talk.reads([state(&first, "started"), init(), result(json!({}))]);
+    let rest = [state(&first, "completed"), state(&late, "started"), init(), result(json!({}))];
+    assert_eq!(talk.reads(rest), [usage(2), Event::Done(Outcome::Done)]);
+}
+
+#[test]
+fn an_older_version_gives_no_cost() {
+    let mut talk = Talk::new(&Session::default());
+    let prompt = talk.prompt("one");
+    let mut old = result(json!({ "usage": { "input_tokens": 7, "output_tokens": 2 } }));
+    old.as_object_mut().unwrap().remove("model_usage_since_last_result");
+    let events = talk.reads([state(&prompt, "started"), old]);
+    let used = Usage { input_tokens: 7, output_tokens: 2, ..Usage::default() };
+    assert_eq!(events, [Event::Usage(used), Event::Done(Outcome::Done)]);
+}
+
+#[test]
+fn a_stop_ends_the_turn_even_before_it_began() {
+    let mut talk = Talk::new(&Session::default());
+    let prompt = talk.prompt("one");
+    assert_eq!(talk.command(Command::Interrupt)[0]["request"]["subtype"], "interrupt");
+    let stopped = [Event::Usage(Usage::default()), Event::Done(Outcome::Stopped)];
+    assert_eq!(talk.reads([state(&prompt, "cancelled")]), stopped);
+
+    let (prompt, steer) = (talk.prompt("two"), talk.prompt("three"));
+    talk.reads([state(&prompt, "started"), init()]);
+    talk.command(Command::Interrupt);
+    let aborted = result(json!({ "subtype": "error_during_execution", "is_error": true }));
+    let events = talk.reads([state(&steer, "cancelled"), aborted, state(&prompt, "cancelled")]);
+    assert_eq!(events[1..], [usage(1), Event::Done(Outcome::Stopped)]);
+}
+
+#[test]
+fn what_it_left_running_starts_a_turn() {
+    let mut talk = Talk::new(&Session::default());
+    let task = json!({ "task_id": "b1", "task_type": "local_bash", "description": "wait" });
+    let changed = |tasks: Value| json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks });
+    let started = json!({ "type": "system", "subtype": "task_started", "task_id": "b1", "tool_use_id": "t1" });
+    let runs = |tool_id: Option<&str>| {
+        let (id, tool_id) = ("b1".into(), tool_id.map(str::to_string));
+        Event::Background(vec![Background { id, kind: BackgroundKind::Shell, description: "wait".into(), tool_id }])
+    };
+    assert_eq!(talk.reads([changed(json!([task])), started]), [runs(None), runs(Some("t1"))]);
+
+    let events = talk.reads([changed(json!([])), init(), result(json!({}))]);
+    assert_eq!(events[0], Event::Background(vec![]));
+    assert!(matches!(&events[2], Event::Begin { .. }), "{events:?}");
+    assert_eq!(events.last(), Some(&Event::Done(Outcome::Done)));
+}
+
+#[test]
+fn a_failure_says_what_to_do() {
+    for (error, status, said, why, starts) in [
+        ("authentication_failed", 401, "Invalid API key", Failure::SignedOut, "Claude could not authenticate"),
+        (
+            "authentication_failed",
+            403,
+            "Failed to authenticate. No",
+            Failure::Other,
+            "Claude refused this request; the",
+        ),
+        ("rate_limit", 429, "resets 5pm", Failure::Limit { resets_at: Some(5_000) }, "This Claude account has hit"),
+        ("server_error", 529, "Overloaded", Failure::Busy, "Claude is overloaded"),
+        ("invalid_request", 400, "Prompt is too long", Failure::Other, "Claude refused the request as invalid. Prompt"),
+        ("new_one", 400, "", Failure::Other, "Claude stopped on an API error (new_one)."),
+        ("unknown", 400, "Autocompact is thrashing: ", Failure::Other, "Claude could not compact this conversation"),
+    ] {
+        let mut talk = Talk::new(&Session::default());
+        let prompt = talk.prompt("one");
+        let limit = json!({ "status": "rejected", "resetsAt": 5 });
+        let events = talk.reads([
+            state(&prompt, "started"),
+            json!({ "type": "rate_limit_event", "rate_limit_info": limit }),
+            json!({ "type": "assistant", "error": error, "message": { "content": [{ "type": "text", "text": said }] } }),
+            result(json!({ "is_error": true, "api_error_status": status, "result": said })),
+        ]);
+        let Some(Event::Done(Outcome::Failed { why: found, message })) = events.last() else { panic!("{events:?}") };
+        assert!(*found == why && message.starts_with(starts), "{found:?} {message}");
+        assert!(!events.iter().any(|event| matches!(event, Event::Text(_))), "the core writes the error");
+    }
+}
+
+#[test]
+fn an_answer_goes_back_as_it_was_asked() {
+    let session = Session::default();
+    let mut talk = Talk::new(&session);
+    talk.prompt("one");
+    let rule = json!({ "type": "addRules", "behavior": "allow", "destination": "localSettings" });
+    let offers = json!({ "permission_suggestions": [rule, { "type": "setMode", "mode": "acceptEdits" }] });
+    let (events, sent) = talk.asks("Bash", offers);
+    assert!(matches!(&events[..], [Event::Ask(ask)] if ask.id == "r1") && sent.is_empty());
+    let answer = |reply| Command::Answer { ask: "r1".into(), reply };
+    let sent = talk.command(answer(Reply::Allow { always: true }));
+    let rules = json!([{ "type": "addRules", "behavior": "allow", "destination": "session" }]);
+    assert_eq!(sent[0]["response"]["response"]["updatedPermissions"], rules);
+    assert_eq!(talk.asks("Bash", json!({})).1.len(), 1, "the same call is allowed from now on");
+
+    // In Auto nobody is asked, whatever the program would rather do.
+    let auto = Session { permission_mode: PermissionMode::BypassPermissions, ..session.clone() };
+    let (_, sent) = talk.does(|codec, out| assert!(codec.adapt(&session, &auto, out)));
+    assert_eq!(sent[0]["request"], json!({ "subtype": "set_permission_mode", "mode": "bypassPermissions" }));
+    let (events, sent) = talk.asks("Bash", json!({ "decision_reason_type": "safetyCheck" }));
+    assert_eq!((events.len(), &sent[0]["response"]["response"]["behavior"]), (0, &json!("deny")));
+
+    let other = Session { cwd: "/elsewhere".into(), ..auto.clone() };
+    talk.does(|codec, out| assert!(!codec.adapt(&auto, &other, out), "a folder is for the life of a process"));
+
+    let refused = json!({ "subtype": "error", "request_id": "r2", "model": "claude-sonnet-5-6" });
+    let refused = talk.reads([json!({ "type": "control_response", "response": refused })]);
+    assert_eq!(refused, [Event::Model("claude-sonnet-5-6".into())], "the model it goes on with");
+
+    talk.asks("Edit", json!({}));
+    let withdrawn = talk.reads([json!({ "type": "control_cancel_request", "request_id": "r1" })]);
+    assert_eq!(withdrawn, [Event::Withdraw("r1".into())]);
+}

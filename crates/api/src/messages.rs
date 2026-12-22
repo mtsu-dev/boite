@@ -53,7 +53,7 @@ pub enum Part {
     Text(Text),
     Thinking(Thinking),
     Tool(Tool),
-    Image(File),
+    Image(Image),
     File(File),
     Permission {
         request_id: RequestId,
@@ -191,20 +191,45 @@ pub enum Document {
     Image { mime_type: String, data: String, alt: Option<String> },
 }
 
-/// An image or a file sent with a prompt, its bytes in base64.
+/// An image of a prompt or of an answer, its bytes in base64.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Image {
+    pub mime_type: String,
+    pub data: String,
+    pub alt: Option<String>,
+    #[serde(flatten)]
+    pub outline: Outline,
+}
+
+/// Any other file, its bytes in base64.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct File {
     pub mime_type: String,
     pub data: String,
-    #[serde(default, skip_serializing_if = "none")]
     pub name: Option<String>,
+    /// The path it was published from, in the folder of the conversation.
     #[serde(default, skip_serializing_if = "none")]
-    pub alt: Option<String>,
+    pub source: Option<String>,
+    #[serde(flatten)]
+    pub outline: Outline,
+}
+
+/// What a page shows of a file before it has its bytes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outline {
     #[serde(default, skip_serializing_if = "none")]
     pub data_deferred: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub preview: Option<String>,
 }
 
 /// What a client sends beside a prompt.

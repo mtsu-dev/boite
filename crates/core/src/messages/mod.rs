@@ -18,9 +18,9 @@ use agents::Prompt;
 use api::{
     Json, MessageId, ThreadId, Time, TurnId, merge,
     messages::{
-        Attachment, Completed, File, Head, List, ListParams, Message, MessageState, Page, Part, PartChanged, Role,
-        Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer, ToolParams,
-        ToolPart,
+        Attachment, Completed, File, Head, Image, List, ListParams, Message, MessageState, Outline, Page, Part,
+        PartChanged, Role, Started, Text, ThinkingAnswer, ThinkingText, Tool, ToolAnswer, ToolOutput, ToolOutputAnswer,
+        ToolParams, ToolPart,
     },
     threads::Thread,
     turns::Turn,
@@ -232,10 +232,14 @@ pub fn calls(db: &Db, message: i64) -> Result<Vec<(usize, Tool)>> {
 
 /// What a person sent, as parts.
 pub fn sent(text: String, attachments: Vec<Attachment>) -> Vec<Part> {
-    let file = |mime_type, data, name| File { mime_type, data, name, alt: None, data_deferred: None, bytes: None };
+    let outline = Outline::default;
     let attached = attachments.into_iter().map(|attachment| match attachment {
-        Attachment::Image { mime_type, data, name } => Part::Image(file(mime_type, data, name)),
-        Attachment::File { mime_type, data, name } => Part::File(file(mime_type, data, name)),
+        Attachment::Image { mime_type, data, name } => {
+            Part::Image(Image { mime_type, data, alt: name, outline: outline() })
+        }
+        Attachment::File { mime_type, data, name } => {
+            Part::File(File { mime_type, data, name, source: None, outline: outline() })
+        }
     });
     std::iter::once(Part::from(text)).chain(attached).collect()
 }
@@ -258,7 +262,7 @@ pub fn said(db: &Db, message: i64) -> Result<Prompt> {
     for index in 0..count {
         match read(db, "message = ?1 AND idx = ?2", (message, index))? {
             Part::Text(Text { text, .. }) => prompt.text += &text,
-            Part::Image(File { mime_type, data, name, .. }) => {
+            Part::Image(Image { mime_type, data, alt: name, .. }) => {
                 prompt.attachments.push(Attachment::Image { mime_type, data, name })
             }
             Part::File(File { mime_type, data, name, .. }) => {

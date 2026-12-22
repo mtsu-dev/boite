@@ -27,12 +27,12 @@ impl Core {
     }
 
     /// The messages of one side of a conversation, by place.
-    async fn said_by(&self, role: Role, thread: ThreadId) -> Vec<MessageId> {
+    pub async fn said_by(&self, role: Role, thread: ThreadId) -> Vec<MessageId> {
         let said = self.messages(thread).await;
         said.iter().filter(|message| message.head.role == role).map(|message| message.head.id).collect()
     }
 
-    async fn rewind(&self, thread_id: ThreadId, message_id: MessageId) -> branches::Rewound {
+    pub async fn rewind(&self, thread_id: ThreadId, message_id: MessageId) -> branches::Rewound {
         let point = PointParams { thread_id, message_id };
         self.call::<branches::Rewind>(RewindParams { point, keep: true }).await
     }

@@ -3,11 +3,18 @@
 use super::{Pieces, Say};
 use serde_json::{Value, json};
 
+/// A plan whose five hours are used up, until the year 2100.
+pub const LIMIT: [(&str, &str); 3] = [
+    ("anthropic-ratelimit-unified-status", "rejected"),
+    ("anthropic-ratelimit-unified-reset", "4102444800"),
+    ("anthropic-ratelimit-unified-representative-claim", "five_hour"),
+];
+
+/// Stands for the file the agent wants the plan in, which it names in its request.
+const PLAN: &str = "{plan}";
+
 pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
-    let usage = json!({ "input_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 200,
-        "output_tokens": 1 });
-    let message = json!({ "id": id("msg"), "type": "message", "role": "assistant", "model": request["model"],
-        "content": [], "stop_reason": null, "stop_sequence": null, "usage": usage });
+    let message = message(request, &json!([]), None);
     pieces.event(&json!({ "type": "message_start", "message": message }));
     let (mut index, mut stop) = (0, "end_turn");
     for say in line {
@@ -21,7 +28,11 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
             Say::Call(name, input) => {
                 stop = "tool_use";
                 let block = json!({ "type": "tool_use", "id": id("toolu"), "name": name, "input": {} });
-                (block, words(&input.to_string(), "input_json_delta", "partial_json"))
+                let mut input = input.to_string();
+                if input.contains(PLAN) {
+                    input = input.replace(PLAN, &plan(&request.to_string()));
+                }
+                (block, words(&input, "input_json_delta", "partial_json"))
             }
             Say::Wait(time) => {
                 pieces.wait(*time);
@@ -39,6 +50,26 @@ pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
     let end = json!({ "stop_reason": stop, "stop_sequence": null });
     pieces.event(&json!({ "type": "message_delta", "delta": end, "usage": { "output_tokens": 50 } }));
     pieces.event(&json!({ "type": "message_stop" }));
+}
+
+fn message(request: &Value, content: &Value, stop: Option<&str>) -> Value {
+    let usage = json!({ "input_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 200,
+        "output_tokens": 1 });
+    json!({ "id": id("msg"), "type": "message", "role": "assistant", "model": request["model"], "content": content,
+        "stop_reason": stop, "stop_sequence": null, "usage": usage })
+}
+
+/// What it asks before it takes another model: whether that one answers.
+pub fn aside(request: &Value) -> Value {
+    message(request, &json!([{ "type": "text", "text": "aside" }]), Some("end_turn"))
+}
+
+/// The path around `/plans/` in a request, as JSON has it.
+fn plan(request: &str) -> String {
+    let (before, after) = request.split_once("/plans/").expect("a plan is asked for in plan mode");
+    let start = before.rfind([' ', '"', '`']).map_or(0, |at| at + 1);
+    let (name, _) = after.split_once(".md").expect("a plan is a Markdown file");
+    format!("{}/plans/{name}.md", &before[start..])
 }
 
 fn id(prefix: &str) -> String {

@@ -2,7 +2,7 @@
 //!
 //! What a copy leaves out is named by a `*Deferred` field, and fetched when the card opens.
 
-use api::messages::{Document, File, Part, Thinking, Tool, ToolStatus};
+use api::messages::{Document, File, Image, Outline, Part, Thinking, Tool, ToolStatus};
 use serde_json::{Value, json};
 
 /// The light copy, or `None` when the part is light as it is.
@@ -15,8 +15,14 @@ pub fn copy(part: &Part) -> Option<Part> {
             text_deferred: Some(true),
             ..thinking.clone()
         })),
-        Part::Image(file) if file.data.len() > 8 << 10 => Some(Part::Image(file_copy(file))),
-        Part::File(file) if file.data.len() > 8 << 10 => Some(Part::File(file_copy(file))),
+        Part::Image(image) if image.data.len() > 8 << 10 => {
+            let outline = outline(&image.data, &image.outline);
+            Some(Part::Image(Image { data: String::new(), outline, ..image.clone() }))
+        }
+        Part::File(file) if file.data.len() > 8 << 10 => {
+            let outline = outline(&file.data, &file.outline);
+            Some(Part::File(File { data: String::new(), outline, ..file.clone() }))
+        }
         _ => None,
     }
 }
@@ -47,9 +53,9 @@ fn tool_copy(tool: &Tool) -> Option<Tool> {
     lighter.then_some(copy)
 }
 
-fn file_copy(file: &File) -> File {
+fn outline(data: &str, known: &Outline) -> Outline {
     // Base64: four letters for three bytes.
-    File { data: String::new(), data_deferred: Some(true), bytes: Some(file.data.len() as u64 * 3 / 4), ..file.clone() }
+    Outline { data_deferred: Some(true), bytes: Some(data.len() as u64 * 3 / 4), ..known.clone() }
 }
 
 fn size(document: &Document) -> usize {
