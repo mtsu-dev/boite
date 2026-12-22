@@ -12,6 +12,7 @@ use crate::{
     store::{Db, Tx},
     threads, titles,
     turns::alone,
+    words,
 };
 use agents::Ask;
 use api::{
@@ -247,7 +248,7 @@ impl Run {
             let output = tool.output.get_or_insert_default();
             output.push_str(&mask.over(known, more));
             if output.len() > 2 * TAIL {
-                output.drain(..output.ceil_char_boundary(output.len() - TAIL));
+                words::keep_end(output, TAIL);
                 tool.output_deferred = Some(true);
             }
             writing.unseen.insert(id);

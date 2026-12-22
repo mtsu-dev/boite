@@ -17,6 +17,7 @@ use crate::{
         pause,
         run::Run,
     },
+    words,
 };
 use agents::{Codec, Command, Out, TOKEN};
 use api::{
@@ -207,8 +208,7 @@ impl Agent {
             }
             Output::Errors(bytes) => {
                 self.complaint += &self.mask.over(&self.app.secrets.known, String::from_utf8_lossy(&bytes));
-                let extra = self.complaint.len().saturating_sub(2048);
-                self.complaint.drain(..self.complaint.ceil_char_boundary(extra));
+                words::keep_end(&mut self.complaint, 2048);
             }
             Output::Exited(exit) => self.exit = Some(exit),
             Output::Lost(why) => {

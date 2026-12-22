@@ -8,7 +8,7 @@ use crate::{
     router::Routes,
     secrets::mask::{Known, Mask},
     store::Tx,
-    turns,
+    turns, words,
 };
 use api::{
     MessageId, ThreadId, Time,
@@ -155,9 +155,7 @@ impl Outcome {
     fn keep(&mut self, known: &Known, bytes: &[u8]) {
         self.fresh.extend_from_slice(bytes);
         self.printed += &self.mask.over(known, super::text(&mut self.fresh));
-        let over = self.printed.ceil_char_boundary(self.printed.len().saturating_sub(KEPT));
-        self.printed.drain(..over);
-        self.omitted += over as u64;
+        self.omitted += words::keep_end(&mut self.printed, KEPT) as u64;
     }
 }
 
