@@ -2209,6 +2209,10 @@ nothing, so its own settings go to one of these places:
 | `--config` at launch | The subscription proxy's `model_providers` entry | `model/list`, the sign-in check and the provider a resumed thread must match read it from the process. Addresses only: the key stays in the environment. |
 | `config.toml` of a private, temporary `CODEX_HOME` | [Computer Use](desktop.md) on macOS | That home is Boite's own, readable by its user alone. |
 
+The process that sets up a fork runs no turn and opens it without the live turn
+settings, the compaction percentage or the rest of the context mode: the fork
+gets them when it resumes in its own app-server.
+
 A Codex refuses a thread whose `config` it cannot read. Two keys therefore wait
 for the version `initialize` reports: `agents.enabled` from 0.145.0 and the
 background compaction percentage from 0.163.0. An older one keeps the

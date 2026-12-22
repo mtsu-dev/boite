@@ -342,11 +342,13 @@ function fakeLog(): string {
   return readScriptedLog(logFile);
 }
 
-/** The `config` each conversation's thread opened with, oldest first; a title's thread is left out. */
+/** The `config` each conversation's thread opened with, oldest first, at least one; the thread of a title or a translation (`title.ts`) is left out. */
 function threadConfigs(): Record<string, unknown>[] {
-  return fakeLog().split('\n').filter(line => /^config:thread\/(start|resume) /.test(line))
+  const configs = fakeLog().split('\n').filter(line => /^config:thread\/(start|resume) /.test(line))
     .map(line => JSON.parse(line.slice(line.indexOf(' ') + 1)) as Record<string, unknown>)
     .filter(config => 'tools.update_plan.enabled' in config);
+  expect(configs).not.toBeEmpty();
+  return configs;
 }
 
 /** A user descriptor for the fake server: `protocol: "codex-appserver"`, launched as `bun <fixture>`. */
