@@ -22,8 +22,8 @@ use std::{
     },
 };
 
-/// How much is read between two moments when the window may look.
-const PIECE: usize = 32 << 10;
+/// How much is read between two moments when the window may look, which it does several times a frame.
+const PIECE: usize = 8 << 10;
 
 pub struct Shell {
     pub live: FairMutex<Live>,

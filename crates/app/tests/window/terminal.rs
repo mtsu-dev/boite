@@ -73,6 +73,15 @@ fn a_person_runs_commands_under_a_conversation() {
     window.types("again");
     window.reads("back again");
     window.reads("six 7 bikes");
+    // Its cursor blinks while it has the keyboard, and then the window is at rest.
+    window.harness.ctx.memory_mut(|memory| memory.focused().into_iter().for_each(|held| memory.surrender_focus(held)));
+    let start = Instant::now();
+    while window.woken.recv_timeout(Duration::from_millis(700)).is_ok() {
+        assert!(start.elapsed() < Duration::from_secs(20), "it never rests");
+        window.harness.step();
+    }
+    window.harness.get_by_role_and_label(Role::Terminal, "Terminal 1").click();
+    window.harness.step();
     // It goes on while nobody looks at it.
     window.types("sleep 0.3; echo later > done");
     window.key(Modifiers::COMMAND, Key::J);
