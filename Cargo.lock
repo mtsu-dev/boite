@@ -508,6 +508,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "zstd",
 ]
 
 [[package]]

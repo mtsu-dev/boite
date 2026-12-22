@@ -64,13 +64,19 @@ pub fn add(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<i64> {
 pub fn put(tx: &mut Tx, place: Place, part: &Part) -> Result<Json<Part>> {
     let held = attachments::hold(tx, place, part)?;
     let (part, Place { message, index }) = (held.as_ref().unwrap_or(part), place);
-    let light = light::copy(part);
-    let whole = light.as_ref().map(|_| zstd::encode_all(&*serde_json::to_vec(part)?, 3)).transpose()?;
-    let shown = Json::new(light.as_ref().unwrap_or(part));
+    let (head, body) = pack(part, serde_json::to_string(part)?)?;
     let sql = "INSERT INTO parts (message, idx, head, body) VALUES (?1, ?2, ?3, ?4)
                ON CONFLICT DO UPDATE SET head = excluded.head, body = excluded.body";
-    tx.execute(sql, (message, index as i64, shown.text(), whole))?;
-    Ok(shown)
+    tx.execute(sql, (message, index as i64, &head, body))?;
+    Ok(Json::trusted(head))
+}
+
+/// The two columns of a part whose JSON is `whole`.
+pub fn pack(part: &Part, whole: String) -> Result<(String, Option<Vec<u8>>)> {
+    Ok(match light::copy(part) {
+        Some(light) => (serde_json::to_string(&light)?, Some(zstd::encode_all(whole.as_bytes(), 3)?)),
+        None => (whole, None),
+    })
 }
 
 /// Changes a part that is there, and tells those who see it.

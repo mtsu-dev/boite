@@ -12,6 +12,7 @@ mod commands;
 mod conversations;
 mod core;
 mod devices;
+mod import;
 mod providers;
 mod resources;
 mod restarts;

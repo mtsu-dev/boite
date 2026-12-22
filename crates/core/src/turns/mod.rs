@@ -163,20 +163,25 @@ fn new_turn(thread: &Thread, now: Time, operation: Option<Operation>) -> Turn {
         error: None,
         checkpoint: None,
         queue_hold: None,
-        execution: Execution {
-            provider_id: thread.provider_id.clone(),
-            account_id: thread.account_id,
-            model: thread.model.clone(),
-            effort: thread.effort.clone(),
-            speed: thread.speed.clone(),
-            permission_mode: thread.permission_mode,
-            session_id: thread.session_id.clone(),
-            session_generation: thread.session_generation,
-            selection_version: thread.selection_version,
-            effective_model: None,
-            operation,
-            automatic: None,
-        },
+        execution: Execution { operation, ..execution(thread) },
+    }
+}
+
+/// What a prompt runs on when it is sent now.
+pub fn execution(thread: &Thread) -> Execution {
+    Execution {
+        provider_id: thread.provider_id.clone(),
+        account_id: thread.account_id,
+        model: thread.model.clone(),
+        effort: thread.effort.clone(),
+        speed: thread.speed.clone(),
+        permission_mode: thread.permission_mode,
+        session_id: thread.session_id.clone(),
+        session_generation: thread.session_generation,
+        selection_version: thread.selection_version,
+        effective_model: None,
+        operation: None,
+        automatic: None,
     }
 }
 

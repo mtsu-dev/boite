@@ -35,7 +35,7 @@ const LONGEST_CATEGORY: usize = 64;
 const OFFERED: usize = 50;
 const MOST_OFFERED: usize = 200;
 /// The document that lists the categories.
-const CATEGORIES: &str = "categories";
+pub const CATEGORIES: &str = "categories";
 
 impl Row for Project {
     const TABLE: &'static str = "projects";
@@ -271,16 +271,22 @@ fn register(ctx: Ctx, folder: &Path, name: Option<String>, kind: Option<ProjectK
 
 /// The project of the conversations that are about none, made when first asked for.
 fn drafts(ctx: Ctx) -> Result<Project> {
-    let chosen = env::var_os("BOITE_DRAFTS_DIR").filter(|chosen| !chosen.is_empty()).map(PathBuf::from);
-    let folder = match (chosen, env::home_dir()) {
-        (Some(chosen), _) => chosen,
-        (None, Some(home)) => home.join("Documents").join("Boite"),
-        (None, None) => refuse!("This machine has no home folder: set BOITE_DRAFTS_DIR."),
-    };
+    let Some(folder) = drafts_folder() else { refuse!("This machine has no home folder: set BOITE_DRAFTS_DIR.") };
     if let Err(error) = fs::create_dir_all(&folder) {
         refuse!("The folder of the drafts, {}, could not be made: {error}.", folder.display());
     }
-    register(ctx, &folder.components().collect::<PathBuf>(), Some("Drafts".into()), Some(ProjectKind::Drafts))
+    register(ctx, &folder, Some("Drafts".into()), Some(ProjectKind::Drafts))
+}
+
+fn drafts_folder() -> Option<PathBuf> {
+    let chosen = env::var_os("BOITE_DRAFTS_DIR").filter(|chosen| !chosen.is_empty()).map(PathBuf::from);
+    let folder = chosen.or_else(|| Some(env::home_dir()?.join("Documents").join("Boite")))?;
+    Some(folder.components().collect())
+}
+
+/// What the project of a folder is, when it is not like the others.
+pub fn kind(path: &str) -> Option<ProjectKind> {
+    drafts_folder().is_some_and(|folder| folder == Path::new(path)).then_some(ProjectKind::Drafts)
 }
 
 /// The folder a new conversation works in when nobody chose one: in the drafts, one of its own.

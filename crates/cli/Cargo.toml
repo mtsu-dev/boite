@@ -30,6 +30,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
+zstd.workspace = true
 
 [[test]]
 name = "it"

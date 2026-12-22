@@ -23,6 +23,7 @@ mod git;
 pub mod guide;
 mod hub;
 mod icons;
+mod import;
 mod keys;
 mod limits;
 mod messages;
@@ -107,8 +108,9 @@ pub struct App {
 }
 
 impl App {
-    /// Opens the data folder `dir` and takes back whatever still runs from before.
-    pub async fn open(dir: &Path, program: &Path, url: String) -> anyhow::Result<&'static Self> {
+    /// Opens the data folder `dir` and takes back whatever still runs from before. What the Boite of the folder
+    /// `import` knows comes in too.
+    pub async fn open(dir: &Path, program: &Path, url: String, import: Option<&Path>) -> anyhow::Result<&'static Self> {
         let store = Store::open(&dir.join("boite.db")).map_err(error::Error::into_anyhow)?;
         let (host, survivors) = Host::connect(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
@@ -136,12 +138,15 @@ impl App {
             incoming: Mutex::default(),
         }));
         attachments::start(app);
+        // Its accounts first: an agent that has one needs no other.
+        let old = import.map(|folder| import::Old::open(app, folder)).transpose().map_err(error::Error::into_anyhow)?;
         providers::reload(app).map_err(error::Error::into_anyhow)?;
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         resources::start(app);
         push::start(app);
         timers::start(app).map_err(error::Error::into_anyhow)?;
+        old.map_or(Ok(()), import::Old::start).map_err(error::Error::into_anyhow)?;
         Ok(app)
     }
 }

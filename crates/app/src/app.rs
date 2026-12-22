@@ -262,7 +262,7 @@ impl App {
             client_request_id: None,
         };
         self.link.ask::<turns::Start>(params, move |answer| match answer {
-            Ok(turn) => News::Turn(turn),
+            Ok(turn) => News::Turn(turn.into()),
             Err(problem) => News::NotSent(Shown::Thread(thread_id), prompt, problem.message),
         });
     }

@@ -141,9 +141,12 @@ async fn converse(
     server.app.news.notify_one();
 }
 
+/// Why a client is not let in: the code its connection closes with, and what it is told before.
+type Refusal = (u16, Option<Frame>);
+
 /// Who a client is, from the first thing it says. Also gives the id its answer carries, and the name of its program.
 /// One that is refused is told why before the connection closes: a device decides from it whether to try again.
-fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, String), (u16, Option<Frame>)> {
+fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, String), Refusal> {
     let unknown = (close::UNAUTHORIZED, None);
     let hello = Some(frame.payload()).filter(|hello| hello.len() <= LARGEST_HELLO);
     let call = hello.and_then(|hello| serde_json::from_slice::<Call>(hello).ok());

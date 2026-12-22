@@ -40,7 +40,7 @@ pub enum News {
     /// The whole of a tool call whose page copy was light.
     Tool(ThreadId, MessageId, Box<Part>),
     MessageEnded(messages::Completed),
-    Turn(Turn),
+    Turn(Box<Turn>),
     Asked(Question),
     Answered(QuestionId),
     Requested(Permission),
@@ -109,8 +109,8 @@ impl News {
             .or_else(|| read(told).map(Self::Progress))
             .or_else(|| read(told).map(|messages::Started(message)| Self::Message(Box::new(message))))
             .or_else(|| read(told).map(Self::MessageEnded))
-            .or_else(|| read(told).map(|turns::Started(turn)| Self::Turn(turn)))
-            .or_else(|| read(told).map(|turns::Finished(turn)| Self::Turn(turn)))
+            .or_else(|| read(told).map(|turns::Started(turn)| Self::Turn(turn.into())))
+            .or_else(|| read(told).map(|turns::Finished(turn)| Self::Turn(turn.into())))
             .or_else(|| read(told).map(|questions::Asked(question)| Self::Asked(question)))
             .or_else(|| read(told).map(|answered: questions::Answered| Self::Answered(answered.question_id)))
             .or_else(|| read(told).map(|permissions::Requested(asked)| Self::Requested(asked)))
@@ -307,7 +307,7 @@ impl Conversation {
                 // Its last message shows how long it took.
                 let last = self.messages.iter_mut().rfind(|message| message.head.turn_id == turn.id);
                 last.into_iter().for_each(|message| message.revision = revision());
-                put(&mut self.turns, turn, |turn| turn.id);
+                put(&mut self.turns, *turn, |turn| turn.id);
             }
             News::Asked(question) if question.thread_id == self.thread => {
                 put(&mut self.questions, question, |question| question.id);

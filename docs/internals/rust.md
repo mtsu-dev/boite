@@ -6,7 +6,8 @@ TypeScript core still ships, and nothing here replaces it yet.
 
 The new core speaks the contract of `packages/contracts`, so the current
 interface and the phones connect to it unchanged. It keeps its own journal in
-its own data folder and never opens the one of the current Boite.
+its own data folder, and only ever reads the one of the current Boite, when it
+is told to [take over](#taking-over).
 
 ```sh
 cargo run -p boite-cli -- core     # BOITE_UI_DIR=packages/ui/dist serves the interface, BOITE_ECHO=1 adds the test agent
@@ -109,6 +110,19 @@ the document (`schema.sql`).
 - What has to happen at a given moment is a row of `timers` (`timers.rs`), set
   in the change that makes it necessary. One task sleeps until the next one. A
   core that was away fires what is overdue before anybody connects.
+
+## Taking over
+
+`boite core --import <folder>` brings in what the Boite of that data folder
+knows (`import.rs`). That folder is only read, so both can be tried side by
+side, and importing again brings what went on there since, except in a
+conversation that went on here too.
+
+Accounts and projects come before the core serves. Conversations follow behind
+everything else, the last ones to move first, a few messages at a time. Each
+row passes through its Rust type, while a part keeps the very text it had: a
+field this build does not know stays in it. A conversation shows once all of it
+is there, because its own row is written last.
 
 ## A turn
 

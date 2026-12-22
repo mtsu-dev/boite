@@ -70,6 +70,6 @@ pub async fn run(mut command: Command, input: &[u8], limit: Duration) -> Result<
         let said = [stdout, stderr].map(|said| String::from_utf8_lossy(&said[..said.len().min(2048)]).into_owned());
         bail!("{program} was still running after {} s. {}", limit.as_secs(), said.join("\n").trim());
     };
-    (out?, err?);
+    out.and(err)?;
     Ok(Output { status: status?, stdout, stderr })
 }

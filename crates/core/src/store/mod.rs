@@ -56,6 +56,11 @@ impl Store {
         idle.map_or_else(|| Db::open(&self.path, "PRAGMA query_only = ON; PRAGMA cache_size = -2000;"), Ok)
     }
 
+    /// Moves what was committed into the file right now, for whoever writes more in a row than the log should hold.
+    pub fn flush(&self) -> Result<()> {
+        Db::open(&self.path, "")?.checkpoint()
+    }
+
     /// Keeps a few connections for the next readers, and closes the others.
     fn give_back(&self, db: Db) {
         let mut readers = self.readers.lock();
@@ -69,8 +74,8 @@ impl Store {
 fn checkpoint(db: &Db, written: &mpsc::Receiver<()>) {
     while written.recv().is_ok() {
         thread::sleep(Duration::from_secs(2));
-        if let Err(error) = db.0.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
-            log!("journal: could not move the log into the file: {error}");
+        if let Err(error) = db.checkpoint() {
+            log!("journal: could not move the log into the file: {error:?}");
         }
     }
 }
@@ -95,6 +100,10 @@ impl Db {
         db.set_prepared_statement_cache_capacity(128);
         db.execute_batch(settings)?;
         Ok(Self(db))
+    }
+
+    fn checkpoint(&self) -> Result<()> {
+        Ok(self.0.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?)
     }
 
     pub fn find<R: Row>(&self, id: R::Id) -> Result<Option<R>> {

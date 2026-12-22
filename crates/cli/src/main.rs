@@ -18,7 +18,9 @@ use tokio::runtime::Builder;
 const USAGE: &str = "\
 Usage: boite <command>, or boite help for those of agents and their owner
 
-  core [--port <n>]   runs the core of the data folder (BOITE_DATA_DIR)
+  core                runs the core of the data folder (BOITE_DATA_DIR)
+    --port <n>          on this port
+    --import <folder>   with what the Boite of that data folder knows, which it leaves as it is
   host <folder>       runs the agents of a core, which starts it itself
   echo                an agent that repeats what it is told, for the tests";
 
@@ -45,19 +47,20 @@ fn main() -> ExitCode {
 }
 
 fn core(options: &[&str]) -> Result<()> {
-    let mut port = None;
+    let (mut port, mut import) = (None, None);
     let mut options = options.iter();
     while let Some(option) = options.next() {
         match *option {
             "--port" => {
                 port = Some(options.next().context("--port needs a number")?.parse().context("--port needs a number")?)
             }
+            "--import" => import = Some(Path::new(options.next().context("--import needs a data folder")?)),
             unknown => bail!("unknown option {unknown}\n\n{USAGE}"),
         }
     }
     let threads = available_parallelism().map_or(2, usize::from).min(4);
     let runtime = Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
-    runtime.block_on(boite_core::server::run(&data_dir()?, &env::current_exe()?, port))
+    runtime.block_on(boite_core::server::run(&data_dir()?, &env::current_exe()?, port, import))
 }
 
 fn host(folder: &Path) -> Result<()> {

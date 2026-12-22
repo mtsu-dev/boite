@@ -79,8 +79,13 @@ impl Core {
 
     /// With variables of its own, which its agents have too.
     pub async fn start_with(folder: &Folder, env: impl IntoIterator<Item = (&str, String)>) -> Self {
+        Self::start_as(folder, &[], env).await
+    }
+
+    pub async fn start_as(folder: &Folder, args: &[&str], env: impl IntoIterator<Item = (&str, String)>) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_boite"))
             .args(["core", "--port", "0"])
+            .args(args)
             .env("BOITE_DATA_DIR", folder.data())
             .env("BOITE_ECHO", "1")
             .envs(env)

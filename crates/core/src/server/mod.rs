@@ -96,8 +96,9 @@ struct Record {
     version: String,
 }
 
-/// Runs the core of the data folder `dir` until it is told to end.
-pub async fn run(dir: &Path, program: &Path, port: Option<u16>) -> Result<()> {
+/// Runs the core of the data folder `dir` until it is told to end. `import` is the data folder of the Boite it takes
+/// over from.
+pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&Path>) -> Result<()> {
     host::private_folder(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let lock = File::create(dir.join("core.lock"))?;
     if lock.try_lock().is_err() {
@@ -109,7 +110,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>) -> Result<()> {
     let address = listener.local_addr()?;
     let token = last.map_or_else(token::new, |last| last.token);
 
-    let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port())).await?;
+    let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port()), import).await?;
     let started_at = Time::now();
     let version = env!("CARGO_PKG_VERSION").to_string();
     let endpoint = Endpoint { host: address.ip().to_string(), port: address.port() };

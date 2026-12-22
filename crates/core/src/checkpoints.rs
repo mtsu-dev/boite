@@ -133,7 +133,7 @@ pub async fn rewind(app: &'static App, cwd: &str, turns: &[TurnId]) -> (Option<F
             let why = data.as_ref().and_then(|data| data["reason"].as_str());
             let busy = (why == Some(BUSY)).then_some(true);
             let left = Files { status: FilesStatus::Unavailable, count: 0, reason: Some(message), busy };
-            (Some(left).filter(|_| why != Some(OUTSIDE)), None)
+            ((why != Some(OUTSIDE)).then_some(left), None)
         }
     }
 }
