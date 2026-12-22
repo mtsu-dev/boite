@@ -35,11 +35,14 @@ export function turnError(turn: CodexTurn, params: Record<string, unknown>): voi
 export function codexRefusal(info: unknown, message: string | undefined, resetsAt: number | null, model: string | null = null): TurnRefusal | undefined {
   const code = errorCodeOf(info);
   if (code === 'serverOverloaded' || /\bSelected model is at capacity\b/i.test(message ?? '')) return { kind: 'capacity' };
-  const isLimit = code === 'usageLimitExceeded'
+  // A gateway's spend cap (0.179). Codex never retries it, and `message` is the administrator's own words: a time in them is no reset.
+  const gatewaySpend = code === 'gatewaySpendLimitExceeded';
+  const isLimit = gatewaySpend
+    || code === 'usageLimitExceeded'
     || code === 'usage_limit_exceeded'
     || /\bYou(?:'ve|\u2019ve|\s+have)\s+hit\s+your\s+usage\s+limit\b/i.test(message ?? '')
     || isGatewayUsageLimitText(message, httpStatusOf(info));
-  if (isLimit) return { kind: 'usage-limit', resetsAt: resetsAt ?? parseUsageLimitReset(message), ...(model === null ? {} : { model }) };
+  if (isLimit) return { kind: 'usage-limit', resetsAt: resetsAt ?? (gatewaySpend ? null : parseUsageLimitReset(message)), ...(model === null ? {} : { model }) };
   return undefined;
 }
 
