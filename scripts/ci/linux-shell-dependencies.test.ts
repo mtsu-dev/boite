@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const available = process.platform === 'linux' && Bun.which('apt-get') && Bun.which('gpg');
-type Workflow = { jobs: Record<string, { steps: { name?: string; run?: string }[] }> };
+type Workflow = { jobs: Record<string, { steps: { name?: string; run?: string; env?: Record<string, string | number> }[] }> };
 const workflow = (name: string) => Bun.YAML.parse(readFileSync(join(import.meta.dir, `../../.github/workflows/${name}`), 'utf8')) as Workflow;
 const installer = 'bash scripts/ci/ubuntu-apt.sh ';
 const step = workflow('desktop.yml').jobs['portable-linux-x64']!.steps.find(s => s.name === 'Install Linux shell dependencies')!.run!.trim();
@@ -43,8 +43,12 @@ type Options = {
   /** An HTTP server for the image's mirror, or for every mirror, in place of the local directory. */
   server?: string;
   everyMirror?: boolean;
-  /** Shorter time limits for the script, by variable name. */
+  /** What is wrong with the first fallback mirror, instead of its name not resolving. */
+  firstFallback?: 'no index' | 'bad signature' | 'no package';
+  /** Shorter time limits for one attempt, by variable name in the script. */
   limits?: Record<string, number>;
+  /** The caller's BOITE_APT_SECONDS. */
+  seconds?: string | number;
   extraPackages?: string[];
 };
 
@@ -85,6 +89,10 @@ function fixture(format: 'list' | 'sources', failure?: 'unavailable' | 'signatur
       gpg('--armor', '--output', `${file}.gpg`, '--detach-sign', file);
     }
     if (failure === 'signature') writeFileSync(release, readFileSync(release, 'utf8').replace('Origin: Ubuntu', 'Origin: changed'));
+    const other = join(root, 'other-ubuntu');
+    if (options.firstFallback === 'bad signature' || options.firstFallback === 'no package') cpSync(repo, other, { recursive: true });
+    if (options.firstFallback === 'bad signature') writeFileSync(`${other}/dists/stable/Release`, readFileSync(release, 'utf8').replace('Origin: Ubuntu', 'Origin: changed'));
+    if (options.firstFallback === 'no package') rmSync(`${other}/pool/${packages[0]}.deb`);
     // The image's mirror during an outage: the apt-get wrapper below answers for it.
     const uri = failure === 'unresolvable' ? 'http://boite-fixture.invalid/ubuntu'
       : options.server ? options.server + repo
@@ -128,11 +136,11 @@ exec ${Bun.which('apt-get')} "$@"
     const limited = Object.entries(options.limits ?? {}).reduce((text, [name, seconds]) => text.replace(new RegExp(`^${name}=\\d+`, 'm'), `${name}=${seconds}`), script);
     const run = `set -- ${packages.join(' ')}
 ${limited.replaceAll('/etc/apt', sources).replaceAll('/etc/os-release', `${root}/os-release`)
-    .replace(/https?:\/\/[a-z.]+\/ubuntu(?:-ports)?/g, () => failure === 'unresolvable' && mirror++ % 3 === 0 ? 'http://boite-fixture.invalid/ubuntu' : options.everyMirror ? options.server + repo : `file:${repo}`)
+    .replace(/https?:\/\/[a-z.]+\/ubuntu(?:-ports)?/g, () => failure === 'unresolvable' && mirror++ % 3 === 0 ? options.firstFallback ? `file:${other}` : 'http://boite-fixture.invalid/ubuntu' : options.everyMirror ? options.server + repo : `file:${repo}`)
     .replace("components='main restricted universe multiverse'", "components='main'")}`;
     // A script without limits of its own must fail the test, not hold the whole run.
     const result = Bun.spawnSync(['timeout', '-s', 'KILL', '60', 'bash', '-c', run], {
-      env: { ...process.env, APT_CONFIG: config, PATH: `${root}/bin:${process.env.PATH}` }, stdout: 'pipe', stderr: 'pipe',
+      env: { ...process.env, APT_CONFIG: config, PATH: `${root}/bin:${process.env.PATH}`, BOITE_APT_SECONDS: options.seconds?.toString() }, stdout: 'pipe', stderr: 'pipe',
     });
     // apt's download processes inherit APT_CONFIG: any still alive here outlived the script.
     const leftovers = readdirSync('/proc').filter(pid => {
@@ -221,7 +229,7 @@ test.skipIf(!available)('Linux shell dependencies move to another mirror when th
 test.skipIf(!available)('Linux shell dependency setup gives up in time when every mirror stalls, and names the last download', async () => {
   using server = await slowMirror('.deb', Infinity);
   const started = performance.now();
-  const result = fixture('sources', undefined, { server: server.url, everyMirror: true, limits: { network_limit: 14, package_limit: 3, retry_limit: 3 } });
+  const result = fixture('sources', undefined, { server: server.url, everyMirror: true, seconds: 59, limits: { package_limit: 3, retry_limit: 3 } });
   expect(result.code).toBe(1);
   expect(performance.now() - started).toBeLessThan(25_000);
   expect(result.output).toMatch(/ubuntu-apt: gave up after \d+s: (index|packages) from .*: cut after \d+s, last seen: \w+:\d+ http:\/\/127/);
@@ -237,3 +245,28 @@ test.skipIf(!available)('Linux shell dependency setup fails on an unknown packag
   expect(result.output).toContain('Unable to locate package boite-no-such-package');
   expect(result.output).not.toContain('Inst ');
 });
+
+test.skipIf(!available)('Linux shell dependencies move past a fallback mirror that lacks an index, a valid signature or a package', () => {
+  for (const firstFallback of ['no index', 'bad signature', 'no package'] as const) {
+    const result = fixture('sources', 'unresolvable', { firstFallback });
+    expect(result.code, result.output).toBe(0);
+    expect(attempts(result.output).map(line => line.replace(/file:.*\//, ''))).toEqual(["index from the image's sources", 'index from other-ubuntu',
+      ...firstFallback === 'no package' ? ['packages from other-ubuntu'] : [], 'index from ubuntu', 'packages from ubuntu', 'installing']);
+    for (const name of result.packages) expect(result.output).toContain(`Inst ${name} `);
+  }
+}, 60_000);
+
+test.skipIf(!available)('each caller sets how long the Linux package script may take', () => {
+  const env = (file: string, job: string, name: string) => workflow(file).jobs[job]!.steps.find(s => s.name === name)!.env;
+  for (const [seconds, limit] of [
+    [env('ci.yml', 'core-linux-x64-1', 'X11 window capture and virtual desktop under Xvfb')?.BOITE_APT_SECONDS, 190],
+    [env('desktop.yml', 'portable-linux-x64', 'Install Linux shell dependencies')?.BOITE_APT_SECONDS, 540],
+  ] as const) {
+    const result = fixture('sources', undefined, { seconds });
+    expect(result.code, result.output).toBe(0);
+    // What the index and the packages took is gone: a few seconds here, never the 45 kept back.
+    const left = Number(/^ubuntu-apt: installing, at most (\d+)s$/m.exec(result.output)?.[1]);
+    expect(left).toBeLessThanOrEqual(limit);
+    expect(left).toBeGreaterThan(limit - 45);
+  }
+}, 60_000);

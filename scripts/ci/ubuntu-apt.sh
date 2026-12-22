@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Installs packages from Ubuntu's own sources, independent of the runner's other feeds.
 # Usage: bash scripts/ci/ubuntu-apt.sh [apt-get install option...] package...
+# BOITE_APT_SECONDS is the time the whole script may take, 190 seconds when unset.
 # Every apt-get call has a time limit. On 2026-12-22 the image's mirror sent files at a
 # trickle: apt's own timeout only ends a silent connection, so a download outlasted its job.
 # scripts/ci/linux-shell-dependencies.test.ts runs this file against a local signed archive.
 set -euo pipefail
 
-# Seconds since the script started. The X11 step of ci.yml began with 230 left in its job
-# on the slowest run measured that day, and its tests take 13.
-total_limit=190
-network_limit=145 # the installation gets everything the network leaves, at least 40
+# Seconds since the script started. The default is for the X11 step of ci.yml: it began with
+# 230 left in its job on the slowest run measured that day, and its tests take 13.
+total_limit=${BOITE_APT_SECONDS:-190}
+network_limit=$((total_limit - 45)) # the installation gets what the network leaves, at least 40
 # Seconds for one attempt. An arm64 desktop download normally takes up to 44.
 index_limit=30
 package_limit=60
@@ -29,7 +30,8 @@ log=$(mktemp)
 
 # fetch WHAT LIMIT APT_ARGUMENT...
 # Returns 0 when it worked, 1 when the mirror stalled, 2 when another mirror may do better,
-# and 3 when none would: an unknown package, a missing index, a bad signature.
+# and 3 when the step must fail: an unknown package anywhere, or a missing index or a bad
+# signature in the image's sources.
 fetch() {
   local what=$1 label="$1 from $mirror" limit=$2 started=$SECONDS left=$((network_limit - SECONDS)) status=0 cut=
   shift 2
@@ -46,10 +48,15 @@ fetch() {
     failure="$label: apt-get exit $status after $((SECONDS - started))s: $(grep -E '^E: ' "$log" | head -n 1 || true)"
   fi
   echo "ubuntu-apt: $failure"
+  if [ -n "$fallback" ]; then
+    # A mirror can be out of reach or half synchronized. Without a failed download, apt
+    # refused the request itself, and the next mirror would get the same answer.
+    if [ "$what" = index ] || [ -n "$cut" ] || grep -q '^Err:' "$log"; then return 2; fi
+    return 3
+  fi
   if grep -A 1 '^Err:' "$log" | grep -Eq "signatures (were|couldn't)|404 +Not Found|File not found"; then return 3; fi
   if [ -n "$cut" ] || grep -Eiq 'connection timed out' "$log"; then return 1; fi
   if grep -Eq "Temporary failure resolving|Could not resolve" "$log"; then return 2; fi
-  if [ -n "$fallback" ] && [ "$what" = index ]; then return 2; fi
   return 3
 }
 
@@ -76,8 +83,9 @@ download || code=$?
 if [ "$code" -eq 1 ] || [ "$code" -eq 2 ]; then
   # The image's mirror list starts with Azure's mirror. On 2026-11-11 no ubuntu.com name
   # resolved on the runners for hours, archive.ubuntu.com included. Only a resolution
-  # failure or a stall moves on, through Ubuntu mirrors on other domains; apt still checks
-  # every index against Ubuntu's archive key, and a missing index or a bad signature fails.
+  # failure or a stall leaves the image's sources, for Ubuntu mirrors on other domains; a
+  # missing index or a bad signature there fails. One of these mirrors that fails gives way
+  # to the next. apt checks every index against Ubuntu's archive key, whatever the mirror.
   # shellcheck source=/dev/null
   . /etc/os-release
   if [ "$(dpkg --print-architecture)" = amd64 ]; then
