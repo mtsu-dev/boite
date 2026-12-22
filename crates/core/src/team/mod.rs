@@ -23,13 +23,13 @@ pub use guide::guide;
 pub use models::{Chosen, choose_for, known};
 pub use pause::{let_read, stopped, unpause, wrote_since};
 pub use spawn::{For, OFF, Ready, Wanted, born, prepare};
-pub use view::{Used, folder, used};
+pub use view::{Used, answer, folder, settlement, used};
 
 use crate::{
     error::{Result, refuse},
     letters,
     router::Routes,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     workflows::StepOf,
 };
 use api::{
@@ -91,6 +91,17 @@ pub struct Given {
     left: Option<Left>,
 }
 
+/// What a conversation lets its agent do as a parent.
+impl Document for Config {
+    const NAME: &str = "team";
+    type Id = ThreadId;
+}
+
+impl Document for Given {
+    const NAME: &str = "child";
+    type Id = ThreadId;
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Left {
     pub commits: u32,
@@ -99,63 +110,55 @@ pub struct Left {
     pub error: Option<String>,
 }
 
-fn given(db: &Db, child: ThreadId) -> Result<Given> {
-    db.document(&format!("child/{child}"))
-}
-
 /// The step of a workflow that a conversation is for.
 pub fn step(db: &Db, child: ThreadId) -> Result<Option<StepOf>> {
-    Ok(given(db, child)?.step)
+    Ok(Given::of(db, child)?.step)
 }
 
 /// The council on which a conversation sits.
 pub fn council(db: &Db, child: ThreadId) -> Result<Option<CouncilId>> {
-    Ok(given(db, child)?.council)
+    Ok(Given::of(db, child)?.council)
 }
 
 /// Whether nobody reads a conversation to answer it: that of a member of a council, or a pass of a mochi.
 pub fn is_unattended(db: &Db, child: ThreadId) -> Result<bool> {
-    let given = given(db, child)?;
+    let given = Given::of(db, child)?;
     Ok(given.pass || given.council.is_some())
-}
-
-fn config(db: &Db, root: ThreadId) -> Result<Config> {
-    db.document(&format!("team/{root}"))
 }
 
 /// Whether a conversation may have children at all.
 pub fn is_on(db: &Db, root: ThreadId) -> Result<bool> {
-    Ok(config(db, root)?.enabled)
+    Ok(Config::of(db, root)?.enabled)
 }
 
 /// Who paused a team, and when.
 pub fn paused(db: &Db, root: ThreadId) -> Result<Option<(PauseOrigin, Time)>> {
-    let Config { enabled, paused, paused_by, paused_at, .. } = config(db, root)?;
+    let Config { enabled, paused, paused_by, paused_at, .. } = Config::of(db, root)?;
     let since = (paused_by.unwrap_or(PauseOrigin::Owner), paused_at.unwrap_or(Time(0)));
     Ok((enabled && paused).then_some(since))
 }
 
 /// The names of the profiles that a child can have.
 pub fn profiles(db: &Db, root: ThreadId) -> Result<Vec<String>> {
-    Ok(config(db, root)?.profiles.into_iter().map(|profile| profile.id).collect())
+    Ok(Config::of(db, root)?.profiles.into_iter().map(|profile| profile.id).collect())
 }
 
 fn put_config(tx: &mut Tx, root: ThreadId, config: &Config) -> Result<()> {
-    tx.put_document(&format!("team/{root}"), config)?;
+    config.put(tx, root)?;
     changed(tx, root);
     Ok(())
 }
 
 /// Takes over what a conversation of the core before this one has as a parent, and as a child.
 pub fn take_over(tx: &mut Tx, id: ThreadId, config: Option<Config>, given: Option<Given>) -> Result<()> {
-    config.map_or(Ok(()), |config| tx.put_document(&format!("team/{id}"), &config))?;
-    given.map_or(Ok(()), |given| tx.put_document(&format!("child/{id}"), &given))
+    config.map_or(Ok(()), |config| config.put(tx, id))?;
+    given.map_or(Ok(()), |given| given.put(tx, id))
 }
 
 /// Tells whoever looks at a team, or waits for it, to look again.
 pub fn changed(tx: &mut Tx, root: ThreadId) {
     tx.emit(&Changed { thread_id: root });
-    tx.then(|app| app.stirred.notify_waiters());
+    tx.then(|app| app.stirred.ring());
 }
 
 /// Those that work for `root`, on this machine and on others. Who sits on its councils is not among them, nor is a pass
@@ -196,7 +199,12 @@ pub fn is_child(db: &Db, thread: &Thread) -> Result<bool> {
 fn is_at_work(child: &Thread) -> bool {
     matches!(child.status, ThreadStatus::Queued | ThreadStatus::Running | ThreadStatus::Waiting)
         || child.retry.is_some()
-        || matches!(child.background_wait, Some(BackgroundWait::Waiting { .. }))
+        || awaits_its_work(child)
+}
+
+/// Whether its last answer is a checkpoint: what it left running wakes it once that is over.
+pub fn awaits_its_work(child: &Thread) -> bool {
+    matches!(child.background_wait, Some(BackgroundWait::Waiting { .. }))
 }
 
 /// Whether children other than those that wrote these letters will write soon.
@@ -207,7 +215,7 @@ pub fn others_work(db: &Db, root: ThreadId, letters: &[Letter]) -> Result<bool> 
 
 /// Whether an agent is not to be woken by its team.
 pub fn is_held(db: &Db, reader: &Thread) -> Result<bool> {
-    let config = config(db, reader.parent_thread_id.unwrap_or(reader.id))?;
+    let config = Config::of(db, reader.parent_thread_id.unwrap_or(reader.id))?;
     Ok(config.paused || !config.enabled)
 }
 
@@ -243,7 +251,7 @@ pub fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
     if asked.profiles.iter().map(|profile| &profile.id).collect::<HashSet<_>>().len() != asked.profiles.len() {
         refuse!("profile.id: expected unique ids");
     }
-    let before = config(tx, root)?;
+    let before = Config::of(tx, root)?;
     (asked.paused_by, asked.paused_at) = match (asked.paused, before.paused) {
         (false, _) => (None, None),
         (true, true) => (before.paused_by, before.paused_at),

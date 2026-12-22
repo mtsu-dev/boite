@@ -8,9 +8,10 @@ use crate::{
     router::Routes,
     secrets::mask::{Known, Mask},
     store::Tx,
+    turns, words,
 };
 use api::{
-    MessageId, ThreadId, Time, TurnId,
+    MessageId, ThreadId, Time,
     messages::{Completed, Head, MessageState, Part, Role, Tool, ToolStatus, UserRun},
     terminals::{Run, RunAnswer, RunParams, RunStop, RunStopAnswer, RunStopParams, ShellKind},
 };
@@ -64,8 +65,7 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
         return Err(Error::Invalid(format!("a command has 1 to {LONGEST} bytes, and no NUL")));
     }
     let cwd = place(tx, thread_id)?;
-    let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY rowid DESC LIMIT 1";
-    let Some(turn) = tx.one::<TurnId>(last, [thread_id])? else {
+    let Some(turn) = turns::last(tx, thread_id)? else {
         refuse!("Send a first message before you run a command here.");
     };
     let message_id = MessageId::new();
@@ -88,7 +88,7 @@ fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAn
             let head = Head {
                 id: message_id,
                 thread_id,
-                turn_id: turn,
+                turn_id: turn.id,
                 role: Role::System,
                 state: MessageState::Complete,
                 created_at: started,
@@ -155,9 +155,7 @@ impl Outcome {
     fn keep(&mut self, known: &Known, bytes: &[u8]) {
         self.fresh.extend_from_slice(bytes);
         self.printed += &self.mask.over(known, super::text(&mut self.fresh));
-        let over = self.printed.ceil_char_boundary(self.printed.len().saturating_sub(KEPT));
-        self.printed.drain(..over);
-        self.omitted += over as u64;
+        self.omitted += words::keep_end(&mut self.printed, KEPT) as u64;
     }
 }
 

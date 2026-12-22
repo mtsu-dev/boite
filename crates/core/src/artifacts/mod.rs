@@ -27,6 +27,7 @@ use api::{
     threads::Thread,
 };
 use attachments::Stored;
+use base64::prelude::{BASE64_STANDARD, Engine};
 use std::{fs, io::Read as _, path::Path};
 use tokio::task::spawn_blocking;
 
@@ -144,7 +145,7 @@ async fn read(ctx: Ctx, asked: ReadParams) -> Result<Fetched> {
         let mime_type = given.mime.clone();
         let url = if asked.copy.ticket == Some(false) {
             let Given { path, mime, .. } = given;
-            format!("data:{mime};base64,{}", files::base64(&fs::read(path)?))
+            format!("data:{mime};base64,{}", BASE64_STANDARD.encode(fs::read(path)?))
         } else {
             // A small copy is what it was: one address does for as long as somebody asks. Each frame of a page has its
             // own, without which it would not load again.

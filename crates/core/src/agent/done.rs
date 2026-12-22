@@ -5,7 +5,7 @@ use crate::{
     drafts,
     error::{Result, refuse},
     moves,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     team,
     threads::{self, archive},
     turns,
@@ -23,8 +23,9 @@ struct Asked {
     now: bool,
 }
 
-fn key(thread: ThreadId) -> String {
-    format!("done/{thread}")
+impl Document for Option<Asked> {
+    const NAME: &str = "done";
+    type Id = ThreadId;
 }
 
 pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Result<Finished> {
@@ -42,8 +43,8 @@ pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Resul
         leave(tx, &thread, now)?
     } else {
         // One that said not to wait for the user still means it.
-        let before = tx.document::<Option<Asked>>(&key(thread_id))?.is_some_and(|asked| asked.now);
-        tx.put_document(&key(thread_id), &Asked { now: now || before })?;
+        let before = Option::<Asked>::of(tx, thread_id)?.is_some_and(|asked| asked.now);
+        Some(Asked { now: now || before }).put(tx, thread_id)?;
         Leaves::TurnEnd
     };
     Ok(Finished { thread_id, when })
@@ -51,8 +52,8 @@ pub fn done(tx: &mut Tx, FinishParams { thread_id, now }: FinishParams) -> Resul
 
 /// A turn is over: its conversation goes if its agent asked for that and nothing holds it.
 pub fn ended(tx: &mut Tx, id: ThreadId) -> Result<()> {
-    let Some(Asked { now }) = tx.document(&key(id))? else { return Ok(()) };
-    tx.execute("DELETE FROM documents WHERE id = ?1", [key(id)])?;
+    let Some(Asked { now }) = Option::<Asked>::of(tx, id)? else { return Ok(()) };
+    Option::<Asked>::forget(tx, id)?;
     let thread = tx.get::<Thread>(id)?;
     if thread.archived {
         return Ok(());

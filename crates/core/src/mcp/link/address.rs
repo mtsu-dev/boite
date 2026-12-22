@@ -4,7 +4,7 @@
 use super::{Answer, Ear, LARGEST, Trouble, lines::Events, reply};
 use crate::{
     App,
-    mcp::{links, oauth::challenge, safe::Own, signin},
+    mcp::{discover::challenge, links, safe::Own, tokens},
     web,
 };
 use agents::{
@@ -131,15 +131,15 @@ impl Address {
         let Some(server) = &self.signs_in else {
             return self.check(self.request(&method, &body, last, None).await?).await;
         };
-        let token = Box::pin(signin::token(self.app, server, None)).await?;
+        let token = Box::pin(tokens::token(self.app, server, None)).await?;
         let mut response = self.request(&method, &body, last, Some(&token)).await?;
         if response.status() == StatusCode::UNAUTHORIZED {
-            let token = Box::pin(signin::token(self.app, server, Some(&token))).await?;
+            let token = Box::pin(tokens::token(self.app, server, Some(&token))).await?;
             response = self.request(&method, &body, last, Some(&token)).await?;
         }
         let refusal = challenge(response.headers());
         if response.status() == StatusCode::FORBIDDEN && refusal.error.as_deref() == Some("insufficient_scope") {
-            signin::wants(self.app, &self.id, refusal.scope.as_deref().unwrap_or_default());
+            tokens::wants(self.app, &self.id, refusal.scope.as_deref().unwrap_or_default());
         }
         self.check(response).await
     }

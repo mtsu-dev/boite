@@ -1,6 +1,6 @@
 //! What can be done to a conversation right now, read from what the core already knows.
 
-use crate::{error::Result, providers::models, store::View};
+use crate::{error::Result, providers::models, store::View, turns};
 use agents::Protocol;
 use api::{
     accounts::Account,
@@ -26,7 +26,7 @@ pub fn of(view: &View, ThreadParams { thread_id }: ThreadParams) -> Result<Capab
     let busy = super::is_busy(view, thread_id)?.then_some(Reason::Busy);
     let ready = away.or(archived);
     let idle = ready.or(busy);
-    let running = has("SELECT 1 FROM turns WHERE thread = ?1 AND status = 'running'")?;
+    let running = turns::has_running(view, thread_id)?;
     let said = has("SELECT 1 FROM messages WHERE thread = ?1 LIMIT 1")?;
     let silent = (!said).then_some(Reason::NoHistory);
     let ended = has("SELECT 1 FROM turns WHERE thread = ?1 AND data ->> 'checkpoint' IS NOT NULL LIMIT 1")?;

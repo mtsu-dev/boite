@@ -1,5 +1,6 @@
 //! The frames of a connection: JSON-RPC 2.0, one text message each.
 
+use crate::{is_false, none};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 use std::borrow::Cow;
@@ -7,14 +8,14 @@ use std::borrow::Cow;
 /// A method call. Its `id` is echoed as it came: a number for one client, a string for another.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Request<'a> {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub id: Option<Box<RawValue>>,
     #[serde(borrow)]
     pub method: Cow<'a, str>,
-    #[serde(borrow, default, skip_serializing_if = "Option::is_none")]
+    #[serde(borrow, default, skip_serializing_if = "none")]
     pub params: Option<&'a RawValue>,
     /// The client takes a long answer [in pieces](PIECE), to see it come.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub progress: bool,
 }
 
@@ -38,7 +39,7 @@ pub struct Incoming {
 pub struct Problem {
     pub code: i32,
     pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub data: Option<Value>,
 }
 

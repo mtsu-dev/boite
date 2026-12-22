@@ -41,7 +41,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     let closed = app.write(|tx| {
         hold_old_prompts(tx)?;
         let closed = tx.document::<bool>(CLOSED)?;
-        let old = Time(tx.now.0 - ABSENCE.as_millis() as i64);
+        let old = tx.now - ABSENCE;
         goals::recover(tx, closed, old)?;
         workflows::recover(tx, closed, old)?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [CLOSED])?;
@@ -85,7 +85,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
 /// Has a person say whether what waited through a long absence still goes.
 fn hold_old_prompts(tx: &mut Tx) -> Result<()> {
     let now = tx.now;
-    let old = Time(now.0 - ABSENCE.as_millis() as i64);
+    let old = now - ABSENCE;
     let waiting = "WHERE status = 'queued' AND data ->> 'queueHold' IS NULL AND thread NOT IN
         (SELECT id FROM runs WHERE data ->> 'seen' > ?1 UNION SELECT thread FROM turns WHERE queued > ?1)";
     for turn in tx.rows::<Turn>(waiting, [old])? {

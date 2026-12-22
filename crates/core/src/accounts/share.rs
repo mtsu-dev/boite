@@ -53,7 +53,8 @@ pub fn homes(provider: &Provider) -> Vec<PathBuf> {
     env::home_dir().map(|home| home.join(format!(".{}", provider.id))).into_iter().collect()
 }
 
-fn home(provider: &Provider, variable: &str) -> Option<PathBuf> {
+/// The person's own folder that a variable of the agent stands for.
+pub fn home(provider: &Provider, variable: &str) -> Option<PathBuf> {
     set(provider, None, variable).filter(|set| !set.is_empty()).map(Into::into).or_else(|| usual(variable))
 }
 
@@ -83,7 +84,7 @@ pub fn prepare(provider: &Provider, folder: &Path) -> Result<()> {
         }
     }
     let mark = folder.join(MARK);
-    let before: Ours = fs::read(&mark).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    let before = Ours::read(&mark);
     let mut ours = before.clone();
     let own = |variable: &str| set(provider, Some(&folder.to_string_lossy()), variable).map(PathBuf::from);
     for shared in &provider.shared {
@@ -108,7 +109,32 @@ pub fn prepare(provider: &Provider, folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What the person has and an account does not get, because it has its own there.
+pub fn missed(provider: &Provider, folder: &Path) -> Vec<String> {
+    let ours = Ours::read(&folder.join(MARK));
+    let mut missed = vec![];
+    for shared in &provider.shared {
+        let to = set(provider, Some(&folder.to_string_lossy()), &shared.variable).map(PathBuf::from);
+        let (Some(from), Some(to)) = (home(provider, &shared.variable), to) else { continue };
+        missed.extend(
+            shared.paths.iter().filter(|path| from.join(path).exists() && ours.leaves(&to.join(path))).cloned(),
+        );
+    }
+    missed
+}
+
 impl Ours {
+    fn read(mark: &Path) -> Self {
+        fs::read(mark).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+    }
+
+    /// Whether something is there that did not come from the person's folder.
+    fn leaves(&self, to: &Path) -> bool {
+        fs::symlink_metadata(to).is_ok()
+            && !self.copies.contains_key(to)
+            && !self.links.iter().any(|link| to.starts_with(link))
+    }
+
     /// `moved` are the paths that a copy names and that are elsewhere for it.
     fn take(&mut self, from: &Path, to: PathBuf, moved: &[(PathBuf, PathBuf)]) -> Result<()> {
         let there = fs::symlink_metadata(&to).is_ok();

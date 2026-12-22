@@ -3,6 +3,7 @@
 use crate::{
     Audience, Empty, OWNER, ThreadId, Time,
     call::{events, methods},
+    none,
     resources::{MemoryState, ProcessRecord},
 };
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,7 @@ pub const MOST: usize = 200;
 #[serde(rename_all = "camelCase")]
 pub struct GetParams {
     pub thread_id: ThreadId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub limit: Option<usize>,
 }
 
@@ -61,11 +62,11 @@ pub struct Exited(pub ProcessRecord);
 pub struct MemoryEvent {
     /// Null: the whole machine.
     pub thread_id: Option<ThreadId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub pid: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub exe: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "none")]
     pub bytes: Option<u64>,
     pub state: MemoryState,
     pub at: Time,

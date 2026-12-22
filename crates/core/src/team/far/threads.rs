@@ -3,7 +3,7 @@
 
 use super::{
     Wish, admit, ask, called, here, named, there, unread,
-    wire::{Brief, Parent, Runs},
+    wire::{Brief, Parent, Route, Runs},
 };
 use crate::{
     App, Caller, agent,
@@ -13,12 +13,11 @@ use crate::{
     router::Ctx,
     store::Db,
     team::spawn::Wanted,
-    threads, turns,
+    threads, turns, words,
 };
 use api::{
     ThreadId,
     agent::{SpawnThreadParams, Spawned, ThreadLink},
-    projects::Project,
     threads::{CreateParams, NewWorktree, Thread},
 };
 
@@ -29,10 +28,7 @@ const NOBODY: u64 = 0;
 pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: String, machine: &str) -> Result<Spawned> {
     let (app, source) = (ctx.app, from.id);
     let SpawnThreadParams { project, prompt, worktree, context, request_id, model, effort, speed, .. } = asked;
-    let (to, own) = app.read(|view| {
-        let own = from.project_id.map(|own| view.get::<Project>(own)).transpose()?;
-        Ok((named(view, machine, "agent.spawn")?, own))
-    })?;
+    let (to, own) = app.read(|view| Ok((named(view, machine, "agent.spawn")?, projects::of(view, &from)?)))?;
     let Some(own) = own.filter(|_| from.agent_session_id.is_none()) else {
         refuse!("agent.spawn.machine: only the thread of a project starts another one on {}", to.card.name);
     };
@@ -43,10 +39,14 @@ pub async fn spawn(ctx: Ctx, from: Thread, asked: SpawnThreadParams, title: Stri
         return Ok(spawned);
     }
     let (route, _) = there::route(app, &from, &to, &Wanted { model, effort, speed, ..Wanted::default() }).await?;
+    // Unlike a child, it goes as fast as the one that starts it, on the same model.
+    let is_same = (&route.provider_id, &route.model) == (&from.provider_id, &from.model);
+    let speed = route.speed.or_else(|| from.speed.clone().filter(|_| is_same));
+    let route = Route { speed, ..route };
     let brief = Brief {
         from: Parent {
             thread_id: source,
-            title: from.title.chars().take(200).collect(),
+            title: words::start(&from.title, 200),
             project_id: own.id.to_string(),
             project: own.name,
             incognito: None,
@@ -156,9 +156,9 @@ pub async fn start(app: &'static App, from: Member, brief: Brief) -> Result<Spaw
         title: Some(title.trim().into()),
         cwd: None,
         worktree: worktree.then(NewWorktree::default),
+        speed: runs.route.speed.filter(|_| chosen.model.is_some()),
         model: chosen.model,
         effort: chosen.effort,
-        speed: chosen.speed,
         permission_mode: Some(runs.permission_mode),
         incognito: false,
         context,

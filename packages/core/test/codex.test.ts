@@ -1486,14 +1486,24 @@ describe('codex driver', () => {
     expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
   });
 
-  test('a gateway spend limit stops the turn as a usage limit, with the gateway\'s own words and no try again', async () => {
+  test.each([
+    'apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded', 'gatewaySpendLimitExceeded',
+  ])('%s stops the turn as a usage limit, with the words received and no try again', async code => {
     const { client, threadId } = await startThread({ autoResumeLimitedThreads: true });
-    const { finished } = await startTurn(client, threadId, 'Go on [gateway-spend-limit]', 20000);
+    const { finished } = await startTurn(client, threadId, `Go on [spend-limit ${code}]`, 20000);
     expect(await finished).toMatchObject({ status: 'error', error: 'Request access at https://example.com/budget. Approvals take effect in 15 minutes.' });
     await waitFor(() => harness!.core.threads.resumes.entry(threadId)?.recovery?.detail != null, 3000);
     const { recovery, retry } = await client.call('threads.get', { threadId });
     expect(recovery).toMatchObject({ kind: 'usage-limit', resetsAt: null });
     expect(retry ?? null).toBeNull();
+  });
+
+  test('a rate limit that passes is no usage limit: the turn is tried again', async () => {
+    const { client, threadId } = await startThread({ autoResumeLimitedThreads: true });
+    const { finished } = await startTurn(client, threadId, 'Go on [rate-limited]', 20000);
+    expect((await finished).status).toBe('error');
+    await waitFor(() => harness!.core.threads.resumes.retryOf(threadId)?.kind === 'auto-continue', 3000);
+    expect(await client.call('turns.cancelRetry', { threadId })).toEqual({ cancelled: true });
   });
 
   test('a Douane pool exhaustion usage limit on Codex plans a resume at gatewayPoolReset', async () => {

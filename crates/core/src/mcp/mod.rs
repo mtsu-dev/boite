@@ -6,13 +6,16 @@
 //! row at every call, so whatever changes counts at once.
 
 mod check;
+mod discover;
 pub mod door;
 pub mod link;
 mod links;
 mod oauth;
 pub mod safe;
+mod schema;
 mod search;
 pub mod signin;
+mod tokens;
 
 use crate::{
     App,
@@ -22,7 +25,7 @@ use crate::{
     router::{Ctx, Routes},
     secrets::check_link,
     shared::Shared,
-    store::{Db, Row, Tx},
+    store::{Db, Document, Row, Tx},
 };
 use api::{
     MochiId, ProjectId, ThreadId,
@@ -94,9 +97,9 @@ pub fn routes(routes: &mut Routes) {
         if !tx.remove::<Server>(id.clone())? {
             return Err(Error::missing(Server::NAME, id));
         }
-        tx.execute("DELETE FROM documents WHERE id = ?1", [links::document(&id)])?;
+        Kept::forget(tx, id.clone())?;
         if let Some(mut grant) = Safe::change(tx.app, |held| held.servers.remove(&id))?.and_then(|own| own.grant) {
-            signin::forget(&mut grant);
+            tokens::forget(&mut grant);
         }
         end(tx, &id);
         tx.emit(&Changed {});
@@ -157,7 +160,7 @@ fn of(app: &App, db: &Db, thread: &Thread) -> Result<Vec<Server>> {
 pub fn entries(app: &App, db: &Db, thread: &Thread) -> Result<Vec<agents::Server>> {
     let door = format!("{}{}", app.url, door::ROUTE);
     let entry = |server: Server| {
-        let Kept { edition, .. } = db.document(&links::document(&server.id))?;
+        let Kept { edition, .. } = Kept::of(db, server.id.clone())?;
         let url = format!("{door}/{}", server.id);
         Ok(agents::Server { name: format!("boite-managed-{}", server.id), url, edition })
     };
@@ -174,7 +177,7 @@ fn connectors(db: &Db, mochi: MochiId) -> Result<Vec<Connector>> {
     db.get::<Mochi>(mochi)?;
     let may = !policy::forbids(Rule::Mcp);
     let connector = |server: Server| {
-        let kept = db.document::<Kept>(&links::document(&server.id))?;
+        let kept = Kept::of(db, server.id.clone())?;
         let tools = kept.lists.get("tools/list").map(|tools| tools.iter().map(brief).collect());
         Ok(Connector { on: may && reaches(&server, None, Some(mochi)), server, tools })
     };
@@ -224,9 +227,9 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
         // It could only fail, in every conversation.
         server.enabled = false;
     }
-    let Kept { edition, .. } = tx.document(&links::document(&server.id))?;
+    let Kept { edition, .. } = Kept::of(tx, server.id.clone())?;
     let edition = edition.max(tx.now.0 as u64) + 1;
-    tx.put_document(&links::document(&server.id), &Kept { edition, ..Kept::default() })?;
+    Kept { edition, ..Kept::default() }.put(tx, server.id.clone())?;
     tx.put(&server)?;
     Safe::change(tx.app, |held| {
         let own = held.servers.entry(server.id.clone()).or_default();
@@ -234,7 +237,7 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
         safe::patch(&mut own.headers, headers, &server.secret_header_keys);
         let is_it = |grant: &Grant| matches!(&server.way, Way::Http { url, oauth: Some(_) } if *url == grant.url);
         if let Some(mut grant) = own.grant.take_if(|grant| !is_it(grant)) {
-            signin::forget(&mut grant);
+            tokens::forget(&mut grant);
             tx.app.mcp.attempts.lock().remove(&server.id);
         }
     })?;
@@ -245,7 +248,7 @@ fn save(tx: &mut Tx, asked: SaveParams) -> Result<Server> {
 /// One that comes from the Boite before this one. Its person turns it on.
 pub fn take_over(tx: &mut Tx, server: Server, own: Own) -> Result<()> {
     let kept = Kept { edition: tx.now.0 as u64, ..Kept::default() };
-    tx.put_document(&links::document(&server.id), &kept)?;
+    kept.put(tx, server.id.clone())?;
     Safe::change(tx.app, |held| held.servers.insert(server.id.clone(), own))?;
     tx.put(&Server { enabled: false, ..server })
 }
@@ -261,7 +264,7 @@ async fn test(Ctx { app, .. }: Ctx, ServerParams { id }: ServerParams) -> Result
     let (server, kept, folder) = app.read(|view| {
         let server = view.get::<Server>(id)?;
         let project = server.project_ids.first().map(|project| view.get::<Project>(*project)).transpose()?;
-        Ok((server.clone(), view.document::<Kept>(&links::document(&server.id))?, project.map(|project| project.path)))
+        Ok((server.clone(), Kept::of(view, server.id.clone())?, project.map(|project| project.path)))
     })?;
     let folder = folder.unwrap_or_else(|| env::temp_dir().to_string_lossy().into());
     let started = Instant::now();

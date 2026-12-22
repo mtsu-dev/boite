@@ -400,10 +400,17 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }
-  // A gateway's spend cap: Codex passes on no reset, and the text is the administrator's own, times included.
-  if (instructions.includes('[gateway-spend-limit]')) {
-    const error = { message: 'Request access at https://example.com/budget. Approvals take effect in 15 minutes.', codexErrorInfo: 'gatewaySpendLimitExceeded', additionalDetails: null };
+  // `[spend-limit <code>]`: a spend cap, which Codex reports with no reset. The text is a gateway administrator's own, times included.
+  const spendLimit = /\[spend-limit (\w+)\]/.exec(instructions)?.[1];
+  if (spendLimit !== undefined) {
+    const error = { message: 'Request access at https://example.com/budget. Approvals take effect in 15 minutes.', codexErrorInfo: spendLimit, additionalDetails: null };
     notify('error', { threadId, turnId, error, willRetry: false });
+    notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
+    return;
+  }
+  // A rate limit that passes, as Codex reports it once its own retries ran out.
+  if (instructions.includes('[rate-limited]')) {
+    const error = { message: 'exceeded retry limit, last status: 429 Too Many Requests', codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } }, additionalDetails: null };
     notify('turn/completed', { threadId, turn: { ...(turnRecord(turnId, 'failed') as object), error } });
     return;
   }

@@ -1,27 +1,57 @@
-//! The list of conversations in pages, for a client that shows the first ones while it reads the rest.
+//! The list of conversations for a client that may have some of it: what changed since, or all of it, in pages when it
+//! shows the first ones while it reads the rest.
 
-use super::shown;
+use super::{rows, shown};
 use crate::{
     error::{Result, refuse},
     store::View,
 };
 use api::{
     Json,
-    threads::{Changes, ChangesKind, Cursor},
+    threads::{Changes, ChangesKind, ChangesParams, Cursor, ListPage},
 };
+use serde_json::json;
 
+/// What the sidebar shows, the last to move first.
+const LISTED: &str = "WHERE NOT archived ORDER BY updated DESC";
 /// The longest page, in bytes and in rows.
-pub const LONGEST: usize = 1 << 20;
+const LONGEST: usize = 1 << 20;
 const ROWS: usize = 1024;
 
+pub(super) fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
+    if let Some(ListPage::Next(next)) = &asked.page {
+        return after(view, next);
+    }
+    let last = view.one::<i64>("SELECT coalesce(max(seq), 0) FROM changes", [])?.unwrap_or_default();
+    let cursor = Cursor { run: view.document("journal")?, seq: last as u64 };
+    let Some(since) = asked.since.filter(|since| since.run == cursor.run && since.seq <= cursor.seq) else {
+        if asked.page.is_some() {
+            return first(view, last);
+        }
+        let threads = rows(view, LISTED, [])?;
+        return Ok(Changes { kind: ChangesKind::Full, cursor, threads, removed: None, next: None });
+    };
+    let sql =
+        "SELECT changes.thread FROM changes LEFT JOIN threads ON id = thread WHERE seq > ?1 AND coalesce(archived, 1)";
+    let removed = view.all(sql, [since.seq as i64], |row| row.get(0))?;
+    // One at work moves without its row changing.
+    let at_work = json!(view.live.threads().collect::<Vec<_>>()).to_string();
+    let filter = "WHERE NOT archived AND (id IN (SELECT thread FROM changes WHERE seq > ?1) OR id IN (SELECT value FROM json_each(?2)))";
+    let threads = rows(view, filter, (since.seq as i64, at_work))?;
+    if asked.page.is_some() && threads.text().len() > LONGEST {
+        return first(view, last);
+    }
+    Ok(Changes { kind: ChangesKind::Changes, cursor, threads, removed: Some(removed), next: None })
+}
+
 /// The first page of the list as it is after the change `last`.
-pub fn first(view: &View, last: i64) -> Result<Changes> {
+fn first(view: &View, last: i64) -> Result<Changes> {
     after(view, &format!("{last}/{0}/{0}", i64::MAX))
 }
 
 /// The page after a place in the list: the change the first page was read at, then the moment and the number of the
 /// last row before. What moves while a client reads is told to it, as at any other time.
-pub fn after(view: &View, place: &str) -> Result<Changes> {
+fn after(view: &View, place: &str) -> Result<Changes> {
     let place: Vec<i64> = place.split('/').filter_map(|number| number.parse().ok()).collect();
     let [last, updated, number] = place[..] else {
         refuse!("There is no such page of the conversations. Ask for the first one.")

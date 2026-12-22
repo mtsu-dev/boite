@@ -5,11 +5,9 @@
 
 use super::{find, key_of, save};
 use crate::{
-    App,
-    attachments::{by_id, in_background},
-    error::{Error, Result, log, refuse},
-    goals, origin, projects,
-    router::Ctx,
+    attachments::by_id,
+    error::{Error, Result, refuse},
+    goals, origin,
     store::{Db, Tx},
     threads, turns,
 };
@@ -19,8 +17,7 @@ use api::{
     activity::{SetActivityParams, Typed},
     composer::{Choice, EnqueueParams, Enqueued, Input, Key, Queued, Record, Request, Standing, Value},
     messages::{Attachment, SentFrom},
-    projects::Project,
-    threads::{ArchiveParams, CreateParams, NewWorktree, Thread, ThreadStatus},
+    threads::{ArchiveParams, Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, StartParams, Turn, TurnStatus},
 };
 use std::fmt::Display;
@@ -35,14 +32,13 @@ pub fn head(value: Option<&Value>) -> Option<&Queued> {
 
 /// A prompt from a terminal. It is said at once where nothing is in its way, and else waits where the person sees it.
 pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
-    let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
-    if prompt.trim().is_empty() {
+    let thread_id = asked.thread_id;
+    if asked.prompt.trim().is_empty() {
         return Err(Error::Invalid("composer.enqueue: expected a prompt".into()));
     }
-    let mut record = find(tx, key_of(thread_id))?;
+    let record = find(tx, key_of(thread_id))?;
     let thread = tx.get::<Thread>(thread_id)?;
-    let is_private = thread.incognito;
-    let own = turns::request_in(thread_id, &request_id);
+    let own = turns::request_in(thread_id, &asked.client_request_id);
     let sent = turns::made::<String>(tx, Some(&own))?;
     // A subagent that was done with goes on when its owner speaks to it.
     if thread.archived && thread.parent_thread_id.is_some() && sent.is_none() {
@@ -50,26 +46,39 @@ pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     }
     let is_empty = record.value.as_ref().is_none_or(|value| value.input.queued.is_empty());
     // Nothing is written down of a private one: its prompt is the next turn from now on.
-    if sent.is_some() || is_private || is_empty && turns::is_free(tx, thread_id)? {
-        let turn_id = match sent {
-            Some(made) => made.parse().ok(),
-            None => {
-                let said = StartParams {
-                    thread_id,
-                    prompt,
-                    attachments: vec![],
-                    attachment_ids: vec![],
-                    expected_selection_version: None,
-                    client_request_id: Some(request_id.clone()),
-                };
-                Some(turns::start(tx, said)?.id)
-            }
-        };
-        let turn = turn_id.map(|id| tx.get::<Turn>(id)).transpose()?;
-        let waits = turn.is_some_and(|turn| turn.status == TurnStatus::Queued);
-        let status = if waits { Standing::Queued } else { Standing::Sent };
-        return Ok(Enqueued { request_id, status, turn_id, reason: None });
+    if sent.is_some() || thread.incognito || is_empty && turns::is_free(tx, thread_id)? {
+        say(tx, asked, sent)
+    } else {
+        wait(tx, asked, own, record)
     }
+}
+
+/// Makes a turn of a prompt, unless it is one already.
+fn say(tx: &mut Tx, asked: EnqueueParams, sent: Option<String>) -> Result<Enqueued> {
+    let EnqueueParams { thread_id, prompt, client_request_id: request_id } = asked;
+    let turn_id = match sent {
+        Some(made) => made.parse().ok(),
+        None => {
+            let said = StartParams {
+                thread_id,
+                prompt,
+                attachments: vec![],
+                attachment_ids: vec![],
+                expected_selection_version: None,
+                client_request_id: Some(request_id.clone()),
+            };
+            Some(turns::start(tx, said)?.id)
+        }
+    };
+    let turn = turn_id.map(|id| tx.get::<Turn>(id)).transpose()?;
+    let waits = turn.is_some_and(|turn| turn.status == TurnStatus::Queued);
+    let status = if waits { Standing::Queued } else { Standing::Sent };
+    Ok(Enqueued { request_id, status, turn_id, reason: None })
+}
+
+/// Puts a prompt last in the queue, unless it is there already.
+fn wait(tx: &mut Tx, asked: EnqueueParams, id: String, mut record: Record) -> Result<Enqueued> {
+    let EnqueueParams { prompt, client_request_id: request_id, .. } = asked;
     let before = record.value.clone();
     let value = record.value.get_or_insert(Value {
         input: Input::default(),
@@ -82,29 +91,26 @@ pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
         Some(item) if item.text != prompt => refuse!("clientRequestId was already used for different content"),
         Some(_) => {}
         None => {
-            let request = Request {
-                id: request_id.clone(),
-                choice: None,
-                queued_at: tx.now,
-                failed: None,
-                more: Default::default(),
-            };
             value.input.queued.push(Queued {
-                id: own,
+                id,
                 text: prompt,
                 attachments: vec![],
                 after_compaction: None,
                 choice: None,
-                request: Some(request),
+                request: Some(request(request_id.clone(), None, tx.now)),
                 more: Default::default(),
             });
             origin::mark(tx, before.as_ref(), value);
         }
     }
     let status = if value.input.paused { Standing::Held } else { Standing::Queued };
-    let first = value.input.queued.first().and_then(|first| first.request.as_ref()?.failed.clone());
+    let reason = value.input.queued.first().and_then(|first| first.request.as_ref()?.failed.clone());
     save(tx, &mut record)?;
-    Ok(Enqueued { request_id, status, turn_id: None, reason: first })
+    Ok(Enqueued { request_id, status, turn_id: None, reason })
+}
+
+fn request(id: String, choice: Option<Choice>, now: Time) -> Request {
+    Request { id, choice, queued_at: now, failed: None, more: Default::default() }
 }
 
 /// Whether a person wrote something here that waits, be it for that person.
@@ -266,7 +272,7 @@ fn begin(tx: &mut Tx, thread_id: ThreadId, typed: Typed, attachments: Vec<Attach
     Ok(thread_id)
 }
 
-fn choice(item: &Queued) -> Option<&Choice> {
+pub(super) fn choice(item: &Queued) -> Option<&Choice> {
     item.choice.as_ref().or_else(|| item.request.as_ref()?.choice.as_ref())
 }
 
@@ -293,13 +299,12 @@ fn is_with(first: &Queued, next: &Queued) -> bool {
 /// The first prompt stays, for a reason the person reads under it.
 fn blame(input: &mut Input, why: &str, now: Time) {
     let Some(first) = input.queued.first_mut() else { return };
-    let choice = first.choice.clone();
-    let new = Request { id: first.id.clone(), choice, queued_at: now, failed: None, more: Default::default() };
+    let new = request(first.id.clone(), first.choice.clone(), now);
     first.request.get_or_insert(new).failed = Some(why.into());
     input.paused = true;
 }
 
-fn hold(tx: &mut Tx, key: Key, why: &str) -> Result<()> {
+pub(super) fn hold(tx: &mut Tx, key: Key, why: &str) -> Result<()> {
     let now = tx.now;
     keep(tx, key, |input| blame(input, why, now))
 }
@@ -317,95 +322,6 @@ fn keep(tx: &mut Tx, key: Key, change: impl FnOnce(&mut Input)) -> Result<()> {
         _ => return Ok(()),
     }
     save(tx, &mut record)
-}
-
-/// Makes a conversation of a draft whose first prompt was sent, once this is true.
-pub fn launch(tx: &mut Tx, key: Key, sent: String) {
-    tx.then(move |app| launch_now(app, key, sent));
-}
-
-fn launch_now(app: &'static App, key: Key, sent: String) {
-    tokio::spawn(async move {
-        let Err(error) = open(app, &key, &sent).await else { return };
-        let why = error.problem().message;
-        if let Error::Internal(error) = error {
-            log!("draft {}: {error:?}", key.id);
-        }
-        // Another prompt may be first by now, which is on its own way.
-        let held = app.write(|tx| match head(find(tx, key.clone())?.value.as_ref()) {
-            Some(first) if first.id == sent => hold(tx, key, &why),
-            _ => Ok(()),
-        });
-        if let Err(error) = held {
-            log!("a draft could not be held: {error:?}");
-        }
-    });
-}
-
-async fn open(app: &'static App, key: &Key, sent: &str) -> Result<()> {
-    let record = app.read(|view| find(view, key.clone()))?;
-    let (Some(first), Some(value)) = (head(record.value.as_ref()), &record.value) else { return Ok(()) };
-    let Some(choice) = choice(first).or(value.choice.as_ref().and_then(Option::as_ref)).cloned() else {
-        refuse!("Choose an agent for this prompt, then send it again.");
-    };
-    // Nobody hears the answer: there is no such client.
-    let ctx = Ctx { app, caller: crate::Caller::Core, client: 0 };
-    let project = match value.draft.as_ref().and_then(|draft| draft.project_id) {
-        Some(project) => app.read(|view| view.get::<Project>(project))?,
-        None => in_background(move || projects::drafts(ctx)).await?,
-    };
-    if project.archived == Some(true) {
-        refuse!("{} is archived. Bring it back first.", project.name);
-    }
-    let asked = CreateParams {
-        project_id: project.id,
-        provider_id: choice.provider_id,
-        account_id: choice.account_id,
-        title: None,
-        cwd: None,
-        worktree: value.draft.as_ref().filter(|draft| draft.worktree).map(|_| NewWorktree::default()),
-        model: choice.model,
-        effort: choice.effort,
-        speed: choice.speed.flatten(),
-        permission_mode: Some(choice.permission_mode),
-        subscribe: false,
-        incognito: false,
-        context: None,
-    };
-    threads::create(ctx, asked, |tx, thread| hand_over(tx, key.clone(), sent, thread)).await.map(drop)
-}
-
-/// The prompts of a draft go to its conversation, and leave from there. The rest of it stays a draft.
-fn hand_over(tx: &mut Tx, draft: Key, sent: &str, thread: ThreadId) -> Result<()> {
-    let mut draft = find(tx, draft)?;
-    let Some(value) = draft.value.as_mut().filter(|value| head(Some(value)).is_some_and(|first| first.id == sent))
-    else {
-        refuse!("This draft was sent, or taken back, in the meantime.");
-    };
-    let queued = std::mem::take(&mut value.input.queued);
-    let input = Input { queued, ..Input::default() };
-    let moved = Value { input, draft: None, choice: value.choice.clone(), more: Default::default() };
-    if value.input.text.is_empty() && value.input.attachments.is_empty() {
-        draft.value = None;
-    }
-    let mut record = find(tx, key_of(thread))?;
-    record.value = Some(moved);
-    save(tx, &mut record)?;
-    save(tx, &mut draft)?;
-    leave(tx, thread)
-}
-
-/// Goes on with the drafts that were sent just before the last core stopped.
-pub fn start(app: &'static App) -> Result<()> {
-    let drafts =
-        app.read(|view| view.all("SELECT data FROM drafts WHERE id < 'inputs/'", [], |row| row.get::<_, String>(0)))?;
-    for draft in drafts {
-        let draft = serde_json::from_str::<Record>(&draft)?;
-        if let Some(first) = head(draft.value.as_ref()) {
-            launch_now(app, draft.key, first.id.clone());
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
