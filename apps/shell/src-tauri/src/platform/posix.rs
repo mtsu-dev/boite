@@ -17,9 +17,11 @@ pub(crate) fn prepare_command(command: &mut Command) {
         let path = std::path::PathBuf::from(directory);
         if !paths.contains(&path) { paths.push(path); }
     }
-    if let Ok(path) = std::env::join_paths(paths) { command.env("PATH", path); }
+    let path = std::env::join_paths(paths).ok();
+    if let Some(path) = &path { command.env("PATH", path); }
     if let Some(appdir) = std::env::var_os("APPDIR").filter(|_| std::env::var_os("APPIMAGE").is_some()) {
-        for (name, value) in appimage_scrub(std::path::Path::new(&appdir), std::env::var_os("XDG_DATA_DIRS")) {
+        let inherited = |name: &str| if name == "PATH" { path.clone() } else { std::env::var_os(name) };
+        for (name, value) in appimage_scrub(std::path::Path::new(&appdir), inherited) {
             match value { Some(value) => { command.env(name, value); } None => { command.env_remove(name); } }
         }
     }
@@ -36,24 +38,36 @@ fn drop_own_dmabuf(command: &mut Command, set_by_shell: bool) {
     if set_by_shell { command.env_remove("WEBKIT_DISABLE_DMABUF_RENDERER"); }
 }
 
-/// What the AppImage runtime and its GTK hook export for the shell's own
-/// WebKitGTK. The core would hand them to every agent, and a GTK program an
-/// agent starts (`xdg-open`, a browser, a GUI test) would load the bundle's
-/// modules and schemas against the system's libraries, from a mount that goes
-/// away with the AppImage.
-const APPIMAGE_ONLY: [&str; 14] = [
+/// What the AppImage runtime, its `AppRun` and its GTK hook export for the
+/// shell's own WebKitGTK. The core would hand them to every agent, and a GTK
+/// program an agent starts (`xdg-open`, a browser, a GUI test) would load the
+/// bundle's modules and schemas against the system's libraries, from a mount
+/// that goes away with the AppImage. `PYTHONHOME` alone stops every Python:
+/// it looks for its standard library in the mount, which has none.
+const APPIMAGE_ONLY: [&str; 16] = [
     "APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_DATA_PREFIX", "GTK_THEME", "GTK_EXE_PREFIX", "GTK_PATH",
     "GTK_IM_MODULE_FILE", "GDK_PIXBUF_MODULE_FILE", "GIO_MODULE_DIR", "GSETTINGS_SCHEMA_DIR", "GI_TYPELIB_PATH",
-    "LINUXDEPLOY",
+    "LINUXDEPLOY", "PYTHONHOME", "PYTHONDONTWRITEBYTECODE",
 ];
 
-/// The core's environment changes inside an AppImage: every variable above
-/// removed, and `XDG_DATA_DIRS` without the entries inside the mount.
-pub(crate) fn appimage_scrub(appdir: &std::path::Path, data_dirs: Option<std::ffi::OsString>) -> Vec<(&'static str, Option<std::ffi::OsString>)> {
+/// The lists `AppRun` puts the mount's own directories in front of. With its
+/// `LD_LIBRARY_PATH`, a system program loads the bundle's older libraries: a
+/// distribution's `node` then misses a symbol and never starts.
+const APPIMAGE_LISTS: [&str; 8] = [
+    "PATH", "LD_LIBRARY_PATH", "PYTHONPATH", "PERLLIB", "QT_PLUGIN_PATH", "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SYSTEM_PATH_1_0", "XDG_DATA_DIRS",
+];
+
+/// The core's environment changes inside an AppImage: every variable of
+/// `APPIMAGE_ONLY` removed, and each list without the entries inside the mount.
+/// `AppRun` leaves an empty entry where the user had set nothing, and the
+/// loader reads an empty one as the current directory: it goes too.
+pub(crate) fn appimage_scrub(appdir: &std::path::Path, inherited: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<(&'static str, Option<std::ffi::OsString>)> {
     let mut changes: Vec<_> = APPIMAGE_ONLY.iter().map(|name| (*name, None)).collect();
-    if let Some(dirs) = data_dirs {
-        let kept: Vec<_> = std::env::split_paths(&dirs).filter(|dir| !dir.starts_with(appdir)).collect();
-        changes.push(("XDG_DATA_DIRS", if kept.is_empty() { None } else { std::env::join_paths(kept).ok() }));
+    for name in APPIMAGE_LISTS {
+        let Some(list) = inherited(name) else { continue };
+        let kept: Vec<_> = std::env::split_paths(&list).filter(|dir| !dir.as_os_str().is_empty() && !dir.starts_with(appdir)).collect();
+        changes.push((name, if kept.is_empty() { None } else { std::env::join_paths(kept).ok() }));
     }
     changes
 }
@@ -77,16 +91,54 @@ pub(crate) fn foreground(window: &tauri::Window) -> bool {
 mod tests {
     use super::*;
 
+    /// What `AppRun` and its GTK hook export from the mount `m`, `own` being what the user's session had set.
+    fn exported_by_the_appimage(m: &str, own: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+        let own = |name: &str| own.iter().find(|(key, _)| *key == name).map_or("", |(_, value)| *value).to_owned();
+        let mut env: std::collections::HashMap<String, String> = [
+            ("APPDIR", m.to_owned()), ("APPIMAGE", "/home/user/Boite.AppImage".into()),
+            ("PYTHONHOME", format!("{m}/usr/")), ("PYTHONDONTWRITEBYTECODE", "1".into()),
+            ("GIO_MODULE_DIR", format!("{m}//usr/lib/gio/modules")), ("GTK_PATH", format!("{m}//usr/lib/gtk-3.0")),
+            ("GSETTINGS_SCHEMA_DIR", format!("{m}//usr/share/glib-2.0/schemas")),
+        ].map(|(name, value)| (name.to_owned(), value)).into();
+        for (name, inside) in [
+            ("PATH", ["usr/bin/", "usr/sbin/"]), ("LD_LIBRARY_PATH", ["usr/lib/", "usr/lib/x86_64-linux-gnu/"]),
+            ("PYTHONPATH", ["usr/share/pyshared/", "usr/share/pyshared/"]), ("PERLLIB", ["usr/share/perl5/", "usr/lib/perl5/"]),
+            ("QT_PLUGIN_PATH", ["usr/lib/qt4/plugins/", "usr/lib/qt5/plugins/"]), ("XDG_DATA_DIRS", ["usr/share", "usr/share/"]),
+            ("GST_PLUGIN_SYSTEM_PATH", ["usr/lib/gstreamer", "usr/lib/gstreamer"]), ("GST_PLUGIN_SYSTEM_PATH_1_0", ["usr/lib/gstreamer-1.0", "usr/lib/gstreamer-1.0"]),
+        ] {
+            // An unset variable leaves an empty entry at the end, as AppRun writes it.
+            env.insert(name.to_owned(), format!("{m}/{}:{m}/{}:{}", inside[0], inside[1], own(name)));
+        }
+        env
+    }
+
+    fn scrubbed(m: &str, mut env: std::collections::HashMap<String, String>) -> std::collections::HashMap<String, String> {
+        for (name, value) in appimage_scrub(std::path::Path::new(m), |name| env.get(name).map(std::ffi::OsString::from)) {
+            match value { Some(value) => { env.insert(name.to_owned(), value.into_string().unwrap()); } None => { env.remove(name); } }
+        }
+        env
+    }
+
     #[test]
-    fn agents_never_inherit_the_appimage_gtk_environment() {
-        let appdir = std::path::Path::new("/tmp/.mount_BoiteAb12");
-        let changes = appimage_scrub(appdir, Some("/tmp/.mount_BoiteAb12/usr/share:/usr/local/share:/usr/share".into()));
-        assert!(changes.contains(&("GIO_MODULE_DIR", None)));
-        assert!(changes.contains(&("APPIMAGE", None)));
-        assert!(changes.contains(&("XDG_DATA_DIRS", Some("/usr/local/share:/usr/share".into()))));
-        let only_bundle = appimage_scrub(appdir, Some("/tmp/.mount_BoiteAb12/usr/share".into()));
-        assert!(only_bundle.contains(&("XDG_DATA_DIRS", None)));
-        assert!(!appimage_scrub(appdir, None).iter().any(|(name, _)| *name == "XDG_DATA_DIRS"));
+    fn agents_never_inherit_the_appimage_environment() {
+        let m = "/tmp/.mount_BoiteAb12";
+        let left = scrubbed(m, exported_by_the_appimage(m, &[("PATH", "/usr/local/bin:/usr/bin")]));
+        // A system program would load the bundle's libraries, or a Python look for its own modules in the mount.
+        assert_eq!(left, [("PATH".to_owned(), "/usr/local/bin:/usr/bin".to_owned())].into());
+    }
+
+    #[test]
+    fn what_the_user_set_outlives_the_appimage_environment() {
+        let m = "/tmp/.mount_BoiteAb12";
+        let own = [
+            ("PATH", "/usr/bin"), ("LD_LIBRARY_PATH", "/opt/cuda/lib:/opt/oracle/lib"), ("PYTHONPATH", "/home/user/py"), ("PERLLIB", "/home/user/perl"),
+            ("QT_PLUGIN_PATH", "/opt/qt/plugins"), ("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
+            ("GST_PLUGIN_SYSTEM_PATH", "/opt/gst"), ("GST_PLUGIN_SYSTEM_PATH_1_0", "/opt/gst-1.0"),
+        ];
+        let left = scrubbed(m, exported_by_the_appimage(m, &own));
+        assert_eq!(left, own.map(|(name, value)| (name.to_owned(), value.to_owned())).into());
+        // Nothing to filter, nothing changed.
+        assert!(!appimage_scrub(std::path::Path::new(m), |_| None).iter().any(|(name, _)| APPIMAGE_LISTS.contains(name)));
     }
 
     #[test]
