@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { COMPACTION_FAILED, RpcErrorCode, type ComposerCursor, type ComposerRecord, type ComposerValue } from '@boite/contracts';
+import { COMPACTION_FAILED, RpcErrorCode, type ComposerChoice, type ComposerCursor, type ComposerRecord, type ComposerValue } from '@boite/contracts';
 import { echoThread, holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -828,6 +828,29 @@ test('a captured execution keeps its account, model and effort without changing 
   driver.finish();
   await waitFor(() => h.core.journal.listTurns(threadId).some(turn => turn.status === 'done'));
   expect(h.core.threads.require(threadId)).toMatchObject({ accountId: nextAccount.id, model: 'picker-model', effort: null, permissionMode: 'yolo' });
+});
+
+test('a queued prompt still runs on the conversation\'s own model once its agent stops listing it', async () => {
+  h = await startTestCore();
+  const a = await h.connect();
+  const { threadId, accountId } = await echoThread(h, a);
+  const provider = h.core.providers.require('echo');
+  provider.models = [{ id: 'former-model', name: 'Former', effort: { levels: [{ id: 'high', label: 'High' }] } }];
+  await a.call('threads.update', { threadId, model: 'former-model', effort: 'high' });
+  provider.models = [{ id: 'current-model', name: 'Current' }];
+  const driver = scripted();
+  const queue = (id: string, choice?: ComposerChoice) => a.call('composer.put', { section: 'inputs', id: threadId, expectedRevision: h.core.composer.storage.get('inputs', threadId).revision,
+    value: { input: { ...value().input, queued: [{ id, text: id, attachments: [], ...(choice ? { choice } : {}) }] } } });
+  await queue('own-model');
+  await waitFor(() => h.core.threads.runner.handles.has(threadId) || h.core.composer.storage.get('inputs', threadId).value?.input.paused === true);
+  expect(h.core.composer.storage.get('inputs', threadId).value?.input).toMatchObject({ queued: [], paused: false });
+  expect(driver.context().thread).toMatchObject({ model: 'former-model', effort: 'high' });
+  driver.finish();
+  await waitFor(() => !h.core.threads.isBusy(threadId));
+  // Another choice is a new one: a model the agent does not list is still refused.
+  await queue('other-model', { providerId: 'echo', accountId, model: 'unknown-model', effort: null, permissionMode: 'default' });
+  await waitFor(() => h.core.composer.storage.get('inputs', threadId).value?.input.paused === true);
+  expect(h.core.composer.storage.get('inputs', threadId).value?.input.queued[0]?.request?.failed).toBe('the provider does not offer this model');
 });
 
 test('server-admitted but never-started turns resume after restart while legacy turns stay held', async () => {

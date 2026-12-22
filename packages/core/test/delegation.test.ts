@@ -652,6 +652,23 @@ test('a conversation delegates to its own model with nothing configured, and no 
   finally { await restarted.close(); }
 });
 
+test('a conversation whose agent stopped listing its model still starts subagents and threads on it', async () => {
+  const runs = scripted(); const { h, owner, threadId } = await setup({ profiles: [] });
+  const provider = h.core.providers.require('echo');
+  provider.models = [{ id: 'former-model', name: 'Former', effort: { levels: [{ id: 'high', label: 'High' }] } }];
+  await owner.call('threads.update', { threadId, model: 'former-model', effort: 'high' });
+  provider.models = [{ id: 'current-model', name: 'Current' }];
+  const { thread: child } = await owner.call('delegation.spawn', { threadId, task: 'Inspect src/example.ts', requestId: 'child' });
+  const { thread: started } = await owner.call('agent.spawn', { threadId, project: h.core.threads.require(threadId).projectId!, prompt: 'Inspect src/example.ts', requestId: 'thread' });
+  for (const { id } of [child, started]) {
+    await waitFor(() => runs.has(id));
+    expect(runs.get(id)!.ctx.thread).toMatchObject({ model: 'former-model', effort: 'high' });
+  }
+  // Named, it is a new choice, refused like any model the agent does not list.
+  const { projectId, accountId } = h.core.threads.require(threadId);
+  expect(await thrown(owner.call('threads.create', { projectId: projectId!, providerId: 'echo', accountId, model: 'former-model' }))).toThrow('the provider does not offer this model');
+});
+
 test('archiving the parent stops its children and restart preserves the team while pausing spending', async () => {
   scripted(); const { h, owner, threadId, spawn, config } = await setup(); const child = await spawn();
   await owner.call('threads.archive', { threadId });

@@ -181,7 +181,8 @@ Another agent reads them as plain words.
 ## Limits
 
 - A model the account no longer offers is refused by name, including a
-  favorite.
+  favorite. A conversation already on it keeps it, and so do the
+  subagents it starts.
 - An ACP agent that refuses the model you picked fails the turn before it
   runs, rather than running on the old model.
 - Ultrathink is offered for Claude only.
