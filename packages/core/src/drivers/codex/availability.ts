@@ -38,7 +38,7 @@ const SPEND_LIMITS = new Set(['apiKeySpendLimitExceeded', 'projectSpendLimitExce
 export function codexRefusal(info: unknown, message: string | undefined, resetsAt: number | null, model: string | null = null): TurnRefusal | undefined {
   const code = errorCodeOf(info);
   if (code === 'serverOverloaded' || /\bSelected model is at capacity\b/i.test(message ?? '')) return { kind: 'capacity' };
-  // A gateway's `message` is its administrator's own words: a time in them is no reset.
+  // No time is read from a spend cap's `message`: a gateway's is its administrator's own words, and for the others Codex writes a fixed sentence.
   const spendLimit = code !== null && SPEND_LIMITS.has(code);
   const isLimit = spendLimit
     || code === 'usageLimitExceeded'
