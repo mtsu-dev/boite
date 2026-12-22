@@ -7,6 +7,7 @@ use api::{
     browser::{self, Action, Changed, Command as Act, CommandParams, Reply, Status, StatusParams},
     questions,
     threads::{Archive, ArchiveParams},
+    turns::Finished,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -241,6 +242,21 @@ async fn a_question_shows_the_page_it_is_about() {
     core.call::<questions::Skip>(open).await;
     let over = core.client.call::<questions::OpenPage>(&open).await.unwrap_err();
     assert!(over.message.contains("is not a pending question with a page"), "{}", over.message);
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_puts_a_page_before_the_eyes_of_a_person() {
+    let folder = Folder::new();
+    let Some(mut core) = start(&folder).await else { return };
+    let (site, thread) = (serve(), core.thread(&folder).await.id);
+    core.prompt(thread, &format!("/run boite browse {site}/form\n/run boite browse {site}/second")).await;
+    let shown = core.hear::<Changed>(|changed| changed.show && changed.tabs.len() == 2).await;
+    let titles: Vec<_> = shown.tabs.iter().map(|tab| (&*tab.title, tab.active)).collect();
+    assert_eq!((shown.thread_id, &titles[..]), (thread, &[("Form", false), ("Second", true)][..]));
+    core.hear::<Finished>(|_| true).await;
+    let said = core.last_words(thread).await;
+    assert_eq!(said.matches("shown: yes").count(), 2, "{said}");
     core.stop().await;
 }
 

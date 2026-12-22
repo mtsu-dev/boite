@@ -111,19 +111,15 @@ async fn an_agent_opens_the_panel_of_its_conversation() {
     fs::write(folder.path().join("project/notes.txt"), "one\ntwo\n").unwrap();
     let mut core = Core::start(&folder).await;
     let thread = core.thread(&folder).await.id;
-    let lines = ["show notes.txt:2", "browse http://localhost:3000/", "open tasks", "show gone.txt", "browse ftp://x"];
+    let lines = ["show notes.txt:2", "open tasks", "show gone.txt", "browse ftp://x"];
     core.prompt(thread, &lines.map(|line| format!("/run boite {line}")).join("\n")).await;
-    for wanted in [
-        Surface::File { path: "notes.txt".into(), line: Some(2) },
-        Surface::Browser { url: "http://localhost:3000/".into(), artifact: None },
-        Surface::Tasks,
-    ] {
+    for wanted in [Surface::File { path: "notes.txt".into(), line: Some(2) }, Surface::Tasks] {
         let asked = core.hear::<Requested>(|_| true).await;
         assert_eq!((asked.thread_id, asked.surface), (thread, wanted));
     }
     core.hear::<api::turns::Finished>(|_| true).await;
     let said = core.last_words(thread).await;
-    assert_eq!((said.matches("shown: yes").count(), said.matches("error: ").count()), (3, 2), "{said}");
+    assert_eq!((said.matches("shown: yes").count(), said.matches("error: ").count()), (2, 2), "{said}");
 
     let shown = core.call::<panel::Reveal>(params(json!({ "target": { "kind": "thread", "threadId": thread } }))).await;
     assert_eq!(shown.delivered, 1);
