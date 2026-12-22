@@ -38,11 +38,11 @@ pub struct Store {
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         // A commit survives a crash of the core without waiting for the disk. A power cut can lose the last ones,
-        // never tear the file.
+        // never tear the file. After a burst the log gives its room back, as the next start reads all of it.
         let writer = Db::open(
             path,
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 0;
-             PRAGMA foreign_keys = ON; PRAGMA cache_size = -4000;",
+             PRAGMA journal_size_limit = 16777216; PRAGMA foreign_keys = ON; PRAGMA cache_size = -4000;",
         )?;
         migrate(&writer)?;
         let (wrote, written) = mpsc::sync_channel(1);
