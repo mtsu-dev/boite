@@ -22,7 +22,7 @@ use crate::{
     turns,
 };
 use api::{
-    MochiId, Time, TurnId,
+    MochiId, ThreadId, Time, TurnId,
     mochis::{Pass as Shown, PassStatus},
     turns::{Operation, Turn, TurnStatus},
 };
