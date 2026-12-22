@@ -95,7 +95,7 @@ enum Ask {
 struct Saved {
     #[serde(flatten)]
     terminal: Terminal,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "api::none")]
     thread_id: Option<ThreadId>,
     child: ChildId,
     shell: Shell,

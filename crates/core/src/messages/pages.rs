@@ -1,6 +1,6 @@
 //! The pages of a conversation: a run of its messages, as many as fit.
 
-use super::{seq, texts};
+use super::{seq, stored};
 use crate::{
     error::Result,
     hub::{Live, Running},
@@ -140,7 +140,7 @@ fn around(mut older: Vec<Row>, mut newer: Vec<Row>, most: usize, bytes: usize) -
 
 /// A message as a page shows it: what the journal has, under what is still being written.
 fn shown(db: &Db, running: Option<&Running>, seq: i64, id: MessageId, data: String) -> Result<Json<Message>> {
-    let mut parts = texts(db, seq)?;
+    let mut parts = stored(db, seq)?;
     for (index, part) in running.into_iter().flat_map(|running| running.parts_of(id)) {
         let part = Json::new(part).text().to_string();
         match parts.get_mut(index) {

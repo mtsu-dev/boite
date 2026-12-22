@@ -1,6 +1,6 @@
 //! What the agents spent: tokens, and what these cost at the public prices.
 
-use crate::{DEVICE, ProjectId, ThreadId, Time, TurnId, call::methods, none, threads::given, turns::Usage};
+use crate::{DEVICE, ProjectId, ThreadId, Time, TurnId, call::methods, none, rules::given, turns::Usage};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -40,7 +40,7 @@ pub struct HistoryParams {
     #[serde(default, skip_serializing_if = "none")]
     pub provider_id: Option<String>,
     /// `null` is for the conversations that belong to no project.
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub project_id: Option<Option<ProjectId>>,
 }
 

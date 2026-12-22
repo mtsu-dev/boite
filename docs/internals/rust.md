@@ -25,7 +25,7 @@ bun bench/cores.ts <core> <core>   # two cores at the same work, side by side
 
 | Crate | What it holds |
 | --- | --- |
-| `api` | What crosses the wire: ids, records, methods and events, one file a domain |
+| `api` | What crosses the wire: ids, records, methods and events, one file a domain, with a folder beside it for the records of a large one |
 | `agents` | One codec for each agent protocol: lines in, events out. No process, no file, no clock |
 | `host` | The process that owns the agents, so that they outlive the core, and the client that talks to it |
 | `browser` | A Chrome of its own: finds it, starts it, acts in its tabs and shows them. It knows nothing of Boite |
@@ -662,7 +662,8 @@ programs of the person. `boite desktop` gives a conversation a screen of its own
 
 ## Adding something
 
-- **A method**: declare it in `api/src/<domain>.rs`, write its function in
+- **A method**: declare it in `api/src/<domain>.rs`, never in the folder beside
+  it, which the test of the contract does not read. Write its function in
   `core/src/<domain>.rs`, register it in the `routes` of that file. Remove its
   line from `stub.rs`. Say who may call it, as `packages/contracts/src/access.ts`
   does.
