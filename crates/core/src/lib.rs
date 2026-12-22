@@ -14,6 +14,7 @@ mod hub;
 mod messages;
 mod projects;
 mod providers;
+mod resources;
 mod router;
 mod search;
 pub mod server;
@@ -22,6 +23,7 @@ mod snooze;
 mod store;
 mod stub;
 mod tasks;
+mod terminals;
 mod threads;
 mod timers;
 mod turns;
@@ -51,6 +53,7 @@ pub struct App {
     sessions: Mutex<Sessions>,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
+    terminals: terminals::Terminals,
 }
 
 impl App {
@@ -68,9 +71,12 @@ impl App {
             providers: Providers::load(program),
             sessions: Mutex::default(),
             timers: Notify::new(),
+            terminals: terminals::Terminals::default(),
         }));
         app.write(accounts::seed).map_err(error::Error::into_anyhow)?;
+        let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        resources::start(app);
         timers::start(app).map_err(error::Error::into_anyhow)?;
         Ok(app)
     }
@@ -84,9 +90,11 @@ fn routes() -> Routes {
     messages::routes(&mut routes);
     projects::routes(&mut routes);
     providers::routes(&mut routes);
+    resources::routes(&mut routes);
     search::routes(&mut routes);
     settings::routes(&mut routes);
     tasks::routes(&mut routes);
+    terminals::routes(&mut routes);
     threads::routes(&mut routes);
     turns::routes(&mut routes);
     routes

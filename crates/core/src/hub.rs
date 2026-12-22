@@ -21,7 +21,7 @@ use std::{
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 /// A client that lets this much pile up is not keeping up. It is disconnected, and starts over from an answer.
 const BEHIND: usize = 32 << 20;
@@ -42,6 +42,8 @@ pub struct State {
     live: Arc<Live>,
     clients: HashMap<ClientId, Client>,
     joined: ClientId,
+    /// Rung when a client joins and when something live changes, for whoever has work only then.
+    pub stirred: Arc<Notify>,
 }
 
 struct Client {
@@ -64,6 +66,7 @@ impl State {
 
     /// Views keep what they saw: only what one of them still holds is copied.
     pub fn live_mut(&mut self) -> &mut Live {
+        self.stirred.notify_one();
         Arc::make_mut(&mut self.live)
     }
 
@@ -101,9 +104,14 @@ impl State {
         let (items, rest) = mpsc::unbounded_channel();
         let waiting = Arc::<AtomicUsize>::default();
         self.joined += 1;
+        self.stirred.notify_one();
         let outbox = Outbox { items, waiting: waiting.clone() };
         self.clients.insert(self.joined, Client { caller, outbox, watched });
         (self.joined, Outgoing { items: rest, slot: None, waiting })
+    }
+
+    pub fn has_clients(&self) -> bool {
+        !self.clients.is_empty()
     }
 
     pub fn leave(&mut self, client: ClientId) {

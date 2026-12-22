@@ -1,0 +1,57 @@
+//! The machine as a whole.
+
+use super::line;
+use crate::machine::{Disk, Memory, Times};
+use std::{collections::BTreeMap, fs};
+
+/// What the system calls itself.
+pub fn label() -> Option<String> {
+    Some(line(&fs::read_to_string("/etc/os-release").ok()?, "PRETTY_NAME=")?.trim_matches('"').into())
+}
+
+pub fn processor() -> Option<String> {
+    let text = fs::read_to_string("/proc/cpuinfo").ok()?;
+    Some(line(&text, "model name")?.trim_start_matches([':', ' ']).into())
+}
+
+pub fn times() -> Option<Times> {
+    let text = fs::read_to_string("/proc/stat").ok()?;
+    // User, nice, system, idle, waiting for a disk, and what is done for the devices. Guests are counted in user.
+    let ticks: Vec<u64> = line(&text, "cpu ")?.split(' ').take(8).filter_map(|ticks| ticks.parse().ok()).collect();
+    Some(Times { idle: ticks.get(3)? + ticks.get(4)?, total: ticks.iter().sum() })
+}
+
+pub fn memory() -> Option<Memory> {
+    let text = fs::read_to_string("/proc/meminfo").ok()?;
+    let bytes = |name| Some(line(&text, name)?.trim_end_matches("kB").trim().parse::<u64>().ok()? << 10);
+    Some(Memory { total: bytes("MemTotal:")?, available: bytes("MemAvailable:") })
+}
+
+/// One a device, at the shortest of the places where it is mounted.
+pub fn disks() -> Vec<Disk> {
+    const KEPT: [&str; 13] = [
+        "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "bcachefs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk",
+    ];
+    let mounts = fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    let mut places = BTreeMap::<&str, String>::new();
+    for mount in mounts.lines() {
+        let mut fields = mount.split(' ');
+        let (Some(device), Some(place), Some(kind)) = (fields.next(), fields.next(), fields.next()) else { continue };
+        let place = place.replace("\\040", " ");
+        if KEPT.contains(&kind) && !place.starts_with("/boot") && !place.starts_with("/snap/") {
+            let known = places.entry(device).or_insert_with(|| place.clone());
+            if place.len() < known.len() {
+                *known = place;
+            }
+        }
+    }
+    let mut disks: Vec<_> = places.into_values().filter_map(disk).collect();
+    disks.sort_by(|a, b| a.name.cmp(&b.name));
+    disks
+}
+
+fn disk(name: String) -> Option<Disk> {
+    let found = rustix::fs::statvfs(&name).ok()?;
+    let disk = Disk { total: found.f_blocks * found.f_frsize, free: found.f_bavail * found.f_frsize, name };
+    (disk.total > 0).then_some(disk)
+}

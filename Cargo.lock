@@ -129,6 +129,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "windows-sys",
 ]
 
 [[package]]

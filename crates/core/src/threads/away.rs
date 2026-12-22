@@ -9,6 +9,7 @@ use crate::{
     messages,
     settings::settings,
     store::{Tx, View},
+    terminals,
     timers::{self, Timer},
     turns,
 };
@@ -33,6 +34,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             }
             turns::stop_all(tx, id)?;
             turns::review(tx, id);
+            terminals::close_all(tx, id);
         }
     }
     let now = tx.now;
@@ -61,6 +63,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     let now = tx.now;
     for id in family(tx, root)? {
         turns::cut(tx, id)?;
+        terminals::close_all(tx, id);
         // Or it would leave again the moment it comes back.
         let thread = Thread { done_at: None, snoozed_until: None, ..tx.get(id)? };
         let sql = "INSERT INTO trash (id, data, root, at) VALUES (?1, ?2, ?3, ?4)";

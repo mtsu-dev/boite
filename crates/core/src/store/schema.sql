@@ -109,6 +109,14 @@ CREATE TABLE runs (
   data TEXT NOT NULL
 );
 
+-- The shells that run, and what the next core needs to take them back.
+CREATE TABLE terminals (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT AS (data ->> 'threadId')
+);
+CREATE INDEX terminals_thread ON terminals (thread);
+
 -- What the core has to tell an agent. A row leaves with the change that hands it over.
 CREATE TABLE commands (
   seq    INTEGER PRIMARY KEY,

@@ -1,0 +1,213 @@
+//! One command a person runs from the composer, with no terminal. What it printed becomes a message.
+
+use super::{place, shell};
+use crate::{
+    App,
+    error::{Error, Result, log, refuse},
+    messages,
+    router::Routes,
+    store::Tx,
+};
+use api::{
+    MessageId, ThreadId, Time, TurnId,
+    messages::{Completed, Head, MessageState, Part, Role, Tool, ToolStatus, UserRun},
+    terminals::{Run, RunAnswer, RunParams, RunStop, RunStopAnswer, RunStopParams, ShellKind},
+};
+use host::{Child, Host, Output, Spec};
+use parking_lot::Mutex;
+use serde_json::json;
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::{sync::Notify, time::sleep};
+
+const LONGEST: usize = 8 << 10;
+const MOST: usize = 4;
+const PATIENCE: Duration = Duration::from_secs(600);
+/// What is kept of what a command printed, from its end.
+const KEPT: usize = 64 << 10;
+
+/// The commands that run, by their id, and what stops each.
+#[derive(Default)]
+pub struct Runs(Mutex<HashMap<String, (ThreadId, Arc<Notify>)>>);
+
+impl Runs {
+    pub fn stop_all(&self, thread: ThreadId) {
+        self.0.lock().values().filter(|(of, _)| *of == thread).for_each(|(_, stop)| stop.notify_one());
+    }
+}
+
+/// How a command went.
+#[derive(Default)]
+struct Outcome {
+    printed: Vec<u8>,
+    omitted: u64,
+    exit_code: Option<i32>,
+    stopped: Option<&'static str>,
+}
+
+pub fn routes(routes: &mut Routes) {
+    routes.write::<Run>(run);
+    routes.write::<RunStop>(|tx, RunStopParams { thread_id, run_id }| {
+        let runs = tx.app.terminals.runs.0.lock();
+        let run = runs.get(&run_id).filter(|(thread, _)| *thread == thread_id);
+        run.inspect(|(_, stop)| stop.notify_one());
+        Ok(RunStopAnswer { stopped: run.is_some() })
+    });
+}
+
+fn run(tx: &mut Tx, RunParams { thread_id, command }: RunParams) -> Result<RunAnswer> {
+    let command = command.trim().to_string();
+    if command.is_empty() || command.len() > LONGEST || command.contains('\0') {
+        return Err(Error::Invalid(format!("a command has 1 to {LONGEST} bytes, and no NUL")));
+    }
+    let cwd = place(tx, thread_id)?;
+    let last = "SELECT id FROM turns WHERE thread = ?1 ORDER BY rowid DESC LIMIT 1";
+    let Some(turn) = tx.one::<TurnId>(last, [thread_id])? else {
+        refuse!("Send a first message before you run a command here.");
+    };
+    let message_id = MessageId::new();
+    let run_id = format!("run-{message_id}");
+    let stop = Arc::new(Notify::new());
+    {
+        let mut runs = tx.app.terminals.runs.0.lock();
+        if runs.values().filter(|(thread, _)| *thread == thread_id).count() >= MOST {
+            refuse!("{MOST} commands already run in this conversation. Stop one first.");
+        }
+        runs.insert(run_id.clone(), (thread_id, stop.clone()));
+    }
+    let id = run_id.clone();
+    let spec = Spec { cwd, ..spec(&command) };
+    tx.then(move |app| {
+        tokio::spawn(async move {
+            let started = Time::now();
+            let outcome = follow(app, spec, &stop).await;
+            app.terminals.runs.0.lock().remove(&id);
+            let head = Head {
+                id: message_id,
+                thread_id,
+                turn_id: turn,
+                role: Role::System,
+                state: MessageState::Complete,
+                created_at: started,
+            };
+            if let Err(error) = app.write(|tx| tell(tx, head, command, outcome)) {
+                log!("{thread_id}: what a command printed is lost: {error:?}");
+            }
+        });
+    });
+    Ok(RunAnswer { run_id, message_id })
+}
+
+fn spec(command: &str) -> Spec {
+    let (program, mut args, _, kind) = shell::found();
+    let before: &[&str] = match kind {
+        ShellKind::Posix => &["-c"],
+        ShellKind::Powershell => &["-NonInteractive", "-Command"],
+        ShellKind::Cmd => &["/d", "/s", "/c"],
+    };
+    args.extend(before.iter().copied().chain([command]).map(String::from));
+    Spec { program: program.to_string_lossy().into_owned(), args, ..Spec::default() }
+}
+
+async fn follow(app: &App, spec: Spec, stop: &Notify) -> Outcome {
+    let mut outcome = Outcome::default();
+    let mut child: Child = match Host::new_child() {
+        Ok(id) => app.host.spawn(id, spec),
+        Err(error) => return Outcome { printed: error.to_string().into(), ..outcome },
+    };
+    child.close_input();
+    let late = sleep(PATIENCE);
+    tokio::pin!(late);
+    loop {
+        tokio::select! {
+            output = child.next() => match output {
+                Output::Started { .. } => {}
+                Output::Wrote { at, bytes, .. } => {
+                    outcome.keep(&bytes);
+                    child.ack(at + bytes.len() as u64);
+                }
+                Output::Errors(bytes) => outcome.keep(&bytes),
+                Output::Exited(exit) => {
+                    outcome.exit_code = exit.code.filter(|_| outcome.stopped.is_none());
+                    return outcome;
+                }
+                Output::Lost(why) => {
+                    outcome.keep(why.as_bytes());
+                    return outcome;
+                }
+            },
+            () = stop.notified(), if outcome.stopped.is_none() => {
+                outcome.stopped = Some("user");
+                child.kill(Duration::from_secs(2));
+            }
+            () = &mut late, if outcome.stopped.is_none() => {
+                outcome.stopped = Some("timeout");
+                child.kill(Duration::from_secs(2));
+            }
+        }
+    }
+}
+
+impl Outcome {
+    fn keep(&mut self, bytes: &[u8]) {
+        self.printed.extend_from_slice(bytes);
+        let over = self.printed.len().saturating_sub(KEPT);
+        self.printed.drain(..over);
+        self.omitted += over as u64;
+    }
+}
+
+fn tell(tx: &mut Tx, head: Head, command: String, outcome: Outcome) -> Result<()> {
+    let tool = Tool {
+        tool_id: format!("user-{}", head.id),
+        name: "Bash".into(),
+        input: json!({ "command": command }),
+        output: Some(plain(&String::from_utf8_lossy(&outcome.printed))),
+        status: if outcome.exit_code == Some(0) { ToolStatus::Done } else { ToolStatus::Error },
+        exit_code: outcome.exit_code,
+        started_at: Some(head.created_at),
+        finished_at: Some(tx.now),
+        user_run: Some(UserRun {
+            stopped: outcome.stopped.map(String::from),
+            omitted: Some(outcome.omitted).filter(|omitted| *omitted > 0),
+        }),
+        ..Tool::default()
+    };
+    let completed = Completed { thread_id: head.thread_id, message_id: head.id, state: head.state };
+    messages::add(tx, head, &[Part::Tool(tool)])?;
+    tx.emit(&completed);
+    Ok(())
+}
+
+/// The text a terminal would be left with: no colours, and of a line that was written over, the last version.
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        match c {
+            '\x1b' => match rest.next() {
+                Some('[') => drop(rest.find(|c| ('@'..='~').contains(c))),
+                // A title ends with a bell, or with an escape and a backslash.
+                Some(']') if rest.find(|c| matches!(c, '\x07' | '\x1b')) == Some('\x1b') => drop(rest.next()),
+                _ => {}
+            },
+            '\r' if rest.peek().is_some_and(|next| !matches!(next, '\n' | '\r')) => {
+                out.truncate(out.rfind('\n').map_or(0, |end| end + 1));
+            }
+            '\r' => {}
+            '\n' | '\t' => out.push(c),
+            _ if c.is_control() => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_terminal_would_show() {
+        assert_eq!(plain("\x1b[1;32mok\x1b[0m\r\n10%\r20%\r\r\nend\x1b]0;title\x1b\\."), "ok\n20%\nend.");
+    }
+}

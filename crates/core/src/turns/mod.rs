@@ -15,6 +15,7 @@ pub use alone::wake;
 pub use compact::due as compact_if_full;
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_limits};
+pub use run::Run;
 pub use session::{Sessions, cut, review};
 
 use crate::{

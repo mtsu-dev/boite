@@ -1,0 +1,76 @@
+//! What macOS has instead of `/proc`: only the group. A process that leaves it is lost, and nothing is measured.
+
+use super::Usage;
+use rustix::process::{Pid, Signal, kill_process_group};
+use std::{future::pending, io};
+use tokio::process::{Child, Command};
+
+pub struct Table;
+
+impl Table {
+    pub fn read() -> Self {
+        Self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Family(Pid);
+
+impl Family {
+    pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
+        let child = command.spawn()?;
+        let leader = child.id().and_then(|pid| Pid::from_raw(pid as i32)).ok_or(io::ErrorKind::NotFound)?;
+        Ok((child, Self(leader)))
+    }
+
+    pub fn signal(&self, signal: Signal) {
+        let _ = kill_process_group(self.0, signal);
+    }
+
+    pub fn end(&self) {
+        self.signal(Signal::KILL);
+    }
+
+    pub fn usage(&self, _table: &Table) -> Option<Usage> {
+        None
+    }
+}
+
+/// The system takes them.
+pub struct Orphans;
+
+impl Orphans {
+    pub fn adopt() -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    pub async fn ended(&mut self) {
+        pending().await
+    }
+
+    pub fn bury(&self, _ours: &[u32]) {}
+}
+
+pub mod machine {
+    use crate::machine::{Disk, Memory, Times};
+
+    pub fn label() -> Option<String> {
+        Some("macOS".into())
+    }
+
+    pub fn processor() -> Option<String> {
+        None
+    }
+
+    pub fn times() -> Option<Times> {
+        None
+    }
+
+    pub fn memory() -> Option<Memory> {
+        None
+    }
+
+    pub fn disks() -> Vec<Disk> {
+        vec![]
+    }
+}

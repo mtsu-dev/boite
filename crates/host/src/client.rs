@@ -4,13 +4,13 @@
 //! children with it, and the next child to start gets another one.
 
 use crate::{
-    frame::{self, ChildId, Exit, News, Order, Spec, Status, VERSION},
+    frame::{self, ChildId, Exit, Measure, News, Order, Size, Spec, Status, VERSION},
     os,
 };
 use anyhow::{Context, Error, Result, anyhow, bail};
 use bytes::Bytes;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     future::pending,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -18,7 +18,10 @@ use std::{
 };
 use tokio::{
     io::AsyncRead,
-    sync::mpsc::{self, error::TryRecvError},
+    sync::{
+        mpsc::{self, error::TryRecvError},
+        oneshot,
+    },
 };
 
 /// An order, with its body.
@@ -31,9 +34,17 @@ pub struct Host {
     children: Children,
 }
 
-/// The children the core follows, each with who hears it.
+/// Who waits for the news of the host.
 #[derive(Clone, Default)]
-struct Children(Arc<Mutex<HashMap<ChildId, mpsc::UnboundedSender<Output>>>>);
+struct Children(Arc<Mutex<Hearers>>);
+
+#[derive(Default)]
+struct Hearers {
+    /// The children the core follows, each with who hears it.
+    children: HashMap<ChildId, mpsc::UnboundedSender<Output>>,
+    /// Who asked for a measure, in the order they did.
+    measures: VecDeque<oneshot::Sender<Vec<Measure>>>,
+}
 
 /// What a child says. The last thing is always how it ended.
 #[derive(Debug)]
@@ -81,6 +92,24 @@ impl Host {
         getrandom::u64().map_err(|error| anyhow!("no randomness: {error}"))
     }
 
+    /// What each child that runs uses, with everything it started. Empty when the host is away.
+    pub async fn measure(&self) -> Vec<Measure> {
+        let (asks, measured) = oneshot::channel();
+        {
+            // Held while the order leaves, for the answers come in the order of the questions.
+            let mut hearers = self.children.lock();
+            if self.orders.send((Order::Measure, Bytes::new())).is_ok() {
+                hearers.measures.push_back(asks);
+            }
+        }
+        measured.await.unwrap_or_default()
+    }
+
+    /// Ends a child and everything it started: politely, then by force after `grace`.
+    pub fn kill(&self, child: ChildId, grace: Duration) {
+        let _ = self.orders.send((Order::Kill { child, grace: grace.as_millis() as u64 }, Bytes::new()));
+    }
+
     /// Ends a child nobody follows any more.
     pub fn discard(&self, id: ChildId) {
         for said in discard(id) {
@@ -97,11 +126,11 @@ impl Host {
     /// Follows a child from `order` on. Both happen under one lock: a link that ends knows of the two or of none.
     fn follow(&self, id: ChildId, sent: u64, order: Order) -> Child {
         let (news, output) = mpsc::unbounded_channel();
-        let mut children = self.children.lock();
+        let mut hearers = self.children.lock();
         if self.orders.send((order, Bytes::new())).is_ok() {
-            children.insert(id, news);
+            hearers.children.insert(id, news);
         }
-        drop(children);
+        drop(hearers);
         Child { id, sent, host: self.clone(), output }
     }
 }
@@ -111,7 +140,7 @@ fn discard(child: ChildId) -> [Said; 2] {
 }
 
 impl Children {
-    fn lock(&self) -> MutexGuard<'_, HashMap<ChildId, mpsc::UnboundedSender<Output>>> {
+    fn lock(&self) -> MutexGuard<'_, Hearers> {
         self.0.lock().expect("no panic while held")
     }
 
@@ -126,11 +155,17 @@ impl Children {
                 }
                 Ok(Some((News::Errors { child }, bytes))) => (child, Output::Errors(bytes)),
                 Ok(Some((News::Exited { child, exit }, _))) => (child, Output::Exited(exit)),
+                Ok(Some((News::Measured { children }, _))) => {
+                    if let Some(asked) = self.lock().measures.pop_front() {
+                        let _ = asked.send(children);
+                    }
+                    continue;
+                }
                 Ok(Some((News::Hello { .. }, _))) => continue,
                 Ok(None) => return anyhow!("the host ended"),
                 Err(error) => return error.context("the host cannot be understood"),
             };
-            if let Some(to) = self.lock().get(&child) {
+            if let Some(to) = self.lock().children.get(&child) {
                 let _ = to.send(output);
             }
         }
@@ -190,7 +225,7 @@ impl Link {
     /// The host is gone, its children with it, and whatever they had yet to be told. Says whether that is for good.
     fn lose(&mut self, why: &str) -> bool {
         // Under this lock no child starts in between.
-        let mut children = self.children.lock();
+        let mut hearers = self.children.lock();
         loop {
             match self.outbox.try_recv() {
                 Ok((Order::Stop, _)) | Err(TryRecvError::Disconnected) => {
@@ -204,7 +239,8 @@ impl Link {
         if self.stopped {
             self.outbox.close();
         }
-        for (_, child) in children.drain() {
+        hearers.measures.clear();
+        for (_, child) in hearers.children.drain() {
             let _ = child.send(Output::Lost(why.into()));
         }
         self.stopped
@@ -219,6 +255,7 @@ impl Link {
                     self.stopped = true;
                     bail!("the host has ended");
                 }
+                Some((Order::Measure, _)) => self.children.lock().measures.clear(),
                 // For a child that went with its host.
                 Some(_) => {}
             }
@@ -304,12 +341,16 @@ impl Child {
     }
 
     pub fn kill(&self, grace: Duration) {
-        self.order(Order::Kill { child: self.id, grace: grace.as_millis() as u64 }, Bytes::new());
+        self.host.kill(self.id, grace);
+    }
+
+    pub fn resize(&self, size: Size) {
+        self.order(Order::Resize { child: self.id, size }, Bytes::new());
     }
 
     /// Its end is known and saved.
     pub fn forget(self) {
-        self.host.children.lock().remove(&self.id);
+        self.host.children.lock().children.remove(&self.id);
         self.order(Order::Forget { child: self.id }, Bytes::new());
     }
 

@@ -1,5 +1,6 @@
 //! Short commands: `git status` and the like, run by whoever needs the answer.
 
+use crate::os::Group;
 use anyhow::{Context, Result, bail};
 use std::{
     env,
@@ -35,11 +36,13 @@ pub fn locate(name: &str) -> Option<PathBuf> {
 pub async fn command(cwd: &Path, program: &str, args: &[&str], limit: Duration) -> Result<Finished> {
     let mut command = Command::new(program);
     command.args(args).current_dir(cwd).stdin(Stdio::null()).kill_on_drop(true);
-    crate::os::own_group(&mut command);
-    let output = tokio::time::timeout(limit, command.output())
-        .await
-        .with_context(|| format!("{program} was still running after {} s", limit.as_secs()))?
-        .with_context(|| format!("could not run {program}"))?;
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (child, group) = Group::spawn(&mut command).with_context(|| format!("could not run {program}"))?;
+    let Ok(output) = tokio::time::timeout(limit, child.wait_with_output()).await else {
+        group.end();
+        bail!("{program} was still running after {} s", limit.as_secs());
+    };
+    let output = output?;
     Ok(Finished {
         ok: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

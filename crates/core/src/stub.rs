@@ -51,10 +51,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("projects.categories", "[]"),
     ("providers.updates", "[]"),
     ("quotas.list", "[]"),
-    (
-        "resources.memoryStatus",
-        r#"{"state":"ok","agentBytes":0,"availableBytes":0,"limits":{"budgetMb":0,"threadMemoryCapMb":0,"memoryReserveMb":0}}"#,
-    ),
     ("secrets.held", r#"{"held":[]}"#),
     ("secrets.pending", "[]"),
     ("sharedProjects.list", "[]"),

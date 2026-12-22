@@ -34,6 +34,8 @@ pub enum Audience {
     Everyone,
     /// The clients that have this conversation open.
     Watchers(ThreadId),
+    /// The clients that have this terminal open.
+    Terminal(crate::terminals::TerminalId),
 }
 
 /// Declares the methods of a domain: `Name = "wire.name" (Params) -> Answer, CALLERS;`

@@ -261,6 +261,7 @@ impl Agent {
                 args: launch.args,
                 env: [env, launch.env].concat(),
                 cwd: session.cwd.clone(),
+                ..Spec::default()
             };
             let run = Run::new(&tx.get(thread)?, Host::new_child()?, protocol, session, codec.save());
             // The journal knows the process before there is one, so no core can lose sight of it.

@@ -1,0 +1,326 @@
+//! The shells a person opens beside a conversation. Each is a child of the host, so it outlives this core, and a task
+//! here that passes on what it prints.
+
+mod run;
+mod shell;
+
+use crate::{
+    App,
+    error::{Error, Result, refuse},
+    hub::ClientId,
+    router::{Ctx, Routes},
+    store::{Row, Tx, View},
+};
+use api::{
+    Audience, DONE, Done, ThreadId,
+    terminals::{
+        Close, Exited, History, HistoryAnswer, List, ListParams, Open, OpenParams, Printed, Resize, Shell, Terminal,
+        TerminalId, TerminalParams, TerminalState, WindowsPty, Write,
+    },
+    threads::Thread,
+};
+use host::{Child, ChildId, Host, Output, Size, Spec, Status};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, mem, path::Path, time::Duration};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    time::{Instant, sleep_until, timeout},
+};
+
+/// What is kept of what a shell printed, here and in the host, for whoever attaches next.
+const KEPT: usize = 256 << 10;
+/// A shell that prints a lot is passed on this often.
+const PACE: Duration = Duration::from_millis(16);
+/// A shell says where its history is when it starts, or never.
+const SOON: u64 = 64 << 10;
+
+pub fn routes(routes: &mut Routes) {
+    routes.read::<List>(list);
+    routes.open::<Open>(open, |view, asked| state(view, named(&asked)?));
+    // In no change of the journal: whoever holds the list of shells may be waiting for one.
+    routes.open::<Write>(|app, _, asked| app.terminals.ask(asked.id, Ask::Write(asked.data.clone())), |_, _| Ok(DONE));
+    routes.open::<Resize>(
+        |app, _, asked| app.terminals.ask(asked.id, Ask::Resize(size(asked.cols, asked.rows)?)),
+        |_, _| Ok(DONE),
+    );
+    routes.call::<Close, _>(close);
+    routes.call::<History, _>(history);
+    run::routes(routes);
+}
+
+/// What runs now.
+#[derive(Default)]
+pub struct Terminals {
+    shells: Mutex<HashMap<TerminalId, Running>>,
+    runs: run::Runs,
+}
+
+struct Running {
+    asks: UnboundedSender<Ask>,
+    /// The end of what it printed, and how much that was in all.
+    screen: String,
+    printed: u64,
+    /// The journal knows where its history is.
+    placed: bool,
+    closing: bool,
+}
+
+enum Ask {
+    Write(String),
+    Resize(Size),
+    Close,
+}
+
+/// A shell that runs, for the core that comes next.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Saved {
+    #[serde(flatten)]
+    terminal: Terminal,
+    thread_id: ThreadId,
+    child: ChildId,
+    shell: Shell,
+    /// The file it keeps its commands in, once it said so.
+    #[serde(default)]
+    history: Option<String>,
+}
+
+impl Row for Saved {
+    const TABLE: &'static str = "terminals";
+    const NAME: &'static str = "terminal";
+    type Id = TerminalId;
+
+    fn id(&self) -> TerminalId {
+        self.terminal.id
+    }
+}
+
+impl Terminals {
+    fn ask(&self, id: TerminalId, ask: Ask) -> Result<()> {
+        let shells = self.shells.lock();
+        let shell = shells.get(&id).ok_or_else(|| Error::missing("terminal", id))?;
+        // One that is ending hears nothing more, which its clients are about to be told.
+        let _ = shell.asks.send(ask);
+        Ok(())
+    }
+}
+
+fn list(view: &View, ListParams { thread_id }: ListParams) -> Result<Vec<Terminal>> {
+    let saved = view.rows::<Saved>("WHERE thread = ?1 ORDER BY rowid", [thread_id])?;
+    Ok(saved.into_iter().map(|saved| saved.terminal).collect())
+}
+
+fn named(asked: &OpenParams) -> Result<TerminalId> {
+    TerminalId::of(asked.thread_id, asked.terminal_id.as_deref()).map_err(Error::Invalid)
+}
+
+fn size(cols: u16, rows: u16) -> Result<Size> {
+    if !(2..=1000).contains(&cols) || !(1..=500).contains(&rows) {
+        return Err(Error::Invalid(format!("a terminal cannot be {cols} by {rows}")));
+    }
+    Ok(Size { cols, rows })
+}
+
+/// Attaches a client to a shell, which is started when it does not run.
+fn open(app: &'static App, client: ClientId, asked: &OpenParams) -> Result<()> {
+    let id = named(asked)?;
+    let size = size(asked.cols, asked.rows)?;
+    let mut shells = app.terminals.shells.lock();
+    match shells.get(&id) {
+        Some(shell) if shell.closing => refuse!("This terminal is still closing. Open it again in a moment."),
+        Some(shell) => drop(shell.asks.send(Ask::Resize(size))),
+        None => {
+            let (spec, shell) = shell::spec(app, size)?;
+            let child = Host::new_child()?;
+            // The journal knows the shell before there is one, so no core can lose sight of it.
+            let cwd = app.write(|tx| {
+                let cwd = place(tx, id.thread)?;
+                let terminal = Terminal { id, terminal_id: id.key(), cwd: cwd.clone() };
+                tx.put(&Saved { terminal, thread_id: id.thread, child, shell, history: None })?;
+                Ok(cwd)
+            })?;
+            let child = app.host.spawn(child, Spec { cwd, ..spec });
+            shells.insert(id, follow(app, id, child));
+        }
+    }
+    app.hub.lock().watch(client, Audience::Terminal(id));
+    Ok(())
+}
+
+/// Where the shells of a conversation start.
+fn place(tx: &Tx, thread: ThreadId) -> Result<String> {
+    let thread = tx.get::<Thread>(thread)?;
+    if thread.archived {
+        refuse!("This conversation is archived. Restore it to use its terminals.");
+    }
+    if !Path::new(&thread.cwd).is_dir() {
+        refuse!("The working directory {} does not exist any more.", thread.cwd);
+    }
+    Ok(thread.cwd)
+}
+
+fn state(view: &View, id: TerminalId) -> Result<TerminalState> {
+    // The shell before the view was taken is the same one, or it is gone.
+    let Saved { terminal, shell, .. } = view.get(id)?;
+    let shells = view.app.terminals.shells.lock();
+    let running = shells.get(&id).ok_or_else(|| Error::missing("terminal", id))?;
+    Ok(TerminalState {
+        id,
+        cwd: terminal.cwd,
+        output: running.screen.clone(),
+        sequence: running.printed,
+        windows_pty: host::conpty().map(|build_number| WindowsPty { build_number }),
+        shell,
+    })
+}
+
+/// Takes back the shells the last core left. Gives the children that are none.
+pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<Vec<Status>> {
+    let saved = app.read(|view| view.rows::<Saved>("", []))?;
+    let (shells, rest): (Vec<_>, _) =
+        survivors.into_iter().partition(|status| saved.iter().any(|saved| saved.child == status.child));
+    for Saved { terminal: Terminal { id, .. }, child, .. } in saved {
+        match shells.iter().find(|status| status.child == child) {
+            // What the host still has of it is its screen.
+            Some(status) => {
+                let child = app.host.adopt(child, 0, status.received);
+                app.terminals.shells.lock().insert(id, follow(app, id, child));
+            }
+            None => drop(app.write(|tx| tx.remove::<Saved>(id))?),
+        }
+    }
+    Ok(rest)
+}
+
+/// Starts the task of a shell. Whoever calls this holds the list, which the task needs to say anything.
+fn follow(app: &'static App, id: TerminalId, child: Child) -> Running {
+    let (asks, asked) = unbounded_channel();
+    tokio::spawn(async move {
+        let exit_code = serve(app, id, child, asked).await;
+        let mut shells = app.terminals.shells.lock();
+        if let Err(error) = app.write(|tx| tx.remove::<Saved>(id)) {
+            crate::error::log!("{id}: could not be forgotten: {error:?}");
+        }
+        shells.remove(&id);
+        app.hub.lock().emit(&Exited { id, exit_code });
+    });
+    Running { asks, screen: String::new(), printed: 0, placed: false, closing: false }
+}
+
+/// Passes on what a shell prints and what is typed, until it ends.
+async fn serve(app: &'static App, id: TerminalId, mut child: Child, mut asks: UnboundedReceiver<Ask>) -> Option<i32> {
+    let (mut fresh, mut end, mut due) = (vec![], 0, None);
+    let mut passed = Instant::now() - PACE;
+    loop {
+        tokio::select! {
+            output = child.next() => match output {
+                Output::Started { .. } => {}
+                Output::Wrote { at, bytes, .. } => {
+                    fresh.extend_from_slice(&bytes);
+                    end = at + bytes.len() as u64;
+                    // The first of it goes at once: a person waits for the echo of what they type.
+                    due.get_or_insert(passed + PACE);
+                }
+                Output::Errors(bytes) => fresh.extend_from_slice(&bytes),
+                Output::Exited(exit) => {
+                    print(app, id, &text(&mut fresh), end);
+                    return exit.code;
+                }
+                Output::Lost(why) => {
+                    print(app, id, &format!("{}{why}\r\n", text(&mut fresh)), end);
+                    return None;
+                }
+            },
+            () = sleep_until(due.unwrap_or(passed)), if due.is_some() => {
+                (passed, due) = (Instant::now(), None);
+                print(app, id, &text(&mut fresh), end);
+                // The rest stays in the host, for the next core.
+                child.ack(end.saturating_sub(KEPT as u64));
+            }
+            Some(ask) = asks.recv() => match ask {
+                Ask::Write(data) => child.write(data),
+                Ask::Resize(size) => child.resize(size),
+                Ask::Close => child.kill(Duration::from_secs(2)),
+            },
+        }
+    }
+}
+
+/// What is whole of `bytes`. A character of which only the start came waits for the rest.
+fn text(bytes: &mut Vec<u8>) -> String {
+    let started = |last: &[u8]| str::from_utf8(last).is_err_and(|error| error.error_len().is_none());
+    let last = bytes.utf8_chunks().last().map_or(&[][..], |chunk| chunk.invalid());
+    let rest = bytes.split_off(bytes.len() - if started(last) { last.len() } else { 0 });
+    String::from_utf8_lossy(&mem::replace(bytes, rest)).into_owned()
+}
+
+fn print(app: &'static App, id: TerminalId, data: &str, end: u64) {
+    let mut shells = app.terminals.shells.lock();
+    let Some(shell) = shells.get_mut(&id).filter(|_| !data.is_empty()) else { return };
+    shell.screen += data;
+    // Every piece moves it, so that a client tells the new ones from those it has.
+    shell.printed = end.max(shell.printed + 1);
+    if !shell.placed
+        && shell.printed <= SOON
+        && let Some(file) = shell::history_file(&shell.screen).map(String::from)
+    {
+        shell.placed = true;
+        let saved = app.write(|tx| tx.edit(id, |saved: &mut Saved| saved.history = Some(file)));
+        if let Err(error) = saved {
+            crate::error::log!("{id}: its history has no place: {error:?}");
+        }
+    }
+    if shell.screen.len() > 2 * KEPT {
+        let from = shell.screen.ceil_char_boundary(shell.screen.len() - KEPT);
+        let line = shell.screen[from..].find('\n').map_or(0, |end| end + 1);
+        shell.screen.drain(..from + line);
+    }
+    app.hub.lock().emit(&Printed { id, data: data.into(), sequence: shell.printed });
+}
+
+async fn close(Ctx { app, client, .. }: Ctx, TerminalParams { id }: TerminalParams) -> Result<Done> {
+    let ends = {
+        let mut shells = app.terminals.shells.lock();
+        let Some(shell) = shells.get_mut(&id) else { return Ok(DONE) };
+        shell.closing = true;
+        let _ = shell.asks.send(Ask::Close);
+        shell.asks.clone()
+    };
+    // Whoever closes it is not told that it ended.
+    app.hub.lock().unwatch(client, Audience::Terminal(id));
+    if timeout(Duration::from_secs(5), ends.closed()).await.is_err() {
+        refuse!("The terminal does not end.");
+    }
+    Ok(DONE)
+}
+
+/// Ends the shells and the commands of a conversation that is put away.
+pub fn close_all(tx: &mut Tx, thread: ThreadId) {
+    tx.then(move |app| {
+        app.terminals.runs.stop_all(thread);
+        for (_, shell) in app.terminals.shells.lock().iter_mut().filter(|(id, _)| id.thread == thread) {
+            shell.closing = true;
+            let _ = shell.asks.send(Ask::Close);
+        }
+    });
+}
+
+async fn history(Ctx { app, .. }: Ctx, TerminalParams { id }: TerminalParams) -> Result<HistoryAnswer> {
+    let saved = app.read(|view| view.get::<Saved>(id))?;
+    let read = || saved.history.map(|file| shell::history(Path::new(&file), saved.shell.kind)).unwrap_or_default();
+    Ok(HistoryAnswer { commands: read() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_character_in_two_pieces_is_shown_once_it_is_whole() {
+        let mut bytes = b"a\xffb\xc3".to_vec();
+        assert_eq!((text(&mut bytes), bytes.len()), ("a\u{fffd}b".into(), 1));
+        bytes.push(0xa9);
+        assert_eq!((text(&mut bytes), bytes.len()), ("\u{e9}".into(), 0));
+    }
+}

@@ -1,21 +1,21 @@
 //! The host process. One task per pipe, and one loop that owns every child.
 
 use crate::{
-    frame::{self, ChildId, Exit, News, Order, Spec, Status, VERSION},
-    os,
+    frame::{self, ChildId, Exit, Load, Measure, News, Order, Spec, Status, VERSION},
+    os::{self, Group, Screen, Started, Table, Usage},
 };
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use std::{
     collections::{HashMap, VecDeque},
     path::Path,
-    process::Stdio,
     sync::Arc,
-    time::Duration,
+    thread::available_parallelism,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    process::{ChildStdin, Command},
+    process::Command,
     sync::{Semaphore, mpsc},
 };
 
@@ -23,10 +23,13 @@ use tokio::{
 pub const AHEAD: usize = 32 << 20;
 /// How long a child has to end by itself when the host is told to stop.
 const GRACE: Duration = Duration::from_secs(2);
+/// A share of the processor over less than this says nothing: the last one stands.
+const MOMENT: Duration = Duration::from_millis(400);
 
 /// Serves the core of the data folder `dir`. Ends when it is told to, or once there is no core and nothing to tell one.
 pub async fn run(dir: &Path) -> Result<()> {
     let mut listener = os::Listener::bind(dir)?;
+    let mut orphans = os::Orphans::adopt()?;
     let (events, mut inbox) = mpsc::channel(64);
     let mut host = Host { children: HashMap::new(), core: None, cores: 0, stopping: false, events };
     // The core that started it is waiting to connect.
@@ -34,6 +37,7 @@ pub async fn run(dir: &Path) -> Result<()> {
     while host.is_needed() {
         tokio::select! {
             core = listener.accept() => host.connect(core?),
+            () = orphans.ended() => orphans.bury(&host.running().map(|child| child.status.pid).collect::<Vec<_>>()),
             Some(event) = inbox.recv() => match event {
                 Event::Order(order, body) => host.obey(order, body),
                 Event::Left(core) if core == host.cores => host.core = None,
@@ -68,6 +72,13 @@ struct Host {
 
 struct Child {
     status: Status,
+    group: Arc<Group>,
+    screen: Option<Screen>,
+    since: SystemTime,
+    memory: Option<u64>,
+    load: Load,
+    /// When it was measured, and how long it had kept a processor by then.
+    measured: (Instant, Duration),
     input: Option<mpsc::UnboundedSender<Bytes>>,
     /// What it wrote and the core has not acknowledged, oldest first.
     unread: VecDeque<Bytes>,
@@ -82,6 +93,10 @@ impl Host {
         // A child that ended has a last word for the next core, until a core forgets it.
         let children = self.children.values().any(|child| child.is_running() || !self.stopping);
         children || self.core.is_some() && !self.stopping
+    }
+
+    fn running(&self) -> impl Iterator<Item = &Child> {
+        self.children.values().filter(|child| child.is_running())
     }
 
     /// A core connected. It replaces the one before it, which is gone or going.
@@ -132,15 +147,14 @@ impl Host {
             Order::Forget { child } => drop(self.children.remove(&child)),
             Order::Stop => {
                 self.stopping = true;
-                self.children
-                    .values()
-                    .filter(|child| child.is_running())
-                    .for_each(|child| os::kill(child.status.pid, GRACE));
+                self.running().for_each(|child| child.group.kill(GRACE));
             }
+            Order::Measure => self.measure(),
             Order::Write { child, .. }
             | Order::CloseInput { child }
             | Order::Read { child, .. }
             | Order::Ack { child, .. }
+            | Order::Resize { child, .. }
             | Order::Kill { child, .. } => {
                 let Some(running) = self.children.get_mut(&child) else {
                     if let Order::Read { .. } = order {
@@ -155,7 +169,11 @@ impl Host {
                         running.status.closed = true;
                     }
                     Order::Ack { upto, .. } => running.forget(upto),
-                    Order::Kill { grace, .. } => os::kill(running.status.pid, Duration::from_millis(grace)),
+                    Order::Resize { size, .. } => {
+                        // One whose terminal is already gone has no size any more.
+                        let _ = running.screen.as_ref().map(|screen| screen.resize(size));
+                    }
+                    Order::Kill { grace, .. } => running.group.kill(Duration::from_millis(grace)),
                     _ => {
                         let Order::Read { from, .. } = order else { return };
                         running.followed = true;
@@ -175,7 +193,7 @@ impl Host {
     fn spawn(&mut self, id: ChildId, spec: &Spec) -> Result<u32> {
         ensure!(!self.stopping, "Boite is closing");
         let mut command = Command::new(&spec.program);
-        command.args(&spec.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.args(&spec.args);
         if !spec.cwd.is_empty() {
             command.current_dir(&spec.cwd);
         }
@@ -185,28 +203,30 @@ impl Host {
                 None => command.env_remove(name),
             };
         }
-        os::own_group(&mut command);
-        let mut process = command.spawn()?;
-        let pid = process.id().unwrap_or_default();
+        let Started { pid, group, input: pipe, output, errors, screen, exit } = match spec.terminal {
+            Some(size) => os::open(command, size, spec.memory)?,
+            None => os::spawn(command, spec.memory)?,
+        };
+        let group = Arc::new(group);
 
         let (input, pending) = mpsc::unbounded_channel();
-        tokio::spawn(feed(process.stdin.take().expect("piped"), pending));
+        tokio::spawn(feed(pipe, pending));
         let room = Arc::new(Semaphore::new(AHEAD));
-        let output = tokio::spawn(follow(
-            process.stdout.take().expect("piped"),
-            self.events.clone(),
-            Some(room.clone()),
-            move |bytes| Event::Wrote(id, bytes),
-        ));
-        let errors =
-            tokio::spawn(follow(process.stderr.take().expect("piped"), self.events.clone(), None, move |bytes| {
-                Event::Errors(id, bytes)
-            }));
-        let events = self.events.clone();
+        let wrote = move |bytes| Event::Wrote(id, bytes);
+        let output = tokio::spawn(follow(output, self.events.clone(), Some(room.clone()), wrote));
+        let failed = move |bytes| Event::Errors(id, bytes);
+        let errors = errors.map(|errors| tokio::spawn(follow(errors, self.events.clone(), None, failed)));
+        let (events, left) = (self.events.clone(), group.clone());
         tokio::spawn(async move {
-            let exit = process.wait().await.map(os::exit).unwrap_or_default();
-            // A grandchild that kept the pipe open must not hide that the agent ended.
-            let drained = async { drop((output.await, errors.await)) };
+            let exit = exit.await;
+            // What it started ends with it, and lets go of its pipes.
+            left.end();
+            let drained = async {
+                let _ = output.await;
+                if let Some(errors) = errors {
+                    let _ = errors.await;
+                }
+            };
             let _ = tokio::time::timeout(Duration::from_secs(2), drained).await;
             let _ = events.send(Event::Exited(id, exit)).await;
         });
@@ -214,9 +234,42 @@ impl Host {
         let status = Status { child: id, pid, received: 0, wrote: 0, closed: false, exit: None };
         self.children.insert(
             id,
-            Child { status, input: Some(input), unread: VecDeque::new(), unread_from: 0, room, followed: true },
+            Child {
+                status,
+                group,
+                screen,
+                since: SystemTime::now(),
+                memory: spec.memory,
+                load: Load::default(),
+                measured: (Instant::now(), Duration::ZERO),
+                input: Some(input),
+                unread: VecDeque::new(),
+                unread_from: 0,
+                room,
+                followed: true,
+            },
         );
         Ok(pid)
+    }
+
+    fn measure(&mut self) {
+        let table = Table::read();
+        let mut children = vec![];
+        let mut greedy = vec![];
+        for (id, child) in self.children.iter_mut().filter(|(_, child)| child.is_running()) {
+            let Some(load) = child.measure(&table) else { continue };
+            let since = child.since.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            children.push(Measure { child: *id, pid: child.status.pid, since, load });
+            // Once is enough: it ends.
+            if let Some(most) = child.memory.take_if(|most| load.memory > *most) {
+                child.group.kill(Duration::ZERO);
+                greedy.push((*id, format!("It used more than the {} MB of memory one agent may have.", most >> 20)));
+            }
+        }
+        for (child, why) in greedy {
+            self.tell(News::Errors { child }, why.into());
+        }
+        self.tell(News::Measured { children }, Bytes::new());
     }
 
     fn wrote(&mut self, id: ChildId, bytes: Bytes) {
@@ -233,6 +286,7 @@ impl Host {
         let Some(child) = self.children.get_mut(&id) else { return };
         child.status.exit = Some(exit);
         child.input = None;
+        child.screen = None;
         if child.followed {
             self.tell(News::Exited { child: id, exit }, Bytes::new());
         }
@@ -242,6 +296,21 @@ impl Host {
 impl Child {
     fn is_running(&self) -> bool {
         self.status.exit.is_none()
+    }
+
+    fn measure(&mut self, table: &Table) -> Option<Load> {
+        let (now, (then, before)) = (Instant::now(), self.measured);
+        if now - then > MOMENT {
+            let Usage { processes, busy, memory } = self.group.usage(table)?;
+            let processors = available_parallelism().map_or(1, usize::from) as f32;
+            // A process nobody waited for takes its time with it: the total can go down.
+            let share = busy.saturating_sub(before).as_secs_f32() / (now - then).as_secs_f32() / processors;
+            // One decimal is all a screen shows.
+            let cpu_percent = (share * 1000.0).round() / 10.0;
+            self.load = Load { processes, cpu_percent, memory };
+            self.measured = (now, busy);
+        }
+        Some(self.load)
     }
 
     fn write(&mut self, at: u64, bytes: Bytes) {
@@ -301,9 +370,9 @@ async fn follow(
     }
 }
 
-async fn feed(mut pipe: ChildStdin, mut pending: mpsc::UnboundedReceiver<Bytes>) {
+async fn feed(mut pipe: impl AsyncWrite + Unpin, mut pending: mpsc::UnboundedReceiver<Bytes>) {
     while let Some(bytes) = pending.recv().await {
-        if pipe.write_all(&bytes).await.is_err() {
+        if pipe.write_all(&bytes).await.is_err() || pipe.flush().await.is_err() {
             return;
         }
     }

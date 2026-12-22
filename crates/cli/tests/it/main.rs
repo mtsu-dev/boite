@@ -4,8 +4,10 @@
 mod activity;
 mod conversations;
 mod core;
+mod resources;
 mod restarts;
 mod search;
 mod stage;
+mod terminals;
 mod threads;
 mod turns;

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Changes when an older host could not follow. The core then ends that host, its children with it, and starts its own.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// The core names each child itself, so that it can write the name down before the child exists.
 pub type ChildId = u64;
@@ -40,6 +40,13 @@ pub enum Order {
         child: ChildId,
         upto: u64,
     },
+    /// The terminal of the child has another size.
+    Resize {
+        child: ChildId,
+        size: Size,
+    },
+    /// Say what every child that runs uses.
+    Measure,
     /// End the child and everything it started: politely, then by force once `grace` milliseconds have passed.
     Kill {
         child: ChildId,
@@ -84,6 +91,10 @@ pub enum News {
         child: ChildId,
         exit: Exit,
     },
+    /// Children of a system that does not say are left out.
+    Measured {
+        children: Vec<Measure>,
+    },
 }
 
 /// A process to start.
@@ -94,6 +105,17 @@ pub struct Spec {
     /// Variables to set, or to remove with `None`, on top of the host's own.
     pub env: Vec<(String, Option<String>)>,
     pub cwd: String,
+    /// It has a terminal of this size rather than pipes. What it shows is its output, errors included.
+    pub terminal: Option<Size>,
+    /// The most memory it may use, with all it starts. Beyond it, it is ended.
+    pub memory: Option<u64>,
+}
+
+/// Of a terminal, in characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,10 +137,21 @@ pub struct Status {
     pub exit: Option<Exit>,
 }
 
+/// A child that runs, and what it uses.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Measure {
+    pub child: ChildId,
+    pub pid: u32,
+    /// When it started, in milliseconds since 1970.
+    pub since: u64,
+    pub load: Load,
+}
+
 /// What a child and everything it started use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Load {
     pub processes: u32,
+    /// Of all the processors together, since the reading before.
     pub cpu_percent: f32,
     pub memory: u64,
 }

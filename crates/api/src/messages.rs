@@ -157,6 +157,19 @@ pub struct Tool {
     pub output_deferred: Option<bool>,
     #[serde(default, skip_serializing_if = "none")]
     pub documents_deferred: Option<bool>,
+    /// Only on a command the person ran.
+    #[serde(default, skip_serializing_if = "none")]
+    pub user_run: Option<UserRun>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UserRun {
+    /// `user` or `timeout`, when it did not end by itself.
+    #[serde(default, skip_serializing_if = "none")]
+    pub stopped: Option<String>,
+    /// How many bytes of the start of its output are left out.
+    #[serde(default, skip_serializing_if = "none")]
+    pub omitted: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

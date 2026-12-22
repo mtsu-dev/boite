@@ -1,37 +1,61 @@
 //! Linux and macOS.
 
-use crate::frame::Exit;
+#[cfg(target_os = "linux")]
+use super::linux as system;
+#[cfg(not(target_os = "linux"))]
+use super::macos as system;
+
+use super::{Started, Usage, short_name};
+use crate::frame::{Exit, Size};
 use anyhow::{Context, Result};
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::{
+    io::{FdFlags, fcntl_setfd, ioctl_fionbio},
+    process::{Signal, getuid, ioctl_tiocsctty, setsid},
+    pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
+    termios::{Winsize, tcsetwinsize},
+};
 use std::{
-    fs,
-    os::unix::{
-        fs::PermissionsExt,
-        process::{CommandExt, ExitStatusExt},
+    env, fs, io,
+    os::{
+        fd::{BorrowedFd, OwnedFd},
+        unix::{
+            fs::PermissionsExt,
+            process::{CommandExt, ExitStatusExt},
+        },
     },
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     time::Duration,
 };
+use system::Family;
+pub use system::{Orphans, Table, machine};
 use tokio::{
-    net::{UnixListener, UnixStream},
-    process::Command,
+    net::{UnixListener, UnixStream, unix::pipe},
+    process::{Child, Command},
 };
 
 pub type Stream = UnixStream;
 
 /// A folder nobody but this user can look into.
-pub fn private_folder(dir: &Path) -> std::io::Result<()> {
+pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
-fn socket(dir: &Path) -> PathBuf {
-    dir.join("host.sock")
+/// The path of a socket holds about a hundred bytes. When the data folder leaves no room, the socket is in a folder
+/// of this user's own among the temporary files: only its owner can set the permissions of a folder.
+fn socket(dir: &Path) -> io::Result<PathBuf> {
+    let near = dir.join("host.sock");
+    if near.as_os_str().len() <= 100 {
+        return Ok(near);
+    }
+    let folder = PathBuf::from(format!("/tmp/boite-{}", getuid().as_raw()));
+    private_folder(&folder)?;
+    Ok(folder.join(short_name(dir)? + ".sock"))
 }
 
-pub async fn connect(dir: &Path) -> std::io::Result<Stream> {
-    UnixStream::connect(socket(dir)).await
+pub async fn connect(dir: &Path) -> io::Result<Stream> {
+    UnixStream::connect(socket(dir)?).await
 }
 
 /// Where the core finds the host: a socket only this user can open.
@@ -39,7 +63,7 @@ pub struct Listener(UnixListener);
 
 impl Listener {
     pub fn bind(dir: &Path) -> Result<Self> {
-        let path = socket(dir);
+        let path = socket(dir)?;
         // The core found nobody behind it, or it would not have started this host.
         let _ = fs::remove_file(&path);
         let listener = UnixListener::bind(&path).with_context(|| format!("could not listen on {}", path.display()))?;
@@ -47,31 +71,109 @@ impl Listener {
         Ok(Self(listener))
     }
 
-    pub async fn accept(&mut self) -> std::io::Result<Stream> {
+    pub async fn accept(&mut self) -> io::Result<Stream> {
         Ok(self.0.accept().await?.0)
     }
 }
 
 /// Starts the host so that nothing ends it with the core: its own session, no pipe back.
-pub fn detached(program: &Path, dir: &Path) -> std::io::Result<()> {
+pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
     let log = fs::File::create(dir.join("host.log"))?;
     let mut command = std::process::Command::new(program);
     command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).process_group(0);
     command.spawn().map(drop)
 }
 
-/// The child leads a group of its own, which [`kill`] ends as a whole.
-pub fn own_group(command: &mut Command) {
-    command.process_group(0);
+/// A child and everything it started, as one thing.
+pub struct Group {
+    family: Family,
+    /// What asks its processes to end.
+    polite: Signal,
 }
 
-pub fn kill(pid: u32, grace: Duration) {
-    let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return };
-    let _ = kill_process_group(group, Signal::TERM);
-    tokio::spawn(async move {
-        tokio::time::sleep(grace).await;
-        let _ = kill_process_group(group, Signal::KILL);
-    });
+impl Group {
+    pub fn spawn(command: &mut Command) -> io::Result<(Child, Self)> {
+        let (child, family) = Family::spawn(command.process_group(0))?;
+        Ok((child, Self { family, polite: Signal::TERM }))
+    }
+
+    /// Only a job of Windows can hold a group to it. Here the host looks, each time it measures.
+    pub fn limit(&self, _memory: Option<u64>) {}
+
+    /// Asks it to end, and ends it if it has not after `grace`.
+    pub fn kill(&self, grace: Duration) {
+        self.family.signal(self.polite);
+        let family = self.family.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(grace).await;
+            family.end();
+        });
+    }
+
+    /// Ends what is left of it, at once.
+    pub fn end(&self) {
+        self.family.end();
+    }
+
+    /// What it uses, or `None` where the system does not say.
+    pub fn usage(&self, table: &Table) -> Option<Usage> {
+        self.family.usage(table)
+    }
+}
+
+/// Starts a child in a terminal of its own.
+pub fn open(mut command: Command, size: Size, _memory: Option<u64>) -> io::Result<Started> {
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+    fcntl_setfd(&master, FdFlags::CLOEXEC)?;
+    ioctl_fionbio(&master, true)?;
+    grantpt(&master)?;
+    unlockpt(&master)?;
+    let screen = Screen(master.try_clone()?);
+    screen.resize(size)?;
+    let name = ptsname(&master, vec![])?;
+    let slave = fs::File::options().read(true).write(true).open(name.to_str().map_err(io::Error::other)?)?;
+    command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
+    // SAFETY: between fork and exec a child may only make system calls, and these are two. Its input is open.
+    unsafe {
+        command.pre_exec(|| {
+            setsid()?;
+            Ok(ioctl_tiocsctty(BorrowedFd::borrow_raw(0))?)
+        });
+    }
+    let (mut child, family) = Family::spawn(&mut command)?;
+    Ok(Started {
+        pid: child.id().unwrap_or_default(),
+        // A shell at its prompt does not mind being told to end. It does when its terminal goes.
+        group: Group { family, polite: Signal::HUP },
+        input: Box::new(pipe::Sender::from_owned_fd_unchecked(master.try_clone()?)?),
+        output: Box::new(pipe::Receiver::from_owned_fd_unchecked(master)?),
+        errors: None,
+        screen: Some(screen),
+        exit: Box::pin(async move { child.wait().await.map(exit).unwrap_or_default() }),
+    })
+}
+
+/// The terminal of a child, for as long as this is kept.
+pub struct Screen(OwnedFd);
+
+impl Screen {
+    pub fn resize(&self, Size { cols, rows }: Size) -> io::Result<()> {
+        Ok(tcsetwinsize(&self.0, Winsize { ws_col: cols, ws_row: rows, ws_xpixel: 0, ws_ypixel: 0 })?)
+    }
+}
+
+/// The shell of this user, and what it is started with. On macOS it is a login shell, as in every terminal there:
+/// only such a one reads the files where the package managers put their `PATH`.
+pub fn shell() -> (PathBuf, Vec<String>) {
+    let named = env::var_os("SHELL").map(PathBuf::from).filter(|shell| is_program(shell));
+    let bash = || Some(PathBuf::from("/bin/bash")).filter(|shell| is_program(shell));
+    let args = if cfg!(target_os = "macos") { vec!["-l".into()] } else { vec![] };
+    (named.or_else(bash).unwrap_or_else(|| "/bin/sh".into()), args)
+}
+
+/// ConPTY has a build number, which a terminal emulator needs to know. No other system has one.
+pub fn conpty() -> Option<u32> {
+    None
 }
 
 /// The files a program of that name can be.

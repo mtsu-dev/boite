@@ -182,7 +182,7 @@ fn write_private(path: &Path, content: &[u8]) -> Result<()> {
     Ok(fs::rename(&draft, path)?)
 }
 
-fn hostname() -> String {
+pub fn hostname() -> String {
     let name = env::var("COMPUTERNAME").ok().or_else(|| fs::read_to_string("/etc/hostname").ok());
     name.map_or_else(|| "this machine".into(), |name| name.trim().into())
 }

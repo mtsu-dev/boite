@@ -1,0 +1,131 @@
+//! Windows.
+
+mod group;
+pub mod machine;
+mod screen;
+
+pub use group::{Group, Orphans, Table};
+pub use screen::{Screen, conpty, open};
+
+use super::short_name;
+use crate::{command::locate, frame::Exit};
+use anyhow::{Context, Result};
+use std::{
+    env, fs, io,
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{ExitStatus, Stdio},
+    ptr::null_mut,
+};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
+use windows_sys::Win32::{
+    Foundation::LocalFree,
+    Security::{
+        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+        SECURITY_ATTRIBUTES,
+    },
+    System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS},
+};
+
+pub type Stream = NamedPipeClient;
+
+/// A folder nobody but this user can look into, as every folder of a profile is.
+pub fn private_folder(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)
+}
+
+/// Pipes live in one namespace for the whole machine, so the name says which data folder this one serves.
+fn pipe(dir: &Path) -> io::Result<String> {
+    Ok(format!(r"\\.\pipe\boite-host-{}", short_name(dir)?))
+}
+
+pub async fn connect(dir: &Path) -> io::Result<Stream> {
+    ClientOptions::new().open(pipe(dir)?)
+}
+
+/// Where the core finds the host.
+pub struct Listener {
+    name: String,
+    next: NamedPipeServer,
+}
+
+impl Listener {
+    pub fn bind(dir: &Path) -> Result<Self> {
+        let name = pipe(dir)?;
+        let next = instance(&name, true).with_context(|| format!("could not listen on {name}"))?;
+        Ok(Self { name, next })
+    }
+
+    pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+        self.next.connect().await?;
+        let next = instance(&self.name, false)?;
+        Ok(std::mem::replace(&mut self.next, next))
+    }
+}
+
+/// A pipe that only its owner may open. By default everybody on the machine may read one.
+fn instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
+    let mut security = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, ..Default::default() };
+    let text = wide("D:P(A;;GA;;;OW)");
+    // SAFETY: the text ends with a zero, and the system writes the address of what it allocates in a field that is ours.
+    let made = unsafe {
+        let descriptor = &raw mut security.lpSecurityDescriptor;
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(text.as_ptr(), SDDL_REVISION_1, descriptor, null_mut())
+    };
+    checked(made)?;
+    // SAFETY: the attributes are complete and outlive the call, and what was allocated is freed once, after it.
+    unsafe {
+        let options = ServerOptions::new().first_pipe_instance(first).clone();
+        let pipe = options.create_with_security_attributes_raw(name, (&raw mut security).cast());
+        LocalFree(security.lpSecurityDescriptor);
+        pipe
+    }
+}
+
+/// Text as the system takes it.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// What a function of the system says with a `BOOL`.
+fn checked(done: i32) -> io::Result<()> {
+    if done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Starts the host so that nothing ends it with the core: no console, no pipe back, and out of the job the core may be
+/// in, where that job allows it.
+pub fn detached(program: &Path, dir: &Path) -> io::Result<()> {
+    let start = |flags| {
+        let log = fs::File::create(dir.join("host.log"))?;
+        let mut command = std::process::Command::new(program);
+        command.arg("host").arg(dir).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+        command.creation_flags(flags).spawn().map(drop)
+    };
+    let alone = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    start(alone | CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(alone))
+}
+
+/// The shell of this user, and what it is started with.
+pub fn shell() -> (PathBuf, Vec<String>) {
+    match locate("pwsh").or_else(|| locate("powershell")) {
+        Some(shell) => (shell, vec!["-NoLogo".into()]),
+        None => (env::var_os("ComSpec").map_or_else(|| "cmd.exe".into(), PathBuf::from), vec![]),
+    }
+}
+
+/// The files a program of that name can be.
+pub fn names(program: &str) -> impl Iterator<Item = String> + use<> {
+    let endings = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    let program = program.to_string();
+    let named = Path::new(&program).extension().is_some().then(|| program.clone());
+    let endings: Vec<_> = endings.split(';').map(|ending| format!("{program}{}", ending.to_lowercase())).collect();
+    named.into_iter().chain(endings)
+}
+
+pub fn is_program(path: &Path) -> bool {
+    path.is_file()
+}
+
+pub fn exit(status: ExitStatus) -> Exit {
+    Exit { code: status.code(), signal: None }
+}
