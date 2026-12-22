@@ -105,8 +105,9 @@ END;
 
 -- An agent process that is running, by conversation, and all the next core needs to go on with it.
 CREATE TABLE runs (
-  id   TEXT PRIMARY KEY,
-  data TEXT NOT NULL
+  id    TEXT PRIMARY KEY,
+  data  TEXT NOT NULL,
+  token TEXT AS (data ->> 'token')
 );
 
 -- The shells that run, and what the next core needs to take them back.

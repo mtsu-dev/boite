@@ -66,7 +66,7 @@ impl Drop for Folder {
 /// A core that runs, and a client of it.
 pub struct Core {
     process: Child,
-    url: String,
+    pub url: String,
     token: String,
     pub client: Client,
     pub events: Events,

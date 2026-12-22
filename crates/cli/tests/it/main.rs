@@ -2,8 +2,10 @@
 //! client. A test here says what a person would see.
 
 mod activity;
+mod commands;
 mod conversations;
 mod core;
+mod devices;
 mod resources;
 mod restarts;
 mod search;

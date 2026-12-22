@@ -1,5 +1,11 @@
 //! `boite`: one program for the core, the host of its agents, and the commands that talk to them.
 
+mod args;
+mod ask;
+mod commands;
+mod place;
+mod threads;
+
 use anyhow::{Context, Result, bail};
 use std::{
     env,
@@ -10,7 +16,7 @@ use std::{
 use tokio::runtime::Builder;
 
 const USAGE: &str = "\
-Usage: boite <command>
+Usage: boite <command>, or boite help for those of agents and their owner
 
   core [--port <n>]   runs the core of the data folder (BOITE_DATA_DIR)
   host <folder>       runs the agents of a core, which starts it itself
@@ -26,7 +32,8 @@ fn main() -> ExitCode {
             agents::echo::run();
             Ok(())
         }
-        _ => Err(anyhow::anyhow!(USAGE)),
+        ["host" | "echo", ..] => Err(anyhow::anyhow!(USAGE)),
+        _ => return commands::run(args.iter().map(ToString::to_string).collect()),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

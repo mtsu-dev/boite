@@ -1,0 +1,165 @@
+//! Conversations from a terminal: `threads` and `thread`. All of it is the owner's.
+
+use crate::{
+    ask,
+    commands::{Boite, Said},
+};
+use anyhow::{Context, Result, bail};
+use api::{
+    Empty, ProjectId, ThreadId, accounts,
+    messages::{Message, Part, Role},
+    permissions, projects,
+    projects::Project,
+    questions,
+    threads::{Archive, Create, List, ListParams, Thread, Update},
+    turns,
+};
+use serde_json::json;
+
+pub async fn list(boite: Boite) -> Result<Said> {
+    if boite.args.words.first().is_some_and(|word| word != "list") {
+        bail!("threads: unknown action {}", boite.args.words[0]);
+    }
+    boite.no_more_than(1)?;
+    let projects = boite.call::<projects::List>(Empty {}).await?;
+    let project_id = boite.args.text("--project").map(|named| named_project(&projects, named)).transpose()?;
+    let archived = boite.args.has("--archived");
+    let mut threads = all(&boite, project_id, archived).await?;
+    threads.retain(|thread| thread.archived == archived && thread.parent_thread_id.is_none());
+    Said::new(threads.iter().map(|thread| line(thread, &projects)), &threads)
+}
+
+async fn all(boite: &Boite, project_id: Option<ProjectId>, include_archived: bool) -> Result<Vec<Thread>> {
+    Ok(boite.call::<List>(ListParams { project_id, include_archived }).await?.read()?)
+}
+
+fn line(thread: &Thread, projects: &[Project]) -> String {
+    let status = json!(thread.status);
+    let away = match (thread.archived, thread.done_at) {
+        (true, Some(_)) => ",done",
+        (true, None) => ",archived",
+        _ => "",
+    };
+    let mut line = format!("{} {}{away} {:?}", thread.id, status.as_str().unwrap_or_default(), thread.title);
+    if let Some(project) = projects.iter().find(|project| Some(project.id) == thread.project_id) {
+        line += &format!(" project={:?}", project.name);
+    }
+    if let Some(branch) = &thread.branch {
+        line += &format!(" branch={branch}");
+    }
+    if thread.open_questions > 0 {
+        line += &format!(" questions={}", thread.open_questions);
+    }
+    line
+}
+
+/// A project by its id, its name or its folder.
+fn named_project(projects: &[Project], named: &str) -> Result<ProjectId> {
+    let is_it = |project: &&Project| {
+        project.id.as_str() == named || project.path == named || project.name.eq_ignore_ascii_case(named)
+    };
+    match projects.iter().filter(is_it).collect::<Vec<_>>()[..] {
+        [project] => Ok(project.id),
+        [] => bail!("no project {named} in Boite: boite projects lists them"),
+        _ => bail!("several projects are named {named}: name one by its id"),
+    }
+}
+
+fn thread_id(boite: &Boite) -> Result<ThreadId> {
+    boite.word(0, "a thread id: boite threads lists them")?.parse().map_err(anyhow::Error::msg)
+}
+
+async fn said(boite: &Boite, thread_id: ThreadId, limit: u32) -> Result<Vec<Message>> {
+    let params = json!({ "threadId": thread_id, "limit": limit });
+    let page = boite.call::<api::messages::List>(serde_json::from_value(params)?).await?;
+    Ok(page.messages.iter().map(|message| message.read()).collect::<Result<_, _>>()?)
+}
+
+/// The text of a message, without its calls and its reasoning.
+fn text(message: &Message) -> String {
+    let texts = message.parts.iter().filter_map(|part| match part.read() {
+        Ok(Part::Text(text)) => Some(text.text),
+        _ => None,
+    });
+    texts.collect::<Vec<_>>().join("\n").trim().into()
+}
+
+pub async fn read(boite: Boite) -> Result<Said> {
+    boite.no_more_than(1)?;
+    let messages = said(&boite, thread_id(&boite)?, boite.args.value("--last")?.unwrap_or(20)).await?;
+    let lines = messages.iter().map(|message| (message.head.role, text(message))).filter(|(_, text)| !text.is_empty());
+    let shown = lines.map(|(role, text)| format!("{}: {text}", json!(role).as_str().unwrap_or_default()));
+    Said::new(shown, &messages)
+}
+
+pub async fn show(boite: Boite) -> Result<Said> {
+    boite.no_more_than(1)?;
+    let id = thread_id(&boite)?;
+    let threads = all(&boite, None, true).await?;
+    let thread = threads.iter().find(|thread| thread.id == id).with_context(|| format!("no thread {id}"))?;
+    let projects = boite.call::<projects::List>(Empty {}).await?;
+    let asked = || permissions::ListParams { thread_id: Some(id) };
+    let questions = boite.call::<questions::List>(asked()).await?;
+    let permissions = boite.call::<permissions::List>(asked()).await?;
+    let messages = said(&boite, id, 20).await?;
+    let mut answers = messages.iter().rev().filter(|message| message.head.role == Role::Assistant).map(text);
+    let last = answers.find(|text| !text.is_empty());
+    let mut lines = vec![line(thread, &projects), format!("cwd: {}", thread.cwd)];
+    lines.extend(questions.iter().flat_map(ask::lines));
+    lines.extend(permissions.iter().map(|permission| {
+        let about = permission.description.as_deref().unwrap_or_default();
+        format!("permission {} ({id}): {} {about}", permission.id, permission.tool_name).trim_end().to_string()
+    }));
+    lines.push(format!("last answer: {}", last.as_deref().unwrap_or("(none)")));
+    let detail = json!({ "thread": thread, "questions": questions, "permissions": permissions, "lastAnswer": last });
+    Said::new(lines, &detail)
+}
+
+/// On the agent of the last conversation of the project, or of any, unless `--model` names another.
+pub async fn new(boite: Boite) -> Result<Said> {
+    let prompt = boite.rest(1, "a prompt after the project")?;
+    let projects = boite.call::<projects::List>(Empty {}).await?;
+    let project = named_project(&projects, boite.word(0, "a project: boite projects lists them")?)?;
+    let threads = all(&boite, None, true).await?;
+    let last = threads.iter().find(|thread| thread.project_id == Some(project)).or(threads.first());
+    let accounts = boite.call::<accounts::List>(Empty {}).await?;
+    let (provider, model) = match boite.args.text("--model") {
+        Some(named) => {
+            let (provider, model) = named.split_once('/').context("--model is <provider>/<model>")?;
+            (Some(provider.to_string()), Some(model.to_string()))
+        }
+        None => (last.map(|thread| thread.provider_id.clone()), last.and_then(|thread| thread.model.clone())),
+    };
+    let same = last.filter(|thread| Some(&thread.provider_id) == provider.as_ref()).map(|thread| thread.account_id);
+    let mut usable = accounts.iter().filter(|account| provider.as_ref().is_none_or(|id| *id == account.provider_id));
+    let account = usable.clone().find(|account| Some(account.id) == same).or_else(|| usable.next());
+    let account = account.with_context(|| format!("no account for {}", provider.unwrap_or("any agent".into())))?;
+    let params = json!({
+        "projectId": project, "providerId": account.provider_id, "accountId": account.id, "model": model,
+        "effort": boite.args.text("--effort"), "title": boite.args.text("--title"),
+        "permissionMode": last.map(|thread| thread.permission_mode).unwrap_or_default(),
+    });
+    let thread = boite.call::<Create>(serde_json::from_value(params)?).await?.read()?;
+    let params = json!({ "threadId": thread.id, "prompt": prompt });
+    let turn = boite.call::<turns::Start>(serde_json::from_value(params)?).await?;
+    let lines = [
+        format!("thread: {}", thread.id),
+        format!("cwd: {}", thread.cwd),
+        format!("agent: {} {}", thread.provider_id, thread.model.as_deref().unwrap_or("default")),
+        format!("turn: {}", turn.id),
+    ];
+    Said::new(lines, &json!({ "thread": thread, "turn": turn }))
+}
+
+pub async fn rename(boite: Boite) -> Result<Said> {
+    let params = json!({ "threadId": thread_id(&boite)?, "title": boite.rest(1, "a title after the thread id")? });
+    let thread = boite.call::<Update>(serde_json::from_value(params)?).await?.read()?;
+    Said::new([format!("renamed: {} {:?}", thread.id, thread.title)], &thread)
+}
+
+pub async fn done(boite: Boite) -> Result<Said> {
+    boite.no_more_than(1)?;
+    let params = json!({ "threadId": thread_id(&boite)?, "archived": true, "onlyIfIdle": true });
+    let thread = boite.call::<Archive>(serde_json::from_value(params)?).await?.read()?;
+    Said::new([format!("done: {} {:?}", thread.id, thread.title)], &thread)
+}

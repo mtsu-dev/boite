@@ -19,6 +19,7 @@ use agents::{Codec, Env, Event, Out, Outcome, Protocol, Session};
 use api::{
     Json, MessageId, ThreadId, Time, TurnId,
     branches::Checkpoint,
+    close,
     messages::{Delta, Head, MessageState, Part, PartChanged, Role, Text, Thinking, Tool, ToolStatus},
     threads::{BackgroundRecord, CommandsChanged, Context, Phase, Progress, ProgressChanged, Thread},
     turns::{Turn, Usage},
@@ -40,6 +41,9 @@ pub struct Run {
     pub child: ChildId,
     /// Of its conversation as it started. One that went back since has nothing more to hear from it.
     pub generation: u64,
+    /// The hash of the token it speaks to this core with.
+    #[serde(default)]
+    pub token: String,
     pub protocol: Protocol,
     /// What it was started with, except for the conversation it resumed. A prompt that wants the same can use it.
     pub session: Session,
@@ -112,11 +116,19 @@ impl Row for Run {
 }
 
 impl Run {
-    pub fn new(thread: &Thread, child: ChildId, protocol: Protocol, session: Session, codec: Value) -> Self {
+    pub fn new(
+        thread: &Thread,
+        child: ChildId,
+        token: String,
+        protocol: Protocol,
+        session: Session,
+        codec: Value,
+    ) -> Self {
         Self {
             thread: thread.id,
             child,
             generation: thread.session_generation,
+            token,
             protocol,
             session: Session { resume: None, resume_at: None, ..session },
             codec,
@@ -432,6 +444,17 @@ impl Run {
         };
         (self.turn, self.phase, self.interrupted) = (None, None, false);
         end(tx, turn, how, self.usage.take())
+    }
+
+    /// The process is over: nobody speaks with its token any more.
+    pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+        if let Some(key) = tx.one::<String>("SELECT coalesce(token, '') FROM runs WHERE id = ?1", [thread])? {
+            tx.remove::<Self>(thread)?;
+            tx.then(move |app| {
+                app.hub.lock().dismiss(&key, close::UNAUTHORIZED, "The agent that had this token is gone.")
+            });
+        }
+        Ok(())
     }
 
     /// Finds again what the row leaves out, and shows the clients what only the last core knew.

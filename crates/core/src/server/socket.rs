@@ -1,9 +1,8 @@
 //! One connection of a client: its requests come in, their answers and the events go out.
 
-use super::{Body, Server, reply};
+use super::{Body, Known, Server, reply};
 use crate::{
-    Caller,
-    error::{Error, Result},
+    error::{Error, Result, log},
     hub::{Frame, Outgoing, To},
 };
 use api::{PROTOCOL, Request as Call, close, core::Hello};
@@ -52,23 +51,29 @@ pub fn upgrade(server: &'static Server, mut request: Request<Incoming>, near: bo
 
 async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, near: bool) {
     let greeting = timeout(HELLO, from.next()).await.ok().flatten();
-    let (id, caller) = match greeting.map(|frame| greet(server, &frame)) {
+    let (id, Known { caller, key, .. }) = match greeting.map(|frame| greet(server, &frame)) {
         Some(Ok(greeted)) => greeted,
         Some(Err((code, reason))) => return end(&mut to, code, reason).await,
         None => return end(&mut to, close::UNAUTHORIZED, "The first message has to be hello.").await,
     };
     let (client, outgoing) = {
         let mut hub = server.app.hub.lock();
-        let (client, outgoing) = hub.join(caller);
-        hub.send(To::Client(client), Frame::answer(&id, &Ok(server.welcome())));
+        let (client, outgoing) = hub.join(caller, key);
+        hub.send(To::Client(client), Frame::answer(&id, &Ok(server.welcome(caller))));
         (client, outgoing)
     };
     let ending = server.ending.subscribe();
-    let sending = tokio::spawn(async move {
+    let mut sending = tokio::spawn(async move {
         send(to, outgoing, near).await;
         drop(ending);
     });
-    while let Ok(Some(frame)) = timeout(if near { Duration::MAX } else { SILENCE }, from.next()).await {
+    loop {
+        let frame = tokio::select! {
+            frame = timeout(if near { Duration::MAX } else { SILENCE }, from.next()) => frame.ok().flatten(),
+            _ = &mut sending => None,
+        };
+        // Whoever was sent away asks for nothing more, even if their connection still closes.
+        let Some(frame) = frame.filter(|_| server.app.hub.lock().knows(client)) else { break };
         if frame.opcode() != OpCode::Text {
             continue;
         }
@@ -78,20 +83,17 @@ async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, n
         match serde_json::from_slice::<Call>(frame.payload()) {
             // The same greeting again only asks whether anybody is there.
             Ok(Call { id: Some(id), method, .. }) if method == "hello" => {
-                server.app.hub.lock().send(To::Client(client), Frame::answer(&id, &Ok(server.welcome())));
+                server.app.hub.lock().send(To::Client(client), Frame::answer(&id, &Ok(server.welcome(caller))));
             }
             Ok(call) => server.app.dispatch(caller, client, call),
             Err(error) => refused(RawValue::NULL, Error::Invalid(format!("This is not a request: {error}"))),
-        }
-        if sending.is_finished() {
-            break;
         }
     }
     server.app.hub.lock().leave(client);
 }
 
 /// Who a client is, from the first thing it says. Also gives the id its answer carries.
-fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Caller), (u16, &'static str)> {
+fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known), (u16, &'static str)> {
     let unknown = (close::UNAUTHORIZED, "The first message has to be hello.");
     let call = serde_json::from_slice::<Call>(frame.payload()).map_err(|_| unknown)?;
     let (Some(id), "hello", Some(params)) = (call.id, &*call.method, call.params) else { return Err(unknown) };
@@ -99,10 +101,13 @@ fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Caller), (
     if hello.protocol_version != PROTOCOL {
         return Err((close::PROTOCOL_MISMATCH, "This client and this core are too far apart. Update the older one."));
     }
-    match hello.token {
-        Some(token) if server.is_owner(&token) => Ok((id, Caller::Owner)),
-        _ => Err((close::UNAUTHORIZED, "This token is not the one of this core.")),
-    }
+    let known = hello.token.and_then(|token| {
+        server.whose(&token).unwrap_or_else(|error| {
+            log!("hello: {error:?}");
+            None
+        })
+    });
+    Ok((id, known.ok_or((close::UNAUTHORIZED, "This token is not one of this core."))?))
 }
 
 /// Sends what the hub has for a client: all that is ready at once, then a flush.
@@ -132,7 +137,8 @@ async fn send(mut to: Sender, mut outgoing: Outgoing, near: bool) {
             return end(&mut to, close::OVERLOADED, "This client is too slow to follow. It can connect again.").await;
         }
         if outgoing.is_closed() {
-            return end(&mut to, close::ENDING, "Boite is closing.").await;
+            let (code, reason) = outgoing.end;
+            return end(&mut to, code, reason).await;
         }
     }
 }

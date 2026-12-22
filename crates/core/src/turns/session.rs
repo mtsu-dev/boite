@@ -11,10 +11,12 @@ use super::{
     stop_all,
 };
 use crate::{
-    App, background,
+    App, agent, background,
     error::{Error, Result, log},
+    guide,
     settings::settings,
     store::{Db, Tx},
+    token,
 };
 use agents::{Codec, Command, Env, Out, Protocol, Session};
 use anyhow::anyhow;
@@ -140,7 +142,7 @@ pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()
         Ok(None) => {}
         Err(error) => log!("{thread}: what is known of its agent makes no sense: {error:?}"),
     }
-    tx.remove::<Run>(thread)?;
+    Run::forget(tx, thread)?;
     // Its agent had not even been told.
     if let Some(turn) = running.filter(|_| !waits)
         && tx.get::<Turn>(turn.id)?.status == TurnStatus::Running
@@ -175,7 +177,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         resume: thread.session_id,
         resume_at: thread.session_resume_at,
         home: account.isolation_dir.clone(),
-        instructions: String::new(),
+        instructions: guide::INSTRUCTIONS.into(),
     };
     Ok((protocol, session, provider.env(account.isolation_dir.as_deref())))
 }
@@ -256,14 +258,16 @@ impl Agent {
             let (protocol, session, env) = wanted(app, tx, thread)?;
             let codec = protocol.open(&session, &mut out);
             let launch = protocol.launch(&session);
+            let token = token::new();
             let spec = Spec {
                 program: launch.program,
                 args: launch.args,
-                env: [env, launch.env].concat(),
+                env: agent::env(app, thread, &token, [env, launch.env].concat())?,
                 cwd: session.cwd.clone(),
                 ..Spec::default()
             };
-            let run = Run::new(&tx.get(thread)?, Host::new_child()?, protocol, session, codec.save());
+            let run =
+                Run::new(&tx.get(thread)?, Host::new_child()?, token::hash(&token), protocol, session, codec.save());
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
             Ok(Some((run, codec, spec)))
@@ -527,7 +531,7 @@ impl Agent {
                 };
                 self.run.end(tx, turn, End::Cut { why, again })?;
             }
-            tx.remove::<Run>(self.run.thread).map(drop)
+            Run::forget(tx, self.run.thread)
         })?;
         self.child.forget();
         Ok(())

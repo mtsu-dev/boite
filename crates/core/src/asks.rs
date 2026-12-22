@@ -1,7 +1,7 @@
 //! What an agent waits for a person to say: permissions and questions.
 
 use crate::{
-    error::Result,
+    error::{Result, refuse},
     messages::{self, Place},
     router::Routes,
     store::{Db, Row, Tx},
@@ -9,12 +9,14 @@ use crate::{
 };
 use agents::{About, Ask, Command, Reply};
 use api::{
-    DONE, Done, QuestionId, RequestId, ThreadId, TurnId,
-    messages::{Decision, Part},
+    DONE, Done, MessageId, QuestionId, RequestId, ThreadId, TurnId,
+    messages::{Decision, Head, MessageState, Part, Role},
     permissions::{self, Permission, Requested, Resolved},
-    questions::{self, Answered, Asked, Question, QuestionAnswer},
+    questions::{self, Answered, AskAnswer, AskParams, Asked, Question, QuestionAnswer, QuestionOption},
+    threads::Thread,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// A request as the clients see it, and all it takes to answer the agent.
 #[derive(Serialize, Deserialize)]
@@ -61,6 +63,7 @@ pub fn routes(routes: &mut Routes) {
         threads::count_asks(tx, held.asked.thread_id)?;
         Ok(DONE)
     });
+    routes.write::<questions::Ask>(ask);
     routes.write::<questions::Answer>(|tx, given| answer(tx, given.question_id, Some(given.answer)));
     routes.write::<questions::Skip>(|tx, given| answer(tx, given.question_id, None));
 }
@@ -120,7 +123,9 @@ pub fn withdraw(tx: &mut Tx, thread: ThreadId, ask: Option<&str>) -> Result<()> 
     for held in tx.rows::<Held<Permission>>("WHERE thread = ?1", [thread])?.iter().filter(|held| is_it(&held.ask)) {
         decide(tx, held, Decision::Deny, true)?;
     }
-    for held in tx.rows::<Held<Question>>("WHERE thread = ?1", [thread])?.iter().filter(|held| is_it(&held.ask)) {
+    // A question nobody waits for stays open after the turn.
+    let waited = "WHERE thread = ?1 AND NOT coalesce(data ->> 'async', 0)";
+    for held in tx.rows::<Held<Question>>(waited, [thread])?.iter().filter(|held| is_it(&held.ask)) {
         settle(tx, held, None)?;
     }
     Ok(())
@@ -141,11 +146,75 @@ fn decide(tx: &mut Tx, held: &Held<Permission>, given: Decision, alone: bool) ->
 
 fn answer(tx: &mut Tx, question: QuestionId, given: Option<QuestionAnswer>) -> Result<Done> {
     let held = tx.get::<Held<Question>>(question)?;
-    let reply = given.clone().map_or(Reply::Skipped, Reply::Answered);
-    turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
-    settle(tx, &held, given)?;
+    settle(tx, &held, given.clone())?;
+    if held.asked.r#async.is_none() {
+        let reply = given.map_or(Reply::Skipped, Reply::Answered);
+        turns::tell(tx, held.asked.thread_id, &Command::Answer { ask: held.ask.clone(), reply })?;
+    } else if let Some(answer) = given {
+        let prompt = format!("Answer to \"{}\": {}", held.asked.text, words(&held.asked.options, answer));
+        let thread_id = held.asked.thread_id;
+        turns::start(tx, serde_json::from_value(json!({ "threadId": thread_id, "prompt": prompt }))?)?;
+    }
     threads::count_asks(tx, held.asked.thread_id)?;
     Ok(DONE)
+}
+
+/// What a person chose and wrote, as a sentence for the agent.
+fn words(options: &[QuestionOption], answer: QuestionAnswer) -> String {
+    let chosen =
+        options.iter().filter(|option| answer.option_ids.contains(&option.id)).map(|option| option.label.clone());
+    chosen.chain(answer.text).collect::<Vec<_>>().join(", ")
+}
+
+/// An agent asks and works on: the card is a message of its own, in the turn that runs or under the last one.
+fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
+    const LONGEST: usize = 4000;
+    let (text, thread_id) = (asked.text.trim().to_string(), asked.thread_id);
+    if text.is_empty() || text.chars().count() > LONGEST {
+        refuse!("A question has 1 to {LONGEST} characters.");
+    }
+    if tx.get::<Thread>(thread_id)?.archived {
+        refuse!("This conversation is archived: nobody would see the question.");
+    }
+    let last =
+        "SELECT id FROM turns WHERE thread = ?1 ORDER BY status = 'running' DESC, queued DESC, rowid DESC LIMIT 1";
+    let Some(turn_id) = tx.one::<TurnId>(last, [thread_id])? else { refuse!("Nothing was said here yet.") };
+    let option = |(index, label): (usize, String)| QuestionOption {
+        id: (index + 1).to_string(),
+        label: label.trim().into(),
+        description: None,
+    };
+    let options: Vec<_> = asked.options.into_iter().enumerate().map(option).collect();
+    let (id, multiple, r#async) = (QuestionId::new(), asked.multiple && options.len() > 1, Some(true));
+    let part = Part::Question {
+        question_id: id,
+        text: text.clone(),
+        options: options.clone(),
+        allow_text: true,
+        multiple,
+        answer: None,
+        r#async,
+    };
+    let head = Head {
+        id: MessageId::new(),
+        thread_id,
+        turn_id,
+        role: Role::Assistant,
+        state: MessageState::Complete,
+        created_at: tx.now,
+    };
+    let place = Place { message: messages::add(tx, head, &[part])?, index: 0 };
+    let question =
+        Question { id, thread_id, turn_id, text, options, allow_text: true, multiple, r#async, created_at: tx.now };
+    tx.emit(&Asked(question.clone()));
+    tx.put(&Held { asked: question, ask: String::new(), place })?;
+    threads::count_asks(tx, thread_id)?;
+    Ok(AskAnswer { question_id: id })
+}
+
+/// Nobody answers in a conversation that goes away.
+pub fn close_all(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    tx.rows::<Held<Question>>("WHERE thread = ?1", [thread])?.iter().try_for_each(|held| settle(tx, held, None))
 }
 
 fn settle(tx: &mut Tx, held: &Held<Question>, given: Option<QuestionAnswer>) -> Result<()> {

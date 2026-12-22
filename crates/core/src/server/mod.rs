@@ -4,11 +4,11 @@
 mod assets;
 mod socket;
 
-use crate::App;
+use crate::{App, Caller, token};
 use anyhow::{Context, Result, bail};
 use api::{
     PROTOCOL, Time,
-    core::{CoreInfo, Endpoint, Welcome},
+    core::{CoreInfo, Endpoint, Principal, Welcome},
 };
 use bytes::Bytes;
 use http_body_util::Full;
@@ -39,7 +39,7 @@ use tokio::{
 
 /// Where a core of this channel listens when nobody says: the first of these that is free.
 const PORTS: std::ops::RangeInclusive<u16> = 7347..=7356;
-const CHANNEL: &str = "dev";
+pub(crate) const CHANNEL: &str = "dev";
 
 type Body = Full<Bytes>;
 
@@ -52,6 +52,13 @@ struct Server {
     ui: PathBuf,
     /// Set once the core has to end.
     ending: watch::Sender<Option<Ending>>,
+}
+
+/// Whoever said who they are.
+struct Known {
+    caller: Caller,
+    /// The hash of the token that proves it.
+    key: String,
 }
 
 /// What ends with the core.
@@ -90,9 +97,9 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>) -> Result<()> {
     let last = fs::read(&record).ok().and_then(|text| serde_json::from_slice::<Record>(&text).ok());
     let listener = listen(port, last.as_ref().map(|last| last.port)).await?;
     let address = listener.local_addr()?;
-    let token = last.map_or_else(|| String::from_utf8_lossy(&api::random::<52>("")).into(), |last| last.token);
+    let token = last.map_or_else(token::new, |last| last.token);
 
-    let app = App::open(dir, program).await?;
+    let app = App::open(dir, program, format!("http://127.0.0.1:{}", address.port())).await?;
     let started_at = Time::now();
     let version = env!("CARGO_PKG_VERSION").to_string();
     let endpoint = Endpoint { host: address.ip().to_string(), port: address.port() };
@@ -258,8 +265,23 @@ impl Server {
         name.is_some_and(|name| ["127.0.0.1", "localhost", "[::1]"].contains(&name))
     }
 
-    fn welcome(&self) -> Welcome {
-        Welcome { core: CoreInfo { now: Time::now(), ..self.info.clone() }, principal: "owner".into() }
+    /// Who has this token, if it is worth anything.
+    fn whose(&self, token: &str) -> crate::error::Result<Option<Known>> {
+        let key = token::hash(token);
+        if self.is_owner(token) {
+            return Ok(Some(Known { caller: Caller::Owner, key }));
+        }
+        let agent = self.app.read(|view| view.one("SELECT id FROM runs WHERE token = ?1", [&key]))?;
+        Ok(agent.map(|thread| Known { caller: Caller::Agent(thread), key }))
+    }
+
+    fn welcome(&self, caller: Caller) -> Welcome {
+        let (principal, thread_id) = match caller {
+            Caller::Core | Caller::Owner => (Principal::Owner, None),
+            Caller::Device => (Principal::Session, None),
+            Caller::Agent(thread) => (Principal::Agent, Some(thread)),
+        };
+        Welcome { core: CoreInfo { now: Time::now(), ..self.info.clone() }, principal, thread_id }
     }
 }
 

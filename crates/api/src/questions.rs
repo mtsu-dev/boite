@@ -43,6 +43,8 @@ pub struct QuestionAnswer {
 }
 
 methods! {
+    /// An agent asks and works on. The answer comes to it as a message.
+    Ask = "questions.ask" (AskParams) -> AskAnswer, AGENT;
     List = "questions.list" (ListParams) -> Vec<Question>, DEVICE | AGENT;
     Answer = "questions.answer" (AnswerParams) -> Done, DEVICE;
     Skip = "questions.skip" (SkipParams) -> Done, DEVICE;
@@ -61,6 +63,24 @@ pub struct AnswerParams {
 #[serde(rename_all = "camelCase")]
 pub struct SkipParams {
     pub thread_id: ThreadId,
+    pub question_id: QuestionId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskParams {
+    pub thread_id: ThreadId,
+    pub text: String,
+    /// What to choose from. None makes a question to answer in words.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub multiple: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskAnswer {
     pub question_id: QuestionId,
 }
 

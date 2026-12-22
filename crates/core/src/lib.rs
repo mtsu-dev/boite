@@ -7,9 +7,11 @@
 //! The map of the whole and the rules of the house: `docs/internals/rust.md`.
 
 mod accounts;
+mod agent;
 mod asks;
 mod background;
 mod error;
+pub mod guide;
 mod hub;
 mod messages;
 mod projects;
@@ -26,6 +28,7 @@ mod tasks;
 mod terminals;
 mod threads;
 mod timers;
+mod token;
 mod turns;
 
 use api::{Callers, ThreadId};
@@ -45,6 +48,8 @@ pub struct App {
     pub dir: PathBuf,
     /// This very program, which also is the host and the test agent.
     program: PathBuf,
+    /// Where it listens, for the agents of this machine.
+    url: String,
     store: Store,
     hub: Hub,
     host: Host,
@@ -58,12 +63,13 @@ pub struct App {
 
 impl App {
     /// Opens the data folder `dir` and takes back whatever still runs from before.
-    pub async fn open(dir: &Path, program: &Path) -> anyhow::Result<&'static Self> {
+    pub async fn open(dir: &Path, program: &Path, url: String) -> anyhow::Result<&'static Self> {
         let store = Store::open(&dir.join("boite.db")).map_err(error::Error::into_anyhow)?;
         let (host, survivors) = Host::connect(dir, program).await?;
         let app: &'static Self = Box::leak(Box::new(Self {
             dir: dir.into(),
             program: program.into(),
+            url,
             store,
             hub: Hub::default(),
             host,
@@ -86,6 +92,7 @@ impl App {
 fn routes() -> Routes {
     let mut routes = Routes::default();
     accounts::routes(&mut routes);
+    agent::routes(&mut routes);
     asks::routes(&mut routes);
     messages::routes(&mut routes);
     projects::routes(&mut routes);

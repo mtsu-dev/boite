@@ -1,0 +1,200 @@
+//! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
+//! [`COMMANDS`], which also is the help.
+
+use crate::{args::Args, ask, place, threads};
+use anyhow::{Context, Result, anyhow, bail};
+use api::{Method, ThreadId, agent::env as names};
+use client::Client;
+use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
+
+pub struct Command {
+    /// The words that call it. `a|b` is either.
+    words: &'static str,
+    /// What follows them, and what it does.
+    takes: &'static str,
+    does: &'static str,
+    options: &'static [&'static str],
+    run: fn(Boite) -> BoxFuture<'static, Result<Said>>,
+}
+
+macro_rules! commands {
+    ($($words:literal $takes:literal [$($option:literal)*] $run:path, $does:literal;)+) => {
+        &[$(Command { words: $words, takes: $takes, does: $does, options: &[$($option),*], run: |boite| Box::pin($run(boite)) }),+]
+    };
+}
+
+const COMMANDS: &[Command] = commands! {
+    "where" "" [] place::here, "this thread: project, folder, branch, agent";
+    "projects" "" [] place::projects, "the projects of the user";
+    "projects add" "<folder> [--name <n>]" ["--name"] place::add, "make a folder a project (owner only)";
+    "threads" "[list] [--project <p>] [--archived]" ["--project" "--archived"] threads::list, "every thread, the last to move first (owner only)";
+    "threads read" "<id> [--last <n>]" ["--last"] threads::read, "what was said in a thread (owner only)";
+    "thread new" "<project> <prompt> [--title <t>] [--model <provider/model>] [--effort <e>]" ["--title" "--model" "--effort"] threads::new, "start a thread (owner only)";
+    "thread show" "<id>" [] threads::show, "state, questions, permissions and last answer (owner only)";
+    "thread rename|title" "<id> <title>" [] threads::rename, "give a thread another title (owner only)";
+    "thread done" "<id>" [] threads::done, "put a thread that is not at work away (owner only)";
+    "ask" "<question> [option ...] [--multiple]" ["--multiple"] ask::ask, "ask while you work: the answer arrives as a message";
+    "ask list" "" [] ask::list, "the questions of this thread that wait";
+    "settings" "[key]" [] place::settings, "the settings of Boite and their values (owner only)";
+    "state" "[version|inbox]" [] place::state, "what the user sees in Boite, read-only";
+};
+
+/// What a command answers: lines to read, or with `--json` the value they were made from.
+pub struct Said {
+    lines: Vec<String>,
+    value: Value,
+}
+
+impl Said {
+    pub fn new(lines: impl IntoIterator<Item = String>, value: &impl Serialize) -> Result<Self> {
+        Ok(Self { lines: lines.into_iter().collect(), value: serde_json::to_value(value)? })
+    }
+}
+
+/// A command at work: what was typed after its words, and the core it speaks to.
+pub struct Boite {
+    pub args: Args,
+    pub client: Client,
+    /// The conversation it speaks for, when an agent runs it.
+    pub agent: Option<ThreadId>,
+}
+
+impl Boite {
+    pub async fn call<M: Method>(&self, params: M::Params) -> Result<M::Answer> {
+        self.client.call::<M>(&params).await.map_err(|problem| anyhow!(problem.message))
+    }
+
+    /// The conversation a command is about when it names none: that of the agent, or the one the owner gave.
+    pub fn thread(&self) -> Result<ThreadId> {
+        match self.args.value("--thread")? {
+            Some(given) if self.agent.is_some_and(|own| own != given) => {
+                bail!("an agent speaks for its own thread only")
+            }
+            given => given.or(self.agent).context("not inside a Boite thread: pass --thread <id>"),
+        }
+    }
+
+    /// The word at a place, or what is missing there.
+    pub fn word(&self, index: usize, what: &str) -> Result<&str> {
+        self.args.words.get(index).map(String::as_str).with_context(|| format!("this needs {what}"))
+    }
+
+    /// Every word from a place on, for a text typed without quotes.
+    pub fn rest(&self, index: usize, what: &str) -> Result<String> {
+        self.word(index, what).map(|_| self.args.words[index..].join(" "))
+    }
+
+    pub fn no_more_than(&self, count: usize) -> Result<()> {
+        self.args.words.get(count).map_or(Ok(()), |word| bail!("what is {word:?} for?"))
+    }
+}
+
+pub fn run(typed: Vec<String>) -> ExitCode {
+    let answered = Args::read(typed).and_then(|args| {
+        let json = args.has("--json");
+        Ok((answer(args)?, json))
+    });
+    let text = match answered {
+        Ok((Said { value, .. }, true)) => value.to_string(),
+        Ok((Said { lines, .. }, false)) => lines.join("\n"),
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Whoever reads may have had enough, as `head` does.
+    let _ = writeln!(io::stdout(), "{text}");
+    ExitCode::SUCCESS
+}
+
+fn answer(mut args: Args) -> Result<Said> {
+    if args.words.first().is_none_or(|word| word == "help") {
+        let text = help(args.words.get(1).map(String::as_str))?;
+        return Said::new([text.clone()], &serde_json::json!({ "help": text }));
+    }
+    let (command, length) = find(&args.words)?;
+    let usage = || format!("usage: boite {} {}", command.words, command.takes);
+    args.only(command.options).with_context(usage)?;
+    args.words.drain(..length);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_io().build()?;
+    runtime.block_on(async {
+        let (client, agent) = connect(&args).await?;
+        (command.run)(Boite { args, client, agent }).await
+    })
+}
+
+/// The command whose words come first, the longest that does, and how many they are.
+fn find(typed: &[String]) -> Result<(&'static Command, usize)> {
+    let is_typed = |command: &&Command| {
+        command
+            .words
+            .split(' ')
+            .enumerate()
+            .all(|(at, word)| typed.get(at).is_some_and(|typed| word.split('|').any(|word| word == typed)))
+    };
+    let length = |command: &&Command| command.words.split(' ').count();
+    let found = COMMANDS.iter().filter(is_typed).max_by_key(length);
+    found.map(|command| (command, length(&command))).with_context(|| match help(Some(&typed[0])) {
+        Ok(family) => format!("unknown command {}\n{family}", typed.join(" ")),
+        Err(error) => format!("{error}: boite help lists them"),
+    })
+}
+
+/// All commands, or those that begin with a word.
+fn help(family: Option<&str>) -> Result<String> {
+    let shown =
+        COMMANDS.iter().filter(|command| family.is_none_or(|word| command.words.split(' ').next() == Some(word)));
+    let lines: Vec<_> = shown
+        .map(|Command { words, takes, does, .. }| format!("  {}\n      {does}", format!("{words} {takes}").trim_end()))
+        .collect();
+    if lines.is_empty() {
+        bail!("unknown command {}", family.unwrap_or_default());
+    }
+    let options = "  --json             the raw answer\n  --thread <id>      the thread an owner speaks about\n  --data-dir <dir>   the core of that folder";
+    Ok(format!("Usage: boite <command>\n\n{}\n\n{options}", lines.join("\n")))
+}
+
+/// The core this process belongs to when an agent runs it, else the one of the data folder, as its owner.
+async fn connect(args: &Args) -> Result<(Client, Option<ThreadId>)> {
+    let given = |name| env::var(name).ok().filter(|value| !value.is_empty());
+    if let (Some(url), Some(token), Some(thread)) = (given(names::URL), given(names::TOKEN), given(names::THREAD)) {
+        if args.has("--data-dir") {
+            bail!("an agent speaks to its own core: --data-dir is for the owner");
+        }
+        let (client, ..) = Client::connect(&url, &token, "cli").await?;
+        return Ok((client, Some(thread.parse().map_err(|error| anyhow!("{}: {error}", names::THREAD))?)));
+    }
+    #[derive(Deserialize)]
+    struct Record {
+        port: u16,
+        token: String,
+    }
+    let file = args.text("--data-dir").map_or_else(crate::data_dir, |dir| Ok(PathBuf::from(dir)))?.join("core.json");
+    let record = fs::read(&file).with_context(|| format!("no core has run here: {} cannot be read", file.display()))?;
+    let Record { port, token } =
+        serde_json::from_slice(&record).with_context(|| format!("{} is damaged", file.display()))?;
+    let (client, ..) = Client::connect(&format!("http://127.0.0.1:{port}"), &token, "cli").await?;
+    Ok((client, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find;
+    use boite_core::guide::INSTRUCTIONS;
+
+    #[test]
+    fn an_agent_is_told_only_of_commands_that_exist() {
+        for told in INSTRUCTIONS.split('`').filter_map(|told| told.strip_prefix("boite ")) {
+            let words: Vec<_> = told.split(' ').map(Into::into).collect();
+            assert!(told == "help" || find(&words).is_ok(), "boite {told}");
+        }
+    }
+}

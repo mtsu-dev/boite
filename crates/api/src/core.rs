@@ -1,6 +1,6 @@
 //! The first exchange of a connection: who calls, and which core answers.
 
-use crate::{AGENT, DEVICE, Time, call::methods, none};
+use crate::{AGENT, DEVICE, ThreadId, Time, call::methods, none};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -27,9 +27,23 @@ pub struct Named {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Welcome {
     pub core: CoreInfo,
-    pub principal: String,
+    pub principal: Principal,
+    /// The conversation of an agent.
+    #[serde(default, skip_serializing_if = "none")]
+    pub thread_id: Option<ThreadId>,
+}
+
+/// Who the core takes the client for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Principal {
+    Owner,
+    /// A paired device.
+    Session,
+    Agent,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

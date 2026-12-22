@@ -1,0 +1,96 @@
+//! What was typed after `boite`: words, and options that begin with `--`.
+
+use anyhow::{Context, Result, bail};
+use std::str::FromStr;
+
+/// Every option, and whether a value follows it.
+const OPTIONS: &[(&str, bool)] = &[
+    ("--json", false),
+    ("--thread", true),
+    ("--data-dir", true),
+    ("--project", true),
+    ("--archived", false),
+    ("--multiple", false),
+    ("--last", true),
+    ("--name", true),
+    ("--title", true),
+    ("--model", true),
+    ("--effort", true),
+];
+/// Those that say how to answer and for whom: every command takes them.
+const COMMON: &[&str] = &["--json", "--thread", "--data-dir"];
+
+#[derive(Debug, Default)]
+pub struct Args {
+    pub words: Vec<String>,
+    options: Vec<(&'static str, String)>,
+}
+
+impl Args {
+    /// After `--`, everything is a word.
+    pub fn read(typed: impl IntoIterator<Item = String>) -> Result<Self> {
+        let (mut args, mut typed) = (Self::default(), typed.into_iter());
+        while let Some(word) = typed.next() {
+            if word == "--" {
+                args.words.extend(typed);
+                break;
+            }
+            if !word.starts_with("--") {
+                args.words.push(word);
+                continue;
+            }
+            let (name, given) = match word.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_string())),
+                None => (word.as_str(), None),
+            };
+            let known = OPTIONS.iter().find(|(option, _)| *option == name);
+            let value = match known.with_context(|| format!("unknown option {name}"))? {
+                (_, true) => given.or_else(|| typed.next()).with_context(|| format!("{name} needs a value"))?,
+                (_, false) if given.is_some() => bail!("{name} takes no value"),
+                (_, false) => String::new(),
+            };
+            args.options.push((known.expect("just found").0, value));
+        }
+        Ok(args)
+    }
+
+    pub fn has(&self, option: &str) -> bool {
+        self.text(option).is_some()
+    }
+
+    pub fn text(&self, option: &str) -> Option<&str> {
+        debug_assert!(OPTIONS.iter().any(|(known, _)| *known == option), "{option} is not in the table");
+        self.options.iter().rev().find(|(name, _)| *name == option).map(|(_, value)| value.as_str())
+    }
+
+    pub fn value<T: FromStr>(&self, option: &str) -> Result<Option<T>> {
+        let read = |text: &str| text.parse().ok().with_context(|| format!("{option} cannot be {text:?}"));
+        self.text(option).map(read).transpose()
+    }
+
+    /// An option the command would silently ignore is a mistake.
+    pub fn only(&self, allowed: &[&str]) -> Result<()> {
+        match self.options.iter().find(|(name, _)| !allowed.contains(name) && !COMMON.contains(name)) {
+            Some((name, _)) => bail!("this command takes no {name}"),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Args;
+
+    #[test]
+    fn words_and_options_come_apart() {
+        let read = |typed: &[&str]| Args::read(typed.iter().map(ToString::to_string));
+        let args = read(&["ask", "--multiple", "Which?", "--thread=t", "--last", "3", "--", "--json"]).unwrap();
+        assert_eq!(args.words, ["ask", "Which?", "--json"]);
+        assert_eq!((args.text("--thread"), args.value::<u32>("--last").unwrap()), (Some("t"), Some(3)));
+        assert!(args.has("--multiple") && !args.has("--json"));
+        assert_eq!(args.only(&["--multiple"]).unwrap_err().to_string(), "this command takes no --last");
+        for wrong in [&["--no-such"][..], &["--title"], &["--json=1"]] {
+            assert!(read(wrong).is_err(), "{wrong:?}");
+        }
+    }
+}

@@ -365,9 +365,16 @@ fn is_busy(db: &Db, thread: ThreadId) -> Result<bool> {
 pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let count = |table| tx.one::<u32>(&format!("SELECT count(*) FROM {table} WHERE thread = ?1"), [thread]);
     let (questions, permissions) = (count("questions")?.unwrap_or(0), count("permissions")?.unwrap_or(0));
+    // Those an agent does not wait for.
+    let aside = tx.one::<u32>("SELECT count(*) FROM questions WHERE thread = ?1 AND data ->> 'async'", [thread])?;
+    let waits = questions + permissions > aside.unwrap_or(0);
     tx.edit(thread, |thread: &mut Thread| {
         thread.open_questions = questions;
-        thread.status = if questions + permissions > 0 { ThreadStatus::Waiting } else { ThreadStatus::Running };
+        if waits {
+            thread.status = ThreadStatus::Waiting;
+        } else if thread.status == ThreadStatus::Waiting {
+            thread.status = ThreadStatus::Running;
+        }
     })?;
     Ok(())
 }

@@ -54,7 +54,7 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
                 app.sessions.lock().insert(thread, follow(app, thread, Some((run, status))));
             }
             // It had nothing to do. What waits for it starts another.
-            None if idle => app.write(|tx| tx.remove::<Run>(thread).map(drop))?,
+            None if idle => app.write(|tx| Run::forget(tx, thread))?,
             None => {
                 let why = "Boite was restarted, and the agent did not survive it.";
                 if let Err(error) = app.write(|tx| lost(tx, thread, why, again)) {

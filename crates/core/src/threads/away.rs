@@ -5,6 +5,7 @@
 
 use super::{edit, family, refuse_busy, row, shown};
 use crate::{
+    asks,
     error::{Error, Result, refuse},
     messages,
     settings::settings,
@@ -63,6 +64,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     let now = tx.now;
     for id in family(tx, root)? {
         turns::cut(tx, id)?;
+        asks::close_all(tx, id)?;
         terminals::close_all(tx, id);
         // Or it would leave again the moment it comes back.
         let thread = Thread { done_at: None, snoozed_until: None, ..tx.get(id)? };

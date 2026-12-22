@@ -5,7 +5,7 @@
 
 use crate::{Caller, error::Error};
 use api::{
-    Audience, Callers, Event, MessageId, ThreadId,
+    Audience, Callers, Event, MessageId, ThreadId, close,
     messages::{Part, Text, Thinking, Tool},
     threads::{Load, Progress},
 };
@@ -48,6 +48,8 @@ pub struct State {
 
 struct Client {
     caller: Caller,
+    /// The hash of the token it came with. What ends a token ends its connections.
+    key: String,
     outbox: Outbox,
     watched: HashSet<Audience>,
 }
@@ -78,7 +80,9 @@ impl State {
         self.clients.retain(|id, client| {
             let hears = match to {
                 To::Audience(audience, hearers) => {
-                    client.caller.may(hearers) && (audience == Audience::Everyone || client.watched.contains(&audience))
+                    // What everybody hears is not about the conversation of an agent.
+                    let open = audience == Audience::Everyone && !matches!(client.caller, Caller::Agent(_));
+                    client.caller.may(hearers) && (open || client.watched.contains(&audience))
                 }
                 To::Client(one) => one == *id,
             };
@@ -95,7 +99,7 @@ impl State {
         Slot(slot)
     }
 
-    pub fn join(&mut self, caller: Caller) -> (ClientId, Outgoing) {
+    pub fn join(&mut self, caller: Caller, key: String) -> (ClientId, Outgoing) {
         // An agent has its own conversation open from the start.
         let watched = match caller {
             Caller::Agent(own) => HashSet::from([Audience::Watchers(own)]),
@@ -106,8 +110,8 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let outbox = Outbox { items, waiting: waiting.clone() };
-        self.clients.insert(self.joined, Client { caller, outbox, watched });
-        (self.joined, Outgoing { items: rest, slot: None, waiting })
+        self.clients.insert(self.joined, Client { caller, key, outbox, watched });
+        (self.joined, Outgoing { items: rest, slot: None, waiting, end: (close::ENDING, "Boite is closing.") })
     }
 
     pub fn has_clients(&self) -> bool {
@@ -116,6 +120,18 @@ impl State {
 
     pub fn leave(&mut self, client: ClientId) {
         self.clients.remove(&client);
+    }
+
+    /// Whether a client may still ask for something.
+    pub fn knows(&self, client: ClientId) -> bool {
+        self.clients.contains_key(&client)
+    }
+
+    /// Ends the connections made with a token that is worth nothing any more.
+    pub fn dismiss(&mut self, key: &str, code: u16, reason: &'static str) {
+        for (_, client) in self.clients.extract_if(|_, client| client.key == key) {
+            let _ = client.outbox.items.send(Item::End(code, reason));
+        }
     }
 
     /// The core ends: nobody hears anything more.
@@ -235,6 +251,8 @@ struct Outbox {
 enum Item {
     Now(Frame),
     Later(oneshot::Receiver<Frame>),
+    /// Nothing comes after this one, which says why.
+    End(u16, &'static str),
 }
 
 impl Outbox {
@@ -261,6 +279,8 @@ pub struct Outgoing {
     /// An answer that everything after it waits for.
     slot: Option<oneshot::Receiver<Frame>>,
     waiting: Arc<AtomicUsize>,
+    /// What the client is told when there is nothing left.
+    pub end: (u16, &'static str),
 }
 
 impl Outgoing {
@@ -283,6 +303,7 @@ impl Outgoing {
                     return Some(frame);
                 }
                 Item::Later(slot) => self.slot = Some(slot),
+                Item::End(code, reason) => self.end = (code, reason),
             }
         }
     }

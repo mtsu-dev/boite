@@ -3,8 +3,8 @@
 //! It runs as `boite echo`, one JSON object a line. A prompt can carry directives, each on its own line:
 //! `/tool <output>` makes a call, `/ask <question>` waits for an answer, `/allow <command>` for a permission,
 //! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done, the
-//! first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is, and
-//! `/wake <seconds> <prompt>` asks to be woken.
+//! first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
+//! `/wake <seconds> <prompt>` asks to be woken, and `/run <command>` says what that command prints.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`. After its answer,
 //! `/leave <ms> <text>` keeps something running for that long, then says the text in a turn of its own, and
@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Write, stdin, stdout},
+    process,
     thread::sleep,
     time::Duration,
 };
@@ -196,7 +197,7 @@ struct After {
 /// The agent itself: `boite echo`.
 pub fn run() {
     let mut inputs = stdin().lock().lines().map_while(Result::ok).filter_map(|line| serde_json::from_str(&line).ok());
-    say(&Output::Session(format!("echo-{}", std::process::id())));
+    say(&Output::Session(format!("echo-{}", process::id())));
     let mut after = After::default();
     while let Some(input) = inputs.next() {
         match input {
@@ -273,6 +274,14 @@ fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut Af
                     ..call
                 })));
             }
+            "/run" => {
+                let mut words = rest.split_whitespace();
+                let ran = process::Command::new(words.next().unwrap_or_default()).args(words).output();
+                say(&Output::Text(ran.map_or_else(
+                    |error| error.to_string(),
+                    |ran| [ran.stdout, ran.stderr].map(|text| String::from_utf8_lossy(&text).into_owned()).concat(),
+                )));
+            }
             "/ask" | "/allow" => {
                 let asked = if directive == "/ask" {
                     Output::Ask { id, text: rest.into() }
@@ -309,7 +318,7 @@ fn say(output: &Output) {
     let mut out = stdout().lock();
     // Nobody left to read it: the core and its host are gone, so there is nothing to finish for.
     if serde_json::to_writer(&mut out, output).is_err() || out.write_all(b"\n").and_then(|()| out.flush()).is_err() {
-        std::process::exit(0);
+        process::exit(0);
     }
 }
 
