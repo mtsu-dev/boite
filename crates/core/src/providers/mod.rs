@@ -29,6 +29,7 @@ use api::{
 };
 pub use file::{AuthKind, Install as Archive};
 use file::{File, Kind, Login, Profile};
+pub use find::behind;
 use find::{Found, Places, Program, Search, Unsure, Versions};
 use installs::Release;
 pub use installs::{Shelf, bring};
@@ -346,6 +347,12 @@ impl Provider {
             Some(protocol) => Ok((protocol, &program.path)),
             None => refuse!("This version of Boite cannot run {} yet.", self.name),
         }
+    }
+
+    /// The version of its program, once it is known.
+    pub fn version(&self) -> Option<&str> {
+        let release = self.release.as_ref().map(|release| &*release.version);
+        release.or_else(|| self.found.version.as_ref()?.text.as_deref())
     }
 
     /// What has to be started to learn its version.

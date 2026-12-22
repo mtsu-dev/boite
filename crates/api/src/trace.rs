@@ -6,6 +6,7 @@ use crate::{
     resources::{MemoryState, ProcessRecord},
 };
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 methods! {
     /// The processes of a conversation, the last that started first.
@@ -36,6 +37,16 @@ pub struct GetParams {
 pub struct Vigil {
     pub held: bool,
     pub available: bool,
+}
+
+impl fmt::Display for Vigil {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        to.write_str(match self {
+            Self { available: false, .. } => "Nothing here can keep this computer awake while agents work",
+            Self { held: true, .. } => "This computer is kept awake: agents work",
+            Self { held: false, .. } => "This computer may sleep: no agent works, or the settings let it",
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -37,6 +37,8 @@ mod mochis;
 mod mochis_cards;
 #[cfg(unix)]
 mod mochis_passes;
+#[cfg(unix)]
+mod muse;
 mod policy;
 mod providers;
 #[cfg(unix)]

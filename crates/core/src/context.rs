@@ -85,7 +85,7 @@ fn is_tool(name: &str) -> bool {
 pub fn check(provider: &Provider, context: &ContextMode) -> Result<()> {
     match provider.protocol {
         Some(Protocol::Claude | Protocol::Echo) => return Ok(()),
-        Some(Protocol::Acp | Protocol::Codex) | None => {}
+        Some(Protocol::Acp | Protocol::Codex | Protocol::Muse) | None => {}
     }
     let ContextMode { instructions, mcp, hooks, tools, .. } = context;
     if tools.is_some() {

@@ -10,7 +10,7 @@ mod failure;
 mod models;
 mod stream;
 
-use crate::{Background, Codec, Command, Event, Launch, Out, Outcome, Prompt, Session};
+use crate::{Background, Codec, Command, Event, Launch, Out, Outcome, Prompt, Session, uuid};
 use api::{
     context::ContextMode,
     messages::Tool,
@@ -189,7 +189,7 @@ impl Claude {
         content.extend(images.into_iter().map(|(mime_type, data)| {
             json!({ "type": "image", "source": { "type": "base64", "media_type": mime_type, "data": data } })
         }));
-        let id = uuid();
+        let id = uuid('4');
         out.send(&json!({ "type": "user", "uuid": id, "session_id": "", "parent_tool_use_id": null,
             "message": { "role": "user", "content": content } }));
         self.turn.get_or_insert_default().waiting.push(id);
@@ -277,14 +277,7 @@ impl Codec for Claude {
 }
 
 fn request(out: &mut Out, request: &Value) {
-    out.send(&json!({ "type": "control_request", "request_id": uuid(), "request": request }));
-}
-
-/// Never the same twice in a conversation, even from another process: the program drops a prompt it has seen before.
-fn uuid() -> String {
-    let id = api::random::<32>("").map(|letter| char::from(b"0123456789abcdef"[usize::from(letter % 16)]));
-    let part = |range: std::ops::Range<usize>| id[range].iter().collect::<String>();
-    format!("{}-{}-4{}-a{}-{}", part(0..8), part(8..12), part(13..16), part(17..20), part(20..32))
+    out.send(&json!({ "type": "control_request", "request_id": uuid('4'), "request": request }));
 }
 
 #[cfg(test)]

@@ -1,17 +1,19 @@
-//! `boite logs` and `boite issue`: the log of Boite, as it is for its owner, without what is personal for an agent.
+//! `boite logs`, `boite doctor` and `boite issue`: the log of Boite, as it is for its owner, without what is personal
+//! for an agent, and how the computer stands.
 //! The oldest line first, which is how a story reads.
 
 use crate::commands::{Boite, Said};
 use anyhow::{Context, Result, bail};
 use api::{
-    Time,
+    Empty, Time,
     logs::{
         Drafted, Environment, Export, ExportParams, Issue, IssueParams, Level, Login, Logs, LogsParams, Query, Read,
-        Record, Scope, Summarize, Summary, SummaryParams,
+        Record, Scope, Summarize, SummaryParams,
     },
+    trace::KeepAwake,
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
 pub async fn list(boite: Boite) -> Result<Said> {
@@ -56,12 +58,10 @@ pub async fn problems(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
     let asked = SummaryParams { thread_id: about(&boite)?, since: since(&boite)? };
     let summary = boite.call::<Summarize>(asked).await?;
-    let Summary { environment: Environment { version, channel, platform, os_release, arch, .. }, counts, .. } =
-        &summary;
-    let count = |level| counts.get(&level).copied().unwrap_or_default();
+    let count = |level| summary.counts.get(&level).copied().unwrap_or_default();
     let mut lines = vec![
         format!("since {}: {}", summary.since.precise(), told(count(Level::Error), count(Level::Warn))),
-        format!("boite {version} ({channel}) on {platform} {os_release} {arch}"),
+        machine(&summary.environment),
     ];
     if summary.problems.is_empty() {
         lines.push("problems: none".into());
@@ -70,6 +70,20 @@ pub async fn problems(boite: Boite) -> Result<Said> {
     let troubled = summary.threads.iter().filter(|thread| thread.errors + thread.warnings > 0);
     lines.extend(troubled.map(|thread| format!("thread {thread}")));
     Said::new(lines, &summary)
+}
+
+/// How this computer stands, whatever went wrong.
+pub async fn doctor(boite: Boite) -> Result<Said> {
+    boite.no_more_than(0)?;
+    let environment = boite.call::<Summarize>(SummaryParams::default()).await?.environment;
+    let vigil = boite.call::<KeepAwake>(Empty {}).await?;
+    let mut lines = vec![machine(&environment), vigil.to_string()];
+    lines.extend(environment.providers.iter().map(|agent| format!("agent {agent}")));
+    Said::new(lines, &json!({ "environment": environment, "keepAwake": vigil }))
+}
+
+fn machine(Environment { version, channel, platform, os_release, arch, .. }: &Environment) -> String {
+    format!("boite {version} ({channel}) on {platform} {os_release} {arch}")
 }
 
 pub async fn export(boite: Boite) -> Result<Said> {

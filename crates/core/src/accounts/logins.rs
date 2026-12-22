@@ -10,7 +10,7 @@ use crate::{
     errand::{Errand, Said},
     error::{Error, Result, log, refuse},
     limits,
-    providers::{Provider, models},
+    providers::{Provider, behind, models},
     router::{Ctx, Routes},
 };
 use agents::{
@@ -97,7 +97,7 @@ fn start(app: &'static App, id: AccountId) -> Result<Done> {
         // The agent itself is asked.
         _ if talk.is_some() => (program.path.clone(), provider.args.clone()),
         Some((name, args)) if provider.is_named(name) => {
-            (program.path.clone(), program.script.iter().chain(args).cloned().collect())
+            (behind(&program.path), program.script.iter().chain(args).cloned().collect())
         }
         Some((name, args)) => {
             let fill = |text: &String| provider.places.fill(text).unwrap_or_else(|| text.clone());

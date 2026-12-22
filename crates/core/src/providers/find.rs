@@ -53,6 +53,19 @@ impl Program {
     }
 }
 
+/// What a launcher starts: `.name-version` beside it says which release, and the program is `name-bin-release`. An
+/// update replaces both, and leaves the launcher as it was. Any other program is the one that starts.
+pub fn behind(program: &str) -> String {
+    let started = || {
+        let launcher = Path::new(program);
+        let name = launcher.file_stem()?.to_str()?;
+        let release = fs::read_to_string(launcher.with_file_name(format!(".{name}-version"))).ok()?;
+        let started = format!("{name}-bin-{}{}", release.trim(), env::consts::EXE_SUFFIX);
+        Some(launcher.with_file_name(started)).filter(|started| started.is_file())
+    };
+    started().map_or_else(|| program.into(), |started| started.to_string_lossy().into_owned())
+}
+
 /// The version of a program, as of the date of its file.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Version {
@@ -182,7 +195,7 @@ fn packages() -> Vec<PathBuf> {
 }
 
 fn date(path: &str) -> Option<Time> {
-    let since = fs::metadata(path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    let since = fs::metadata(behind(path)).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some(Time(since.as_millis() as i64))
 }
 
@@ -193,7 +206,7 @@ pub async fn ask((program, args): Unsure) -> (String, Version) {
     let version = ["--version".to_string()];
     let args = if args.is_empty() { &version[..] } else { &args };
     let args: Vec<&str> = program.script.iter().chain(args).map(String::as_str).collect();
-    let said = host::command(&env::temp_dir(), &program.path, &args, Duration::from_secs(20)).await;
+    let said = host::command(&env::temp_dir(), &behind(&program.path), &args, Duration::from_secs(20)).await;
     let text = said.ok().and_then(|said| version_in(&said.stdout).or_else(|| version_in(&said.stderr)));
     (shown, Version { date, text })
 }

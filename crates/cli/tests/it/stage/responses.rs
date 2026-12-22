@@ -1,30 +1,46 @@
-//! `POST /v1/responses`, as Codex calls it.
+//! `POST /v1/responses`, as Codex and Muse call it. Codex reads less than this, and Muse asks again when a field is
+//! missing.
 
-use super::{Pieces, Say};
+use super::{Pieces, Say, tools};
 use serde_json::{Value, json};
 
-pub fn answer(_: &Value, line: &[Say], pieces: &mut Pieces) {
-    let answer = id("resp");
-    pieces.event(&json!({ "type": "response.created", "response": { "id": answer } }));
+pub fn answer(request: &Value, line: &[Say], pieces: &mut Pieces) {
+    let answer = opening(request);
+    tell(pieces, "created", &json!({ "response": answer }));
+    let mut output = vec![];
     for say in line {
-        let (item, whole, delta, text) = match say {
+        // What it is at first, what it has once it is whole, the part it has if any, and what its text is called.
+        let (item, whole, part, kind, text) = match say {
             Say::Text(text) => {
                 let item = json!({ "type": "message", "role": "assistant", "id": id("msg"), "content": [] });
-                let whole = json!({ "content": [{ "type": "output_text", "text": text }] });
-                (item, whole, json!({ "type": "response.output_text.delta", "content_index": 0 }), *text)
+                let part = |text| json!({ "type": "output_text", "text": text, "annotations": [] });
+                (
+                    item,
+                    json!({ "content": [part(*text)] }),
+                    Some(("content", part(""))),
+                    "output_text",
+                    text.to_string(),
+                )
             }
             Say::Think(text) => {
                 let item = json!({ "type": "reasoning", "id": id("rs"), "summary": [] });
-                let whole = json!({ "summary": [{ "type": "summary_text", "text": text }] });
-                let delta = json!({ "type": "response.reasoning_summary_text.delta", "summary_index": 0 });
-                (item, whole, delta, *text)
+                let part = |text| json!({ "type": "summary_text", "text": text });
+                let whole = json!({ "summary": [part(*text)] });
+                (item, whole, Some(("reasoning_summary", part(""))), "reasoning_summary_text", text.to_string())
             }
             Say::Call(name, input) => {
                 // The tools of an MCP server are in a drawer of their own: `<drawer>/<tool>`.
-                let (drawer, name) = name.split_once('/').map_or((None, *name), |(drawer, name)| (Some(drawer), name));
-                let item = json!({ "type": "function_call", "id": id("fc"), "call_id": id("call"), "name": name,
-                    "namespace": drawer, "arguments": "" });
-                (item, json!({ "arguments": input.to_string() }), Value::Null, "")
+                let named = name.split_once('/');
+                let name = named.map_or(*name, |(_, name)| name);
+                let drawer = named.map(|(drawer, _)| drawer);
+                let drawer = drawer.or_else(|| tools(request).find(|(_, tool)| tool["name"] == name)?.0);
+                let mut item = json!({ "type": "function_call", "id": id("fc"), "call_id": id("call"), "name": name,
+                    "arguments": "" });
+                if let Some(drawer) = drawer {
+                    item["namespace"] = json!(drawer);
+                }
+                let input = input.to_string();
+                (item, json!({ "arguments": input }), None, "function_call_arguments", input)
             }
             Say::Wait(time) => {
                 pieces.wait(*time);
@@ -32,17 +48,50 @@ pub fn answer(_: &Value, line: &[Say], pieces: &mut Pieces) {
             }
             Say::Fail(..) => panic!("a refusal comes alone"),
         };
-        pieces.event(&json!({ "type": "response.output_item.added", "output_index": 0, "item": item }));
-        for word in text.split_inclusive(' ') {
-            let place = json!({ "item_id": item["id"], "output_index": 0, "delta": word });
-            pieces.event(&with(&delta, &place));
+        let at = json!({ "item_id": item["id"], "output_index": output.len(), "content_index": 0, "summary_index": 0 });
+        tell(
+            pieces,
+            "output_item.added",
+            &with(&at, &json!({ "item": with(&item, &json!({ "status": "in_progress" })) })),
+        );
+        if let Some((kind, part)) = part {
+            tell(pieces, &format!("{kind}_part.added"), &with(&at, &json!({ "part": part })));
         }
-        let item = with(&item, &whole);
-        pieces.event(&json!({ "type": "response.output_item.done", "output_index": 0, "item": item }));
+        for word in text.split_inclusive(' ') {
+            tell(pieces, &format!("{kind}.delta"), &with(&at, &json!({ "delta": word })));
+        }
+        tell(pieces, &format!("{kind}.done"), &with(&at, &json!({ "text": text, "arguments": text })));
+        let item = with(&with(&item, &whole), &json!({ "status": "completed" }));
+        tell(pieces, "output_item.done", &with(&at, &json!({ "item": item })));
+        output.push(item);
     }
+    tell(pieces, "completed", &json!({ "response": whole(&answer, &json!(output)) }));
+}
+
+/// Muse has its model fill in a form for a summary: every field of the one tool it gives.
+pub fn aside(request: &Value) -> Value {
+    let (_, tool) = tools(request).last().unwrap_or((None, &Value::Null));
+    let fields = tool["parameters"]["properties"].as_object().into_iter().flatten();
+    let filled: Value = fields.map(|(field, _)| (field.clone(), json!("aside"))).collect();
+    let call = json!({ "type": "function_call", "id": id("fc"), "call_id": id("call"), "name": tool["name"],
+        "namespace": request["tools"][0]["name"], "arguments": filled.to_string(), "status": "completed" });
+    whole(&opening(request), &json!([call]))
+}
+
+fn opening(request: &Value) -> Value {
+    json!({ "object": "response", "id": id("resp"), "created_at": 0, "model": request["model"],
+        "status": "in_progress", "output": [], "error": null, "incomplete_details": null, "usage": null })
+}
+
+fn whole(answer: &Value, output: &Value) -> Value {
     let usage = json!({ "input_tokens": 1200, "input_tokens_details": { "cached_tokens": 200 }, "output_tokens": 50,
         "output_tokens_details": { "reasoning_tokens": 0 }, "total_tokens": 1250 });
-    pieces.event(&json!({ "type": "response.completed", "response": { "id": answer, "usage": usage } }));
+    with(answer, &json!({ "status": "completed", "output": output, "usage": usage }))
+}
+
+fn tell(pieces: &mut Pieces, kind: &str, more: &Value) {
+    let event = json!({ "type": format!("response.{kind}"), "sequence_number": pieces.said.len() });
+    pieces.event(&with(&event, more));
 }
 
 /// An object with the fields of another on top.

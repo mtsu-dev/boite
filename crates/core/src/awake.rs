@@ -28,8 +28,14 @@ impl Default for Wake {
     }
 }
 
+impl Wake {
+    pub fn vigil(&self) -> Vigil {
+        *self.vigil.borrow()
+    }
+}
+
 pub fn routes(routes: &mut Routes) {
-    routes.read::<KeepAwake>(|view, _| Ok(*view.app.wake.vigil.borrow()));
+    routes.read::<KeepAwake>(|view, _| Ok(view.app.wake.vigil()));
 }
 
 pub fn start(app: &'static App) {

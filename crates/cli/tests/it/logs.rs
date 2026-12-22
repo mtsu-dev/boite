@@ -95,6 +95,9 @@ async fn the_log_outlives_the_core_and_goes_out_without_what_is_personal() {
     let id = thread.id.to_string();
     let listed = boite(&folder, &["logs", "--level", "error", "--thread", &id, "--since", "1h"]);
     assert!(listed.lines().count() == 1 && listed.contains(" ERROR core  turns/finished ["), "{listed}");
+    let stands = boite(&folder, &["doctor"]);
+    let told = ["\nNothing here can keep this computer awake", "\nagent echo - available\n", "\nagent muse - "];
+    assert!(told.iter().all(|told| stands.contains(told)), "{stands}");
     let problems = boite(&folder, &["logs", "problems"]);
     assert!(problems.contains("1x Error core/turns/finished, last "), "{problems}");
     let exported = boite(&folder, &["logs", "export", "--out", "given.txt"]);

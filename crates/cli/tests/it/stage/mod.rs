@@ -91,7 +91,8 @@ fn dialect(path: &str) -> Option<Dialect> {
             Some(Dialect { answer: anthropic::answer, refusal: anthropic::refusal, limit: &anthropic::LIMIT, aside })
         }
         "/v1/responses" => {
-            Some(Dialect { answer: responses::answer, refusal: responses::refusal, limit: &[], aside: None })
+            let aside = Some(responses::aside as fn(&Value) -> Value);
+            Some(Dialect { answer: responses::answer, refusal: responses::refusal, limit: &[], aside })
         }
         "/v1/chat/completions" => {
             Some(Dialect { answer: chat::answer, refusal: chat::refusal, limit: &[], aside: None })
@@ -212,9 +213,18 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
 }
 
 fn offered(request: &Value, names: &'static str) -> &'static str {
-    let tools = || request["tools"].as_array().into_iter().flatten();
-    let has = |name: &str| tools().any(|tool| tool["name"] == name || tool["function"]["name"] == name);
+    let has = |name: &str| tools(request).any(|(_, tool)| tool["name"] == name || tool["function"]["name"] == name);
     names.split('|').find(|name| has(name)).unwrap_or(names)
+}
+
+/// Every tool of a request, with the name of its group if it is in one.
+fn tools(request: &Value) -> impl Iterator<Item = (Option<&str>, &Value)> {
+    let all = || request["tools"].as_array().into_iter().flatten();
+    let grouped = all().flat_map(|group| {
+        let tools = group["tools"].as_array().into_iter().flatten();
+        tools.map(|tool| (group["name"].as_str(), tool))
+    });
+    all().map(|tool| (None, tool)).chain(grouped)
 }
 
 fn whole(status: u16, text: String) -> Response<Body> {

@@ -12,6 +12,7 @@ pub mod claude;
 pub mod codex;
 mod deeds;
 pub mod echo;
+pub mod muse;
 pub mod rpc;
 
 pub use deeds::describe;
@@ -189,7 +190,7 @@ pub enum About {
 }
 
 /// How a turn ended.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Outcome {
     Done,
     /// It was asked to stop, and did.
@@ -201,7 +202,7 @@ pub enum Outcome {
 }
 
 /// What a failure calls for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Failure {
     /// Signing in again.
     SignedOut,
@@ -357,13 +358,15 @@ pub enum Protocol {
     Codex,
     #[serde(rename = "echo")]
     Echo,
+    #[serde(rename = "muse")]
+    Muse,
 }
 
 impl Protocol {
     /// Whether it can go on from a [point](Session::resume_at) of a conversation. The others are told what was said.
     pub fn goes_back(self) -> bool {
         match self {
-            Self::Claude | Self::Codex | Self::Echo => true,
+            Self::Claude | Self::Codex | Self::Echo | Self::Muse => true,
             Self::Acp => false,
         }
     }
@@ -373,7 +376,7 @@ impl Protocol {
         match self {
             Self::Claude | Self::Codex | Self::Echo => true,
             // Nothing in it takes the tools from an agent.
-            Self::Acp => false,
+            Self::Acp | Self::Muse => false,
         }
     }
 
@@ -383,6 +386,7 @@ impl Protocol {
             Self::Claude => claude::launch(session),
             Self::Codex => codex::launch(session),
             Self::Echo => echo::launch(session),
+            Self::Muse => muse::launch(session),
         }
     }
 
@@ -393,6 +397,7 @@ impl Protocol {
             Self::Claude => Box::new(claude::Claude::open(session, out)),
             Self::Codex => Box::new(codex::Codex::open(session, out)),
             Self::Echo => Box::new(echo::Echo::open(session, out)),
+            Self::Muse => Box::new(muse::Muse::open(session, out)),
         }
     }
 
@@ -403,6 +408,14 @@ impl Protocol {
             Self::Claude => Box::new(serde_json::from_value::<claude::Claude>(saved)?),
             Self::Codex => Box::new(serde_json::from_value::<codex::Codex>(saved)?),
             Self::Echo => Box::new(serde_json::from_value::<echo::Echo>(saved)?),
+            Self::Muse => Box::new(serde_json::from_value::<muse::Muse>(saved)?),
         })
     }
+}
+
+/// Never the same twice, even from another process: an agent drops an order it has seen before.
+fn uuid(version: char) -> String {
+    let id = api::random::<32>("").map(|letter| char::from(b"0123456789abcdef"[usize::from(letter % 16)]));
+    let part = |range: std::ops::Range<usize>| id[range].iter().collect::<String>();
+    format!("{}-{}-{version}{}-a{}-{}", part(0..8), part(8..12), part(13..16), part(17..20), part(20..32))
 }

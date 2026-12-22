@@ -297,9 +297,10 @@ is: that is how its end is matched to the goal it was for.
 
 An incognito conversation is erased, with its folder in `<data>/incognito`, when
 it is archived or deleted and when a core starts or ends (`incognito.rs`).
-Claude Code and Codex are started so that they write nothing of it either. Only
-their process knows it then: it stays an hour for the next prompt, and another
-one is told what was said. The other agents keep what they always keep.
+Claude Code, Codex and Muse Code are started so that they write nothing of it
+either. Only their process knows it then: it stays an hour for the next prompt,
+and another one is told what was said. The other agents keep what they always
+keep.
 
 Every letter is a row of `letters`, whoever writes it, and `letters::take` alone
 hands them over. `talk/` decides who may write to whom, and marks a letter stale
@@ -410,6 +411,9 @@ merges.
   or by its own updater (`updates/own.rs`). `is_held` keeps the agent's turns
   queued meanwhile. Whether it worked is judged by the version the program says it
   is, not by what the updater claims.
+- A launcher that starts a versioned program beside it, as Muse Code has, is
+  followed at each start (`find::behind`): an update removes the program that was
+  there before.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.
 

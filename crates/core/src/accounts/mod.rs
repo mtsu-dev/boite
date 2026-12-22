@@ -10,7 +10,7 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     gateway, limits,
-    providers::{AuthKind, Provider, models},
+    providers::{AuthKind, Provider, behind, models},
     router::{Ctx, Routes},
     store::{Db, Row, Tx},
 };
@@ -150,7 +150,7 @@ pub fn outfit(app: &App, db: &Db, account: &Account, session: Session) -> Result
     let (protocol, program) = provider.runnable()?;
     prepare(&provider, account);
     let mut session = Session {
-        program: program.into(),
+        program: behind(program),
         args: provider.args.clone(),
         home: account.isolation_dir.clone(),
         ..session

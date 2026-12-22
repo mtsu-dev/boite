@@ -277,8 +277,7 @@ fn row(app: &App, provider: &Provider, known: &Known) -> AgentUpdate {
         (None, None) if known.failed.is_some() => (UpdateState::Failed, known.failed.clone()),
         (None, None) => (UpdateState::Idle, None),
     };
-    let release = provider.release.as_ref().map(|release| release.version.clone());
-    let current = release.or_else(|| provider.found.version.as_ref()?.text.clone());
+    let current = provider.version().map(String::from);
     let is_newer = current.as_ref().zip(known.latest.as_ref()).is_some_and(|(has, last)| newest::is_newer(has, last));
     let rests = matches!(state, UpdateState::Idle | UpdateState::Failed);
     let (failed_phase, message) = failed.unzip();

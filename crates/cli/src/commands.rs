@@ -141,6 +141,7 @@ const COMMANDS: &[Command] = commands! {
     "settings mochi" "[key] [--mochi <name>]" ["--mochi"] mochi::settings, "the settings of a mochi, yours without --mochi";
     "settings mochi request" "<key> <value> --why <reason> [--mochi <name>]" ["--why" "--mochi"] mochi::request, "ask the user to change one on a card: the outcome arrives as a message";
     "settings mochi picture" "<image> [--mochi <name>]" ["--mochi"] mochi::picture, "give a mochi a face, at once";
+    "doctor" "" [] logs::doctor, "how this computer stands: its agents, their versions, and whether it is kept awake (owner only)";
     "logs" "[list] [--min-level <l>] [--since <30m|2h|1d>] [--search <text>] [--origin core|shell|ui] [--limit <n>] [--mine] [--level <l>] [--turn <id>] [--anonymize]" ["--min-level" "--since" "--search" "--origin" "--limit" "--mine" "--level" "--turn" "--anonymize"] logs::list, "what Boite says of itself, the oldest first; --mine is for an agent, --level, --turn and --anonymize for the owner";
     "logs problems" "[--since <1d>]" ["--since"] logs::problems, "warnings and errors, one line for each kind, and the threads they are about";
     "logs export" "[--out <file>] [--since <1d>] [--focus <thread>]" ["--out" "--since" "--focus"] logs::export, "one file a developer can read, without what is personal";

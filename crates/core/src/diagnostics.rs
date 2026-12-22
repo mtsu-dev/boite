@@ -21,6 +21,7 @@ use api::{
     },
     projects::Project,
     threads::Thread,
+    trace::Vigil,
 };
 use host::machine;
 use parking_lot::Mutex;
@@ -272,7 +273,7 @@ fn environment(app: &App, view: &View, veil: &Veil) -> Result<Environment> {
 
 fn installed(provider: &Provider, veil: &Veil) -> Installed {
     let state = provider.runnable().map_or_else(|why| veil.text(&why.problem().message), |_| "available".into());
-    Installed { id: provider.id.clone(), version: None, state }
+    Installed { id: provider.id.clone(), version: provider.version().map(String::from), state }
 }
 
 async fn export(ctx: Ctx, asked: ExportParams) -> Result<Exported> {
@@ -282,7 +283,7 @@ async fn export(ctx: Ctx, asked: ExportParams) -> Result<Exported> {
     let app = ctx.app;
     let is_agent = matches!(ctx.caller, Caller::Agent(_));
     let exported = spawn_blocking(move || {
-        let text = report_of(&summary, &records);
+        let text = report_of(&summary, app.wake.vigil(), &records);
         let stamp = Time::now().precise().replace(['-', ':', '.', 'Z'], "").replace(' ', "-");
         let name = format!("boite-diagnostics-{stamp}.txt");
         let path = logs::folder(app).join("exports").join(&name);
@@ -305,7 +306,7 @@ fn forget_old(app: &App) -> std::io::Result<()> {
 }
 
 /// The file a developer reads.
-fn report_of(summary: &Summary, records: &[Record]) -> String {
+fn report_of(summary: &Summary, vigil: Vigil, records: &[Record]) -> String {
     let Environment { version, channel, platform, os_release, arch, cpus, memory_mb, free_memory_mb, .. } =
         &summary.environment;
     let Environment { pid, started_at, trace, providers, settings, .. } = &summary.environment;
@@ -316,9 +317,10 @@ fn report_of(summary: &Summary, records: &[Record]) -> String {
         "\n## Machine".into(),
         format!("Boite {version} ({channel}), process {pid}, started {}, processes by {trace}", started_at.precise()),
         format!("{platform} {os_release} {arch}, {cpus} processors, {free_memory_mb} of {memory_mb} MB free"),
+        vigil.to_string(),
         "\n## Agents".into(),
     ];
-    lines.extend(providers.iter().map(|it| format!("{} {} {}", it.id, it.version.as_deref().unwrap_or("-"), it.state)));
+    lines.extend(providers.iter().map(ToString::to_string));
     lines.push(format!("\n## Settings\n{}", Value::Object(settings.clone())));
     lines.push(format!("\n## Problems ({} kinds)", summary.problems.len()));
     lines.extend(summary.problems.iter().map(|trouble| trouble.to_string()));

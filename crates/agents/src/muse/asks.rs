@@ -1,0 +1,179 @@
+//! What Muse waits for: a choice at each stage of an approval, or answers to its questions.
+//!
+//! The commands of one line are approved one by one. Each is a card, and its answer is for that stage alone.
+
+use super::{Asked, Muse, text};
+use crate::{About, Ask, Event, Out, Reply};
+use api::{
+    questions::QuestionOption,
+    threads::{PermissionMode, Phase},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Component, Path};
+
+/// What an answer has to say.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) enum Wait {
+    /// One of these choices, for this stage of an approval.
+    Stage { approval: String, stage: Value, choices: Vec<Value> },
+    /// What the person says to one question of several, by its name there.
+    Question { prompt: String, name: String, multiple: bool },
+}
+
+impl Wait {
+    /// The name of all that is asked together.
+    fn of(&self) -> &str {
+        match self {
+            Self::Stage { approval, .. } => approval,
+            Self::Question { prompt, .. } => prompt,
+        }
+    }
+}
+
+impl Muse {
+    /// An approval that waits, or something new about it: only another stage is another question.
+    pub(super) fn approval(&mut self, method: &str, params: &Value, out: &mut Out) {
+        let (approval, stage) = (text(&params["approvalId"]), params["currentRequirementId"].clone());
+        let is_known = self.turn.stages.contains_key(&approval);
+        if is_known == (method == "approval/requested") || self.turn.stages.get(&approval) == Some(&stage) {
+            return;
+        }
+        self.withdraw(&approval, out);
+        self.turn.stages.insert(approval.clone(), stage.clone());
+        let choices = params["availableChoices"].as_array().cloned().unwrap_or_default();
+        let id = format!("{approval} {}", stage["sourceIndex"]);
+        self.turn.asks.insert(id.clone(), Wait::Stage { approval, stage, choices });
+        let is_allowed = match self.session.permission_mode {
+            PermissionMode::Yolo => true,
+            PermissionMode::AcceptEdits => is_edit_inside(params, &self.session.cwd),
+            PermissionMode::Default
+            | PermissionMode::Plan
+            | PermissionMode::BypassPermissions
+            | PermissionMode::DontAsk => false,
+        };
+        if is_allowed {
+            return self.reply(&id, Reply::Allow { always: false }, out);
+        }
+        self.ask(id, card(params), out);
+    }
+
+    pub(super) fn questions(&mut self, params: &Value, out: &mut Out) {
+        let prompt = text(&params["userInputId"]);
+        for asked in params["questions"].as_array().into_iter().flatten() {
+            let (name, multiple) = (text(&asked["id"]), asked["selection"]["mode"] == "multiple");
+            let id = format!("{prompt} {name}");
+            self.turn.asks.insert(id.clone(), Wait::Question { prompt: prompt.clone(), name, multiple });
+            // Muse names an option by its label.
+            let option = |option: &Value| {
+                let label = text(&option["label"]);
+                let description = option["description"].as_str().map(String::from);
+                QuestionOption { id: label.clone(), label, description }
+            };
+            let options = asked["options"].as_array().into_iter().flatten().map(option).collect();
+            self.ask(id, About::Question { text: text(&asked["question"]), options, allow_text: true, multiple }, out);
+        }
+    }
+
+    fn ask(&mut self, id: String, about: About, out: &mut Out) {
+        self.turn.writing = None;
+        out.event(Event::Ask(Box::new(Ask { id, about })));
+        out.event(Event::Progress { phase: Phase::Waiting, detail: None });
+    }
+
+    pub(super) fn reply(&mut self, ask: &str, reply: Reply, out: &mut Out) {
+        match self.turn.asks.remove(ask) {
+            Some(Wait::Stage { approval, stage, choices }) => {
+                let Some(choice) = pick(&choices, &reply) else { return };
+                let decided = json!({ "approvalId": approval, "requirementId": stage, "choiceId": choice["choiceId"] });
+                self.order("approval/decide", decided, Asked::Nothing, out);
+            }
+            Some(Wait::Question { prompt, name, multiple }) => {
+                self.turn.answers.extend(said(&name, multiple, reply));
+                // Muse takes the answers together, once nobody is asked any more.
+                if self.turn.asks.values().any(|wait| wait.of() == prompt) {
+                    return;
+                }
+                let answers = std::mem::take(&mut self.turn.answers);
+                if answers.is_empty() {
+                    return self.order("userInput/cancel", json!({ "userInputId": prompt }), Asked::Nothing, out);
+                }
+                let answered = json!({ "userInputId": prompt, "answers": answers });
+                self.order("userInput/answer", answered, Asked::Answers(prompt), out);
+            }
+            None => {}
+        }
+    }
+
+    /// Muse no longer waits: somebody answered, or it gave up.
+    pub(super) fn resolved(&mut self, asked: &Value, out: &mut Out) {
+        let asked = text(asked);
+        self.turn.stages.remove(&asked);
+        self.withdraw(&asked, out);
+    }
+
+    fn withdraw(&mut self, asked: &str, out: &mut Out) {
+        for (id, _) in self.turn.asks.extract_if(.., |_, wait| wait.of() == asked) {
+            out.event(Event::Withdraw(id));
+        }
+    }
+}
+
+/// The card of an approval, or of the stage it is at.
+fn card(params: &Value) -> About {
+    let subject = &params["subject"];
+    let kept = ["kind", "command", "path", "access", "host", "port", "target"];
+    let input = kept.into_iter().filter(|name| !subject[name].is_null()).map(|name| (name, subject[name].clone()));
+    let tool = [&params["toolName"], &subject["toolName"], &subject["kind"]].into_iter().find_map(Value::as_str);
+    let tool = if subject["kind"] == "shell" { "Bash" } else { tool.unwrap_or("tool") };
+    let stages = subject["stages"].as_array().filter(|stages| stages.len() > 1);
+    let stage = stages.and_then(|stages| {
+        let stage = stages.iter().find(|stage| stage["requirementId"] == params["currentRequirementId"])?;
+        let words = stage["argv"].as_array()?.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+        Some(format!("Command {} of {}: {}", stage["position"], stages.len(), words.join(" ")))
+    });
+    let whole = ["command", "path", "host", "target"].into_iter().find_map(|name| subject[name].as_str());
+    let description = stage.or(whole.or(params["rawArgs"].as_str()).map(String::from));
+    About::Permission { tool: tool.into(), input: input.collect(), description }
+}
+
+/// The choice an answer stands for: the one that allows the least, or that lasts when it is to.
+fn pick<'a>(choices: &'a [Value], reply: &Reply) -> Option<&'a Value> {
+    let decisions: &[&str] = match reply {
+        Reply::Allow { always: false } => &["approved", "approvedForSession", "approvedPolicyAmendment"],
+        Reply::Allow { always: true } => &["approvedForSession", "approvedPolicyAmendment", "approved"],
+        Reply::Deny | Reply::Answered(_) | Reply::Skipped => &["denied", "deniedPolicyAmendment"],
+    };
+    let lasts = |choice: &&Value| ["once", "session"].iter().position(|scope| choice["scope"] == *scope).unwrap_or(2);
+    let of = |decision: &&str| choices.iter().filter(|choice| choice["decision"] == **decision).min_by_key(lasts);
+    // `abort` refuses the call, and the turn goes on. Some releases have no other refusal.
+    decisions.iter().chain(&["abort"]).find_map(of)
+}
+
+/// Muse says so of every path it protects, and follows the links of the path before it asks.
+fn is_edit_inside(params: &Value, folder: &str) -> bool {
+    let subject = &params["subject"];
+    let path = Path::new(subject["path"].as_str().unwrap_or_default());
+    subject["kind"] == "fileAccess"
+        && matches!(subject["access"].as_str(), Some("write" | "readWrite"))
+        && params["protectedWrite"] == false
+        && params["judgeEscalated"] == false
+        && !path.components().any(|part| part == Component::ParentDir)
+        && !path.as_os_str().is_empty()
+        && (path.is_relative() || path.starts_with(folder))
+}
+
+/// What the person answered to one question, if anything.
+fn said(name: &str, multiple: bool, reply: Reply) -> Option<Value> {
+    let Reply::Answered(answer) = reply else { return None };
+    let mut said = json!({ "questionId": name });
+    match answer.option_ids.first() {
+        Some(_) if multiple => said["selectedLabels"] = json!(answer.option_ids),
+        Some(first) => said["selectedLabel"] = json!(first),
+        None => {}
+    }
+    if let Some(text) = answer.text.filter(|text| !text.trim().is_empty()) {
+        said["freeText"] = json!(text.trim());
+    }
+    Some(said)
+}

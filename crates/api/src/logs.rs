@@ -293,6 +293,12 @@ pub struct Installed {
     pub state: String,
 }
 
+impl fmt::Display for Installed {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        write!(to, "{} {} {}", self.id, self.version.as_deref().unwrap_or("-"), self.state)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LogFile {
     pub name: String,

@@ -133,7 +133,7 @@ pub fn small(db: &Db, provider: &Provider, protocol: Protocol, account: AccountI
     let (families, otherwise): (&[&str], _) = match protocol {
         Protocol::Claude => (&["haiku"], "haiku"),
         Protocol::Codex => (&["luna", "mini"], "gpt-6-luna"),
-        Protocol::Acp | Protocol::Echo => return Ok(None),
+        Protocol::Acp | Protocol::Echo | Protocol::Muse => return Ok(None),
     };
     let listed = kept(db, account)?.map(|kept| kept.models.read()).transpose()?;
     let listed = listed.unwrap_or_else(|| provider.models.clone());
