@@ -106,6 +106,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
     })?;
     push::finished(tx, &turn)?;
     tx.emit(&Finished(turn.clone()));
+    tx.then(|app| app.providers.ended.notify_waiters());
 
     let rest = active(tx, thread)?;
     let seen = tx.app.hub.lock().is_watched(Audience::Watchers(thread));

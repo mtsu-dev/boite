@@ -1,0 +1,76 @@
+//! What an administrator lets a machine run.
+
+use crate::{
+    core::{Core, Folder},
+    installs::{listed, offer, program},
+    providers::{describe, script},
+};
+use api::{
+    Empty, Method,
+    installs::{Install, Update, Updates, UpdatesParams},
+    policy::{self, Policy, UpdateRule},
+    providers, turns,
+};
+use serde_json::{Value, json};
+use std::fs;
+
+async fn refused<M: Method>(core: &Core, params: Value) -> (String, Value) {
+    let answer = core.client.call::<M>(&serde_json::from_value(params).unwrap()).await;
+    let problem = answer.err().expect("it is refused");
+    (problem.message, problem.data.unwrap_or_default())
+}
+
+#[tokio::test]
+async fn the_file_of_the_administrator_says_which_agents_run() {
+    let folder = Folder::new();
+    let file = folder.path().join("policy.json");
+    let decide = |text: &str| fs::write(&file, text).unwrap();
+    let update = json!({ "update": { "args": ["update"] }, "executable": [{ "kind": "path", "value": "tool" }] });
+    let profiles = json!({ "profiles": { std::env::consts::OS: update } });
+    script(&folder.path().join("bin/tool"), &format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_boite")));
+    describe(&folder, "one", json!([]), profiles.clone());
+    describe(&folder, "two", json!([]), profiles);
+    offer(&folder, "three", "1.0.0", &program("three"), 1, json!({ "format": "binary" }));
+    let at = |inside: &str| folder.path().join(inside).to_string_lossy().into_owned();
+    let env = [("HOME", at("home")), ("PATH", at("bin")), ("BOITE_POLICY_FILE", at("policy.json"))];
+    let mut core = Core::start_with(&folder, env).await;
+    let free = core.call::<policy::Get>(Empty {}).await;
+    assert_eq!((free.present, free.file, free.locked.len()), (false, Some(at("policy.json")), 0));
+    let thread = core.thread_with(&folder, "one").await;
+    let turn = core.prompt(thread.id, "hello").await;
+    core.finished(turn.id).await;
+
+    // It counts as soon as it is written, and is told as soon as somebody looks.
+    decide(r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off" }, "mcp": false }"#);
+    let prompt = json!({ "threadId": thread.id, "prompt": "again" });
+    let (message, data) = refused::<turns::Start>(&core, prompt.clone()).await;
+    assert!(message.starts_with("one is blocked by your organization's policy"), "{message}");
+    assert_eq!(data, json!({ "disabled": true, "policy": "providers.allow", "file": at("policy.json") }));
+    let Policy { locked, values, problems, .. } = core.call::<policy::Get>(Empty {}).await;
+    assert_eq!(
+        (locked, values.updates.agents),
+        (vec!["updates.agents".into(), "providers.allow".into()], Some(UpdateRule::Off))
+    );
+    assert_eq!(problems.iter().map(|problem| &*problem.field).collect::<Vec<_>>(), ["mcp"]);
+    let listing = core.hear::<providers::Updated>(|event| listed(&event.0, "one")["enabled"] == false).await.0;
+    assert_eq!(listed(&listing, "one")["policy"]["policy"], "providers.allow");
+    assert_eq!((&listed(&listing, "two")["enabled"], &listed(&listing, "two")["policy"]), (&json!(true), &Value::Null));
+    core.hear::<policy::Changed>(|event| event.0.present).await;
+
+    // No switch and no button goes around it.
+    let one = json!({ "providerId": "one", "enabled": true });
+    assert_eq!(refused::<providers::SetEnabled>(&core, one).await.1["policy"], "providers.allow");
+    assert_eq!(refused::<Install>(&core, json!({ "providerId": "three" })).await.1["policy"], "providers.allow");
+    assert_eq!(refused::<Update>(&core, json!({ "providerId": "two" })).await.1["policy"], "updates.agents");
+    let rows = core.call::<Updates>(UpdatesParams { refresh: true }).await;
+    assert_eq!(rows.iter().map(|row| (&*row.provider_id, row.checked_at)).collect::<Vec<_>>(), [("two", None)]);
+
+    // A file that is broken allows nothing. One that is gone allows everything.
+    decide("{ \"providers\"");
+    assert!(core.call::<policy::Get>(Empty {}).await.failed_closed);
+    assert!(refused::<turns::Start>(&core, prompt).await.0.contains("policy"));
+    fs::remove_file(&file).unwrap();
+    let turn = core.prompt(thread.id, "again").await;
+    core.finished(turn.id).await;
+    core.stop().await;
+}

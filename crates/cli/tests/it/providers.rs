@@ -63,7 +63,8 @@ async fn an_agent_is_found_wherever_its_file_says() {
     script(&at("bin/named"), "");
     script(&at("bin/node"), "");
     script(&at("home/tools/placed"), "");
-    script(&at("data/agents/kept/current/kept"), "");
+    script(&at("data/agents/kept/1.0.0/kept"), "");
+    fs::write(at("data/agents/kept/.in-use"), r#"{ "version": "1.0.0", "installedAt": 1 }"#).unwrap();
     script(&at("npm/lib/node_modules/@some/packed/run.js"), "");
     let package = json!({ "name": "@some/packed", "bin": { "packed": "./run.js" } });
     fs::write(at("npm/lib/node_modules/@some/packed/package.json"), package.to_string()).unwrap();

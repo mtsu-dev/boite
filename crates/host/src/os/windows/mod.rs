@@ -5,6 +5,7 @@ pub mod machine;
 mod screen;
 
 pub use group::{Group, Orphans, Table};
+pub use machine::room;
 pub use screen::{Screen, conpty, open};
 
 use super::short_name;
@@ -35,6 +36,11 @@ pub const NO_BROWSER: &str = r#"'C:\Windows\System32\cmd.exe' /d /c exit 0 '"%s"
 /// A folder nobody but this user can look into, as every folder of a profile is.
 pub fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
+}
+
+/// Lets a file that Boite wrote be started: here its name is enough.
+pub fn make_program(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// A path as another program wrote it: programs that write bytes write UTF-8.

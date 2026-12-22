@@ -6,7 +6,9 @@
 use crate::{
     App, attachments,
     error::{Error, Result, log},
-    goals, pulls, snooze,
+    goals,
+    providers::updates,
+    pulls, snooze,
     store::Tx,
     threads, turns, worktrees,
 };
@@ -45,6 +47,8 @@ pub enum Timer {
     Pull(String),
     /// All that a conversation linked is merged or closed: its agent says whether it is done.
     Settled(ThreadId),
+    /// An agent may have a new release.
+    Updates,
 }
 
 impl Timer {
@@ -64,6 +68,7 @@ impl Timer {
             Self::Files => attachments::review(tx),
             Self::Pull(url) => pulls::due(tx, url),
             Self::Settled(thread) => pulls::settled(tx, thread),
+            Self::Updates => updates::due(tx),
         }
     }
 }

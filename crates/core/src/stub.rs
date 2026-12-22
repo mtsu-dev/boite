@@ -42,11 +42,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("keybindings.get", r#"{"path":"","bindings":{},"errors":[]}"#),
     ("plugins.list", "[]"),
     ("plugins.ui", "[]"),
-    (
-        "policy.get",
-        r#"{"file":"","present":false,"values":{},"locked":[],"problems":[],"failedClosed":false,"readAt":0}"#,
-    ),
-    ("providers.updates", "[]"),
     ("secrets.held", r#"{"held":[]}"#),
     ("secrets.pending", "[]"),
     ("sharedProjects.list", "[]"),

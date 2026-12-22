@@ -471,7 +471,8 @@ impl Run {
         if let Some(key) = tx.one::<String>("SELECT coalesce(token, '') FROM runs WHERE id = ?1", [thread])? {
             tx.remove::<Self>(thread)?;
             tx.then(move |app| {
-                app.hub.lock().dismiss(&key, close::UNAUTHORIZED, "The agent that had this token is gone.")
+                app.hub.lock().dismiss(&key, close::UNAUTHORIZED, "The agent that had this token is gone.");
+                app.providers.ended.notify_waiters();
             });
         }
         Ok(())

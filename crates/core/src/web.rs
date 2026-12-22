@@ -1,17 +1,20 @@
 //! Requests to the internet. Nothing else in the core opens a connection to a machine that is not the owner's.
 
-use anyhow::{Context, Result, anyhow};
+use crate::error::{self, refuse};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
-    Request, Response, Uri,
+    Request, Response, StatusCode, Uri,
+    body::Incoming,
     client::conn::http1,
-    header::{HOST, HeaderValue},
+    header::{CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
 };
 use hyper_util::rt::TokioIo;
-use std::{env, sync::Arc, time::Duration};
+use std::{env, path::Path, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    fs::OpenOptions,
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
     sync::OnceCell,
     task::spawn_blocking,
@@ -30,11 +33,87 @@ const LARGEST: usize = 8 << 20;
 /// can hold a secret.
 pub async fn send(request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
     let server = request.uri().host().unwrap_or_default().to_string();
-    let answer = timeout(LIMIT, exchange(request)).await;
-    answer.map_err(|_| anyhow!("it took too long")).flatten().with_context(|| format!("no answer from {server}"))
+    let answer = timeout(LIMIT, async {
+        let (head, body) = open(request).await?.into_parts();
+        let body = Limited::new(body, LARGEST).collect().await.map_err(|error| anyhow!(error))?;
+        Ok(Response::from_parts(head, body.to_bytes()))
+    });
+    let answer = answer.await.map_err(|_| anyhow!("it took too long")).flatten();
+    answer.with_context(|| format!("no answer from {server}"))
 }
 
-async fn exchange(mut request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
+/// The text at an address.
+pub async fn text(address: &str) -> Result<String> {
+    let answer = send(Request::get(address).body(vec![])?).await?;
+    ensure!(answer.status() == StatusCode::OK, "{address} answers {}", answer.status());
+    Ok(String::from_utf8(answer.into_body().into())?)
+}
+
+/// Goes on with a file from where it stopped, until it has the `whole` bytes that were announced. It has no time limit
+/// but `silence`, which is how long a server may say nothing. `heard` is told how far it is.
+///
+/// A refusal is final. After any other error the same call may get further.
+pub async fn download(
+    from: &str,
+    to: &Path,
+    whole: u64,
+    silence: Duration,
+    mut heard: impl FnMut(u64),
+) -> error::Result<()> {
+    let mut file = OpenOptions::new().create(true).append(true).open(to).await?;
+    let mut at = file.metadata().await?.len();
+    if at == whole {
+        return Ok(());
+    }
+    let (server, answer) = rest(from, at, silence).await?;
+    let goes_on = |range: &HeaderValue| range.as_bytes().starts_with(format!("bytes {at}-").as_bytes());
+    match answer.status() {
+        StatusCode::PARTIAL_CONTENT if answer.headers().get(CONTENT_RANGE).is_some_and(goes_on) => {}
+        // From the start again: the next bytes are the first ones.
+        StatusCode::OK => {
+            file.set_len(0).await?;
+            at = 0;
+        }
+        StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE => {
+            file.set_len(0).await?;
+            return Err(anyhow!("{server} does not go on from the middle").into());
+        }
+        status if status.is_client_error() => refuse!("{server} does not have it any more ({status})"),
+        status => return Err(anyhow!("{server} answers {status}").into()),
+    }
+    let mut body = answer.into_body();
+    while let Some(frame) = timeout(silence, body.frame()).await.context("the server went silent")? {
+        let Ok(bytes) = frame?.into_data() else { continue };
+        at += bytes.len() as u64;
+        if at > whole {
+            refuse!("{server} sends more than was announced");
+        }
+        file.write_all(&bytes).await?;
+        // What was heard of is there, whenever the core stops.
+        file.flush().await?;
+        heard(at);
+    }
+    if at < whole {
+        return Err(anyhow!("{server} hung up").into());
+    }
+    Ok(())
+}
+
+/// Asks for a file from byte `at`, wherever its address leads. Also tells which server answers.
+async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Response<Incoming>)> {
+    let mut from: Uri = from.parse()?;
+    for _ in 0..5 {
+        let request = Request::get(&from).header(RANGE, format!("bytes={at}-")).body(vec![])?;
+        let answer = timeout(silence, open(request)).await.context("the server says nothing")??;
+        match answer.headers().get(LOCATION) {
+            Some(next) if answer.status().is_redirection() => from = next.to_str()?.parse()?,
+            _ => return Ok((from.host().unwrap_or_default().into(), answer)),
+        }
+    }
+    bail!("the address leads from one to another without end")
+}
+
+async fn open(mut request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
     let to = request.uri().clone();
     let host = to.host().context("an address has a host")?;
     request
@@ -56,12 +135,10 @@ async fn exchange(mut request: Request<Vec<u8>>) -> Result<Response<Bytes>> {
 async fn ask(
     stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
     request: Request<Vec<u8>>,
-) -> Result<Response<Bytes>> {
+) -> Result<Response<Incoming>> {
     let (mut server, connection) = http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(connection);
-    let (head, body) = server.send_request(request.map(Full::<Bytes>::from)).await?.into_parts();
-    let body = Limited::new(body, LARGEST).collect().await.map_err(|error| anyhow!(error))?;
-    Ok(Response::from_parts(head, body.to_bytes()))
+    Ok(server.send_request(request.map(Full::<Bytes>::from)).await?)
 }
 
 /// The authorities this machine trusts, read from its disk the first time.
@@ -78,4 +155,26 @@ async fn trust() -> Result<Arc<ClientConfig>> {
         anyhow::Ok(Arc::new(config))
     };
     TRUST.get_or_try_init(read).await.cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn a_download_gives_up_on_a_silent_server_and_keeps_what_came() {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let from = format!("http://{}/", server.local_addr().unwrap());
+        let to = env::temp_dir().join(format!("boite-web-{}", std::process::id()));
+        let talk = async {
+            let (mut stream, _) = server.accept().await.unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf").await.unwrap();
+            stream
+        };
+        let (_open, done) = tokio::join!(talk, download(&from, &to, 10, Duration::from_millis(200), |_| {}));
+        assert_eq!(done.unwrap_err().into_anyhow().to_string(), "the server went silent");
+        assert_eq!(std::fs::read(&to).unwrap(), b"half");
+        std::fs::remove_file(to).unwrap();
+    }
 }

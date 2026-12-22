@@ -1,6 +1,6 @@
 //! The machine as a whole: what it is, and how much of it is taken.
 
-pub use crate::os::machine::{disks, label, memory, processor, times};
+pub use crate::os::machine::{disks, label, memory, policy, processor, times};
 
 /// How long the processors did nothing, and how long that could have been. Two readings make a percentage.
 #[derive(Clone, Copy, Debug)]

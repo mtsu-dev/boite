@@ -14,6 +14,11 @@ mod core;
 mod devices;
 mod goals;
 mod import;
+#[cfg(unix)]
+mod installs;
+mod internet;
+#[cfg(unix)]
+mod policy;
 mod providers;
 #[cfg(unix)]
 mod pulls;
@@ -27,4 +32,6 @@ mod threads;
 mod titles;
 mod todos;
 mod turns;
+#[cfg(unix)]
+mod updates;
 mod workspace;

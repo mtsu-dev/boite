@@ -188,6 +188,24 @@ it is archived or deleted and when a core starts or ends (`incognito.rs`).
 - A worktree goes only when nothing in it is missing elsewhere. What a person
   removes by force is first kept as a commit under `refs/boite/kept/`.
 
+## The programs of the agents
+
+- A release that Boite installs is a folder, `<data>/agents/<agent>/<version>`,
+  complete or not there: it is unpacked beside and renamed. `.in-use` names the
+  one that new processes start from. A process keeps the release it started with,
+  and one that nothing uses goes when a newer one is in use (`installs/shelf.rs`).
+- Anything that came down a line is a stranger's. Its size and digest are those
+  that were announced before it is opened, and only the files that the agent's
+  file names leave an archive (`installs/unpack.rs`).
+- `web::download` is the one way to bring a file: it goes on where it stopped and
+  gives up on silence, never on size.
+- The person's own program is updated in its place, by the npm that installed it
+  or by its own updater (`updates/own.rs`). `is_held` keeps the agent's turns
+  queued meanwhile. Whether it worked is judged by the version the program says it
+  is, not by what the updater claims.
+- `policy::read` is asked at the door of every start, never kept: an
+  administrator's edit counts at once.
+
 ## Adding something
 
 - **A method**: declare it in `api/src/<domain>.rs`, write its function in

@@ -2,7 +2,11 @@
 
 use super::{checked, conpty, wide};
 use crate::machine::{Disk, Memory, Times};
-use std::{env, ptr::null_mut};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    ptr::null_mut,
+};
 use windows_sys::Win32::{
     Foundation::FILETIME,
     Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives},
@@ -17,6 +21,16 @@ use windows_sys::Win32::{
 pub fn label() -> Option<String> {
     // The first build of Windows 11.
     conpty().map(|build| if build >= 22000 { "Windows 11" } else { "Windows 10" }.into())
+}
+
+/// Where an administrator writes what they decide for everyone.
+pub fn policy() -> PathBuf {
+    let usual = PathBuf::from(r"C:\ProgramData\Boite\policy.json");
+    // The variable is the person's to change, so it cannot hide a file from us.
+    match env::var_os("ProgramData") {
+        Some(folder) if !usual.try_exists().unwrap_or(true) => Path::new(&folder).join(r"Boite\policy.json"),
+        _ => usual,
+    }
 }
 
 pub fn processor() -> Option<String> {
@@ -43,6 +57,17 @@ pub fn disks() -> Vec<Disk> {
     // SAFETY: it takes nothing.
     let letters = unsafe { GetLogicalDrives() };
     (0..26_u8).filter(|place| letters & 1 << place != 0).filter_map(|place| disk(char::from(b'A' + place))).collect()
+}
+
+/// How many bytes this user can still write where `path` is.
+pub fn room(path: &Path) -> Option<u64> {
+    let mut free = 0;
+    // SAFETY: the text ends with a zero, the number is ours, and the others may be left out.
+    unsafe {
+        checked(GetDiskFreeSpaceExW(wide(&path.to_string_lossy()).as_ptr(), &raw mut free, null_mut(), null_mut()))
+    }
+    .ok()?;
+    Some(free)
 }
 
 fn disk(letter: char) -> Option<Disk> {

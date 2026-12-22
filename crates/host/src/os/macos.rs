@@ -53,9 +53,14 @@ impl Orphans {
 
 pub mod machine {
     use crate::machine::{Disk, Memory, Times};
+    use std::path::PathBuf;
 
     pub fn label() -> Option<String> {
         Some("macOS".into())
+    }
+
+    pub fn policy() -> PathBuf {
+        "/Library/Application Support/Boite/policy.json".into()
     }
 
     pub fn processor() -> Option<String> {

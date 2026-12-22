@@ -5,31 +5,46 @@
 
 mod file;
 mod find;
+mod installs;
 mod local;
 pub mod models;
+mod newest;
+pub mod updates;
 
 use crate::{
     App, accounts,
     error::{Error, Result, log, refuse},
+    policy,
     router::{Ctx, Routes},
-    store::Tx,
+    shared::Shared,
+    store::{Db, Tx},
 };
 use agents::{Env, Protocol};
-use api::{AccountId, Json, providers};
+use api::{
+    AccountId, Json,
+    installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
+    merge,
+    policy::{Changed, Get, Policy},
+    providers,
+};
 pub use file::AuthKind;
 use file::{File, Kind, Login, Profile};
-use find::{Places, Program, Search, Unsure, Versions};
+use find::{Found, Places, Program, Search, Unsure, Versions};
+use installs::{Release, Shelf};
 use parking_lot::Mutex;
 use providers::{Listing, Rejected};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    env,
+    env, mem,
     ops::Deref,
     path::PathBuf,
     sync::Arc,
 };
-use tokio::task::{JoinSet, spawn_blocking};
+use tokio::{
+    sync::Notify,
+    task::{JoinSet, spawn_blocking},
+};
 
 macro_rules! shipped {
     ($($name:literal)+) => {
@@ -44,7 +59,7 @@ const ECHO: [(&str, &str); 1] = shipped!("echo");
 
 /// The agents a person turned on or off, by id.
 const SWITCHES: &str = "providers";
-const VERSIONS: &str = "versions";
+const VERSIONS: &str = "programs";
 
 #[derive(Default)]
 pub struct Providers {
@@ -53,6 +68,14 @@ pub struct Providers {
     reading: Mutex<()>,
     /// Held by whoever asks an account's agent for its models.
     asking: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
+    attempts: installs::Attempts,
+    checks: Shared<(), ()>,
+    /// What is being done about the updates of an agent, by its id.
+    doing: Mutex<HashMap<String, updates::Doing>>,
+    /// What the clients were told of the administrator's decisions.
+    policy: Mutex<Option<Policy>>,
+    /// Rung when a turn or an agent is over, for the updates that wait for it.
+    pub ended: Notify,
 }
 
 #[derive(Default)]
@@ -67,16 +90,19 @@ pub struct Provider {
     /// What the file says of this system.
     pub profile: Profile,
     pub places: Places,
+    /// The release in use, when Boite installed it.
+    release: Option<Release>,
     /// Where the file is, when it is the person's own.
     own: Option<PathBuf>,
     enabled: bool,
     /// `None` when this build does not speak it.
     pub protocol: Option<Protocol>,
-    /// Its program, `None` when this machine does not have it.
-    pub program: Option<Program>,
+    found: Found,
     /// What the program is started with, always.
     pub args: Vec<String>,
     shown: Json<providers::Provider>,
+    /// Its file, to know another one from it.
+    text: String,
 }
 
 impl Deref for Provider {
@@ -88,11 +114,15 @@ impl Deref for Provider {
 }
 
 pub fn routes(routes: &mut Routes) {
-    routes.read::<providers::List>(|view, _| Ok(view.app.providers.now.lock().listing()));
+    routes.read::<providers::List>(|view, _| listing(view, view.app));
     routes.call::<providers::Reload, _>(|ctx, _| reloaded(ctx, |_| Ok(())));
+    routes.call::<Get, _>(|ctx, _| ruled(ctx));
     routes.call::<providers::SetEnabled, _>(|ctx, asked| {
         reloaded(ctx, move |tx| {
-            tx.app.providers.get(&asked.provider_id)?;
+            let provider = tx.app.providers.get(&asked.provider_id)?;
+            if asked.enabled {
+                provider.allowed()?;
+            }
             let mut switches: BTreeMap<String, bool> = tx.document(SWITCHES)?;
             switches.insert(asked.provider_id, asked.enabled);
             tx.put_document(SWITCHES, &switches)
@@ -101,6 +131,25 @@ pub fn routes(routes: &mut Routes) {
     routes.call::<providers::AddLocal, _>(local::add);
     routes.call::<providers::RemoveLocal, _>(local::remove);
     routes.call::<providers::Probe, _>(models::probe);
+    routes.call::<Install, _>(|ctx, asked| async move { installs::begin(ctx.app, &asked.provider_id) });
+    routes.call::<Cancel, _>(installs::cancel);
+    routes.call::<Uninstall, _>(installs::uninstall);
+    routes.call::<Updates, _>(updates::updates);
+    routes.call::<Update, _>(updates::update);
+    routes.write::<Skip>(updates::skip);
+}
+
+/// What the administrator decided. Whoever asks first after a change has everyone told.
+async fn ruled(ctx: Ctx) -> Result<Policy> {
+    let app = ctx.app;
+    spawn_blocking(move || {
+        let policy = policy::read();
+        if app.providers.policy.lock().as_ref().is_none_or(|told| !told.is_like(&policy)) {
+            reload(app)?;
+        }
+        Ok(policy)
+    })
+    .await?
 }
 
 /// Makes a change and reads the files again, which is too slow for a socket.
@@ -116,27 +165,49 @@ async fn reloaded(ctx: Ctx, change: impl FnOnce(&mut Tx) -> Result<()> + Send + 
 pub fn reload(app: &'static App) -> Result<Listing> {
     let reading = app.providers.reading.lock();
     let (switches, versions) = app.read(|view| Ok((view.document(SWITCHES)?, view.document(VERSIONS)?)))?;
-    let (loaded, unsure) = Loaded::read(app, &switches, &versions);
-    *app.providers.now.lock() = Arc::new(loaded);
+    let policy = policy::read();
+    let now = Arc::new(Loaded::read(app, &switches, &versions));
+    let before = mem::replace(&mut *app.providers.now.lock(), now.clone());
     drop(reading);
     let listing = app.write(|tx| {
-        let listing = app.providers.now.lock().listing();
+        let listing = listing(tx, app)?;
         tx.emit(&providers::Updated(listing.clone()));
+        let told = tx.app.providers.policy.lock().replace(policy.clone());
+        if told.is_none_or(|told| !told.is_like(&policy)) {
+            policy.problems.iter().for_each(|problem| log!("{}", problem.message));
+            tx.emit(&Changed(policy));
+        }
         accounts::seed(tx)?;
+        models::drop_changed(tx, &before.all, &now.all)?;
         Ok(listing)
     })?;
-    if !unsure.is_empty() {
-        tokio::spawn(async move {
-            if let Err(error) = learn(app, unsure).await {
-                log!("versions of the agents: {error:?}");
-            }
-        });
-    }
+    // Nothing of an agent that is turned off is started, not even for its version.
+    let on = now.all.iter().filter(|provider| provider.is_on().is_ok());
+    let unsure: Vec<Unsure> = on.filter_map(|provider| provider.found.unsure.clone()).collect();
+    tokio::spawn(async move {
+        if let Err(error) = learn(app, unsure).await {
+            log!("versions of the agents: {error:?}");
+        }
+    });
     Ok(listing)
+}
+
+/// Deletes the releases of agents that a newer one replaced while something still ran from them.
+pub fn tidy(app: &'static App) {
+    spawn_blocking(move || {
+        for provider in app.providers.all() {
+            if let Err(error) = installs::clear(app, &provider.id) {
+                log!("the releases of {}: {error:?}", provider.id);
+            }
+        }
+    });
 }
 
 /// Asks programs for their versions, and reads the files again with what they said.
 async fn learn(app: &'static App, unsure: Vec<Unsure>) -> Result<()> {
+    if unsure.is_empty() {
+        return Ok(());
+    }
     let said = unsure.into_iter().map(find::ask).collect::<JoinSet<_>>().join_all().await;
     spawn_blocking(move || {
         app.write(|tx| {
@@ -155,17 +226,20 @@ impl Providers {
         known.ok_or_else(|| Error::missing("agent", id))
     }
 
+    fn all(&self) -> Vec<Arc<Provider>> {
+        self.now.lock().all.clone()
+    }
+
     /// Those a conversation can start with.
     pub fn available(&self) -> Vec<Arc<Provider>> {
-        self.now.lock().all.iter().filter(|provider| provider.runnable().is_ok()).cloned().collect()
+        self.all().into_iter().filter(|provider| provider.runnable().is_ok()).collect()
     }
 }
 
 impl Loaded {
-    /// Also gives the programs whose version is missing to say whose they are.
-    fn read(app: &App, switches: &BTreeMap<String, bool>, versions: &Versions) -> (Self, Vec<Unsure>) {
+    fn read(app: &App, switches: &BTreeMap<String, bool>, versions: &Versions) -> Self {
         let mut loaded = Self::default();
-        let mut search = Search::new(versions);
+        let search = Search::new(versions);
         let echo = env::var("BOITE_ECHO").is_ok_and(|on| on == "1");
         let shipped = SHIPPED.iter().chain(ECHO.iter().filter(|_| echo));
         let shipped = shipped.map(|(name, text)| (None, format!("{name}.json"), text.to_string()));
@@ -182,50 +256,56 @@ impl Loaded {
             match read {
                 Ok(file) => {
                     let switch = switches.get(&file.id).copied();
-                    let provider = Provider::new(app, own, file, switch, &text, &mut search);
+                    let provider = Provider::new(app, own, file, switch, &text, &search);
                     loaded.all.push(Arc::new(provider));
                 }
                 Err(rejected) => loaded.rejected.push(rejected),
             }
         }
-        (loaded, search.unsure)
+        loaded
     }
+}
 
-    fn listing(&self) -> Listing {
-        let loaded = self.all.iter().map(|provider| provider.shown.clone()).collect();
-        Listing { loaded, rejected: self.rejected.clone() }
-    }
+/// Every agent as the clients see it, and how far its release is.
+fn listing(db: &Db, app: &App) -> Result<Listing> {
+    let (now, policy) = (app.providers.now.lock().clone(), policy::read());
+    let shown = now.all.iter().map(|provider| {
+        let block = policy::block(&policy, &provider.id);
+        let mut here = json!({
+            "install": installs::state(db, app, provider)?,
+            "enabled": provider.enabled && block.is_none(),
+        });
+        if let Some(block) = block {
+            here["policy"] = json!(block);
+        }
+        Ok(Json::trusted(merge(provider.shown.text(), &here.to_string())))
+    });
+    Ok(Listing { loaded: shown.collect::<Result<_>>()?, rejected: now.rejected.clone() })
 }
 
 impl Provider {
     /// `text` is what `file` was read from.
-    fn new(
-        app: &App,
-        own: Option<PathBuf>,
-        mut file: File,
-        switch: Option<bool>,
-        text: &str,
-        search: &mut Search,
-    ) -> Self {
-        let places = Places::new(&app.dir, &app.program, &file.id);
-        let profile = file.profiles.remove(env::consts::OS).unwrap_or_default();
+    fn new(app: &App, own: Option<PathBuf>, mut file: File, switch: Option<bool>, text: &str, search: &Search) -> Self {
+        let shelf = Shelf::new(&app.dir, &file.id);
+        let release = shelf.in_use();
+        let folder = release.as_ref().map(|release| shelf.folder(&release.version));
+        let places = Places::new(folder.as_deref(), &app.program);
+        let mut profile = file.profiles.remove(env::consts::OS).unwrap_or_default();
+        profile.install.take_if(|install| !install.runs_here());
         let said: Map<String, Value> = serde_json::from_str(text).expect("it was just read");
         let enabled = switch.unwrap_or(said.get("experimental") != Some(&json!(true)));
         let protocol = serde_json::from_value(json!(file.speaks)).ok();
-        let unsure = search.unsure.len();
-        let program = if own.is_none() && file.speaks == "echo" {
-            Some(Program { path: app.program.to_string_lossy().into_owned(), script: None })
+        let found = if own.is_none() && file.speaks == "echo" {
+            let program = Program { path: app.program.to_string_lossy().into_owned(), script: None };
+            Found { program: Some(program), ..Found::default() }
         } else {
             search.find(&profile, &places)
         };
-        if !enabled {
-            // Nothing of it is started, not even for its version.
-            search.unsure.truncate(unsure);
-        }
-        let script = program.iter().filter_map(|program| program.script.clone());
+        let script = found.program.iter().filter_map(|program| program.script.clone());
         let args = script.chain(profile.launch.args.iter().cloned()).collect();
         let shown = Json::trusted("{}".into());
-        let mut provider = Self { file, profile, places, own, enabled, protocol, program, args, shown };
+        let mut provider =
+            Self { file, profile, places, release, own, enabled, protocol, found, args, shown, text: text.into() };
         provider.shown = provider.show(said);
         provider
     }
@@ -237,12 +317,10 @@ impl Provider {
         let mut shown: Map<_, _> = said.into_iter().filter(|(name, _)| told.contains(&name.as_str())).collect();
         let mut here = json!({
             "source": if self.own.is_some() { "user" } else { "shipped" },
-            "available": self.program.is_some() && self.protocol.is_some(),
-            "enabled": self.enabled,
-            "executable": self.program.as_ref().map(Program::shown),
+            "available": self.found.program.is_some() && self.protocol.is_some(),
+            "executable": self.found.program.as_ref().map(Program::shown),
             "login": self.login.as_ref().map_or(json!(false), |login| json!({ "kind": self.login_kind(login) })),
             "alwaysIsolated": self.isolation.always_isolated,
-            "install": null,
         });
         if self.auth.optional {
             here["signInOptional"] = json!(true);
@@ -269,11 +347,28 @@ impl Provider {
         }
     }
 
+    /// What has to be started to learn its version.
+    fn asks(&self) -> Option<Unsure> {
+        let found = self.found.program.clone().map(|program| (program, self.profile.update.version_args.clone()));
+        found.or_else(|| self.found.unsure.clone())
+    }
+
+    /// Refuses when the administrator of this machine does not want it here.
+    fn allowed(&self) -> Result<()> {
+        policy::block(&policy::read(), &self.id).map_or(Ok(()), |block| Err(policy::refusal(&self.name, block)))
+    }
+
+    fn is_on(&self) -> Result<()> {
+        self.allowed()?;
+        if !self.enabled {
+            refuse!("{} is turned off on this machine. Turn it on in Settings > Providers to use it.", self.name)
+        }
+        Ok(())
+    }
+
     pub fn installed(&self) -> Result<&Program> {
-        match &self.program {
-            _ if !self.enabled => {
-                refuse!("{} is turned off on this machine. Turn it on in Settings > Providers to use it.", self.name)
-            }
+        self.is_on()?;
+        match &self.found.program {
             Some(program) => Ok(program),
             None => refuse!("{} is not installed on this machine.", self.name),
         }

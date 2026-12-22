@@ -23,6 +23,7 @@ anyhow = "1"
 base64 = "0.22"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 getrandom = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }

@@ -31,6 +31,7 @@ mod incognito;
 mod keys;
 mod limits;
 mod messages;
+mod policy;
 mod projects;
 mod providers;
 mod pulls;
@@ -157,7 +158,10 @@ impl App {
         let old = import.map(|folder| import::Old::open(app, folder)).transpose().map_err(error::Error::into_anyhow)?;
         providers::reload(app).map_err(error::Error::into_anyhow)?;
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        let survivors = providers::updates::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
+        providers::tidy(app);
+        providers::updates::start(app).map_err(error::Error::into_anyhow)?;
         incognito::sweep(app);
         titles::recover(app).map_err(error::Error::into_anyhow)?;
         resources::start(app);

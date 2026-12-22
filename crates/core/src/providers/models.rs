@@ -15,9 +15,10 @@ use agents::{Event, Protocol, Session};
 use api::{
     AccountId, Json, Time,
     accounts::Account,
+    installs::CatalogsDropped,
     providers::{Catalog, Model, ProbeParams, Probed},
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 /// A list older than this is asked for again, behind the answer.
@@ -58,7 +59,8 @@ pub async fn probe(ctx: Ctx, asked: ProbeParams) -> Result<Catalog> {
     }
     match kept {
         Some(kept) if !asked.refresh => {
-            if asked.revalidate || Time::now() - kept.probed_at > OLD {
+            let is_of_another = provider.found.date.is_some_and(|date| date > kept.probed_at);
+            if asked.revalidate || is_of_another || Time::now() - kept.probed_at > OLD {
                 tokio::spawn(async move {
                     if let Err(error) = read(app, account, false).await {
                         log!("models of {}: {}", provider.name, error.problem().message);
@@ -134,6 +136,24 @@ pub fn keep(tx: &mut Tx, account: &Account, models: &[Model], sign_in: bool) -> 
         });
     }
     Ok(catalog)
+}
+
+/// Another file, or another release of its program, is another list.
+pub fn drop_changed(tx: &mut Tx, before: &[Arc<Provider>], now: &[Arc<Provider>]) -> Result<()> {
+    let differs = |one: &Provider, other: &Provider| {
+        let made_of = |of: &Provider| (of.found.program.clone(), of.found.date);
+        one.id == other.id && (one.text != other.text || made_of(one) != made_of(other))
+    };
+    let changed = now.iter().filter(|now| before.iter().any(|before| differs(before, now)));
+    let provider_ids: Vec<String> = changed.map(|provider| provider.id.clone()).collect();
+    for id in &provider_ids {
+        let sql = "DELETE FROM documents WHERE id IN (SELECT 'models:' || id FROM accounts WHERE provider = ?1)";
+        tx.execute(sql, [id])?;
+    }
+    if !provider_ids.is_empty() {
+        tx.emit(&CatalogsDropped { provider_ids });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

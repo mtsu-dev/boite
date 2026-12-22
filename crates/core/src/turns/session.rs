@@ -14,6 +14,7 @@ use crate::{
     App, accounts, agent, attachments, background,
     error::{Error, Result, log},
     guide,
+    providers::updates,
     settings::settings,
     store::{Db, Tx},
     token,
@@ -326,6 +327,8 @@ impl Agent {
             let thread = tx.get::<Thread>(run.thread)?;
             // Put away, or gone back to before what this one knows.
             full = full || thread.archived || thread.session_generation != run.generation;
+            let rests = run.turn.is_none() && run.background.is_empty();
+            full = full || rests && updates::is_held(tx.app, &thread.provider_id);
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;

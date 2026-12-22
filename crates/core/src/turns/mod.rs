@@ -24,7 +24,7 @@ use crate::{
     background, checkpoints,
     error::{Result, log, refuse},
     goals, messages,
-    providers::models,
+    providers::{models, updates},
     pulls,
     router::Routes,
     snooze,
@@ -90,6 +90,34 @@ pub fn schedule(db: &Db) -> Result<Schedule> {
         }
     }
     Ok(schedule)
+}
+
+/// What every agent at work was started from.
+pub fn programs(db: &Db) -> Result<Vec<String>> {
+    db.all("SELECT data ->> '$.session.program' FROM runs", [], |row| row.get(0))
+}
+
+/// The conversations an agent works in: a turn runs, or something it left running does.
+pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
+    let sql = "SELECT thread FROM turns WHERE status = 'running' AND data ->> '$.execution.providerId' = ?1
+        UNION SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
+        WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
+    db.all(sql, [provider], |row| row.get(0))
+}
+
+/// Ends the processes of an agent that [is held](updates::is_held) and has nothing to do. Says how many there still are.
+pub fn let_go(tx: &mut Tx, provider: &str) -> Result<usize> {
+    let sql = "SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id WHERE threads.data ->> 'providerId' = ?1";
+    let open: Vec<ThreadId> = tx.all(sql, [provider], |row| row.get(0))?;
+    open.iter().for_each(|thread| review(tx, *thread));
+    Ok(open.len())
+}
+
+/// Begins what waited for an agent that was held.
+pub fn begin_waiting(tx: &mut Tx) -> Result<()> {
+    let waiting: Vec<ThreadId> =
+        tx.all("SELECT DISTINCT thread FROM turns WHERE status = 'queued'", [], |row| row.get(0))?;
+    waiting.into_iter().try_for_each(|thread| pump(tx, thread))
 }
 
 /// The turns of a conversation that are not over: the one that runs, then those that wait for it.
@@ -308,10 +336,12 @@ pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
     Ok(())
 }
 
-/// Begins the next turn of a conversation, unless one still runs.
+/// Begins the next turn of a conversation, unless one still runs or its agent is being updated.
 fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     match active(tx, thread)?.iter().find(|turn| turn.queue_hold.is_none()) {
-        Some(turn) if turn.status == TurnStatus::Queued => begin(tx, turn.id),
+        Some(turn) if turn.status == TurnStatus::Queued && !updates::is_held(tx.app, &turn.execution.provider_id) => {
+            begin(tx, turn.id)
+        }
         _ => Ok(()),
     }
 }

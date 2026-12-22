@@ -1,6 +1,9 @@
 //! Where this machine has the program that a provider's file names.
 
-use super::file::{Kind, Place, Profile};
+use super::{
+    file::{Kind, Place, Profile},
+    newest::{self, version_in},
+};
 use api::Time;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,14 +18,13 @@ use std::{
 pub struct Places(Vec<(&'static str, String)>);
 
 impl Places {
-    /// `dir` is the data folder, `program` this very program.
-    pub fn new(dir: &Path, program: &Path, id: &str) -> Self {
+    /// `release` is the folder of the release that Boite installed itself, `program` this very program.
+    pub fn new(release: Option<&Path>, program: &Path) -> Self {
         let text = |path: &Path| path.to_string_lossy().into_owned();
         let known = [
             ("{home}", env::home_dir().map(|home| text(&home))),
             ("{appdata}", env::var("APPDATA").ok()),
-            // The release that Boite installed itself.
-            ("{agentsDir}", Some(text(&dir.join("agents").join(id).join("current")))),
+            ("{agentsDir}", release.map(text)),
             ("{shippedDir}", program.parent().map(text)),
             ("{browserNoop}", Some(host::NO_BROWSER.into())),
         ];
@@ -32,7 +34,7 @@ impl Places {
     /// The text with its places filled in, or `None` when it names one this machine does not have.
     pub fn fill(&self, text: &str) -> Option<String> {
         let filled = self.0.iter().fold(text.to_string(), |text, (place, value)| text.replace(place, value));
-        let unknown = ["{home}", "{appdata}", "{shippedDir}", "{npmRoot}", "{isolationDir}"];
+        let unknown = ["{home}", "{appdata}", "{agentsDir}", "{shippedDir}", "{npmRoot}", "{isolationDir}"];
         (!unknown.iter().any(|place| filled.contains(place))).then_some(filled)
     }
 }
@@ -56,49 +58,61 @@ impl Program {
 pub struct Version {
     date: Time,
     /// `None` when it would not say.
-    major: Option<u32>,
+    pub text: Option<String>,
 }
 
 pub type Versions = BTreeMap<String, Version>;
 
-/// A program whose version nobody asked yet, and the arguments that ask it.
+/// A program to ask for its version, and the arguments that do.
 pub type Unsure = (Program, Vec<String>);
+
+/// What this machine has of an agent.
+#[derive(Default)]
+pub struct Found {
+    pub program: Option<Program>,
+    /// The date of its file.
+    pub date: Option<Time>,
+    /// `None` until it is asked, and again once its file changed.
+    pub version: Option<Version>,
+    /// The program that is the right one only in a certain version, which nobody asked yet.
+    pub unsure: Option<Unsure>,
+}
 
 pub struct Search<'a> {
     versions: &'a Versions,
     /// Where the package managers of Node keep what they install for every project.
     packages: Vec<PathBuf>,
-    pub unsure: Vec<Unsure>,
 }
 
 impl<'a> Search<'a> {
     pub fn new(versions: &'a Versions) -> Self {
-        Self { versions, packages: packages(), unsure: vec![] }
+        Self { versions, packages: packages() }
     }
 
     /// The first place of a file that leads to a program.
-    pub fn find(&mut self, profile: &Profile, places: &Places) -> Option<Program> {
+    pub fn find(&self, profile: &Profile, places: &Places) -> Found {
         let detect = &profile.detect;
         if detect.command.as_deref().is_some_and(|name| host::locate(name).is_none())
             || detect.file.as_deref().is_some_and(|file| self.file(file, places).is_none())
         {
-            return None;
+            return Found::default();
         }
         for place in &profile.executable {
             let Some(program) = self.look(place, places) else { continue };
-            let Some(major) = place.major else { return Some(program) };
-            let Some(date) = date(program.shown()) else { continue };
-            match self.versions.get(program.shown()).filter(|version| version.date == date) {
-                Some(version) if version.major == Some(major) => return Some(program),
-                Some(_) => {}
+            let date = date(program.shown());
+            let known = self.versions.get(program.shown());
+            let version = known.filter(|version| version.date == date.unwrap_or(Time(0))).cloned();
+            match (place.major, &version) {
+                (Some(major), Some(version)) if version.text.as_deref().and_then(newest::major) != Some(major) => {}
                 // The places after it are right only when this one is not.
-                None => {
-                    self.unsure.push((program, profile.update.version_args.clone()));
-                    return None;
+                (Some(_), None) => {
+                    let unsure = Some((program, profile.update.version_args.clone()));
+                    return Found { unsure, ..Found::default() };
                 }
+                _ => return Found { program: Some(program), date, version, unsure: None },
             }
         }
-        None
+        Found::default()
     }
 
     fn look(&self, place: &Place, places: &Places) -> Option<Program> {
@@ -180,28 +194,6 @@ pub async fn ask((program, args): Unsure) -> (String, Version) {
     let args = if args.is_empty() { &version[..] } else { &args };
     let args: Vec<&str> = program.script.iter().chain(args).map(String::as_str).collect();
     let said = host::command(&env::temp_dir(), &program.path, &args, Duration::from_secs(20)).await;
-    let major = said.ok().and_then(|said| major(&said.stdout).or_else(|| major(&said.stderr)));
-    (shown, Version { date, major })
-}
-
-/// The first number of the first `1.2.3` in a text.
-fn major(text: &str) -> Option<u32> {
-    text.split(|letter: char| !letter.is_ascii_digit() && letter != '.').find_map(|word| {
-        let mut numbers = word.split('.').map(|number| number.parse::<u32>().ok());
-        let first = numbers.next()??;
-        (numbers.next()?.is_some() && numbers.next()?.is_some()).then_some(first)
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_version_is_found_in_whatever_a_program_says() {
-        assert_eq!(major("opencode 1.14.3 (linux-x64)"), Some(1));
-        assert_eq!(major("v2.0.0-beta.1"), Some(2));
-        assert_eq!(major("built on 2026.10 for glibc 2.31"), None);
-        assert_eq!(major(""), None);
-    }
+    let text = said.ok().and_then(|said| version_in(&said.stdout).or_else(|| version_in(&said.stderr)));
+    (shown, Version { date, text })
 }

@@ -2,11 +2,16 @@
 
 use super::line;
 use crate::machine::{Disk, Memory, Times};
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 /// What the system calls itself.
 pub fn label() -> Option<String> {
     Some(line(&fs::read_to_string("/etc/os-release").ok()?, "PRETTY_NAME=")?.trim_matches('"').into())
+}
+
+/// Where an administrator writes what they decide for everyone.
+pub fn policy() -> PathBuf {
+    "/etc/boite/policy.json".into()
 }
 
 pub fn processor() -> Option<String> {

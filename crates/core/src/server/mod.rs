@@ -47,7 +47,7 @@ use strangers::Strangers;
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::watch,
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 pub use reach::Reach;
@@ -102,7 +102,13 @@ struct Record {
 pub async fn run(dir: &Path, program: &Path, port: Option<u16>, import: Option<&Path>) -> Result<()> {
     host::private_folder(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let lock = File::create(dir.join("core.lock"))?;
-    if lock.try_lock().is_err() {
+    // A program that the last core was starting when it died holds it a moment longer.
+    let free = async {
+        while lock.try_lock().is_err() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    if timeout(Duration::from_secs(1), free).await.is_err() {
         bail!("another core already runs on {}", dir.display());
     }
     let record = dir.join("core.json");
@@ -177,6 +183,7 @@ fn features() -> Map<String, serde_json::Value> {
         "listChanges",
         "threadListPages",
         "attachmentUploads",
+        "catalogDrops",
         "chunkedUploads",
         "deviceKeys",
     ]
