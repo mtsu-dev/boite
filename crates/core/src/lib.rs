@@ -114,7 +114,7 @@ use keys::Keys;
 use parking_lot::Mutex;
 use prices::Prices;
 use providers::Providers;
-use router::Routes;
+use router::{Caller, Routes};
 use server::Reach;
 use settings::experiments::Desktop;
 use shared::{Shared, Turnstile};
