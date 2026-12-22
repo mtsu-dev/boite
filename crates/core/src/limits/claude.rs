@@ -28,11 +28,19 @@ pub fn sign(app: &App, account: &Account, request: Builder) -> Result<Builder> {
     let Some(token) = login["claudeAiOauth"]["accessToken"].as_str() else {
         refuse!("This Claude account has no subscription login. Connect it in Providers.");
     };
-    Ok(request
+    let request = request
         .header(AUTHORIZATION, format!("Bearer {token}"))
         .header("anthropic-beta", "oauth-2025-04-20")
-        .header(ACCEPT, "application/json")
-        .header(USER_AGENT, "claude-cli/2.1.354 (external, cli)"))
+        .header(ACCEPT, "application/json");
+    Ok(match version(app, account) {
+        Some(version) => request.header(USER_AGENT, format!("claude-cli/{version} (external, cli)")),
+        None => request,
+    })
+}
+
+/// The version of the Claude Code that is here, once it is known. Anthropic tells of resets only to one that names it.
+pub fn version(app: &App, account: &Account) -> Option<String> {
+    app.providers.get(&account.provider_id).ok()?.version().map(String::from)
 }
 
 pub async fn ask(app: &'static App, account: &Account) -> Result<Limits> {
