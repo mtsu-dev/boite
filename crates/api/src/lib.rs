@@ -19,6 +19,7 @@
 mod call;
 mod id;
 mod json;
+mod text;
 mod time;
 mod wire;
 

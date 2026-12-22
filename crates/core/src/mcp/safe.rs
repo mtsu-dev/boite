@@ -4,9 +4,9 @@
 use super::oauth::{Client, Tokens};
 use crate::{
     App,
+    disk::write_private,
     error::{Result, log},
     secrets::mask::Known,
-    server::write_private,
 };
 use api::{
     RemoteId,

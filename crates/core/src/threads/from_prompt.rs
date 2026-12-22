@@ -1,6 +1,6 @@
 //! `boite new`: a conversation out of a prompt and the name of a project.
 
-use super::add;
+use super::new::add;
 use crate::{
     error::{Result, refuse},
     projects,

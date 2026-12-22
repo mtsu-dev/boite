@@ -1,14 +1,17 @@
 //! What crosses for a mochi, in the shape that the Boite before this one reads and writes: the mochi itself, the
 //! files of its folder ahead of it in pieces, and what the machine it comes to answers.
 
-use super::{brain, offer::History};
+use super::{
+    brain,
+    offer::{Agent, History},
+};
 use crate::error::{Error, Result, refuse};
 use api::{
     MochiId, Time,
     mochis::{Notify, Rights, Standing},
     moves::Left,
     routines::{Builtin, Schedule},
-    threads::PermissionMode,
+    threads::Thread,
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde::{Deserialize, Serialize};
@@ -47,7 +50,7 @@ pub struct From {
     pub name: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub id: MochiId,
@@ -72,19 +75,10 @@ pub struct Profile {
     /// The bytes of the picture it wears, if there is room.
     #[serde(default, skip_serializing_if = "api::none")]
     pub picture: Option<String>,
-    pub selection: Selection,
+    pub selection: Agent,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Selection {
-    pub provider_id: String,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub permission_mode: PermissionMode,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub auto_memory: bool,
@@ -101,7 +95,7 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Subagents {
     pub enabled: bool,
@@ -117,7 +111,7 @@ pub struct Tree {
     pub bytes: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Routine {
     pub name: String,
@@ -166,6 +160,20 @@ pub struct Receipt {
     /// It had it, and the mochi left since.
     #[serde(default, skip_serializing_if = "api::none")]
     pub gone: Option<bool>,
+}
+
+impl Receipt {
+    pub fn new(parcel: &Parcel, thread: &Thread) -> Self {
+        Self {
+            agent_id: parcel.profile.id,
+            thread_id: thread.id.to_string(),
+            project_ids: vec![],
+            group_projects: vec![],
+            brain: parcel.tree.as_ref().map(|tree| tree.manifest.clone()),
+            refused: None,
+            gone: None,
+        }
+    }
 }
 
 /// Either which of some files are there, or pieces of them.
@@ -251,25 +259,5 @@ impl Piece {
         };
         let data = data.filter(fits);
         data.ok_or_else(|| Error::Invalid("bot.move.files.pieces: expected bytes within the size of the file".into()))
-    }
-}
-
-/// What each part of a parcel was, for whoever gets it a second time.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Prints {
-    pub profile: String,
-    pub settings: String,
-    pub routines: String,
-    pub facts: BTreeMap<String, Time>,
-}
-
-impl Parcel {
-    pub fn prints(&self) -> Result<Prints> {
-        Ok(Prints {
-            profile: brain::print(&serde_json::to_vec(&self.profile)?),
-            settings: brain::print(&serde_json::to_vec(&self.settings)?),
-            routines: brain::print(&serde_json::to_vec(&self.routines)?),
-            facts: self.facts.iter().map(|fact| (fact.key.clone(), fact.written)).collect(),
-        })
     }
 }

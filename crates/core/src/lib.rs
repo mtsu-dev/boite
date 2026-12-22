@@ -65,6 +65,7 @@ mod projects;
 mod providers;
 mod pulls;
 mod push;
+mod requests;
 mod resources;
 mod router;
 mod search;
@@ -76,6 +77,7 @@ mod snapshot;
 mod snooze;
 mod speech;
 mod steps;
+mod stirred;
 mod store;
 mod stub;
 mod talk;
@@ -98,21 +100,24 @@ mod wakes;
 mod web;
 mod whips;
 mod windows;
+mod words;
 mod workflows;
 mod worktrees;
 
 use accounts::logins::Logins;
-use api::{Callers, SessionId, ThreadId, devices::Role, gateway::Pools, git::GitStatus};
+use api::{ThreadId, gateway::Pools, git::GitStatus};
 use awake::Wake;
 use devices::Door;
+use error::{Error, Result};
 use find::Names;
-use host::Host;
+use host::{Host, Status};
 use hub::Hub;
+use import::{Import, Old};
 use keys::Keys;
 use parking_lot::Mutex;
 use prices::Prices;
 use providers::Providers;
-use router::Routes;
+use router::{Caller, Routes};
 use server::Reach;
 use settings::experiments::Desktop;
 use shared::{Shared, Turnstile};
@@ -121,6 +126,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use stirred::Stirred;
 use store::Store;
 use tickets::Tickets;
 use tokio::sync::{Notify, watch};
@@ -184,7 +190,7 @@ pub struct App {
     /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
     news: Notify,
     /// Rung when a [team](team) did something.
-    stirred: Notify,
+    stirred: Stirred,
     terminals: terminals::Terminals,
     secrets: secrets::Secrets,
     speech: speech::Speech,
@@ -210,12 +216,12 @@ impl App {
         program: &Path,
         url: String,
         channel: String,
-        import: Option<import::Import<'_>>,
+        import: Option<Import<'_>>,
     ) -> anyhow::Result<&'static Self> {
-        let store = Store::open(&dir.join("boite.db")).map_err(error::Error::into_anyhow)?;
+        let store = Store::open(&dir.join("boite.db")).map_err(Error::into_anyhow)?;
         // Whoever knows this core by its key would not know it by another.
         let known = "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM documents WHERE id = 'group' AND data <> 'null'";
-        let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(error::Error::into_anyhow)?;
+        let is_known = store.reader().and_then(|db| db.one::<i64>(known, [])).map_err(Error::into_anyhow)?;
         let before = import.filter(|import| import.identity).map(|import| import.folder);
         let keys = Keys::load(dir, before, is_known.is_some())?;
         let (host, survivors) = Host::hold(dir, program).await?;
@@ -258,7 +264,7 @@ impl App {
             naming: Mutex::default(),
             timers: Notify::new(),
             news: Notify::new(),
-            stirred: Notify::new(),
+            stirred: Stirred::default(),
             terminals: terminals::Terminals::default(),
             secrets: secrets::Secrets::default(),
             speech: speech::Speech::default(),
@@ -272,36 +278,41 @@ impl App {
             incoming: Mutex::default(),
             packing: Mutex::default(),
         }));
-        logs::start(app)?;
-        attachments::start(app);
-        mcp::start(app).map_err(error::Error::into_anyhow)?;
-        speech::open(app);
-        // Its accounts first: an agent that has one needs no other.
-        let old = import.map(|import| import::Old::open(app, import)).transpose().map_err(error::Error::into_anyhow)?;
-        providers::reload(app).map_err(error::Error::into_anyhow)?;
-        let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
-        let survivors = desktop::recover(app, survivors).map_err(error::Error::into_anyhow)?;
-        let survivors = providers::updates::recover(app, survivors).map_err(error::Error::into_anyhow)?;
-        turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
-        secrets::recover(app).map_err(error::Error::into_anyhow)?;
-        windows::recover(app).map_err(error::Error::into_anyhow)?;
-        drafts::start(app).map_err(error::Error::into_anyhow)?;
-        providers::tidy(app);
-        providers::updates::start(app).map_err(error::Error::into_anyhow)?;
-        incognito::sweep(app);
-        titles::recover(app).map_err(error::Error::into_anyhow)?;
-        resources::start(app);
-        awake::start(app);
-        keybindings::start(app);
-        policy::start(app);
-        brain::start(app).map_err(error::Error::into_anyhow)?;
-        push::start(app);
-        team::recover(app).map_err(error::Error::into_anyhow)?;
-        group::start(app).map_err(error::Error::into_anyhow)?;
-        moves::start(app).map_err(error::Error::into_anyhow)?;
-        timers::start(app).map_err(error::Error::into_anyhow)?;
-        old.map_or(Ok(()), import::Old::start).map_err(error::Error::into_anyhow)?;
+        app.start(import, survivors).map_err(Error::into_anyhow)?;
         Ok(app)
+    }
+
+    /// Goes on with what still runs from before, and with all that nobody asks for.
+    fn start(&'static self, import: Option<Import<'_>>, survivors: Vec<Status>) -> Result<()> {
+        logs::start(self)?;
+        attachments::start(self);
+        mcp::start(self)?;
+        speech::open(self);
+        // Its accounts first: an agent that has one needs no other.
+        let old = import.map(|import| Old::open(self, import)).transpose()?;
+        providers::reload(self)?;
+        let survivors = terminals::recover(self, survivors)?;
+        let survivors = desktop::recover(self, survivors)?;
+        let survivors = providers::updates::recover(self, survivors)?;
+        turns::recover(self, survivors)?;
+        secrets::recover(self)?;
+        windows::recover(self)?;
+        drafts::start(self)?;
+        providers::tidy(self);
+        providers::updates::start(self)?;
+        incognito::sweep(self);
+        titles::recover(self)?;
+        resources::start(self);
+        awake::start(self);
+        keybindings::start(self);
+        policy::start(self);
+        brain::start(self)?;
+        push::start(self);
+        team::recover(self)?;
+        group::start(self)?;
+        moves::start(self)?;
+        timers::start(self)?;
+        old.map_or(Ok(()), Old::start)
     }
 }
 
@@ -371,32 +382,4 @@ fn routes() -> Routes {
     workflows::routes(&mut routes);
     worktrees::routes(&mut routes);
     routes
-}
-
-/// Who asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Caller {
-    /// The core itself.
-    Core,
-    /// Whoever holds the owner's token.
-    Owner,
-    /// A device the owner let in: a phone, a browser, or another computer that may do all the owner may.
-    Paired(SessionId, Role),
-    /// The agent of a conversation.
-    Agent(ThreadId),
-}
-
-impl Caller {
-    pub fn may(self, callers: Callers) -> bool {
-        match self {
-            Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
-            Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
-            Self::Agent(_) => callers & api::AGENT != 0,
-        }
-    }
-
-    /// Whether it is a device that may do less than the owner.
-    fn is_guest(self) -> bool {
-        matches!(self, Self::Paired(_, Role::Device))
-    }
 }

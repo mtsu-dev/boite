@@ -46,13 +46,7 @@ fn tell(app: &'static App, change: impl FnOnce(&mut Progress)) {
 
 fn work(app: &'static App, unlinked: Option<u32>) -> Result<()> {
     if let Some(days) = unlinked {
-        let nothing = TranscriptPolicy {
-            idle_compact_days: None,
-            deleted_compact_days: None,
-            deleted_erase_days: None,
-            images_erase_days: None,
-        };
-        for ((_, session), files) in plan(app, &nothing)?.unlinked {
+        for ((_, session), files) in plan(app, &TranscriptPolicy::default())?.unlinked {
             let written = files.iter().filter_map(|file| file.written.elapsed().ok()).min();
             if written.is_some_and(|ago| ago >= DAY * days) {
                 step(app, 0, || put_away_unlinked(app, &session, &files));

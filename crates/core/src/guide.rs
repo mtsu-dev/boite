@@ -4,7 +4,7 @@ use crate::{
     App, brain, context,
     error::{Error, Result},
     settings::settings,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     talk, team, token,
 };
 use agents::Protocol;
@@ -89,8 +89,9 @@ struct Told {
     turn: Option<TurnId>,
 }
 
-fn told(thread: ThreadId) -> String {
-    format!("guide/{thread}")
+impl Document for Told {
+    const NAME: &str = "guide";
+    type Id = ThreadId;
 }
 
 /// The same ahead of a prompt, for an agent that takes instructions nowhere else. Its session keeps them, so they come
@@ -103,17 +104,17 @@ pub fn before_prompt(tx: &mut Tx, turn: &Turn) -> Result<String> {
     }
     let text = instructions(tx.app, tx, &thread)?;
     let now = Told { hash: token::hash(&text), generation: thread.session_generation, turn: Some(turn.id) };
-    let before: Told = tx.document(&told(thread.id))?;
+    let before = Told::of(tx, thread.id)?;
     let is_same = (&before.hash, before.generation) == (&now.hash, now.generation);
     let is_kept = |id| Ok::<_, Error>(tx.find::<Turn>(id)?.is_some_and(|turn| turn.status == TurnStatus::Done));
     if text.is_empty() || is_same && thread.session_id.is_some() && before.turn.map_or(Ok(false), is_kept)? {
         return Ok(String::new());
     }
-    tx.put_document(&told(thread.id), &now)?;
+    now.put(tx, thread.id)?;
     Ok(format!("{text}\nUser request:\n"))
 }
 
 /// Its session was made shorter, and may have lost them.
 pub fn compacted(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    tx.execute("DELETE FROM documents WHERE id = ?1", [told(thread)]).map(drop)
+    Told::forget(tx, thread)
 }

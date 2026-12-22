@@ -11,9 +11,14 @@ use crate::{
     store::View,
 };
 
-/// A name as an agent writes it: a space is a dash, and capitals do not matter.
+/// A name as an agent writes it: a space is a dash.
+pub fn dashed(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// Capitals do not matter.
 fn folded(name: &str) -> String {
-    name.split_whitespace().collect::<Vec<_>>().join("-").to_lowercase()
+    dashed(name).to_lowercase()
 }
 
 /// Another machine of the group by its name, its core or the start of that. `what` is the method that asks.
@@ -63,7 +68,7 @@ pub fn called(others: &[Member], one: &Member) -> String {
     if twice || has_it(&group::own_name()) {
         return start(&one.card.core_id).into();
     }
-    one.card.name.split_whitespace().collect::<Vec<_>>().join("-")
+    dashed(&one.card.name)
 }
 
 /// What is asked of a machine, in the words of an agent that hears that it was not done.

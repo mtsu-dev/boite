@@ -327,11 +327,11 @@ impl Sheet {
                     let said = words.lasted(gone as f32 / 1000.0);
                     let said = ui.painter().text(*at + by, *anchor, said, FontId::proportional(TEXT_META), *ink);
                     if *turns {
-                        spinner(ui, said.right_center() + vec2(14.0, 0.0), 5.0, theme.accent);
+                        spinner(ui, said.right_center() + vec2(14.0, 0.0), 5.0, theme.accent_text);
                     }
                     ui.ctx().request_repaint_after(Duration::from_millis(1000 - gone as u64 % 1000));
                 }
-                Piece::Spin { at } => spinner(ui, *at + by, 5.0, theme.accent),
+                Piece::Spin { at } => spinner(ui, *at + by, 5.0, theme.accent_text),
                 Piece::Aside { over, sheet } => {
                     let id = id.with(number);
                     let held = ui.memory(egui::Memory::focused);

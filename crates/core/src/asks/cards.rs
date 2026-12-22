@@ -1,0 +1,168 @@
+//! The cards that agents and the core put in a conversation, where nobody waits for the answer.
+
+use super::{Held, answer, raise, settle};
+use crate::{
+    error::{Result, refuse},
+    messages::{self, Place},
+    mochis, panel,
+    store::Tx,
+    team, threads, turns,
+};
+use api::{
+    MessageId, QuestionId, ThreadId, Time, TurnId,
+    messages::{Head, MessageState, Part, Role},
+    mochi_settings,
+    questions::{AskAnswer, AskParams, DecisionAsk, Page, Question, QuestionAnswer, QuestionOption},
+    settings::SettingAsk,
+    threads::Thread,
+    turns::Turn,
+};
+use serde_json::to_value;
+
+/// What a question has, whoever asks it.
+#[derive(Default)]
+pub struct Draw {
+    pub text: String,
+    pub options: Vec<QuestionOption>,
+    pub allow_text: bool,
+    pub multiple: bool,
+    pub setting: Option<SettingAsk>,
+    pub agent_setting: Option<mochi_settings::Ask>,
+    /// Its answer changes what a conversation runs on.
+    pub model_switch: Option<bool>,
+    pub open: Option<Page>,
+    pub decision: Option<DecisionAsk>,
+}
+
+impl Draw {
+    pub fn question(self, thread_id: ThreadId, turn_id: TurnId, created_at: Time) -> Question {
+        let Self { text, options, allow_text, multiple, setting, agent_setting, model_switch, open, decision } = self;
+        Question {
+            id: QuestionId::new(),
+            thread_id,
+            turn_id,
+            text,
+            options,
+            allow_text,
+            multiple,
+            r#async: None,
+            setting,
+            agent_setting,
+            model_switch,
+            open,
+            decision,
+            created_at,
+        }
+    }
+}
+
+/// How the conversation shows a question that has no answer yet, and since when the agent waits for it.
+pub fn part(asked: &Question, started_at: Option<Time>, finished_at: Option<Time>) -> Result<Part> {
+    Ok(Part::Question {
+        question_id: asked.id,
+        text: asked.text.clone(),
+        options: asked.options.clone(),
+        allow_text: asked.allow_text,
+        multiple: asked.multiple,
+        answer: None,
+        r#async: asked.r#async,
+        started_at,
+        finished_at,
+        setting: asked.setting.as_ref().map(to_value).transpose()?,
+        agent_setting: asked.agent_setting.as_ref().map(to_value).transpose()?,
+        open: asked.open.clone(),
+        decision: asked.decision.as_ref().map(to_value).transpose()?,
+    })
+}
+
+/// An agent asks and works on.
+pub fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
+    const LONGEST: usize = 4000;
+    let (text, thread_id) = (asked.text.trim().to_string(), asked.thread_id);
+    if team::is_unattended(tx, thread_id)? {
+        refuse!("Nobody reads this conversation to answer it. Say in your answer what you could not settle.");
+    }
+    if let Some(decision) = asked.decision.clone() {
+        return Ok(AskAnswer { question_id: mochis::decide(tx, asked, decision)? });
+    }
+    if text.is_empty() || text.chars().count() > LONGEST {
+        refuse!("A question has 1 to {LONGEST} characters.");
+    }
+    let option = |(index, label): (usize, String)| QuestionOption {
+        id: (index + 1).to_string(),
+        label: label.trim().into(),
+        description: None,
+    };
+    let options: Vec<_> = asked.options.into_iter().enumerate().map(option).collect();
+    let multiple = asked.multiple && options.len() > 1;
+    let open = asked.open.map(page).transpose()?;
+    let question_id = draw(tx, thread_id, Draw { text, options, allow_text: true, multiple, open, ..Draw::default() })?;
+    Ok(AskAnswer { question_id })
+}
+
+/// A page that a card may open.
+fn page(url: String) -> Result<Page> {
+    if !panel::is_web(&url) {
+        refuse!("open: expected an http:// or https:// address, got {url}");
+    }
+    let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next());
+    if host.is_some_and(|host| host.contains('@')) {
+        refuse!("open: an address with a user name or password in it is refused");
+    }
+    Ok(Page { url })
+}
+
+/// Puts a card in a message of its own, in the turn that runs or under the last one.
+pub fn draw(tx: &mut Tx, thread_id: ThreadId, card: Draw) -> Result<QuestionId> {
+    if tx.get::<Thread>(thread_id)?.archived {
+        refuse!("This conversation is archived: nobody would see the question.");
+    }
+    let Some(Turn { id: turn_id, .. }) = turns::shown_last(tx, thread_id)? else {
+        refuse!("Nothing was said here yet.")
+    };
+    let created_at = tx.now;
+    let asked = Question { r#async: Some(true), ..card.question(thread_id, turn_id, created_at) };
+    let id = asked.id;
+    let head = Head {
+        id: MessageId::new(),
+        thread_id,
+        turn_id,
+        role: Role::Assistant,
+        state: MessageState::Complete,
+        created_at,
+    };
+    let place = Place { message: messages::add(tx, head, &[part(&asked, None, None)?])?, index: 0 };
+    raise(tx, Held { asked, ask: String::new(), place })?;
+    threads::count_asks(tx, thread_id)?;
+    Ok(id)
+}
+
+/// What a question was about is settled without its answer.
+pub fn take_back(tx: &mut Tx, question: QuestionId) -> Result<()> {
+    let Some(held) = tx.find::<Held<Question>>(question)? else { return Ok(()) };
+    settle(tx, &held, None)?;
+    threads::count_asks(tx, held.asked.thread_id)
+}
+
+/// The person agreed with what a card of this conversation proposes: doing it, and telling the agent, is for the caller.
+pub fn agreed(tx: &mut Tx, thread: ThreadId, question: QuestionId) -> Result<Option<SettingAsk>> {
+    let held = tx.get::<Held<Question>>(question)?;
+    if held.asked.thread_id != thread {
+        refuse!("This card is not one of that conversation.");
+    }
+    settle(tx, &held, Some(QuestionAnswer { option_ids: vec!["applied".into()], ..QuestionAnswer::default() }))?;
+    threads::count_asks(tx, thread)?;
+    Ok(held.asked.setting)
+}
+
+/// The core answers for the person, who did what the question is about. A conversation that takes no prompt now is not
+/// told.
+pub fn answer_alone(tx: &mut Tx, question: QuestionId, given: QuestionAnswer) -> Result<()> {
+    let held = tx.get::<Held<Question>>(question)?;
+    let thread = held.asked.thread_id;
+    if turns::check(tx, &tx.get(thread)?, None).is_ok() {
+        return answer(tx, question, Some(given)).map(drop);
+    }
+    settle(tx, &held, Some(given))?;
+    threads::count_asks(tx, thread)
+}

@@ -1,6 +1,7 @@
 //! What steps answered, as others read it: by a path, in a task, in a condition. And whether an answer has the shape it
 //! was to have.
 
+use crate::words::{short, start};
 use api::workflows::{Condition, Kind, Shape, Test};
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -8,6 +9,14 @@ use std::ops::Range;
 /// The longest answer in a shape, in characters of JSON.
 const LONGEST: usize = 16_000;
 const LABEL: usize = 60;
+
+/// An answer, or as much of it as there is room for.
+pub fn clip(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.into();
+    }
+    start(text, most.saturating_sub(40)) + "\n[Truncated; the step's conversation has the rest.]"
+}
 
 pub fn is_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
@@ -192,11 +201,7 @@ pub fn label(item: &Value) -> String {
         Value::String(text) => text.clone(),
         value => value.to_string(),
     };
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= LABEL {
-        return line;
-    }
-    line.chars().take(LABEL - 3).collect::<String>() + "..."
+    short(&text, LABEL)
 }
 
 #[cfg(test)]

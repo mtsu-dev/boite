@@ -11,28 +11,41 @@
 pub mod ask;
 mod clients;
 mod join;
+mod merge;
 mod notify;
+mod operations;
 mod readers;
 mod roster;
 pub mod seal;
+mod tickets;
+mod view;
+mod visits;
+
+pub use ask::{ROUTE as ASK, first, hear};
+pub use clients::{admit, end, refuse_removed, sign_in};
+pub use join::{ROUTE as JOIN, unknown, welcome};
+pub use notify::{away, forward, subscribed};
+pub use readers::may_read;
+pub use roster::{Member, Roster};
+pub use tickets::enter;
+pub use visits::{call, visit};
 
 use crate::{
     App, Caller, devices,
     error::{Error, Result, log, refuse},
-    moves,
     router::{Ctx, Routes},
     server,
     settings::settings,
     store::{Db, Tx, View},
-    talk::abroad,
+    talk::mail,
     team::far,
     timers::{self, Timer},
 };
 use api::{
     DONE, Done, Time,
     group::{
-        Create, Get, Group, HomeParams, Invite, Join, Leave, Machine, MachineParams, NameParams, Presence, Remove,
-        Rename, SetBotsHome, SetSettingsHome, Updated,
+        Create, Get, Group, HomeParams, Invite, Join, Leave, MachineParams, NameParams, Presence, Remove, Rename,
+        SetBotsHome, SetSettingsHome, Updated,
     },
     rules::{Items, MachineId, Origin},
 };
@@ -40,28 +53,17 @@ use futures_util::future::join_all;
 use parking_lot::Mutex;
 use roster::{Admission, Card, Served};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     env,
-    sync::Arc,
     time::Duration,
 };
 use tokio::{sync::watch, time::timeout};
-
-pub use ask::{ROUTE as ASK, first, hear};
-pub use clients::{admit, end, enter, refuse_removed, sign_in};
-pub use join::{ROUTE as JOIN, unknown, welcome};
-pub use notify::{away, forward, subscribed};
-pub use readers::may_read;
-pub use roster::{Member, Roster};
+use view::{for_owner, shown};
+use visits::Peer;
 
 const DOCUMENT: &str = "group";
 /// When each machine last said something.
 const SEEN: &str = "group.seen";
-/// How often that is written down.
-const NOTED: Duration = Duration::from_secs(60);
-/// How long to wait for a machine that did not answer, at first and at most.
-const AGAIN: Duration = Duration::from_secs(15);
-const AT_MOST: Duration = Duration::from_secs(5 * 60);
 /// How long a machine that leaves waits for the others to hear of it.
 const FAREWELL: Duration = Duration::from_secs(6);
 
@@ -72,23 +74,6 @@ pub struct Live {
     invited: Mutex<HashMap<String, join::Invited>>,
     /// Rung when a machine or a device may have been sent away.
     changed: watch::Sender<()>,
-}
-
-#[derive(Default)]
-struct Peer {
-    /// Where it answered last.
-    address: Option<String>,
-    /// How far its clock is ahead of ours, in milliseconds.
-    ahead: i64,
-    /// The list it has, as far as is known.
-    has: Option<Roster>,
-    /// How many times in a row it was asked, without a word from it since.
-    missed: u32,
-    /// Whether the last time it did not answer.
-    away: bool,
-    noted: Option<Time>,
-    /// One visit at a time.
-    turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 pub fn routes(routes: &mut Routes) {
@@ -168,7 +153,7 @@ fn group_name(name: &str) -> Result<String> {
 fn create(tx: &mut Tx, name: String) -> Result<Roster> {
     let (keys, id) = (&tx.app.keys, roster::new_id());
     let own = MachineId(keys.id.clone());
-    let admit = Admission { by: own.clone(), sig: keys.sign(&roster::admits_machine(&id, &own.0, 1)) };
+    let admit = Admission::new(keys, &roster::admits_machine(&id, &own.0, 1));
     let member = Member { card: card(tx, tx.app)?, epoch: 1, admit, rev: 1, removed: false };
     let roster = Roster {
         id,
@@ -209,7 +194,7 @@ fn keep(tx: &mut Tx, roster: Option<&Roster>) -> Result<()> {
     let app = tx.app;
     tx.put_document(DOCUMENT, &roster)?;
     clients::settle(tx, roster)?;
-    abroad::settle(tx)?;
+    mail::settle(tx)?;
     far::settle(tx)?;
     tx.execute("DELETE FROM timers WHERE what LIKE '{\"Visit\":%'", [])?;
     let own = &app.keys.id;
@@ -306,7 +291,7 @@ pub fn way(view: &View, id: &str) -> Result<Option<Vec<String>>> {
     let roster = roster(view)?.filter(|roster| *id != *view.app.keys.id && roster.member(id).is_some());
     Ok(roster.map(|roster| {
         let last = view.app.group.peers.lock().get(id).and_then(|peer| peer.address.clone());
-        let mut addresses = clients::for_keys(roster.addresses(id));
+        let mut addresses = tickets::for_keys(roster.addresses(id));
         addresses.sort_by_key(|address| Some(address) != last.as_ref());
         addresses
     }))
@@ -334,143 +319,6 @@ pub fn take_over(tx: &mut Tx, list: &Roster) -> Result<()> {
 /// The core starts: the others may have changed something, or not have heard all of it.
 pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| roster(tx)?.map_or(Ok(()), |roster| keep(tx, Some(&roster))))
-}
-
-/// Something waits for a machine: it is visited now, even if it did not answer before.
-pub fn call(tx: &mut Tx, id: &str) -> Result<()> {
-    timers::set(tx, &Timer::Visit(id.into()), tx.now)
-}
-
-/// Tells a machine all that waits for it. Until it answers, this is tried again, less and less often.
-pub fn visit(tx: &mut Tx, id: String) -> Result<()> {
-    let Some(member) = roster(tx)?.and_then(|roster| roster.member(&id).cloned()) else { return Ok(()) };
-    let missed = {
-        let mut peers = tx.app.group.peers.lock();
-        let peer = peers.entry(id.clone()).or_default();
-        peer.missed += 1;
-        peer.missed
-    };
-    // It stands for a visit that the end of the core cuts short.
-    timers::set(tx, &Timer::Visit(id.clone()), tx.now + AT_MOST.min(AGAIN * (1 << (missed - 1).min(8))))?;
-    tx.then(move |app| {
-        tokio::spawn(async move {
-            let turn = app.group.peers.lock().entry(id.clone()).or_default().turn.clone();
-            let _turn = turn.lock().await;
-            match tell(app, &member).await {
-                Ok(()) => return,
-                // It is off, or out of reach: that is no news.
-                Err(Error::Unavailable(_)) => {}
-                Err(error) => log!("group: {}: {error:?}", member.card.name),
-            }
-            app.group.peers.lock().entry(id.clone()).or_default().away = true;
-            if let Err(error) = app.write(|tx| abroad::unreachable(tx, &id)) {
-                log!("group: {error:?}");
-            }
-        });
-    });
-    Ok(())
-}
-
-/// Whether a machine has the list as it is.
-fn agrees(db: &Db, app: &App, id: &str) -> Result<bool> {
-    let mine = roster(db)?;
-    Ok(app.group.peers.lock().get(id).is_some_and(|peer| peer.has.is_some() && peer.has == mine))
-}
-
-async fn tell(app: &'static App, member: &Member) -> Result<()> {
-    let id = &member.card.core_id;
-    if !app.read(|view| agrees(view, app, id))? {
-        let mine = app.read(|view| required(view))?;
-        let told = ask::ask::<ask::Sync>(app, member, &mine).await?;
-        if let Some(theirs) = told.roster {
-            theirs.check()?;
-            // What it answered counts if it still is one of us.
-            app.write(|tx| if self::member(tx, id).is_ok() { absorb(tx, id, &theirs).map(drop) } else { Ok(()) })?;
-        }
-    }
-    let moved = moves::confirm(app, member).await;
-    let asked = abroad::hand_over(app, member).await?;
-    far::news::hand_over(app, member).await?;
-    moved?;
-    app.write(|tx| match again(tx, id, &asked)? {
-        // The list changed meanwhile: the timer is set for that already.
-        _ if !agrees(tx, app, id)? => Ok(()),
-        Some(again) => timers::set(tx, &Timer::Visit(id.clone()), again),
-        None => timers::unset(tx, &Timer::Visit(id.clone())),
-    })
-}
-
-/// When a machine is to be visited again, if something still waits for it after the letters that were `asked` about.
-fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
-    if moves::waits(tx, id)? {
-        return Ok(Some(tx.now));
-    }
-    let news = far::news::again(tx, tx.now, id)?;
-    Ok(abroad::again(tx, id, asked)?.into_iter().chain(news).min())
-}
-
-/// Adds what another machine knows. Gives the list as it is then, or none if it takes this machine out.
-fn absorb(tx: &mut Tx, from: &str, theirs: &Roster) -> Result<Option<Roster>> {
-    let Some(mine) = roster(tx)? else { return Ok(None) };
-    if theirs.id != mine.id {
-        refuse!("This machine belongs to another group.");
-    }
-    let mut merged = roster::merge(&mine, theirs);
-    if merged.member(&tx.app.keys.id).is_none() {
-        log!("group: this machine was removed from the group {}", mine.name);
-        keep(tx, None)?;
-        return Ok(None);
-    }
-    speak(tx, &mut merged)?;
-    merged.check()?;
-    if merged != mine {
-        keep(tx, Some(&merged))?;
-    }
-    if merged == *theirs {
-        let (from, has) = (from.to_string(), Some(merged.clone()));
-        // What else waits for it still does.
-        match again(tx, &from, &HashSet::new())? {
-            Some(now) => timers::set(tx, &Timer::Visit(from.clone()), now)?,
-            None => timers::unset(tx, &Timer::Visit(from.clone()))?,
-        }
-        tx.then(move |app| {
-            let mut peers = app.group.peers.lock();
-            let peer = peers.entry(from).or_default();
-            (peer.has, peer.missed) = (has, 0);
-        });
-    }
-    Ok(Some(merged))
-}
-
-/// A machine said something, so it is there: what waits for it goes now.
-fn heard(app: &'static App, id: &str) -> Result<()> {
-    let now = Time::now();
-    let (was_away, is_news) = {
-        let mut peers = app.group.peers.lock();
-        let peer = peers.entry(id.into()).or_default();
-        let is_news = peer.noted.is_none_or(|noted| now - noted >= NOTED);
-        if is_news {
-            peer.noted = Some(now);
-        }
-        peer.missed = 0;
-        (std::mem::take(&mut peer.away), is_news)
-    };
-    if !was_away && !is_news {
-        return Ok(());
-    }
-    app.write(|tx| {
-        if is_news {
-            let mut seen: BTreeMap<String, Time> = tx.document(SEEN)?;
-            seen.insert(id.into(), now);
-            tx.put_document(SEEN, &seen)?;
-            tx.emit(&Presence {});
-        }
-        let sooner = "UPDATE timers SET at = ?2 WHERE what = ?1 AND at > ?2";
-        if was_away && tx.execute(sooner, (serde_json::to_string(&Timer::Visit(id.into()))?, now))? > 0 {
-            tx.then(|app| app.timers.notify_one());
-        }
-        Ok(())
-    })
 }
 
 /// A device came or went.
@@ -504,8 +352,8 @@ fn remove(tx: &mut Tx, MachineParams { core_id }: MachineParams) -> Result<Group
         (member.removed, member.rev) = (true, rev);
         // The devices it let in stay, on the word of this machine.
         for device in roster.device_keys.values_mut().filter(|it| !it.removed && it.admit.by.0 == core_id) {
-            let sig = tx.app.keys.sign(&roster::admits_device(&roster.id, &device.id, device.role));
-            (device.admit, device.rev) = (Admission { by: MachineId(tx.app.keys.id.clone()), sig }, rev);
+            let said = roster::admits_device(&roster.id, &device.id, device.role);
+            (device.admit, device.rev) = (Admission::new(&tx.app.keys, &said), rev);
         }
         roster.vacate();
         Ok(())
@@ -532,40 +380,4 @@ fn entrust(tx: &mut Tx, to: Option<String>, role: Role) -> Result<Group> {
         Ok(())
     })?;
     for_owner(tx, &roster)
-}
-
-fn for_owner(db: &Tx, roster: &Roster) -> Result<Group> {
-    show(db, db.app, roster, None, true)
-}
-
-fn shown(view: &View, roster: &Roster, device: Option<String>) -> Result<Group> {
-    let sees_all = !view.caller.is_guest();
-    show(view, view.app, roster, device, sees_all)
-}
-
-/// The group as a client sees it. `sees_all` is for the owner: a device is shown no other device.
-fn show(db: &Db, app: &App, roster: &Roster, device: Option<String>, sees_all: bool) -> Result<Group> {
-    let mut seen: BTreeMap<String, Time> = db.document(SEEN)?;
-    let cores = roster.members().map(|Member { card, epoch, .. }| Machine {
-        core_id: card.core_id.clone(),
-        name: card.name.clone(),
-        os: card.os.clone(),
-        addresses: roster.addresses(&card.core_id),
-        epoch: *epoch,
-        last_seen_at: seen.remove(&card.core_id),
-    });
-    let home =
-        |home: &Option<MachineId>| home.as_ref().filter(|id| roster.member(&id.0).is_some()).map(|id| id.0.clone());
-    let mut devices = clients::shown(db, app, roster)?;
-    devices.retain(|other| sees_all || Some(&other.id) == device.as_ref());
-    Ok(Group {
-        id: roster.id.clone(),
-        name: roster.name.clone(),
-        own: app.keys.id.clone(),
-        cores: cores.collect(),
-        devices,
-        device,
-        settings_home: home(&roster.settings_home),
-        bots_home: home(&roster.bots_home),
-    })
 }

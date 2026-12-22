@@ -1,12 +1,12 @@
 //! What a child runs on: the models this machine has, and the one that a few words of an agent name.
 
-use super::{config, far, spawn::Wanted};
+use super::{far, spawn::Wanted};
 use crate::{
     App,
     error::{Result, log, refuse},
     providers::{Provider, models},
     router::Ctx,
-    store::{Db, View},
+    store::{Db, Document, View},
 };
 use api::{
     AccountId,
@@ -40,7 +40,7 @@ pub async fn list(ctx: Ctx, asked: ModelsParams) -> Result<Models> {
 
 /// Everything a child could run on, by provider.
 fn catalog(view: &View, parent: &Thread) -> Result<Models> {
-    let any_model = config(view, parent.parent_thread_id.unwrap_or(parent.id))?.any_model != Some(false);
+    let any_model = Config::of(view, parent.parent_thread_id.unwrap_or(parent.id))?.any_model != Some(false);
     let mut known = Models { any_model, choices: vec![], older: vec![], unavailable: vec![] };
     for (provider, account) in providers(view, parent)? {
         let listed =
@@ -120,7 +120,7 @@ pub fn label(choice: &ModelChoice) -> String {
 
 /// Finds what an agent wants its child to run on, and refuses what the owner does not allow.
 pub async fn choose(app: &'static App, parent: &Thread, wanted: &Wanted) -> Result<Chosen> {
-    let config = app.read(|view| config(view, parent.id))?;
+    let config = app.read(|view| Config::of(view, parent.id))?;
     choose_within(app, &config, parent, wanted).await
 }
 

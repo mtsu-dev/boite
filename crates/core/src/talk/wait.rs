@@ -12,11 +12,10 @@ use crate::{
 use api::{
     ThreadId,
     letters::{Letter, LetterStatus, Mode},
-    talk::{Arrived, WAIT, WaitParams},
+    talk::{Arrived, Seen, WAIT, WaitParams},
     threads::Thread,
 };
-use std::{pin::pin, time::Duration};
-use tokio::time::{Instant, timeout_at};
+use std::time::Duration;
 
 /// A conversation whose agent waits in a command, and for whose letters if not for any.
 pub type Waiting = (ThreadId, Option<ThreadId>);
@@ -58,19 +57,16 @@ pub async fn wait(ctx: Ctx, asked: WaitParams) -> Result<Arrived> {
     ctx.app.read(|view| may_wait(view, thread_id))?;
     ctx.app.waiting.lock().push((thread_id, from));
     let _seat = Seat { app: ctx.app, waiting: (thread_id, from) };
-    let end = Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
-        // Before looking, or what happens in between would be missed.
-        let mut stirred = pin!(ctx.app.stirred.notified());
-        stirred.as_mut().enable();
+    let read = ctx.app.stirred.watch(Duration::from_millis(timeout_ms), || {
+        // Whoever left is told nothing, so that nothing counts as read.
         if !ctx.app.hub.lock().knows(ctx.client) {
-            return Ok(Arrived { letters: vec![] });
+            return Ok((vec![], true));
         }
         let letters = claim(ctx.app, thread_id, from)?;
-        if !letters.letters.is_empty() || timeout_at(end, stirred).await.is_err() {
-            return Ok(letters);
-        }
-    }
+        let is_any = !letters.is_empty();
+        Ok((letters, is_any))
+    });
+    Ok(Arrived { letters: read.await?.0 })
 }
 
 fn may_wait(db: &Db, thread: ThreadId) -> Result<()> {
@@ -81,13 +77,13 @@ fn may_wait(db: &Db, thread: ThreadId) -> Result<()> {
 }
 
 /// The letters of others that wait, which count as read from here on.
-fn claim(app: &'static App, reader: ThreadId, from: Option<ThreadId>) -> Result<Arrived> {
+fn claim(app: &'static App, reader: ThreadId, from: Option<ThreadId>) -> Result<Vec<Seen>> {
     app.write(|tx| {
         let reader = tx.get::<Thread>(reader)?;
         let mut letters = letters::ready(tx, &reader)?;
         letters.retain(|letter| !letters::is_family(letter) && from.is_none_or(|from| from == letter.from.thread_id));
         letters::deliver(tx, &reader, &letters)?;
         let read = |letter| seen(tx, &reader, Letter { status: LetterStatus::Delivered, ..letter });
-        Ok(Arrived { letters: letters.into_iter().map(read).collect::<Result<_>>()? })
+        letters.into_iter().map(read).collect()
     })
 }

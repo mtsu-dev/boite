@@ -3,7 +3,7 @@
 //!
 //! They are in a file of their own, so that a copy of the journal opens nothing.
 
-use crate::{group::seal, server::write_private, token};
+use crate::{disk::write_private, group::seal, token};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine, prelude::BASE64_STANDARD as BASE64, prelude::BASE64_URL_SAFE_NO_PAD as BASE64_URL};
 use ring::{

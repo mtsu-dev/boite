@@ -146,6 +146,28 @@ async fn a_core_that_ends_as_a_mochi_leaves() {
     tokio::join!(cut(true), cut(false));
 }
 
+/// The core ends once the other machine has the mochi, before or after it hears so, and the folder changes meanwhile.
+#[tokio::test]
+async fn a_mochi_that_changes_on_the_way_is_there_as_it_was_last() {
+    let (near, mut far, id, thread) = pair(false, false).await.unwrap();
+    let home = brain(&near, id).await;
+    let mut last = files(&home);
+    ask::<moves::QueueMochi>(&near.core, json!({ "agentId": id, "machine": far.id })).await;
+    far.core.hear::<Changed>(|_| true).await;
+    let change = || {
+        if home.exists() {
+            fs::write(home.join("nothing.txt"), "something\n").unwrap();
+            fs::write(home.join("drafts/late.txt"), "late\n").unwrap();
+            fs::remove_file(home.join("picture.bin")).unwrap();
+            last = files(&home);
+        }
+    };
+    let mut near = near.crash_while(change).await;
+    assert_eq!(near.settled(thread).await["status"], "moved");
+    assert_eq!((has(&near, id).await, has(&far, id).await), (false, true));
+    assert_eq!(files(&brain(&far, id).await), last);
+}
+
 #[tokio::test]
 async fn a_mochi_at_work_goes_once_it_rests() {
     let (mut near, far, id, thread) = pair(false, false).await.unwrap();

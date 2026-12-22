@@ -4,9 +4,7 @@
 //! [wakes](super::wakes) its mochi, or waits for its next turn.
 
 use super::{
-    Mochi,
-    kept::Kept,
-    routines,
+    Mochi, routines,
     wakes::{consider, remark},
     words::{cut, text},
 };
@@ -14,7 +12,7 @@ use crate::{
     Caller,
     devices::Paired,
     error::{Result, refuse},
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
 };
 use api::{
     MochiId, ThreadId, TurnId,
@@ -89,8 +87,9 @@ struct Heard {
     dropped: u32,
 }
 
-impl Kept for Heard {
+impl Document for Heard {
     const NAME: &'static str = "heard";
+    type Id = ThreadId;
 }
 
 /// Whether a mochi can hear of one more event this hour. One that takes the place of another costs nothing, and a

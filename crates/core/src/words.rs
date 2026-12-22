@@ -1,4 +1,4 @@
-//! What is done to a text all over a mochi: put it on one line, cut it, hold it to a length.
+//! What is done to a text all over the core: put it on one line, cut it, hold it to a length.
 
 use crate::error::{Result, refuse};
 
@@ -16,12 +16,25 @@ pub fn line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The same, cut to `most` characters with the dots that say so.
+pub fn short(text: &str, most: usize) -> String {
+    let line = line(text);
+    if line.chars().count() <= most { line } else { start(&line, most - 3) + "..." }
+}
+
 pub fn start(text: &str, most: usize) -> String {
     text.chars().take(most).collect()
 }
 
 pub fn end(text: &str, most: usize) -> String {
     text.chars().skip(text.chars().count().saturating_sub(most)).collect()
+}
+
+/// Leaves only the last `most` bytes of a text that grows. Gives how many left it.
+pub fn keep_end(text: &mut String, most: usize) -> usize {
+    let over = text.ceil_char_boundary(text.len().saturating_sub(most));
+    text.drain(..over);
+    over
 }
 
 /// Its start, with a sign that there was more.
