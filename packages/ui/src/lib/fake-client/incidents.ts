@@ -180,4 +180,12 @@ export function seedIncidents(ctx: FakeContext, projectId: string, threadId: str
     { ...base, id: 3, title: 'Menu text overlaps at 4K', status: 'open', priority: 'P3', tags: ['ui'], reporter: owner, assignee: null, machine: 'demo-laptop', createdAt: now - 26 * 60 * minute, updatedAt: now - 26 * 60 * minute, history: [{ at: now - 26 * 60 * minute, actor: owner, action: 'created' }] },
     { ...base, id: 4, title: 'Test runner timed out on CI', status: 'resolved', priority: 'P2', tags: ['ci'], reporter: owner, assignee: agent, resolution: { text: 'Raised the per-test timeout for the shader suite and split it in two.', by: agent, at: now - 50 * minute }, resolvedAt: now - 50 * minute, createdAt: now - 5 * 60 * minute, updatedAt: now - 50 * minute, history: [{ at: now - 5 * 60 * minute, actor: owner, action: 'created' }, { at: now - 50 * minute, actor: agent, action: 'resolved' }] }
   );
+  // A second !1 belongs to an unrelated conversation in a different project.
+  register(ctx, 'p-notes').push({
+    ...base, id: 1, projectId: 'p-notes', threadId: 't-descriptors', title: 'Search misses recently edited notes',
+    body: 'The index still contains the previous title until the notebook is reopened.',
+    status: 'open', priority: 'P1', tags: ['search'], reporter: owner, assignee: null,
+    createdAt: now - 40 * minute, updatedAt: now - 40 * minute,
+    history: [{ at: now - 40 * minute, actor: owner, action: 'created' }]
+  });
 }

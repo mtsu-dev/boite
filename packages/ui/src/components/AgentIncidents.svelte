@@ -19,7 +19,7 @@
   {#if list.phase === 'loading'}
     <p>{strings.incidents.loading}</p>
   {:else if list.phase === 'failed'}
-    <p>{strings.incidents.failed} <button type="button" class="ghost" onclick={() => list.reload++}>{strings.incidents.retry}</button></p>
+    <p>{strings.incidents.failed} <button type="button" class="ghost" onclick={() => list.retry?.()}>{strings.incidents.retry}</button></p>
   {:else if !rows.length}
     <p data-testid="incidents-empty">{strings.incidents.noneHere}</p>
   {:else}

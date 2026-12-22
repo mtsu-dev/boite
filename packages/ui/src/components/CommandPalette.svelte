@@ -7,6 +7,7 @@
   import { RpcFailure } from '../lib/client';
   import { Closing } from '../lib/closing.svelte';
   import { minuteClock } from '../lib/clock.svelte';
+  import { experimentOn } from '../lib/experiments.svelte';
   import { appCommands, runCommand } from '../lib/commands.svelte';
   import { archivedThreads } from '../lib/archive';
   import { pluginUi } from '../lib/plugin-ui.svelte';
@@ -260,6 +261,7 @@
   const PLUGIN_COMMAND = 'plugin-command:';
   let commandItems = $derived.by((): PaletteItem[] => [
     ...appCommands(store, !desktopSettings(phoneWidth.current), listShown),
+    ...(experimentOn('incidents') ? [{ id: 'incidents', kind: 'command' as const, label: strings.rightPanel.incidents, hint: strings.incidents.allProjects }] : []),
     ...(store === workspace.primary
       ? pluginUi.commands.map((command): PaletteItem => ({ id: `${PLUGIN_COMMAND}${command.key}`, kind: 'command', label: command.title, hint: pluginUi.name(command.plugin), keywords: strings.palette.keywords.plugin }))
       : []),
@@ -363,6 +365,10 @@
     if (item.kind === 'file') {
       store.showChat();
       store.panel.openFile(item.id.slice(FILE.length));
+      return;
+    }
+    if (item.id === 'incidents') {
+      store.showIncidents();
       return;
     }
     if (item.id.startsWith(COLOR_THEME)) {

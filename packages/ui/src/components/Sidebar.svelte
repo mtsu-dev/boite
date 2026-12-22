@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
+  import IncidentsEntry from './IncidentsEntry.svelte';
   import WindowList from './WindowList.svelte';
   import ListDay from './ListDay.svelte';
   import { dayDate } from '../lib/day-breaks';
@@ -359,7 +360,7 @@
     {#if contactsSide}
       {#if ContactRows}<div class="contact-rows" data-testid="side-contact-rows"><ContactRows {store} /></div>{/if}
     {:else if showRows}
-    {#if !mobile.current}<SidebarMochis {store} />{/if}
+    {#if !mobile.current}<SidebarMochis {store} /><IncidentsEntry {store} />{/if}
     {#if groups.length === 0 && !(needsAnAI(store) && !loading)}
       <div class="empty" data-testid="sidebar-empty" role={loading ? 'status' : undefined}>
         {#if loading}<LoaderCircle size={16} class="spinner" aria-hidden="true" /><span class="ui-label">{strings.sidebar.loadingProjects}</span>

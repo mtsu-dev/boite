@@ -102,14 +102,17 @@ the apps and their approvals for the next time you turn it on.
 
 ## Incidents
 
-Turn on Incidents in Settings, Experiments on the machine that holds the
-project. Choose Incidents from the project's menu to open its own page.
-You and your agents share this private list, even before you start a
-conversation. Agents can report problems they worked around.
+Turn on Incidents in Settings, Experiments on each machine you want to
+include. Choose Incidents below Mochis or press Ctrl+K and search for
+Incidents. On a phone, choose Incidents at the top of Conversations.
 
-![Active incidents and the history of a resolved incident](images/incidents.png)
+All projects lists reports from unarchived projects on connected machines. Each
+row names its project. Two projects can both have an incident !1. Use the
+project filter to focus on one, or open Incidents from a project's menu.
 
-Use + to report a problem. Filter the list by priority, tag or reporter.
+![Two projects with an incident numbered !1 and the selected report](images/incidents.png)
+
+Use + and choose a project to report a problem. Filter by priority, tag or reporter.
 Choose an incident to see who reported it, the machine and its history.
 Choose Take it to work on it yourself. Choose Resolve and explain the fix.
 The Resolved tab keeps the explanation and who fixed it. If the problem
@@ -126,7 +129,7 @@ Type ! and a number in a message to link to an incident, such as !12.
 Select the link in the conversation to open its details. A [mochi
 trigger](mochis.md#triggers) can watch the project for you.
 
-[See a resolved incident on a phone](images/phone/incidents.png).
+[See all projects on a phone](images/phone/incidents.png).
 
 ## Changes and files
 

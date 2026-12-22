@@ -53,7 +53,7 @@ export const fr: Translation = {
     },
     incidents: {
       title: 'Incidents',
-      hint: 'Une liste privée d’incidents par projet, que vous et vos agents signalez, prenez en charge, résolvez avec une explication et rouvrez. Écrivez !12 dans un message pour en désigner un. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+      hint: 'Retrouvez les incidents de tous les projets sur une page. Le panneau de la conversation montre ceux que son agent a signalés ou résolus. Écrivez !12 dans un message pour en désigner un. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
     },
     design: {
       title: 'Canvas design',

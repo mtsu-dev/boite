@@ -52,7 +52,7 @@ export const strings = {
     },
     incidents: {
       title: 'Incidents',
-      hint: 'A private list of incidents per project, which you and your agents report, take, resolve with an explanation and reopen. Write !12 in a message to point at one. Applies to this machine. Not ready for everyday use'
+      hint: 'See incidents across projects on one page. The conversation panel shows only those its agent reported or resolved. Write !12 in a message to point at one. Applies to this machine. Not ready for everyday use'
     },
     design: {
       title: 'Design canvas',
