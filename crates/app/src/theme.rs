@@ -34,6 +34,10 @@ pub struct Theme {
     pub card: Color32,
     pub composer_focus: Color32,
     pub shadow: Color32,
+    pub wave_think: Color32,
+    pub wave_read: Color32,
+    pub wave_edit: Color32,
+    pub rest_edit: Color32,
 }
 
 /// A colour of `tokens.css` that lets the ground through.
@@ -72,6 +76,10 @@ static DARK: Theme = Theme {
     card: Color32::from_rgb(25, 25, 28),
     composer_focus: veil(255, 255, 255, 51),
     shadow: Color32::from_black_alpha(100),
+    wave_think: Color32::from_rgb(117, 118, 120),
+    wave_read: Color32::from_rgb(137, 137, 139),
+    wave_edit: Color32::from_rgb(182, 156, 255),
+    rest_edit: Color32::from_rgb(154, 133, 215),
 };
 
 static LIGHT: Theme = Theme {
@@ -102,6 +110,10 @@ static LIGHT: Theme = Theme {
     card: Color32::from_rgb(250, 250, 251),
     composer_focus: veil(0, 0, 0, 61),
     shadow: Color32::from_black_alpha(26),
+    wave_think: Color32::from_rgb(113, 113, 116),
+    wave_read: Color32::from_rgb(104, 104, 107),
+    wave_edit: Color32::from_rgb(114, 103, 164),
+    rest_edit: Color32::from_rgb(103, 93, 149),
 };
 
 pub const TEXT_META: f32 = 13.5;

@@ -11,6 +11,8 @@ mod sidebar;
 mod store;
 mod theme;
 mod tool;
+#[allow(dead_code, reason = "the conversation draws it next")]
+mod wave;
 mod words;
 
 pub use app::App;
