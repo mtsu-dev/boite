@@ -59,10 +59,17 @@
   let rows = $state.raw<Row[]>(cached?.rows ?? []);
   let more = $state(cached?.more ?? false);
   let error = $state('');
+  /** The next read that answers clears it. `error`, a failed send or cancel, stays shown until the next try. */
+  let readError = $state('');
   let loading = $state(!cached);
   let log = $state<HTMLDivElement>();
   let field = $state<HTMLTextAreaElement>();
   let version = 0;
+  /** Reads run one after the other: an arriving message and an earlier page must not discard each other. */
+  let reads: Promise<void> = Promise.resolve();
+  /** Moves when the read effect restarts: what the old one queued never runs. */
+  let epoch = 0;
+  let earlier = $state(false);
   let readThrough = 0;
   let closed = false;
   /** `rows` match the core's history as of a read: the next one asks only what changed since. */
@@ -78,12 +85,32 @@
     return () => element.removeEventListener('scroll', save);
   });
 
-  async function load(older = false) {
+  function load(older = false): Promise<void> {
+    const mine = epoch;
+    return reads = reads.then(() => mine === epoch ? read(older) : undefined);
+  }
+  async function loadEarlier() {
+    if (earlier || !more) return;
+    earlier = true;
+    const mine = epoch;
+    await load(true);
+    if (mine === epoch) earlier = false;
+  }
+  /** Close enough to the top that the reader wants what came before. */
+  const EARLIER_REACH = 80;
+
+  function reachTop() {
+    // The browser scrolls the button into view when the keyboard reaches it: only a press loads then.
+    if (!log || log.scrollTop >= EARLIER_REACH || log.querySelector('.earlier:focus-visible')) return;
+    void loadEarlier();
+  }
+
+  async function read(older: boolean) {
     // A send may complete after a topic switch. Never mark a hidden inbox read.
     if (closed) return;
     const client = owner?.store.client;
     if (!client || owner?.store.connection !== 'ready') return;
-    const read = ++version;
+    const turn = ++version;
     const coreId = contact.coreId;
     const topic = relation;
     const threadId = owner.threadId;
@@ -101,25 +128,27 @@
     };
     try {
       const first = older ? rows[0]?.seq : undefined;
+      if (older && !first) return;
       const delta = !topic && synced && !older
         ? await readAfter<Row>(rows, settling, cursor => client.call('contacts.history', { coreId, ...cursor }))
         : undefined;
-      if (read !== version) return;
+      if (turn !== version) return;
       if (delta && 'rows' in delta) rows = delta.rows;
       else {
         // An older core answers its latest page whatever the cursor.
         const page = delta && 'latest' in delta ? delta.latest : await pageAt(first);
-        if (read !== version) return;
+        if (turn !== version) return;
         // A reconnect can skip more than a page. Only keep an older prefix if
         // the new page overlaps it, otherwise restart paging from the new window.
         const overlap = page.more ? rows.findIndex(row => row.seq === page.messages[0]?.seq) : -1;
         const kept = overlap > 0 && !first ? await settled(rows.slice(0, overlap), pageAt) : [];
-        if (read !== version) return;
+        if (turn !== version) return;
         if (first) rows = [...page.messages, ...rows];
         else rows = overlap > 0 ? [...kept, ...page.messages] : page.messages;
         if (first || overlap <= 0) more = page.more;
       }
       missingHistory = false;
+      readError = '';
       if (!topic) {
         synced = true;
         // A chat removed while this read ran stays forgotten.
@@ -130,21 +159,21 @@
       if (!topic && through && through > readThrough && !covered && !document.hidden) {
         readThrough = through;
         void client.call('contacts.read', { coreId, through }).catch(e => {
-          if (readThrough === through) { readThrough = 0; error = errorText(e); }
+          if (readThrough === through) { readThrough = 0; readError = errorText(e); }
         });
       }
       const height = log?.scrollHeight ?? 0;
       const follow = loading || !log || height - log.clientHeight - log.scrollTop < 48;
       loading = false;
       await tick();
-      if (read !== version || !log) return;
+      if (turn !== version || !log) return;
       if (older) log.scrollTop += log.scrollHeight - height;
       else if (follow) log.scrollTop = log.scrollHeight;
     } catch (e) {
-      if (read !== version) return;
+      if (turn !== version) return;
       loading = false;
       if (e instanceof RpcFailure && e.code === RpcErrorCode.MethodNotFound) missingHistory = true;
-      else error = errorText(e);
+      else readError = errorText(e);
     }
   }
 
@@ -168,10 +197,13 @@
     return fresh.size ? kept.map(row => fresh.get(row.seq) ?? row) : kept;
   }
 
+  // Refreshed contacts hand over an equal relation in a new object: only another store or thread restarts the reads.
+  const ownerStore = $derived(owner?.store);
+  const ownerThread = $derived(owner?.threadId);
   $effect(() => {
-    const client = owner?.store.client;
-    if (!client || owner?.store.connection !== 'ready' || !readable || covered) { loading = false; return; }
-    const topic = owner.threadId;
+    const client = ownerStore?.client;
+    if (!client || ownerStore?.connection !== 'ready' || !readable || covered) { loading = false; return; }
+    const topic = ownerThread;
     // Events that land together read the history once, and one more read follows one in flight.
     let queued = false;
     let running = false;
@@ -197,6 +229,10 @@
     return () => {
       stopped = true;
       version++;
+      // What is in flight or queued is void: the next connection does not wait for it.
+      epoch++;
+      reads = Promise.resolve();
+      earlier = false;
       for (const off of offs) off();
       document.removeEventListener('visibilitychange', refresh);
     };
@@ -223,8 +259,8 @@
       current.attempt = undefined;
       current.text = '';
       current.mention = false;
-      await load();
-      if (log) log.scrollTop = log.scrollHeight;
+      // The composer is free as soon as the core took the message, whatever read is still ahead.
+      void load().then(() => { if (log) log.scrollTop = log.scrollHeight; });
     } catch (e) { error = errorText(e); }
     finally { current.busy = false; await tick(); field?.focus({ preventScroll: true }); }
   }
@@ -260,6 +296,9 @@
   const retry = $derived(draft.attempt?.message.text === draft.text.trim() && draft.attempt.explicit === draft.mention
     ? draft.attempt.message : undefined);
   const calling = $derived(retry ? retry.chat === 'mention' : shared && (draft.mention || mentions(draft.text)));
+  /** Their Operator's latest answer. A delivered mention after it still waits: Delivered alone would read as nothing left to come. */
+  const answered = $derived(rows.findLast(row => row.chat === 'operator' && row.direction === 'in')?.seq ?? 0);
+  const waits = (row: Row) => shared && !!contact.bot && row.chat === 'mention' && row.seq > answered;
   const operatorName = $derived(fill(labels.operator.theirs, { name: contact.name }));
   const prompt = $derived(calling ? fill(labels.operator.ask, { name: contact.name }) : target);
 
@@ -310,8 +349,8 @@
         <span>{shared ? fill(labels.operator.shared, { name: contact.name }) : labels.operator.fallback}{#if rows.some(row => !row.chat)} {labels.operator.sharedLegacy}{/if}</span>
       </p>
     {/if}
-    <div class="history" bind:this={log} role="log" aria-label={target}>
-      {#if more}<button type="button" class="ghost earlier" onclick={() => void load(true)}>{labels.earlier}</button>{/if}
+    <div class="history" bind:this={log} role="log" aria-label={target} onscroll={reachTop}>
+      {#if more}<button type="button" class="ghost earlier" aria-busy={earlier} onclick={() => void loadEarlier()}>{labels.earlier}</button>{/if}
       {#each rows as row (row.direction + row.id)}
         <!-- Handed to the contact's core, whose receipt the dropped link lost: it may have arrived. -->
         {@const status = row.status === 'sending' && contact.link !== 'connected' ? 'uncertain' : row.status}
@@ -328,7 +367,7 @@
             <time datetime={new Date(row.at).toISOString()}>{clockTime(row.at, now)}</time>
             {#if row.direction === 'out'}
               {#if status === 'delivered'}<CheckCheck size={14} />{:else if failed}<CircleAlert size={13} />{:else if status !== 'cancelled'}<Clock size={12} />{/if}
-              {row.inboxFull ? labels.status.inboxFull : labels.status[status]}
+              {row.inboxFull ? labels.status.inboxFull : status === 'delivered' && waits(row) ? labels.operator.waiting : labels.status[status]}
               {#if row.status === 'pending'}<button class="ghost" type="button" onclick={() => void cancel(row.id)}>{labels.stop}</button>{/if}
             {:else if operator && supported && shared && contact.bot}
               <button class="ghost reply" type="button" title={fill(labels.operator.replyTip, { name: contact.name })} onclick={replyToOperator} data-testid="contact-operator-reply"><Reply size={13} aria-hidden="true" />{labels.operator.reply}</button>
@@ -336,7 +375,7 @@
           </div>
         </div>
       {:else}
-        {#if !loading && !error}
+        {#if !loading && !error && !readError}
           <div class="empty">
             <MessageCircle size={24} strokeWidth={1.6} />
             <strong>{relation ? target : fill(labels.empty, { name: contact.name })}</strong>
@@ -348,7 +387,7 @@
     {#if owner?.store.connection !== 'ready'}<p class="note">{labels.disconnected}</p>
     {:else if !supported}<p class="note">{labels.unavailable}</p>
     {:else if contact.link !== 'connected'}<p class="note">{labels.offline}</p>{/if}
-    {#if error}<p class="note failed" role="alert">{error}</p>{/if}
+    {#if error || readError}<p class="note failed" role="alert">{error || readError}</p>{/if}
     <form class:calling onsubmit={event => { event.preventDefault(); void send(); }}>
       {#if calling}
         <p class="calling-line" data-testid="contact-chat-calling">

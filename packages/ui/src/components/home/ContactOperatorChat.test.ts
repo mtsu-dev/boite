@@ -342,3 +342,39 @@ test('a contact with no chat on this machine shows its cards in the page, with n
   expect(one('contact-drawer-close')).toBeNull();
   expect(one('contact-words')).not.toBeNull();
 });
+
+test('a delivered mention says it waits for their Operator until that Operator answers', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact: Contact = { ...view.state!.contacts[0]!, link: 'connected', bot: view.state!.contacts[0]!.bot ?? { threadId: 'thr-op', title: 'Operator' }, capabilities: SHARED };
+  const asked: ContactMessage = { seq: 1, id: 'ask-1', direction: 'out', text: '@Operator run the tests', at, status: 'delivered', chat: 'mention' };
+  const human: ContactMessage = { seq: 2, id: 'human-1', direction: 'in', text: 'Good idea', at, status: 'delivered', chat: 'human' };
+  const messages = [asked, human];
+  inboxOf(client, messages);
+  const open = () => { component = mount(ContactChat, { target: document.body, props: { view, contact, now: at, draft: new ContactDraft() } }); };
+  const stamp = () => chat().querySelector('.letter .stamp')!.textContent;
+  open();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(2); });
+  expect(stamp(), 'the person answering is not the Operator').toContain(labels.operator.waiting);
+
+  await unmount(component!, { outro: false });
+  messages.push({ ...asked, seq: 3, id: 'ask-2', status: 'cancelled' });
+  open();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(3); });
+  expect(stamp(), 'a later mention that never left changes nothing').toContain(labels.operator.waiting);
+
+  await unmount(component!, { outro: false });
+  messages.push({ ...asked, seq: 4, id: 'ask-3' });
+  open();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(4); });
+  expect(stamp(), 'a second mention leaves the first one waiting too').toContain(labels.operator.waiting);
+
+  await unmount(component!, { outro: false });
+  messages.push({ seq: 5, id: 'op-1', direction: 'in', text: 'Started.', at, status: 'delivered', chat: 'operator' });
+  open();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(5); });
+  expect(stamp()).toContain(labels.status.delivered);
+  expect(stamp()).not.toContain(labels.operator.waiting);
+});
