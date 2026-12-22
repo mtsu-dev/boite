@@ -10,10 +10,11 @@ use crate::{
 use api::{
     AccountId, Event, Json, MessageId, MochiId, Problem, ProjectId, ThreadId,
     accounts::{self, Account, Login},
-    activity,
+    activity, asides,
     branches::{Restored, Truncated},
     composer::Queued,
     installs::{self, InstallState},
+    keybindings::Keybindings,
     messages::{self, Attachment, Part},
     mochis::Snapshot,
     permissions::{self, Permission},
@@ -119,6 +120,10 @@ pub enum News {
     /// About what is written and not sent.
     Box(Box<Heard>),
     Commands(threads::CommandsChanged),
+    /// The keys the person chose for the commands of the window.
+    Keys(Keybindings),
+    /// The answer to a question beside the turn.
+    Aside(asides::AsideAnswered),
     /// What the agent of a conversation set itself to do, and what it left running.
     Activity(activity::ActivityChanged),
     Background(threads::BackgroundChanged),
@@ -150,6 +155,7 @@ impl News {
             .or_else(|| read(told).map(|gone: threads::Removed| Self::ThreadGone(gone.thread_id)))
             .or_else(|| read(told).map(Self::Progress))
             .or_else(|| read(told).map(Self::Commands))
+            .or_else(|| read(told).map(Self::Aside))
             .or_else(|| read(told).map(Self::Activity))
             .or_else(|| read(told).map(Self::Background))
             .or_else(|| read(told).map(elsewhere))
@@ -187,7 +193,6 @@ impl News {
             api::mcp::Changed::NAME,
             api::brain::Config::NAME,
             api::group::Updated::NAME,
-            api::keybindings::Keybindings::NAME,
         ];
         if stale.iter().any(|name| told.name == *name) {
             return Some(Self::Stale);
@@ -195,6 +200,7 @@ impl News {
         read(told)
             .map(|accounts::QuotasUpdated(quotas)| Self::Learned(Fact::of::<accounts::Quotas>(Ok(quotas))))
             .or_else(|| read(told).map(|update::Changed(status)| Self::Learned(Fact::of::<update::Get>(Ok(status)))))
+            .or_else(|| read(told).map(Self::Keys))
             .or_else(|| read(told).map(Self::Login))
             .or_else(|| read(told).map(|gone: accounts::Removed| Self::AccountGone(gone.account_id)))
             .or_else(|| read(told).map(|on: installs::Progress| Self::Installing(on.provider_id, on.state)))

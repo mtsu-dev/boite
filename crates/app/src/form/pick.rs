@@ -55,7 +55,7 @@ impl Form<'_> {
         let mut chosen = None;
         menu::under(&pressed, |ui| {
             for (one, text) in all {
-                if menu::choice(ui, set, *one == at, text) {
+                if menu::choice(ui, set, *one == at, text, None) {
                     chosen = Some(*one);
                     ui.close();
                 }

@@ -9,6 +9,7 @@ use crate::{
     sheet::{Look, Setter, press},
     state,
     store::Store,
+    texts::Text,
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
 use api::{pulls::PullState, threads::ArchiveParams, threads::Thread};
@@ -67,7 +68,9 @@ pub fn show(
         actions(ui, view, thread, row, pos2(right - 8.0, middle), orders)
     } else {
         let left = state::show(ui, view, thread, row, pos2(right, middle));
-        if thread.pinned { mark(ui, set, icon::PIN, pos2(left - 11.0, middle)) } else { left }
+        let left = if thread.pinned { mark(ui, set, icon::PIN, pos2(left - 11.0, middle)) } else { left };
+        let unsent = !on && view.store.unsent.contains(&thread.id);
+        if unsent { mark(ui, set, icon::PENCIL, pos2(left - 11.0, middle)) } else { left }
     };
     let face = if tall { Face::Title } else { Face::Text };
     let title = set.line(&thread.title, Theme::text(face, TEXT_BODY, theme.foreground), f32::INFINITY);
@@ -168,11 +171,11 @@ fn second(
     asked
 }
 
-/// How many subagents are at work. A press shows each of them under the row.
+/// How many subagents are at work or wait. A press shows each of them under the row.
 fn crew(ui: &Ui, set: &Setter, thread: &Thread, (row, open): (&Row, bool), left: Pos2) -> Response {
     let theme = set.theme;
     let ink = if row.asking > 0 { theme.live } else { theme.accent_text };
-    let shown = if row.crew > 0 { row.crew } else { row.asking };
+    let shown = row.crew + row.asking;
     let count = set.line(shown.to_string(), Theme::text(Face::Title, 12.5, ink), f32::INFINITY);
     let place = Rect::from_min_size(pos2(left.x, left.y - 9.0), vec2(count.size().x + 28.0, 18.0));
     let said = set.words.crew(shown, row.crew == 0);
@@ -217,8 +220,11 @@ pub fn member(ui: &Ui, view: &View, row: &Row, rect: Rect, orders: &mut Vec<Orde
 }
 
 /// What a row says at length: beside it once the pointer rests on it, and to a reader of the screen.
+const UNSENT: Text = Text("Unsent draft", "Brouillon non envoyé");
+
 fn describe(ui: &Ui, view: &View, thread: &Thread, row: &Row, pressed: &Response, whole: bool) {
-    let says = || state::tell(view.set, thread, row);
+    let unsent = view.store.unsent.contains(&thread.id).then(|| view.set.words.say(UNSENT));
+    let says = || [&*state::tell(view.set, thread, row)].into_iter().chain(unsent).collect::<Vec<_>>().join("\n");
     ui.ctx().accesskit_node_builder(pressed.id, |node| node.set_description(says()));
     let mut tip = Tooltip::for_enabled(pressed);
     tip.popup = tip.popup.align(RectAlign::RIGHT_START).gap(14.0);

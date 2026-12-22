@@ -10,6 +10,7 @@ use crate::{
     sheet::{Act, Sign},
     store::Doing,
     theme::icon,
+    words::Words,
 };
 use api::{
     ThreadId,
@@ -111,15 +112,11 @@ fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
     let goal = goal.as_ref().map(|goal| (ActivityKind::Goal, &goal.objective, &goal.course, None));
     let again = again.as_ref().map(|again| (ActivityKind::Loop, &again.prompt, &again.course, again.next_run_at));
     for (kind, text, course, next) in goal.into_iter().chain(again) {
-        let control = |mark, name: &str, action| {
-            let params = ControlParams { thread_id, kind, action };
-            (mark, name.to_string(), Act::Does(Order::call::<ControlActivity>(params)))
-        };
         let Course { status, iterations, error, .. } = course.clone();
-        let (state, pause) = match status {
-            CourseStatus::Active => (None, Some(control(icon::MOON, words.pause(), Control::Pause))),
-            CourseStatus::Paused => (Some(words.paused()), Some(control(icon::PLAY, words.go_on(), Control::Resume))),
-            CourseStatus::Complete => (Some(words.done), None),
+        let state = match status {
+            CourseStatus::Active => None,
+            CourseStatus::Paused => Some(words.paused()),
+            CourseStatus::Complete => Some(words.done),
         };
         let next = next.map(|at| words.goes_on(at));
         let count = (iterations > 0).then(|| words.iterations(iterations));
@@ -129,11 +126,30 @@ fn goals(rows: &mut Rows, view: &View, thread_id: ThreadId, doing: &Doing) {
             mark: Some(Mark::Icon(mark, theme.accent_text)),
             title: text.clone(),
             under: under.into_iter().flatten().collect::<Vec<_>>().join(", "),
-            tools: pause.into_iter().chain([control(icon::TRASH, words.remove(), Control::Remove)]).collect(),
+            tools: controls(words, thread_id, kind, status),
             tip: text.clone(),
             ..Row::default()
         });
     }
+}
+
+/// What a person can have a goal or a loop do.
+pub fn controls(
+    words: &Words,
+    thread_id: ThreadId,
+    kind: ActivityKind,
+    status: CourseStatus,
+) -> Vec<(char, String, Act)> {
+    let control = |mark, name: &str, action| {
+        let params = ControlParams { thread_id, kind, action };
+        (mark, name.to_string(), Act::Does(Order::call::<ControlActivity>(params)))
+    };
+    let first = match status {
+        CourseStatus::Active => Some(control(icon::MOON, words.pause(), Control::Pause)),
+        CourseStatus::Paused => Some(control(icon::PLAY, words.go_on(), Control::Resume)),
+        CourseStatus::Complete => None,
+    };
+    first.into_iter().chain([control(icon::TRASH, words.remove(), Control::Remove)]).collect()
 }
 
 fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashMap<String, String>) {

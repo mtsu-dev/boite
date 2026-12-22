@@ -84,7 +84,7 @@ pub fn deed(call: &Tool) -> Deed {
     command(call).map_or(call.deed.unwrap_or(Deed::Other), |_| Deed::Command)
 }
 
-fn command(call: &Tool) -> Option<&str> {
+pub fn command(call: &Tool) -> Option<&str> {
     ["command", "cmd"].iter().find_map(|key| call.input.get(key)?.as_str())
 }
 

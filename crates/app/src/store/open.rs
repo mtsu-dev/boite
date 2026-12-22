@@ -184,6 +184,19 @@ impl Conversation {
         self.messages.iter().find(said).map(|message| message.head.id)
     }
 
+    /// The last thing its agent said.
+    pub fn answer(&self) -> Option<String> {
+        let said = |message: &Message| {
+            let words = message
+                .parts
+                .iter()
+                .filter_map(|part| if let Part::Text(text) = part { Some(&*text.text) } else { None });
+            let words = words.collect::<Vec<_>>().join("\n");
+            (message.head.role == Role::Assistant && !words.trim().is_empty()).then_some(words)
+        };
+        self.messages.iter().rev().find_map(said)
+    }
+
     pub fn running(&self) -> Option<&Turn> {
         self.turns.iter().find(|turn| turn.status == TurnStatus::Running)
     }

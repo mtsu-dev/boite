@@ -8,6 +8,7 @@ pub use open::{Conversation, Doing, Message};
 
 use crate::{
     choices,
+    chords::Chords,
     facts::{Fact, Facts},
     mochis::{self, Mochi},
     order::spoken,
@@ -17,6 +18,7 @@ use api::{
     Json, ProjectId, QuestionId, RequestId, ThreadId, Time,
     accounts::{Account, AccountStatus, Login},
     composer::Choice,
+    keybindings,
     messages::{self, Part},
     permissions::Permission,
     projects::Project,
@@ -47,6 +49,10 @@ pub struct Store {
     pub providers: Vec<Provider>,
     /// The agents whose models were asked for: those of the list are only what they are known for.
     pub asked: HashSet<String>,
+    /// The keys of its commands.
+    pub chords: Chords,
+    /// The conversations in whose box something waits to be sent.
+    pub unsent: HashSet<ThreadId>,
     /// The terminals that this window shows.
     pub shells: Shells,
     /// The settings by their names, and those of this window as `window`.
@@ -145,6 +151,10 @@ impl Store {
                 self.asked.clear();
             }
             News::Lost => self.connected = false,
+            News::Keys(chosen) => {
+                self.chords = Chords::of(Some(&chosen));
+                self.facts.keep(Fact::of::<keybindings::Get>(Ok(chosen)));
+            }
             News::Projects(projects) => (self.projects, self.listed) = (projects, true),
             News::Project(project) | News::Begun(project) => put(&mut self.projects, project, |project| project.id),
             News::ProjectGone(id) => self.projects.retain(|project| project.id != id),
@@ -248,6 +258,7 @@ impl Store {
             News::Browsed(_)
             | News::Found(_)
             | News::Box(_)
+            | News::Aside(_)
             | News::MochisChanged
             | News::Stale
             | News::Met(_)
