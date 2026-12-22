@@ -27,7 +27,6 @@ export const FEATURE_MODULES: Partial<Record<ExperimentId, { ui: string[]; core:
       'packages/ui/src/components/home/MailCard.svelte',
       'packages/ui/src/components/home/OperatorCard.svelte',
       'packages/ui/src/components/home/RequestCard.svelte',
-      'packages/ui/src/components/home/SidebarContacts.svelte',
       'packages/ui/src/components/home/ThreadChoice.svelte',
       'packages/ui/src/components/shared/SharedAssociations.svelte',
       'packages/ui/src/components/shared/SharedCompute.svelte',
