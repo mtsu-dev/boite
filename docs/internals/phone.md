@@ -14,13 +14,14 @@ Contacts and Settings are pages, not tabs: the Contacts button and the gear at
 the end of every list's header open them, and their header Back (or the
 system's back gesture) returns to the list it came from. With several machines, or while the link is down, the gear
 also wears the machine's dot and its name, and opens the machine settings.
-The thread list's header holds its `+` for a new thread and the project
-picker, whose last row adds a project for owner connections. A conversation
+The conversation list's header holds the display menu, the search and New
+([the app on the phone](#the-app-on-the-phone)). A conversation
 hides the bottom bar; its header holds Back, which carries a mark while
-another thread waits on the user, the title menu and a Browser button. The thread
-list opens on its search field, with the display options at its right end:
-the view, by project or recent, and the grouping switches. Choosing recent
-or custom project ordering stays on the desktop. Project cards have a menu
+another thread waits on the user, the title menu and a Browser button. The
+display menu offers the view, by project or recent, the project order, by last
+activity or custom, and the grouping switches; an open search field carries the
+same menu at its right end. The machine filter and a project's rules for
+finished work stay in the desktop's menu. Project cards have a menu
 for renaming them, their archived conversations and management. Renaming is
 available to paired devices and changes only the display name. An existing custom order
 also adds Move up and Move down. Actions follow the
