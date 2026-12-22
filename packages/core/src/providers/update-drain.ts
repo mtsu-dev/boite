@@ -64,6 +64,7 @@ export function leaveWaiting(core: Core, updates: WaitingUpdate[]): void {
  * an updater that takes the core down is not started again by each next one.
  */
 export function startWaiting(core: Core): void {
+  if (core.stopping || core.journal.isClosed()) return;
   const stored = core.journal.getSetting(KEY);
   if (stored === undefined || stored === null) return;
   core.journal.deleteSetting(KEY);
