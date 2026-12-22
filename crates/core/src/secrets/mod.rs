@@ -14,6 +14,7 @@ use crate::{
     App,
     error::{Error, Result, log, refuse},
     files,
+    hub::ClientId,
     router::{Ctx, Routes},
     store::Tx,
     timers::{self, Timer},
@@ -85,8 +86,8 @@ async fn list(Ctx { app, client, .. }: Ctx, _: ScopeParams) -> Result<Listed> {
 }
 
 /// A value comes only from this machine, or through a link that is as good.
-fn check_link(tx: &Tx) -> Result<()> {
-    if !tx.client.is_some_and(|client| tx.app.hub.lock().is_sealed(client)) {
+pub fn check_link(app: &App, client: Option<ClientId>) -> Result<()> {
+    if !client.is_some_and(|client| app.hub.lock().is_sealed(client)) {
         refuse!("A key only travels where nobody else can read it: type it on the computer itself, or over HTTPS.");
     }
     Ok(())

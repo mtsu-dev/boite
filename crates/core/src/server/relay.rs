@@ -109,7 +109,7 @@ impl Way {
     async fn open(&self, link: &str) -> anyhow::Result<WebSocket<web::Stream>> {
         self.first(|to| async move {
             let open = async {
-                let stream = web::connect(&to.parse()?).await?;
+                let stream = web::connect(&to.parse()?, None).await?;
                 let options = Options::default().with_limits(LARGEST, LARGEST).without_compression();
                 let request = Request::builder().header(LINK, link);
                 anyhow::Ok(WebSocket::handshake_with_request(to.parse()?, stream, options, request).await?)

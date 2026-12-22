@@ -50,6 +50,12 @@ pub struct Rules {
     pub providers: AgentRules,
     #[serde(default)]
     pub previews: PreviewRules,
+    /// Whether agents may have the MCP servers of the person.
+    #[serde(default, skip_serializing_if = "none")]
+    pub mcp: Option<bool>,
+    /// Whether an outside agent may reach a mochi.
+    #[serde(default, rename = "mochiRemoteAccess", skip_serializing_if = "none")]
+    pub mochi_remote_access: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

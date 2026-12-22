@@ -11,6 +11,7 @@ mod beside;
 mod machine;
 mod messages;
 mod mochi;
+mod servers;
 
 use crate::{
     App,
@@ -163,6 +164,7 @@ impl Old {
         if identity {
             old.group()?;
         }
+        old.servers()?;
         Ok(old)
     }
 

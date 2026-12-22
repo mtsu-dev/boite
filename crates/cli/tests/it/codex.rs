@@ -17,14 +17,14 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf, time::Duration};
 
 /// Codex in folders of its own, and the model it asks.
-struct Set {
-    folder: Folder,
-    stage: Stage,
+pub struct Set {
+    pub folder: Folder,
+    pub stage: Stage,
 }
 
 impl Set {
     /// Nothing where Codex is not installed: its tests have nothing to say there.
-    async fn open(script: impl IntoIterator<Item = Line>) -> Option<Self> {
+    pub async fn open(script: impl IntoIterator<Item = Line>) -> Option<Self> {
         if host::locate("codex").is_none() {
             eprintln!("skipped: codex is not installed");
             return None;
@@ -51,7 +51,7 @@ impl Set {
         Some(Self { folder, stage })
     }
 
-    async fn core(&self) -> Core {
+    pub async fn core(&self) -> Core {
         let path = |name: &str| self.folder.path().join(name).to_string_lossy().into_owned();
         // Codex does not want its home in the folder for temporary files.
         let env = [("CODEX_HOME", path("codex")), ("HOME", path("")), ("TMPDIR", path("tmp"))];
@@ -90,7 +90,7 @@ async fn change(core: &Core, thread: ThreadId, change: Value) {
 }
 
 /// A conversation that runs whatever it wants.
-async fn free_thread(core: &Core, folder: &Folder) -> Thread {
+pub async fn free_thread(core: &Core, folder: &Folder) -> Thread {
     let thread = core.thread_with(folder, "codex").await;
     change(core, thread.id, json!({ "permissionMode": "bypassPermissions" })).await;
     thread

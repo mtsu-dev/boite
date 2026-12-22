@@ -18,7 +18,7 @@ use api::{
     turns::Usage,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, env};
 
 /// Boite has its own way to do what these do, or no screen for it.
@@ -61,6 +61,16 @@ pub fn launch(session: &Session) -> Launch {
     }
     if let Some(level) = level(session) {
         say(&["--effort", level]);
+    }
+    if !session.servers.is_empty() {
+        // The program puts its own variable there, which nobody else can read among its arguments.
+        let headers = json!({ "Authorization": format!("Bearer ${{{}}}", api::agent::env::TOKEN) });
+        let servers = session
+            .servers
+            .iter()
+            .map(|server| (server.name.clone(), json!({ "type": "http", "url": server.url, "headers": headers })));
+        let servers = servers.collect::<Map<_, _>>();
+        say(&["--mcp-config", &json!({ "mcpServers": servers }).to_string()]);
     }
     if let Some(id) = &session.resume {
         say(&["--resume", id]);

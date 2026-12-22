@@ -85,6 +85,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--replace", true),
     ("--section", true),
     ("--about", true),
+    ("--access", true),
     ("--waiting", false),
     ("--waits", true),
     ("--due", true),

@@ -29,6 +29,7 @@ impl Old {
             routines: self.beside(format!("a routine of {id}"), ROUTINES, [id])?,
             brain,
             grants: self.setting::<Vec<Grant>>("agents:account-grants")?,
+            remotes: self.remotes(id)?,
         }))
     }
 }

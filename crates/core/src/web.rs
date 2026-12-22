@@ -11,11 +11,17 @@ use hyper::{
     header::{CONTENT_RANGE, HOST, HeaderValue, LOCATION, RANGE},
 };
 use hyper_util::rt::TokioIo;
-use std::{env, path::Path, sync::Arc, time::Duration};
+use std::{
+    env,
+    net::{IpAddr, SocketAddr},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     fs::OpenOptions,
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpStream, lookup_host},
     sync::OnceCell,
     task::spawn_blocking,
     time::timeout,
@@ -125,12 +131,19 @@ async fn rest(from: &str, at: u64, silence: Duration) -> Result<(String, Respons
     bail!("the address leads from one to another without end")
 }
 
-async fn open(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
+/// The same, as soon as the server begins to answer. Whoever asks sets the time it may take.
+pub async fn open(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
+    open_at(request, None).await
+}
+
+/// The same, of a server that was looked up [before](public), wherever its name leads by now.
+pub async fn open_at(request: Request<Vec<u8>>, at: Option<SocketAddr>) -> Result<Response<Incoming>> {
+    let (request, to) = bare(request)?;
     // Tests stand in for the whole internet.
     if let Ok(everything) = env::var("BOITE_WEB") {
-        return ask(TcpStream::connect(everything).await?, bare(request)?.0).await;
+        return ask(TcpStream::connect(everything).await?, request).await;
     }
-    dial(request).await
+    ask(connect(&to, at).await?, request).await
 }
 
 /// The request as the server at its address reads it, and that address.
@@ -147,7 +160,7 @@ fn bare(mut request: Request<Vec<u8>>) -> Result<(Request<Vec<u8>>, Uri)> {
 /// The answer of another machine of the owner, as it comes.
 pub async fn dial(request: Request<Vec<u8>>) -> Result<Response<Incoming>> {
     let (request, to) = bare(request)?;
-    ask(connect(&to).await?, request).await
+    ask(connect(&to, None).await?, request).await
 }
 
 /// Something that bytes come from and go to.
@@ -157,14 +170,64 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
 
 pub type Stream = Box<dyn Wire>;
 
-pub async fn connect(to: &Uri) -> Result<Stream> {
+/// Opens the way to a server, where its name leads or `at` the address that is known of it.
+pub async fn connect(to: &Uri, at: Option<SocketAddr>) -> Result<Stream> {
     let host = to.host().context("an address has a host")?;
-    if to.scheme_str() == Some("http") {
-        return Ok(Box::new(TcpStream::connect((host, to.port_u16().unwrap_or(80))).await?));
+    let is_plain = to.scheme_str() == Some("http");
+    let stream = match at {
+        Some(at) => TcpStream::connect(at).await?,
+        None => TcpStream::connect((host, to.port_u16().unwrap_or(if is_plain { 80 } else { 443 }))).await?,
+    };
+    if is_plain {
+        return Ok(Box::new(stream));
     }
-    let stream = TcpStream::connect((host, to.port_u16().unwrap_or(443))).await?;
     let name = ServerName::try_from(host.to_string())?;
     Ok(Box::new(TlsConnector::from(trust().await?).connect(name, stream).await?))
+}
+
+/// Where a server of the internet is. `None` when one of its addresses is that of a private network, which only
+/// somebody who means harm gives to an outside name.
+pub async fn public(host: &str, port: u16) -> Result<Option<SocketAddr>> {
+    let all: Vec<_> = lookup_host((host.trim_matches(['[', ']']), port)).await?.collect();
+    Ok(all.first().copied().filter(|_| all.iter().all(|at| is_public(at.ip()))))
+}
+
+fn is_public(address: IpAddr) -> bool {
+    const PRIVATE: [([u8; 4], u32); 15] = [
+        ([0, 0, 0, 0], 8),
+        ([10, 0, 0, 0], 8),
+        ([100, 64, 0, 0], 10),
+        ([127, 0, 0, 0], 8),
+        // Machines of Azure are told their secrets here.
+        ([168, 63, 129, 16], 32),
+        ([169, 254, 0, 0], 16),
+        ([172, 16, 0, 0], 12),
+        ([192, 0, 0, 0], 24),
+        ([192, 0, 2, 0], 24),
+        ([192, 88, 99, 0], 24),
+        ([192, 168, 0, 0], 16),
+        ([198, 18, 0, 0], 15),
+        ([198, 51, 100, 0], 24),
+        ([203, 0, 113, 0], 24),
+        // To many at once, and what nobody was given.
+        ([224, 0, 0, 0], 3),
+    ];
+    /// Of the addresses that begin with 2 or 3, those that lead into another network, or into none.
+    const SPECIAL: [([u16; 2], u32); 4] =
+        [([0x2001, 0], 23), ([0x2001, 0xdb8], 32), ([0x2002, 0], 16), ([0x3fff, 0], 20)];
+    let is_in = |address: u32, from: u32, bits: u32| (address ^ from) >> (32 - bits) == 0;
+    match address {
+        IpAddr::V4(address) => {
+            !PRIVATE.iter().any(|(from, bits)| is_in(address.to_bits(), u32::from_be_bytes(*from), *bits))
+        }
+        IpAddr::V6(address) => {
+            let [first, second, ..] = address.segments();
+            let start = |[first, second]: [u16; 2]| u32::from(first) << 16 | u32::from(second);
+            let start_of_it = start([first, second]);
+            is_in(start_of_it, 0x2000_0000, 3)
+                && !SPECIAL.iter().any(|(from, bits)| is_in(start_of_it, start(*from), *bits))
+        }
+    }
 }
 
 async fn ask(
@@ -196,6 +259,31 @@ async fn trust() -> Result<Arc<ClientConfig>> {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn a_private_address_is_told_from_a_public_one() {
+        let public = ["8.8.8.8", "172.32.0.1", "100.128.0.1", "168.63.129.17", "2606:4700::1111", "2001:200::1"];
+        let private = [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.31.255.255",
+            "192.168.1.1",
+            "100.64.0.1",
+            "169.254.169.254",
+            "168.63.129.16",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::ffff:8.8.8.8",
+            "fd00::1",
+            "fe80::1",
+            "2001:db8::1",
+            "2002:7f00:1::",
+        ];
+        for (all, is) in [(&public[..], true), (&private[..], false)] {
+            all.iter().for_each(|one| assert_eq!(is_public(one.parse().unwrap()), is, "{one}"));
+        }
+    }
 
     #[tokio::test]
     async fn a_download_gives_up_on_a_silent_server_and_keeps_what_came() {

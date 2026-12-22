@@ -1,6 +1,6 @@
 //! The mochis as their person sees them.
 
-use super::{Household, Mochi, desk, household, memory, pass, root, routines, wakes};
+use super::{Household, Mochi, desk, household, memory, pass, remote, root, routines, wakes};
 use crate::{
     error::Result,
     messages,
@@ -21,7 +21,9 @@ pub fn snapshot(view: &View, asked: GetParams) -> Result<Snapshot> {
         None => super::all(view)?,
     };
     let Household { limits, grants, .. } = household(view)?;
+    let own = asked.thread_id.map(|_| &mochis[..]);
     let mut shown = Snapshot {
+        remote_accesses: remote::shown(view, own)?,
         revision: now.0 as u64,
         profiles: vec![],
         sessions: vec![],

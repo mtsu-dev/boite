@@ -10,7 +10,7 @@ mod options;
 mod tests;
 
 use crate::{
-    Codec, Command, Event, Failure, Launch, Out, Outcome, Prompt, Session,
+    Codec, Command, Event, Failure, Launch, Out, Outcome, Prompt, Session, TOKEN,
     rpc::{Fault, Message, Rpc, notify, refuse},
 };
 use agent::Agent;
@@ -103,7 +103,13 @@ impl Acp {
             Some(_) if resumes => "session/resume",
             Some(_) => "session/load",
         };
-        let params = json!({ "cwd": self.session.cwd, "mcpServers": [], "_meta": self.agent.meta() });
+        let takes_servers = self.about["agentCapabilities"]["mcpCapabilities"]["http"] == true;
+        let servers = self.session.servers.iter().filter(|_| takes_servers).map(|server| {
+            let headers = [json!({ "name": "Authorization", "value": format!("Bearer {TOKEN}") })];
+            json!({ "type": "http", "name": server.name, "url": server.url, "headers": headers })
+        });
+        let servers = servers.collect::<Vec<_>>();
+        let params = json!({ "cwd": self.session.cwd, "mcpServers": servers, "_meta": self.agent.meta() });
         self.ask(method, params, Asked::Conversation, out);
     }
 

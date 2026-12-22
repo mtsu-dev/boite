@@ -1,8 +1,8 @@
 //! What the administrator of this machine decided for everyone on it, which no switch of a person overrides.
 //!
 //! Their file is read whenever a rule is asked for, so an edit counts at once. This core follows the rules about
-//! agents, updates and previews. It names every other one as a rule it does not follow, for the administrator to see.
-//! What makes no sense is as strict as it can be.
+//! agents, updates, previews and MCP servers. It names every other one as a rule it does not follow, for the
+//! administrator to see. What makes no sense is as strict as it can be.
 
 use crate::error::Error;
 use api::{
@@ -78,6 +78,8 @@ fn closed(file: String, why: &str) -> Policy {
     policy.values.updates = NO_UPDATES;
     policy.values.providers.allow = Some(vec![]);
     policy.values.previews.remote_resources = Some(false);
+    policy.values.mcp = Some(false);
+    policy.values.mochi_remote_access = Some(false);
     lock(policy)
 }
 
@@ -114,6 +116,8 @@ fn follow(rules: &mut Rules, field: &str, value: &Value) -> Result<(), &'static 
         "updates.server" => update(value).map(|rule| updates.server = Some(rule)),
         "updates.agents" => update(value).map(|rule| updates.agents = Some(rule)),
         "previews.remoteResources" => value.as_bool().map(|rule| rules.previews.remote_resources = Some(rule)),
+        "mcp" => value.as_bool().map(|rule| rules.mcp = Some(rule)),
+        "mochiRemoteAccess" => value.as_bool().map(|rule| rules.mochi_remote_access = Some(rule)),
         _ => None,
     };
     match field {
@@ -130,7 +134,17 @@ fn follow(rules: &mut Rules, field: &str, value: &Value) -> Result<(), &'static 
             rules.previews.remote_resources = Some(false);
             Err("remoteResources, which is true or false")
         }
-        _ => Err("one that this version of Boite follows: those of providers, updates and previews"),
+        "mcp" => {
+            rules.mcp = Some(false);
+            Err("true or false")
+        }
+        "mochiRemoteAccess" => {
+            rules.mochi_remote_access = Some(false);
+            Err("true or false")
+        }
+        _ => Err(
+            "one that this version of Boite follows: those of providers, updates and previews, mcp and mochiRemoteAccess",
+        ),
     }
 }
 
@@ -143,7 +157,7 @@ fn ids(value: &Value) -> Option<Vec<String>> {
 }
 
 fn lock(mut policy: Policy) -> Policy {
-    let Rules { updates, providers, previews } = &policy.values;
+    let Rules { updates, providers, previews, mcp, mochi_remote_access } = &policy.values;
     let rules = [
         ("updates.app", updates.app.is_some()),
         ("updates.server", updates.server.is_some()),
@@ -151,6 +165,8 @@ fn lock(mut policy: Policy) -> Policy {
         ("providers.allow", providers.allow.is_some()),
         ("providers.deny", providers.deny.is_some()),
         ("previews.remoteResources", previews.remote_resources.is_some()),
+        ("mcp", mcp.is_some()),
+        ("mochiRemoteAccess", mochi_remote_access.is_some()),
     ];
     policy.locked = rules.into_iter().filter(|(_, holds)| *holds).map(|(name, _)| name.into()).collect();
     policy
@@ -176,7 +192,7 @@ mod tests {
             (r#"{"providers":{"allow":["one"],"deny":"two"}}"#, [false, false], None, 1),
             (r#"{"providers":{"deny":["one",2]}}"#, [false, false], None, 1),
             (r#"{"providers":["one"],"updates":"auto"}"#, [false, false], Some(UpdateRule::Off), 2),
-            (r#"{"updates":{"agents":"never","app":"off"},"mcp":false}"#, [true, true], Some(UpdateRule::Off), 2),
+            (r#"{"updates":{"agents":"never","app":"off"},"mcp":false}"#, [true, true], Some(UpdateRule::Off), 1),
             (r#"{"previews":{"remoteResources":true}}"#, [true, true], None, 0),
             (r#"{"previews":{"remoteResources":"no"}}"#, [true, true], None, 1),
             ("{\"providers\":", [false, false], Some(UpdateRule::Off), 1),

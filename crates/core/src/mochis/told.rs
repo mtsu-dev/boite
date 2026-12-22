@@ -6,7 +6,7 @@
 use super::{
     Mochi, desk,
     folder::{self, ARCHIVE},
-    household, notes, routines, schedule, session,
+    household, notes, remote, routines, schedule, session,
 };
 use crate::{
     error::Result,
@@ -197,6 +197,7 @@ fn sections(db: &Db, mochi: &Mochi) -> Result<Vec<Section>> {
         section("Brain", format!("Your brain is {}. Its AGENTS.md:\n{agents_text}", folder.display())),
         section("Older notes", older),
         section("Notebooks", super::notebooks::section(folder)),
+        section("Remote access", remote::section(db, mochi.profile.id)?),
         section("Skills", skills(folder)),
         Section { mark: Some(routines_mark(&routines)?), ..section("Routines", routines_section(&routines)) },
         section("Writing to the user", writing(mochi)),

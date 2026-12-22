@@ -172,6 +172,7 @@ const COMMANDS: &[Command] = commands! {
     "mochi tidy undo" "[time] [--force]" ["--force"] mochi::undo_tidy, "put the files of one night back as they were";
     "mochi watch" "<thread-id>" [] mochi::watch, "put a thread on your desk";
     "mochi unwatch" "<thread-id>" [] mochi::unwatch, "take a thread off your desk";
+    "mochi notice" "<text> [--access <name>]" ["--access"] mochi::notice, "leave a note for the outside agents that reach you, and wake them";
     "mochi new-session" "[--note <what to carry over>]" ["--note"] mochi::new_session, "start a fresh conversation once this turn ends";
     "settings mochi create" "<name> [--domain <what for>] [--instructions <text>] [--model <provider/model>] [--effort <level>]"
         ["--domain" "--instructions" "--model" "--effort"] mochi::create, "ask the user to create a mochi";

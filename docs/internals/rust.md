@@ -142,6 +142,32 @@ that starts again knows nothing of it.
   waits for it any more.
 - A person answers from this machine or over HTTPS (`State::is_sealed`).
 
+## An MCP server
+
+A person sets a server up once, and every agent has its tools (`mcp/`). It is a
+row of `mcp_servers`; what opens it, a sign-in too, is in `mcp.json` alone, and
+all that a server says is masked before anybody reads it.
+
+- An agent is started with an address of the core for each server and with its
+  own token. `mcp::reaches` decides at every call, so what a person turns off is
+  refused in the middle of a turn. An agent that cannot search for a tool has
+  one entry with `search` and `call` instead (`search.rs`).
+- `link.rs` is one server at work: a program for each folder, or a session at an
+  address, however many agents there are. A program ends after ten minutes
+  without a question.
+- The document `mcp/<id>` keeps what a server said of itself and what it lists,
+  so an agent that starts wakes no program. Its `edition` changes with each
+  edit, and what was started with another one is started again.
+- `oauth.rs` has a function for each step of a sign-in, `signin.rs` the page
+  that is open and the tokens. One that ends is renewed once however many calls
+  wait for it.
+
+The other way, an agent outside Boite reaches one mochi (`mochis/remote.rs`). It
+has a token and an address of its own, `/mcp/mochi/<id>`. What it sends is a
+fact that has a turn to itself, for the last message of that turn is the reply
+it reads. A notice tells it to look, without a word of the reply: a timer sends
+it until it arrives, to a public address that was looked up once.
+
 ## The journal
 
 One SQLite file, one writer, a few readers. A record is a row with its `id` and
@@ -182,12 +208,12 @@ at the next start with `--import`. What cannot be read stays there, and the log
 says what and how many.
 
 - What comes: conversations with their turns, messages, files, pull requests
-  and drafts, mochis, teams with their tasks and letters, workflows, councils
+  and drafts, mochis, MCP servers with what opens them, teams with their tasks and letters, workflows, councils
   with what was said in them, goals and loops, to-dos, incidents, settings, the agents a person described, the
   devices that were let in, and what was spent, in deleted conversations too.
-- Nothing starts by itself. A turn, a workflow or a round of a council that
-  ran there is stopped here, a goal or a loop is paused, the routines of a mochi are off, queued
-  prompts wait for a person, and a letter that was on its way has expired.
+- Nothing starts by itself. A turn, a workflow or a round of a council that ran there is stopped here, a goal or a
+  loop is paused, the routines of a mochi are off, and so are the MCP servers and the ways of outside agents to a
+  mochi, queued prompts wait for a person, and a letter that was on its way has expired.
 - What opens the machine to others, shares something or updates what both have
   stays off (`HELD`), and the log names it.
 - What does not come: deleted conversations, the letters of agents

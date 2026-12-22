@@ -47,6 +47,7 @@ mod letters;
 mod limits;
 mod logs;
 mod markup;
+mod mcp;
 mod memory;
 mod messages;
 mod mochis;
@@ -170,6 +171,8 @@ pub struct App {
     stirred: Notify,
     terminals: terminals::Terminals,
     secrets: secrets::Secrets,
+    mcp: mcp::Mcp,
+    remote_calls: mochis::remote::Calls,
     browsers: browser::Browsers,
     /// Set once the core has to end.
     ending: watch::Sender<Option<server::Ending>>,
@@ -234,6 +237,8 @@ impl App {
             stirred: Notify::new(),
             terminals: terminals::Terminals::default(),
             secrets: secrets::Secrets::default(),
+            mcp: mcp::Mcp::default(),
+            remote_calls: Mutex::default(),
             browsers: browser::Browsers::default(),
             ending: watch::Sender::new(None),
             update: update::Updates::new(program),
@@ -241,6 +246,7 @@ impl App {
         }));
         logs::start(app)?;
         attachments::start(app);
+        mcp::start(app).map_err(error::Error::into_anyhow)?;
         // Its accounts first: an agent that has one needs no other.
         let old = import.map(|import| import::Old::open(app, import)).transpose().map_err(error::Error::into_anyhow)?;
         providers::reload(app).map_err(error::Error::into_anyhow)?;
@@ -292,6 +298,7 @@ fn routes() -> Routes {
     incidents::routes(&mut routes);
     keybindings::routes(&mut routes);
     limits::routes(&mut routes);
+    mcp::routes(&mut routes);
     messages::routes(&mut routes);
     mochis::routes(&mut routes);
     panel::routes(&mut routes);

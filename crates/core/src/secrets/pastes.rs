@@ -64,7 +64,7 @@ impl Place {
 }
 
 pub fn protect(tx: &mut Tx, asked: ProtectParams) -> Result<Protected> {
-    check_link(tx)?;
+    check_link(tx.app, tx.client)?;
     let project = match (asked.thread_id, asked.project_id) {
         (Some(thread), _) => {
             let thread = tx.get::<Thread>(thread)?;

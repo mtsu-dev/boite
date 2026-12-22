@@ -14,6 +14,7 @@ use api::{
         ListTidies, Note, NoteParams, Placement, Read, ReadParams, Recall, RecallParams, Source, Speaker, TidyStatus,
         UndoParams, UndoTidy, UpdateItem, UpdateItemParams, Waits, Write, WriteParams,
     },
+    remote::{Leave, LeaveParams},
     routines::{self, Checkpoints, CheckpointsParams, Noticed, Remove, Routine, RoutineParams},
 };
 use base64::prelude::{BASE64_STANDARD, Engine};
@@ -270,6 +271,12 @@ async fn put_on_desk(boite: Boite, watched: bool) -> Result<Said> {
         Some(watch) => whole(&watch),
         None => Said::new([format!("{watch_thread_id} is no longer on your desk")], &Value::Null),
     }
+}
+
+pub async fn notice(boite: Boite) -> Result<Said> {
+    let (text, access) = (boite.rest(0, "the note")?, boite.args.value("--access")?);
+    let left = boite.call::<Leave>(LeaveParams { thread_id: boite.thread()?, text, access }).await?;
+    Said::new(left.notices.iter().map(|note| format!("left for {}", note.name)), &left)
 }
 
 pub async fn new_session(boite: Boite) -> Result<Said> {

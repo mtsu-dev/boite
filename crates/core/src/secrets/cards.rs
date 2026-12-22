@@ -169,7 +169,7 @@ pub fn answer(tx: &mut Tx, answer: AnswerParams) -> Result<Done> {
     if answer.declined {
         close(tx, card, CardStatus::Declined, None)?;
     } else {
-        check_link(tx)?;
+        check_link(tx.app, tx.client)?;
         if card.request.expires_at <= tx.now {
             refuse!("This card waited too long and is closed.");
         }

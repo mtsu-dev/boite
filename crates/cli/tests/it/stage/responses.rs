@@ -20,8 +20,10 @@ pub fn answer(_: &Value, line: &[Say], pieces: &mut Pieces) {
                 (item, whole, delta, *text)
             }
             Say::Call(name, input) => {
+                // The tools of an MCP server are in a drawer of their own: `<drawer>/<tool>`.
+                let (drawer, name) = name.split_once('/').map_or((None, *name), |(drawer, name)| (Some(drawer), name));
                 let item = json!({ "type": "function_call", "id": id("fc"), "call_id": id("call"), "name": name,
-                    "arguments": "" });
+                    "namespace": drawer, "arguments": "" });
                 (item, json!({ "arguments": input.to_string() }), Value::Null, "")
             }
             Say::Wait(time) => {

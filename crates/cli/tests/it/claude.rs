@@ -19,15 +19,15 @@ use serde_json::{Value, json};
 use std::{env, fs, path::PathBuf, time::Duration};
 
 /// A conversation with Claude Code.
-struct Scene {
-    folder: Folder,
-    stage: Stage,
-    core: Core,
-    thread: Thread,
+pub struct Scene {
+    pub folder: Folder,
+    pub stage: Stage,
+    pub core: Core,
+    pub thread: Thread,
 }
 
 /// `None` where there is no Claude Code to test.
-async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
+pub async fn scene(script: impl IntoIterator<Item = Line>) -> Option<Scene> {
     let path = env::var_os("PATH").unwrap_or_default();
     let name = format!("claude{}", env::consts::EXE_SUFFIX);
     if !env::split_paths(&path).any(|folder| folder.join(&name).is_file()) {

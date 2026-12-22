@@ -260,6 +260,12 @@ CREATE TABLE secret_requests (
   thread TEXT AS (data ->> 'threadId')
 );
 
+-- MCP servers. What opens them is never in here.
+CREATE TABLE mcp_servers (
+  id   TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
+
 -- Mochis, each with its profile, its session and its settings.
 CREATE TABLE mochis (
   id     TEXT PRIMARY KEY,
@@ -273,6 +279,12 @@ CREATE TABLE routines (
   mochi TEXT AS (data ->> 'agentId')
 );
 CREATE INDEX routines_mochi ON routines (mochi);
+-- The ways of outside agents to a mochi. What was asked and answered is in the document `remote/<id>`.
+CREATE TABLE remotes (
+  id    TEXT PRIMARY KEY,
+  data  TEXT NOT NULL,
+  mochi TEXT AS (data ->> 'agentId')
+);
 
 -- What a mochi has to be told. A fact that `wakes` begins a turn at that moment, and another waits for one. Those of a
 -- `turn` are being told in it: they are gone once it has answered.

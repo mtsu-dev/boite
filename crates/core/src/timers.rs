@@ -12,7 +12,7 @@ use crate::{
     store::Tx,
     team, threads, turns, update, worktrees,
 };
-use api::{CouncilId, MochiId, RequestId, RoutineId, ThreadId, Time, TurnId};
+use api::{CouncilId, MochiId, RemoteId, RequestId, RoutineId, ThreadId, Time, TurnId};
 use serde::{Deserialize, Serialize};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -75,6 +75,8 @@ pub enum Timer {
     Silence(ThreadId),
     /// The memories of the mochis are put in order.
     Night,
+    /// An outside agent is told that something waits for it at a mochi.
+    Notice(RemoteId),
     /// The team of Boite may have something new to say.
     Announcements,
     /// Boite may have a new release.
@@ -114,6 +116,7 @@ impl Timer {
             Self::Pass(thread) => mochis::late(tx, thread),
             Self::Silence(thread) => mochis::silence(tx, thread),
             Self::Night => mochis::night(tx),
+            Self::Notice(remote) => mochis::remote::due(tx, remote),
             Self::Announcements => announcements::due(tx),
             Self::Release => update::due(tx),
             Self::Visit(machine) => group::visit(tx, machine),

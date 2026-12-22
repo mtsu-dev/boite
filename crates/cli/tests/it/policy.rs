@@ -41,7 +41,7 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
     core.finished(turn.id).await;
 
     // It counts as soon as it is written, and is told as soon as somebody looks.
-    decide(r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off" }, "mcp": false }"#);
+    decide(r#"{ "providers": { "allow": ["two"] }, "updates": { "agents": "off" }, "telemetry": false }"#);
     let prompt = json!({ "threadId": thread.id, "prompt": "again" });
     let (message, data) = refused::<turns::Start>(&core, prompt.clone()).await;
     assert!(message.starts_with("one is blocked by your organization's policy"), "{message}");
@@ -51,7 +51,7 @@ async fn the_file_of_the_administrator_says_which_agents_run() {
         (locked, values.updates.agents),
         (vec!["updates.agents".into(), "providers.allow".into()], Some(UpdateRule::Off))
     );
-    assert_eq!(problems.iter().map(|problem| &*problem.field).collect::<Vec<_>>(), ["mcp"]);
+    assert_eq!(problems.iter().map(|problem| &*problem.field).collect::<Vec<_>>(), ["telemetry"]);
     let listing = core.hear::<providers::Updated>(|event| listed(&event.0, "one")["enabled"] == false).await.0;
     assert_eq!(listed(&listing, "one")["policy"]["policy"], "providers.allow");
     assert_eq!((&listed(&listing, "two")["enabled"], &listed(&listing, "two")["policy"]), (&json!(true), &Value::Null));

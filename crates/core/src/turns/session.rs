@@ -15,14 +15,14 @@ use super::{
 use crate::{
     App, accounts, agent, attachments, background, context, drafts,
     error::{Error, Result, log},
-    guide, memory,
+    guide, mcp, memory,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
     store::{Db, Tx},
     token,
 };
-use agents::{Codec, Command, Env, Out, Protocol, Session};
+use agents::{Codec, Command, Env, Out, Protocol, Session, TOKEN};
 use anyhow::anyhow;
 use api::{
     ThreadId,
@@ -32,7 +32,7 @@ use api::{
 };
 use bytes::{Buf, Bytes, BytesMut};
 use futures_util::FutureExt;
-use host::{Child, Exit, Host, Output, Spec, Status};
+use host::{Child, ChildId, Exit, Host, Output, Spec, Status};
 use std::{collections::HashMap, mem::take, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{
     sync::Notify,
@@ -171,6 +171,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
     let Some(Turn { execution, .. }) = turn else { return Err(Error::missing("turn in conversation", thread.id)) };
     let account = db.get::<Account>(execution.account_id)?;
     let (private, guide) = (thread.is_private(), guide::instructions(db, &thread)?);
+    let servers = mcp::entries(app, db, &thread)?;
     let session = Session {
         cwd: thread.cwd,
         model: execution.model,
@@ -182,6 +183,7 @@ fn wanted(app: &App, db: &Db, thread: ThreadId) -> Result<(Protocol, Session, En
         instructions: context::instructions(thread.context_mode.as_ref(), guide),
         private,
         context: thread.context_mode,
+        servers,
         ..Session::default()
     };
     accounts::outfit(app, db, &account, session)
@@ -235,6 +237,11 @@ enum Due {
     Kill,
 }
 
+/// The token of an agent, which any core of this folder finds again without having kept it.
+fn token_of(app: &App, child: ChildId) -> String {
+    token::hash(app.keys.sign(&format!("agent {child}")))
+}
+
 struct Agent {
     app: &'static App,
     run: Run,
@@ -280,7 +287,8 @@ impl Agent {
             let (protocol, session, env) = wanted(app, tx, thread)?;
             let codec = protocol.open(&session, &mut out);
             let launch = protocol.launch(&session);
-            let token = token::new();
+            let child = Host::new_child()?;
+            let token = token_of(app, child);
             let spec = Spec {
                 program: launch.program,
                 args: launch.args,
@@ -289,7 +297,7 @@ impl Agent {
                 memory: memory::quota(&settings(tx)?),
                 ..Spec::default()
             };
-            let (child, codec_now) = (Host::new_child()?, codec.save());
+            let codec_now = codec.save();
             let run = Run::new(&tx.get(thread)?, child, token::hash(&token), protocol, session, &env, codec_now);
             // The journal knows the process before there is one, so no core can lose sight of it.
             tx.put(&run)?;
@@ -308,7 +316,8 @@ impl Agent {
         app.write(|tx| run.recall(tx))?;
         let mut child = app.host.adopt(run.child, run.read, status.received);
         let missing = run.written.saturating_sub(status.received) as usize;
-        child.write(run.unsure[run.unsure.len().saturating_sub(missing)..].to_string());
+        let unsaid = &run.unsure[run.unsure.len().saturating_sub(missing)..];
+        child.write(unsaid.replace(TOKEN, &token_of(app, run.child)));
         let mut agent = Self::new(app, run, child, codec);
         agent.acked = agent.run.read;
         if status.closed {
@@ -475,7 +484,7 @@ impl Agent {
             Ok((save, stdin))
         })?;
         if !stdin.is_empty() {
-            self.child.write(stdin);
+            self.child.write(stdin.replace(TOKEN, &token_of(app, self.run.child)));
         }
         if saved {
             self.acked = self.run.read;

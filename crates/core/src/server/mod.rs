@@ -15,7 +15,7 @@ use crate::{
     error::{Error, Result as Answer, log},
     group,
     import::Import,
-    incognito, logs,
+    incognito, logs, mcp, mochis,
     router::Routes,
     settings::settings,
     store::Tx,
@@ -330,6 +330,9 @@ impl Server {
                 self.end(path, request.headers(), near)
             }
             (&Method::POST, group::ASK | group::JOIN) => self.machine(request, from).await,
+            (&Method::GET, mcp::signin::ROUTE) => mcp::signin::come_back(self.app, request.uri()).await,
+            (_, path) if path.starts_with(mochis::remote::ROUTE) => mochis::remote::answer(self.app, request).await,
+            (_, path) if mcp::door::is_here(path) => self.mcp(request, from).await,
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let headers = request.headers();
                 let Some(mut answer) = tickets::answer(self.app, &path[tickets::ROUTE.len()..], headers).await else {
@@ -373,9 +376,18 @@ impl Server {
         refusal
     }
 
+    /// An agent of this machine speaks to its MCP servers.
+    async fn mcp(&self, request: Request<Incoming>, from: IpAddr) -> Response<Body> {
+        let near = self.origin(request.headers(), from).is_none();
+        let token = bearer(request.headers()).filter(|_| near).map(token::hash);
+        match token.and_then(|token| self.holder(&token).ok()?) {
+            Some(Caller::Agent(thread)) => mcp::door::answer(self.app, thread, request).await,
+            _ => reply(StatusCode::UNAUTHORIZED, &json!({ "error": "Only an agent of this machine is let in." })),
+        }
+    }
+
     fn end(&self, path: &str, headers: &HeaderMap, near: bool) -> Response<Body> {
-        let given = headers.get(AUTHORIZATION).and_then(|given| given.to_str().ok()?.strip_prefix("Bearer "));
-        if !near || !given.is_some_and(|token| self.is_owner(token)) {
+        if !near || !bearer(headers).is_some_and(|token| self.is_owner(token)) {
             return reply(
                 StatusCode::UNAUTHORIZED,
                 &json!({ "error": "Only the owner can end the core, and only from this machine." }),
@@ -511,6 +523,10 @@ async fn told_to_end() {
     }
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
+}
+
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
 }
 
 pub fn whole(content: impl Into<Bytes>) -> Body {

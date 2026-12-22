@@ -30,6 +30,8 @@ mod letters;
 mod limits;
 mod logs;
 #[cfg(unix)]
+mod mcp;
+#[cfg(unix)]
 mod mochis;
 #[cfg(unix)]
 mod mochis_cards;

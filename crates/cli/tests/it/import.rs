@@ -12,6 +12,7 @@ use api::{
     core::Principal,
     council, devices, group, incidents,
     letters::LetterStatus,
+    mcp,
     messages::{Message, Part, PartParams, Tool, ToolParams, ToolPart},
     mochis, projects,
     pulls::{Linked, LookParams},
@@ -293,6 +294,14 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     let runtime = json!({ "defaultRoute": route, "allowedRoutes": [], "dailyBudgetUsd": 2.5,
         "subagents": { "enabled": false, "paused": false, "profiles": [] } });
     before.keep(&format!("agents:runtime:{id}"), &runtime);
+    let remote = "agt_remote_00000000000000000001";
+    let bot = json!({ "agentId": id, "name": "Bot", "enabled": true, "endpointPath": format!("/mcp/mochi/{remote}"),
+        "notify": { "url": null, "hasHeader": true, "onReply": true }, "lastCall": null, "lastNotice": null,
+        "hasToken": true });
+    entity("remote", remote, bot);
+    before.keep(&format!("agents:remote-log:{remote}"), &json!({ "seq": 7, "requests": [], "items": [] }));
+    let opens = json!({ remote: { "token": "a".repeat(64), "notifyHeader": "X-Key: hidden-4242" } });
+    std::fs::write(before.folder.join("mochi-remote-secrets.json"), opens.to_string()).unwrap();
 
     let mut core = before.taken_over(&folder, other).await;
     let shown = core.call::<mochis::Get>(mochis::GetParams::default()).await;
@@ -304,6 +313,10 @@ async fn a_mochi_comes_in_with_its_conversation_and_its_routines_wait() {
     assert!(!core.threads().await.iter().any(is_unread), "a mochi that cannot be read stays there whole");
     let ink = shown.routines.iter().find(|routine| routine.name == "Ink").expect("its routine");
     assert_eq!((ink.enabled, ink.next_at), (false, None), "the old Boite may still run it");
+    let bot = &shown.remote_accesses[0];
+    assert!(!bot.enabled && bot.has_token && bot.notify.has_header, "it waits too: {bot:?}");
+    let opens = std::fs::read_to_string(folder.data().join("mcp.json")).unwrap();
+    assert!(opens.contains("hidden-4242") && !opens.contains(&"a".repeat(64)), "only the hash of its token is kept");
     let config = core.call::<mochis::GetConfig>(mochis::MochiParams { agent_id: pixel.id }).await;
     assert_eq!(config.daily_budget_usd, Some(2.5));
     let brain = core.call::<mochis::GetBrain>(mochis::Who { thread_id: None, agent_id: Some(pixel.id) }).await;
@@ -403,6 +416,49 @@ async fn the_machine_itself_comes_when_that_is_asked() {
     assert_eq!(welcome.principal, Principal::Session, "it is the machine that the phone knows");
     assert_eq!(core.call::<group::Get>(Empty {}).await.unwrap().id, first.id);
     core.stop().await;
+}
+
+#[tokio::test]
+async fn the_mcp_servers_come_with_their_keys_and_wait() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let last = before.thread(1, 500);
+    let server = |id: &str, more: Value| {
+        let mut server = json!({ "id": id, "name": id, "enabled": true, "scope": "projects",
+            "projectIds": ["prj_00000000000000000001"], "env": {}, "headers": {}, "envKeys": [], "headerKeys": [],
+            "secretEnvKeys": [], "secretHeaderKeys": [] });
+        server.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        server
+    };
+    let notes = json!({ "transport": "stdio", "command": "sh", "args": [], "secretEnvKeys": ["KEY"] });
+    let site = json!({ "transport": "http", "url": "https://site.example/mcp", "oauth": {} });
+    before.keep("mcp:servers", &json!([server("notes", notes), server("site", site), { "id": "of another time" }]));
+    let given = json!({ "notes": { "env": { "KEY": "hidden-4242" }, "headers": {} } });
+    std::fs::write(before.folder.join("mcp-secrets.json"), given.to_string()).unwrap();
+    let grant = json!({ "url": "https://site.example/mcp", "issuer": "https://site.example",
+        "tokenEndpoint": "https://site.example/token", "resource": "https://site.example/mcp",
+        "clients": { "https://site.example": { "clientId": "boite", "authMethod": "none", "source": "dcr" } },
+        "tokens": { "accessToken": "token-4242", "refreshToken": "again-4242", "expiresAt": 5, "scope": "read" } });
+    std::fs::write(before.folder.join("mcp-oauth.json"), json!({ "site": grant }).to_string()).unwrap();
+
+    let core = before.taken_over(&folder, last).await;
+    let servers = core.call::<mcp::List>(Empty {}).await.servers;
+    let project = core.call::<projects::List>(Empty {}).await.pop().unwrap();
+    assert_eq!(
+        servers.iter().map(|one| (&*one.id, one.enabled)).collect::<Vec<_>>(),
+        [("notes", false), ("site", false)]
+    );
+    assert_eq!(servers[0].project_ids, [project.id]);
+    let site = core.call::<mcp::Standing>(mcp::ServerParams { id: "site".into() }).await;
+    assert_eq!(site.state, mcp::SignInState::Connected);
+    let opens = std::fs::read_to_string(folder.data().join("mcp.json")).unwrap();
+    assert!(["hidden-4242", "again-4242"].iter().all(|key| opens.contains(key)));
+    core.call::<mcp::Remove>(mcp::ServerParams { id: "notes".into() }).await;
+    core.stop().await;
+
+    let next = before.thread(2, 1);
+    let core = before.taken_over(&folder, next).await;
+    assert_eq!(core.call::<mcp::List>(Empty {}).await.servers.len(), 1, "one that was removed here stays away");
 }
 
 #[tokio::test]

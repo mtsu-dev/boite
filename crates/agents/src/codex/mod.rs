@@ -176,6 +176,10 @@ impl Codex {
             // Codex leaves out the servers that are not up by then, and a cold `npx` takes a while.
             config["mcp_optional_startup_grace_ms"] = json!(10_000);
         }
+        for server in &self.session.servers {
+            config[format!("mcp_servers.{}", server.name)] =
+                json!({ "url": server.url, "bearer_token_env_var": api::agent::env::TOKEN });
+        }
         let instructions = Some(instructions).filter(|text| !text.is_empty());
         let mut thread = json!({ "cwd": cwd, "model": model(&self.session), "approvalPolicy": approval,
             "sandbox": sandbox, "config": config, "developerInstructions": instructions });

@@ -166,7 +166,7 @@ impl Db {
 
     /// The row, or the error that says there is no such thing.
     pub fn get<R: Row>(&self, id: R::Id) -> Result<R> {
-        self.find(id)?.ok_or_else(|| Error::missing(R::NAME, id))
+        self.find(id.clone())?.ok_or_else(|| Error::missing(R::NAME, id))
     }
 
     /// The rows a condition selects: `db.rows::<Turn>("WHERE thread = ?1 ORDER BY queued", [thread])`.

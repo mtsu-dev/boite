@@ -36,16 +36,22 @@ pub struct Fault {
 
 impl<T> Default for Rpc<T> {
     fn default() -> Self {
-        Self { sent: 0, waiting: BTreeMap::new() }
+        Self::after(0)
     }
 }
 
 impl<T> Rpc<T> {
-    /// Sends a request. Its answer comes back with `to`.
-    pub fn ask(&mut self, out: &mut Out, method: &str, params: impl Serialize, to: T) {
+    /// Goes on where so many requests were sent already.
+    pub fn after(sent: u64) -> Self {
+        Self { sent, waiting: BTreeMap::new() }
+    }
+
+    /// Sends a request, and gives its number. Its answer comes back with `to`.
+    pub fn ask(&mut self, out: &mut Out, method: &str, params: impl Serialize, to: T) -> u64 {
         self.sent += 1;
         self.waiting.insert(self.sent, to);
         out.send(&json!({ "jsonrpc": "2.0", "id": self.sent, "method": method, "params": params }));
+        self.sent
     }
 
     /// Reads a line, or `None` when it is no message or answers nothing that was asked. Codex leaves out `jsonrpc`.

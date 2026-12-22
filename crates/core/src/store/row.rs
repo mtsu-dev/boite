@@ -8,7 +8,7 @@ pub trait Row: Serialize + DeserializeOwned {
     const TABLE: &'static str;
     /// What a person calls it, for the error that says it is gone.
     const NAME: &'static str;
-    type Id: Display + Copy;
+    type Id: Display + Clone;
 
     fn id(&self) -> Self::Id;
 

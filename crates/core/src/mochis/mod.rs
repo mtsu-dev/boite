@@ -24,6 +24,7 @@ mod pass;
 mod pictures;
 mod profile;
 mod quotes;
+pub mod remote;
 mod resident;
 mod rewrite;
 mod routines;
@@ -152,6 +153,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<PutOnDesk>(desk::watch);
     routes.write::<Entrust>(desk::entrust);
     routes.write::<Tell>(wakes::from_outside);
+    remote::routes(routes);
     routes.write::<routine::Save>(routines::save);
     routes.write::<routine::Remove>(routines::remove);
     routes.write::<routine::Run>(routines::run);
@@ -312,11 +314,12 @@ pub struct Former {
     pub brain: PathBuf,
     /// Who may use which account there.
     pub grants: Vec<Grant>,
+    pub remotes: Vec<remote::Former>,
 }
 
 /// Its routines wait for a person to turn them on: that Boite may still run them.
 pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
-    let Former { profile, session, config, routines, brain, grants } = former;
+    let Former { profile, session, config, routines, brain, grants, remotes } = former;
     if tx.find::<Mochi>(profile.id)?.is_some() {
         return Ok(());
     }
@@ -326,6 +329,7 @@ pub fn take_over(tx: &mut Tx, former: Former) -> Result<()> {
     }
     tx.put(&Mochi { profile, session, config, brain })?;
     tidy::arm(tx)?;
+    remotes.into_iter().try_for_each(|former| remote::take_over(tx, former))?;
     routines.into_iter().try_for_each(|routine| tx.put(&Routine { enabled: false, next_at: None, ..routine }))
 }
 

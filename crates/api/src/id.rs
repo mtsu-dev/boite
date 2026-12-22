@@ -111,6 +111,8 @@ ids! {
     MochiSessionId = "agt_session_";
     /// Something it does regularly.
     RoutineId = "agt_routine_";
+    /// The way of an outside agent to it.
+    RemoteId = "agt_remote_";
 }
 
 #[cfg(test)]

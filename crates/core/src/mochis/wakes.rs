@@ -4,7 +4,7 @@
 //! the one place that decides whether those that wait begin a turn now or later: whoever adds one calls it, and so
 //! does all that sets a mochi free. The facts of a turn stay until it has answered, and wait again if it could not.
 
-use super::{Household, Mochi, desk, household, routines, schedule, session, told};
+use super::{Household, Mochi, desk, household, remote, routines, schedule, session, told};
 use crate::{
     Caller,
     devices::Paired,
@@ -139,6 +139,7 @@ enum Hold {
 
 /// Has a mochi told what waits for it, if this is the moment.
 pub fn consider(tx: &mut Tx, id: MochiId) -> Result<()> {
+    remote::forget_closed(tx, id)?;
     let first = "SELECT min(at) FROM facts WHERE mochi = ?1 AND wakes AND turn IS NULL";
     let Some(at) = tx.one::<Option<Time>>(first, [id])?.flatten() else {
         return timers::unset(tx, &Timer::Facts(id));
@@ -238,6 +239,16 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
     let id = mochi.profile.id;
     let sql = "SELECT key, text FROM facts WHERE mochi = ?1 AND turn IS NULL ORDER BY at, rowid";
     let waiting = tx.all(sql, [id], |row| Ok(Waiting { key: row.get(0)?, text: row.get(1)? }))?;
+    let (from_outside, waiting): (Vec<_>, Vec<_>) =
+        waiting.into_iter().partition(|fact| remote::is_from_one(&fact.key));
+    // Who sent it reads the answer, so nothing else is told in that turn.
+    if let Some(Waiting { key, text }) = from_outside.into_iter().next().filter(|_| only.is_none()) {
+        let label = remote::label(tx, &key)?;
+        let turn = begin_with(tx, mochi, Operation::Event, text, &label, true, std::slice::from_ref(&key))?;
+        remote::began(tx, &key, turn)?;
+        turns::pump(tx, mochi.thread())?;
+        return Ok(turn);
+    }
     let (due, mut facts): (Vec<_>, Vec<_>) =
         waiting.into_iter().partition(|fact| routines::of_key(&fact.key).is_some());
     let mut told = vec![];
@@ -270,19 +281,33 @@ pub fn begin(tx: &mut Tx, mochi: &Mochi, only: Option<&Routine>) -> Result<TurnI
         }
         told.extend(facts.into_iter().take(taken).map(|fact| fact.key));
     }
+    let turn = begin_with(tx, mochi, operation, prompt, &label, only.is_none(), &told)?;
+    if let Some(routine) = routine {
+        tx.edit(routine.id, |routine: &mut Routine| routine.last_turn_id = Some(turn))?;
+    }
+    turns::pump(tx, mochi.thread())?;
+    Ok(turn)
+}
+
+/// Adds the turn that tells the facts of these keys.
+fn begin_with(
+    tx: &mut Tx,
+    mochi: &Mochi,
+    operation: Operation,
+    prompt: String,
+    label: &str,
+    by_itself: bool,
+    told: &[String],
+) -> Result<TurnId> {
     let thread = mochi.thread();
-    let turn = turns::add_alone(tx, thread, operation, prompt, &label)?.id;
-    if only.is_none() {
+    let turn = turns::add_alone(tx, thread, operation, prompt, label)?.id;
+    if by_itself {
         let woken = Woken { day: schedule::day_of(tx.now), times: woken_today(tx, thread, tx.now)? + 1 };
         tx.put_document(&format!("woken/{thread}"), &woken)?;
     }
     for key in told {
-        tx.execute("UPDATE facts SET turn = ?3 WHERE mochi = ?1 AND key = ?2", (id, key, turn))?;
+        tx.execute("UPDATE facts SET turn = ?3 WHERE mochi = ?1 AND key = ?2", (mochi.profile.id, key, turn))?;
     }
-    if let Some(routine) = routine {
-        tx.edit(routine.id, |routine: &mut Routine| routine.last_turn_id = Some(turn))?;
-    }
-    turns::pump(tx, thread)?;
     Ok(turn)
 }
 
@@ -343,6 +368,7 @@ pub fn is_quiet_line(said: &str) -> bool {
 pub fn ended(tx: &mut Tx, mochi: &Mochi, turn: &Turn) -> Result<bool> {
     let (id, done) = (mochi.profile.id, turn.status == TurnStatus::Done);
     told::ended(tx, turn)?;
+    remote::ended(tx, turn)?;
     if !matches!(turn.execution.operation, Some(Operation::Routine | Operation::Event)) {
         return Ok(true);
     }

@@ -318,7 +318,22 @@ pub struct Session {
     pub private: bool,
     /// What of its own it starts with, when that is not everything.
     pub context: Option<ContextMode>,
+    /// The MCP servers it has through Boite.
+    pub servers: Vec<Server>,
 }
+
+/// An MCP server of the person, at an address of this machine that the [token](TOKEN) of the agent opens.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Server {
+    pub name: String,
+    pub url: String,
+    /// Another one once the server is not the same any more.
+    pub edition: u64,
+}
+
+/// What stands for the token of an agent in all that a codec writes, and is as long. Nobody but the agent gets the real
+/// one: the journal keeps what is written.
+pub const TOKEN: &str = "{{ the token that Boite gave to the agent it starts here }}-----";
 
 /// The process to start.
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -15,16 +15,16 @@ use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 use tokio::time::timeout;
 
 /// OpenCode in a folder of its own, whose model is a [`Stage`].
-struct Scene {
-    folder: Folder,
-    stage: Stage,
+pub struct Scene {
+    pub folder: Folder,
+    pub stage: Stage,
     path: String,
 }
 
 impl Scene {
     /// `None` where the program is not installed. Its file asks for version 2, which this build finds on the `PATH`:
     /// a script of that name starts the wanted one there, with the settings of the test.
-    async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
+    pub async fn open(program: &str, script: impl IntoIterator<Item = Line>) -> Option<Self> {
         let path = env::var("PATH").unwrap_or_default();
         let Some(real) = env::split_paths(&path).map(|folder| folder.join(program)).find(|file| file.is_file()) else {
             eprintln!("skipped: {program} is not installed");
@@ -62,7 +62,7 @@ impl Scene {
         Some(Self { folder, stage, path })
     }
 
-    async fn core(&self) -> Core {
+    pub async fn core(&self) -> Core {
         let home = self.folder.path().to_string_lossy().into_owned();
         Core::start_with(&self.folder, [("PATH", self.path.clone()), ("HOME", home)]).await
     }
@@ -73,7 +73,7 @@ impl Scene {
         self.thread(core).await
     }
 
-    async fn thread(&self, core: &Core) -> ThreadId {
+    pub async fn thread(&self, core: &Core) -> ThreadId {
         core.thread_with(&self.folder, "opencode-v2").await.id
     }
 }
