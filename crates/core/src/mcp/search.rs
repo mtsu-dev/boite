@@ -8,7 +8,7 @@ use super::{
     schema::{cut, shorten},
 };
 use crate::{App, update};
-use api::{ThreadId, mcp::Server};
+use api::{ThreadId, code, mcp::Server};
 use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,10 +64,10 @@ pub async fn answer(
                         answer => answer,
                     }
                 }
-                _ => Err(fault(-32602, "There are only search and call.")),
+                _ => Err(fault(code::INVALID_PARAMS, "There are only search and call.")),
             }
         }
-        _ => Err(fault(-32601, &format!("There is no {method}."))),
+        _ => Err(fault(code::UNKNOWN_METHOD, &format!("There is no {method}."))),
     }
 }
 
