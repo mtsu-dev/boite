@@ -202,7 +202,7 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Created> {
         status: IncidentStatus::Open,
         priority,
         tags,
-        machine: server::hostname(),
+        machine: server::machine_name(),
         reporter: actor.clone(),
         resolver_thread_ids: vec![],
         assignee: None,

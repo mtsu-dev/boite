@@ -74,7 +74,12 @@ impl Words {
         if Some(at.date_naive()) == today.checked_sub_days(Days::new(1)) {
             return self.either("Yesterday".into(), "Hier".into());
         }
-        let year = if at.year() == today.year() { String::new() } else { format!(" {}", at.year()) };
+        self.date(at)
+    }
+
+    /// The same of a day that is far.
+    pub fn date(&self, at: DateTime<Local>) -> String {
+        let year = if at.year() == Local::now().year() { String::new() } else { format!(" {}", at.year()) };
         let (day, month) = (at.weekday().num_days_from_monday() as usize, at.month0() as usize);
         self.either(
             format!("{} {} {}{year}", DAYS[day], MONTHS[month], at.day()),
@@ -92,6 +97,17 @@ impl Words {
             (false, false) => format!("{} {time}", DAYS[day]),
             (false, true) => format!("{} {time}", JOURS[day]),
         }
+    }
+
+    /// A time to come: today and tomorrow are said by their names.
+    pub fn due(&self, at: api::Time) -> String {
+        let then = local(at);
+        let day = match (then.date_naive() - Local::now().date_naive()).num_days() {
+            0 => ("today at", "aujourd’hui à"),
+            1 => ("tomorrow at", "demain à"),
+            _ => return self.moment(at),
+        };
+        self.either(format!("{} {}", day.0, then.format("%-I:%M %p")), format!("{} {}", day.1, then.format("%-H:%M")))
     }
 
     /// How long ago, in the few letters a row has room for.

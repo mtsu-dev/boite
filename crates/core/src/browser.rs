@@ -141,6 +141,13 @@ async fn status(Ctx { app, .. }: Ctx, StatusParams { thread_id }: StatusParams) 
     Ok(Tabs { live, tabs, available: reason.is_none(), reason })
 }
 
+/// Opens a page in a tab of its own, and brings it before whoever looks at the conversation.
+pub async fn show(ctx: Ctx, thread_id: ThreadId, url: String) -> Result<()> {
+    let action = Action::Open { url, profile: None, reuse: false };
+    let tab_id = command(ctx, CommandParams { thread_id, tab_id: None, action }).await?.tab_id;
+    command(ctx, CommandParams { thread_id, tab_id, action: Action::Show }).await.map(drop)
+}
+
 async fn command(
     Ctx { app, caller, .. }: Ctx,
     CommandParams { thread_id, tab_id, mut action }: CommandParams,

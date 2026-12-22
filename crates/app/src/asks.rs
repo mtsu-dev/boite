@@ -110,7 +110,7 @@ fn card<'a>(
     sheet.fill(Rect::from_center_size(dot, Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
     sheet.mark(Align2::RIGHT_CENTER, pos2(width - 13.0, 20.5), state);
     let title = set.line(title, Theme::text(Face::Title, TEXT_BODY, theme.foreground), dot.x - 60.0);
-    sheet.text(pos2(47.0, 20.5 - title.size().y / 2.0), title);
+    sheet.mark(Align2::LEFT_CENTER, pos2(47.0, 20.5), title);
 
     let well = Rect::from_min_max(pos2(13.0, 40.5), pos2(width - 13.0, foot - 12.0));
     sheet.fill(well, RADIUS_SM, theme.surface_2, theme.border);

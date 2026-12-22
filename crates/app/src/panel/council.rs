@@ -61,7 +61,8 @@ fn one(rows: &mut Rows, view: &View, council: &Council) {
     rows.row(Row {
         mark: Some(Mark::Icon(icon::COUNCIL, theme.muted)),
         title: council.request.lines().next().unwrap_or_default().into(),
-        under: council.note.clone().unwrap_or_else(|| words.ago(council.created_at)),
+        under: council.note.clone().unwrap_or_default(),
+        end: words.ago(council.created_at),
         state: Some(match council.status {
             Status::Running | Status::Waiting => State::Works,
             Status::Done => State::Rests,
@@ -69,7 +70,6 @@ fn one(rows: &mut Rows, view: &View, council: &Council) {
             Status::Failed => State::Failed,
         }),
         since: busy.then_some(council.created_at),
-        order: Some(Order::Show(Shown::Thread(council.salon_thread_id))),
         tools: tools.into_iter().filter(|_| busy).collect(),
         tip: council.request.chars().take(600).collect(),
         ..Row::default()

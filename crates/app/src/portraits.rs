@@ -23,7 +23,7 @@ use std::{collections::HashMap, f32::consts::TAU};
 
 /// How far the picture reaches from its middle, and the ring around it.
 pub const ROUND: f32 = 20.0;
-const RING: f32 = ROUND + 2.5;
+const RING: f32 = 2.5;
 /// The same for a small one, beside what it said.
 const SMALL: f32 = 9.0;
 /// The longest side of a picture, in pixels: enough for a screen that has three for a point.
@@ -37,12 +37,13 @@ pub enum Portrait {
     Letters(String),
 }
 
-/// How it stands: what the ring says, whether it sleeps, and whether it shows its colours.
+/// How it stands: what the ring says, whether it sleeps, whether it shows its colours, and how large it is.
 #[derive(Clone, Copy)]
 pub struct Stand {
     pub state: State,
     pub asleep: bool,
     pub lit: bool,
+    pub round: f32,
 }
 
 /// What was drawn, or came.
@@ -95,7 +96,12 @@ impl Portrait {
                 return None;
             }
         };
-        paint(ui, &drawn(ui, *robot, Stand { state: State::Rests, asleep: false, lit: false }), middle, SMALL);
+        paint(
+            ui,
+            &drawn(ui, *robot, Stand { state: State::Rests, asleep: false, lit: false, round: ROUND }),
+            middle,
+            SMALL,
+        );
         None
     }
 
@@ -107,7 +113,7 @@ impl Portrait {
             Self::Robot(robot) => Some(robot),
             Self::Given(name, robot) => match given(ui.ctx(), name) {
                 Some(Given::Here(both)) => {
-                    paint(ui, &both[usize::from(stand.lit)], middle, ROUND);
+                    paint(ui, &both[usize::from(stand.lit)], middle, stand.round);
                     None
                 }
                 Some(Given::Missing) => Some(robot),
@@ -119,13 +125,14 @@ impl Portrait {
             },
             Self::Letters(letters) => {
                 ui.painter().circle_filled(middle, ROUND, theme.surface_3);
-                let letters = set.line(letters, Theme::text(Face::Title, 15.0, theme.foreground), f32::INFINITY);
+                let letters =
+                    set.line(letters, Theme::text(Face::Title, stand.round * 0.75, theme.foreground), f32::INFINITY);
                 ui.painter().galley(middle - letters.size() / 2.0, letters, theme.foreground);
                 None
             }
         };
         if let Some(robot) = own {
-            paint(ui, &drawn(ui, *robot, stand), middle, ROUND);
+            paint(ui, &drawn(ui, *robot, stand), middle, stand.round);
         }
         let rest = own.map_or(theme.edge, |robot| faces::color(*robot).gamma_multiply(0.5));
         ui.painter().extend(ring(theme, stand, rest, middle));
@@ -144,13 +151,13 @@ fn ring(theme: &Theme, stand: Stand, rest: Color32, middle: Pos2) -> Vec<Shape> 
         State::Rests if stand.asleep => (theme.suggestion, true),
         State::Rests => (rest, false),
     };
-    let stroke = Stroke::new(1.5, color);
+    let (stroke, reach) = (Stroke::new(1.5, color), stand.round + RING);
     if !dashed {
-        return vec![Shape::circle_stroke(middle, RING, stroke)];
+        return vec![Shape::circle_stroke(middle, reach, stroke)];
     }
-    let around = (0..=72).map(|step| middle + RING * Vec2::angled(TAU * step as f32 / 72.0)).collect::<Vec<_>>();
+    let around = (0..=72).map(|step| middle + reach * Vec2::angled(TAU * step as f32 / 72.0)).collect::<Vec<_>>();
     // Twenty of them, so that the last one ends where the first begins.
-    let dash = TAU * RING / 20.0;
+    let dash = TAU * reach / 20.0;
     Shape::dashed_line(&around, stroke, dash * 0.4, dash * 0.6)
 }
 

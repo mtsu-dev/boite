@@ -10,7 +10,7 @@ use crate::{
 use api::{
     ThreadId,
     agent::SpawnThread,
-    messages::{self, Message, Role},
+    messages::{Message, Role},
     questions,
     settings::{self, SettingAsk},
     team::{self, Child, Need},
@@ -83,13 +83,8 @@ impl Far {
     /// The agent of the parent was woken and read some words, whatever it makes of them.
     async fn woken(&mut self, by: &str) {
         let parent = self.parent;
-        let has_said = |message: Message| message.head.role == Role::Assistant && words(&message.parts).contains(by);
-        let whole = json!({ "threadId": parent, "from": 0 });
-        loop {
-            let page = ask::<messages::List>(&self.near, whole.clone()).await;
-            if page.messages.iter().any(|it| has_said(it.read().unwrap())) {
-                return;
-            }
+        let has_said = |message: &Message| message.head.role == Role::Assistant && words(&message.parts).contains(by);
+        while !self.near.first_messages(parent).await.iter().any(has_said) {
             self.near.hear::<threads::Updated>(|event| event.0.read().unwrap().id == parent).await;
         }
     }

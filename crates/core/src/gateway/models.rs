@@ -6,6 +6,7 @@ use crate::{
     error::{Error, Result},
     store::Db,
 };
+use agents::claude::start;
 use api::providers::{Choice, Efforts, Model};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -116,21 +117,29 @@ impl Gateway {
     }
 
     /// The models of an agent with those of the gateway. What the agent says of a model stands, and the gateway fills
-    /// what it does not say.
-    pub fn join(&self, db: &Db, mut own: Vec<Model>) -> Result<Vec<Model>> {
-        let offers = self.offers(db)?.unwrap_or_default();
+    /// what it does not say. Claude Code never says where a model starts, so that of the gateway stands.
+    pub fn join(&self, db: &Db, own: Vec<Model>) -> Result<Vec<Model>> {
+        Ok(self.joined(own, self.offers(db)?.unwrap_or_default()))
+    }
+
+    fn joined(&self, mut own: Vec<Model>, offers: Vec<Offer>) -> Vec<Model> {
         let alone = own.is_empty();
         if matches!(self.way, Way::OpenCode | Way::OpenCode2) {
             let twins: Vec<_> = offers.iter().flat_map(|offer| self.twins(offer)).collect();
             own.retain(|model| !twins.contains(&model.id));
         }
         for offer in offers {
+            let told = offer.model.effort.as_ref().and_then(|effort| effort.default.clone());
             let model = self.shown(offer);
             let same =
                 |known: &&mut Model| known.id == model.id || self.way == Way::Codex && known.id == bare(&model.id);
             match own.iter_mut().find(same) {
                 Some(known) => {
                     known.effort = known.effort.take().or(model.effort);
+                    if let (Way::Claude, Some(effort)) = (self.way, &mut known.effort) {
+                        let told = told.filter(|told| effort.levels.iter().any(|level| level.id == *told));
+                        effort.default = told.or(effort.default.take());
+                    }
                     if known.speeds.is_empty() {
                         known.speeds = model.speeds;
                     }
@@ -138,7 +147,7 @@ impl Gateway {
                 None => own.push(Model { default: alone && own.is_empty(), ..model }),
             }
         }
-        Ok(own)
+        own
     }
 
     /// A model under the name its agent knows it by.
@@ -149,6 +158,9 @@ impl Gateway {
                 if let Some(id) = model.id.strip_prefix("claude/").filter(|id| !id.contains('/')) {
                     model.id = id.into();
                 }
+                if let Some(effort) = &mut model.effort {
+                    effort.default = effort.default.take().or_else(|| start(&model.id, &effort.levels));
+                }
             }
             Way::OpenCode | Way::OpenCode2 => {
                 model.id = format!("{}/{}", self.id(), model.id);
@@ -157,7 +169,12 @@ impl Gateway {
                     effort.default = None;
                 }
             }
-            Way::Codex | Way::Grok | Way::Antigravity => {}
+            Way::Codex | Way::Grok | Way::Antigravity => {
+                if let Some(effort) = &mut model.effort {
+                    let level = effort.levels.iter().find(|level| level.id == "high").or(effort.levels.first());
+                    effort.default = effort.default.take().or_else(|| level.map(|level| level.id.clone()));
+                }
+            }
         }
         model
     }
@@ -220,8 +237,7 @@ fn offer(row: &Value) -> Option<Offer> {
     let told = told.or_else(|| marked.iter().find(|(_, is_default)| *is_default).map(|(level, _)| level.id.clone()));
     let levels: Vec<_> = levels.into_iter().map(|(level, _)| level).collect();
     let known = |id: &String| levels.iter().any(|level| level.id == *id);
-    let default =
-        told.filter(known).or(Some("high".into()).filter(known)).or(levels.first().map(|level| level.id.clone()));
+    let default = told.filter(known);
     let some = |value: &Value| value.as_u64().filter(|tokens| *tokens > 0);
     Some(Offer {
         model: Model {
@@ -282,6 +298,8 @@ fn speeds(row: &Value) -> Vec<Choice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::Address;
+    use api::settings::ProxyKind;
     use serde_json::json;
 
     #[test]
@@ -312,9 +330,9 @@ mod tests {
     #[test]
     fn a_row_says_what_the_model_takes() {
         let ids = |choices: &[Choice]| choices.iter().map(|choice| choice.id.clone()).collect::<Vec<_>>().join(" ");
-        // The row, its levels, the one it starts with, its speeds, and whether it refuses levels.
+        // The row, its levels, the one it says it starts on, its speeds, and whether it refuses levels.
         let cases = [
-            (json!({ "thinking": { "levels": ["low", "high"] } }), "low high", Some("high"), "", false),
+            (json!({ "thinking": { "levels": ["low", "high"] } }), "low high", None, "", false),
             (
                 json!({ "capabilities": { "effort": { "levels": ["low", "max"], "default": "max" }, "adaptive_thinking": true } }),
                 "low max ultrathink",
@@ -348,5 +366,35 @@ mod tests {
             assert_eq!((&*ids(&offer.model.speeds), offer.refuses_effort), (tiers, refuses), "{row}");
         }
         assert!(offer(&json!({ "name": "no id" })).is_none());
+    }
+
+    #[test]
+    fn a_model_starts_on_the_level_its_gateway_says() {
+        let row = |id: &str, levels: &[&str], default: Option<&str>| {
+            let effort = json!({ "levels": levels, "default": default });
+            offer(&json!({ "id": id, "capabilities": { "effort": effort } })).unwrap()
+        };
+        let all = ["low", "medium", "high"];
+        let offers = || {
+            vec![
+                row("claude-opus-5-6", &["low"], Some("low")),
+                row("claude-sonnet-5-6", &["max"], Some("max")),
+                row("claude/claude-haiku-5-5", &all, None),
+                row("claude-opus-4-1", &all, None),
+                row("claude-fable-5-2", &all, Some("low")),
+            ]
+        };
+        let own = |id: &str| {
+            let effort = Efforts { levels: all.map(Choice::named).into(), default: Some("medium".into()) };
+            Model { id: id.into(), effort: Some(effort), ..Model::default() }
+        };
+        let starts = |way: Way| {
+            let to = Address { kind: ProxyKind::Douane, api: String::new(), key: Default::default() };
+            let models = Gateway { to, way }.joined(["claude-opus-5-6", "claude-sonnet-5-6"].map(own).into(), offers());
+            models.into_iter().map(|model| model.effort.unwrap().default.unwrap_or_default()).collect::<Vec<_>>()
+        };
+        // The first two are the agent's own, and one has no such level as the gateway says.
+        assert_eq!(starts(Way::Claude), ["low", "medium", "medium", "high", "low"]);
+        assert_eq!(starts(Way::Codex), ["medium", "medium", "high", "high", "low"]);
     }
 }

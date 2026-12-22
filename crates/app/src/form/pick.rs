@@ -11,10 +11,25 @@ use std::sync::Arc;
 
 impl Form<'_> {
     pub fn pick<T: Copy + PartialEq>(&mut self, name: &str, about: &str, all: &[(T, String)], at: T) -> Option<T> {
+        self.within(name, about, all, at, if all.len() > 4 { 0.0 } else { 460.0 })
+    }
+
+    /// The same for a few more that a person has to see at once.
+    pub fn ways<T: Copy + PartialEq>(&mut self, name: &str, all: &[(T, String)], at: T) -> Option<T> {
+        self.within(name, "", all, at, self.ui.available_width() - 160.0)
+    }
+
+    fn within<T: Copy + PartialEq>(
+        &mut self,
+        name: &str,
+        about: &str,
+        all: &[(T, String)],
+        at: T,
+        room: f32,
+    ) -> Option<T> {
         let muted = self.view.set.theme.muted;
         let sizes: Vec<_> = all.iter().map(|(_, text)| self.choice(text, muted).size().x + 28.0).collect();
-        let wide = sizes.iter().sum::<f32>() + 2.0 * all.len() as f32 + 4.0;
-        if all.len() > 4 || wide > 460.0 {
+        if sizes.iter().sum::<f32>() + 2.0 * all.len() as f32 + 4.0 > room {
             self.menu(name, about, all, at)
         } else {
             self.beside(name, about, all, at, &sizes)

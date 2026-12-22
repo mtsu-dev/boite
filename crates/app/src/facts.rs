@@ -2,7 +2,7 @@
 //! closes, but for what the foot of the list shows.
 
 use crate::{app::Order, link::Link, store::News};
-use api::{Method, Problem, accounts, installs, update};
+use api::{Method, MochiId, Problem, accounts, installs, mochis, update};
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
@@ -16,12 +16,14 @@ pub struct Facts(HashMap<TypeId, Box<dyn Any + Send>>);
 /// The answer of a method, or why there is none.
 pub struct Fact {
     of: TypeId,
+    /// The mochi it says something of, when only its own pages show it.
+    pub about: Option<MochiId>,
     answer: Box<dyn Any + Send>,
 }
 
 impl Fact {
     pub fn of<M: Method>(answer: Result<M::Answer, Problem>) -> Self {
-        Self { of: TypeId::of::<M>(), answer: Box::new(answer.map_err(|problem| problem.message)) }
+        Self { of: TypeId::of::<M>(), about: None, answer: Box::new(answer.map_err(|problem| problem.message)) }
     }
 }
 
@@ -41,8 +43,18 @@ impl Facts {
         self.of::<M>()?.ok()
     }
 
+    /// What was shown once, such as a key.
+    pub fn forget<M: Method>(&mut self) {
+        self.0.remove(&TypeId::of::<M>());
+    }
+
     pub fn drop_pages(&mut self) {
-        let stays = [TypeId::of::<accounts::Quotas>(), TypeId::of::<update::Get>(), TypeId::of::<installs::Updates>()];
+        let stays = [
+            TypeId::of::<accounts::Quotas>(),
+            TypeId::of::<update::Get>(),
+            TypeId::of::<installs::Updates>(),
+            TypeId::of::<mochis::Get>(),
+        ];
         self.0.retain(|of, _| stays.contains(of));
     }
 }
@@ -65,7 +77,10 @@ impl Errand {
         (self.run)(link);
     }
 
-    fn of<M: Method>(params: M::Params, then: fn(Result<M::Answer, Problem>) -> News) -> Self
+    fn of<M: Method>(
+        params: M::Params,
+        then: impl Fn(Result<M::Answer, Problem>) -> News + Copy + Send + Sync + 'static,
+    ) -> Self
     where
         M::Params: Clone + Sync,
     {
@@ -78,6 +93,14 @@ impl Errand {
         M::Params: Clone + Sync,
     {
         Self::of::<M>(params, |answer| News::Learned(Fact::of::<M>(answer)))
+    }
+
+    /// The same of a mochi: nobody hears it once the person is with another.
+    pub fn about<M: Method>(mochi: MochiId, params: M::Params) -> Self
+    where
+        M::Params: Clone + Sync,
+    {
+        Self::of::<M>(params, move |answer| News::Learned(Fact { about: Some(mochi), ..Fact::of::<M>(answer) }))
     }
 }
 

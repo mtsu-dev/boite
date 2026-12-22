@@ -153,7 +153,7 @@ pub fn others(db: &Db, app: &App) -> Result<Vec<Member>> {
 
 /// The name of this machine.
 pub fn own_name() -> String {
-    roster::named(&server::hostname(), 100, "Boite")
+    roster::named(&server::machine_name(), 100, "Boite")
 }
 
 fn group_name(name: &str) -> Result<String> {
@@ -190,7 +190,7 @@ fn create(tx: &mut Tx, name: String) -> Result<Roster> {
 
 /// The list of this machine, which has one from now on.
 fn ensure(tx: &mut Tx) -> Result<Roster> {
-    roster(tx)?.map_or_else(|| create(tx, roster::named(&server::hostname(), 80, "Boite")), Ok)
+    roster(tx)?.map_or_else(|| create(tx, roster::named(&server::machine_name(), 80, "Boite")), Ok)
 }
 
 /// Changes the list in the name of this machine. `change` is told the count of what it writes.

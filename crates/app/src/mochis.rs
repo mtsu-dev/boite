@@ -1,17 +1,24 @@
 //! The mochis, above the projects: the face of each, and how it stands. A press opens its conversation.
 
+pub mod approval;
+pub mod head;
+pub mod sheet;
+
+pub use sheet::{Sheet, What, runs};
+
 use crate::{
     app::{Order, Shown, View},
     asks, cut,
     order::State,
     portraits::{Portrait, ROUND, Stand},
-    sheet::{Look, press},
+    sheet::{Look, Setter, press},
     state,
-    theme::{Face, RADIUS_LG, TEXT_META, Theme},
+    store::Store,
+    theme::{Face, RADIUS_LG, TEXT_META, Theme, icon},
 };
 use api::{
     MochiId, ThreadId,
-    mochis::{self, NextWake, Snapshot, Standing},
+    mochis::{Get, NextWake, Profile, Snapshot, Standing, State as Stands, Status},
 };
 use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 
@@ -31,28 +38,59 @@ pub struct Mochi {
     pub portrait: Portrait,
 }
 
+/// The mochi whose conversation is in view, with what is known of all of them.
+#[derive(Clone, Copy)]
+pub struct Here<'a> {
+    pub known: &'a Snapshot,
+    pub profile: &'a Profile,
+    pub status: Option<&'a Status>,
+    pub thread: ThreadId,
+}
+
+impl<'a> View<'a> {
+    pub fn mochi(&self) -> Option<Here<'a>> {
+        let Shown::Thread(thread) = self.shown else { return None };
+        Here::of(self.store, thread)
+    }
+}
+
+impl<'a> Here<'a> {
+    pub fn of(store: &'a Store, thread: ThreadId) -> Option<Self> {
+        let known = store.facts.known::<Get>()?;
+        let session = known.sessions.iter().find(|session| session.thread_id == thread)?;
+        let profile = known.profiles.iter().find(|profile| profile.id == session.agent_id)?;
+        let status = known.status.iter().find(|status| status.agent_id == profile.id);
+        Some(Self { known, profile, status, thread })
+    }
+
+    /// It wakes by itself.
+    pub fn is_up(&self) -> bool {
+        self.profile.own.status == Standing::Active
+    }
+}
+
 /// Those that are not put away: the ones with a pin, then the oldest.
-pub fn of(known: Snapshot) -> Vec<Mochi> {
-    let mut profiles = known.profiles;
+pub fn of(known: &Snapshot) -> Vec<Mochi> {
+    let mut profiles: Vec<_> = known.profiles.iter().collect();
     profiles.retain(|profile| profile.own.status != Standing::Archived);
     profiles.sort_by_key(|profile| (profile.own.pinned != Some(true), profile.created_at));
-    let mochi = |profile: mochis::Profile| {
+    let mochi = |profile: &Profile| {
         let status = known.status.iter().find(|status| status.agent_id == profile.id);
         let state = status.map_or(State::Rests, |status| match status.state {
-            mochis::State::Working => State::Works,
-            mochis::State::Queued => State::Queued,
-            mochis::State::Waiting => State::Waits,
-            mochis::State::Error => State::Failed,
-            mochis::State::Idle | mochis::State::Paused | mochis::State::Archived if status.unread > 0 => State::New,
-            mochis::State::Idle | mochis::State::Paused | mochis::State::Archived => State::Rests,
+            Stands::Working => State::Works,
+            Stands::Queued => State::Queued,
+            Stands::Waiting => State::Waits,
+            Stands::Error => State::Failed,
+            Stands::Idle | Stands::Paused | Stands::Archived if status.unread > 0 => State::New,
+            Stands::Idle | Stands::Paused | Stands::Archived => State::Rests,
         });
         Mochi {
             id: profile.id,
             thread: status.and_then(|status| status.thread_id),
             state,
-            asleep: status.is_some_and(|status| status.state == mochis::State::Paused),
+            asleep: status.is_some_and(|status| status.state == Stands::Paused),
             portrait: Portrait::of(profile.id, &profile.own.name, &profile.own.avatar),
-            name: profile.own.name,
+            name: profile.own.name.clone(),
             doing: status.and_then(|status| status.problem.clone().or_else(|| status.activity.clone())),
             wake: status.and_then(|status| status.next_wake.clone()),
             unread: status.map_or(0, |status| status.unread),
@@ -63,19 +101,33 @@ pub fn of(known: Snapshot) -> Vec<Mochi> {
 
 pub fn show(ui: &mut Ui, view: &View, orders: &mut Vec<Order>) {
     let mochis = &view.store.mochis;
-    if mochis.is_empty() {
+    if view.store.facts.known::<Get>().is_none() {
         return;
     }
     let across = (ui.available_width() / TILE.x) as usize;
-    let tall = mochis.len().div_ceil(across) as f32 * TILE.y;
+    let tall = (mochis.len() + 1).div_ceil(across) as f32 * TILE.y;
     let area = ui.allocate_response(vec2(ui.available_width(), tall + 6.0), Sense::hover()).rect;
-    for (place, mochi) in mochis.iter().enumerate() {
+    let tile = |place: usize| {
         let at = vec2((place % across) as f32, (place / across) as f32) * TILE;
-        let tile = Rect::from_min_size(area.min + at, TILE);
-        if ui.is_rect_visible(tile) {
-            one(ui, view, mochi, tile, orders);
+        Rect::from_min_size(area.min + at, TILE)
+    };
+    for (place, mochi) in mochis.iter().enumerate() {
+        if ui.is_rect_visible(tile(place)) {
+            one(ui, view, mochi, tile(place), orders);
         }
     }
+    another(ui, view.set, tile(mochis.len()), orders);
+}
+
+/// Where a new one is made.
+fn another(ui: &Ui, set: &Setter, tile: Rect, orders: &mut Vec<Order>) {
+    let (theme, name) = (set.theme, set.words.say(sheet::NEW));
+    let place = Rect::from_center_size(pos2(tile.center().x, tile.top() + 7.0 + ROUND), Vec2::splat(32.0));
+    if press(ui, Id::unique("new mochi"), place, name, Look::Outline, theme).on_hover_text(name).clicked() {
+        orders.push(Order::Mochi(Some(What::New)));
+    }
+    let mark = set.icon(icon::PLUS, 16.0, theme.muted);
+    ui.painter().galley(place.center() - mark.size() / 2.0, mark, theme.muted);
 }
 
 fn one(ui: &Ui, view: &View, mochi: &Mochi, tile: Rect, orders: &mut Vec<Order>) {
@@ -89,7 +141,8 @@ fn one(ui: &Ui, view: &View, mochi: &Mochi, tile: Rect, orders: &mut Vec<Order>)
     let pressed = pressed.on_hover_text(said.join("\n"));
     let middle = pos2(tile.center().x, tile.top() + 7.0 + ROUND);
     let lit = on || mochi.state != State::Rests || pressed.hovered() || pressed.has_focus();
-    let asked = mochi.portrait.show(ui, set, middle, Stand { state: mochi.state, asleep: mochi.asleep, lit });
+    let asked =
+        mochi.portrait.show(ui, set, middle, Stand { state: mochi.state, asleep: mochi.asleep, lit, round: ROUND });
     orders.extend(asked.map(Order::Portrait));
     let corner = middle + Vec2::splat(ROUND * 0.72);
     if mochi.state == State::New {

@@ -135,7 +135,8 @@ async fn the_whole_way_with_a_muse_of_this_test() {
     core.call::<accounts::SignInInput>(accounts::InputParams { account_id: account.id, text: "ok".into() }).await;
     core.hear::<accounts::Updated>(|event| event.0.status == AccountStatus::Ok).await;
     core.hear::<Login>(|login| login.state == LoginState::Done).await;
-    let probe = ProbeParams { provider_id: "muse".into(), account_id: account.id, refresh: false, revalidate: false };
+    let probe = json!({ "providerId": "muse", "accountId": account.id });
+    let probe: ProbeParams = serde_json::from_value(probe).unwrap();
     let models = core.call::<Probe>(probe).await.models.read().unwrap();
     assert_eq!(models.iter().map(|model| &*model.name).collect::<Vec<_>>(), ["Muse default", "Muse One"]);
 

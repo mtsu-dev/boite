@@ -31,6 +31,8 @@ pub enum Event {
     Unknown(String),
     /// The owner wants this version.
     Install(String),
+    /// Since that one was offered.
+    Newer(Box<Release>),
     Received(u64),
     Ready,
     /// Nothing is in the way any more.
@@ -42,7 +44,7 @@ pub enum Event {
 }
 
 pub fn next(state: State, event: Event) -> Result<State> {
-    use Event::{Broke, Cancel, Follow, Found, Install, Look, Quiet, Ready, Received, Unknown};
+    use Event::{Broke, Cancel, Follow, Found, Install, Look, Newer, Quiet, Ready, Received, Unknown};
     use State::{Available, Blocked, Checking, Current, Downloading, Failed, Idle, Installing, Waiting};
     Ok(match (event, state) {
         (Look, state @ (Checking(_) | Downloading(..) | Waiting(_) | Installing(_))) => state,
@@ -62,6 +64,7 @@ pub fn next(state: State, event: Event) -> Result<State> {
             refuse!("Boite {} is being installed already.", release.install.version)
         }
         (Install(version), _) => refuse!("Boite {version} is not what is offered now. Look again, then install that."),
+        (Newer(release), Downloading(..)) => Downloading(*release, 0),
         (Received(received), Downloading(release, _)) => Downloading(release, received),
         (Ready, Downloading(release, _)) => Waiting(release),
         (Quiet, Waiting(release)) => Installing(release),
@@ -73,7 +76,7 @@ pub fn next(state: State, event: Event) -> Result<State> {
         }
         (Follow, _) => Checking(None),
         // News of what is over.
-        (Found(_) | Unknown(_) | Received(_) | Ready | Quiet | Broke(_) | Cancel, state) => state,
+        (Found(_) | Unknown(_) | Newer(_) | Received(_) | Ready | Quiet | Broke(_) | Cancel, state) => state,
     })
 }
 
@@ -137,8 +140,9 @@ mod tests {
             // Why it failed stays until there is another one, or it is tried again.
             (failed(&one), Look, Some(looks_again.clone())),
             (looks_again.clone(), found(&one), Some(failed(&one))),
-            (looks_again, found(&two), Some(State::Available(two))),
+            (looks_again, found(&two), Some(State::Available(two.clone()))),
             (failed(&one), want("1.0.0"), Some(downloading(0))),
+            (downloading(0), Newer(two.clone().into()), Some(State::Downloading(two.clone(), 0))),
             (downloading(0), Received(9), Some(downloading(9))),
             (downloading(9), Look, Some(downloading(9))),
             (downloading(9), want("1.0.0"), None),
@@ -151,6 +155,7 @@ mod tests {
             (installing.clone(), Cancel, None),
             (installing, Broke("no".into()), Some(failed(&one))),
             // Too late to mean anything.
+            (available.clone(), Newer(two.into()), Some(available.clone())),
             (available.clone(), Received(9), Some(available.clone())),
             (available.clone(), Quiet, Some(available.clone())),
             (State::Current, found(&one), Some(State::Current)),

@@ -365,6 +365,21 @@ async fn a_folder_outside_git_goes_back_too() {
 }
 
 #[tokio::test]
+async fn a_folder_around_the_core_has_no_copy() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let project = add_project(&core, folder.path()).await;
+    let id = converse(&core, &project, json!({})).await.unwrap().id;
+    work(&mut core, id, || write(folder.path(), "letter.txt", "by the agent")).await;
+    let prompt = core.said_by(Role::User, id).await[0];
+    let back = core.rewind(id, prompt).await.files.unwrap();
+    assert_eq!(back.status, FilesStatus::Unavailable, "the journal would go back too");
+    assert!(back.reason.unwrap().contains("holds too much"));
+    assert!(!folder.data().join("copies").exists());
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
     let folder = Folder::new();
     let path = repository(&folder);

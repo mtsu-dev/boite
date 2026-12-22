@@ -2,13 +2,15 @@
 
 use crate::{
     app::Order,
+    mochis::head,
     sheet::Setter,
     theme::{RADIUS_SM, Theme},
 };
-use api::{ProjectId, ThreadId, projects::RenameParams, threads::UpdateParams};
+use api::{MochiId, ProjectId, ThreadId, projects::RenameParams, threads::UpdateParams};
 use egui::{
     FontId, Frame, Id, Key, Margin, Rect, StrokeKind, TextEdit, Ui, text::CCursorRange, text_edit::TextEditState, vec2,
 };
+use serde_json::json;
 
 /// What is named, by where its name is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub enum Named {
     Row(ThreadId),
     Title(ThreadId),
     Project(ProjectId),
+    /// A mochi over its conversation, as it was read.
+    Mochi(MochiId, u64),
 }
 
 pub struct Naming {
@@ -63,6 +67,7 @@ impl Named {
                 Order::Change(UpdateParams { title: Some(name), ..same(thread_id) })
             }
             Self::Project(project_id) => Order::RenameProject(RenameParams { project_id, name }),
+            Self::Mochi(id, revision) => head::change(id, revision, json!({ "name": name })),
         }
     }
 }

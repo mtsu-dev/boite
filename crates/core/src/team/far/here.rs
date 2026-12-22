@@ -179,7 +179,7 @@ pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &s
     let Route { provider_id, model, effort, speed, strict } = asked;
     let is_it =
         |choice: &&api::team::ModelChoice| choice.provider_id == *provider_id && Some(&choice.model) == model.as_ref();
-    let has = |known: &Models| model.is_none() || known.choices.iter().any(|choice| is_it(&choice));
+    let has = |known: &Models| model.is_none() || known.all().any(|choice| is_it(&choice));
     let known = models::known(app, stand_in, has).await?;
     let labels = || {
         let labels = known.choices.iter().map(models::label).collect::<Vec<_>>().join(", ");
@@ -198,7 +198,7 @@ pub async fn route(app: &'static App, stand_in: &Thread, asked: &Route, here: &s
         speed: None,
     };
     let Some(model) = model else { return Ok(chosen) };
-    let Some(choice) = known.choices.iter().find(is_it) else {
+    let Some(choice) = known.all().find(is_it) else {
         refuse!("{provider_id}/{model} is not a model of {here}; name one with --model: {}", labels());
     };
     let listed = |names: Vec<&str>| if names.is_empty() { "none".into() } else { names.join(", ") };
