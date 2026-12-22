@@ -18,7 +18,7 @@ use crate::{
     words,
 };
 use api::{
-    ProjectId, ThreadId, Time,
+    ProjectId, ThreadId,
     incidents::{
         Action, Actor, ActorKind, Changed, Counts, Create, CreateParams, Created, Incident, IncidentStatus, LEFT_OPEN,
         LISTED, LONGEST_BODY, LONGEST_NOTE, LONGEST_TITLE, List, ListParams, Listed, Priority, SHORTEST_RESOLUTION,

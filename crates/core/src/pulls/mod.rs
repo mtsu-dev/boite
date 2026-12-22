@@ -72,6 +72,11 @@ struct Pulls {
     asked: Vec<String>,
 }
 
+impl Document for Pulls {
+    const NAME: &'static str = "pulls";
+    type Id = ThreadId;
+}
+
 pub fn routes(routes: &mut Routes) {
     routes.call::<Badged, _>(badge);
     routes.call::<Linked, _>(|ctx, LookParams { thread_id, refresh }| look(ctx.app, thread_id, refresh));

@@ -79,6 +79,9 @@ fn choose(app: &'static App, account: &Account, attempt: &mut Attempt, credit: &
 }
 
 async fn spend_claude(app: &'static App, account: &Account, mut attempt: Attempt) -> Result<ResetOutcome> {
+    if claude::version(app, account).is_none() {
+        refuse!("Check the installed Claude version in Providers before using a reset.");
+    }
     let grant = match attempt.credit.clone() {
         Some(grant) => grant,
         None => {

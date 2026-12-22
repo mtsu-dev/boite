@@ -8,7 +8,7 @@ use crate::{
 use api::{
     Time,
     accounts::{self, Account, Period, Quota, QuotaStatus, ResetOutcome},
-    gateway,
+    gateway, installs,
     threads::{self, Thread},
     turns::{self, Operation},
 };
@@ -150,6 +150,27 @@ async fn a_plan_is_read_when_someone_looks_and_no_more_often() {
     assert_eq!((row.status, row.enabled, used(row).len()), (QuotaStatus::Disabled, false, 0));
     look(&core).await;
     assert_eq!(machine.asked("usage"), 0, "nobody wants to know");
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn anthropic_is_told_which_claude_code_is_here() {
+    let machine = Machine::new().await;
+    script(&machine.folder.path().join("bin/claude"), "echo '2.9.9 (Claude Code)'");
+    let named = || {
+        let calls = machine.web.calls();
+        calls.iter().find(|call| call.what.contains("usage")).unwrap().header("user-agent").to_string()
+    };
+    let core = machine.core().await;
+    look(&core).await;
+    assert_eq!(named(), "", "nobody asked the program yet");
+    core.call::<installs::Updates>(installs::UpdatesParams { refresh: true }).await;
+    core.stop().await;
+
+    machine.age();
+    let core = machine.core().await;
+    look(&core).await;
+    assert_eq!(named(), "claude-cli/2.9.9 (external, cli)");
     core.stop().await;
 }
 
