@@ -179,8 +179,8 @@ impl App {
         if !self.store.asked.insert(provider_id.clone()) && !refresh {
             return;
         }
-        let params =
-            providers::ProbeParams { provider_id: provider_id.clone(), account_id, refresh, revalidate: false };
+        let asked = provider_id.clone();
+        let params = providers::ProbeParams { provider_id: asked, account_id, refresh, revalidate: false, model: None };
         self.link.ask::<providers::Probe>(params, move |answer| match answer {
             Ok(catalog) => News::models(provider_id, &catalog.models).unwrap_or(News::Done),
             // Only a person who asked for them is told that there are none.

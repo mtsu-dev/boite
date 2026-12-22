@@ -1,13 +1,14 @@
 //! A council starts: who sits on it, or why it cannot be. A member is what was asked for or there is no council, as
-//! three models must not quietly become two of the same.
+//! three models must not quietly become two of the same. Only a default one can leave its place, and a warning says so.
 
 use super::{advance, perform, words};
 use crate::{
     App,
     error::{Error, Result, refuse},
     messages, moves,
+    providers::models,
     router::Ctx,
-    store::{Db, Tx},
+    store::{Db, Tx, View},
     team::{self, For, Ready, Wanted},
     threads, turns,
     workflows::Request,
@@ -17,13 +18,15 @@ use api::{
     accounts::Account,
     council::{Council, LONGEST, MEMBERS, Member, REQUEST, ROLE, ReadOnly, StartParams, Status},
     messages::{Head, MessageState, Part, Role},
+    providers::Model,
     team::{ModelChoice, Models},
     threads::{PermissionMode, Thread, TitleSource},
 };
 use serde_json::json;
 
-/// One of the best of each agent. Nothing in the lists of models says which one that is.
-const DEFAULT: [&str; 3] = ["claude/claude-opus-5-5", "codex/gpt-6.3-astra:medium", "antigravity/gemini-4-neon"];
+/// One of the best of each agent. Nothing in the lists of models says which one that is. One that its agent no longer
+/// lists leaves its place to [`taker`].
+const DEFAULT: [&str; 3] = ["claude/claude-opus-5-6", "codex/gpt-6.3-astra:medium", "antigravity/gemini-4-neon"];
 const EFFORT: &str = "xhigh";
 /// The levels that agents have in common, from the least.
 const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -48,8 +51,8 @@ impl Asked {
     }
 
     fn never(&self, at: usize, why: &str) -> Error {
-        let hint = if self.named { "" } else { "; name others with --models" };
-        Error::Invalid(format!("{}: {why}. A council member is never replaced{hint}.", self.what(at)))
+        let hint = if self.named { "A council member is never replaced" } else { "Name the members with --models" };
+        Error::Invalid(format!("{}: {why}. {hint}.", self.what(at)))
     }
 }
 
@@ -169,7 +172,36 @@ fn label(choice: &ModelChoice) -> String {
 }
 
 fn find<'a>(known: &'a Models, route: &str) -> Option<&'a ModelChoice> {
-    known.choices.iter().find(|choice| label(choice).eq_ignore_ascii_case(route))
+    known.all().find(|choice| label(choice).eq_ignore_ascii_case(route))
+}
+
+/// The model that sits for a default one: itself, else the newest of its line, else the one its agent starts on, else
+/// the first. `None` when the agent names none, as `default` says nothing of what would sit.
+fn taker<'a>(model: &str, listed: &'a [Model]) -> Option<&'a str> {
+    let is_named = |known: &&Model| !["default", "auto"].iter().any(|bare| known.id.eq_ignore_ascii_case(bare));
+    let named: Vec<_> = listed.iter().filter(is_named).collect();
+    let current: Vec<_> = named.iter().copied().filter(|known| !known.legacy).collect();
+    let of = |models: &[&'a Model]| {
+        let same = models.iter().find(|known| known.id.eq_ignore_ascii_case(model)).map(|known| &*known.id);
+        same.or_else(|| models::newest(models.iter().copied(), |id| line(id) == line(model)))
+    };
+    let start = named.iter().find(|known| known.default).or(current.first());
+    of(&current).or_else(|| of(&named)).or(start.map(|known| &*known.id))
+}
+
+/// The name of a model without its version: `claude-opus-5-6` and `claude-opus-6` are of one line.
+fn line(id: &str) -> String {
+    let is_number =
+        |word: &str| word.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    id.to_lowercase().split('-').filter(|word| !is_number(word)).collect::<Vec<_>>().join("-")
+}
+
+/// The route that a default member runs on, of what its agent lists now.
+fn placed(view: &View, known: &Models, route: &str) -> Result<String> {
+    let Some((id, model)) = route.split_once('/') else { return Ok(route.into()) };
+    let Some(one) = known.all().find(|choice| choice.provider_id == id) else { return Ok(route.into()) };
+    let listed = models::offered(view, &*view.app.providers.get(id)?, one.account_id)?.unwrap_or_default();
+    Ok(taker(model, &listed).map_or(route.into(), |model| format!("{id}/{model}")))
 }
 
 /// Why no model has this name.
@@ -223,10 +255,25 @@ async fn seats(app: &'static App, parent: &Thread, asked: &Asked) -> Result<Seat
 }
 
 /// The member that was asked for at this place, and what its conversation needs.
-fn seat(app: &App, known: &Models, asked: &Asked, at: usize, warnings: &mut Vec<String>) -> Result<(Member, Wanted)> {
-    let (route, own) = split(known, &asked.models[at]);
-    let choice = find(known, route).ok_or_else(|| asked.never(at, &missing(known, route)))?;
-    let effort = effort(choice, own, asked.effort.as_deref(), warnings)
+fn seat(
+    app: &'static App,
+    known: &Models,
+    asked: &Asked,
+    at: usize,
+    warnings: &mut Vec<String>,
+) -> Result<(Member, Wanted)> {
+    let (route, mut own) = split(known, &asked.models[at]);
+    let (mut seat, mut shared) = (route.to_string(), asked.effort.as_deref());
+    if !asked.named {
+        seat = app.read(|view| placed(view, known, route))?;
+        // Nobody asked for the level of a default one: it goes as far as the model that sits.
+        shared = own.take().or(shared);
+    }
+    let choice = find(known, &seat).ok_or_else(|| asked.never(at, &missing(known, route)))?;
+    if !seat.eq_ignore_ascii_case(route) {
+        warnings.push(format!("{route} is not offered here, so {} takes its seat.", choice.name));
+    }
+    let effort = effort(choice, own, shared, warnings)
         .map_err(|why| Error::Invalid(format!("{}: {why}. Nothing was started.", asked.what(at))))?;
     let provider = app.providers.get(&choice.provider_id)?;
     let (read_only, mode) = match (provider.can("planMode"), provider.can("approvals")) {
@@ -356,9 +403,10 @@ fn card(tx: &mut Tx, parent: &Thread, council_id: CouncilId, request: &str) -> R
 
 #[cfg(test)]
 mod tests {
-    use super::{effort, missing, split};
+    use super::{effort, missing, split, taker};
     use api::{
         AccountId,
+        providers::Model,
         team::{ModelChoice, Models, Unavailable},
     };
 
@@ -380,7 +428,7 @@ mod tests {
     fn a_member_is_the_very_model_that_was_asked_for() {
         let choices = vec![choice("claude", "opus", ""), choice("codex", "gpt", ""), choice("codex", "gpt:free", "")];
         let unavailable = vec![Unavailable { provider_id: "muse".into(), reason: "no logged-in account".into() }];
-        let known = Models { any_model: true, choices, unavailable };
+        let known = Models { any_model: true, choices, older: vec![], unavailable };
         for (asked, expected) in [
             ("claude/opus", ("claude/opus", None)),
             ("claude/opus:max", ("claude/opus", Some("max"))),
@@ -398,6 +446,32 @@ mod tests {
         ] {
             assert_eq!(missing(&known, asked), expected);
         }
+    }
+
+    #[test]
+    fn a_default_member_leaves_its_place_to_the_newest_of_its_line() {
+        // An older one has a `-` before its name, and the one its agent starts on a `*`.
+        for (listed, expected) in [
+            ("claude-opus-9 claude-opus-5-6", Some("claude-opus-5-6")),
+            ("claude-opus-5-5 claude-opus-9 claude-opus-10[1m] claude-sonnet-11", Some("claude-opus-9")),
+            ("-claude-opus-5-6 claude-opus-9", Some("claude-opus-9")),
+            ("-claude-opus-5-6 claude-sonnet-9", Some("claude-opus-5-6")),
+            ("claude-haiku-9 *claude-sonnet-9", Some("claude-sonnet-9")),
+            ("-claude-haiku-4 claude-sonnet-9", Some("claude-sonnet-9")),
+            ("*default auto", None),
+            ("", None),
+        ] {
+            let model = |word: &str| Model {
+                id: word.trim_start_matches(['-', '*']).into(),
+                legacy: word.starts_with('-'),
+                default: word.starts_with('*'),
+                ..Model::default()
+            };
+            let models: Vec<_> = listed.split_whitespace().map(model).collect();
+            assert_eq!(taker("claude-opus-5-6", &models), expected, "{listed}");
+        }
+        let one = |id: &str| [Model { id: id.into(), ..Model::default() }];
+        assert_eq!(taker("gemini-4-neon", &one("Gemini-4-Neon")), Some("Gemini-4-Neon"));
     }
 
     #[test]

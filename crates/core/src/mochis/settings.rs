@@ -39,15 +39,15 @@ pub async fn read(ctx: Ctx, asked: ReadParams) -> Result<Reading> {
         let thread = view.get::<Thread>(state.mochi.thread())?;
         Ok((state, thread))
     })?;
-    let models = team::known(ctx.app, &thread, |known| !known.choices.is_empty()).await?.choices;
+    let models = team::known(ctx.app, &thread, |known| !known.choices.is_empty()).await?;
     let choice = |id: &str, label: &str| Choice { id: id.into(), label: label.into() };
     let choices = |key| match key {
         Key::Status => Some(["active", "paused", "archived"].map(|status| choice(status, status)).into()),
-        Key::Model => {
-            Some(models.iter().map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect())
-        }
+        Key::Model => Some(
+            models.choices.iter().map(|it| choice(&format!("{}/{}", it.provider_id, it.model), &it.name)).collect(),
+        ),
         Key::Effort => {
-            let own = models.iter().find(|model| model.current)?;
+            let own = models.all().find(|model| model.current)?;
             Some(own.efforts.iter().map(|level| choice(level, level)).collect())
         }
         _ => None,

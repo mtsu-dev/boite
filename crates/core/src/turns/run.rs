@@ -279,7 +279,8 @@ impl Run {
             }
             Event::Models(offered) => {
                 let account = account(tx, turn)?;
-                models::keep(tx, &account, offered, false)?;
+                let on = tx.get::<Turn>(turn)?.execution.model;
+                models::heard(tx, &account, offered, on.as_deref())?;
             }
             Event::Limits(used) => {
                 let account = account(tx, turn)?;

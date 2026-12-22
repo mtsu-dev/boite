@@ -7,11 +7,12 @@ mod account;
 mod asks;
 mod items;
 mod past;
+mod settings;
 #[cfg(test)]
 mod tests;
 
 use crate::{
-    Codec, Command, Event, Launch, Out, Outcome, Prompt, Session,
+    Codec, Command, Event, Out, Outcome, Prompt, Session,
     rpc::{self, Fault, Message, Rpc},
 };
 use account::Counts;
@@ -24,25 +25,15 @@ use asks::Wait;
 pub use past::File;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use settings::launch;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Subagents are conversations of Boite, so Codex's own stay off.
-const ALONE: [&str; 4] = ["--config", "features.multi_agent=false", "--config", "features.multi_agent_v2=false"];
-/// What an answer apart does without: the tools of its own that it lets one turn off, and what brings those of others.
-const TOOLS: [&str; 6] = ["shell_tool", "view_image", "goals", "plugins", "apps", "hooks"];
-
-pub fn launch(session: &Session) -> Launch {
-    let mut args = [session.args.clone(), ALONE.map(String::from).to_vec()].concat();
-    if session.bare {
-        args.extend(TOOLS.iter().flat_map(|tool| ["--config".into(), format!("features.{tool}=false")]));
-    }
-    Launch { program: session.program.clone(), args, env: vec![] }
-}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Codex {
     rpc: Rpc<Asked>,
     session: Session,
+    /// Which `0.x` of Codex it is.
+    release: u32,
     /// Codex's own name for the conversation.
     thread: Option<String>,
     state: State,
@@ -131,7 +122,8 @@ impl Codex {
 
     fn answer(&mut self, to: Asked, result: Result<Value, Fault>, out: &mut Out) {
         match (to, result) {
-            (Asked::Hello, Ok(_)) => {
+            (Asked::Hello, Ok(hello)) => {
+                self.release = settings::release(&hello);
                 rpc::notify(out, "initialized", json!({}));
                 self.rpc.ask(out, "config/read", json!({ "cwd": self.session.cwd }), Asked::Config);
                 self.rpc.ask(out, "model/list", json!({}), Asked::Models);
@@ -173,25 +165,14 @@ impl Codex {
     fn open_thread(&mut self, out: &mut Out) {
         let Session { cwd, permission_mode, instructions, .. } = &self.session;
         let (approval, sandbox) = policy(*permission_mode);
-        let mut config = json!({ "tools.update_plan.enabled": true });
-        if !self.has_grace {
-            // Codex leaves out the servers that are not up by then, and a cold `npx` takes a while.
-            config["mcp_optional_startup_grace_ms"] = json!(10_000);
-        }
-        for server in &self.session.servers {
-            config[format!("mcp_servers.{}", server.name)] =
-                json!({ "url": server.url, "bearer_token_env_var": api::agent::env::TOKEN });
-        }
         let instructions = Some(instructions).filter(|text| !text.is_empty());
         let mut thread = json!({ "cwd": cwd, "model": model(&self.session), "approvalPolicy": approval,
-            "sandbox": sandbox, "config": config, "developerInstructions": instructions });
+            "sandbox": sandbox, "config": self.settings(), "developerInstructions": instructions });
         if self.session.bare || self.session.private {
             thread["ephemeral"] = json!(true);
         }
         if self.session.bare {
             (thread["approvalPolicy"], thread["sandbox"]) = (json!("never"), json!("read-only"));
-            thread["config"] =
-                json!({ "mcp_servers": self.servers_off, "project_doc_max_bytes": 0, "web_search": "disabled" });
         }
         let method = match &self.thread {
             Some(id) => {

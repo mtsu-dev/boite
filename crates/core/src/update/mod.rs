@@ -44,9 +44,14 @@ use std::{env, mem::discriminant, path::Path, pin::pin, sync::LazyLock, time::Du
 use tokio::{
     sync::watch,
     task::{self, AbortHandle},
+    time::timeout,
 };
 
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// For how long what was found is what there is.
+const FRESH: Duration = Duration::from_secs(60);
+/// How long an install waits to know better.
+const PATIENCE: Duration = Duration::from_secs(10);
 const KEPT: &str = "update";
 
 /// What this Boite is called: the release it was installed as, or else what it was built as.
@@ -288,10 +293,30 @@ async fn newest(channel: Channel, key: &[u8]) -> anyhow::Result<Option<Release>>
     Ok(Some(release).filter(|release| release.is_news(channel == built())))
 }
 
-/// Downloads a release, then waits until it can take over.
-async fn bring_in(app: &'static App, release: Release) {
-    let Some((place, _)) = &app.update.source else { return };
+/// What to bring once the owner asked for `offered`. A channel moves on, and a Boite that finds the next one right after
+/// it began again stops twice.
+async fn last(app: &'static App, offered: Release, key: &[u8]) -> Result<Release> {
+    let Kept { channel, checked_at } = app.read(|view| view.document(KEPT))?;
+    if checked_at.is_some_and(|last| Time::now() - last < FRESH) {
+        return Ok(offered);
+    }
+    let found = timeout(PATIENCE, newest(channel.unwrap_or(built()), key)).await.map_err(Into::into).flatten();
+    let found = found.unwrap_or_else(|error| {
+        log!("whether there is a newer Boite: {error:#}");
+        None
+    });
+    let release = offered.clone().or_newer(found);
+    if release != offered {
+        say(app, Event::Newer(release.clone().into()));
+    }
+    Ok(release)
+}
+
+/// Downloads a release, or a newer one, then waits until it can take over.
+async fn bring_in(app: &'static App, offered: Release) {
+    let Some((place, key)) = &app.update.source else { return };
     let brought = async {
+        let release = last(app, offered, key).await?;
         let (install, shelf) = (&release.install, place.releases());
         // What the update before this one left.
         shelf.clear(&[place.releases().folder(&place.version).to_string_lossy().into()]);

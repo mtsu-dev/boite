@@ -78,6 +78,13 @@ impl Release {
         if same { newest::is_newer(&VERSION, theirs) } else { **theirs != **VERSION }
     }
 
+    /// The one to bring, of this one, which was offered, and what the channel has since: an older one is what some cache
+    /// still held.
+    pub fn or_newer(self, found: Option<Self>) -> Self {
+        let newer = |found: &Self| !newest::is_newer(&found.install.version, &self.install.version);
+        found.filter(|found| found.blocked().is_none() && newer(found)).unwrap_or(self)
+    }
+
     /// Why it cannot follow this one.
     pub fn blocked(&self) -> Option<Blocked> {
         let (oldest, schema) = self.journal;

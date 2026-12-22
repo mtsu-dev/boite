@@ -160,6 +160,34 @@ fn a_conversation_goes_back_to_one_of_its_turns() {
 }
 
 #[test]
+fn a_conversation_opens_with_the_settings_its_codex_takes() {
+    let config = |session: &Session, agent: &str| {
+        let mut talk = Talk(Codex::open(session, &mut Out::default()));
+        talk.hear([answer(1, json!({ "userAgent": agent }))]);
+        let person = json!({ "config": { "mcp_servers": { "own": {} } } });
+        talk.hear([answer(2, person)]).1[0]["params"]["config"].clone()
+    };
+    let (plain, bare) = (Session::default(), Session { bare: true, ..Session::default() });
+    for (agent, has_key) in [
+        ("boite/0.144.6 (Linux)", false),
+        ("boite/0.145.0 (Linux)", true),
+        ("boite/0.0.0 (Linux)", true),
+        ("boite/1.2.0 (Linux)", true),
+        ("", true),
+    ] {
+        let config = config(&plain, agent);
+        assert_eq!((config["features.multi_agent"] == false, config["agents.enabled"] == false), (true, has_key));
+        assert_eq!((&config["features.hooks"], &config["mcp_servers"]), (&Value::Null, &Value::Null), "the person's");
+    }
+    let config = config(&bare, "boite/0.179.0 (Linux)");
+    assert_eq!((&config["features.shell_tool"], &config["features.hooks"]), (&json!(false), &json!(false)));
+    assert_eq!((&config["mcp_servers"]["own"]["enabled"], &config["web_search"]), (&json!(false), &json!("disabled")));
+
+    assert_eq!(launch(&Session { args: vec!["app-server".into()], ..plain }).args, ["app-server"]);
+    assert_eq!(launch(&bare).args, settings::PLUGINS);
+}
+
+#[test]
 fn calls_are_cards() {
     let card = |item: Value| {
         let mut talk = Talk::running(Session::default());
@@ -266,6 +294,7 @@ fn a_failure_calls_for_something() {
     let cases = [
         (json!("usageLimitExceeded"), "", Failure::Limit { resets_at: Some(9000) }),
         (Value::Null, "You\u{2019}ve hit your usage limit.", Failure::Limit { resets_at: Some(9000) }),
+        (json!("gatewaySpendLimitExceeded"), "Ask Ada for more.", Failure::Limit { resets_at: Some(9000) }),
         (json!("unauthorized"), "", Failure::SignedOut),
         (status(401), "", Failure::SignedOut),
         (status(429), "", Failure::Busy),

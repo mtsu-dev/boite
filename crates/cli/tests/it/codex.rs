@@ -144,6 +144,8 @@ async fn a_turn_shows_what_codex_did() {
     assert_eq!((&*call.name, call.status, call.exit_code), ("Bash", ToolStatus::Done, Some(0)));
     assert_eq!(call.output.as_deref(), Some("out\n"));
     assert_eq!(core.open(thread.id).await["context"]["tokens"], 1250);
+    let tools = set.stage.asked()[0]["tools"].to_string();
+    assert!(tools.contains("exec_command") && !tools.contains("multi_agent"), "subagents are of Boite: {tools}");
 
     // The same conversation, in another process.
     core.stop().await;
