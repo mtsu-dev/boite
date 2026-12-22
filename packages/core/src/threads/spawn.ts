@@ -46,6 +46,8 @@ interface Launch {
   context?: ContextRequest | ContextPreset;
   agent: { providerId: string; accountId: string; model?: string; effort: string | null; speed: string | null; permissionMode: PermissionMode };
   origin: Origin;
+  /** The conversation on this machine that starts it: its own model stays valid (`checkSelection`). */
+  caller?: ThreadSummary;
 }
 
 /**
@@ -144,7 +146,7 @@ export class ThreadSpawns {
         agent: picked === null
           ? { providerId: caller.providerId, accountId: caller.accountId, ...(caller.model === null ? {} : { model: caller.model }), effort: caller.effort, speed: caller.speed ?? null, permissionMode: caller.permissionMode }
           : { ...picked, permissionMode: caller.permissionMode },
-        origin: { origin, reported: false, ...(fromContact ? { fromContact } : {}) },
+        origin: { origin, reported: false, ...(fromContact ? { fromContact } : {}) }, caller,
       // Worktree preparation can outlive the caller's agent socket and its archive, and the owner's contacts switch.
       }, () => {
         if (this.#threads.require(threadId).archived) throw refused('an archived thread cannot start threads', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
@@ -201,7 +203,7 @@ export class ThreadSpawns {
       projectId: launch.projectId, ...launch.agent, title: launch.title,
       ...(launch.context === undefined ? {} : { context: launch.context }),
     };
-    const created = launch.worktree ? await this.#threads.createInWorktree({ ...base, worktree: {} }) : this.#threads.create(base);
+    const created = launch.worktree ? await this.#threads.createInWorktree({ ...base, worktree: {} }, launch.caller) : this.#threads.create(base, undefined, launch.caller);
     try { check(created); }
     catch (error) {
       await this.#threads.remove(created.id).catch(() => undefined);

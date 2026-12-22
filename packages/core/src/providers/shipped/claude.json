@@ -17,11 +17,11 @@
       ],
       "install": {
         "format": "binary",
-        "version": "2.1.347",
-        "url": "https://downloads.claude.ai/claude-code-releases/2.1.347/win32-x64/claude.exe",
-        "sha256": "b5a0a64845ce97f00069a31c10278ac5eb66dab56f186e53cd33a12ff66ea7d6",
-        "archiveBytes": 315126432,
-        "files": [{ "path": "claude.exe", "bytes": 315126432 }],
+        "version": "2.1.355",
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.355/win32-x64/claude.exe",
+        "sha256": "c00fd28083c4f6156959eab0e4fa419bd8d4a66604368fdec09aad74e8c653e0",
+        "archiveBytes": 328425120,
+        "files": [{ "path": "claude.exe", "bytes": 328425120 }],
         "latest": {
           "versionUrl": "https://downloads.claude.ai/claude-code-releases/latest",
           "manifest": "https://downloads.claude.ai/claude-code-releases/{version}/manifest.json",

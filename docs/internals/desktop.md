@@ -346,8 +346,8 @@ per conversation, started by its first command and registered with the
 process registry (`procs.spawnPiped`).
 
 - macOS: the ChatGPT app's `codex app-server --stdio`, with a temporary
-  `CODEX_HOME` that holds no credential and a `-c mcp_servers=` table whose only
-  server is `SkyComputerUseClient mcp`; model, shell, plugins, memories,
+  `CODEX_HOME` that holds no credential and a private `config.toml` whose only
+  MCP server is `SkyComputerUseClient mcp`; model, shell, plugins, memories,
   history and analytics are off. The core sends `initialize`, `initialized`, an
   ephemeral `thread/start`, then one `mcpServer/tool/call` with
   `server: "computer-use"` per command. Any `turn/` or `item/` message means

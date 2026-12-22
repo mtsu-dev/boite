@@ -11,9 +11,10 @@ import { linuxServerUpdates, unitWord } from '../src/platform/linux-server-updat
 import { openDataDir, restoreSnapshot, type FileLock, type RestoreMoves } from '../src/server-update/restore.ts';
 import type { ServerUpdatePlan, ServerUpdatePlatform } from '../src/server-update/types.ts';
 import type { ServerOffer } from '../src/server-update/release.ts';
+import type { ServerUpdateOptions } from '../src/server-update.ts';
 import { SCHEMA_VERSION } from '../src/journal/schema.ts';
 import { connect } from '../src/client.ts';
-import { RpcErrorCode } from '@boite/contracts';
+import { RpcErrorCode, type ServerUpdateStatus } from '@boite/contracts';
 import { echoThread, holdAccountTurns, startTestCore, waitFor } from './harness.ts';
 import { lockDataDir } from '../src/data-lock.ts';
 import { thrown } from './settle.ts';
@@ -269,19 +270,19 @@ function channelServer(root: string, offers: Partial<Record<'stable' | 'nightly'
   const asked: string[] = [];
   const held: (() => void)[] = [];
   const control = { hold: false };
-  const state = { stops: 0, launched: 0 };
+  const state = { stops: 0, launched: 0, prepared: [] as string[] };
   const platform: ServerUpdatePlatform = {
     inspect: async () => ({ directory: join(root, 'install'), executable: join(root, 'install', 'boite-core'), service: 'test.service' }),
     launch: async (_run, _executable, plan) => { state.launched++; writeFileSync(join(dirname(plan), 'ready'), ''); },
     control: async () => undefined, mainPid: async () => process.pid, lock: () => () => undefined,
   };
-  const options = { platform, pollMs: 5, firstCheckMs: 0, prepare: async () => 'a'.repeat(64),
+  const options = { platform, pollMs: 5, firstCheckMs: 0, prepare: async (offer: ServerOffer) => { state.prepared.push(offer.version); return 'a'.repeat(64); },
     findOffer: async (_current: string, channel: 'stable' | 'nightly') => {
       asked.push(channel);
       if (control.hold) await new Promise<void>(resolve => held.push(resolve));
       return offers[channel] ?? null;
     } };
-  return { asked, state, options, held, control, start: (dataDir: string, version: string) => startTestCore({ dataDir, version, agentDefaults: 'boot', onShutdown: () => { state.stops++; }, serverUpdates: options }) };
+  return { asked, state, options, held, control, start: (dataDir: string, version: string, extra: ServerUpdateOptions = {}) => startTestCore({ dataDir, version, agentDefaults: 'boot', onShutdown: () => { state.stops++; }, serverUpdates: { ...options, ...extra } }) };
 }
 /** A build whose latest.json says it reads `journalSchema` and, unless told otherwise, that its server keeps a channel. */
 const offerOf = (version: string, journalSchema = SCHEMA_VERSION, keepsChannel = true): ServerOffer => ({ version, publishedAt: '2026-12-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed', journalSchema, keepsChannel });
@@ -695,6 +696,144 @@ test('an owner who chose Release after a past move is never updated without a cl
   } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
+/** A Release server whose check offered 2.0.1. Any reading counts as old from then on, unless `extra` says otherwise. */
+async function offeredServer(prefix: string, extra: ServerUpdateOptions = {}) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const offers: Partial<Record<'stable' | 'nightly', ServerOffer | null>> = { stable: offerOf('2.0.1') };
+  const server = channelServer(root, offers);
+  const h = await server.start(join(root, 'data'), '2.0.0', { freshMs: 0, ...extra });
+  const client = await h.connect();
+  expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'available', version: '2.0.1' });
+  const operations = () => readdirSync(root).filter(name => name.startsWith('.boite-update-'));
+  return { root, offers, server, h, client, updates: h.core.serverUpdates, operations, stop: async () => { await h.stop(); rmSync(root, { recursive: true, force: true }); } };
+}
+
+for (const method of ['core.updateInstall', 'core.updateEverything'] as const) test(`${method} on an offer found a while ago goes straight to the newest build: one download, one stop, and the status names it`, async () => {
+  const s = await offeredServer('boite-server-direct-');
+  const seen: string[] = [];
+  s.h.core.bus.onAny((name, payload) => {
+    const { phase, version } = payload as ServerUpdateStatus;
+    if (name === 'core.updateChanged' && seen.at(-1) !== `${phase} ${version}`) seen.push(`${phase} ${version}`);
+  });
+  try {
+    // Published after the check, before the click.
+    s.offers.stable = offerOf('2.0.2');
+    const answer = method === 'core.updateInstall' ? await s.client.call(method, { version: '2.0.1' }) : (await s.client.call(method, { agents: [], server: '2.0.1' })).server;
+    expect(answer.phase).toBe('downloading');
+    await waitFor(() => s.server.state.stops === 1);
+    expect(s.server.state).toEqual({ stops: 1, launched: 1, prepared: ['2.0.2'] });
+    expect(seen).toEqual(['downloading 2.0.1', 'downloading 2.0.2', 'waiting 2.0.2', 'installing 2.0.2']);
+    expect(JSON.parse(readFileSync(join(s.root, s.operations()[0]!, 'plan.json'), 'utf8'))).toMatchObject({ version: '2.0.2', previousVersion: '2.0.0' });
+    // A client that still names the version it clicked is told how it goes; a version never offered is refused.
+    expect(s.updates.install('2.0.1')).toMatchObject({ phase: 'installing', version: '2.0.2' });
+    expect(() => s.updates.install('2.0.3')).toThrow('core.updateInstall.version must match the available server update');
+    expect(s.server.state.launched).toBe(1);
+  } finally { await s.stop(); }
+});
+
+test('an install asked right after its check uses that answer, without asking the channel twice', async () => {
+  const s = await offeredServer('boite-server-fresh-', { freshMs: undefined });
+  try {
+    s.offers.stable = offerOf('2.0.2');
+    s.updates.install('2.0.1');
+    await waitFor(() => s.server.state.stops === 1);
+    expect([s.server.asked, s.server.state.prepared]).toEqual([['stable'], ['2.0.1']]);
+  } finally { await s.stop(); }
+});
+
+/** What the channel can answer an install that asks it again, with nothing better than the offer in hand. */
+const NOTHING_BETTER = {
+  'names the same build': async () => offerOf('2.0.1'),
+  'cannot be reached': async () => { throw new Error('release manifest unreachable'); },
+  'never answers': () => new Promise<never>(() => undefined),
+  // The feed only moves forward: a cache behind it still serves what it named before.
+  'names an older build': async () => offerOf('2.0.1-beta.1'),
+  'offers nothing any more': async () => null,
+  'names a build that cannot read this data': async () => offerOf('2.0.2', SCHEMA_VERSION - 1),
+} as const satisfies Record<string, () => Promise<ServerOffer | null>>;
+for (const [answer, find] of Object.entries(NOTHING_BETTER)) test(`an install whose channel ${answer} installs the offer in hand, once`, async () => {
+  const signals: AbortSignal[] = [];
+  const s = await offeredServer('boite-server-in-hand-', { recheckMs: 100, findOffer: async (_current, _channel, _arch, signal) => { signals.push(signal); return signals.length === 1 ? offerOf('2.0.1') : find(); } });
+  try {
+    s.updates.install('2.0.1');
+    await waitFor(() => s.server.state.stops === 1);
+    expect(s.server.state).toEqual({ stops: 1, launched: 1, prepared: ['2.0.1'] });
+    expect(s.updates.snapshot()).toMatchObject({ phase: 'installing', version: '2.0.1', error: null });
+    // Asked again once, and a lookup nobody waits for any more is ended.
+    expect(signals.map(signal => signal.aborted)).toEqual([false, answer === 'never answers']);
+    await s.h.core.logs.flush();
+    const logged = async (event: string) => (await s.h.core.logs.select(record => record.event === event, 5)).length;
+    expect([await logged('server-update.recheck-failed'), await logged('server-update.blocked-schema')])
+      .toEqual([answer === 'cannot be reached' || answer === 'never answers' ? 1 : 0, answer === 'names a build that cannot read this data' ? 1 : 0]);
+  } finally { await s.stop(); }
+});
+
+test('a request cancelled while it asks the channel again leaves nothing behind: no late install, no operation folder, no offer of one channel on the other', async () => {
+  const s = await offeredServer('boite-server-recheck-cancel-');
+  const { server: { control, held, state }, updates } = s;
+  const nightly = '2.1.0-nightly.20261222.1';
+  try {
+    control.hold = true;
+    updates.install('2.0.1');
+    await waitFor(() => held.length === 1);
+    expect(await thrown(updates.setChannel('nightly', true))).toThrow('cancel it before changing the channel');
+    expect(updates.cancel()).toMatchObject({ phase: 'available', version: '2.0.1' });
+    // Asked again at once, twice: one request, and the cancelled one's answer starts nothing.
+    updates.install('2.0.1');
+    expect(updates.install('2.0.1')).toMatchObject({ phase: 'downloading', version: '2.0.1' });
+    await waitFor(() => held.length === 2);
+    s.offers.stable = offerOf('2.0.2');
+    held.shift()!();
+    await Bun.sleep(30);
+    expect([updates.snapshot().phase, updates.snapshot().version, state.prepared]).toEqual(['downloading', '2.0.1', []]);
+    updates.cancel();
+    // The other channel's answer stands, whatever the Release lookup left behind says after it.
+    s.offers.nightly = offerOf(nightly);
+    const changed = updates.setChannel('nightly', true);
+    await waitFor(() => held.length === 2);
+    held.pop()!();
+    expect(await changed).toMatchObject({ channel: 'nightly', phase: 'available', version: nightly });
+    held.shift()!();
+    await Bun.sleep(30);
+    expect(updates.snapshot()).toMatchObject({ channel: 'nightly', phase: 'available', version: nightly });
+    expect(() => updates.install('2.0.2')).toThrow('must match');
+    // A core that closes meanwhile downloads nothing either.
+    updates.install(nightly);
+    await waitFor(() => held.length === 1);
+    updates.close();
+    held.shift()!();
+    await Bun.sleep(30);
+    expect([state, s.operations()]).toEqual([{ stops: 0, launched: 0, prepared: [] }, []]);
+  } finally { control.hold = false; held.forEach(resolve => resolve()); await s.stop(); }
+});
+
+test('a moved server installs by itself the very Release its check accepted, and under policy check only the owner\'s click installs', async () => {
+  for (const policy of ['auto', 'check'] as const) {
+    const root = mkdtempSync(join(tmpdir(), 'boite-server-moved-direct-'));
+    const offers: Partial<Record<'stable' | 'nightly', ServerOffer | null>> = { stable: offerOf('2.0.1') };
+    const server = channelServer(root, offers);
+    const h = await server.start(join(root, 'data'), '2.1.0-nightly.20261201.1', { freshMs: 0 });
+    if (policy === 'check') spyOn(h.core.policy, 'update').mockReturnValue('check');
+    // A Release that would drop the channel comes out the moment the check ends: nobody accepted that one.
+    h.core.bus.onAny((name, payload) => { if (name === 'core.updateChanged' && (payload as ServerUpdateStatus).phase === 'available') offers.stable = offerOf('2.0.2', SCHEMA_VERSION, false); });
+    try {
+      h.core.serverUpdates.start();
+      if (policy === 'auto') {
+        await waitFor(() => server.state.stops === 1);
+        expect([server.asked, server.state.prepared]).toEqual([['stable'], ['2.0.1']]);
+      } else {
+        await waitFor(() => h.core.serverUpdates.snapshot().phase === 'available');
+        await Bun.sleep(50);
+        expect(h.core.serverUpdates.snapshot().pendingMove).toMatchObject({ install: 'held' });
+        expect(server.state).toEqual({ stops: 0, launched: 0, prepared: [] });
+        h.core.serverUpdates.install('2.0.1');
+        await waitFor(() => server.state.stops === 1);
+        expect(server.state.prepared).toEqual(['2.0.2']);
+      }
+    } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
 /** An exclusive lock per path within this process, standing for the kernel's `flock` the Linux platform takes. */
 function memoryLock(): FileLock {
   const held = new Set<string>();
@@ -822,6 +961,16 @@ function lowDisk(root: string, free: Record<string, number>, devices: Record<str
   return { disk, left };
 }
 
+/** A backup beside the installation, taken on `day` of January 2026 for `installation`, or by hand when null; `snapshot` false leaves out its data. */
+function olderBackup(root: string, c: string, installation: string | null, day: number, snapshot = true): string {
+  const path = join(root, `.boite-backup-${uuid(c)}`);
+  mkdirSync(path);
+  if (snapshot) mkdirSync(join(path, 'data'));
+  if (installation) writeFileSync(join(path, 'backup.json'), JSON.stringify({ installation, at: new Date(2026, 0, day).getTime() }));
+  utimesSync(path, new Date(2026, 0, day), new Date(2026, 0, day));
+  return path;
+}
+
 const APPLY_CASES = {
   installs: 'installs the complete bundle, checks the new process health and prunes only its own backups',
   fails: 'restores the previous binary, SQLite journal and pairing on a failed restart, on a disk left with only the spare room it checked',
@@ -830,19 +979,14 @@ const APPLY_CASES = {
 for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper ${APPLY_CASES[mode]}`, async () => {
   const fails = mode === 'fails';
   const f = await updateFixture();
-  // Two older snapshots of this installation: a successful update keeps the newest two in all.
-  const backup = (c: string, installation: string | null, day: number, snapshot = true) => {
-    const path = join(f.root, `.boite-backup-${uuid(c)}`);
-    mkdirSync(path);
-    if (snapshot) mkdirSync(join(path, 'data'));
-    if (installation) writeFileSync(join(path, 'backup.json'), JSON.stringify({ installation, at: new Date(2026, 0, day).getTime() }));
-    utimesSync(path, new Date(2026, 0, day), new Date(2026, 0, day));
-    return path;
-  };
-  const older = [backup('b', f.install, 1), backup('c', f.install, 2)];
+  // The two snapshots an earlier version kept for this installation: a successful update keeps only its own.
+  const older = [olderBackup(f.root, 'b', f.install, 1), olderBackup(f.root, 'c', f.install, 2)];
   // Newer backups another installation in the same folder made, and one the user made, are not this update's to prune;
-  // nor is the newest of this installation, whose snapshot a rollback used: it must not count as a kept one.
-  const foreign = [backup('d', join(f.root, 'other-install'), 3), backup('e', join(f.root, 'other-install'), 4), backup('f', null, 5), backup('9', f.install, 6, false)];
+  // nor is the newest of this installation, whose snapshot a rollback used: the next update's cleanup takes it.
+  const other = join(f.root, 'other-install');
+  const foreign = [olderBackup(f.root, 'd', other, 3), olderBackup(f.root, 'e', other, 4), olderBackup(f.root, 'f', null, 5), olderBackup(f.root, '9', f.install, 6, false)];
+  // Every older snapshot is still there when the new version is asked for its health.
+  const atHealth: boolean[] = [];
   writeFileSync(join(f.operation, 'admitted'), f.id);
   const spare = 1024;
   // A failed restart finds only the spare room the update checked: the snapshot took the rest.
@@ -850,7 +994,7 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
   try {
     const run = applyServerUpdate(f.file, f.platform, { pollMs: 5, healthTimeoutMs: 35,
       spareBytes: mode === 'full' ? Number.MAX_SAFE_INTEGER : fails ? spare : 0, disk: fails ? low.disk : undefined,
-      health: async () => fails ? null : { ok: true, version: '2.1.0', pid: 456 } });
+      health: async () => { atHealth.push(older.every(path => existsSync(join(path, 'data')))); return fails ? null : { ok: true, version: '2.1.0', pid: 456 }; } });
     if (mode === 'full') {
       expect(await thrown(run)).toThrow('Not enough disk space');
       // The core admitted the update and exits by itself; it is started again as it was.
@@ -858,6 +1002,7 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
       expect(existsSync(f.backup)).toBe(false);
       expect(readFileSync(join(f.install, 'boite-core'), 'utf8')).toBe('old executable');
       expect(f.result().error).toContain('Server update was not installed. Not enough disk space');
+      expect([...older, ...foreign].every(path => existsSync(path))).toBe(true);
     } else if (fails) {
       expect(await thrown(run)).toThrow('healthy');
       f.expectPrevious();
@@ -879,8 +1024,9 @@ for (const mode of ['installs', 'fails', 'full'] as const) test(`update helper $
       expect(existsSync(join(f.backup, 'data', 'agent-workspaces'))).toBe(false);
       expect(existsSync(join(f.backup, 'data.partial'))).toBe(false);
       expect(f.controls).toEqual(['stop', 'start']);
-      // The oldest snapshot of this installation goes; this one and the newest older one stay, and nobody else's is touched.
-      expect(older.map(path => existsSync(path))).toEqual([false, true]);
+      // Once the new version answered, the older snapshots of this installation go; this one stays, and nobody else's is touched.
+      expect(atHealth).toEqual([true]);
+      expect(older.map(path => existsSync(path))).toEqual([false, false]);
       expect(foreign.every(path => existsSync(path))).toBe(true);
       expect(JSON.parse(readFileSync(join(f.backup, 'backup.json'), 'utf8')).installation).toBe(f.install);
     }
@@ -1280,6 +1426,7 @@ const KILLED_AT = {
 for (const point of Object.keys(KILLED_AT) as (keyof typeof KILLED_AT)[]) test(`the recovery of a worker killed ${KILLED_AT[point]} restores the previous version and starts it`, async () => {
   const f = await updateFixture();
   const link = join(f.root, `.boite-recover-${f.id}`);
+  const older = [olderBackup(f.root, 'b', f.install, 1), olderBackup(f.root, 'c', f.install, 2)];
   try {
     writeFileSync(join(f.operation, 'admitted'), f.id);
     writeFileSync(link, 'recovery executable');
@@ -1322,25 +1469,34 @@ for (const point of Object.keys(KILLED_AT) as (keyof typeof KILLED_AT)[]) test(`
     expect(f.result().error).toBe('Server update failed; the previous version was restored. The update worker ended before it finished (oom-kill, killed, KILL)');
     // A snapshot cut short goes, and so does one that became the data again; one never used stays with the failure.
     expect(existsSync(f.backup)).toBe(point === 'switch');
+    // An update that did not land deletes no complete snapshot of an earlier one.
+    expect(older.map(path => existsSync(join(path, 'data')))).toEqual([true, true]);
     expect(existsSync(`${f.data}.rollback.json`)).toBe(false);
     expect(existsSync(f.operation)).toBe(false);
     expect(existsSync(link)).toBe(false);
   } finally { f.stop(); }
 });
 
-test('the recovery of a worker killed before it saw the new version healthy keeps that version', async () => {
+for (const lost of [false, true]) test(`the recovery of a worker killed before it saw the new version healthy keeps that version and ${lost ? 'the older backups when its own snapshot is gone' : 'its backup alone'}`, async () => {
   const f = await updateFixture();
+  const older = [olderBackup(f.root, 'b', f.install, 1), olderBackup(f.root, 'c', f.install, 2)];
+  const foreign = [olderBackup(f.root, 'd', join(f.root, 'other-install'), 3), olderBackup(f.root, 'f', null, 5)];
   try {
     writeFileSync(join(f.operation, 'admitted'), f.id);
     // A health check that never answers holds the worker where a kill would have cut it.
     const worker = applyServerUpdate(f.file, f.platform, { pollMs: 5, spareBytes: 0, health: () => new Promise(() => undefined) });
     await waitFor(() => f.state.pid === 456);
+    expect(older.every(path => existsSync(path))).toBe(true);
+    // Deleted by hand meanwhile, say: the older ones are then the only complete snapshots left.
+    if (lost) rmSync(join(f.backup, 'data'), { recursive: true });
     await recoverServerUpdate(f.file, f.platform, { pollMs: 5, healthTimeoutMs: 1000, health: async () => ({ ok: true, version: '2.1.0', pid: 456 }) });
     void worker;
     expect(readFileSync(join(f.install, 'boite-core'), 'utf8')).toBe('new executable');
     expect(f.result().error).toBeNull();
     expect(f.controls).toEqual(['stop', 'start']);
-    expect(existsSync(join(f.backup, 'data', 'journal.db'))).toBe(true);
+    expect(existsSync(join(f.backup, 'data', 'journal.db'))).toBe(!lost);
+    expect(older.map(path => existsSync(path))).toEqual([lost, lost]);
+    expect(foreign.every(path => existsSync(path))).toBe(true);
     expect(existsSync(f.operation)).toBe(false);
   } finally { f.stop(); }
 });

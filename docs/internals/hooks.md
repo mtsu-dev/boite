@@ -69,9 +69,9 @@ decision, else from stderr.
 
 Codex sends `hook/completed` with the run's status (`completed`, `failed`,
 `blocked`, `stopped`) and the hook's own feedback lines. When its process starts,
-Boite also asks `hooks/list`: an enabled hook Codex skips because nobody
-reviewed it, or because it changed since, counts as `skipped`, once per account
-and event.
+unless the conversation runs no hook, Boite also asks `hooks/list`: an enabled
+hook Codex skips because nobody reviewed it, or because it changed since,
+counts as `skipped`, once per account and event.
 
 Grok, pi and OpenCode run their hooks, but their protocols say nothing about a
 run. Settings shows their sources and whether each isolated account has them,

@@ -27,6 +27,9 @@ the agent. Check [your agent](#per-agent) before allowing unattended work.
   on a variable that may be empty. Auto does not show a card for them: the
   call is refused with Claude Code's reason, and the agent runs it in a safe
   form, here `"${DIR:?}"`. A hook of yours that asks still shows its card.
+- If your Claude Code settings list paths its sandbox must ask about
+  (`sandbox.filesystem.ask`), Boite shows no card for them. The path stays
+  closed and Claude is told so. Open it in your Claude Code settings.
 - No limits picks the agent's most permissive mode and also accepts every request
   that still reaches Boite, without a card. Your own hooks and plugin hooks
   still run.

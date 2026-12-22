@@ -73,8 +73,8 @@ lists the presets, the fields and what each provider honours.
 ## Native provider subagents
 
 Boite subagents replace the providers' own. Claude starts with its `Agent`,
-`Task` and `Workflow` tools disallowed, Codex with `features.multi_agent` and
-`features.multi_agent_v2` off, the shipped OpenCode descriptor denies its
+`Task` and `Workflow` tools disallowed, Codex with `agents.enabled` (0.145.0 and later),
+`features.multi_agent` and `features.multi_agent_v2` off, the shipped OpenCode descriptor denies its
 `task` permission, Antigravity from 1.4.2 starts with `invoke_subagent` in its
 `_meta.antigravity.disabledTools` (which also leaves out its browser subagent
 and keeps `/swarm` from adding workers), and Grok starts with `GROK_SUBAGENTS=0` and
