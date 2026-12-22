@@ -1,6 +1,6 @@
 //! The first exchange of a connection: who calls, and which core answers.
 
-use crate::{AGENT, DEVICE, ThreadId, Time, call::methods, none};
+use crate::{AGENT, DEVICE, SessionId, ThreadId, Time, call::methods, none};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -12,10 +12,28 @@ methods! {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub token: Option<String>,
+    /// What a pairing link holds, instead of a token.
+    #[serde(default, skip_serializing_if = "none")]
+    pub grant: Option<String>,
+    /// A secret of the client that comes with a grant: whoever repeats it is the same client, whose answer got lost.
+    #[serde(default, skip_serializing_if = "none")]
+    pub nonce: Option<String>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub device: Option<DeviceHello>,
     pub protocol_version: u32,
     pub client: Named,
+}
+
+/// A device that has a key of its own, Ed25519, rather than a token: it signs, and nothing it sends is worth stealing.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum DeviceHello {
+    /// Comes with a grant, which it signs.
+    Offer { public_key: String, name: String, sig: String },
+    /// Is known already. `id` is the SHA-256 of its key.
+    Proof { id: String, at: Time, nonce: String, sig: String },
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -34,6 +52,19 @@ pub struct Welcome {
     /// The conversation of an agent.
     #[serde(default, skip_serializing_if = "none")]
     pub thread_id: Option<ThreadId>,
+    /// What a grant became, for a client without a key of its own.
+    #[serde(default, skip_serializing_if = "none")]
+    pub session: Option<Credential>,
+    /// What a grant became, for a device with one: its id.
+    #[serde(default, skip_serializing_if = "none")]
+    pub device: Option<String>,
+}
+
+/// The token a client says hello with from now on. It is told once.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Credential {
+    pub id: SessionId,
+    pub token: String,
 }
 
 /// Who the core takes the client for.

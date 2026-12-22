@@ -1,7 +1,7 @@
 //! The files of the folder a conversation works in: listed, read and saved, and never one outside of it.
 
 use crate::{
-    App, Caller, edits,
+    App, edits,
     error::{Error, Result, refuse},
     find,
     router::{Ctx, Routes},
@@ -172,7 +172,7 @@ pub fn holds_logins(app: &App, folder: &Path) -> bool {
 
 /// Whether the caller may have a file. A paired device reads no login of the person, wherever a project was added.
 pub fn allowed(ctx: Ctx, path: &Path) -> Result<()> {
-    if ctx.caller == Caller::Device && logins(ctx.app).any(|login| real(path).starts_with(login)) {
+    if ctx.caller.is_guest() && logins(ctx.app).any(|login| real(path).starts_with(login)) {
         refuse!(
             "A paired device does not read {}: it may hold a login. Open it on the machine itself.",
             path.display()

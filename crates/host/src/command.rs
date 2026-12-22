@@ -8,7 +8,11 @@ use std::{
     process::{Output, Stdio},
     time::Duration,
 };
-use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    time::timeout,
+};
 
 /// How a command ended, and what it said.
 pub struct Finished {
@@ -51,17 +55,21 @@ pub async fn run(mut command: Command, input: &[u8], limit: Duration) -> Result<
     command.stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() });
     command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let (mut child, group) = Group::spawn(&mut command).with_context(|| format!("could not run {program}"))?;
-    let stdin = child.stdin.take();
+    let (mut out, mut err) = (child.stdout.take().expect("it is piped"), child.stderr.take().expect("it is piped"));
+    let (mut stdout, mut stderr, stdin) = (vec![], vec![], child.stdin.take());
     let feed = async move {
         // One that ends before it read everything says why itself.
         if let Some(mut stdin) = stdin {
             let _ = stdin.write_all(input).await;
         }
     };
-    let ended = timeout(limit, async { tokio::join!(feed, child.wait_with_output()).1 }).await;
-    let Ok(output) = ended else {
+    let work = async { tokio::join!(feed, child.wait(), out.read_to_end(&mut stdout), err.read_to_end(&mut stderr)) };
+    let Ok((_, status, out, err)) = timeout(limit, work).await else {
         group.end();
-        bail!("{program} was still running after {} s", limit.as_secs());
+        // One that waits for a person has said what for, at once.
+        let said = [stdout, stderr].map(|said| String::from_utf8_lossy(&said[..said.len().min(2048)]).into_owned());
+        bail!("{program} was still running after {} s. {}", limit.as_secs(), said.join("\n").trim());
     };
-    Ok(output?)
+    (out?, err?);
+    Ok(Output { status: status?, stdout, stderr })
 }

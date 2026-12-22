@@ -34,6 +34,14 @@ pub struct Problem {
     pub data: Option<Value>,
 }
 
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Problem {}
+
 /// `Problem::code`.
 pub mod code {
     pub const PARSE: i32 = -32700;

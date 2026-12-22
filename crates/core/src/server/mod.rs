@@ -2,24 +2,34 @@
 //! the few words a script or an installer needs.
 
 mod assets;
+mod reach;
 mod socket;
+mod strangers;
 
-use crate::{App, Caller, tickets, token};
+use crate::{
+    App, Caller,
+    devices::{self, Known},
+    error::{Error, Result as Answer},
+    settings::settings,
+    tickets, token,
+};
 use anyhow::{Context, Result, bail};
 use api::{
     PROTOCOL, Time,
-    core::{CoreInfo, Endpoint, Principal, Welcome},
+    core::{CoreInfo, DeviceHello, Endpoint, Hello, Principal, Welcome},
+    devices::Role,
 };
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use hyper::{
     Method, Request, Response, StatusCode,
     body::Incoming,
-    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN},
+    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue, ORIGIN},
     server::conn::http1,
     service::service_fn,
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
+use reach::Listening;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use std::{
@@ -27,20 +37,25 @@ use std::{
     env,
     fs::{self, File},
     io,
-    net::SocketAddr,
+    net::IpAddr,
     path::{Path, PathBuf},
     process,
     time::Duration,
 };
+use strangers::Strangers;
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::watch,
     time::timeout,
 };
 
+pub use reach::Reach;
+
 /// Where a core of this channel listens when nobody says: the first of these that is free.
 const PORTS: std::ops::RangeInclusive<u16> = 7347..=7356;
 pub(crate) const CHANNEL: &str = "dev";
+/// What this machine calls itself.
+pub(crate) const LOOPBACK: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
 pub type Body = UnsyncBoxBody<Bytes, io::Error>;
 
@@ -51,15 +66,9 @@ struct Server {
     /// What the other side of a connection is told of this core.
     info: CoreInfo,
     ui: PathBuf,
+    strangers: Strangers,
     /// Set once the core has to end.
     ending: watch::Sender<Option<Ending>>,
-}
-
-/// Whoever said who they are.
-struct Known {
-    caller: Caller,
-    /// The hash of the token that proves it.
-    key: String,
 }
 
 /// What ends with the core.
@@ -120,7 +129,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>) -> Result<()> {
             version: written.version,
             protocol_version: PROTOCOL,
             features: features(),
-            core_id: app.read(|view| view.document("journal")).map_err(crate::error::Error::into_anyhow)?,
+            core_id: app.keys.id.clone(),
             hostname: hostname(),
             os: env::consts::OS.into(),
             channel: CHANNEL.into(),
@@ -134,10 +143,15 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>) -> Result<()> {
         ui: env::var_os("BOITE_UI_DIR")
             .filter(|ui| !ui.is_empty())
             .map_or_else(|| program.with_file_name("ui"), PathBuf::from),
+        strangers: Strangers::new(),
         ending: watch::Sender::new(None),
     }));
     println!("boite-core ready http://{address}");
-    let ending = server.accept(listener).await;
+    let here = Listening::open(server, listener);
+    tokio::spawn(reach::follow(server));
+    let ending = server.ended().await;
+    // No door lets anybody in from here on.
+    server.ending.send_replace(Some(ending));
     app.hub.lock().close();
     if ending == Ending::All {
         crate::turns::abandon(app);
@@ -145,6 +159,7 @@ pub async fn run(dir: &Path, program: &Path, port: Option<u16>) -> Result<()> {
     }
     // Every connection holds on to this until it said goodbye.
     let _ = timeout(Duration::from_secs(1), server.ending.closed()).await;
+    drop(here);
     Ok(())
 }
 
@@ -160,6 +175,7 @@ fn features() -> Map<String, serde_json::Value> {
         "threadListPages",
         "attachmentUploads",
         "chunkedUploads",
+        "deviceKeys",
     ]
     .into_iter()
     .map(|name| (name.to_string(), true.into()))
@@ -181,7 +197,7 @@ async fn listen(port: Option<u16>, last: Option<u16>) -> Result<TcpListener> {
 }
 
 /// A file that only this user can read, written whole or not at all.
-fn write_private(path: &Path, content: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &Path, content: &[u8]) -> Result<()> {
     use std::io::Write;
     let draft = path.with_extension("new");
     let mut options = File::options();
@@ -198,38 +214,46 @@ pub fn hostname() -> String {
 }
 
 impl Server {
-    async fn accept(&'static self, listener: TcpListener) -> Ending {
+    async fn ended(&self) -> Ending {
         let mut ending = self.ending.subscribe();
-        loop {
-            tokio::select! {
-                Ok((stream, from)) = listener.accept() => drop(tokio::spawn(self.connect(stream, from))),
-                _ = ending.changed() => {}
-                () = told_to_end() => return Ending::Core,
-            }
-            if let Some(ending) = *ending.borrow_and_update() {
-                return ending;
-            }
+        tokio::select! {
+            Ok(ending) = ending.wait_for(Option::is_some) => ending.unwrap_or(Ending::All),
+            () = told_to_end() => Ending::Core,
         }
     }
 
-    async fn connect(&'static self, stream: TcpStream, from: SocketAddr) {
+    /// `closed` changes when the door this came through does.
+    async fn connect(&'static self, stream: TcpStream, from: IpAddr, mut closed: watch::Receiver<()>) {
         // Words of an answer are worth more at once than together.
         let _ = stream.set_nodelay(true);
-        let answer = service_fn(move |request| async move { Ok::<_, Infallible>(self.answer(request, from).await) });
+        let door = closed.clone();
+        let answer = service_fn(move |request| {
+            let door = door.clone();
+            async move { Ok::<_, Infallible>(self.answer(request, from, door).await) }
+        });
         let connection = http1::Builder::new().timer(TokioTimer::new()).serve_connection(TokioIo::new(stream), answer);
         // A client that goes away in the middle is no concern of ours.
-        let _ = connection.with_upgrades().await;
+        tokio::select! {
+            _ = connection.with_upgrades() => {}
+            _ = closed.changed() => {}
+        }
     }
 
-    async fn answer(&'static self, request: Request<Incoming>, from: SocketAddr) -> Response<Body> {
+    async fn answer(
+        &'static self,
+        request: Request<Incoming>,
+        from: IpAddr,
+        door: watch::Receiver<()>,
+    ) -> Response<Body> {
         match (request.method(), request.uri().path()) {
-            (_, "/rpc") => socket::upgrade(self, request, from.ip().is_loopback()),
+            (_, "/rpc") => socket::upgrade(self, request, from, door),
             (&Method::GET, "/health") => reply(
                 StatusCode::OK,
                 &json!({ "ok": true, "version": self.info.version, "pid": self.info.pid, "bundleHash": null }),
             ),
             (&Method::POST, path @ ("/shutdown" | "/shutdown-for-update" | "/shutdown-if-idle")) => {
-                self.end(path, request.headers())
+                let near = self.origin(request.headers(), from).is_none();
+                self.end(path, request.headers(), near)
             }
             (&Method::GET, path) if path.starts_with(tickets::ROUTE) => {
                 let answer = tickets::answer(self.app, &path[tickets::ROUTE.len()..], request.headers()).await;
@@ -240,10 +264,13 @@ impl Server {
         }
     }
 
-    fn end(&self, path: &str, headers: &HeaderMap) -> Response<Body> {
+    fn end(&self, path: &str, headers: &HeaderMap, near: bool) -> Response<Body> {
         let given = headers.get(AUTHORIZATION).and_then(|given| given.to_str().ok()?.strip_prefix("Bearer "));
-        if !given.is_some_and(|token| self.is_owner(token)) {
-            return reply(StatusCode::UNAUTHORIZED, &json!({ "error": "Only the owner can end the core." }));
+        if !near || !given.is_some_and(|token| self.is_owner(token)) {
+            return reply(
+                StatusCode::UNAUTHORIZED,
+                &json!({ "error": "Only the owner can end the core, and only from this machine." }),
+            );
         }
         let busy =
             || self.app.read(|view| crate::turns::schedule(view)).is_ok_and(|schedule| !schedule.running.is_empty());
@@ -260,6 +287,20 @@ impl Server {
             && token.bytes().zip(self.token.bytes()).fold(0, |wrong, (a, b)| wrong | (a ^ b)) == 0
     }
 
+    /// Where a request really comes from: `None` for this machine. What Tailscale or another program passes on
+    /// arrives from here as well, but asks for another host, or says from whom in the last word of a header.
+    fn origin(&self, headers: &HeaderMap, from: IpAddr) -> Option<IpAddr> {
+        let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        let host = text(HOST).unwrap_or_default();
+        let name = host.rsplit_once(':').filter(|(_, port)| !port.contains(']')).map_or(host, |(name, _)| name);
+        let passed = text(HeaderName::from_static("x-forwarded-for"));
+        match from.to_canonical() {
+            from if !from.is_loopback() => Some(from),
+            _ if LOOPBACK.contains(&name) && passed.is_none() => None,
+            from => Some(passed.and_then(|passed| passed.rsplit(',').next()?.trim().parse().ok()).unwrap_or(from)),
+        }
+    }
+
     /// Whether a page that opens a connection is ours: a browser says which site it is on. Programs say nothing.
     fn trusts(&self, headers: &HeaderMap) -> bool {
         let Some(origin) = headers.get(ORIGIN) else { return true };
@@ -267,28 +308,60 @@ impl Server {
         if ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"].contains(&origin) {
             return true;
         }
-        let name =
-            origin.strip_prefix("http://").and_then(|site| site.strip_suffix(&format!(":{}", self.info.endpoint.port)));
-        name.is_some_and(|name| ["127.0.0.1", "localhost", "[::1]"].contains(&name))
+        let reach = &self.app.reach;
+        let here = |name: &str| {
+            LOOPBACK.contains(&name)
+                || reach.has(name)
+                || reach.is_open() && name.eq_ignore_ascii_case(&self.info.hostname)
+        };
+        let port = format!(":{}", self.info.endpoint.port);
+        let name = origin.strip_prefix("http://").and_then(|site| site.strip_suffix(&port));
+        name.is_some_and(here)
+            || self.app.read(|view| settings(view)).is_ok_and(|settings| {
+                settings.public_url.is_some_and(|own| own.0 == origin)
+                    || settings.browser_origins.0.iter().any(|own| own.0 == origin)
+            })
     }
 
-    /// Who has this token, if it is worth anything.
-    fn whose(&self, token: &str) -> crate::error::Result<Option<Known>> {
-        let key = token::hash(token);
-        if self.is_owner(token) {
-            return Ok(Some(Known { caller: Caller::Owner, key }));
+    /// Who says hello, if they can prove it.
+    fn whose(&self, hello: &Hello) -> Answer<Known> {
+        match (&hello.grant, &hello.device, &hello.token) {
+            (Some(grant), ..) => devices::admit(self.app, grant, hello),
+            (_, Some(DeviceHello::Proof { id, at, nonce, sig }), _) => devices::with_key(self.app, id, *at, nonce, sig),
+            (_, _, Some(token)) => {
+                let key = token::hash(token);
+                match self.holder(&key)? {
+                    Some(Caller::Paired(id, _)) => devices::came(self.app, id),
+                    Some(caller) => Ok(Known::new(caller, key)),
+                    None => Err(Error::Unauthorized("This token is not one of this core.".into())),
+                }
+            }
+            _ => Err(Error::Invalid("hello takes a token, a grant or the signature of a device".into())),
         }
-        let agent = self.app.read(|view| view.one("SELECT id FROM runs WHERE token = ?1", [&key]))?;
-        Ok(agent.map(|thread| Known { caller: Caller::Agent(thread), key }))
+    }
+
+    /// Who is recognised by this [key](Known::key) at the moment.
+    fn holder(&self, key: &str) -> Answer<Option<Caller>> {
+        if key == token::hash(&self.token) {
+            return Ok(Some(Caller::Owner));
+        }
+        self.app.read(|view| {
+            let agent = view.one("SELECT id FROM runs WHERE token = ?1", [key])?;
+            Ok(agent.map(Caller::Agent).or(devices::holder(view, key)?))
+        })
     }
 
     fn welcome(&self, caller: Caller) -> Welcome {
         let (principal, thread_id) = match caller {
-            Caller::Core | Caller::Owner => (Principal::Owner, None),
-            Caller::Device => (Principal::Session, None),
+            Caller::Core | Caller::Owner | Caller::Paired(_, Role::Owner) => (Principal::Owner, None),
+            Caller::Paired(_, Role::Device) => (Principal::Session, None),
             Caller::Agent(thread) => (Principal::Agent, Some(thread)),
         };
-        Welcome { core: CoreInfo { now: Time::now(), ..self.info.clone() }, principal, thread_id }
+        let mut core = CoreInfo { now: Time::now(), ..self.info.clone() };
+        if let Some(address) = self.app.reach.address() {
+            core.endpoint.host = address.to_string();
+        }
+        Welcome { core, principal, thread_id, session: None, device: None }
     }
 }
 

@@ -50,7 +50,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("secrets.held", r#"{"held":[]}"#),
     ("secrets.pending", "[]"),
     ("sharedProjects.list", "[]"),
-    ("threads.focus", r#"{"ok":true}"#),
     ("threads.pullRequest", "null"),
     ("workflows.list", "[]"),
     ("workflows.templates.list", "[]"),

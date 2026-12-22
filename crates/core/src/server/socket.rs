@@ -1,24 +1,33 @@
 //! One connection of a client: its requests come in, their answers and the events go out.
 
-use super::{Body, Known, Server, reply};
+use super::{Body, Server, reply, strangers::Knock};
 use crate::{
     attachments,
-    error::{Error, Result, log},
+    devices::Known,
+    error::{Error, Result},
     hub::{Frame, Outgoing, To},
 };
-use api::{PROTOCOL, Request as Call, close, core::Hello};
+use api::{
+    PROTOCOL, Request as Call, close,
+    core::{Hello, Welcome},
+};
 use futures_util::{
     FutureExt, SinkExt, StreamExt,
     stream::{SplitSink, SplitStream},
 };
 use hyper::{Request, Response, StatusCode, body::Incoming};
 use serde_json::{json, value::RawValue};
-use std::time::Duration;
-use tokio::time::{Instant, sleep_until, timeout};
+use std::{net::IpAddr, time::Duration};
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep_until, timeout},
+};
 use yawc::{Frame as WebFrame, HttpStream, OpCode, Options, WebSocket, close::CloseCode};
 
 /// The largest message a client may send: a prompt with its images.
 const LARGEST: usize = 16 << 20;
+/// The same for a hello.
+const LARGEST_HELLO: usize = 64 << 10;
 /// How long a client has to say who it is.
 const HELLO: Duration = Duration::from_secs(5);
 /// How often a distant client is asked whether it still is there, and how long its silence may last.
@@ -28,7 +37,18 @@ const SILENCE: Duration = Duration::from_secs(75);
 type Sender = SplitSink<WebSocket<HttpStream>, WebFrame>;
 type Receiver = SplitStream<WebSocket<HttpStream>>;
 
-pub fn upgrade(server: &'static Server, mut request: Request<Incoming>, near: bool) -> Response<Body> {
+pub fn upgrade(
+    server: &'static Server,
+    mut request: Request<Incoming>,
+    from: IpAddr,
+    door: watch::Receiver<()>,
+) -> Response<Body> {
+    let distant = server.origin(request.headers(), from);
+    let knock = distant.and_then(|from| server.strangers.knock(from));
+    let near = distant.is_none();
+    if knock.is_none() && !near {
+        return reply(StatusCode::TOO_MANY_REQUESTS, &json!({ "error": "Too many attempts. Try again in a minute." }));
+    }
     let options = Options::default().with_limits(LARGEST, LARGEST);
     // Compressing costs more than sending when the other side is on this machine.
     let options = if near { options.without_compression() } else { options.with_low_latency_compression() };
@@ -41,7 +61,7 @@ pub fn upgrade(server: &'static Server, mut request: Request<Incoming>, near: bo
                 if !trusted {
                     end(&mut to, close::BAD_ORIGIN, "This page is not Boite's.").await;
                 } else {
-                    converse(server, to, from, near).await;
+                    converse(server, to, from, knock, door).await;
                 }
             });
             response.map(|_| Body::default())
@@ -50,22 +70,44 @@ pub fn upgrade(server: &'static Server, mut request: Request<Incoming>, near: bo
     }
 }
 
-async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, near: bool) {
+/// `knock` is `None` for a client on this machine.
+async fn converse(
+    server: &'static Server,
+    mut to: Sender,
+    mut from: Receiver,
+    knock: Option<Knock>,
+    mut door: watch::Receiver<()>,
+) {
+    let near = knock.is_none();
     let greeting = timeout(HELLO, from.next()).await.ok().flatten();
-    let (id, Known { caller, key, .. }, program) = match greeting.map(|frame| greet(server, &frame)) {
+    let (id, Known { caller, key, token, device }, program) = match greeting.map(|frame| greet(server, &frame)) {
         Some(Ok(greeted)) => greeted,
-        Some(Err((code, reason))) => return end(&mut to, code, reason).await,
-        None => return end(&mut to, close::UNAUTHORIZED, "The first message has to be hello.").await,
+        refused => {
+            if let Some(knock) = &knock {
+                knock.refused().await;
+            }
+            let (code, answer) = refused.and_then(Result::err).unwrap_or((close::UNAUTHORIZED, None));
+            if let Some(answer) = answer {
+                let _ = to.send(text(answer)).await;
+            }
+            return end(&mut to, code, "The first message has to be a hello this core accepts.").await;
+        }
     };
-    let (client, outgoing) = {
+    drop(knock);
+    let (client, outgoing, answer) = {
         let mut hub = server.app.hub.lock();
-        let (client, outgoing) = hub.join(caller, key);
+        let (client, outgoing) = hub.join(caller, key.clone());
         if program == "shell" {
             hub.is_desktop(client, near);
         }
-        hub.send(To::Client(client), Frame::answer(&id, &Ok(server.welcome(caller))));
-        (client, outgoing)
+        (client, outgoing, hub.reserve(client))
     };
+    // It could have been sent away between its hello and its place among the clients.
+    if !server.holder(&key).is_ok_and(|holder| holder == Some(caller)) {
+        server.app.hub.lock().leave(client);
+        return end(&mut to, close::UNAUTHORIZED, "This client was sent away.").await;
+    }
+    answer.fill(Frame::answer(&id, &Ok(Welcome { session: token, device, ..server.welcome(caller) })));
     let ending = server.ending.subscribe();
     let mut sending = tokio::spawn(async move {
         send(to, outgoing, near).await;
@@ -75,6 +117,7 @@ async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, n
         let frame = tokio::select! {
             frame = timeout(if near { Duration::MAX } else { SILENCE }, from.next()) => frame.ok().flatten(),
             _ = &mut sending => None,
+            _ = door.changed() => None,
         };
         // Whoever was sent away asks for nothing more, even if their connection still closes.
         let Some(frame) = frame.filter(|_| server.app.hub.lock().knows(client)) else { break };
@@ -95,24 +138,31 @@ async fn converse(server: &'static Server, mut to: Sender, mut from: Receiver, n
     }
     server.app.hub.lock().leave(client);
     attachments::forget(server.app, client);
+    server.app.news.notify_one();
 }
 
 /// Who a client is, from the first thing it says. Also gives the id its answer carries, and the name of its program.
-fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, String), (u16, &'static str)> {
-    let unknown = (close::UNAUTHORIZED, "The first message has to be hello.");
-    let call = serde_json::from_slice::<Call>(frame.payload()).map_err(|_| unknown)?;
-    let (Some(id), "hello", Some(params)) = (call.id, &*call.method, call.params) else { return Err(unknown) };
-    let hello = serde_json::from_str::<Hello>(params.get()).map_err(|_| unknown)?;
+/// One that is refused is told why before the connection closes: a device decides from it whether to try again.
+fn greet(server: &Server, frame: &WebFrame) -> Result<(Box<RawValue>, Known, String), (u16, Option<Frame>)> {
+    let unknown = (close::UNAUTHORIZED, None);
+    let hello = Some(frame.payload()).filter(|hello| hello.len() <= LARGEST_HELLO);
+    let call = hello.and_then(|hello| serde_json::from_slice::<Call>(hello).ok());
+    let Some(Call { id: Some(id), params, .. }) = call.filter(|call| call.method == "hello") else {
+        return Err(unknown);
+    };
+    let refused = |code, error| Err((code, Some(Frame::answer(&id, &Err::<(), _>(error)))));
+    let hello = match serde_json::from_str::<Hello>(params.map_or("null", RawValue::get)) {
+        Ok(hello) => hello,
+        Err(error) => return refused(close::UNAUTHORIZED, Error::Invalid(format!("hello: {error}"))),
+    };
     if hello.protocol_version != PROTOCOL {
-        return Err((close::PROTOCOL_MISMATCH, "This client and this core are too far apart. Update the older one."));
+        let apart = Error::Invalid("This client and this core are too far apart. Update the older one.".into());
+        return refused(close::PROTOCOL_MISMATCH, apart);
     }
-    let known = hello.token.and_then(|token| {
-        server.whose(&token).unwrap_or_else(|error| {
-            log!("hello: {error:?}");
-            None
-        })
-    });
-    Ok((id, known.ok_or((close::UNAUTHORIZED, "This token is not one of this core."))?, hello.client.name))
+    match server.whose(&hello) {
+        Ok(known) => Ok((id, known, hello.client.name)),
+        Err(error) => refused(close::UNAUTHORIZED, error),
+    }
 }
 
 /// Sends what the hub has for a client: all that is ready at once, then a flush.

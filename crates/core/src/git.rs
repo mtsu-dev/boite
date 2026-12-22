@@ -248,7 +248,7 @@ async fn diff(ctx: Ctx, asked: DiffParams) -> Result<GitDiff> {
     if revision.starts_with('-') || revision.contains(|letter: char| letter.is_whitespace() || letter == ':') {
         refuse!("{revision} is not a revision.");
     }
-    if revision != "HEAD" && matches!(ctx.caller, Caller::Device | Caller::Agent(_)) {
+    if revision != "HEAD" && (ctx.caller.is_guest() || matches!(ctx.caller, Caller::Agent(_))) {
         refuse!("Only the owner compares with another revision than HEAD.");
     }
     let cwd = files::folder(ctx.app, asked.thread_id).await?;

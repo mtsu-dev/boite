@@ -139,6 +139,22 @@ CREATE TABLE terminals (
 );
 CREATE INDEX terminals_thread ON terminals (thread);
 
+-- The devices that were let in: `devices.rs`.
+CREATE TABLE sessions (
+  id   TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  key  TEXT AS (data ->> 'key')
+);
+CREATE UNIQUE INDEX sessions_key ON sessions (key);
+
+-- What the devices have yet to be notified of. It stays while the person has that conversation before their eyes.
+CREATE TABLE news (
+  seq    INTEGER PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT    AS (data ->> 'threadId'),
+  at     INTEGER AS (data ->> 'at')
+);
+
 -- What the core has to tell an agent. A row leaves with the change that hands it over.
 CREATE TABLE commands (
   seq    INTEGER PRIMARY KEY,

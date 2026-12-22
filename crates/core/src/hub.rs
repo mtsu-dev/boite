@@ -5,7 +5,7 @@
 
 use crate::{Caller, error::Error};
 use api::{
-    Audience, Callers, Event, MessageId, ThreadId, close,
+    Audience, Callers, Event, MessageId, ThreadId, Time, close,
     messages::{Part, Text, Thinking, Tool},
     threads::{Load, Progress},
 };
@@ -54,6 +54,8 @@ struct Client {
     desktop: Option<bool>,
     outbox: Outbox,
     watched: HashSet<Audience>,
+    /// The conversation a person has before their eyes there, and until when that is believed.
+    look: Option<(ThreadId, Time)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -112,7 +114,7 @@ impl State {
         self.joined += 1;
         self.stirred.notify_one();
         let outbox = Outbox { items, waiting: waiting.clone() };
-        self.clients.insert(self.joined, Client { caller, key, desktop: None, outbox, watched });
+        self.clients.insert(self.joined, Client { caller, key, desktop: None, outbox, watched, look: None });
         (self.joined, Outgoing { items: rest, slot: None, waiting, end: (close::ENDING, "Boite is closing.") })
     }
 
@@ -167,6 +169,21 @@ impl State {
     pub fn is_watched(&self, what: Audience) -> bool {
         let person = |client: &&Client| !matches!(client.caller, Caller::Agent(_));
         self.clients.values().filter(person).any(|client| client.watched.contains(&what))
+    }
+
+    pub fn look(&mut self, client: ClientId, look: Option<(ThreadId, Time)>) {
+        if let Some(client) = self.clients.get_mut(&client) {
+            client.look = look;
+        }
+    }
+
+    /// Who has a conversation before their eyes, and until when.
+    pub fn looking(&self, thread: ThreadId) -> impl Iterator<Item = (Caller, Time)> {
+        let now = Time::now();
+        let looks = self.clients.values().filter_map(|client| Some((client.caller, client.look?)));
+        looks
+            .filter(move |(_, (what, until))| *what == thread && *until > now)
+            .map(|(caller, (_, until))| (caller, until))
     }
 }
 

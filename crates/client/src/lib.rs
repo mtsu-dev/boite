@@ -6,7 +6,7 @@
 //! while let Some(event) = events.next().await {}
 //! ```
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use api::{
     Event, Incoming, Method, PROTOCOL, Problem, Request, code,
     core::{Greet, Hello, Named, Welcome},
@@ -57,6 +57,17 @@ pub struct Told {
 impl Client {
     /// Opens a connection to the core at `url`, such as `http://127.0.0.1:7337`.
     pub async fn connect(url: &str, token: &str, name: &str) -> Result<(Self, Welcome, Events)> {
+        let named = Named { name: name.into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
+        let token = Some(token.into());
+        Self::open(
+            url,
+            &Hello { token, grant: None, nonce: None, device: None, protocol_version: PROTOCOL, client: named },
+        )
+        .await
+    }
+
+    /// The same for whoever has something else to show than a token. A core that says no answers with a [`Problem`].
+    pub async fn open(url: &str, hello: &Hello) -> Result<(Self, Welcome, Events)> {
         let host = url
             .trim_end_matches('/')
             .strip_prefix("http://")
@@ -91,12 +102,7 @@ impl Client {
         });
 
         let client = Self { frames, waiting };
-        let named = Named { name: name.into(), version: env!("CARGO_PKG_VERSION").into(), device: None };
-        let hello = Hello { token: Some(token.into()), protocol_version: PROTOCOL, client: named };
-        let welcome = client.call::<Greet>(&hello).await.map_err(|problem| match problem.code {
-            code::UNAVAILABLE => anyhow!("the core at {url} refused this token"),
-            _ => anyhow!(problem.message),
-        })?;
+        let welcome = client.call::<Greet>(hello).await?;
         Ok((client, welcome, Events(told)))
     }
 

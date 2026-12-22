@@ -12,6 +12,7 @@ mod asks;
 mod attachments;
 mod background;
 mod checkpoints;
+mod devices;
 mod disk;
 mod edits;
 mod errand;
@@ -22,10 +23,12 @@ mod git;
 pub mod guide;
 mod hub;
 mod icons;
+mod keys;
 mod limits;
 mod messages;
 mod projects;
 mod providers;
+mod push;
 mod resources;
 mod router;
 mod search;
@@ -43,16 +46,20 @@ mod tickets;
 mod timers;
 mod token;
 mod turns;
+mod web;
 mod worktrees;
 
 use accounts::logins::Logins;
-use api::{Callers, ThreadId, git::GitStatus};
+use api::{Callers, SessionId, ThreadId, devices::Role, git::GitStatus};
+use devices::Door;
 use find::Names;
 use host::Host;
 use hub::Hub;
+use keys::Keys;
 use parking_lot::Mutex;
 use providers::Providers;
 use router::Routes;
+use server::Reach;
 use settings::experiments::Desktop;
 use shared::{Shared, Turnstile};
 use std::{
@@ -74,7 +81,10 @@ pub struct App {
     /// Where it listens, for the agents of this machine.
     url: String,
     store: Store,
+    keys: Keys,
     hub: Hub,
+    door: Mutex<Door>,
+    reach: Reach,
     host: Host,
     routes: Routes,
     providers: Providers,
@@ -89,6 +99,8 @@ pub struct App {
     repositories: Turnstile,
     /// Rung when a [timer](timers) is set.
     timers: Notify,
+    /// Rung when there is something to [notify](push) of, or fewer eyes on a conversation.
+    news: Notify,
     terminals: terminals::Terminals,
     /// Files that are still coming, by the id of their upload.
     incoming: Mutex<HashMap<String, attachments::Incoming>>,
@@ -104,7 +116,10 @@ impl App {
             program: program.into(),
             url,
             store,
+            keys: Keys::load(dir)?,
             hub: Hub::default(),
+            door: Mutex::default(),
+            reach: Reach::default(),
             host,
             routes: routes(),
             providers: Providers::default(),
@@ -116,6 +131,7 @@ impl App {
             names: Shared::default(),
             repositories: Turnstile::default(),
             timers: Notify::new(),
+            news: Notify::new(),
             terminals: terminals::Terminals::default(),
             incoming: Mutex::default(),
         }));
@@ -124,6 +140,7 @@ impl App {
         let survivors = terminals::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         turns::recover(app, survivors).map_err(error::Error::into_anyhow)?;
         resources::start(app);
+        push::start(app);
         timers::start(app).map_err(error::Error::into_anyhow)?;
         Ok(app)
     }
@@ -136,12 +153,15 @@ fn routes() -> Routes {
     agent::routes(&mut routes);
     asks::routes(&mut routes);
     attachments::routes(&mut routes);
+    devices::routes(&mut routes);
+    devices::tailscale::routes(&mut routes);
     files::routes(&mut routes);
     git::routes(&mut routes);
     limits::routes(&mut routes);
     messages::routes(&mut routes);
     projects::routes(&mut routes);
     providers::routes(&mut routes);
+    push::routes(&mut routes);
     resources::routes(&mut routes);
     search::routes(&mut routes);
     settings::routes(&mut routes);
@@ -160,8 +180,8 @@ pub enum Caller {
     Core,
     /// Whoever holds the owner's token.
     Owner,
-    /// A phone or a browser the owner paired.
-    Device,
+    /// A device the owner let in: a phone, a browser, or another computer that may do all the owner may.
+    Paired(SessionId, Role),
     /// The agent of a conversation.
     Agent(ThreadId),
 }
@@ -169,9 +189,14 @@ pub enum Caller {
 impl Caller {
     fn may(self, callers: Callers) -> bool {
         match self {
-            Self::Core | Self::Owner => true,
-            Self::Device => callers & api::DEVICE != 0,
+            Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
+            Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
             Self::Agent(_) => callers & api::AGENT != 0,
         }
+    }
+
+    /// Whether it is a device that may do less than the owner.
+    fn is_guest(self) -> bool {
+        matches!(self, Self::Paired(_, Role::Device))
     }
 }

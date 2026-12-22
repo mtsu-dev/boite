@@ -99,6 +99,8 @@ ids! {
     RequestId = "req_";
     /// Something an agent asks a person.
     QuestionId = "qst_";
+    /// A device that was let in.
+    SessionId = "ses_";
 }
 
 #[cfg(test)]

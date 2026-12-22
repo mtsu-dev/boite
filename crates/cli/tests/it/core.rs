@@ -235,16 +235,17 @@ impl Drop for Core {
     }
 }
 
-fn shut_down(url: &str, token: &str) -> bool {
+pub fn shut_down(url: &str, token: &str) -> bool {
     let Ok(mut stream) = TcpStream::connect(url.trim_start_matches("http://")) else { return false };
-    let request =
-        format!("POST /shutdown HTTP/1.1\r\nHost: boite\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n");
+    let request = format!(
+        "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\n\r\n"
+    );
     let mut answer = [0; 12];
     stream.write_all(request.as_bytes()).is_ok() && stream.read_exact(&mut answer).is_ok() && answer.ends_with(b"202")
 }
 
 /// Keeps what the core said for `scripts/port/wire.ts`, which holds it against the contract.
-fn record(kind: &str, name: &str, said: &str) {
+pub fn record(kind: &str, name: &str, said: &str) {
     if let Some(file) = std::env::var_os("BOITE_WIRE") {
         let mut file = fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
         file.write_all(format!("{kind}\t{name}\t{said}\n").as_bytes()).unwrap();

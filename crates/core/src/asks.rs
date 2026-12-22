@@ -3,6 +3,7 @@
 use crate::{
     error::{Result, refuse},
     messages::{self, Place},
+    push,
     router::Routes,
     store::{Db, Row, Tx},
     threads, turns,
@@ -102,6 +103,7 @@ pub fn open(
             let asked =
                 Permission { id, thread_id, turn_id, tool_name: tool_name.clone(), input, description, created_at };
             tx.emit(&Requested(asked.clone()));
+            push::permission(tx, &asked)?;
             tx.put(&Held { asked, ask, place })?;
             Part::Permission { request_id: id, tool_name, decision: None, unanswered: None }
         }
@@ -110,6 +112,7 @@ pub fn open(
             let asked =
                 Question { id, thread_id, turn_id, text, options, allow_text, multiple, r#async: None, created_at };
             tx.emit(&Asked(asked.clone()));
+            push::question(tx, &asked)?;
             tx.put(&Held { asked: asked.clone(), ask, place })?;
             let Question { text, options, .. } = asked;
             Part::Question { question_id: id, text, options, allow_text, multiple, answer: None, r#async: None }
@@ -207,6 +210,7 @@ fn ask(tx: &mut Tx, asked: AskParams) -> Result<AskAnswer> {
     let question =
         Question { id, thread_id, turn_id, text, options, allow_text: true, multiple, r#async, created_at: tx.now };
     tx.emit(&Asked(question.clone()));
+    push::question(tx, &question)?;
     tx.put(&Held { asked: question, ask: String::new(), place })?;
     threads::count_asks(tx, thread_id)?;
     Ok(AskAnswer { question_id: id })

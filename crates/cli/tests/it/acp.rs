@@ -121,10 +121,12 @@ async fn update(core: &Core, thread: ThreadId, what: Value) {
     core.call::<threads::Update>(serde_json::from_value(params).unwrap()).await;
 }
 
+const SHELL: &str = "bash|shell";
+
 /// It thinks, speaks, calls and speaks again.
-async fn answers(program: &str, shell: &'static str) {
+async fn answers(program: &str) {
     let input = json!({ "command": "echo out", "description": "Say out" });
-    let first = vec![Say::Think("let me see"), Say::Text("I look. "), call(shell, input)];
+    let first = vec![Say::Think("let me see"), Say::Text("I look. "), call(SHELL, input)];
     let Some(scene) = Scene::open(program, [first, vec![Say::Text("All good.")]]).await else { return };
     let mut core = scene.core().await;
     let thread = scene.thread(&core).await;
@@ -156,19 +158,20 @@ async fn answers(program: &str, shell: &'static str) {
 
 #[tokio::test]
 async fn opencode_answers_with_a_call() {
-    answers("opencode", "bash").await;
+    answers("opencode").await;
 }
 
 #[tokio::test]
 async fn opencode_2_answers_with_a_call() {
-    answers("opencode2", "shell").await;
+    answers("opencode2").await;
 }
 
 #[tokio::test]
 async fn an_edit_shows_its_diff_and_a_refused_call_does_not_run() {
-    let edit = json!({ "filePath": "notes.md", "oldString": "two", "newString": "three" });
+    // Version 2 says `path`.
+    let edit = json!({ "filePath": "notes.md", "path": "notes.md", "oldString": "two", "newString": "three" });
     let shell = json!({ "command": "touch ran", "description": "Leave a trace" });
-    let Some(scene) = Scene::open("opencode", [vec![call("edit", edit)], vec![call("bash", shell)]]).await else {
+    let Some(scene) = Scene::open("opencode", [vec![call("edit", edit)], vec![call(SHELL, shell)]]).await else {
         return;
     };
     let mut core = scene.core().await;
@@ -176,7 +179,8 @@ async fn an_edit_shows_its_diff_and_a_refused_call_does_not_run() {
 
     let turn = core.prompt(thread, "hello").await;
     decide(&mut core, Decision::Deny).await;
-    assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
+    // The refusal ends the turn of version 2.
+    assert!(matches!(core.finished(turn.id).await.status, TurnStatus::Done | TurnStatus::Stopped));
     let said = parts(&core, thread).await;
     let [edited, refused] = calls(&said)[..] else { panic!("{said:?}") };
     let diff = edited.documents.iter().find_map(|document| match document {
@@ -232,7 +236,7 @@ async fn opencode_2_is_stopped_as_well() {
 async fn a_turn_goes_on_when_the_core_crashes() {
     let input = json!({ "command": "echo out", "description": "Say out" });
     let slow = vec![Say::Text("one two "), Say::Wait(Duration::from_secs(3)), Say::Text("three")];
-    let Some(scene) = Scene::open("opencode", [vec![Say::Text("I look. "), call("bash", input)], slow]).await else {
+    let Some(scene) = Scene::open("opencode", [vec![Say::Text("I look. "), call(SHELL, input)], slow]).await else {
         return;
     };
     let mut core = scene.core().await;

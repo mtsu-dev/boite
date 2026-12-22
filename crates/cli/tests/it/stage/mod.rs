@@ -33,7 +33,8 @@ use tokio::{net::TcpListener, task::JoinHandle, time::sleep};
 pub enum Say {
     Think(&'static str),
     Text(&'static str),
-    /// Calls a tool of the agent, whose result comes with the next request.
+    /// Calls a tool of the agent, whose result comes with the next request. Of `bash|shell`, the one it has: programs
+    /// rename their tools from one version to the next.
     Call(&'static str, Value),
     /// Says nothing for a while.
     Wait(Duration),
@@ -158,8 +159,12 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
         }
         return Ok(response);
     }
+    let line = line.into_iter().map(|say| match say {
+        Say::Call(names, input) => Say::Call(offered(&request, names), input),
+        say => say,
+    });
     let mut pieces = Pieces::default();
-    answer(&request, &line, &mut pieces);
+    answer(&request, &line.collect::<Line>(), &mut pieces);
     let pieces = stream::unfold(pieces.said.into_iter(), async |mut pieces| {
         let (pause, piece) = pieces.next()?;
         sleep(pause).await;
@@ -167,6 +172,12 @@ async fn answer(play: Arc<Mutex<Play>>, request: Request<Incoming>) -> Result<Re
     });
     let body = Either::Right(StreamBody::new(Box::pin(pieces) as BoxStream<_>));
     Ok(Response::builder().header(CONTENT_TYPE, "text/event-stream").body(body).unwrap())
+}
+
+fn offered(request: &Value, names: &'static str) -> &'static str {
+    let tools = || request["tools"].as_array().into_iter().flatten();
+    let has = |name: &str| tools().any(|tool| tool["name"] == name || tool["function"]["name"] == name);
+    names.split('|').find(|name| has(name)).unwrap_or(names)
 }
 
 fn whole(status: u16, text: String) -> Response<Body> {

@@ -9,6 +9,6 @@ pub fn new() -> String {
 
 /// What stands for a token wherever it is kept or compared. How long a comparison of hashes takes says nothing of the
 /// token.
-pub fn hash(token: &str) -> String {
+pub fn hash(token: impl AsRef<[u8]>) -> String {
     Sha256::digest(token).iter().map(|byte| format!("{byte:02x}")).collect()
 }

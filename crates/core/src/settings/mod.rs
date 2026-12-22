@@ -71,7 +71,7 @@ pub fn settings(db: &Db) -> Result<Settings> {
     }
 }
 
-fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
+pub fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
     if let Some((name, _)) = change.iter().find(|(name, value)| !experiments::runs(name) && **value == json!(true)) {
         refuse!("{name} is an experiment, which this build of Boite does not have.");
     }
@@ -104,6 +104,7 @@ fn set(tx: &mut Tx, mut change: Map<String, Value>) -> Result<Settings> {
         turns::forget_limits(tx)?;
     }
     tx.emit(&Updated(settings.clone()));
+    tx.then(|app| app.reach.asked.notify_one());
     threads::tidy(tx)?;
     Ok(settings)
 }

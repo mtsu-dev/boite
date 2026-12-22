@@ -70,6 +70,26 @@ An event names its `Audience`: everybody, those who have a conversation open,
 those who watch one thing. The same value is the key a client watches
 (`Tx::watch`), so a new kind of audience is one variant and no new list.
 
+## The door
+
+The core always listens on this machine. While `listenOnLan` asks for it, each
+address of the network has a listener of its own (`server/reach.rs`), and
+closing one ends the connections that came through it.
+
+- The owner's token is in `core.json`, the keys of the core in `keys.json`.
+  The journal has neither: of a token it keeps the hash.
+- A link lets one device in, once, within ten minutes. The device is a row of
+  `sessions` from then on (`devices.rs`), and removing the row ends its
+  connections.
+- What ends a caller takes its row away first, then dismisses its key in the
+  hub. A connection that was just made looks for the row again, so neither
+  order lets one through.
+- Whoever comes from elsewhere and cannot say who they are waits longer each
+  time, then is refused (`server/strangers.rs`).
+
+The other way, `web.rs` alone asks something of the internet. The tests stand
+in for all of it (`BOITE_WEB`).
+
 ## The journal
 
 One SQLite file, one writer, a few readers. A record is a row with its `id` and

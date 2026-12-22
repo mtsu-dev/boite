@@ -6,7 +6,7 @@
 //! What can go on later is told to [`resume`].
 
 use super::{active, compact, new_turn, pump, resume};
-use crate::{accounts::set_status, asks, checkpoints, error::Result, messages, store::Tx};
+use crate::{accounts::set_status, asks, checkpoints, error::Result, messages, push, store::Tx};
 use agents::{Failure, Outcome};
 use api::{
     Audience, TurnId,
@@ -99,6 +99,7 @@ fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> 
         turn.error = error;
         turn.queue_hold = None;
     })?;
+    push::finished(tx, &turn)?;
     tx.emit(&Finished(turn));
 
     let rest = active(tx, thread)?;

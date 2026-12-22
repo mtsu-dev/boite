@@ -17,6 +17,8 @@ pub enum Error {
     Unknown(String),
     /// Someone else may do it, this caller may not.
     Unauthorized(String),
+    /// A device that was let in once and is not any more, with our signature for it to believe that.
+    Removed(Value),
     /// The parameters make no sense. Names the field and what it should have been.
     Invalid(String),
     /// Not now: something this needs is away.
@@ -51,6 +53,10 @@ impl Error {
             Self::NotFound(message) => (code::NOT_FOUND, message.as_str()),
             Self::Unknown(message) => (code::UNKNOWN_METHOD, message.as_str()),
             Self::Unauthorized(message) => (code::UNAUTHORIZED, message.as_str()),
+            Self::Removed(proof) => {
+                let message = "This device was removed. Pair it again.".into();
+                return Problem { code: code::UNAUTHORIZED, message, data: Some(proof.clone()) };
+            }
             Self::Invalid(message) => (code::INVALID_PARAMS, message.as_str()),
             Self::Unavailable(message) => (code::UNAVAILABLE, message.as_str()),
             Self::Internal(_) => (code::INTERNAL, "Something went wrong. Try again."),

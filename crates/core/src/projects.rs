@@ -1,7 +1,7 @@
 //! Projects: the folders Boite works in, and the groups the person puts them in.
 
 use crate::{
-    App, Caller,
+    App,
     error::{Error, Result, log, refuse},
     files, find, icons,
     router::{Ctx, Routes},
@@ -214,7 +214,7 @@ fn away(path: &str) -> String {
 /// A folder is one project however many times it is added.
 fn add(ctx: Ctx, AddParams { path, name }: AddParams) -> Result<Project> {
     let folder = folder(&path)?;
-    if ctx.caller == Caller::Device && files::holds_logins(ctx.app, &folder) {
+    if ctx.caller.is_guest() && files::holds_logins(ctx.app, &folder) {
         return Err(unfit(&folder, "device-kept", "holds logins of this machine: add it on the machine itself"));
     }
     let name = name.map(|name| named(&name, LONGEST_NAME)).transpose()?;
