@@ -1,0 +1,151 @@
+//! What Codex counts and offers: tokens, the plan's limits, models and skills. And what its failures call for.
+
+use super::{Asked, Codex, text};
+use crate::{Event, Failure, Out, Outcome};
+use api::{
+    Time,
+    accounts::{Limits, Window},
+    providers::{Choice, Efforts, Model},
+    threads,
+    turns::Usage,
+};
+use serde_json::{Value, json};
+use std::array::from_fn;
+
+/// Tokens as Codex counts them: the input, what of it the cache had, what of it the cache took, and the output.
+pub(super) type Counts = [u64; 4];
+
+fn counts(usage: &Value) -> Counts {
+    ["inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "outputTokens"]
+        .map(|key| usage[key].as_u64().unwrap_or_default())
+}
+
+impl Codex {
+    /// Codex tells what the conversation used and what its last request did, sometimes twice.
+    pub(super) fn usage(&mut self, usage: &Value, is_current: bool, out: &mut Out) {
+        let (total, last) = (counts(&usage["total"]), counts(&usage["last"]));
+        let before = self.total.replace(total).filter(|before| before.iter().zip(&total).all(|(old, new)| old <= new));
+        let grown = before.map_or(last, |before| from_fn(|kind| total[kind] - before[kind]));
+        if is_current {
+            self.turn.used = from_fn(|kind| self.turn.used[kind] + grown[kind]);
+            let [input, read, written, output_tokens] = self.turn.used;
+            out.event(Event::Usage(Usage {
+                input_tokens: input.saturating_sub(read + written),
+                output_tokens,
+                cache_read_tokens: read,
+                cache_write_tokens: written,
+                cost_usd_equivalent: None,
+            }));
+        }
+        // The requests that write a summary do not show what the window will hold. The recount after them, which counts
+        // no request, does.
+        let tokens = usage["last"]["totalTokens"].as_u64().unwrap_or_default();
+        if tokens > 0 && (self.turn.compacting.is_none() || last == Counts::default()) {
+            self.context = tokens;
+            out.event(Event::Context { tokens, window: usage["modelContextWindow"].as_u64() });
+        }
+    }
+
+    /// Codex leaves out the windows that did not change.
+    pub(super) fn limits(&mut self, seen: &Value, out: &mut Out) {
+        // Some models have a limit of their own, which is not the plan's.
+        if seen["limitId"].as_str().is_some_and(|id| id != "codex") {
+            return;
+        }
+        let known = |id: &str| self.limits.iter().find(|window| window.id == id).cloned();
+        let windows = [("primary", 300), ("secondary", 10_080)]
+            .into_iter()
+            .filter_map(|(id, usual)| window(id, usual, &seen[id]).or_else(|| known(id)))
+            .collect::<Vec<_>>();
+        if windows != self.limits {
+            self.limits.clone_from(&windows);
+            out.event(Event::Limits(Limits { windows }));
+        }
+    }
+
+    pub(super) fn list_skills(&mut self, again: bool, out: &mut Out) {
+        let which = json!({ "cwds": [self.session.cwd], "forceReload": again });
+        self.rpc.ask(out, "skills/list", which, Asked::Skills);
+    }
+
+    /// The person's skills are the commands of the conversation.
+    pub(super) fn skills_listed(&mut self, listed: &Value, out: &mut Out) {
+        let folders = listed["data"].as_array().into_iter().flatten();
+        let skills = folders.flat_map(|folder| folder["skills"].as_array().into_iter().flatten());
+        let mut commands = Vec::<threads::Command>::new();
+        for skill in skills.filter(|skill| skill["enabled"] == true) {
+            let name = text(&skill["name"]);
+            if !commands.iter().any(|command| command.name == name) {
+                let short =
+                    [&skill["interface"]["shortDescription"], &skill["shortDescription"], &skill["description"]];
+                let description = short.into_iter().find_map(Value::as_str).map(String::from);
+                commands.push(threads::Command { name, description, hint: None });
+            }
+        }
+        self.skills = Some(commands.iter().map(|command| command.name.clone()).collect());
+        out.event(Event::Commands(commands));
+    }
+}
+
+fn window(id: &str, usual: u64, seen: &Value) -> Option<Window> {
+    let used_percent = seen["usedPercent"].as_f64()?.clamp(0.0, 100.0);
+    let label = match seen["windowDurationMins"].as_u64().unwrap_or(usual) {
+        43_200.. => "Monthly".into(),
+        10_080.. => "Weekly".into(),
+        minutes => format!("{} hours", minutes / 60),
+    };
+    let resets_at = seen["resetsAt"].as_i64().map(|seconds| Time(seconds * 1000));
+    Some(Window { id: id.into(), label, used_percent, resets_at })
+}
+
+pub(super) fn models(listed: &Value) -> Vec<Model> {
+    listed["data"].as_array().into_iter().flatten().map(model).collect()
+}
+
+fn model(model: &Value) -> Model {
+    let choices = |key: &str, id: &str, label: fn(&Value, &str) -> String| {
+        let choice = |choice: &Value| Choice {
+            id: text(&choice[id]),
+            label: label(choice, choice[id].as_str().unwrap_or_default()),
+            description: choice["description"].as_str().map(String::from),
+        };
+        model[key].as_array().into_iter().flatten().map(choice).collect::<Vec<_>>()
+    };
+    let levels = choices("supportedReasoningEfforts", "reasoningEffort", |_, id| match id {
+        "xhigh" => "Extra high".into(),
+        _ => id.get(..1).unwrap_or_default().to_uppercase() + id.get(1..).unwrap_or_default(),
+    });
+    let default = model["defaultReasoningEffort"].as_str().map(String::from);
+    Model {
+        id: text(&model["id"]),
+        name: text(&model["displayName"]),
+        default: model["isDefault"] == true,
+        legacy: false,
+        effort: (!levels.is_empty()).then_some(Efforts { levels, default }),
+        speeds: choices("serviceTiers", "id", |tier, _| text(&tier["name"])),
+    }
+}
+
+/// What a failure calls for: its code says, or else the sentence Codex writes for that code.
+pub(super) fn failed(error: &Value, limits: &[Window]) -> Outcome {
+    let message = error["message"].as_str().unwrap_or("the codex agent failed the turn").to_string();
+    let info = &error["codexErrorInfo"];
+    let code = info.as_str().unwrap_or_default();
+    let status = info.as_object().and_then(|info| info.values().next()?["httpStatusCode"].as_u64());
+    let says = |sign: &str| message.contains(sign);
+    let why = if code == "usageLimitExceeded" || says("hit your usage limit") {
+        // Of two windows that are spent, the one that comes back last is the one that blocks.
+        let spent = limits.iter().filter(|window| window.used_percent >= 100.0);
+        Failure::Limit { resets_at: spent.filter_map(|window| window.resets_at).max().map(|time| time.0) }
+    } else if code == "unauthorized" || status == Some(401) || says("401 Unauthorized") {
+        Failure::SignedOut
+    } else if ["serverOverloaded", "rateLimitExceeded", "internalServerError"].contains(&code)
+        || status.is_some_and(|status| status == 429 || status >= 500)
+        || says("Selected model is at capacity")
+    {
+        Failure::Busy
+    } else {
+        Failure::Other
+    };
+    Outcome::Failed { why, message }
+}

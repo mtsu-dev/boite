@@ -419,14 +419,16 @@ impl Run {
 
     /// The process has nothing more to say in this turn, whether it said so or not.
     pub fn end(&mut self, tx: &mut Tx, turn: TurnId, how: End) -> Result<()> {
-        // A call it never came back from.
         let calls = self
             .writing
             .iter_mut()
             .flat_map(|writing| writing.calls.values_mut())
             .filter_map(|call| call.running.take());
         for tool in calls.collect::<Vec<_>>() {
-            self.call(tx, Tool { status: ToolStatus::Error, input_text: None, ..tool })?;
+            // Either it was left running, or the agent never came back from it.
+            let is_left = self.background.iter().any(|left| left.task.tool_id.as_ref() == Some(&tool.tool_id));
+            let status = if is_left { ToolStatus::Done } else { ToolStatus::Error };
+            self.call(tx, Tool { status, input_text: None, ..tool })?;
         }
         self.settle(tx)?;
         self.writing = None;

@@ -8,6 +8,7 @@
 //! share [`rpc`].
 
 pub mod claude;
+pub mod codex;
 pub mod echo;
 pub mod rpc;
 
@@ -269,6 +270,8 @@ pub type Env = Vec<(String, Option<String>)>;
 pub enum Protocol {
     #[serde(rename = "claude-sdk")]
     Claude,
+    #[serde(rename = "codex-appserver")]
+    Codex,
     #[serde(rename = "echo")]
     Echo,
 }
@@ -277,13 +280,14 @@ impl Protocol {
     /// Whether it can go on from a [point](Session::resume_at) of a conversation. The others are told what was said.
     pub fn goes_back(self) -> bool {
         match self {
-            Self::Claude | Self::Echo => true,
+            Self::Claude | Self::Codex | Self::Echo => true,
         }
     }
 
     pub fn launch(self, session: &Session) -> Launch {
         match self {
             Self::Claude => claude::launch(session),
+            Self::Codex => codex::launch(session),
             Self::Echo => echo::launch(session),
         }
     }
@@ -292,6 +296,7 @@ impl Protocol {
     pub fn open(self, session: &Session, out: &mut Out) -> Box<dyn Codec> {
         match self {
             Self::Claude => Box::new(claude::Claude::open(session, out)),
+            Self::Codex => Box::new(codex::Codex::open(session, out)),
             Self::Echo => Box::new(echo::Echo::open(session, out)),
         }
     }
@@ -300,6 +305,7 @@ impl Protocol {
     pub fn resume(self, saved: Value) -> serde_json::Result<Box<dyn Codec>> {
         Ok(match self {
             Self::Claude => Box::new(serde_json::from_value::<claude::Claude>(saved)?),
+            Self::Codex => Box::new(serde_json::from_value::<codex::Codex>(saved)?),
             Self::Echo => Box::new(serde_json::from_value::<echo::Echo>(saved)?),
         })
     }

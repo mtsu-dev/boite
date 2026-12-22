@@ -11,7 +11,7 @@ use api::{
     branches::Memory,
     messages::{Attachment, Decision, Delta, Document, Part, PartChanged, Role, Tool, ToolStatus},
     permissions, questions, settings,
-    threads::{self, Thread, ThreadStatus, Updated},
+    threads::{self, Thread, ThreadStatus},
     turns::{self, Turn, TurnStatus},
 };
 use serde_json::{Value, json};
@@ -347,9 +347,7 @@ async fn a_refusal_ends_the_turn_and_says_why() {
     }
     // One that has no room is asked again by itself, unless the person gives up.
     let turn = scene.core.prompt(scene.thread.id, "hello").await;
-    scene.core.hear::<Updated>(|Updated(row)| json!(row)["retry"]["kind"] == "capacity").await;
-    scene.core.call::<turns::CancelRetry>(threads::ThreadParams { thread_id: scene.thread.id }).await;
-    let error = scene.core.finished(turn.id).await.error.unwrap();
+    let error = scene.core.given_up(&turn).await.error.unwrap();
     assert!(error.starts_with("Claude is overloaded and refused the request."), "{error}");
     assert_eq!(scene.said("hello").await.status, TurnStatus::Done);
     scene.core.stop().await;

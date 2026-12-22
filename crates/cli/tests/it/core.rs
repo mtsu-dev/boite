@@ -176,6 +176,13 @@ impl Core {
         self.hear::<turns::Finished>(|event| event.0.id == turn).await.0
     }
 
+    /// The end of a turn whose provider has no room, for a person who does not wait for it.
+    pub async fn given_up(&mut self, turn: &Turn) -> Turn {
+        self.hear::<threads::Updated>(|threads::Updated(row)| json!(row)["retry"]["kind"] == "capacity").await;
+        self.call::<turns::CancelRetry>(threads::ThreadParams { thread_id: turn.thread_id }).await;
+        self.finished(turn.id).await
+    }
+
     pub async fn messages(&self, thread_id: ThreadId) -> Vec<Message> {
         let params = messages::ListParams { thread_id, before: None, after: None, limit: Some(100), max_bytes: None };
         self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()

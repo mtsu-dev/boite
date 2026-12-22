@@ -3,6 +3,7 @@
 
 mod activity;
 mod claude;
+mod codex;
 mod commands;
 mod conversations;
 mod core;

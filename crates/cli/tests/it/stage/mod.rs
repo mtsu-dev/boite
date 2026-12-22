@@ -4,6 +4,7 @@
 //! One dialect a file. It answers the requests of its path, each with the next [`Line`] of the script.
 
 mod anthropic;
+mod responses;
 
 use bytes::Bytes;
 use futures_util::stream::{self, BoxStream};
@@ -70,6 +71,9 @@ fn dialect(path: &str) -> Option<Dialect> {
         "/v1/messages" => {
             let aside = Some(anthropic::aside as fn(&Value) -> Value);
             Some(Dialect { answer: anthropic::answer, refusal: anthropic::refusal, limit: &anthropic::LIMIT, aside })
+        }
+        "/v1/responses" => {
+            Some(Dialect { answer: responses::answer, refusal: responses::refusal, limit: &[], aside: None })
         }
         _ => None,
     }
