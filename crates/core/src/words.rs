@@ -1,4 +1,4 @@
-//! What is done to a text all over a mochi: put it on one line, cut it, hold it to a length.
+//! What is done to a text all over the core: put it on one line, cut it, hold it to a length.
 
 use crate::error::{Result, refuse};
 

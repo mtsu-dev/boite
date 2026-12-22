@@ -44,7 +44,6 @@ mod tidy;
 mod told;
 mod view;
 mod wakes;
-mod words;
 
 pub use alone::said_go;
 pub use cards::declined;
@@ -63,6 +62,7 @@ use crate::{
     error::{Error, Result, refuse},
     router::Routes,
     store::{Db, Row, Tx},
+    words,
 };
 use api::{
     MochiId, ThreadId, Time, mochi_settings as setting,
