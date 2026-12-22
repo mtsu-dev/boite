@@ -585,7 +585,7 @@ them without doubt; any other failure ends the turn as before.
 
 | Driver | Model at capacity | Usage limit, with its reset |
 | --- | --- | --- |
-| Codex | `codexErrorInfo` `serverOverloaded`, or "Selected model is at capacity" | `usageLimitExceeded`, or `gatewaySpendLimitExceeded` (0.179) for a gateway's spend cap, whose own instructions are the error shown; the reset is the latest spent window of `account/rateLimits/updated`, else the one the sentence names (a gateway's text is its administrator's own, so no time is read from it) |
+| Codex | `codexErrorInfo` `serverOverloaded`, or "Selected model is at capacity" | `usageLimitExceeded`, or a spend cap (0.179): `apiKeySpendLimitExceeded`, `projectSpendLimitExceeded`, `organizationSpendLimitExceeded`, or `gatewaySpendLimitExceeded`, whose own instructions are the error shown; the reset is the latest spent window of `account/rateLimits/updated`, else the one the sentence names (never for a spend cap: a gateway's text is its administrator's own) |
 | Claude | assistant error `overloaded` (HTTP 529, after the CLI's own retries) | assistant error `rate_limit`; the reset is the `rate_limit_event` marked `rejected` |
 | OpenCode 2 | None | A `session.retry.scheduled` or `session.execution.failed` error that is OpenCode Go's "usage limit reached" or a subscription gateway's spent pool (`isGatewayUsageLimitText`); the reset is parsed from the sentence, else its `retryAfterMs` |
 | Antigravity | Temporary account outage, HTTP 5xx, lost connection or stream timeout | ACP refusal, exhausted quota or HTTP 429, with the reset time or delay when available |
