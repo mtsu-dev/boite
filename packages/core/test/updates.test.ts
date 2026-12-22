@@ -14,6 +14,7 @@ import { AptPackages } from '../src/providers/termux.ts';
 import { inside, readVersion } from '../src/providers/updates.ts';
 import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { compareVersions } from '../src/providers/install-latest.ts';
+import { forgetVersions, versionsSettled } from '../src/providers/versions.ts';
 import type { ServerUpdatePlatform } from '../src/server-update/types.ts';
 import { HANDOFF_SHUTDOWN_PATH, startServer } from '../src/server.ts';
 import { HANDOFF } from '../src/threads/handoff.ts';
@@ -32,13 +33,15 @@ afterEach(async () => {
   harness = null;
 });
 
+interface Program { kind: 'path' | 'file'; value: string; major?: number }
+
 /** A user descriptor whose updater is the fixture, reading its newest version the way `source` says. */
 function writeDescriptor(
   dataDir: string,
   source: 'command' | 'npm' | 'none',
   updater: string,
   updateEnv?: Record<string, string>,
-  program: { kind: 'path' | 'file'; value: string } = { kind: 'path', value: 'bun' },
+  program: Program | Program[] = { kind: 'path', value: 'bun' },
 ): string {
   const dir = join(dataDir, 'providers');
   mkdirSync(dir, { recursive: true });
@@ -46,7 +49,7 @@ function writeDescriptor(
   writeFileSync(state, '1.0.0');
   const profile = {
     detect: {},
-    executable: [{ ...program, ...(updateEnv === undefined ? {} : { updateEnv }) }],
+    executable: [program].flat().map((candidate) => ({ ...candidate, ...(updateEnv === undefined ? {} : { updateEnv }) })),
     update: {
       versionArgs: [FAKE, state, '--version'],
       ...(source === 'command' ? { latestArgs: [FAKE, state, 'check'] } : source === 'npm' ? { latestNpm: '@boite-test/fake-agent' } : {}),
@@ -134,7 +137,7 @@ async function start(
   source: 'command' | 'npm' | 'none',
   updater = 'update',
   updateEnv?: Record<string, string>,
-  program?: (dataDir: string) => { kind: 'path' | 'file'; value: string },
+  program?: (dataDir: string) => Program | Program[],
   coreOptions?: Parameters<typeof startTestCore>[0],
 ): Promise<{ client: CoreClient; state: string }> {
   harness = await startTestCore(coreOptions);
@@ -164,12 +167,13 @@ function toolRunning(threadId: string): Promise<void> {
 }
 
 /** Stops the harness core the way `main` does after a handoff, then runs the next core on the same data directory. */
-async function restarted(run: (next: Core) => Promise<void>, beforeListen?: (next: Core) => void): Promise<void> {
+async function restarted(run: (next: Core) => Promise<void>, beforeListen?: (next: Core) => void, between?: (dataDir: string) => void): Promise<void> {
   const h = harness!;
   harness = null;
   await h.core.drain();
   await h.server.stop();
   await h.core.close();
+  between?.(h.dataDir);
   const next = new Core({ dataDir: h.dataDir, token: h.token });
   next.updates.only = new Set(['update-fake']);
   beforeListen?.(next);
@@ -963,6 +967,71 @@ describe('harness updates', () => {
       expect(readFileSync(state, 'utf8')).toBe('1.2.0');
     });
   }, 45000);
+
+  test.skipIf(process.platform === 'win32').each([['updates it before its turns', '1.0.0'], ['resumes its turns when it updated itself meanwhile', '1.2.0']])('the next core must read the version of an agent left waiting first, then %s', async (_, meanwhile) => {
+    HANDOFF.graceMs = 200;
+    let stops = 0;
+    // Two commands share the agent's name, and only their major tells them apart: one read follows the other.
+    const { client, state } = await start('command', 'update-gated', undefined, (dataDir) => ['other', 'agent'].map((name, at) => {
+      const value = join(dataDir, name);
+      writeFileSync(value, `#!/bin/sh\nsleep 0.2\nexec '${process.execPath}' "$@"\n`);
+      chmodSync(value, 0o755);
+      return { kind: 'file', value, major: at === 0 ? 2 : 1 };
+    }), { onShutdown: () => { stops += 1; } });
+    const core = harness!.core;
+    await versionsSettled();
+    await core.providers.settle();
+    await client.call('providers.updates', { refresh: true });
+    const project = await client.call('projects.add', { path: harness!.dataDir, name: 'updates' });
+    const account = await client.call('accounts.add', { providerId: 'update-fake', label: 'Fake', useDefaultLocation: true });
+    const thread = await client.call('threads.create', { projectId: project.id, providerId: 'update-fake', accountId: account.id, title: 'long tool' });
+    const inTool = toolRunning(thread.id);
+    await client.call('turns.start', { threadId: thread.id, prompt: '[tool:60000] long command' });
+    await inTool;
+    await core.updates.update('update-fake');
+    expect(core.requestUpdateHandoff()).toBe('accepted');
+    await waitFor(() => stops === 1, 20000);
+    client.close();
+
+    await restarted(async (next) => {
+      expect(next.providers.pendingVersion('update-fake')).toBeDefined();
+      if (meanwhile === '1.0.0') {
+        await waitFor(() => existsSync(`${state}.running`), 20000);
+        await waitFor(() => next.journal.listTurns(thread.id).length === 2, 20000);
+        expect(next.journal.lastTurn(thread.id)?.status).toBe('queued');
+        writeFileSync(`${state}.go`, '');
+      }
+      await waitFor(() => next.journal.lastTurn(thread.id)?.status === 'done', 20000);
+      expect(only(await next.updates.list())).toMatchObject({ state: 'idle', current: '1.2.0', pending: false });
+    }, (next) => next.updates.start(), (dataDir) => {
+      // As after a program that updated itself meanwhile: what the last core read says nothing about it.
+      forgetVersions();
+      rmSync(join(dataDir, 'executable-versions.json'), { force: true });
+      writeFileSync(state, meanwhile);
+    });
+  }, 45000);
+
+  test('the pause limit of an agent update handed to the next core does not pass while this one stops', async () => {
+    HANDOFF.graceMs = 1000;
+    let stops = 0;
+    const { client } = await start('command', 'update-gated', undefined, undefined, { onShutdown: () => { stops += 1; } });
+    const core = harness!.core;
+    await client.call('providers.updates', { refresh: true });
+    const project = await client.call('projects.add', { path: harness!.dataDir, name: 'updates' });
+    const account = await client.call('accounts.add', { providerId: 'update-fake', label: 'Fake', useDefaultLocation: true });
+    const thread = await client.call('threads.create', { projectId: project.id, providerId: 'update-fake', accountId: account.id, title: 'long tool' });
+    const inTool = toolRunning(thread.id);
+    await client.call('turns.start', { threadId: thread.id, prompt: '[tool:60000] long command' });
+    await inTool;
+    await core.updates.update('update-fake');
+    expect(core.requestUpdateHandoff()).toBe('accepted');
+    // A turn that reaches its tool boundary during the grace arms the limit.
+    core.updates.pauseLimitMs = 20;
+    core.updates.turnPaused('update-fake');
+    await Bun.sleep(150);
+    expect({ stops, wantsPause: core.updates.wantsPause('update-fake') }).toEqual({ stops: 0, wantsPause: true });
+    await waitFor(() => stops === 1, 20000);
+  }, 30000);
 
   test('a Boite update waits for an agent updater that runs, whichever way it asks', async () => {
     let stops = 0;

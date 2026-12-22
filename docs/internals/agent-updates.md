@@ -328,9 +328,9 @@ hold a Boite restart: nothing of it has run yet, and the wait can last hours.
 The core that stops leaves it in the journal setting `agent-updates-waiting`
 (`packages/core/src/providers/update-drain.ts`), asked by hand or automatic,
 and the next core starts it before it resumes any turn. The turns the restart
-cut therefore wait in the queue for the updater and go on with the new
-version. When the agent's version must be read first, those turns can go on
-before that and then pause for the update like any other. An automatic update
+cut wait in the queue from that moment, also while the agent's version is still
+being read, and go on with the new version, or as they were when the update is
+refused. The pause limit stops counting on the core that leaves. An automatic update
 the owner turned off or skipped meanwhile is dropped, as is a record older than
 an hour. A Boite update never cuts an updater that runs:
 `POST /shutdown-for-update` answers 409 and a server's own update waits until

@@ -59,8 +59,8 @@ export function leaveWaiting(core: Core, updates: WaitingUpdate[]): void {
 
 /**
  * Starts what the previous core left waiting. Called before the restart
- * handoff resumes its turns: none runs yet, so the updater starts at once and
- * the scheduler holds those turns until it is done. The record goes first, so
+ * handoff resumes its turns: from this very call the scheduler holds those of
+ * the agent, so its updater has none to wait for. The record goes first, so
  * an updater that takes the core down is not started again by each next one.
  */
 export function startWaiting(core: Core): void {
@@ -80,9 +80,15 @@ export function startWaiting(core: Core): void {
 }
 
 async function startOne(core: Core, providerId: ProviderId, automatic: boolean): Promise<void> {
-  // A program whose version is still being read has no update route yet. Any
-  // other starts in this very call, ahead of the turns the caller resumes next.
-  const pending = core.providers.pendingVersion(providerId);
-  if (pending !== undefined) await pending;
-  await core.updates.update(providerId, automatic);
+  const { handedOver } = core.updates;
+  handedOver.add(providerId);
+  try {
+    // A program whose version is still being read has no update route yet, and one read can ask for the next.
+    for (let read = core.providers.pendingVersion(providerId); read !== undefined; read = core.providers.pendingVersion(providerId)) await read;
+    await core.updates.update(providerId, automatic);
+  } finally {
+    handedOver.delete(providerId);
+    // Started, it holds those turns itself. Refused, they go on.
+    if (!core.stopping && !core.journal.isClosed()) core.scheduler.retry();
+  }
 }

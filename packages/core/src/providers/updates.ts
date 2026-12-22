@@ -302,9 +302,12 @@ export class HarnessUpdates {
     return this.#drains.get(providerId)?.phase === 'pause';
   }
 
-  /** True while the updater runs: the scheduler starts none of this provider's turns. */
+  /** The updates the previous core left waiting that this one is about to start. */
+  readonly handedOver = new Set<ProviderId>();
+
+  /** True while the updater runs, or is about to on a core that just started: the scheduler starts none of this provider's turns. */
   holds(providerId: ProviderId | undefined): boolean {
-    return providerId !== undefined && this.#drains.get(providerId)?.phase === 'run';
+    return providerId !== undefined && (this.handedOver.has(providerId) || this.#drains.get(providerId)?.phase === 'run');
   }
 
   /** What a turn of that thread paused for this provider's update waits on, told when the release ended its background work. */
@@ -804,7 +807,7 @@ export class HarnessUpdates {
    */
   #force(providerId: ProviderId, byHand = false): void {
     const drain = this.#drains.get(providerId);
-    if (drain === undefined || drain.phase === 'run') return;
+    if (drain === undefined || drain.phase === 'run' || this.#core.stopping) return;
     if (drain.bound !== null) clearTimeout(drain.bound);
     drain.bound = null;
     drain.forced = true;
@@ -820,7 +823,8 @@ export class HarnessUpdates {
    */
   #postpone(providerId: ProviderId): void {
     const drain = this.#drains.get(providerId);
-    if (drain === undefined || drain.phase !== 'pause') return;
+    // Handed over at a restart, it goes on as it stands on the next core: the turns stay paused until they stop.
+    if (drain === undefined || drain.phase !== 'pause' || this.#core.stopping) return;
     drain.limit = null;
     drain.phase = 'idle';
     for (const threadId of this.#runningThreads(providerId)) this.#core.threads.runner.cancelPause(threadId);
