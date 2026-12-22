@@ -1,7 +1,7 @@
 //! Files read back from the message that holds them, and the smaller copies of a picture that a conversation shows.
 //! A copy stands beside its picture and leaves with it.
 
-use super::{Stored, encoded, held, in_background, opened};
+use super::{Stored, encoded, held, in_background, picture::opened};
 use crate::{
     App, disk,
     error::{Error, Result},
