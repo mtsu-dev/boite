@@ -72,8 +72,11 @@ async fn told(core: &Core, thread: ThreadId) -> Vec<(String, String)> {
     told.filter(|(shown, _)| shown.starts_with("Workflow ")).collect()
 }
 
-async fn children(core: &Core, thread: ThreadId) -> usize {
-    ask::<team::Get>(core, json!({ "threadId": thread })).await.agents.len()
+/// How many conversations the steps of its runs had. None of them is one of its subagents.
+async fn conversations(core: &Core, thread: ThreadId) -> usize {
+    assert!(ask::<team::Get>(core, json!({ "threadId": thread })).await.agents.is_empty());
+    let threads = ask::<threads::List>(core, json!({})).await.read().unwrap();
+    threads.iter().filter(|one| one.parent_thread_id == Some(thread)).count()
 }
 
 #[tokio::test]
@@ -115,7 +118,7 @@ async fn steps_run_as_soon_as_those_they_wait_for_end() {
     let read = task(5, 0);
     assert!(read.starts_with("Boite workflow step review#1 ") && read.trim_end().ends_with("read b as 1"), "{read}");
     assert!(run.usage.output_tokens > 0 && run.nodes[0].instances[0].usage.is_some());
-    assert_eq!(children(&core, thread).await, 7, "two that end together start the next one once");
+    assert_eq!(conversations(&core, thread).await, 7, "two that end together start the next one once");
 
     let told = told(&core, thread).await;
     let [(shown, said)] = &told[..] else { panic!("it is told once: {told:?}") };
@@ -220,7 +223,7 @@ async fn a_run_goes_on_after_a_crash() {
     let d = answer(&mut core, "d?", "yes").await;
     assert!(core.messages(d).await.iter().any(|message| words(&message.parts).starts_with("Try this workflow step")));
     let over = when(&mut core, &run, |run| run.delivered).await;
-    assert_eq!((over.status, children(&core, thread).await), (RunStatus::Done, 4), "no step runs twice");
+    assert_eq!((over.status, conversations(&core, thread).await), (RunStatus::Done, 4), "no step runs twice");
     assert_eq!(told(&core, thread).await.len(), 1);
     core.stop().await;
 }

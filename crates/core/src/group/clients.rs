@@ -166,7 +166,13 @@ pub fn sign_in(app: &'static App, id: &str, at: Time, nonce: &str, sig: &str, cl
     let key = devices::of_key(id);
     let paired = app.write(|tx| match devices::known(tx, &key)? {
         Some(paired) => Ok(paired),
-        None => devices::open(tx, key, &device.name, client, device.role, None),
+        None => {
+            let mut paired = devices::open(tx, key, &device.name, client, device.role, None)?;
+            // It has a row already where it was let in.
+            paired.session.group = true;
+            tx.put(&paired)?;
+            Ok(paired)
+        }
     })?;
     devices::came(app, paired.session.id)
 }

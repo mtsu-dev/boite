@@ -94,7 +94,7 @@ pub fn given(app: &App, file: &Stored, mime: String, name: String, asked: CopyPa
     // A JPEG is several times smaller, and has no holes.
     let made = if picture.pixels().all(|pixel| pixel.0[3] == 255) {
         let picture = DynamicImage::from(picture).into_rgb8();
-        picture.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, 85))?;
+        picture.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, 80))?;
         copy(kinds[0])
     } else {
         picture.write_to(&mut bytes, ImageFormat::WebP)?;

@@ -44,7 +44,7 @@ test('an agent starts a light child with rules through the CLI, and the list and
   // file, named by its full path since the fake agent's commands run from the core's own directory.
   const rulesFile = join(core.dataDir, 'rules.md');
   writeFileSync(rulesFile, `${RULES}\n`);
-  await owner.call('turns.start', { threadId, prompt: `[spawn:boite delegate spawn Count-the-parser-lines --context light --rules-file ${rulesFile} --title Light-count] [spawn:boite delegate spawn Count-again --title Plain-count]` });
+  await owner.call('turns.start', { threadId, prompt: `[spawn:boite delegate spawn /told Count-the-parser-lines --context light --rules-file ${rulesFile} --title Light-count] [spawn:boite delegate spawn /told Count-again --title Plain-count]` });
   expect((await done).status).toBe('done');
   const view = await owner.call('delegation.get', { threadId });
   const light = view.agents.find(agent => agent.thread.title === 'Light-count')!;
@@ -52,15 +52,17 @@ test('an agent starts a light child with rules through the CLI, and the list and
   expect(light.thread.contextMode).toMatchObject({ label: 'light', guides: false, rules: RULES });
   expect(plain.thread.contextMode).toBeUndefined();
 
-  // The generated brief carries the child role even in light mode. Echo
-  // returns the prompt, including any automatically added Boite guide.
+  // The generated brief carries the child role even in light mode. Echo returns the prompt: a core that puts the rules
+  // and the Boite guide in front of it has them there, and one that gives them apart has its echo say them at `/told`.
   await owner.call('delegation.wait', { threadId, timeoutMs: 15_000 });
   const lightText = (await owner.call('threads.get', { threadId: light.thread.id })).messages.filter(m => m.role === 'assistant').flatMap(m => m.parts).map(p => p.type === 'text' ? p.text : '').join('');
-  expect(lightText).toStartWith('Rules for this conversation');
-  expect(lightText).toContain(RULES);
+  expect(lightText.split('Rules for this conversation')).toHaveLength(2);
+  expect(lightText.split(RULES)).toHaveLength(2);
   expect(lightText).toContain(`You are a Boite subagent of ${threadId}.`);
   expect(lightText.split('You are a Boite subagent of')).toHaveLength(2);
-  expect(lightText).toEndWith('Task from the parent agent, supplied as JSON data:\n"Count-the-parser-lines"');
+  expect(lightText).toContain('Task from the parent agent, supplied as JSON data:\n');
+  // The task comes last, after the rules it is done by.
+  expect(lightText).toMatch(/Count-the-parser-lines"?\s*$/);
   expect(lightText).not.toContain('You run in Boite:');
   const plainText = (await owner.call('threads.get', { threadId: plain.thread.id })).messages.filter(m => m.role === 'assistant').flatMap(m => m.parts).map(p => p.type === 'text' ? p.text : '').join('');
   expect(plainText).toContain(`You are a Boite subagent of ${threadId}.`);

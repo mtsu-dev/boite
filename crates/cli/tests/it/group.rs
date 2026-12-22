@@ -169,6 +169,11 @@ async fn let_in(phone: &Phone, near: &Core, far: &mut Core, far_id: &str) {
     until(far, known).await;
     let (_, welcome, _) = Client::open(&far.url, &phone.proof(far_id, Time::now())).await.unwrap();
     assert_eq!(welcome.principal, Principal::Session);
+    let sessions = far.call::<devices::List>(Empty {}).await;
+    assert!(
+        sessions.iter().any(|known| known.role == devices::Role::Device && known.group),
+        "it paired elsewhere: {sessions:?}"
+    );
 }
 
 /// Each lets in a device that the other then knows, and hears of what the other changes until one is sent away.

@@ -8,6 +8,7 @@ use super::{
     Turn, active,
     alone::slip_letters,
     ends::{Again, End, end},
+    pause,
     resume::lose_session,
     run::Run,
     stop_all,
@@ -134,7 +135,8 @@ pub fn follow(app: &'static App, thread: ThreadId, left: Option<(Run, Status)>) 
 pub fn lost(tx: &mut Tx, thread: ThreadId, why: &str, again: Again) -> Result<()> {
     let cut = || End::Cut { why: why.into(), again };
     let running = active(tx, thread)?.into_iter().find(|turn| turn.status == TurnStatus::Running);
-    let waits = tx.find::<Thread>(thread)?.is_some_and(|thread| thread.retry.is_some());
+    let retries = tx.find::<Thread>(thread)?.is_some_and(|thread| thread.retry.is_some());
+    let waits = retries || running.as_ref().map_or(Ok(false), |turn| pause::holds(tx, turn.id))?;
     match tx.find::<Run>(thread) {
         Ok(Some(mut run)) => {
             let child = run.child;
@@ -356,7 +358,8 @@ impl Agent {
             let moved = thread.session_generation != run.generation;
             full = full || thread.archived || thread.worktree_removed.is_some() || moved;
             let rests = run.turn.is_none() && run.background.is_empty();
-            full = full || rests && updates::is_held(tx.app, &thread.provider_id);
+            // The update waits for a turn that began before it.
+            full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;
             // What a person adds comes after what it is added to.
             let sql = format!("SELECT seq, data FROM ready WHERE thread = ?1 ORDER BY {STEER}, seq");
             let waiting = tx.all(&sql, [run.thread], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
@@ -464,13 +467,21 @@ impl Agent {
         let (app, acked) = (self.app, self.acked);
         let Self { run, codec, .. } = self;
         let (saved, stdin) = app.write(|tx| {
-            let Out { events, stdin } = ask(run, &mut **codec, tx)?;
+            let Out { events, mut stdin } = ask(run, &mut **codec, tx)?;
             events.into_iter().try_for_each(|event| run.apply(tx, event))?;
             if let Some(boundary) = run.between.take()
                 && let Some(turn_id) = run.turn
             {
                 tx.emit(&ToolCompleted { thread_id: run.thread, turn_id, boundary });
-                if codec.steers() && !run.interrupted {
+                let goes_on = !run.interrupted;
+                // What it left running would go with its process.
+                if goes_on && run.background.is_empty() && pause::begin(tx, turn_id)? {
+                    let mut out = Out::default();
+                    codec.command(Command::Interrupt, &mut out);
+                    run.interrupted = true;
+                    out.events.into_iter().try_for_each(|event| run.apply(tx, event))?;
+                    stdin += &out.stdin;
+                } else if goes_on && codec.steers() {
                     drafts::join(tx, turn_id)?;
                 }
             }

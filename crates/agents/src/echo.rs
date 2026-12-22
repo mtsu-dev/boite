@@ -5,9 +5,9 @@
 //! `/slow <ms>` pauses between words, `/think <text>` thinks aloud, `/tasks <one>; <two>` lists what is to be done,
 //! the first of it done, `/suggest <text>` says what could be asked next, `/context <tokens>` how full its window is,
 //! `/used <percent>` how much of its plan is used, `/wake <seconds> <prompt>` asks to be woken, `/shout <text>` says
-//! it in capitals, and `/run <command>` says what that command prints. With `/say <text>` the rest is not repeated: the
-//! last such text is the answer. `/hear` waits for something to be added to its turn, and repeats it. With `/deaf` it
-//! takes something too, and gives it back.
+//! it in capitals, `/told <text>` says what it was started with before the text, and `/run <command>` says what that
+//! command prints. With `/say <text>` the rest is not repeated: the last such text is the answer. `/hear` waits for
+//! something to be added to its turn, and repeats it. With `/deaf` it takes something too, and gives it back.
 //!
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose`
 //! for want of the conversation, unless it is told what was said in it before. After its answer, `/leave <ms> <text>`
@@ -47,6 +47,8 @@ use std::path::Path;
 
 /// Set for a session that only answers.
 const BARE: &str = "BOITE_ECHO_BARE";
+/// The instructions it is started with.
+const TOLD: &str = "BOITE_ECHO_TOLD";
 
 /// What the core writes to it.
 #[derive(Debug, Serialize, Deserialize)]
@@ -123,7 +125,12 @@ enum Output {
 
 pub fn launch(session: &Session) -> Launch {
     let bare = session.bare.then(|| (BARE.into(), Some("1".into())));
-    Launch { program: session.program.clone(), args: vec!["echo".into()], env: bare.into_iter().collect() }
+    let told = (TOLD.into(), Some(session.instructions.clone()));
+    Launch {
+        program: session.program.clone(),
+        args: vec!["echo".into()],
+        env: bare.into_iter().chain([told]).collect(),
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

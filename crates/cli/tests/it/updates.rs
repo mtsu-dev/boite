@@ -7,14 +7,14 @@ use crate::{
     providers::{describe, script},
 };
 use api::{
-    Empty, Time,
+    Empty, ThreadId, Time,
     installs::{
         AgentUpdate, CatalogsDropped, Install, InstallState, Named, Phase, Route, Skip, SkipParams, Update,
         UpdateState, Updates, UpdatesChanged, UpdatesParams,
     },
-    messages::Delta,
+    messages::{Delta, Role},
     providers, scheduler, settings,
-    turns::TurnStatus,
+    turns::{Stop, StopParams, TurnStatus},
 };
 use serde_json::json;
 use std::{fs, path::Path, time::Duration};
@@ -188,6 +188,66 @@ async fn an_agent_updates_itself_and_its_reasons_are_told() {
     core.call::<Update>(named("solo")).await;
     let done = seen(&mut core, "solo", |row| row.state == UpdateState::Idle).await;
     assert_eq!((done.current.as_deref(), done.message), (Some("1.2.0"), None));
+    core.stop().await;
+}
+
+/// What the core said by itself in a conversation, as a person reads it.
+async fn notes(core: &Core, thread: ThreadId) -> Vec<String> {
+    let messages = core.messages(thread).await;
+    let own = messages.iter().filter(|message| message.head.role == Role::System);
+    own.map(|message| json!(message.parts[0])["displayText"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_turn_stands_still_while_its_agent_is_updated() {
+    let (folder, internet) = (Folder::new(), Internet::new().await);
+    let at = folder.path().display();
+    fs::write(folder.path().join("version"), "1.0.0").unwrap();
+    let solo = format!(
+        "case \"$1\" in\n\
+         --version) read version < '{at}/version'; echo \"solo v$version\";;\n\
+         update) echo > '{at}/began'; while [ ! -e '{at}/go' ]; do /bin/sleep 0.02; done\n\
+         echo 1.2.0 > '{at}/version';;\n\
+         *) exec '{}' \"$@\";;\n\
+         esac",
+        env!("CARGO_BIN_EXE_boite")
+    );
+    script(&folder.path().join("bin/solo"), &solo);
+    let profile = json!({ "executable": [{ "kind": "path", "value": "solo" }], "update": { "args": ["update"] } });
+    describe(&folder, "solo", json!([]), json!({ "profiles": { std::env::consts::OS: profile } }));
+
+    let core = start(&folder, &internet).await;
+    let (kept, stopped) = (core.thread_with(&folder, "solo").await.id, core.thread_with(&folder, "solo").await.id);
+    let work = "/slow 300\n/tool the build\n/pause 60000";
+    let first = core.prompt(kept, work).await;
+    core.prompt(stopped, work).await;
+    // Both began before the update, so both are waited for, and neither call is cut.
+    assert_eq!(core.call::<Update>(named("solo")).await.waiting_for, Some(2));
+    let began = async {
+        while !folder.path().join("began").exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(PATIENCE, began).await.expect("the updater is started");
+    assert_eq!(core.call::<scheduler::Get>(Empty {}).await.running.len(), 2);
+    let answer = &core.messages(kept).await[1];
+    assert_eq!(json!(answer.parts)[0]["output"], "the build", "{answer:?}");
+
+    let paused = ["Paused while solo updates"];
+    assert!(core.call::<Stop>(StopParams { thread_id: stopped, expected_turn_id: None }).await.stopped);
+    assert_eq!(notes(&core, stopped).await, paused);
+    let running = core.call::<scheduler::Get>(Empty {}).await.running;
+    assert_eq!(running.iter().map(|turn| turn.turn_id).collect::<Vec<_>>(), [first.id]);
+
+    // It stands still through a crash too.
+    core.crash().await;
+    let mut core = start(&folder, &internet).await;
+    core.open(kept).await;
+    assert_eq!(notes(&core, kept).await, paused);
+    fs::write(folder.path().join("go"), "").unwrap();
+    assert_eq!(core.finished(first.id).await.status, TurnStatus::Done);
+    assert_eq!(notes(&core, kept).await, [paused[0], "Resumed after the solo 1.2.0 update"]);
+    assert!(core.last_words(kept).await.contains("Continue the task where you stopped."));
     core.stop().await;
 }
 

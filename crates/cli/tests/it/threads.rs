@@ -244,7 +244,8 @@ async fn a_client_that_was_away_hears_only_what_moved() {
     let core = Core::start(&folder).await;
     let [still, pinned, archived] =
         [core.thread(&folder).await, core.thread(&folder).await, core.thread(&folder).await];
-    let since = |since: Option<&Cursor>| core.call::<threads::ListChanges>(ChangesParams { since: since.cloned() });
+    let since =
+        |since: Option<&Cursor>| core.call::<threads::ListChanges>(ChangesParams { since: since.cloned(), page: None });
     let listed = |changes: &Changes| changes.threads.read().unwrap().iter().map(|thread| thread.id).collect::<Vec<_>>();
     let all = since(None).await;
     assert_eq!((all.kind, &all.removed), (ChangesKind::Full, &None));

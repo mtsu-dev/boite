@@ -1,7 +1,7 @@
 //! The process of the test agent: it does what its prompts say, one step after the other.
 
 use super::{
-    BARE, Input, Output,
+    BARE, Input, Output, TOLD,
     prompt::{Step, aside, passed, spoken, steps},
 };
 use api::{
@@ -160,6 +160,7 @@ impl Agent {
             "/think" if rest.is_empty() => say(&Output::Thinking(format!("thinking about: {}", spoken(steps)))),
             "/think" => say(&Output::Thinking(rest.into())),
             "/shout" => return self.repeat(&format!("{}\n", rest.to_uppercase())),
+            "/told" => say(&Output::Text(format!("{}\n{rest}\n", env::var(TOLD).unwrap_or_default()))),
             "/flood" => flood(rest.parse().unwrap_or(0)),
             "/wake" => {
                 let (seconds, prompt) = rest.split_once(' ').unwrap_or((rest, ""));

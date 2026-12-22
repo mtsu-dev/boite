@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
@@ -31,8 +31,12 @@ beforeAll(async () => {
   state = join(core.dataDir, 'fake-version.txt');
   writeFileSync(state, '1.0.0');
   const fixture = resolve('packages/core/test/fixtures/update-agent.ts');
+  // A core that runs the echo agent as a program starts this one with `echo`, and has its own `boite` first on the path.
+  const program = join(core.dataDir, 'fake-agent');
+  writeFileSync(program, `#!/bin/sh\n[ "$1" = echo ] && exec boite echo\nexec '${process.execPath}' "$@"\n`);
+  chmodSync(program, 0o755);
   const profile = {
-    detect: {}, executable: [{ kind: 'path', value: 'bun' }], isolation: {},
+    detect: {}, executable: [process.platform === 'win32' ? { kind: 'path', value: 'bun' } : { kind: 'file', value: program }], isolation: {},
     update: { versionArgs: [fixture, state, '--version'], latestArgs: [fixture, state, 'check'], args: [fixture, state, 'update-gated'] },
   };
   mkdirSync(join(core.dataDir, 'providers'), { recursive: true });
@@ -55,7 +59,8 @@ afterAll(async () => {
 }, 30_000);
 
 test('a running turn pauses after its tool call while its agent updates, then goes on in the same turn', async () => {
-  expect((await client.call('providers.updates', { refresh: true }))[0]?.latest).toBe('1.2.0');
+  const updates = await client.call('providers.updates', { refresh: true });
+  expect(updates.find((entry) => entry.providerId === 'update-fake')?.latest).toBe('1.2.0');
   const turn = await client.call('turns.start', { threadId, prompt: 'Build the release. [tool:1500][sleep:30000]' });
   await until(async () => (await client.call('threads.get', { threadId })).messages.some((message) => message.parts.some((part) => part.type === 'tool' && part.status === 'running')));
   expect((await client.call('providers.update', { providerId: 'update-fake' })).waitingFor).toBe(1);

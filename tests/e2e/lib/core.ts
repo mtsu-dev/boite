@@ -2,18 +2,30 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM } from '../../../packages/contracts/src/index.ts';
+import corePackage from '../../../packages/core/package.json';
 import { connect } from '../../../packages/core/src/client.ts';
 import { E2E_DIR_PREFIX, killProcessTreeAsync, removeDirectory } from './cleanup.ts';
-import { suiteUiDir } from './suite-build.ts';
+import { SUITE_VERSION, suiteUiDir } from './suite-build.ts';
 
 export { killProcessTree, removeDirectory } from './cleanup.ts';
 
-const MAIN = join(import.meta.dir, '..', '..', '..', 'packages', 'core', 'src', 'main.ts');
+const ROOT = join(import.meta.dir, '..', '..', '..');
+const MAIN = join(ROOT, 'packages', 'core', 'src', 'main.ts');
 /** The default: the end to end suite proves the sources, a bench may point elsewhere. */
 export const CORE_SOURCE_COMMAND: readonly string[] = ['bun', 'run', MAIN];
 /** The Rust core, when the suite is to prove that one: `BOITE_E2E_CORE=target/debug/boite` (`scripts/port/suite.ts`). */
 const RUST_CORE = process.env.BOITE_E2E_CORE;
 const SUITE_COMMAND = RUST_CORE === undefined ? CORE_SOURCE_COMMAND : [RUST_CORE, 'core'];
+/** What a core says it is when no build is named: the number stamped on its sources. */
+export const STAMPED_CORE_VERSION: string = RUST_CORE === undefined ? corePackage.version : cargoVersion();
+/** What the suite's cores say they are. Only the TypeScript sources take the build that the suite names. */
+export const CORE_VERSION: string = RUST_CORE === undefined ? SUITE_VERSION : STAMPED_CORE_VERSION;
+
+function cargoVersion(): string {
+  const { workspace } = Bun.TOML.parse(readFileSync(join(ROOT, 'Cargo.toml'), 'utf8')) as { workspace: { package: { version: string } } };
+  return workspace.package.version;
+}
+
 const READY = /boite-core ready (\S+)/;
 const READY_TIMEOUT_MS = 30_000;
 

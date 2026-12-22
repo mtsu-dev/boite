@@ -137,7 +137,7 @@ pub fn slip_letters(tx: &mut Tx, thread: &Thread, turn: TurnId) -> Result<Option
 }
 
 /// Words of the core, of which a person sees only what they are about.
-fn labelled(text: String, label: &str) -> Text {
+pub fn labelled(text: String, label: &str) -> Text {
     let more = [("displayText".to_string(), json!(label))].into_iter().collect();
     Text { text, more, ..Text::default() }
 }

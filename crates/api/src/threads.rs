@@ -393,6 +393,18 @@ pub struct ListParams {
 pub struct ChangesParams {
     #[serde(default, skip_serializing_if = "none")]
     pub since: Option<Cursor>,
+    /// For a client that reads a long list in pages.
+    #[serde(default, skip_serializing_if = "none")]
+    pub page: Option<ListPage>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ListPage {
+    /// The first one, always `true`.
+    First(bool),
+    /// What the page before gave as its `next`.
+    Next(String),
 }
 
 /// A place in the history of the list. It is worth something only with the journal that gave it: `run` names that one.
@@ -411,6 +423,9 @@ pub struct Changes {
     /// Those that left the list, unless this is all of it.
     #[serde(default, skip_serializing_if = "none")]
     pub removed: Option<Vec<ThreadId>>,
+    /// Asks for the page after this one, when there is more.
+    #[serde(default, skip_serializing_if = "none")]
+    pub next: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

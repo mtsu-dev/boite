@@ -1,7 +1,8 @@
 //! Keeping the agents of this machine up to date.
 //!
 //! A release that Boite installed is replaced by [installing](super::installs) the next one. The person's own is
-//! [updated in its place](own), so nothing of that agent may run meanwhile: prompts wait, and what works is waited for.
+//! [updated in its place](own), so nothing of that agent may run meanwhile: prompts wait, and a turn that runs ends, or
+//! stands still after its next call.
 
 mod own;
 
@@ -57,14 +58,22 @@ struct Known {
 #[derive(Clone, PartialEq)]
 pub enum Doing {
     Checking,
-    /// Its update waits for these conversations.
-    Waiting(Vec<ThreadId>),
+    /// Its update waits for these conversations. It is late once their turns no longer stand still for it.
+    Waiting {
+        threads: Vec<ThreadId>,
+        late: bool,
+    },
     Updating,
 }
 
 /// Whether nothing of an agent may start.
 pub fn is_held(app: &App, id: &str) -> bool {
     app.providers.doing.lock().get(id).is_some_and(|doing| *doing != Doing::Checking)
+}
+
+/// Whether the turns of an agent stand still after their next call.
+pub fn pauses(app: &App, id: &str) -> bool {
+    matches!(app.providers.doing.lock().get(id), Some(Doing::Waiting { late: false, .. }))
 }
 
 /// Whether nothing about any agent is in the middle. What only waits goes on with the next core.
@@ -103,6 +112,11 @@ pub fn start(app: &'static App) -> Result<()> {
     app.write(|tx| {
         timers::set(tx, &Timer::Updates, tx.now + SOON)?;
         // An update that the last core did not see the end of held them.
+        for provider in tx.app.providers.all() {
+            if !is_held(tx.app, &provider.id) {
+                turns::unpause(tx, &provider.id, turns::Update::Dropped)?;
+            }
+        }
         turns::begin_waiting(tx)
     })
 }
@@ -265,7 +279,7 @@ fn row(app: &App, provider: &Provider, known: &Known) -> AgentUpdate {
     let mut waiting = None;
     let (state, failed) = match (doing, install) {
         (Some(Doing::Checking), _) => (UpdateState::Checking, None),
-        (Some(Doing::Waiting(threads)), _) => {
+        (Some(Doing::Waiting { threads, .. }), _) => {
             waiting = Some(threads).filter(|threads| !threads.is_empty());
             (UpdateState::Updating, None)
         }

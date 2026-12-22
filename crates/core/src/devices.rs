@@ -145,7 +145,7 @@ pub fn link(tx: &mut Tx, PairParams { role }: PairParams) -> Result<Link> {
 
 /// The owner sees every device, and a device only itself.
 fn list(view: &View) -> Result<Vec<Session>> {
-    let shown = |Paired { session, through, .. }| Session { group: through.is_some(), ..session };
+    let shown = |Paired { session, through, .. }| Session { group: session.group || through.is_some(), ..session };
     let rows = view.rows::<Paired>("ORDER BY rowid", [])?.into_iter().map(shown);
     Ok(match view.caller {
         Caller::Paired(own, Role::Device) => {

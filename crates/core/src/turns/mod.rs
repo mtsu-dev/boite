@@ -6,6 +6,7 @@
 mod alone;
 mod compact;
 mod ends;
+mod pause;
 mod restart;
 mod resume;
 mod run;
@@ -14,6 +15,7 @@ mod switched;
 
 pub use alone::{add as add_alone, begin_with, go_on, go_on_alone, note, read_letters, shown_last, stop_own, wake};
 pub use compact::due as compact_if_full;
+pub use pause::{Update, paused, unpause};
 pub use restart::{abandon, recover};
 pub use resume::{due, forget_limits, freed, last, moved, take_up};
 pub use run::Run;
@@ -101,9 +103,10 @@ pub fn programs(db: &Db) -> Result<Vec<String>> {
     db.all("SELECT data ->> '$.session.program' FROM runs", [], |row| row.get(0))
 }
 
-/// The conversations an agent works in: a turn runs, or something it left running does.
+/// The conversations an agent works in: a turn runs that does not [stand still](pause), or something it left running.
 pub fn working(db: &Db, provider: &str) -> Result<Vec<ThreadId>> {
     let sql = "SELECT thread FROM turns WHERE status = 'running' AND data ->> '$.execution.providerId' = ?1
+        AND id NOT IN (SELECT value FROM documents, json_each(documents.data) WHERE documents.id = 'paused')
         UNION SELECT runs.id FROM runs JOIN threads ON threads.id = runs.id
         WHERE threads.data ->> 'providerId' = ?1 AND json_array_length(runs.data, '$.background') > 0";
     db.all(sql, [provider], |row| row.get(0))
@@ -367,6 +370,7 @@ pub fn stop_one(tx: &mut Tx, StopParams { thread_id, expected_turn_id }: StopPar
 
 /// Ends a turn, or has the agent that works on it do so.
 pub fn stop(tx: &mut Tx, turn: &Turn) -> Result<()> {
+    pause::forget(tx, turn.id)?;
     let at_work = "SELECT 1 FROM runs WHERE id = ?1 AND data ->> 'turn' = ?2";
     if tx.one::<i64>(at_work, (turn.thread_id, turn.id))?.is_some() {
         return tell(tx, turn.thread_id, &Command::Interrupt);

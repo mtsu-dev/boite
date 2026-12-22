@@ -446,8 +446,9 @@ merges.
   gives up on silence, never on size.
 - The person's own program is updated in its place, by the npm that installed it
   or by its own updater (`updates/own.rs`). `is_held` keeps the agent's turns
-  queued meanwhile. Whether it worked is judged by the version the program says it
-  is, not by what the updater claims.
+  queued meanwhile, and one that runs stands still after its next call
+  (`turns/pause.rs`). Whether it worked is judged by the version the program says
+  it is, not by what the updater claims.
 - A launcher that starts a versioned program beside it, as Muse Code has, is
   followed at each start (`find::behind`): an update removes the program that was
   there before.

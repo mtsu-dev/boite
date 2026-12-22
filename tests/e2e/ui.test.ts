@@ -8,9 +8,8 @@ import { claudeProjectFolder } from '../../packages/core/src/imports/claude.ts';
 import { claudeSessionFixture, FIXTURE_SESSION_ID } from '../../packages/core/test/fixtures/claude-session.ts';
 import { BrowserPage } from './lib/cdp.ts';
 import { clickAddProject } from './lib/views.ts';
-import { mintPairing, pairingUrlOf, removeDirectory, startCore, type RunningCore } from './lib/core.ts';
+import { CORE_VERSION, mintPairing, pairingUrlOf, removeDirectory, startCore, type RunningCore } from './lib/core.ts';
 import { developmentMarkers, ensureProductionUi, UI_DIST } from './lib/prod-ui.ts';
-import { SUITE_VERSION } from './lib/suite-build.ts';
 
 const TIMEOUT = 60_000;
 /** The reconnect has its own budget: a backoff that needs a minute is a bug. */
@@ -416,10 +415,9 @@ test(
     const assistant = await page.evaluate<string>(ASSISTANT_TEXT);
     // Boite's own lines can sit between the image the echo names first and the text typed.
     expect(assistant).toMatch(/\[image image\/png, \d+ bytes, square\.png\][\s\S]*what is this square/);
-    const images = await page.evaluate<string[]>(
-      `Array.from(document.querySelectorAll('${testid('message')}[data-role=user] ${testid('image-part')}')).map((img) => img.getAttribute('src').slice(0, 22))`,
-    );
-    expect(images).toEqual(['data:image/png;base64,']);
+    const drawn = `Array.from(document.querySelectorAll('${testid('message')}[data-role=user] ${testid('image-part')}')).map((img) => ({ width: img.naturalWidth, height: img.naturalHeight }))`;
+    await page.waitFor(`${drawn}.some(({ width }) => width > 0)`, 30_000);
+    expect(await page.evaluate<{ width: number; height: number }[]>(drawn)).toEqual([{ width: 64, height: 64 }]);
     await page.screenshot(ATTACHMENT_SENT_SCREENSHOT);
     expect(existsSync(ATTACHMENT_SENT_SCREENSHOT)).toBe(true);
   },
@@ -663,15 +661,15 @@ test(
     await page.click(testid('settings-tab-advanced'));
     await page.waitFor(`document.querySelector('${testid('settings-endpoint')}')`);
     expect(await page.evaluate<string>(textOf('settings-endpoint'))).toBe(`127.0.0.1:${core.port}`);
-    // The version the core announces, the suite's build here; core.test.ts checks the stamped one.
-    expect(await page.evaluate<string>(textOf('settings-version'))).toBe(SUITE_VERSION);
+    // The version the core announces; core.test.ts checks the stamped one.
+    expect(await page.evaluate<string>(textOf('settings-version'))).toBe(CORE_VERSION);
     await page.click(testid('settings-tab-machines'));
     // The updates card, in the tab beside the list, heads with the version of the core it runs; the machine's row repeats
     // a version only where it differs, so this one names the machine alone. The address stays under Advanced.
     await page.waitFor(`document.querySelector('${testid('machines-tab-updates')}')`);
     await page.click(testid('machines-tab-updates'));
     await page.waitFor(`document.querySelector('${testid('updates-version')} .number')`);
-    expect(await page.evaluate<string>(`document.querySelector('${testid('updates-version')} .number').textContent.trim()`)).toBe(SUITE_VERSION);
+    expect(await page.evaluate<string>(`document.querySelector('${testid('updates-version')} .number').textContent.trim()`)).toBe(CORE_VERSION);
     await page.click(testid('machines-tab-machines'));
     await page.waitFor(`document.querySelector('${testid('machine-card')}')`);
     expect(await page.evaluate<boolean>(`!!document.querySelector('${testid('machine-card')} ${testid('machine-version')}')`)).toBe(false);
@@ -787,10 +785,12 @@ test(
       await page.click(testid('nav-settings'));
       await page.click(testid('settings-tab-machines'));
       await page.waitFor(`document.querySelector('${testid('group-card')} ${testid('group-device')}')`, 30_000);
+      // Named after its system and browser, so that the owner knows which one to remove.
+      expect(await page.text(testid('group-device'))).toMatch(/(Windows|Linux|macOS) · Chrome/);
       const client = await connect(core.url, core.token);
       try {
         const sessions = await client.call('sessions.list', {});
-        expect(sessions.map((session) => session.client.name)).toEqual(['pwa']);
+        expect(sessions.map((session) => session.role)).toEqual(['device']);
         await client.call('sessions.revoke', { sessionId: sessions[0]?.id ?? '' });
       } finally {
         client.close();

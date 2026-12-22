@@ -26,7 +26,7 @@ const { values, positionals } = parseArgs({
 
 /** The files that start the suite's core, the longest first so that none is alone at the end. */
 function files(): string[] {
-  const starts = (file: string): boolean => /\bstart(Core|Production|Suite)\w*\(/.test(readFileSync(join(SUITE, file), 'utf8'));
+  const starts = (file: string): boolean => /\bstart(Core|Journal|Production|Suite)\w*\(/.test(readFileSync(join(SUITE, file), 'utf8'));
   const named = (file: string): boolean => positionals.length === 0 || positionals.some((name) => file.startsWith(name));
   const chosen = readdirSync(SUITE).filter((file) => file.endsWith('.test.ts') && named(file) && starts(file));
   return chosen.sort((a, b) => usual(b) - usual(a));

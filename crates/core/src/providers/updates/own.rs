@@ -10,7 +10,7 @@ use crate::{
     error::{Error, Result, log, refuse},
     policy,
     providers::{Provider, find::Program, learn, newest, reload},
-    turns,
+    turns::{self, Update},
 };
 use api::{installs::Phase, policy::Rule};
 use host::{Child, ChildId, Host, Output, Spec, Status};
@@ -27,6 +27,8 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
+/// How long a turn stands still for others to stop.
+const STILL: Duration = Duration::from_secs(15 * 60);
 /// How long an updater may take.
 const LIMIT: Duration = Duration::from_secs(15 * 60);
 /// How long it has to end by itself after that.
@@ -55,11 +57,12 @@ struct Package {
 
 /// Nothing of the agent starts from here on, until [`finish`].
 pub fn begin(app: &'static App, provider: &Arc<Provider>) -> Result<()> {
+    let threads = app.read(|view| turns::working(view, &provider.id))?;
     match app.providers.doing.lock().entry(provider.id.clone()) {
         Entry::Occupied(doing) if *doing.get() != Doing::Checking => {
             refuse!("{} is being updated already.", provider.name)
         }
-        entry => drop(entry.insert_entry(Doing::Waiting(vec![]))),
+        entry => drop(entry.insert_entry(Doing::Waiting { threads, late: false })),
     }
     app.write(|tx| note(tx, &provider.id, |known| known.waits = true))?;
     go(app, provider.id.clone());
@@ -80,7 +83,7 @@ fn go(app: &'static App, id: String) {
 /// Goes on with the updates that waited when the last core ended. [`recover`] held their agents.
 pub fn resume(app: &'static App) {
     let doing = app.providers.doing.lock();
-    doing.iter().filter(|(_, doing)| matches!(doing, Doing::Waiting(_))).for_each(|(id, _)| go(app, id.clone()));
+    doing.iter().filter(|(_, doing)| matches!(doing, Doing::Waiting { .. })).for_each(|(id, _)| go(app, id.clone()));
 }
 
 /// Goes on with the updaters that the last core left, and gives back the survivors that are none.
@@ -89,7 +92,7 @@ pub fn recover(app: &'static App, mut survivors: Vec<Status>) -> Result<Vec<Stat
     for (id, known) in all {
         let Some(job) = known.job else {
             if known.waits {
-                app.providers.doing.lock().insert(id, Doing::Waiting(vec![]));
+                app.providers.doing.lock().insert(id, Doing::Waiting { threads: vec![], late: false });
             }
             continue;
         };
@@ -110,11 +113,18 @@ fn finish(app: &'static App, id: &str, done: Result<()>) {
         other => other.problem().message,
     });
     app.providers.doing.lock().remove(id);
+    let now = app.providers.get(id).ok().and_then(|provider| provider.found.version.as_ref()?.text.clone());
     let told = app.write(|tx| {
+        let before = known(tx, id)?.job.and_then(|job| job.before);
+        let update = match failed {
+            Some(_) => Update::Failed,
+            None => Update::Done(now.as_deref().filter(|now| before.as_deref() != Some(*now))),
+        };
         note(tx, id, |known| {
             (known.waits, known.job) = (false, None);
             known.failed = failed.map(|why| (Phase::Install, why));
         })?;
+        turns::unpause(tx, id, update)?;
         turns::begin_waiting(tx)
     });
     if let Err(error) = told {
@@ -123,20 +133,38 @@ fn finish(app: &'static App, id: &str, done: Result<()>) {
     app.providers.ended.notify_waiters();
 }
 
-/// Waits until nothing of the agent runs, and starts its updater.
-async fn start(app: &'static App, id: &str) -> Result<(Job, Child)> {
+/// Waits until nothing of an agent runs. Turns that stood still for long enough go on first.
+async fn until_free(app: &'static App, id: &str) -> Result<()> {
+    let mut since = None;
     loop {
         // Before looking, so that what ends right after is heard.
         let mut ended = pin!(app.providers.ended.notified());
         ended.as_mut().enable();
-        let (working, all) = app.write(|tx| Ok((turns::working(tx, id)?, turns::let_go(tx, id)?)))?;
-        if working.is_empty() && all == 0 {
-            break;
+        let late = since.is_some_and(|since: Instant| since.elapsed() >= STILL);
+        let (threads, all, is_still) = app.write(|tx| {
+            if late {
+                turns::unpause(tx, id, Update::Late)?;
+            }
+            Ok((turns::working(tx, id)?, turns::let_go(tx, id)?, !turns::paused(tx, id)?.is_empty()))
+        })?;
+        if threads.is_empty() && all == 0 {
+            return Ok(());
         }
-        app.providers.doing.lock().insert(id.into(), Doing::Waiting(working));
+        app.providers.doing.lock().insert(id.into(), Doing::Waiting { threads, late });
         tell(app)?;
-        ended.await;
+        if is_still {
+            since.get_or_insert_with(Instant::now);
+        }
+        match since.filter(|_| !late) {
+            Some(since) => drop(timeout_at(since + STILL, ended).await),
+            None => ended.await,
+        }
     }
+}
+
+/// Starts the updater of an agent once nothing of it runs.
+async fn start(app: &'static App, id: &str) -> Result<(Job, Child)> {
+    until_free(app, id).await?;
     policy::check(Rule::UpdatesAgents)?;
     app.providers.doing.lock().insert(id.into(), Doing::Updating);
     let provider = app.providers.get(id)?;

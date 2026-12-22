@@ -29,7 +29,13 @@ const HOUR: u64 = 3_600_000;
 pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
     let root = view.get::<Thread>(thread)?;
     let root = root.parent_thread_id.unwrap_or(root.id);
-    let children = children(view, root)?;
+    let mut children = vec![];
+    for child in self::children(view, root)? {
+        // The steps of a workflow are seen in its run.
+        if given(view, child.id)?.step.is_none() {
+            children.push(child);
+        }
+    }
     let settlement = if children.iter().any(is_at_work) { Settlement::WaitingForChildren } else { Settlement::Settled };
     let latest = "WHERE seq IN (SELECT seq FROM letters WHERE (sender = ?1 OR reader = ?1) AND sender <> reader
                                  ORDER BY seq DESC LIMIT ?2) ORDER BY seq";

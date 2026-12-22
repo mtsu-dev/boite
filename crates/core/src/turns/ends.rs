@@ -2,11 +2,11 @@
 //!
 //! Its agent [says](End::Said) how it went, or [goes away](End::Cut) without a word. The turn closes, and the
 //! conversation is free for the next one. Two failures leave it running: an agent with no room is waited for, and one
-//! that lost the conversation is told it again.
+//! that lost the conversation is told it again. So does a [pause].
 //!
 //! What can go on later is told to [`resume`].
 
-use super::{active, add, alone::read_letters, compact, new_turn, pump, resume};
+use super::{active, add, alone::read_letters, compact, new_turn, pause, pump, resume};
 use crate::{
     accounts::set_status, agent, artifacts::answers, asks, background, checkpoints, error::Result, gateway, goals,
     logs, messages, mochis, pulls, push, secrets, store::Tx, team, titles,
@@ -55,6 +55,10 @@ pub fn end(tx: &mut Tx, turn: TurnId, end: End, usage: Option<Usage>) -> Result<
             compact::consider(tx, &turn)?;
             close(tx, turn, TurnStatus::Done, None)
         }
+        End::Said(Outcome::Stopped) if pause::holds(tx, turn.id)? => {
+            leave_open(tx, &turn)?;
+            pause::stand(tx, &turn)
+        }
         End::Said(Outcome::Stopped) => close(tx, turn, TurnStatus::Stopped, None),
         End::Said(Outcome::Failed { why, message }) => match why {
             Failure::Busy if resume::wait_for_room(tx, &turn, &message)? => leave_open(tx, &turn),
@@ -95,6 +99,7 @@ fn leave_open(tx: &mut Tx, turn: &Turn) -> Result<()> {
 fn close(tx: &mut Tx, turn: Turn, status: TurnStatus, error: Option<String>) -> Result<()> {
     let (now, thread) = (tx.now, turn.thread_id);
     secrets::turn_over(tx, &turn)?;
+    pause::forget(tx, turn.id)?;
     if turn.started_at.is_some() {
         asks::withdraw(tx, thread, None)?;
         if let Some(why) = &error {

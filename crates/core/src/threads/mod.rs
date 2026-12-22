@@ -7,6 +7,7 @@ mod away;
 mod branch;
 mod capabilities;
 mod from_prompt;
+mod listed;
 
 pub use away::{archive, erase_incognito, tidy};
 pub use branch::{forget as forget_rewound, fork_aside};
@@ -35,10 +36,10 @@ use api::{
     projects::Project,
     threads::{
         AfterSwitch, Archive, Changes, ChangesKind, ChangesParams, Create, CreateFromPrompt, CreateParams, Created,
-        Cursor, Get, GetParams, List, ListChanges, ListParams, MarkRead, MarkReadParams, Opened, PermissionMode, Pin,
-        PinParams, PreviewAccountSwitch, Remove, Retitle, Shown, Snapshot, Snooze, Stats, StatsAnswer, Subscribe,
-        Switch, SwitchParams, Thread, ThreadParams, ThreadStatus, TitleSource, Unsubscribe, Update, UpdateParams,
-        Updated,
+        Cursor, Get, GetParams, List, ListChanges, ListPage, ListParams, MarkRead, MarkReadParams, Opened,
+        PermissionMode, Pin, PinParams, PreviewAccountSwitch, Remove, Retitle, Shown, Snapshot, Snooze, Stats,
+        StatsAnswer, Subscribe, Switch, SwitchParams, Thread, ThreadParams, ThreadStatus, TitleSource, Unsubscribe,
+        Update, UpdateParams, Updated,
     },
     trash::{Deleted, Restore},
 };
@@ -124,10 +125,17 @@ fn list(view: &View, ListParams { project_id, include_archived }: ListParams) ->
 }
 
 fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
+    if let Some(ListPage::Next(next)) = &asked.page {
+        return listed::after(view, next);
+    }
     let last = view.one::<i64>("SELECT coalesce(max(seq), 0) FROM changes", [])?.unwrap_or_default();
     let cursor = Cursor { run: view.document("journal")?, seq: last as u64 };
     let Some(since) = asked.since.filter(|since| since.run == cursor.run && since.seq <= cursor.seq) else {
-        return Ok(Changes { kind: ChangesKind::Full, cursor, threads: rows(view, LISTED, [])?, removed: None });
+        if asked.page.is_some() {
+            return listed::first(view, last);
+        }
+        let threads = rows(view, LISTED, [])?;
+        return Ok(Changes { kind: ChangesKind::Full, cursor, threads, removed: None, next: None });
     };
     let sql =
         "SELECT changes.thread FROM changes LEFT JOIN threads ON id = thread WHERE seq > ?1 AND coalesce(archived, 1)";
@@ -136,7 +144,10 @@ fn changes(view: &View, asked: ChangesParams) -> Result<Changes> {
     let at_work = json!(view.live.threads().collect::<Vec<_>>()).to_string();
     let filter = "WHERE NOT archived AND (id IN (SELECT thread FROM changes WHERE seq > ?1) OR id IN (SELECT value FROM json_each(?2)))";
     let threads = rows(view, filter, (since.seq as i64, at_work))?;
-    Ok(Changes { kind: ChangesKind::Changes, cursor, threads, removed: Some(removed) })
+    if asked.page.is_some() && threads.text().len() > listed::LONGEST {
+        return listed::first(view, last);
+    }
+    Ok(Changes { kind: ChangesKind::Changes, cursor, threads, removed: Some(removed), next: None })
 }
 
 fn watch(app: &'static App, client: ClientId, asked: &ThreadParams) -> Result<()> {
