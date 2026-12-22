@@ -2,7 +2,7 @@
 
 use crate::{input::SHIFT, tab::Tab};
 use anyhow::{Context, Result, bail};
-use api::browser::{Direction, Gesture, Picker, Point, PointerAction, SelectionAnswer, Sizing};
+use api::browser::{Button, Direction, Gesture, Picker, Point, PointerAction, SelectionAnswer, Sizing};
 use serde_json::json;
 
 /// A page follows a drag that goes through some points, not one that jumps.
@@ -25,7 +25,8 @@ impl Tab {
                         return Ok(picker);
                     }
                 }
-                self.click_nth(x, y, count, if *shift { SHIFT } else { 0 }).await?;
+                // A person who clicks twice sends both.
+                self.click(x, y, Button::Left, count..=count, if *shift { SHIFT } else { 0 }).await?;
             }
             Gesture::Choose { at, index, label, .. } => {
                 let (x, y) = on(at);
@@ -68,15 +69,6 @@ impl Tab {
     /// A person acts in the page now: its pictures come faster for a while.
     fn drive(&self) {
         self.driven.send_replace(Some(tokio::time::Instant::now()));
-    }
-
-    /// The first click of two, or the second: a person who clicks twice sends both.
-    async fn click_nth(&self, x: f64, y: f64, nth: u32, held: u32) -> Result<()> {
-        self.mouse("mouseMoved", x, y, json!({ "modifiers": held })).await?;
-        let mut event = json!({ "button": "left", "buttons": 1, "clickCount": nth, "modifiers": held });
-        self.mouse("mousePressed", x, y, event.clone()).await?;
-        event["buttons"] = 0.into();
-        self.mouse("mouseReleased", x, y, event).await
     }
 
     async fn drag(&self, from: (f64, f64), to: (f64, f64)) -> Result<()> {

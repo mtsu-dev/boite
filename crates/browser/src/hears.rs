@@ -3,15 +3,22 @@
 use crate::{
     Told,
     chrome::Identity,
+    kit::Remote,
     tab::{Page, Tab},
     wire::{Event, Session},
 };
 use anyhow::Result;
-use api::browser::{Decision, Dialog};
+use api::{
+    Time,
+    browser::{Complaint, Decision, Dialog},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedReceiver;
+
+/// The most letters kept of a complaint.
+const COMPLAINT: usize = 1000;
 
 impl Tab {
     /// Changes what is known of the page, and says so when its title, its address or its health is another.
@@ -89,14 +96,7 @@ impl Tab {
                     std::mem::replace(&mut page.url, url.clone()) != url
                 });
             }
-            "Page.frameAttached" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Attached {
-                    frame_id: String,
-                }
-                self.inner.lock().insert(event.read::<Attached>()?.frame_id);
-            }
+            "Page.frameAttached" => drop(self.inner.lock().insert(frame(event)?)),
             "Page.javascriptDialogOpening" => self.answer(event)?,
             "Target.attachedToTarget" => {
                 #[derive(Deserialize)]
@@ -114,46 +114,9 @@ impl Tab {
                 self.apart.lock().insert(target_info["targetId"].as_str().unwrap_or_default().into(), session);
                 tokio::spawn(self.clone().follow(events));
             }
-            "Log.entryAdded" => {
-                #[derive(Deserialize)]
-                struct Added {
-                    entry: Entry,
-                }
-                #[derive(Deserialize)]
-                struct Entry {
-                    source: String,
-                    level: String,
-                    text: String,
-                    url: Option<String>,
-                }
-                let Added { entry } = event.read()?;
-                let kind = if entry.source == "network" { "network" } else { "console" };
-                self.page.send_modify(|page| page.complain(kind, &entry.level, entry.text, entry.url));
-            }
-            "Runtime.consoleAPICalled" => {
-                #[derive(Deserialize)]
-                struct Called {
-                    r#type: String,
-                    args: Vec<crate::kit::Remote>,
-                }
-                let Called { r#type: level, args } = event.read()?;
-                let said = |arg: crate::kit::Remote| match arg.value() {
-                    Value::String(text) => text,
-                    other => other.to_string(),
-                };
-                let text = args.into_iter().map(said).collect::<Vec<_>>().join(" ");
-                self.page.send_modify(|page| page.complain("console", &level, text, None));
-            }
-            "Runtime.exceptionThrown" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Thrown {
-                    exception_details: Value,
-                }
-                let Thrown { exception_details: said } = event.read()?;
-                let text = said["exception"]["description"].as_str().or(said["text"].as_str()).unwrap_or_default();
-                let url = said["url"].as_str().map(Into::into);
-                self.page.send_modify(|page| page.complain("exception", "error", text.into(), url));
+            "Log.entryAdded" | "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" => {
+                let complaint = complaint(event)?;
+                self.page.send_modify(|page| page.complain(complaint));
             }
             name if name.starts_with("Network.") => {
                 let mut read = Ok(());
@@ -175,12 +138,7 @@ impl Tab {
 
     /// Whether an event is of the page, not of a frame in it.
     fn is_page(&self, event: &Event) -> Result<bool> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Of {
-            frame_id: String,
-        }
-        Ok(event.read::<Of>()?.frame_id == self.id)
+        Ok(frame(event)? == self.id)
     }
 
     fn navigated(self: &Arc<Self>, event: &Event) -> Result<()> {
@@ -240,6 +198,63 @@ impl Tab {
         }
         Ok(())
     }
+}
+
+/// The frame that an event is of.
+fn frame(event: &Event) -> Result<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Of {
+        frame_id: String,
+    }
+    Ok(event.read::<Of>()?.frame_id)
+}
+
+/// What a page complains of: an entry of its log, a line of its console, or what one of its scripts threw.
+fn complaint(event: &Event) -> Result<Complaint> {
+    #[derive(Deserialize)]
+    struct Added {
+        entry: Entry,
+    }
+    #[derive(Deserialize)]
+    struct Entry {
+        source: String,
+        level: String,
+        text: String,
+        url: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Called {
+        r#type: String,
+        args: Vec<Remote>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Thrown {
+        exception_details: Value,
+    }
+    let (kind, level, text, url) = match event.name.as_str() {
+        "Log.entryAdded" => {
+            let Added { entry } = event.read()?;
+            let kind = if entry.source == "network" { "network" } else { "console" };
+            (kind, entry.level, entry.text, entry.url)
+        }
+        "Runtime.consoleAPICalled" => {
+            let Called { r#type: level, args } = event.read()?;
+            let said = |arg: Remote| match arg.value() {
+                Value::String(text) => text,
+                other => other.to_string(),
+            };
+            ("console", level, args.into_iter().map(said).collect::<Vec<_>>().join(" "), None)
+        }
+        _ => {
+            let Thrown { exception_details: said } = event.read()?;
+            let text = said["exception"]["description"].as_str().or(said["text"].as_str()).unwrap_or_default();
+            ("exception", "error".into(), text.into(), said["url"].as_str().map(Into::into))
+        }
+    };
+    let text = text.chars().take(COMPLAINT).collect();
+    Ok(Complaint { at: Time::now(), kind: kind.into(), level, text, url })
 }
 
 /// Has a document say what it asks its servers for and which frames have a process of their own, then lets it go on:

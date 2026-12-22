@@ -217,7 +217,7 @@ impl Tab {
             self.frame_of(&click.selector)?.call::<()>("press", &press).await?;
             return Ok(Some("something is drawn over it, so the page was told of a click that no pointer made".into()));
         }
-        self.click(at.x, at.y, click.button.unwrap_or_default(), count, bits(&click.modifiers)).await?;
+        self.click(at.x, at.y, click.button.unwrap_or_default(), 1..=count, bits(&click.modifiers)).await?;
         Ok(note)
     }
 
