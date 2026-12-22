@@ -73,6 +73,13 @@ pub fn model<'a>(store: &'a Store, choice: &Choice) -> Option<&'a Model> {
     models.iter().find(|model| choice.model.as_ref().map_or(model.default, |id| *id == model.id))
 }
 
+/// The name of a level of effort, when an agent that is known has it.
+pub fn effort(view: &View, id: &str) -> String {
+    let models = view.store.providers.iter().flat_map(|provider| &provider.models);
+    let mut levels = models.filter_map(|model| model.effort.as_ref()).flat_map(|effort| &effort.levels);
+    levels.find(|level| level.id == id).map_or(id, |level| view.set.words.level(level)).into()
+}
+
 /// The three of them from a point on, whose cards open over `top`.
 pub fn show(
     ui: &Ui,

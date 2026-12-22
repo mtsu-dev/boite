@@ -11,7 +11,7 @@ use crate::{
     theme::{Face, RADIUS_LG, RADIUS_MD, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
 };
 use egui::{
-    AsIdSalt, Color32, Frame, Key, Margin, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui,
+    AsIdSalt, Color32, Frame, Id, Key, Margin, Rect, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui,
     UiBuilder, Vec2, WidgetInfo, epaint::RectShape, pos2, vec2,
 };
 use std::{collections::HashMap, mem};
@@ -245,20 +245,21 @@ impl Form<'_> {
         button(self.ui, self.view.set, rect, (name, does), look)
     }
 
+    /// The same with a few words under its name.
+    pub fn does(&mut self, name: &str, under: &str, does: &str) -> bool {
+        let rect = self.told(name, "", under, button_wide(self.view.set, does));
+        button(self.ui, self.view.set, rect, (name, does), Look::Bare)
+    }
+
     /// The same for what cannot be taken back: the button asks once more before it does it.
     pub fn sure(&mut self, name: &str, does: &str) -> bool {
-        let words = self.view.set.words;
-        let id = self.ui.scope_id().with(("sure", name));
-        let asked = self.ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
-        let sure = words.fill(SURE, does);
-        let (does, look) = if asked { (&*sure, Look::Outline) } else { (does, Look::Bare) };
-        let wide = button_wide(self.view.set, does);
-        let rect = self.line(name, "", wide);
-        let pressed = button(self.ui, self.view.set, rect, (name, does), look);
-        if pressed {
-            self.ui.data_mut(|data| data.insert_temp(id, !asked));
-        }
-        pressed && asked
+        let rect = self.line(name, "", sure_wide(self.ui, self.view.set, (name, does)));
+        sure_button(self.ui, self.view.set, rect, (name, does))
+    }
+
+    /// What is being written in a field and not yet taken.
+    pub fn held(&self, name: &str) -> Option<&str> {
+        self.written.get(name).map(|text| &**text)
     }
 
     /// A line that opens what is known of something, with the logo of its agent. Says whether it is open.
@@ -345,6 +346,27 @@ pub fn switch(ui: &Ui, set: &Setter, center: egui::Pos2, name: &str, on: bool) -
         ui.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     pressed.clicked()
+}
+
+/// What a button that asks once more says now, and whether it was pressed before.
+fn asks(ui: &Ui, set: &Setter, (of, does): (&str, &str)) -> (Id, bool, String) {
+    let id = ui.scope_id().with(("sure", of, does));
+    let asked = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
+    (id, asked, if asked { set.words.fill(SURE, does) } else { does.into() })
+}
+
+pub fn sure_wide(ui: &Ui, set: &Setter, what: (&str, &str)) -> f32 {
+    button_wide(set, &asks(ui, set, what).2)
+}
+
+/// A button for what cannot be taken back: it asks once more before it does it.
+pub fn sure_button(ui: &Ui, set: &Setter, place: Rect, what: (&str, &str)) -> bool {
+    let (id, asked, does) = asks(ui, set, what);
+    let pressed = button(ui, set, place, (what.0, &does), if asked { Look::Outline } else { Look::Bare });
+    if pressed {
+        ui.data_mut(|data| data.insert_temp(id, !asked));
+    }
+    pressed && asked
 }
 
 fn button_ink(theme: &Theme, look: Look) -> Color32 {

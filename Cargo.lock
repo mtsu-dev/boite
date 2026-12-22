@@ -520,6 +520,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "iana-time-zone",
  "image",
  "pulldown-cmark",
  "rfd",
