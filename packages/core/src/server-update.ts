@@ -18,7 +18,16 @@ export interface ServerUpdateOptions {
   pollMs?: number;
   /** The first check after `start`, eight seconds by default. */
   firstCheckMs?: number;
+  /** How long a check's answer is recent enough to install without asking again, `FRESH_MS` by default. */
+  freshMs?: number;
+  /** How long an install waits for that second answer, `RECHECK_MS` by default. */
+  recheckMs?: number;
 }
+
+/** `boite server update` and a client's own check come right before their install: one lookup serves both. */
+const FRESH_MS = 60_000;
+/** A lookup is two or three small answers; past this, the offer in hand installs. */
+const RECHECK_MS = 10_000;
 
 /** One updater per core, shared by all its owner clients; a desktop update remains the shell's. */
 export class ServerUpdates {
@@ -46,6 +55,8 @@ export class ServerUpdates {
   #blocked: { version: string; schema: number } | null = null;
   /** The channel `#offer` was found on: an offer is published and installed only on the channel in force. */
   #offerChannel: ServerChannel | null = null;
+  /** The version the request under way named, which a newer build may have replaced: asking for it again is that same request. */
+  #asked: string | null = null;
   /** The move under way, as settled at start; any choice of channel ends it. */
   #moving: Moved | null = null;
 
@@ -163,10 +174,8 @@ export class ServerUpdates {
     this.#check = (async () => {
       try {
         const android = this.#androidInstallation;
-        const managed = android ? await this.#androidPlatform!.check((cmd, args) => this.#run(cmd, args), android, this.#core.version) : null;
-        const find = android ? null : this.#options.findOffer ?? (await import('./server-update/release.ts')).findServerOffer;
         const channel = this.#state.channel;
-        const offer = android ? managed && { version: managed.version, publishedAt: '', url: '', signature: '' } : await find!(this.#core.version, channel, process.arch, signal);
+        const offer = await this.#lookup(channel, signal);
         if (this.#closed) return this.snapshot();
         // The channel changed while the lookup ran: its answer is for the previous one, and the next check asks again.
         if (!android && this.#state.channel !== channel) {
@@ -174,16 +183,13 @@ export class ServerUpdates {
           this.#offerChannel = null;
           return this.#move({ phase: 'idle', error: null, version: null, publishedAt: null, received: 0, total: null });
         }
-        // A core refuses a journal newer than it knows and exits: a build that reads less than this data holds is
-        // never installed. Going back from Nightly waits for a Release that reads what Nightly wrote.
-        if (offer?.journalSchema !== undefined && offer.journalSchema < SCHEMA_VERSION) {
+        const schema = offer && this.#unreadable(offer, channel);
+        if (offer && schema !== null) {
           this.#offer = null;
           this.#offerChannel = null;
-          this.#blocked = { version: offer.version, schema: offer.journalSchema };
-          this.#core.logs.record('info', `Server update ${offer.version} on the ${channel} channel reads journal schema ${offer.journalSchema}, and this server's data holds ${SCHEMA_VERSION}: nothing installs until a build of that channel reads it`,
-            { source: 'updates', event: 'server-update.blocked-schema', data: { version: offer.version, channel, schema: offer.journalSchema, data: SCHEMA_VERSION } });
+          this.#blocked = { version: offer.version, schema };
           return this.#move({ phase: 'blocked', error: null, version: offer.version, publishedAt: offer.publishedAt || null, checkedAt: Date.now(), received: 0, total: null,
-            blocked: { schema: offer.journalSchema, data: SCHEMA_VERSION } });
+            blocked: { schema, data: SCHEMA_VERSION } });
         }
         this.#blocked = null;
         this.#offer = offer;
@@ -204,26 +210,102 @@ export class ServerUpdates {
     return this.#check;
   }
 
-  install(version: string): ServerUpdateStatus {
+  /** The newest build of `channel` for this core; an Android server's controller answers for the channel its app is set to. */
+  async #lookup(channel: ServerChannel, signal: AbortSignal): Promise<ServerOffer | null> {
+    const android = this.#androidInstallation;
+    if (android) {
+      const managed = await this.#androidPlatform!.check((cmd, args) => this.#run(cmd, args), android, this.#core.version);
+      return managed && { version: managed.version, publishedAt: '', url: '', signature: '' };
+    }
+    const find = this.#options.findOffer ?? (await import('./server-update/release.ts')).findServerOffer;
+    return find(this.#core.version, channel, process.arch, signal);
+  }
+
+  /**
+   * The journal schema `offer` reads when it is older than this data's, null when it can open it. A core refuses a
+   * journal newer than it knows and exits, so such a build is never installed. Going back from Nightly waits for a
+   * Release that reads what Nightly wrote.
+   */
+  #unreadable(offer: ServerOffer, channel: ServerChannel): number | null {
+    const schema = offer.journalSchema;
+    if (schema === undefined || schema >= SCHEMA_VERSION) return null;
+    this.#core.logs.record('info', `Server update ${offer.version} on the ${channel} channel reads journal schema ${schema}, and this server's data holds ${SCHEMA_VERSION}: that build is not installed, a later one that reads it can be`,
+      { source: 'updates', event: 'server-update.blocked-schema', data: { version: offer.version, channel, schema, data: SCHEMA_VERSION } });
+    return schema;
+  }
+
+  /**
+   * The build an install downloads: the channel's newest when `held`, the offer in hand, was found a while ago.
+   * Installing `held` then only to offer the next build at the restart stopped a server twice in two minutes, each
+   * time with a whole copy of its data. `held` passed every test when it was found, so it stands whenever the channel
+   * gives nothing better in time: no answer, a build this data is too new for, an older one or none. The channel's
+   * feed only moves forward, so an older answer is a cache behind it; a withdrawn release has no archive left, and
+   * its download fails with the server running.
+   */
+  async #newest(held: ServerOffer, abort: AbortController): Promise<ServerOffer> {
+    const { channel, checkedAt } = this.#state;
+    const age = Date.now() - (checkedAt ?? 0);
+    // A clock set back makes the age negative: the reading is then as good as old.
+    if (age >= 0 && age < (this.#options.freshMs ?? FRESH_MS)) return held;
+    const limit = this.#options.recheckMs ?? RECHECK_MS;
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(new Error(`the channel did not answer within ${limit / 1000} s`)), limit);
+    const signal = AbortSignal.any([abort.signal, late.signal]);
+    try {
+      const ended = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      const found = await Promise.race([this.#lookup(channel, signal), ended]);
+      // An Android app can have changed channel since: the owner agreed to no build of the new one, and the worker says to check again.
+      if (!found || (this.#androidInstallation?.channel ?? channel) !== channel) return held;
+      if (Bun.semver.order(found.version, held.version) < 0 || this.#unreadable(found, channel) !== null) return held;
+      return found;
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        this.#core.logs.record('warn', `Installing ${held.version} without a newer answer from the ${channel} channel: ${messageOf(error)}`, { source: 'updates', event: 'server-update.recheck-failed', data: { version: held.version, channel } });
+      }
+      return held;
+    } finally { clearTimeout(timer); }
+  }
+
+  install(version: string): ServerUpdateStatus { return this.#install(version, true); }
+
+  /** `recheck` false: the version comes from the check that just ended, and is installed as it was accepted. */
+  #install(version: string, recheck: boolean): ServerUpdateStatus {
     this.#core.policy.assert(this.#core.policy.update('server') === 'off', 'updates.server');
+    const underWay = ['downloading', 'waiting', 'installing'].includes(this.#state.phase);
+    if (underWay && version === this.#asked) return this.snapshot();
     if (this.#blocked && this.#blocked.version === version) {
       throw refused(`${version} reads journal schema ${this.#blocked.schema}, older than this server's data (${SCHEMA_VERSION}): it waits for a build of the ${this.#state.channel} channel that reads it`);
     }
     if ((!this.#installation && !this.#androidInstallation) || !this.#offer || version !== this.#offer.version
       || (this.#installation && this.#offerChannel !== this.#state.channel)) throw refused('core.updateInstall.version must match the available server update');
-    if (['downloading', 'waiting', 'installing'].includes(this.#state.phase)) return this.snapshot();
+    if (underWay) return this.snapshot();
     if (this.#state.phase !== 'available' && this.#state.phase !== 'error') throw refused('Check for a server update before installing it');
     const abort = new AbortController();
     this.#abort = abort;
     const offer = this.#offer;
+    this.#asked = version;
     this.#move({ phase: 'downloading', error: null, received: 0, total: null });
-    void this.#prepare(offer, abort).catch(error => {
+    void this.#download(offer, abort, recheck).catch(error => {
       if (this.#abort !== abort || this.#closed) return;
       this.#cancelFiles();
       this.#abort = null;
       this.#move({ phase: 'error', error: messageOf(error) });
     });
     return this.snapshot();
+  }
+
+  /** Still in the `downloading` phase while the channel is asked again: Cancel works, a change of channel and a second install wait. */
+  async #download(held: ServerOffer, abort: AbortController, recheck: boolean): Promise<void> {
+    const offer = recheck ? await this.#newest(held, abort) : held;
+    if (abort.signal.aborted || this.#closed) return;
+    if (offer !== held) {
+      if (offer.version !== held.version) {
+        this.#core.logs.record('info', `Installing ${offer.version}, published since ${held.version} was offered`, { source: 'updates', event: 'server-update.newer', data: { asked: held.version, version: offer.version } });
+      }
+      this.#offer = offer;
+      this.#move({ version: offer.version, publishedAt: offer.publishedAt || null, checkedAt: Date.now() });
+    }
+    await this.#prepare(offer, abort);
   }
 
   async #prepare(offer: ServerOffer, abort: AbortController): Promise<void> {
@@ -375,7 +457,7 @@ export class ServerUpdates {
   #installMoved(state: ServerUpdateStatus): void {
     if (state.pendingMove?.install !== 'auto' || !state.version) return;
     this.#core.logs.record('info', `Installing ${state.version}: this server moved to Release from ${this.#core.version}`, { source: 'updates', event: 'server-update.moved-install', data: { version: state.version } });
-    this.install(state.version);
+    this.#install(state.version, false);
   }
 
   cancel(): ServerUpdateStatus {

@@ -1,24 +1,30 @@
 import { expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startTestCore, echoThread, waitFor } from './harness.ts';
 import { thrown } from './settle.ts';
 import { androidServerUpdates } from '../src/platform/android-server-update.ts';
 import { runCli } from '../src/cli.ts';
+import type { ServerUpdateOptions } from '../src/server-update.ts';
 
-async function fixture() {
+async function fixture(extra: ServerUpdateOptions = {}) {
   const root = mkdtempSync(join(tmpdir(), 'boite-android-update-'));
-  const state = { stops: 0, plan: '', busy: true, error: '', available: true, ready: true };
+  const state = { stops: 0, plan: '', busy: true, error: '', available: true, ready: true, version: '2.0.0-nightly.20261104', channel: 'nightly' as 'stable' | 'nightly', gate: Promise.resolve(), checks: 0 };
+  const installation = { root, controller: join(root, 'boite-server.ts'), executable: process.execPath, channel: state.channel };
   const androidPlatform = {
-    inspect: async () => ({ root, controller: join(root, 'boite-server.ts'), executable: process.execPath, channel: 'nightly' as const }),
+    inspect: async () => installation,
     check: async () => {
+      state.checks++;
+      await state.gate;
       if (state.error) throw new Error(state.error);
-      return state.available ? { version: '2.0.0-nightly.20261104', channel: 'nightly' as const } : null;
+      // As the platform's own check: the controller answers for the channel its app is set to now.
+      installation.channel = state.channel;
+      return state.available ? { version: state.version, channel: state.channel } : null;
     },
     launch: async (_run: unknown, _installation: unknown, plan: string) => { state.plan = plan; if (state.ready) writeFileSync(join(dirname(plan), 'ready'), ''); },
   };
-  const h = await startTestCore({ onShutdown: () => { state.stops++; }, serverUpdates: { androidPlatform, pollMs: 5 } });
+  const h = await startTestCore({ onShutdown: () => { state.stops++; }, serverUpdates: { androidPlatform, pollMs: 5, ...extra } });
   // An updater that runs is both: an update asked for and an install under way.
   for (const name of ['busy', 'installing']) Object.defineProperty(h.core.updates, name, { get: () => state.busy, configurable: true });
   return { root, state, h, stop: async () => { await h.stop(); rmSync(root, { force: true, recursive: true }); } };
@@ -67,6 +73,41 @@ test('Android prepares before admission, rejects another version, cancels and ha
   } finally { await f.stop(); }
 });
 
+test('an Android install asks its controller again and prepares the newest build of the channel the owner saw, never one of another channel', async () => {
+  const f = await fixture({ freshMs: 0 });
+  try {
+    const c = await f.h.connect();
+    f.state.ready = false;
+    const planned = async (version: string) => {
+      f.state.plan = '';
+      await c.call('core.updateInstall', { version });
+      await waitFor(() => Boolean(f.state.plan));
+      const plan = JSON.parse(readFileSync(f.state.plan, 'utf8')) as { version: string };
+      return [plan.version, (await c.call('core.updateCancel', {})).version];
+    };
+    await c.call('core.updateStatus', { refresh: true });
+    // The worker looks the release up again and refuses a plan for any other: the older one only failed there.
+    f.state.version = '2.0.0-nightly.20261105';
+    expect(await planned('2.0.0-nightly.20261104')).toEqual(['2.0.0-nightly.20261105', '2.0.0-nightly.20261105']);
+    f.state.error = 'controller: signed manifest is invalid';
+    expect(await planned('2.0.0-nightly.20261105')).toEqual(['2.0.0-nightly.20261105', '2.0.0-nightly.20261105']);
+    // The app now follows Release: that build is not the one the owner agreed to.
+    Object.assign(f.state, { error: '', channel: 'stable', version: '2.0.1' });
+    expect(await planned('2.0.0-nightly.20261105')).toEqual(['2.0.0-nightly.20261105', '2.0.0-nightly.20261105']);
+    // Cancelled before the controller answers: no worker starts, and no operation folder is made.
+    const operations = () => readdirSync(f.root).filter(name => name.startsWith('.boite-update-')).length;
+    const [before, checks] = [operations(), f.state.checks];
+    f.state.plan = '';
+    let answer!: () => void;
+    f.state.gate = new Promise<void>(resolve => { answer = resolve; });
+    await c.call('core.updateInstall', { version: '2.0.0-nightly.20261105' });
+    await waitFor(() => f.state.checks === checks + 1);
+    expect((await c.call('core.updateCancel', {})).phase).toBe('available');
+    answer();
+    await Bun.sleep(30);
+    expect([f.state.plan, operations()]).toEqual(['', before]);
+  } finally { await f.stop(); }
+});
 test('owner CLI installs the offered Android version', async () => {
   const f = await fixture();
   try {

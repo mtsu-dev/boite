@@ -206,7 +206,10 @@ export interface CoreRpcMethods {
   /** Owner only. Stop the way an update does, each running turn ending its tool call first, for the next core to resume; the desktop shell starts that core again. */
   'core.restart': { params: Record<string, never>; result: { ok: true } };
   'core.updateStatus': { params: { refresh?: boolean }; result: ServerUpdateStatus };
-  /** Confirm the version shown to the owner so a stale dialog cannot install another release. */
+  /**
+   * `version` names the offer shown to the owner: any other is refused. When the check that found it is over a minute
+   * old, the core asks the channel again and installs the newest build it can; the status then names that one.
+   */
   'core.updateInstall': { params: { version: string }; result: ServerUpdateStatus };
   'core.updateCancel': { params: Record<string, never>; result: ServerUpdateStatus };
   /**

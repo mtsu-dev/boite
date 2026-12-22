@@ -13,7 +13,7 @@ on a managed machine.
 | Purpose | Destination | When | How to stop it |
 | --- | --- | --- | --- |
 | Usage analytics | Boite's analytics relay | Every 5 minutes, a daily ping | Settings, General, Privacy and analytics |
-| App and server update checks | GitHub releases | After start, every 6 hours, Check for updates | Policy file only |
+| App and server update checks | GitHub releases | After start, every 6 hours, Check for updates, Update on a server | Policy file only |
 | News from Boite | A file on Boite's GitHub repository | When the app first shows the Activity button, then at most every 6 hours while it is open | Policy file only, with update checks |
 | Agent version checks and updates | npm, the agent's vendor | After start, every 6 hours, Update | Turn the agent off, or policy `updates.agents: off` |
 | Agent installs and sign-ins | The agent's vendor | When you press Install or Sign in | Do not press |

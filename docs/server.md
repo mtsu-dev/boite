@@ -117,7 +117,9 @@ the install folder, here `~/.local/lib/boite/`:
 
 Such a server, and the Android one below, update from Settings, Machines and
 updates with owner access: Update installs, Cancel stops a download, and a
-failed update restores the previous version and its data. The systemd server
+failed update restores the previous version and its data. Update installs the
+newest version of the server's channel, even one released after the version
+shown. The systemd server
 updates only when it runs from the folder laid out above, which its account
 can write, under a user service named `boite.service` (or the name in
 `BOITE_SERVER_SERVICE`) with `Restart=on-failure` or `no`. On the server:

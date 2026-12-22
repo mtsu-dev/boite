@@ -11,9 +11,10 @@ import { linuxServerUpdates, unitWord } from '../src/platform/linux-server-updat
 import { openDataDir, restoreSnapshot, type FileLock, type RestoreMoves } from '../src/server-update/restore.ts';
 import type { ServerUpdatePlan, ServerUpdatePlatform } from '../src/server-update/types.ts';
 import type { ServerOffer } from '../src/server-update/release.ts';
+import type { ServerUpdateOptions } from '../src/server-update.ts';
 import { SCHEMA_VERSION } from '../src/journal/schema.ts';
 import { connect } from '../src/client.ts';
-import { RpcErrorCode } from '@boite/contracts';
+import { RpcErrorCode, type ServerUpdateStatus } from '@boite/contracts';
 import { echoThread, holdAccountTurns, startTestCore, waitFor } from './harness.ts';
 import { lockDataDir } from '../src/data-lock.ts';
 import { thrown } from './settle.ts';
@@ -269,19 +270,19 @@ function channelServer(root: string, offers: Partial<Record<'stable' | 'nightly'
   const asked: string[] = [];
   const held: (() => void)[] = [];
   const control = { hold: false };
-  const state = { stops: 0, launched: 0 };
+  const state = { stops: 0, launched: 0, prepared: [] as string[] };
   const platform: ServerUpdatePlatform = {
     inspect: async () => ({ directory: join(root, 'install'), executable: join(root, 'install', 'boite-core'), service: 'test.service' }),
     launch: async (_run, _executable, plan) => { state.launched++; writeFileSync(join(dirname(plan), 'ready'), ''); },
     control: async () => undefined, mainPid: async () => process.pid, lock: () => () => undefined,
   };
-  const options = { platform, pollMs: 5, firstCheckMs: 0, prepare: async () => 'a'.repeat(64),
+  const options = { platform, pollMs: 5, firstCheckMs: 0, prepare: async (offer: ServerOffer) => { state.prepared.push(offer.version); return 'a'.repeat(64); },
     findOffer: async (_current: string, channel: 'stable' | 'nightly') => {
       asked.push(channel);
       if (control.hold) await new Promise<void>(resolve => held.push(resolve));
       return offers[channel] ?? null;
     } };
-  return { asked, state, options, held, control, start: (dataDir: string, version: string) => startTestCore({ dataDir, version, agentDefaults: 'boot', onShutdown: () => { state.stops++; }, serverUpdates: options }) };
+  return { asked, state, options, held, control, start: (dataDir: string, version: string, extra: ServerUpdateOptions = {}) => startTestCore({ dataDir, version, agentDefaults: 'boot', onShutdown: () => { state.stops++; }, serverUpdates: { ...options, ...extra } }) };
 }
 /** A build whose latest.json says it reads `journalSchema` and, unless told otherwise, that its server keeps a channel. */
 const offerOf = (version: string, journalSchema = SCHEMA_VERSION, keepsChannel = true): ServerOffer => ({ version, publishedAt: '2026-12-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed', journalSchema, keepsChannel });
@@ -695,6 +696,143 @@ test('an owner who chose Release after a past move is never updated without a cl
   } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
+/** A Release server whose check offered 2.0.1. Any reading counts as old from then on, unless `extra` says otherwise. */
+async function offeredServer(prefix: string, extra: ServerUpdateOptions = {}) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const offers: Partial<Record<'stable' | 'nightly', ServerOffer | null>> = { stable: offerOf('2.0.1') };
+  const server = channelServer(root, offers);
+  const h = await server.start(join(root, 'data'), '2.0.0', { freshMs: 0, ...extra });
+  const client = await h.connect();
+  expect(await client.call('core.updateStatus', { refresh: true })).toMatchObject({ phase: 'available', version: '2.0.1' });
+  const operations = () => readdirSync(root).filter(name => name.startsWith('.boite-update-'));
+  return { root, offers, server, h, client, updates: h.core.serverUpdates, operations, stop: async () => { await h.stop(); rmSync(root, { recursive: true, force: true }); } };
+}
+
+for (const method of ['core.updateInstall', 'core.updateEverything'] as const) test(`${method} on an offer found a while ago goes straight to the newest build: one download, one stop, and the status names it`, async () => {
+  const s = await offeredServer('boite-server-direct-');
+  const seen: string[] = [];
+  s.h.core.bus.onAny((name, payload) => {
+    const { phase, version } = payload as ServerUpdateStatus;
+    if (name === 'core.updateChanged' && seen.at(-1) !== `${phase} ${version}`) seen.push(`${phase} ${version}`);
+  });
+  try {
+    // Published after the check, before the click.
+    s.offers.stable = offerOf('2.0.2');
+    const answer = method === 'core.updateInstall' ? await s.client.call(method, { version: '2.0.1' }) : (await s.client.call(method, { agents: [], server: '2.0.1' })).server;
+    expect(answer.phase).toBe('downloading');
+    await waitFor(() => s.server.state.stops === 1);
+    expect(s.server.state).toEqual({ stops: 1, launched: 1, prepared: ['2.0.2'] });
+    expect(seen).toEqual(['downloading 2.0.1', 'downloading 2.0.2', 'waiting 2.0.2', 'installing 2.0.2']);
+    expect(JSON.parse(readFileSync(join(s.root, s.operations()[0]!, 'plan.json'), 'utf8'))).toMatchObject({ version: '2.0.2', previousVersion: '2.0.0' });
+    // A client that still names the version it clicked is told how it goes; a version never offered is refused.
+    expect(s.updates.install('2.0.1')).toMatchObject({ phase: 'installing', version: '2.0.2' });
+    expect(() => s.updates.install('2.0.3')).toThrow('core.updateInstall.version must match the available server update');
+    expect(s.server.state.launched).toBe(1);
+  } finally { await s.stop(); }
+});
+
+test('an install asked right after its check uses that answer, without asking the channel twice', async () => {
+  const s = await offeredServer('boite-server-fresh-', { freshMs: undefined });
+  try {
+    s.offers.stable = offerOf('2.0.2');
+    s.updates.install('2.0.1');
+    await waitFor(() => s.server.state.stops === 1);
+    expect([s.server.asked, s.server.state.prepared]).toEqual([['stable'], ['2.0.1']]);
+  } finally { await s.stop(); }
+});
+
+/** What the channel can answer an install that asks it again, with nothing better than the offer in hand. */
+const NOTHING_BETTER = {
+  'names the same build': async () => offerOf('2.0.1'),
+  'cannot be reached': async () => { throw new Error('release manifest unreachable'); },
+  'never answers': () => new Promise<never>(() => undefined),
+  // The feed only moves forward: a cache behind it still serves what it named before.
+  'names an older build': async () => offerOf('2.0.1-beta.1'),
+  'offers nothing any more': async () => null,
+  'names a build that cannot read this data': async () => offerOf('2.0.2', SCHEMA_VERSION - 1),
+} as const satisfies Record<string, () => Promise<ServerOffer | null>>;
+for (const [answer, find] of Object.entries(NOTHING_BETTER)) test(`an install whose channel ${answer} installs the offer in hand, once`, async () => {
+  const signals: AbortSignal[] = [];
+  const s = await offeredServer('boite-server-in-hand-', { recheckMs: 100, findOffer: async (_current, _channel, _arch, signal) => { signals.push(signal); return signals.length === 1 ? offerOf('2.0.1') : find(); } });
+  try {
+    s.updates.install('2.0.1');
+    await waitFor(() => s.server.state.stops === 1);
+    expect(s.server.state).toEqual({ stops: 1, launched: 1, prepared: ['2.0.1'] });
+    expect(s.updates.snapshot()).toMatchObject({ phase: 'installing', version: '2.0.1', error: null });
+    // Asked again once, and a lookup nobody waits for any more is ended.
+    expect(signals.map(signal => signal.aborted)).toEqual([false, answer === 'never answers']);
+    await s.h.core.logs.flush();
+    const logged = async (event: string) => (await s.h.core.logs.select(record => record.event === event, 5)).length;
+    expect([await logged('server-update.recheck-failed'), await logged('server-update.blocked-schema')])
+      .toEqual([answer === 'cannot be reached' || answer === 'never answers' ? 1 : 0, answer === 'names a build that cannot read this data' ? 1 : 0]);
+  } finally { await s.stop(); }
+});
+
+test('a request cancelled while it asks the channel again leaves nothing behind: no late install, no operation folder, no offer of one channel on the other', async () => {
+  const s = await offeredServer('boite-server-recheck-cancel-');
+  const { server: { control, held, state }, updates } = s;
+  const nightly = '2.1.0-nightly.20261222.1';
+  try {
+    control.hold = true;
+    updates.install('2.0.1');
+    await waitFor(() => held.length === 1);
+    expect(await thrown(updates.setChannel('nightly', true))).toThrow('cancel it before changing the channel');
+    expect(updates.cancel()).toMatchObject({ phase: 'available', version: '2.0.1' });
+    // Asked again at once, twice: one request, and the cancelled one's answer starts nothing.
+    updates.install('2.0.1');
+    expect(updates.install('2.0.1')).toMatchObject({ phase: 'downloading', version: '2.0.1' });
+    await waitFor(() => held.length === 2);
+    s.offers.stable = offerOf('2.0.2');
+    held.shift()!();
+    await Bun.sleep(30);
+    expect([updates.snapshot().phase, updates.snapshot().version, state.prepared]).toEqual(['downloading', '2.0.1', []]);
+    updates.cancel();
+    // The other channel's answer stands, whatever the Release lookup left behind says after it.
+    s.offers.nightly = offerOf(nightly);
+    const changed = updates.setChannel('nightly', true);
+    await waitFor(() => held.length === 2);
+    held.pop()!();
+    expect(await changed).toMatchObject({ channel: 'nightly', phase: 'available', version: nightly });
+    held.shift()!();
+    await Bun.sleep(30);
+    expect(updates.snapshot()).toMatchObject({ channel: 'nightly', phase: 'available', version: nightly });
+    expect(() => updates.install('2.0.2')).toThrow('must match');
+    // A core that closes meanwhile downloads nothing either.
+    updates.install(nightly);
+    await waitFor(() => held.length === 1);
+    updates.close();
+    held.shift()!();
+    await Bun.sleep(30);
+    expect([state, s.operations()]).toEqual([{ stops: 0, launched: 0, prepared: [] }, []]);
+  } finally { control.hold = false; held.forEach(resolve => resolve()); await s.stop(); }
+});
+
+test('a moved server installs by itself the very Release its check accepted, and under policy check only the owner\'s click installs', async () => {
+  for (const policy of ['auto', 'check'] as const) {
+    const root = mkdtempSync(join(tmpdir(), 'boite-server-moved-direct-'));
+    const offers: Partial<Record<'stable' | 'nightly', ServerOffer | null>> = { stable: offerOf('2.0.1') };
+    const server = channelServer(root, offers);
+    const h = await server.start(join(root, 'data'), '2.1.0-nightly.20261201.1', { freshMs: 0 });
+    if (policy === 'check') spyOn(h.core.policy, 'update').mockReturnValue('check');
+    // A Release that would drop the channel comes out the moment the check ends: nobody accepted that one.
+    h.core.bus.onAny((name, payload) => { if (name === 'core.updateChanged' && (payload as ServerUpdateStatus).phase === 'available') offers.stable = offerOf('2.0.2', SCHEMA_VERSION, false); });
+    try {
+      h.core.serverUpdates.start();
+      if (policy === 'auto') {
+        await waitFor(() => server.state.stops === 1);
+        expect([server.asked, server.state.prepared]).toEqual([['stable'], ['2.0.1']]);
+      } else {
+        await waitFor(() => h.core.serverUpdates.snapshot().phase === 'available');
+        await Bun.sleep(50);
+        expect(h.core.serverUpdates.snapshot().pendingMove).toMatchObject({ install: 'held' });
+        expect(server.state).toEqual({ stops: 0, launched: 0, prepared: [] });
+        h.core.serverUpdates.install('2.0.1');
+        await waitFor(() => server.state.stops === 1);
+        expect(server.state.prepared).toEqual(['2.0.2']);
+      }
+    } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
+  }
+});
 /** An exclusive lock per path within this process, standing for the kernel's `flock` the Linux platform takes. */
 function memoryLock(): FileLock {
   const held = new Set<string>();

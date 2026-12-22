@@ -204,8 +204,23 @@ update command and another unmanaged core's tip points to this guide. A core pre
 
 The server checks eight seconds after startup, then every six hours. An owner
 client that connects, or whose window is shown again, asks it to check at once
-when its last check is more than 15 minutes old; a download, a wait or a
-failure is left as it is. It follows
+when its last check is more than 15 minutes old; an offer, a download, a wait
+or a failure is left as it is.
+
+An install goes straight to the newest build. When the check that found the
+offer is more than a minute old, the core asks the channel again before it
+downloads, for 10 seconds at most, and installs what it finds: the request can
+name 2.0.1 and the status then says 2.0.2. Installing the version shown, then
+finding the next one at the restart, once stopped a server twice in two
+minutes and copied its data twice. The offer in hand installs when the channel
+does not answer in time, answers an error, or names nothing better: a build
+that cannot read the data, an older one or none. The channel's feed only moves
+forward, so an older answer comes from a cache behind it; a release withdrawn
+from GitHub has no archive left, and its download fails with the server still
+running. Cancel works during that check, and a change of channel is refused as
+during the download. The Android server asks its controller the same way.
+
+The server follows
 its [channel](#update-channel): it reads the channel's tag from the desktop
 feed (`desktop-feed-<channel>` branch, moved by `scripts/ci/desktop-feed.ts`),
 then that release, and reads GitHub's release listing, 20 releases a page,
