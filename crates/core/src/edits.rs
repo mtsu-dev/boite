@@ -16,6 +16,9 @@ use api::{
 };
 use std::{collections::BTreeMap, path::Path};
 
+/// More pairs of lines than this are not compared.
+const PAIRS: usize = 1 << 20;
+
 /// What calls wrote in a file, in order: the text that was there and the one that took its place.
 type Edits = Vec<(String, String)>;
 
@@ -62,6 +65,32 @@ fn compared(cwd: &Path, path: &str, edits: &Edits) -> Result<AgentDiff> {
     Ok(AgentDiff { diff: files::compare(path.into(), None, status, old, new), partial })
 }
 
+/// How many lines came and how many went, unless there are too many to compare each with each.
+fn counted(old: &str, new: &str) -> Option<(u32, u32)> {
+    let (mut old, mut new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let same = old.iter().zip(&new).take_while(|(old, new)| old == new).count();
+    (old, new) = (old.split_off(same), new.split_off(same));
+    while !old.is_empty() && old.last() == new.last() {
+        old.pop();
+        new.pop();
+    }
+    if old.len() * new.len() > PAIRS {
+        return None;
+    }
+    // The most lines that what was read of `old` shares, in order, with each beginning of `new`.
+    let mut shared = vec![0; new.len() + 1];
+    for line in &old {
+        let mut before = 0;
+        for (at, other) in new.iter().enumerate() {
+            let above = shared[at + 1];
+            shared[at + 1] = if line == other { before + 1 } else { above.max(shared[at]) };
+            before = above;
+        }
+    }
+    let kept = shared[new.len()];
+    Some(((new.len() - kept) as u32, (old.len() - kept) as u32))
+}
+
 pub fn changes(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Changed> {
     let mut changes = vec![];
     for (path, edits) in edits(app, thread, cwd)? {
@@ -69,13 +98,15 @@ pub fn changes(app: &'static App, thread: ThreadId, cwd: &Path) -> Result<Change
         if diff.old_text == diff.new_text && !diff.binary {
             continue;
         }
+        let [old, new] = [&diff.old_text, &diff.new_text].map(|text| text.as_deref().unwrap_or_default());
+        let counts = if diff.binary || diff.truncated { None } else { counted(old, new) };
         changes.push(GitChange {
             path,
             status: diff.status,
             old_path: None,
             staged: false,
-            additions: None,
-            deletions: None,
+            additions: counts.map(|(come, _)| come),
+            deletions: counts.map(|(_, gone)| gone),
         });
     }
     Ok(Changed { changes })
@@ -92,7 +123,7 @@ pub fn diff(ctx: Ctx, thread: ThreadId, cwd: &Path, path: &str) -> Result<AgentD
 
 #[cfg(test)]
 mod tests {
-    use super::undone;
+    use super::{counted, undone};
 
     #[test]
     fn edits_are_undone_from_the_last() {
@@ -100,5 +131,14 @@ mod tests {
         assert_eq!(undone(&edits(&[("", "one\n"), ("one", "two")]), "two\n").as_deref(), Some(""));
         assert_eq!(undone(&edits(&[("b", "x")]), "a x c").as_deref(), Some("a b c"));
         assert_eq!(undone(&edits(&[("b", "x")]), "something else"), None);
+    }
+
+    #[test]
+    fn only_the_lines_that_differ_are_counted() {
+        assert_eq!(counted("", "one\ntwo\n"), Some((2, 0)));
+        assert_eq!(counted("a\nb\nc\nd\n", "a\nB\nc\nD\ne\n"), Some((3, 2)));
+        assert_eq!(counted("same\n", "same\n"), Some((0, 0)));
+        let far = |word: &str| (0..1100).map(|at| format!("{word} {at}\n")).collect::<String>();
+        assert_eq!(counted(&far("old"), &far("new")), None);
     }
 }

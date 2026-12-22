@@ -120,3 +120,14 @@ fn a_person_reads_the_score_of_a_team() {
     window.press("Station");
     window.see("Given by");
 }
+
+#[test]
+fn subagents_fold_with_the_chip_that_shows_them() {
+    let Some(core) = Core::paced("fold", 60) else { return };
+    core.conversation("Count the bikes", "/run boite delegate spawn Count_the_station --title Station\nI wait for it");
+    let mut window = core.window();
+    window.click("1 subagent at work");
+    window.see("Station");
+    window.gone("1 subagent at work");
+    window.gone("Station");
+}

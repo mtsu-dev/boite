@@ -6,7 +6,6 @@ use crate::{
     cut, logo, menu,
     naming::{Named, Naming},
     order::{Row, State},
-    panel::{Surface, Wish},
     sheet::{Look, Setter, press},
     state,
     store::Store,
@@ -25,9 +24,17 @@ pub fn height(row: &Row, store: &Store) -> f32 {
     if row.is_tall(store) { TALL } else { LOW }
 }
 
-pub fn show(ui: &mut Ui, view: &View, row: &Row, rect: Rect, naming: &mut Option<Naming>, orders: &mut Vec<Order>) {
+/// Says whether its subagents are to be shown under it, or not any more.
+pub fn show(
+    ui: &mut Ui,
+    view: &View,
+    (row, open): (&Row, bool),
+    rect: Rect,
+    naming: &mut Option<Naming>,
+    orders: &mut Vec<Order>,
+) -> bool {
     let (set, theme) = (view.set, view.set.theme);
-    let Some(thread) = view.store.thread(row.thread) else { return };
+    let Some(thread) = view.store.thread(row.thread) else { return false };
     let tall = row.is_tall(view.store);
     let middle = rect.top() + if tall { 22.0 } else { 19.0 };
     let left = rect.left() + INSET;
@@ -36,7 +43,7 @@ pub fn show(ui: &mut Ui, view: &View, row: &Row, rect: Rect, naming: &mut Option
         if name.field(ui, set, place, FontId::proportional(TEXT_BODY), orders) {
             *naming = None;
         }
-        return;
+        return false;
     }
     let on = view.shown == Shown::Thread(thread.id);
     let ground = if on { theme.card.blend(theme.active) } else { theme.card };
@@ -68,14 +75,13 @@ pub fn show(ui: &mut Ui, view: &View, row: &Row, rect: Rect, naming: &mut Option
     let whole = cut::line(ui, title, place, ground);
 
     let under = Rect::from_min_max(pos2(left, middle + 14.0), pos2(right, rect.bottom()));
-    if tall {
-        second(ui, view, thread, row, (under, ground), orders);
-    }
+    let asked = tall && second(ui, view, thread, (row, open), (under, ground), orders);
     describe(ui, view, thread, row, &pressed, whole);
     menu::beside(ui, &pressed, |ui| menu::conversation(ui, view, thread, Named::Row(thread.id), orders));
     if pressed.clicked() {
         orders.push(Order::Show(Shown::Thread(thread.id)));
     }
+    asked
 }
 
 /// Whether the pointer or the keyboard is on the row or on one of its buttons.
@@ -109,8 +115,15 @@ fn mark(ui: &Ui, set: &Setter, mark: char, center: Pos2) -> f32 {
     center.x - 6.0
 }
 
-/// The pull request, the subagents and the branch.
-fn second(ui: &Ui, view: &View, thread: &Thread, row: &Row, (place, ground): (Rect, Color32), orders: &mut Vec<Order>) {
+/// The pull request, the subagents and the branch. Says whether the subagents were pressed.
+fn second(
+    ui: &Ui,
+    view: &View,
+    thread: &Thread,
+    (row, open): (&Row, bool),
+    (place, ground): (Rect, Color32),
+    orders: &mut Vec<Order>,
+) -> bool {
     let (set, theme) = (view.set, view.set.theme);
     let middle = place.top() + 11.0;
     let mut left = place.left() + 2.0;
@@ -136,12 +149,10 @@ fn second(ui: &Ui, view: &View, thread: &Thread, row: &Row, (place, ground): (Re
         }
         left = link.right() + 12.0;
     }
+    let mut asked = false;
     if row.crew > 0 || row.asking > 0 {
-        let chip = crew(ui, set, thread, row, pos2(left, middle));
-        if chip.clicked() {
-            orders.push(Order::Show(Shown::Thread(thread.id)));
-            orders.push(Order::Panel(Wish::Show(Surface::Agents)));
-        }
+        let chip = crew(ui, set, thread, (row, open), pos2(left, middle));
+        asked = chip.clicked();
         left = chip.rect.right() + 12.0;
     }
     if let Some(branch) = &thread.branch {
@@ -154,10 +165,11 @@ fn second(ui: &Ui, view: &View, thread: &Thread, row: &Row, (place, ground): (Re
             cut::line(ui, name, room, ground);
         }
     }
+    asked
 }
 
-/// How many subagents are at work. A press shows them in the panel.
-fn crew(ui: &Ui, set: &Setter, thread: &Thread, row: &Row, left: Pos2) -> Response {
+/// How many subagents are at work. A press shows each of them under the row.
+fn crew(ui: &Ui, set: &Setter, thread: &Thread, (row, open): (&Row, bool), left: Pos2) -> Response {
     let theme = set.theme;
     let ink = if row.asking > 0 { theme.live } else { theme.accent_text };
     let shown = if row.crew > 0 { row.crew } else { row.asking };
@@ -165,12 +177,43 @@ fn crew(ui: &Ui, set: &Setter, thread: &Thread, row: &Row, left: Pos2) -> Respon
     let place = Rect::from_min_size(pos2(left.x, left.y - 9.0), vec2(count.size().x + 28.0, 18.0));
     let said = set.words.crew(shown, row.crew == 0);
     let pressed = press(ui, Id::unique(("crew", thread.id)), place, &said, Look::Drawn, theme).on_hover_text(&said);
-    let strength = if pressed.hovered() { 0.26 } else { 0.14 };
+    let strength = if open || pressed.hovered() { 0.26 } else { 0.14 };
     ui.painter().rect_filled(place, RADIUS_SM, ink.gamma_multiply(strength));
     let mark = set.icon(icon::BOT, 12.0, ink);
     ui.painter().galley(pos2(place.left() + 6.0, left.y - mark.size().y / 2.0), mark, ink);
     ui.painter().galley(pos2(place.left() + 22.0, left.y - count.size().y / 2.0), count, ink);
     pressed
+}
+
+/// One of the subagents, under the row of the conversation it works for.
+pub fn member(ui: &Ui, view: &View, row: &Row, rect: Rect, orders: &mut Vec<Order>) {
+    let (set, theme, middle) = (view.set, view.set.theme, rect.center().y);
+    let Some(thread) = view.store.thread(row.thread) else { return };
+    let rect = rect.with_min_x(rect.left() + INSET - 8.0);
+    let on = view.shown == Shown::Thread(thread.id);
+    let ground = if on { theme.card.blend(theme.active) } else { theme.card };
+    ui.painter().rect_filled(rect, RADIUS_SM, ground);
+    let pressed = press(ui, Id::unique(("row", thread.id)), rect, &thread.title, Look::Bare, theme);
+    if matches!(row.state, State::New | State::Rests) {
+        let done = set.icon(icon::CHECK, 12.0, theme.muted);
+        ui.painter().galley(pos2(rect.left() + 14.0, middle) - done.size() / 2.0, done, theme.muted);
+    } else {
+        state::mark(ui, set, row.state, pos2(rect.left() + 14.0, middle));
+    }
+    let rests = row.state == State::Rests;
+    let said = if rests { set.words.done.into() } else { state::said(set, row, thread.created_at) };
+    let ink = if rests || row.state == State::New { theme.suggestion } else { state::color(theme, row.state) };
+    let said = set.line(said, Theme::text(Face::Text, TEXT_META, ink), f32::INFINITY);
+    let right = rect.right() - 11.0 - said.size().x;
+    ui.painter().galley(pos2(right, middle - said.size().y / 2.0), said, ink);
+    let title = set.line(&thread.title, Theme::text(Face::Text, 13.0, theme.subtle), f32::INFINITY);
+    let ground = if pressed.hovered() { ground.blend(theme.hover) } else { ground };
+    let place = Rect::from_min_max(pos2(rect.left() + 26.0, rect.top()), pos2(right - 8.0, rect.bottom()));
+    let whole = cut::line(ui, title, place, ground);
+    describe(ui, view, thread, row, &pressed, whole);
+    if pressed.clicked() {
+        orders.push(Order::Show(Shown::Thread(thread.id)));
+    }
 }
 
 /// What a row says at length: beside it once the pointer rests on it, and to a reader of the screen.

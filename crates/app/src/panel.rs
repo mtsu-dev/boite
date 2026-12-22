@@ -3,11 +3,14 @@
 mod agents;
 mod browser;
 mod changes;
+mod council;
 mod file;
 mod files;
 mod frame;
+mod letters;
 mod page;
 mod tasks;
+mod trace;
 
 use crate::{
     link::Link,
@@ -39,11 +42,23 @@ pub enum Surface {
     File(String),
     Browser,
     Tasks,
+    Messages,
+    Council,
+    Trace,
 }
 
 impl Surface {
     /// Those the launcher offers.
-    const OFFERED: [Self; 5] = [Self::Changes, Self::Files, Self::Browser, Self::Agents, Self::Tasks];
+    const OFFERED: [Self; 8] = [
+        Self::Changes,
+        Self::Files,
+        Self::Browser,
+        Self::Agents,
+        Self::Tasks,
+        Self::Messages,
+        Self::Council,
+        Self::Trace,
+    ];
 
     /// Its icon, its name and the letter that opens it from the launcher.
     pub fn card(&self, words: &Words) -> (char, String, Option<Key>) {
@@ -54,6 +69,9 @@ impl Surface {
             Self::File(path) => return (icon::FILE, path.rsplit(['/', '\\']).next().unwrap_or(path).into(), None),
             Self::Browser => (icon::GLOBE, words.browser(), Key::B),
             Self::Tasks => (icon::CIRCLE_CHECK, words.tasks(), Key::K),
+            Self::Messages => (icon::LETTER, words.messages(), Key::M),
+            Self::Council => (icon::COUNCIL, words.council(), Key::O),
+            Self::Trace => (icon::CPU, words.trace(), Key::T),
         };
         (icon, name.into(), Some(key))
     }
@@ -66,6 +84,9 @@ impl Surface {
             Self::File(path) => Box::new(file::File::of(path.clone())),
             Self::Browser => Box::<browser::Browser>::default(),
             Self::Tasks => Box::<tasks::Tasks>::default(),
+            Self::Messages => Box::<letters::Letters>::default(),
+            Self::Council => Box::<council::Councils>::default(),
+            Self::Trace => Box::<trace::Trace>::default(),
         }
     }
 }
@@ -287,7 +308,13 @@ impl Panel {
 
 /// Whether a surface follows this event, which nothing else in the window does.
 pub fn follows(told: &Told) -> bool {
-    told.is::<api::workflows::Changed>() || told.is::<api::todos::Updated>() || told.is::<api::browser::Changed>()
+    told.is::<api::workflows::Changed>()
+        || told.is::<api::todos::Updated>()
+        || told.is::<api::browser::Changed>()
+        || told.is::<api::talk::Changed>()
+        || told.is::<api::council::Changed>()
+        || told.is::<api::trace::Started>()
+        || told.is::<api::trace::Exited>()
 }
 
 #[cfg(test)]
