@@ -100,11 +100,26 @@
   const ownerId = $derived(machines.find(machine => machine.store === store)?.id);
   const retainKey = $derived(openId && ownerId ? JSON.stringify([ownerId, openId]) : null);
   // A thread just opened, a first message's new one included, brings its row into view: at the narrowest window it
-  // could land under the fold. A row already in sight does not move.
+  // could land under the fold. `nearest` leaves a row where it is once it is clear of the stuck head and the foot fade.
   $effect(() => {
     const id = openId, owner = ownerId;
     if (!id || !owner) return;
-    void tick().then(() => scrollRoot?.querySelector(`[data-testid=thread-row][data-machine-id="${CSS.escape(owner)}"][data-thread-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: 'nearest' }));
+    let frame = 0;
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (cancelled || !scrollRoot) return;
+        const row = scrollRoot.querySelector<HTMLElement>(`[data-testid=thread-row][data-machine-id="${CSS.escape(owner)}"][data-thread-id="${CSS.escape(id)}"]`);
+        if (!row) return;
+        row.scrollIntoView?.({ block: 'nearest' });
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (frame) cancelAnimationFrame(frame);
+    };
   });
   /** The clock the rows' times read: a minute's precision is all they show. */
   const now = $derived(minuteClock.now);

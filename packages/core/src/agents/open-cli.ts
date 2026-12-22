@@ -38,6 +38,9 @@ function waitsOf(value: string | undefined, none: boolean): 'user' | 'other' | n
 /** A field's value, `none` clearing it on an update. */
 const field = (value: string | undefined, none: boolean): string | null | undefined => value === undefined ? undefined : none && value === 'none' ? null : value;
 
+/** `--due`: a day as YYYY-MM-DD, `none` clearing it on an update; the core checks it is a calendar day. */
+const dueOf = (value: string | undefined, none: boolean): string | null | undefined => value === undefined ? undefined : none && value === 'none' ? null : value;
+
 const local = (at: number): string => {
   const d = new Date(at);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -89,22 +92,23 @@ export async function openCommand(client: CoreClient, threadId: string, action: 
     };
   }
   if (sub === 'add') {
-    const { values, rest: left } = flags('open add', rest, { waits: 'user or other', blocked: 'what blocks it', see: 'a thread, PR, file or URL' });
+    const { values, rest: left } = flags('open add', rest, { waits: 'user or other', due: 'a day, YYYY-MM-DD', blocked: 'what blocks it', see: 'a thread, PR, file or URL' });
     const text = left.join(' ').trim();
     if (!text) throw new Error('mochi open add needs the text of the item');
     const waits = waitsOf(values.waits, false);
-    const added = await client.call('agents.open.add', { threadId, text, ...(waits ? { waits } : {}), ...(values.blocked === undefined ? {} : { blockedBy: values.blocked }), ...(values.see === undefined ? {} : { see: values.see }) });
+    const added = await client.call('agents.open.add', { threadId, text, ...(waits ? { waits } : {}), ...(values.due === undefined ? {} : { due: values.due }), ...(values.blocked === undefined ? {} : { blockedBy: values.blocked }), ...(values.see === undefined ? {} : { see: values.see }) });
     return { added: added.item.id, item: openItemLine(added.item), list: added.path, items: added.count };
   }
   if (sub === 'update') {
     const [id, ...more] = rest;
     if (!id || id.startsWith('--')) throw new Error('mochi open update needs an item id (boite mochi open lists them)');
-    const { values, rest: left } = flags('open update', more, { waits: WAITS, blocked: 'what blocks it, or none', see: 'a pointer, or none' });
+    const { values, rest: left } = flags('open update', more, { waits: WAITS, due: 'a day, YYYY-MM-DD, or none', blocked: 'what blocks it, or none', see: 'a pointer, or none' });
     const text = left.join(' ').trim();
     const waits = waitsOf(values.waits, true);
+    const due = dueOf(values.due, true);
     const blockedBy = field(values.blocked, true);
     const see = field(values.see, true);
-    const updated = await client.call('agents.open.update', { threadId, id, ...(text ? { text } : {}), ...(waits === undefined ? {} : { waits }), ...(blockedBy === undefined ? {} : { blockedBy }), ...(see === undefined ? {} : { see }) });
+    const updated = await client.call('agents.open.update', { threadId, id, ...(text ? { text } : {}), ...(waits === undefined ? {} : { waits }), ...(due === undefined ? {} : { due }), ...(blockedBy === undefined ? {} : { blockedBy }), ...(see === undefined ? {} : { see }) });
     return { updated: updated.item.id, item: openItemLine(updated.item) };
   }
   if (sub === 'close') {

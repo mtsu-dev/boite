@@ -7,6 +7,7 @@
  */
 import { CONVERSATION_PROFILE_ID, loggedInAccount, matchSpeed, resolveModelId, SPEED_NEEDS_MODEL, speedRefusal, tierOf } from '@boite/contracts';
 import type { Account, DelegationConfig, DelegationModelChoice, DelegationModels, DelegationProfile, ProviderId, ThreadSummary } from '@boite/contracts';
+import type { WireRoute } from './remote-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { probedModelsOf } from '../drivers/index.ts';
@@ -253,12 +254,15 @@ export function chooseModel(choices: DelegationModelChoice[], caller: Pick<Threa
   return { providerId: choice.providerId, accountId: choice.accountId, model: choice.model, effort, speed };
 }
 
-/** The parent's own route, under the built-in id. A profile an owner named `conversation` keeps its route. */
+/** The parent's own route for an unnamed child. Only an explicit profile ID selects a saved profile. */
 export function conversationRoute(parent: ThreadSummary): ChildRoute {
   return { id: CONVERSATION_PROFILE_ID, name: parent.model ?? parent.providerId, providerId: parent.providerId, accountId: parent.accountId, model: parent.model, effort: parent.effort ?? null };
 }
 
-/** The route a request names, checked against what is installed and what the owner allows. */
+/**
+ * The route a request names, checked against what is installed and what the owner allows.
+ * Unnamed children inherit the conversation even if a saved profile shares its id.
+ */
 export function resolveRoute(core: Core, parent: ThreadSummary, config: DelegationConfig, request: RouteRequest, defaultNamedEffort: 'inherit' | 'automatic' = 'inherit'): ChildRoute {
   const profiles = config.profiles;
   const named = (id: string) => profiles.find(p => p.id === id) ?? (id === CONVERSATION_PROFILE_ID ? conversationRoute(parent) : undefined);
@@ -273,7 +277,7 @@ export function resolveRoute(core: Core, parent: ThreadSummary, config: Delegati
     };
   } else {
     const id = request.profileId ?? CONVERSATION_PROFILE_ID;
-    const found = named(id);
+    const found = request.profileId == null ? conversationRoute(parent) : named(id);
     if (!found) throw invalidParams(`profileId: expected ${[...new Set([CONVERSATION_PROFILE_ID, ...profiles.map(p => p.id)])].join(', ')}`);
     route = found;
   }
@@ -295,4 +299,38 @@ export function resolveRoute(core: Core, parent: ThreadSummary, config: Delegati
   const unread = listed === undefined && PROBED_PROTOCOLS.includes(provider.protocol) && probedModelsOf(provider.protocol, provider.id, route.accountId) === null;
   // Unread tiers are unknown, not empty: no `expected` list then.
   throw refused(speedRefusal(`${route.providerId}/${route.model}`, unread ? null : listed ?? [], request.speed), unread ? { field: 'speed' } : { field: 'speed', expected: (listed ?? []).map(option => option.id) });
+}
+
+/** Allow model discovery within the requesting peer's five-second deadline. */
+const READ_MS = 3000;
+
+/**
+ * The model a child starts on here: exactly the one named, never another.
+ * A strict route takes its level and speed too, or is refused; otherwise a
+ * level this model lacks gives way to its default, and the speed is standard.
+ */
+export async function remoteRoute(core: Core, probe: ProviderProbe | null, wire: WireRoute, here: string): Promise<{ providerId: string; accountId: string; model: string | null; effort: string | null; speed: string | null }> {
+  const { providerId, model, effort, speed, strict } = wire;
+  const provider = core.providers.available().some(summary => summary.id === providerId) ? core.providers.require(providerId) : null;
+  const account = provider === null ? undefined : loggedInAccount(core.accounts.list().filter(entry => entry.providerId === providerId));
+  if (probe !== null && provider !== null && account !== undefined && model !== null && !selectionFor(provider, account.id, model)) {
+    await discover(core, probe, { providerId, accountId: account.id, model }, [providerId], READ_MS).catch(() => []);
+  }
+  const labels = () => catalog(core, { providerId, accountId: account?.id ?? '', model }).choices.map(choice => `${choice.providerId}/${choice.model}`);
+  if (provider === null || account === undefined) {
+    const expected = labels();
+    throw refused(`${providerId} is not signed in on ${here}; name a model of ${here} with --model: ${expected.join(', ') || 'none'}`, { field: 'model', expected });
+  }
+  if (model === null) return { providerId, accountId: account.id, model: null, effort: null, speed: null };
+  const selection = selectionFor(provider, account.id, model, effort); const listed = selection?.model;
+  const name = `${providerId}/${model}`;
+  if (listed === undefined) {
+    const expected = labels();
+    throw refused(`${name} is not a model of ${here}; name one with --model: ${expected.join(', ') || 'none'}`, { field: 'model', expected });
+  }
+  const levels = listed.effort?.levels.map(level => level.id) ?? [];
+  if (strict && effort !== null && !levels.includes(effort)) throw refused(`${name} has no "${effort}" level on ${here}; expected ${levels.join(', ') || 'none'}`, { field: 'effort', expected: levels });
+  const tiers = listed.speeds?.map(tier => tier.id) ?? [], tier = tierOf(listed.speeds, speed);
+  if (strict && speed !== null && tier === null) throw refused(`${name} has no "${speed}" tier on ${here}; expected ${tiers.join(', ') || 'none'}`, { field: 'speed', expected: tiers });
+  return { providerId, accountId: account.id, model: listed.id, effort: selection?.effort && levels.includes(selection.effort) ? selection.effort : listed.effort?.default ?? null, speed: strict ? tier : null };
 }

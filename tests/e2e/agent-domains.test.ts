@@ -12,8 +12,8 @@ import { ensureProductionUi } from './lib/prod-ui.ts';
 /**
  * A merged mochi's settings over a real core, in the production UI in a hidden
  * Chromium, dark and in French: one card per old mochi under Identity, one of
- * them open in place, the common rules with Boite's merge text folded, and the
- * projects folded to their chips then unfolded, on a wide window and a phone.
+ * them open in place and the common rules with Boite's merge text folded,
+ * on a wide window and a phone.
  * A mochi never merged shows none of it.
  */
 const ARTIFACTS = join(import.meta.dir, '.artifacts', 'agent-domains');
@@ -63,23 +63,16 @@ async function viewport(metrics: typeof DESKTOP) {
 beforeAll(() => ensureProductionUi(), 120_000);
 afterAll(async () => { quick?.restore(); await page?.close(); await harness?.stop(); }, 60_000);
 
-real('a merged mochi\'s settings show one card per old mochi and fold its projects; a mochi never merged shows no domains', async () => {
+real('a merged mochi\'s settings show one card per old mochi without project assignments; a mochi never merged shows no domains', async () => {
   mkdirSync(ARTIFACTS, { recursive: true });
   harness = await startTestCore();
   owner = await harness.connect();
   // The merged mochi's first turn ends at once, so its settings are read at rest.
   quick = scripted(() => ({ text: 'Noted.' }));
-  const project = async (name: string) => {
-    const path = join(harness.dataDir, 'work', name);
-    mkdirSync(path, { recursive: true });
-    return (await owner.call('projects.add', { path, name })).id;
-  };
-  const storefront = await project('storefront'), newsletter = await project('newsletter'), arcade = await project('arcade');
-  const ledger = await project('ledger'), garden = await project('garden'), notes = await project('notes');
-  const lumen = await makeAgent(harness, owner, { name: 'Lumen', domain: 'The shop website and its quotes', projectIds: [storefront, newsletter] });
-  const pixel = await makeAgent(harness, owner, { name: 'Pixel', domain: 'The arcade game and its store page', projectIds: [arcade] });
-  const tally = await makeAgent(harness, owner, { name: 'Tally', domain: 'Bills, receipts and reminders', projectIds: [ledger] });
-  const nova = await makeAgent(harness, owner, { name: 'Nova', domain: 'Looks after the garden planner', projectIds: [garden, notes] });
+  const lumen = await makeAgent(harness, owner, { name: 'Lumen', domain: 'The shop website and its quotes' });
+  const pixel = await makeAgent(harness, owner, { name: 'Pixel', domain: 'The arcade game and its store page' });
+  const tally = await makeAgent(harness, owner, { name: 'Tally', domain: 'Bills, receipts and reminders' });
+  const nova = await makeAgent(harness, owner, { name: 'Nova', domain: 'Looks after the garden planner' });
   harness.core.workforce.routines.morning(lumen.agent.id, '08:30');
   await owner.call('agents.routine.save', { value: {
     agentId: pixel.agent.id, name: 'Weekly build', prompt: 'Build the game and read the crash reports.', schedule: { kind: 'daily', time: '09:00', timezone: 'UTC', days: [1] }, enabled: true,
@@ -99,10 +92,10 @@ real('a merged mochi\'s settings show one card per old mochi and fold its projec
   await page.navigate(`${harness.url}/?token=${harness.token}`);
   await page.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'ready' && document.documentElement.lang === 'fr'`, 30_000);
 
-  // A mochi never merged: no Domains, no merge text, its projects folded to their chips.
+  // A mochi never merged: no Domains, no merge text, and no project to pick.
   await openSettings(nova.agent.id);
-  await page.waitFor(`document.querySelector('${sheet} ${id(`agent-project-chip-${garden}`)}') && document.querySelector('${sheet} ${id(`agent-project-chip-${notes}`)}')`);
-  expect(await page.evaluate(`!document.querySelector('${sheet} ${id('agent-domains')}') && !document.querySelector('${sheet} ${id('agent-merge-text')}')`)).toBe(true);
+  await page.waitFor(`document.querySelector('${sheet} ${id('agent-runtime')}')`);
+  expect(await page.evaluate(`!document.querySelector('${sheet} ${id('agent-domains')}') && !document.querySelector('${sheet} ${id('agent-merge-text')}') && !document.querySelector('${sheet} [data-testid^="agent-project"]')`)).toBe(true);
   await capture('plain-desktop.png');
   await viewport(PHONE);
   await capture('plain-phone.png');
@@ -129,26 +122,12 @@ real('a merged mochi\'s settings show one card per old mochi and fold its projec
     await capture(`domain-open-${suffix}.png`);
     await page.click(`${sheet} ${card('Pixel')} ${id('agent-domain-cancel')}`);
     await page.waitFor(`!document.querySelector('${sheet} [data-open="true"]')`);
-
-    // Projects folded: the four checked ones as chips; unfolded: all six, filterable.
-    await page.waitFor(`document.querySelector('${sheet} ${id('agent-projects-toggle')}')?.getAttribute('aria-expanded') === 'false'`);
-    expect(await page.evaluate(`[...document.querySelectorAll('${sheet} [data-testid^="agent-project-chip-"]')].length`)).toBe(4);
-    await scrollTo(id('agent-projects'));
-    await capture(`projects-folded-${suffix}.png`);
-    await page.click(`${sheet} ${id('agent-projects-toggle')}`);
-    await page.waitFor(`document.querySelector('${sheet} ${id('agent-projects-toggle')}')?.getAttribute('aria-expanded') === 'true' && document.querySelector('${sheet} ${id(`agent-project-${garden}`)}')`);
-    expect(await page.evaluate(`document.querySelector('${sheet} ${id(`agent-project-${arcade}`)}').checked && !document.querySelector('${sheet} ${id(`agent-project-${garden}`)}').checked`)).toBe(true);
-    await scrollTo(id('agent-projects'));
-    await capture(`projects-open-${suffix}.png`);
-    await page.click(`${sheet} ${id('agent-projects-toggle')}`);
-    await page.waitFor(`document.querySelector('${sheet} ${id('agent-projects-toggle')}')?.getAttribute('aria-expanded') === 'false'`);
   }
-  // The narrowest phone: an open card and the unfolded list still fit 330 px.
+  // The narrowest phone: an open card still fits 330 px.
   const NARROW = { ...PHONE, width: 330 };
   await viewport(NARROW);
   await page.click(`${sheet} ${card('Pixel')} ${id('agent-domain-edit')}`);
-  await page.click(`${sheet} ${id('agent-projects-toggle')}`);
-  await page.waitFor(`document.querySelector('${sheet} ${card('Pixel')}')?.dataset.open === 'true' && document.querySelector('${sheet} ${id('agent-projects-toggle')}')?.getAttribute('aria-expanded') === 'true'`);
+  await page.waitFor(`document.querySelector('${sheet} ${card('Pixel')}')?.dataset.open === 'true'`);
   await viewport(NARROW);
   await scrollTo(card('Pixel'));
   await capture('domain-open-330.png');
@@ -156,5 +135,5 @@ real('a merged mochi\'s settings show one card per old mochi and fold its projec
   await viewport(DESKTOP);
   // Nothing was saved by looking.
   const after = (await owner.call('agents.snapshot', {})).profiles.find(profile => profile.id === atelier)!;
-  expect([...after.projectIds ?? []].sort()).toEqual([storefront, newsletter, arcade, ledger].sort());
+  expect(after.projectIds ?? []).toEqual([]);
 }, 120_000);

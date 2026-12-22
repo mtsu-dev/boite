@@ -3090,6 +3090,8 @@ test('Codex device login keeps its code, checks the completed login and returns 
   const { id: accountId } = await client.call('accounts.add', { providerId: 'codex-fake', label: 'Isolated' });
   const link = client.next('account.login', event => event.accountId === accountId && event.url !== null);
   const finished = client.next('account.login', event => event.accountId === accountId && event.state !== 'running');
+  // The new login's models are read once it is done.
+  const probed = client.next('providers.probed', event => event.accountId === accountId);
   await client.call('accounts.login', { accountId });
   expect((await link).output).toContain('TEST-CODE');
   expect((await client.call('accounts.logins', {}))[0]?.output).toContain('TEST-CODE');
@@ -3097,7 +3099,9 @@ test('Codex device login keeps its code, checks the completed login and returns 
   expect(harness!.core.accounts.require(accountId)).toMatchObject({ status: 'ok', identity: 'work@example.com' });
   expect(fakeLog()).toContain('account/login/start chatgptDeviceCode');
   expect(fakeLog()).toContain('account/read refresh=true');
-  expect(harness!.core.providers.installs.leaseCount('codex-fake')).toBe(0);
+  expect((await probed).models.length).toBeGreaterThan(0);
+  // Neither the login nor that read keeps the install leased.
+  await waitFor(() => harness!.core.providers.installs.leaseCount('codex-fake') === 0);
   const core = harness!.core;
   const revision = accountLoginRevision(core, accountId);
   const quotaGeneration = core.quotas.generation(accountId);

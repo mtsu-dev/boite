@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import type { AgentProfile, AgentProjectAdded, AgentSpawn, ContextPreset, ContextRequest, CoordinationPeer, DelegationModels, Message, PermissionMode, RpcParams, ThreadId, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { catalog, chooseModel, readNamed, type RouteRequest } from '../delegation/routes.ts';
@@ -70,7 +70,7 @@ export class ThreadSpawns {
 
   useProbe(probe: ProviderProbe): void { this.#probe = probe; }
 
-  async spawn(params: RpcParams<'agent.spawn'>, fromContact?: true): Promise<AgentSpawn> {
+  async spawn(params: RpcParams<'agent.spawn'>, fromContact?: true, beforeStart?: () => void): Promise<AgentSpawn> {
     const caller = this.#threads.require(params.threadId);
     const threadId = caller.id;
     if (caller.parentThreadId || this.#core.delegation.remote.parentOf(caller.id)) {
@@ -109,14 +109,20 @@ export class ThreadSpawns {
     }
     const result = Promise.resolve().then(async () => {
       if (this.#threads.require(threadId).archived) throw refused('an archived thread cannot start threads', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
-      // A bot starts threads on another machine only in the projects there entrusted to it, on its desk there.
-      const away = bot === null ? null : await this.#core.workforce.group.away(bot, params.project, machine);
+      // Remote starts use the other machine’s current group policy and lease. Contact chat work stays on this machine.
+      const away = bot === null || beforeStart ? null : await this.#core.workforce.group.away(bot, params.project, machine);
       if (away !== null) {
         this.#firstGeneration(threadId, 'start another');
         return this.#forBot(caller, away, { project: away.projectId, prompt, title, worktree, requestId, fingerprint, ...(params.context === undefined ? {} : { context: params.context }) }, choice);
       }
       if (machine !== null) return this.#elsewhere(caller, machine, { project: params.project, prompt, title, worktree, requestId, fingerprint, ...(params.context === undefined ? {} : { context: params.context }) }, choice);
       const target = this.#core.projects.find(params.project, 'agent.spawn', 'project', { threadId });
+      const checkProject = () => {
+        if (bot && !bot.builtin && !this.#core.projects.isMochiProject(this.#core.projects.require(target.id))) {
+          throw refused('agent.spawn.project: expected an open project other than Drafts', { field: 'project', threadId });
+        }
+      };
+      checkProject();
       // A bot starts threads whatever its communication settings say.
       if (bot === null) this.#gate(threadId, target.id !== caller.projectId);
       else this.#firstGeneration(threadId, 'start another');
@@ -142,7 +148,9 @@ export class ThreadSpawns {
       // Worktree preparation can outlive the caller's agent socket and its archive, and the owner's contacts switch.
       }, () => {
         if (this.#threads.require(threadId).archived) throw refused('an archived thread cannot start threads', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
+        checkProject();
         if (fromContact) assertContacts(this.#core);
+        beforeStart?.();
       });
       this.#record(threadId, { at: now, requestId, fingerprint, threadId: created.id, turnId: turn.id });
       // Its turns report back to the agent that started it.
@@ -167,7 +175,7 @@ export class ThreadSpawns {
     if (config.mode === 'off') {
       throw refused(`${method}: communication is off for this thread; the owner turns it on in Communication settings`, { threadId, field: 'coordination', expected: 'Brief or Team' });
     }
-    if (config.paused) throw refused(`${method}: communication is paused for this thread; only the owner resumes it`, { threadId, field: 'coordination', expected: 'not paused' });
+    if (this.#core.coordination.heldByUser(threadId)) throw refused(`${method}: communication is paused for this thread; only the owner resumes it`, { threadId, field: 'coordination', expected: 'not paused' });
     if (elsewhere && !config.remote) {
       throw refused(`${method}: this thread may only reach its own project; the owner allows other projects in Communication settings`, method === 'agent.spawn'
         ? { threadId, field: 'project', expected: 'this thread\'s own project' } : { threadId, field: 'coordination', expected: 'other projects allowed' });
@@ -267,7 +275,7 @@ export class ThreadSpawns {
   /** `delegation.catalog`: this machine's models, for a thread another machine of the group would start here. */
   catalogFor(payload: unknown): Promise<DelegationModels> { return catalogFor(this.#core, this.#probe, payload); }
   /**
-   * A bot's side of a thread in a project of another machine entrusted to it:
+   * A bot's side of a thread in an active project of another machine:
    * that machine checks its lease and starts it with `bot.start`
    * (`agents/group-bots.ts`), and the thread is on the bot's desk at once.
    */
@@ -369,10 +377,7 @@ export class ThreadSpawns {
    * the folder is one of that member of the group, which checks it and adds
    * it while its owner keeps `groupThreads` on (`addFor`).
    *
-   * A bot adds a folder of its own machine while its owner keeps its
-   * `addProjects` setting on, and the project is entrusted to it at once
-   * through its `projects` setting. A folder that was already a project is
-   * not: the bot asks for it with a `projects` card, which the owner applies.
+   * Personal mochis register local folders only when the owner enables it.
    */
   async addProject(params: RpcParams<'agent.addProject'>): Promise<AgentProjectAdded> {
     const method = 'agent.addProject';
@@ -387,12 +392,12 @@ export class ThreadSpawns {
     if (caller.agentSessionId || caller.projectId === null) {
       bot = workforce.projects.botOf(threadId);
       if (bot === null) throw refused('this thread has no project and is no mochi\'s own conversation: it cannot add projects', { threadId, field: 'threadId', expected: 'a conversation thread' });
+      if (bot.builtin !== undefined) throw refused(`${bot.name} is a built-in mochi: it adds no projects`, { threadId, field: 'threadId', expected: 'a personal mochi' });
       if (workforce.resident.config(bot.id).addProjects !== true) {
         throw refused(`the owner has not let ${bot.name} add projects; ask with boite settings mochi request addProjects true --why <reason>`, { threadId, field: 'addProjects', expected: true });
       }
-      // The other machine checks a bot's reach by its own settings (`groupBots`): its owner entrusts a project there with a `projects` card.
       if (params.machine !== undefined) {
-        throw refused('a mochi adds projects on its own machine only; ask for a project of another machine with boite settings mochi request projects +<machine>/<project> --why <reason>', { threadId, field: 'machine', expected: 'no --machine' });
+        throw refused('a mochi adds projects on its own machine only', { threadId, field: 'machine', expected: 'no --machine' });
       }
     }
     const path = text(params.path, 'path', 4096, method).trim();
@@ -405,19 +410,14 @@ export class ThreadSpawns {
       drafts: project.kind === 'drafts', current: project.id === own, added,
     });
     const known = this.#core.projects.registered(path);
-    // Already a project: a bot is told whether it holds it, and gains nothing by naming its folder.
-    if (known !== null) return bot === null ? answer(known, false) : { ...answer(known, false), entrusted: (bot.projectIds ?? []).includes(known.id) };
-
+    // `agent.spawn` would refuse a mochi there: it is told here rather than left to try.
+    const refusal = bot === null ? null : this.#core.projects.mochiRefusal(known ?? { path: resolve(path) });
+    if (refusal !== null) throw refused(refusal, { threadId, field: 'path', expected: 'an active project outside drafts, or a new folder' });
+    if (known !== null) return answer(known, false);
     this.#gate(threadId, true, 'add a project', method);
-    if (bot !== null) {
-      const full = workforce.settingCards.entrustRefusal(bot);
-      if (full !== null) throw refused(full, { threadId, field: 'projects' });
-    }
     const project = this.#core.projects.add(path, name);
     this.#systemLine(threadId, { type: 'text', text: `The agent added the project ${project.name} (${project.path}).` });
-    if (bot === null) return answer(project, true);
-    workforce.settingCards.entrust(bot.id, project.id);
-    return { ...answer(project, true), entrusted: true };
+    return answer(project, true);
   }
 
   /**

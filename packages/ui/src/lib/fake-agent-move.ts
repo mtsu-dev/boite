@@ -60,6 +60,7 @@ export interface FakeMoveSource {
   openItems: number;
   triggers: number;
   mailboxes: number;
+  remote: number;
   connectors: number;
   /** Threads on its desk: followed, started or entrusted. */
   desk: ReadonlyMap<string, string>;
@@ -95,7 +96,7 @@ export function fakeMovePreview(source: FakeMoveSource): AgentMovePreview {
     threadTitles: moveThreadTitles(source.desk.values()),
     plain: !counted || fakePlain(books.length, open),
     left: {
-      triggers: source.triggers, mailboxes: source.mailboxes, connectors: source.connectors, decisions: 0, threads: source.desk.size, grants: source.grants,
+      triggers: source.triggers, mailboxes: source.mailboxes, remote: source.remote, connectors: source.connectors, decisions: 0, threads: source.desk.size, grants: source.grants,
       picture: false, merged: undoable ? merge.from.map(old => old.name) : [], messages: 0,
       ...(source.workFolder === null ? {} : { workFolder: { ...source.workFolder } }), checks: [...source.checks],
     },

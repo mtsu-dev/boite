@@ -55,7 +55,8 @@ export interface WorkflowHost {
   /** Unpauses the delegation team, what an owner resume does in the core. */
   resumeTeam(rootId: ThreadId): void;
   /** A child thread of the root on that profile, its task as the first message. */
-  child(root: Thread, profile: ChildRoute, title: string, task: string, context?: WorkflowStepPlan['context']): ThreadId;
+  child(root: Thread, profile: ChildRoute, title: string, task: string, context?: WorkflowStepPlan['context'], project?: string): ThreadId;
+  project(root: Thread, project: string): void;
   /** The child's answer lands and it goes idle; `ok` false leaves an error instead. */
   answer(threadId: ThreadId, text: string, ok: boolean): void;
   /** A loop's next round in a child that already ran: the task as a new message, the child at work again. */
@@ -192,7 +193,7 @@ export class FakeWorkflows {
     'workflows.check': ({ threadId, plan }) => {
       const config = this.#team(this.#rootOf(threadId).id);
       const checked = planError(() => checkPlan(plan, { profiles: config.profiles.map(p => p.id) }));
-      this.#members(checked.steps);
+      this.#members(this.#rootOf(threadId), checked.steps);
       return { levels: workflowLevels(checked.steps.map(s => ({ id: s.id, after: s.deps }))) };
     },
     'workflows.start': (params) => this.#view(this.start(params.threadId, params.plan, params.requestId, params.templateId, 'user')),
@@ -208,7 +209,7 @@ export class FakeWorkflows {
       if (run.status !== 'running' && run.status !== 'paused') throw refusal(`the run is ${run.status}; only a running or paused run takes new steps`);
       const config = this.#team(run.rootThreadId);
       const steps = planError(() => checkSteps(params.steps, { profiles: config.profiles.map(p => p.id), existing: run.nodes.map(n => ({ id: n.id, after: n.after, repeat: run.plan.steps.find(s => s.id === n.id)?.repeat })) }));
-      this.#members(steps);
+      this.#members(this.#rootOf(run.rootThreadId), steps);
       run.plan.steps.push(...steps.map(({ deps: _deps, ...step }) => step));
       run.nodes.push(...steps.map(step => this.#node(step, step.deps)));
       this.#requests.set(key, { fingerprint, runId: run.id });
@@ -228,7 +229,7 @@ export class FakeWorkflows {
       const config = this.#team(run.rootThreadId);
       const step = planError(() => checkWorkflowEdit(run, params.step, config.profiles.map(p => p.id)));
       if (typeof step === 'string') throw refusal(step);
-      this.#members([step], 'step');
+      this.#members(this.#rootOf(run.rootThreadId), [step], 'step');
       applyWorkflowEdit(run, step);
       this.#requests.set(key, { fingerprint, runId: run.id });
       this.#save(run);
@@ -294,7 +295,7 @@ export class FakeWorkflows {
     }
     const config = this.#team(root.id);
     const checked = planError(() => checkPlan(plan, { profiles: config.profiles.map(p => p.id) }));
-    this.#members(checked.steps);
+    this.#members(root, checked.steps);
     if (templateId !== undefined && !this.#templates.has(templateId)) throw invalid(`templateId: no template ${templateId}`);
     const active = [...this.#runs.values()].filter(run => run.rootThreadId === root.id && (run.status === 'running' || run.status === 'paused')).length;
     if (active >= ACTIVE_RUNS) throw refusal(`this thread already has ${active} unfinished workflows; stop or finish one first`);
@@ -354,8 +355,14 @@ export class FakeWorkflows {
   }
 
   /** As the core's `checkRoutes`: a member named, its switch and models asked only when the step starts there. */
-  #members(steps: WorkflowStepPlan[], field = 'steps'): void {
-    steps.forEach((step, i) => { if (step.machine !== undefined) this.host.member(step.machine, field === 'step' ? field : `${field}[${i}]`); });
+  #members(root: Thread, steps: WorkflowStepPlan[], field = 'steps'): void {
+    steps.forEach((step, i) => {
+      if (step.machine !== undefined) {
+        const at = field === 'step' ? field : `${field}[${i}]`;
+        this.host.member(step.machine, at);
+        if (root.agentSessionId && !step.project?.trim()) throw invalid(`${at}.project: a mochi must name the project on ${step.machine}`);
+      } else if (step.project !== undefined) this.host.project(root, step.project);
+    });
   }
 
   #rootOf(threadId: ThreadId): Thread {
@@ -480,7 +487,7 @@ export class FakeWorkflows {
       const title = this.#title(run, node, inst);
       const effort = step.effort ?? profile.effort;
       try {
-        const threadId = this.host.child(root, { ...profile, effort }, title, inst.task ?? '', step.context);
+        const threadId = this.host.child(root, { ...profile, effort }, title, inst.task ?? '', step.context, step.project);
         this.#steps.set(threadId, { runId: run.id, key: inst.key });
         Object.assign(inst, { threadId, providerId: profile.providerId, model: profile.model, effort });
       } catch (error) {
@@ -513,7 +520,7 @@ export class FakeWorkflows {
   }
 
   #route(root: Thread, config: DelegationConfig, profileId: string | null): ChildRoute | undefined {
-    return config.profiles.find(p => p.id === profileId)
+    return (profileId === null ? undefined : config.profiles.find(p => p.id === profileId))
       ?? (profileId === null || profileId === CONVERSATION_PROFILE_ID ? { id: CONVERSATION_PROFILE_ID, name: root.model ?? root.providerId, providerId: root.providerId, accountId: root.accountId, model: root.model, effort: root.effort ?? null } : undefined);
   }
 

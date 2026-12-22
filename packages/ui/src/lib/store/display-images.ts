@@ -1,4 +1,4 @@
-import { DISPLAY_THUMB_MAX, parseGroupRelayUrl, type ChatPreviewSize, type RpcParams, type ThreadId } from '@boite/contracts';
+import { DISPLAY_THUMB_MAX, parseGroupRelayUrl, type ArtifactContent, type ChatPreviewSize, type RpcParams, type ThreadId } from '@boite/contracts';
 import { coreHref } from '../endpoint';
 import { strings } from '../strings';
 import type { StoreContext } from './context';
@@ -22,7 +22,7 @@ interface RendererHeld {
 }
 
 interface Held {
-  promise: Promise<string>;
+  promise: Promise<unknown>;
   /** The URL's length once it arrived, 0 before. */
   chars: number;
   global: RendererHeld;
@@ -69,9 +69,40 @@ export class DisplayImages {
 
   /** The URL of the copy, or of the original from a core that does not make copies. `thumb` asks for the thumbnail's size. */
   load(threadId: ThreadId, messageId: string, partIndex: number, mimeType: string, size: boolean | ChatPreviewSize = false): Promise<string> {
+    if (!this.ctx.client) return Promise.reject(new Error(strings.connection.unavailable));
+    const key = JSON.stringify([threadId, messageId, partIndex, size]);
+    const thumb = size === true || (typeof size === 'number' && size <= DISPLAY_THUMB_MAX);
+    return this.#hold(key, () => this.request({
+      threadId, messageId, partIndex, display: true,
+      ...(thumb ? { thumb } : {}), ...(typeof size === 'number' ? { previewMax: size } : {})
+    }, mimeType), url => url.length);
+  }
+
+  /** Cached preview URL for a published image artifact (`artifacts.read` with `previewMax`). */
+  loadArtifactPreview(threadId: ThreadId, messageId: string, artifactId: string, previewMax: ChatPreviewSize): Promise<ArtifactContent> {
     const client = this.ctx.client;
     if (!client) return Promise.reject(new Error(strings.connection.unavailable));
-    const key = JSON.stringify([threadId, messageId, partIndex, size]);
+    const key = JSON.stringify(['artifact', threadId, messageId, artifactId, previewMax]);
+    return this.#hold(key, async () => {
+      const endpoint = this.ctx.store?.endpointUrl ?? null;
+      const relay = desktopShell() && endpoint !== null && parseGroupRelayUrl(endpoint) !== null;
+      const value = await client.call('artifacts.read', { threadId, messageId, artifactId, previewMax, ...(relay ? { ticket: false } : {}) });
+      if (!value.url) throw new Error(strings.chat.imageUnavailable);
+      return { ...value, url: value.url.startsWith('/') && endpoint ? coreHref(endpoint, value.url) : value.url };
+    }, value => value.url.length);
+  }
+
+  /** Lets an artifact preview go so the next `readArtifact` asks again after an expired ticket. */
+  forgetArtifactPreview(threadId: ThreadId, messageId: string, artifactId: string, previewMax: ChatPreviewSize): void {
+    this.#drop(JSON.stringify(['artifact', threadId, messageId, artifactId, previewMax]));
+  }
+
+  /** The viewer or player reads its original without hydrating the message's base64. */
+  original(threadId: ThreadId, messageId: string, partIndex: number, mimeType: string): Promise<string> {
+    return this.request({ threadId, messageId, partIndex }, mimeType);
+  }
+
+  #hold<T>(key: string, load: () => Promise<T>, sizeOf: (value: T) => number): Promise<T> {
     const held = this.#held.get(key);
     if (held) {
       // Most recently used last: the order the oldest leave in.
@@ -79,25 +110,22 @@ export class DisplayImages {
       this.#held.set(key, held);
       rendererEntries.delete(held.global);
       rendererEntries.add(held.global);
-      return held.promise;
+      return held.promise as Promise<T>;
     }
-    const thumb = size === true || (typeof size === 'number' && size <= DISPLAY_THUMB_MAX);
-    const promise = this.request({
-      threadId, messageId, partIndex, display: true,
-      ...(thumb ? { thumb } : {}), ...(typeof size === 'number' ? { previewMax: size } : {})
-    }, mimeType);
+    const promise = load();
     const global: RendererHeld = {
       chars: 0,
       visible: () => this.ctx.store?.visible !== false,
       evict: () => this.#drop(key)
     };
     const entry: Held = { promise, chars: 0, global };
-    promise.then((url) => {
+    promise.then((value) => {
       if (this.#held.get(key) !== entry) return;
-      entry.chars = url.length;
-      global.chars = url.length;
-      this.#chars += url.length;
-      rendererChars += url.length;
+      const chars = sizeOf(value);
+      entry.chars = chars;
+      global.chars = chars;
+      this.#chars += chars;
+      rendererChars += chars;
       this.#evict();
     }, () => {
       // A failed read is asked again by the next picture that nears the screen.
@@ -109,19 +137,14 @@ export class DisplayImages {
     return promise;
   }
 
-  /** The viewer or player reads its original without hydrating the message's base64. */
-  original(threadId: ThreadId, messageId: string, partIndex: number, mimeType: string): Promise<string> {
-    return this.request({ threadId, messageId, partIndex }, mimeType);
-  }
-
   private async request(params: RpcParams<'messages.attachment'>, mimeType: string): Promise<string> {
     const client = this.ctx.client;
     if (!client) throw new Error(strings.connection.unavailable);
     const endpoint = this.ctx.store?.endpointUrl ?? null;
     const ticket = !(desktopShell() && endpoint !== null && parseGroupRelayUrl(endpoint) !== null);
     const { data, mimeType: type, url } = await client.call('messages.attachment', { ...params, ...(ticket ? { ticket } : {}) });
-    if (url === undefined) {
-      if (!data && params.previewMax !== undefined) throw new Error(strings.chat.imageUnavailable);
+    if (!url) {
+      if (!data) throw new Error(mimeType.startsWith('image/') ? strings.chat.imageUnavailable : strings.artifacts.mediaFailed);
       return `data:${type ?? mimeType};base64,${data}`;
     }
     return url.startsWith('/') && endpoint !== null ? coreHref(endpoint, url) : url;

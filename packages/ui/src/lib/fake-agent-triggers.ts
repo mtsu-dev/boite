@@ -59,6 +59,14 @@ export class FakeAgentTriggers {
 
   constructor(private readonly host: FakeTriggerHost) {}
 
+  /** FakeAgents' handlers for these methods. */
+  readonly handlers = {
+    'agents.trigger.save': (p: RpcParams<'agents.trigger.save'>) => this.save(p),
+    'agents.trigger.remove': (p: RpcParams<'agents.trigger.remove'>) => this.remove(p),
+    'agents.trigger.test': (p: RpcParams<'agents.trigger.test'>) => this.test(p),
+    'agents.trigger.rotateSecret': (p: RpcParams<'agents.trigger.rotateSecret'>) => this.rotateSecret(p),
+  };
+
   list(): AgentTrigger[] { return [...this.#triggers.values()]; }
 
   save(params: RpcParams<'agents.trigger.save'>): RpcResult<'agents.trigger.save'> {
@@ -84,7 +92,8 @@ export class FakeAgentTriggers {
     const projectId = value.source.kind === 'file' || value.source.kind === 'pr' ? value.source.projectId : null;
     const previousProject = previous?.source.kind === 'file' || previous?.source.kind === 'pr' ? previous.source.projectId : null;
     if (projectId !== null && (value.enabled || !previous || previous.source.kind !== value.source.kind || previousProject !== projectId)) {
-      if (!agent.projectIds?.includes(projectId) || !this.host.project(projectId)) this.#refuse('source.projectId: expected a local project granted to this mochi');
+      // As the core: a personal mochi watches any active local project outside drafts; a built-in none.
+      if (agent.builtin || !this.host.project(projectId)) this.#refuse('source.projectId: expected an active local project outside drafts');
     }
     let normalizedSource = structuredClone(value.source);
     let spend = (): void => undefined;
@@ -208,7 +217,7 @@ export class FakeAgentTriggers {
     const agent = this.host.profile(trigger.agentId);
     const source = trigger.source;
     const revoked = source.kind === 'mail' ? this.host.mail.find(source.mailboxId)?.agentId !== agent.id
-      : source.kind !== 'webhook' && (!agent.projectIds?.includes(source.projectId) || !this.host.project(source.projectId));
+      : source.kind !== 'webhook' && (!!agent.builtin || !this.host.project(source.projectId));
     const held = revoked ? 'skipped' : this.host.held(agent);
     const turnId = held === null ? this.host.wake(trigger) : null;
     const outcome = held ?? (turnId ? 'fired' : 'error');

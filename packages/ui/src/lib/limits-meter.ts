@@ -1,6 +1,5 @@
 import type { AccountQuota } from '@boite/contracts';
 import { quotaAccountName, quotaCredits, quotaTone, remainingPercent } from './quota-reader.svelte';
-import { strings } from './strings';
 
 /**
  * What the list's limits line has to say, when it has anything to say: a
@@ -119,30 +118,4 @@ export function limitsNotice(rows: readonly AccountQuota[], now = Date.now()): L
   const rank = (notice: LimitsNotice) => (notice.kind === 'out' ? 0 : 2) + (notice.scoped ? 1 : 0);
   notices.sort((a, b) => rank(a) - rank(b) || a.left - b.left);
   return notices[0] ?? null;
-}
-
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-
-/** A window's length from its label (`5 hours`, `Weekly`, `Fable weekly`), null when the label does not say it (Muse's `Session`). */
-export function windowSpan(label: string): number | null {
-  const parts = label.split(' · ');
-  for (const part of parts) {
-    const hours = /^(\d+(?:\.\d+)?) hours$/.exec(part)?.[1];
-    if (hours !== undefined) return Number(hours) * HOUR;
-  }
-  const word = label.toLowerCase();
-  if (/\bdaily\b/.test(word)) return DAY;
-  if (/\bweekly\b/.test(word)) return 7 * DAY;
-  if (/\bmonthly\b/.test(word)) return 30 * DAY;
-  return null;
-}
-
-/** The wait under the limits ring, short enough for the rail: `42m`, `5h42`, `3d`. */
-export function countdown(ms: number): string {
-  const minutes = Math.max(1, Math.ceil(ms / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h${String(minutes % 60).padStart(2, '0')}`;
-  return `${Math.round(hours / 24)}${strings.units.day}`;
 }

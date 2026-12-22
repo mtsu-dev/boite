@@ -33,7 +33,7 @@
   .gap::before {
     background: var(--color-accent-soft);
     opacity: 0.55;
-    --bubbles: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='100%' height='320'><svg x='64%' width='36%' height='40'><rect width='100%' height='40' rx='18'/><svg x='50%' y='18' width='50%' height='22'><rect width='100%' height='22' rx='6'/></svg></svg><svg x='50%' y='160' width='50%' height='40'><rect width='100%' height='40' rx='18'/><svg x='50%' y='18' width='50%' height='22'><rect width='100%' height='22' rx='6'/></svg></svg></svg>");
+    --bubbles: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='100%25' height='320'><svg x='64%25' width='36%25' height='40'><rect width='100%25' height='40' rx='18'/><svg x='50%25' y='18' width='50%25' height='22'><rect width='100%25' height='22' rx='6'/></svg></svg><svg x='50%25' y='160' width='50%25' height='40'><rect width='100%25' height='40' rx='18'/><svg x='50%25' y='18' width='50%25' height='22'><rect width='100%25' height='22' rx='6'/></svg></svg></svg>");
     -webkit-mask-image: var(--bubbles);
     mask-image: var(--bubbles);
   }
@@ -41,7 +41,7 @@
   /* Answers on the left: a few text lines of uneven length. */
   .gap::after {
     background: var(--color-surface-3);
-    --lines: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='100%' height='320'><rect y='84' width='94%' height='10' rx='5'/><rect y='104' width='86%' height='10' rx='5'/><rect y='124' width='58%' height='10' rx='5'/><rect y='244' width='90%' height='10' rx='5'/><rect y='264' width='42%' height='10' rx='5'/></svg>");
+    --lines: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='100%25' height='320'><rect y='84' width='94%25' height='10' rx='5'/><rect y='104' width='86%25' height='10' rx='5'/><rect y='124' width='58%25' height='10' rx='5'/><rect y='244' width='90%25' height='10' rx='5'/><rect y='264' width='42%25' height='10' rx='5'/></svg>");
     -webkit-mask-image: var(--lines);
     mask-image: var(--lines);
   }

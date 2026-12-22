@@ -9,7 +9,7 @@ import { ARCHIVE_HEADER } from '../src/agents/open-items.ts';
 import { BRAIN_FILES } from '../src/agents/resident.ts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { echoAccount, makeAgent, scripted, settled, turnsOf } from './agent-fixture.ts';
-import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { removeDir, startTestCore, testProject, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
 /* Several mochis of one machine merged into a new one (`agents.merge`), and the merge undone (`agents.merge.undo`). */
@@ -173,7 +173,7 @@ test('three mochis become one: a light map, a notebook each, their open items, s
   expect(preview.plan).toEqual({
     agentIds: ids, into: s.ops.id,
     notebooks: ['ops', 'docs', 'garden', 'ops-deploy', 'infra', 'docs-deploy', 'garden-garden'].map(name => expect.objectContaining({ name })),
-    projects: 2, routines: 4, triggers: 2, threads: 3, connectors: ['Tracker'], budgetUsd: 10, problems: [],
+    projects: 0, routines: 4, triggers: 2, threads: 3, connectors: ['Tracker'], budgetUsd: 10, problems: [],
     // Their rules together fit what a mochi reads: AGENTS.md takes them whole, as before.
     rules: { characters: expect.any(Number), max: 32_000, shared: 0, split: false },
   });
@@ -189,7 +189,7 @@ test('three mochis become one: a light map, a notebook each, their open items, s
 
   // 1, 9, 10: a new mochi, its own thread; face, route and account of the menu mochi, the strictest mode, the sum of the budgets.
   const merged = ws.records.get('profile', result.agentId);
-  expect(merged).toMatchObject({ name: 'Atelier', avatar: '🦊', status: 'active', projectIds: [s.site.id, s.handbook.id], selection: { ...s.ops.selection, permissionMode: 'default' } });
+  expect(merged).toMatchObject({ name: 'Atelier', avatar: '🦊', status: 'active', projectIds: [], selection: { ...s.ops.selection, permissionMode: 'default' } });
   // Its role is its domains' names; each one's own stays in its notebook.
   expect(merged.domain).toBe('Ops, Docs, Garden');
   expect(merged.instructions).toContain('- Docs: notebook docs (`boite mochi memory --domain docs`)');
@@ -540,4 +540,144 @@ test('their rules are counted as the merged AGENTS.md would hold them: one chara
     const plan = (await owner.call('agents.merge.preview', { agentIds: [ada.id, bea.id], into: ada.id })).plan!;
     expect(plan.rules).toEqual({ characters, max: 32_000, shared: 2, split });
   }
+});
+
+test('a desk gathered from several keeps the firmest follow of each thread whatever its date, and the undo hands back what grew firmer since', async () => {
+  const { h, owner } = await start();
+  const ops = await mochi(h, owner, 'Ops');
+  const docs = await mochi(h, owner, 'Docs');
+  const { projects } = h.core.workforce;
+  const project = await testProject(h, owner);
+  const thread = async (title: string) => (await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: echoAccount(h), title })).id;
+  const [watched, granted, started, wrote, lent] = [await thread('Watched'), await thread('Granted'), await thread('Started'), await thread('Wrote'), await thread('Lent')];
+  const later = () => new Promise(done => setTimeout(done, 2));
+  // Ops holds each thread first; Docs only writes to it afterwards.
+  projects.follow(ops.id, watched, 'followed');
+  await owner.call('agents.watch', { agentId: ops.id, watchThreadId: granted, watched: true });
+  projects.follow(ops.id, started, 'started');
+  await owner.call('agents.entrust', { threadId: lent, agentId: ops.id, objective: 'Finish it' });
+  await later();
+  for (const id of [watched, granted, started, wrote, lent]) projects.follow(docs.id, id, 'touched');
+  const before = { ops: projects.saved(ops.id), docs: projects.saved(docs.id) };
+
+  const { agentId } = await owner.call('agents.merge', { agentIds: [ops.id, docs.id], into: ops.id, name: 'Both' });
+  const held = projects.saved(agentId);
+  expect([watched, granted, started, wrote].map(id => [held[id]!.origin, held[id]!.owner])).toEqual([['followed', undefined], ['followed', true], ['started', undefined], ['touched', undefined]]);
+  expect([watched, granted, started, wrote, lent].map(id => projects.urgent(agentId, id))).toEqual([true, true, true, false, true]);
+  // The entrustment ends: only what it lent goes.
+  await owner.call('agents.entrust', { threadId: lent, agentId: null });
+  expect(projects.saved(agentId)[lent]).toMatchObject({ origin: 'touched' });
+  expect(projects.urgent(agentId, lent)).toBe(false);
+
+  // The merged mochi watches what Docs only wrote to: Ops, whose identity it took, keeps that watch.
+  projects.follow(agentId, wrote, 'followed');
+  await owner.call('agents.merge.undo', { agentId });
+  expect(projects.saved(docs.id)).toEqual(before.docs);
+  const { [lent]: _taken, ...kept } = before.ops;
+  expect(projects.saved(ops.id)).toMatchObject({ ...kept, [wrote]: { origin: 'followed' } });
+  expect(Object.keys(projects.saved(ops.id)).sort()).toEqual([...Object.keys(kept), wrote].sort());
+  expect(projects.urgent(ops.id, wrote)).toBe(true);
+});
+
+test('an entrustment that ended during a merge is gone from the old mochi\'s desk after the undo, and one given since comes with its follow', async () => {
+  const { h, owner } = await start();
+  const ops = await mochi(h, owner, 'Ops');
+  const docs = await mochi(h, owner, 'Docs');
+  const lee = await mochi(h, owner, 'Lee');
+  const { projects, entrusted } = h.core.workforce;
+  const project = await testProject(h, owner);
+  const thread = async (title: string) => (await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: echoAccount(h), title })).id;
+  const [taken, watched, written, moved, kept, given] = [await thread('Taken'), await thread('Watched'), await thread('Written'), await thread('Moved'), await thread('Kept'), await thread('Given')];
+  const entrust = (threadId: string, agentId: string | null) => owner.call('agents.entrust', { threadId, agentId });
+  // Ops followed one of them before: that follow is its own, only the grant was lent.
+  projects.follow(ops.id, watched, 'followed');
+  for (const id of [taken, watched, written, moved, kept]) await entrust(id, ops.id);
+  // The owner put this one on Docs' desk.
+  await owner.call('agents.watch', { agentId: docs.id, watchThreadId: given, watched: true });
+  const before = { ops: projects.saved(ops.id), docs: projects.saved(docs.id) };
+
+  const { agentId } = await owner.call('agents.merge', { agentIds: [ops.id, docs.id], into: ops.id, name: 'Both' });
+  for (const id of [taken, watched, written]) await entrust(id, null);
+  await entrust(moved, lee.id);
+  await entrust(given, agentId);
+  // The merged mochi still writes to a thread it was entrusted before.
+  projects.follow(agentId, written, 'touched');
+  await owner.call('agents.merge.undo', { agentId });
+
+  expect(Object.fromEntries(entrusted.list().map(entry => [entry.threadId, entry.agentId]))).toEqual({ [moved]: lee.id, [kept]: ops.id, [given]: ops.id });
+  const desk = projects.saved(ops.id);
+  expect(Object.keys(desk).sort()).toEqual([watched, written, kept, given].sort());
+  expect(desk[kept]).toEqual(before.ops[kept]!);
+  const { owner: _owner, lent: _lent, ...own } = before.ops[watched]!;
+  expect(desk[watched]).toEqual(own);
+  expect([desk[written]!.origin, desk[written]!.owner]).toEqual(['touched', undefined]);
+  expect([desk[given]!.origin, desk[given]!.owner]).toEqual(['entrusted', true]);
+  expect(projects.urgent(ops.id, taken)).toBe(false);
+  expect(projects.saved(docs.id)).toEqual(before.docs);
+  // Taken back after the undo, it leaves Ops' desk whole.
+  await entrust(given, null);
+  expect(projects.saved(ops.id)[given]).toBeUndefined();
+});
+
+test('news that waits follows its thread: an ask keeps waking the merged mochi, and the undo hands each one back to the mochi that hears it', async () => {
+  const { h, owner } = await start();
+  const ops = await mochi(h, owner, 'Ops');
+  const docs = await mochi(h, owner, 'Docs');
+  const { projects, records } = h.core.workforce;
+  const runtime = h.core.agentRuntime;
+  const project = await testProject(h, owner);
+  const thread = async (title: string) => (await owner.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: echoAccount(h), title })).id;
+  const [shared, guide, handed] = [await thread('Shared'), await thread('Guide'), await thread('Handed')];
+  projects.follow(ops.id, shared, 'started');
+  projects.follow(docs.id, shared, 'touched');
+  projects.follow(docs.id, guide, 'started');
+  await owner.call('agents.entrust', { threadId: handed, agentId: docs.id });
+  const waiting = (agentId: string) => Object.fromEntries(runtime.facts(agentId).map(fact => [fact.key, fact.urgent === true]));
+  const ask = (agentId: string, key: string, threadId: string) => projects.notify(records.get('profile', agentId), key, 'Which branch?', 0, [threadId], undefined, true);
+  // Docs only wrote to that thread: the ask waits for its routine, while it wakes Ops.
+  ask(ops.id, 'ask:shared', shared);
+  ask(docs.id, 'ask:shared', shared);
+  expect([waiting(ops.id), waiting(docs.id)]).toEqual([{ 'ask:shared': true }, { 'ask:shared': false }]);
+
+  const { agentId } = await owner.call('agents.merge', { agentIds: [ops.id, docs.id], into: ops.id, name: 'Both' });
+  expect(waiting(agentId)).toEqual({ 'ask:shared': true });
+  ask(agentId, 'ask:guide', guide);
+  runtime.fact(agentId, { key: `goal:${handed}:complete:1`, text: 'The goal is met.', urgent: true, threadIds: [] });
+  runtime.fact(agentId, { key: 'external:build', text: 'The build is green.', urgent: true, threadIds: [] });
+  await owner.call('agents.merge.undo', { agentId });
+  expect(waiting(ops.id)).toEqual({ 'ask:shared': true, 'external:build': true });
+  expect(waiting(docs.id)).toEqual({ 'ask:shared': false, 'ask:guide': true, [`goal:${handed}:complete:1`]: true });
+  // Its own introduction was never theirs to give.
+  for (const id of [ops.id, docs.id]) expect(h.core.journal.getSetting(`agents:pending:${id}`)).toMatchObject({ events: [] });
+});
+
+test('remote accesses change hands with their token, a shared name takes its old mochi\'s name, more than four refuse the merge, and the undo gives them back', async () => {
+  const { h, owner } = await start();
+  await owner.call('settings.set', { remoteAccess: true });
+  const ada = await mochi(h, owner, 'Ada');
+  const bob = await mochi(h, owner, 'Bob');
+  const add = async (agentId: string, name: string) => owner.call('agents.remote.save', { value: { agentId, name, enabled: true, notifyUrl: null, onReply: false } });
+  const adaBot = await add(ada.id, 'Bot');
+  const bobBot = await add(bob.id, 'Bot');
+  for (const name of ['Two', 'Three', 'Four']) await add(ada.id, name);
+  const crowded = await owner.call('agents.merge.preview', { agentIds: [ada.id, bob.id], into: ada.id });
+  expect(crowded.plan!.problems).toEqual([{ kind: 'remote', count: 5, max: 4 }]);
+  const four = h.core.workforce.records.list('remote').find(access => access.name === 'Four')!;
+  await owner.call('agents.remote.remove', { accessId: four.id });
+  expect((await owner.call('agents.merge.preview', { agentIds: [ada.id, bob.id], into: ada.id })).plan!.problems).toEqual([]);
+
+  const { agentId } = await owner.call('agents.merge', { agentIds: [ada.id, bob.id], into: ada.id, name: 'Both' });
+  const owned = () => Object.fromEntries(h.core.workforce.records.list('remote').map(access => [access.id, [access.agentId, access.name]]));
+  expect(owned()[adaBot.access.id]).toEqual([agentId, 'Bot']);
+  expect(owned()[bobBot.access.id]).toEqual([agentId, 'Bot (Bob)']);
+  const status = await fetch(new URL(bobBot.access.endpointPath, h.url.replace(/^ws/, 'http')), {
+    method: 'POST', headers: { authorization: `Bearer ${bobBot.token!}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'mochi_status', arguments: {} } }),
+  });
+  expect(status.status).toBe(200);
+  expect(JSON.stringify(await status.json())).toContain('Both');
+
+  await owner.call('agents.merge.undo', { agentId });
+  expect(owned()[adaBot.access.id]).toEqual([ada.id, 'Bot']);
+  expect(owned()[bobBot.access.id]).toEqual([bob.id, 'Bot']);
 });

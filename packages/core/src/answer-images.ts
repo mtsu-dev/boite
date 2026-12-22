@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { CHAT_PREVIEW_IMAGES, MAX_ANSWER_IMAGES, placementCodeLines, placeable, placedPath, placementSource, wantedPaths, type Turn } from '@boite/contracts';
+import { CHAT_PREVIEW_IMAGES, MAX_ANSWER_IMAGES, placementCodeLines, placeable, placedPath, placementSource, viewAt, wantedPaths, type Message, type Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { sameTurnExecution } from './threads/turn-settlement.ts';
 import { prepareAnswerImage } from './artifacts.ts';
@@ -40,6 +40,50 @@ function* imageLines(reply: string[]): Generator<string> {
   }
 }
 
+/** A project path, null for a path outside the allowed tree, undefined for a non-candidate. No file access. */
+function imageSource(cwd: string, path: string): string | null | undefined {
+  if (!CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) return;
+  // Never resolve network paths, device paths, alternate streams or parent traversals.
+  if (path.startsWith('//') || /[\x00-\x1f]/.test(path)) return;
+  if (process.platform === 'win32' && path.replace(/^[a-z]:\//i, '').includes(':')) return;
+  if (path.split('/').includes('..')) return null;
+  try { return resolveInside(cwd, path, 'answer image').relative; }
+  catch { return null; }
+}
+
+/** Check the proposed answer without opening any of its paths or quoting them back as instructions. */
+export function outsideAnswerImage(core: Core, turn: Turn, answer: string, reminders: { image?: boolean }): boolean {
+  if (reminders.image || turn.execution?.operation || turn.execution?.automatic || core.stopping || core.journal.isClosed()
+    || core.brain.config().boiteGuide === false || core.settings.get().boiteInstructions?.['agent.panel'] !== undefined) return false;
+  const { threadId } = turn;
+  const thread = core.journal.getThread(threadId);
+  if (!thread || thread.archived || thread.incognito || thread.parentThreadId || thread.councilId || thread.agentSessionId
+    || thread.contextMode?.hooks === false || thread.contextMode?.guides === false
+    || thread.permissionMode === 'plan' || core.sharedAccess.bound(threadId) || core.delegation.remote.parentOf(threadId)
+    || core.journal.stopRequested(turn.id) || !sameTurnExecution(core.journal.getTurn(turn.id), turn)) return false;
+  let published: Message[] | undefined;
+  let attempts = 0;
+  for (const raw of imageLines([answer])) {
+    if (++attempts > MAX_PATHS) break;
+    // A local file URI cannot place a card. Leave network shares and web URLs alone.
+    const localUri = /^file:\/\/\/[^/\\]/i.test(raw);
+    const path = localUri ? raw : wantedPaths(raw)[0];
+    if (!path || !CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) continue;
+    if (!localUri && !path.startsWith('~/') && imageSource(thread.cwd, path) !== null) continue;
+    if (!published) {
+      published = [];
+      for (const message of core.journal.walkTurnMessages(threadId, turn.id, { blobs: false })) {
+        if (placeable(message)) published.push(message);
+      }
+    }
+    if (!viewAt(published, raw)) {
+      reminders.image = true;
+      return true;
+    }
+  }
+  return false;
+}
+
 // Group aliases before publishing so even a later absolute spelling can place the same copy.
 function candidates(cwd: string, reply: string[], copies: ReadonlySet<string>) {
   const sources = new Map<string, string[]>();
@@ -51,20 +95,19 @@ function candidates(cwd: string, reply: string[], copies: ReadonlySet<string>) {
     if (lines.has(raw)) continue;
     const choices: string[] = [];
     for (const path of wantedPaths(raw)) {
-      if (!CHAT_PREVIEW_IMAGES.test(mediaOf(path).mime)) continue;
-      // Never resolve network paths, device paths, alternate streams or parent traversals.
-      if (path.startsWith('//') || /[\x00-\x1f]/.test(path) || path.split('/').includes('..')) continue;
-      if (process.platform === 'win32' && path.replace(/^[a-z]:\//i, '').includes(':')) continue;
-      try {
-        const { relative } = resolveInside(cwd, path, 'answer image');
-        if (copies.has(relative) || (!isAbsolute(path) && attached.some(source => source.endsWith('/' + relative)))) break;
-        if (++attempts > MAX_PATHS) break scan;
-        if (!choices.length) lines.set(raw, choices);
-        choices.push(relative);
-        const aliases = sources.get(relative) ?? [];
-        if (!aliases.includes(path)) aliases.push(path);
-        sources.set(relative, aliases);
-      } catch { if (++attempts >= MAX_PATHS) break scan; }
+      const relative = imageSource(cwd, path);
+      if (relative === undefined) continue;
+      if (relative === null) {
+        if (!path.split('/').includes('..') && ++attempts >= MAX_PATHS) break scan;
+        continue;
+      }
+      if (copies.has(relative) || (!isAbsolute(path) && attached.some(source => source.endsWith('/' + relative)))) break;
+      if (++attempts > MAX_PATHS) break scan;
+      if (!choices.length) lines.set(raw, choices);
+      choices.push(relative);
+      const aliases = sources.get(relative) ?? [];
+      if (!aliases.includes(path)) aliases.push(path);
+      sources.set(relative, aliases);
     }
   }
   return { lines, sources };

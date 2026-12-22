@@ -83,7 +83,7 @@ export const strings = {
     noPrice: 'No price',
     /** A period with no turn yet. */
     noCostYet: 'No cost so far',
-    defaultModel: 'Default model',
+    defaultModel: 'Provider choice',
     other: 'Other',
     threads: 'Biggest conversations',
     noRankedThreads: 'No conversations to rank for this measure.',

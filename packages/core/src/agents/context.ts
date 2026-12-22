@@ -188,6 +188,8 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
     { name: 'Projects', text: projects },
     // Only once another mochi exists: the block of a mochi alone stays as it was.
     { name: 'Mochis', text: store.roster.text(agent), quiet: true },
+    // Only once the mochi has an enabled remote access: a block without one stays as it was.
+    { name: 'Remote access', text: store.remote.contextLine(agent), quiet: true },
     { name: 'Mochi guide', text: guided ? '' : unguidedMochiGuide(mochiSkills(core.dataDir, message => core.log('warn', message)), core.settings.get().boiteInstructions) },
   ];
   const fingerprints = Object.fromEntries(sections.filter(({ text, quiet }) => text || !quiet).map(({ name, text, fingerprint }) => [name, digest(fingerprint ?? text)]));
@@ -219,13 +221,13 @@ function paceText(minutes: number): string {
 /**
  * When the mochi writes to the user and how often it watches, from its
  * profile (`notify`, `watchMinutes`). Empty on the defaults: the guide already
- * says to end a wake that needs nothing with `[quiet]`, so a mochi that kept
+ * says to answer an unchanged wake with `[quiet]`, so a mochi that kept
  * them reads nothing more.
  */
 export function writingText(agent: Pick<AgentProfile, 'notify' | 'watchMinutes'>): string {
   const lines: string[] = [];
   if (agent.notify === 'each-step') lines.push('The user wants news at each step: after a wake that moved something, one short line on what moved; [quiet] only when nothing did.');
-  if (agent.notify === 'morning-only') lines.push('The user wants news only in your morning brief: end every other wake with [quiet] and keep what you would say for it, unless only the user can unblock something now.');
+  if (agent.notify === 'morning-only') lines.push('The user wants news only in your morning brief. Record changes in a short answer for the brief. Boite defers the notification. If only the user can unblock you now, use `boite ask`. Reserve [quiet] for no change.');
   if (agent.watchMinutes) lines.push(`Watch ${paceText(agent.watchMinutes)}: keep your routines that have a check at {"kind":"interval","everyMinutes":${agent.watchMinutes}} (\`boite mochi schedule\` with their id).`);
   return lines.join('\n');
 }

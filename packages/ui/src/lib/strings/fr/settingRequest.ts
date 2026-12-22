@@ -89,6 +89,7 @@ export const fr: Translation = {
       coordinationReach: "Jusqu'où une conversation atteint les autres",
       incidents: 'Incidents',
       panelApps: 'Applications du panneau',
+      remoteAccess: 'Accès à distance',
       agentBotCreation: 'Les agents créent des mochis sans demander',
       contacts: 'Contacts',
       agentCpuCapPercent: 'Plafond CPU de tous les agents',

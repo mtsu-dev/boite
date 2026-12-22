@@ -1,4 +1,5 @@
 import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES, READING_PAGE_BYTES, lightPageFlags, type Message, type MessageId, type Thread, type ThreadId } from '@boite/contracts';
+import { closedFailure } from '../rpc-error';
 import type { StoreContext } from './context';
 import type { SlotIndex } from '../message-window';
 import type { readingOrder } from '../message-order';
@@ -63,6 +64,21 @@ export function setMessagesAfter(thread: Thread, after: MessageId | null | undef
   else delete thread.messagesAfter;
 }
 
+/** Show a recurring automatic read error once per navigation, connection and run of failures. */
+export class PageFailures {
+  #reported = new Set<string>();
+
+  clear(): void { this.#reported.clear(); }
+
+  report(ctx: StoreContext, error: unknown): void {
+    const key = JSON.stringify([ctx.threads.openGeneration, ctx.connection.returns, ctx.reason(error)]);
+    if (this.#reported.has(key)) return;
+    if (this.#reported.size >= 16) this.#reported.delete(this.#reported.values().next().value!);
+    this.#reported.add(key);
+    ctx.fail(error);
+  }
+}
+
 /**
  * The pages below a window `threads.get` cut around a reading position: the
  * mirror of `loadOlder`, and the jump to the thread's last page. A page that
@@ -72,6 +88,7 @@ export class NewerPages {
   /** True while a page below the window, or the last page, is in flight. */
   loading = $state(false);
   #generation = 0;
+  #failures = new PageFailures();
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -84,7 +101,7 @@ export class NewerPages {
   #begin(): { client: NonNullable<StoreContext['client']>; open: Thread; current: () => boolean } | null {
     const client = this.ctx.client;
     const open = this.ctx.threads.openThread;
-    if (!client || !open || (open.messagesAfter ?? null) === null) return null;
+    if (client?.state !== 'ready' || !open || (open.messagesAfter ?? null) === null) return null;
     const generation = ++this.#generation;
     const navigation = this.ctx.threads.openGeneration;
     this.loading = true;
@@ -109,9 +126,10 @@ export class NewerPages {
       const knownTurns = new Set(still.turns.map((turn) => turn.id));
       still.turns.push(...(page.turns ?? []).filter((turn) => !knownTurns.has(turn.id)));
       setMessagesAfter(still, page.after);
+      this.#failures.clear();
       return newer.length;
     } catch (error) {
-      if (current()) this.ctx.fail(error);
+      if (current() && client.state === 'ready') this.#failures.report(this.ctx, error);
       return 0;
     } finally {
       if (current()) this.loading = false;
@@ -123,6 +141,10 @@ export class NewerPages {
    * latest" goes, and what a message sent meanwhile needs to be seen.
    */
   async loadLatest(): Promise<void> {
+    if (this.ctx.threads.openThread?.messagesAfter && this.ctx.client?.state !== 'ready') {
+      this.ctx.fail(closedFailure());
+      return;
+    }
     const run = this.#begin();
     if (!run) return;
     const { client, open, current } = run;
@@ -135,6 +157,7 @@ export class NewerPages {
       still.turns = fresh.turns;
       still.messagesBefore = fresh.messagesBefore;
       setMessagesAfter(still, fresh.messagesAfter);
+      this.#failures.clear();
       delete still.messagesSync;
       this.ctx.threads.readingPositions.delete(open.id);
     } catch (error) {

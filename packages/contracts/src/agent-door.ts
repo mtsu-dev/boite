@@ -90,13 +90,6 @@ export interface AgentProjectAdded extends AgentProject {
   added: boolean;
   /** The other machine of the group it is a project of, as `--machine` names it, when it is not this one. */
   machine?: string;
-  /**
-   * Set when a bot asked: whether the project is among those entrusted to it.
-   * One this call added is entrusted at once; one that was already a project
-   * keeps whether the bot held it, and the bot asks for one it does not hold
-   * with a `projects` card.
-   */
-  entrusted?: boolean;
 }
 
 /**
@@ -112,13 +105,6 @@ export interface ThreadLink {
   project: string;
   /** The other machine of the group the thread is on, by its name, when it is not this one. */
   machine?: string;
-  /**
-   * Set when a bot asked: whether the project is among those entrusted to it.
-   * One this call added is entrusted at once; one that was already a project
-   * keeps whether the bot held it, and the bot asks for one it does not hold
-   * with a `projects` card.
-   */
-  entrusted?: boolean;
 }
 
 /** What `agent.spawn` answers: the new thread, its first turn and how to reach its agent. */
@@ -131,13 +117,6 @@ export interface AgentSpawn {
   project: string;
   /** The other machine of the group the thread started on, as `--machine` and `<machine>/<thread-id>` name it, when it is not this one. */
   machine?: string;
-  /**
-   * Set when a bot asked: whether the project is among those entrusted to it.
-   * One this call added is entrusted at once; one that was already a project
-   * keeps whether the bot held it, and the bot asks for one it does not hold
-   * with a `projects` card.
-   */
-  entrusted?: boolean;
 }
 
 /** What `agent.move` answers: where the thread goes, and when. */
@@ -190,7 +169,7 @@ export interface AgentDoorRpcMethods {
    * ends drops a waiting move.
    */
   'agent.move': { params: { threadId: ThreadId; project: string }; result: AgentMove };
-  /** Read the selection or request a same-account change after the active turns succeed. */
+  /** Read the selection or request a model change after the active turns succeed. */
   'agent.model': { params: AgentModelRequest; result: AgentModelResult };
   /** Ask the owner to pick a destination in the group. The agent cannot accept. */
   'agent.proposeMachineMove': { params: { threadId: ThreadId; reason: string }; result: { ok: true } };
@@ -218,7 +197,7 @@ export interface AgentDoorRpcMethods {
    * the owner does it (`projects.addCategory` and the others): the answer is
    * the list after the change. `order` names some categories; the others
    * follow in their order. `add` with a name already used changes nothing.
-   * A mochi puts only the projects entrusted to it. Refused for a delegated
+   * A personal mochi places active projects. Refused for a delegated
    * child and in a build without the `project-categories` experiment, except
    * `list`.
    */
@@ -274,7 +253,7 @@ export interface AgentDoorRpcMethods {
    * `speed` are checked on that model, the caller's when `model` is left out.
    * A miss is refused with the `expected` list and starts nothing; a member
    * then starts on exactly that model or refuses.
-   * A bot names a project of another machine entrusted to it as
+   * A personal mochi names an active project on a group machine as
    * `<machine>/<name>`, or with `machine`; that machine starts it while its
    * owner turned on `groupBots`, and the thread goes on the bot's desk.
    */

@@ -43,7 +43,8 @@ export type TurnOrigin =
   /** `followUp`: whoever delegated this thread's work writes to it again, as opposed to its own agents reporting or Boite running a step. */
   /** `opensRequest`: a report on work asked while the thread was at rest, such as a council the owner started between turns. */
   | Keyed & { kind: 'delegation'; followUp?: true; workflowSummary?: true; opensRequest?: true }
-  | Keyed & { kind: 'background' | 'pull-request' | 'routine' | 'event' };
+  | Keyed & { kind: 'routine' | 'event'; checkFailed?: boolean }
+  | Keyed & { kind: 'background' | 'pull-request' };
 
 export interface StartTurnOptions {
   /** Refuses the start when the thread's agent selection changed since the client read it. */

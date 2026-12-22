@@ -22,7 +22,7 @@ import { CliStderr } from './cli-stderr.ts';
 import { START_DEADLINE_MS, StartDeadline, stopCli } from './start-deadline.ts';
 import { FastMode } from './fast-mode.ts';
 import { EXIT_GRACE_MS, exitSentence } from '../exit.ts';
-import { cliStopper, sessionOf, StartHooks, STOP_GRACE_MS, unlessAnswered } from './stop.ts';
+import { cliStopper, sessionOf, StartHooks, stopResponse, STOP_GRACE_MS, unlessAnswered } from './stop.ts';
 
 /** How long the CLI has to exit on its own once the prompt stream is over. */
 const FINISH_GRACE_MS = 5_000;
@@ -142,7 +142,8 @@ export class ClaudeSession {
     abortController: this.#abortController, gate: this.#gate,
     compactionSummary: () => this.#ctx.compactionSummary?.() ?? null, spawn: options => this.#spawnCli(options),
     steps: { head: () => this.#head(), interrupt: () => { void this.#interrupt(); }, threshold: () => this.#threshold },
-    stop: async input => { if (!this.#closing && !this.#ended && this.#crons.stopped(input)) this.#clearIdle(); return {}; },
+    stop: async input => this.#closing || this.#ended ? {} : stopResponse(input,
+      this.#native === null && !this.#foreignResults ? this.#head() : null, this.#crons, () => this.#clearIdle()),
   };
 
   #warmMs: number;

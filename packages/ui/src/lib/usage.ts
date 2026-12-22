@@ -2,6 +2,7 @@ import type { Usage, UsageHistory, UsageHistoryProject, UsageHistoryThread, Usag
 import { fill, strings } from './strings';
 import { count, formatTokens } from './format';
 import { formatLocale } from './i18n.svelte';
+import type { Client } from './client';
 
 export type UsageMetric = 'tokens' | 'cost' | 'turns';
 export const USAGE_METRICS: readonly UsageMetric[] = ['tokens', 'cost', 'turns'];
@@ -52,6 +53,38 @@ export function dayEdges(days: number, now = Date.now()): number[] {
     edges.push(edge.getTime());
   }
   return edges;
+}
+
+/**
+ * Yesterday's midnight, then every local hour of today, then tomorrow's
+ * midnight: bucket 0 is all of yesterday, bucket `h + 1` today's hour `h`.
+ * A local day can be 23 or 25 hours.
+ */
+export function hourEdges(now = Date.now()): number[] {
+  const [yesterday, today, tomorrow] = dayEdges(2, now) as [number, number, number];
+  const edges = [yesterday];
+  for (let hour = today; hour < tomorrow; hour += 3600000) edges.push(hour);
+  edges.push(tomorrow);
+  return edges;
+}
+
+// One short-lived reading per connection, shared by successive turn tips and the foot's day.
+const readings = new WeakMap<Client, { key: string; at: number; result: Promise<UsageHistory> }>();
+
+/** `usage.history` for these edges, reused for 30 seconds, and rejected when the core ignored a filter it was given. */
+export function readHistory(client: Client, edges: number[], providerId: string | null = null, projectId?: string | null): Promise<UsageHistory> {
+  const params = { edges, ...(providerId === null ? {} : { providerId }), ...(projectId === undefined ? {} : { projectId }) };
+  const key = JSON.stringify(params);
+  const cached = readings.get(client);
+  if (cached?.key === key && Date.now() - cached.at < 30_000) return cached.result;
+  const result = client.call('usage.history', params).then(history => {
+    if (projectId !== undefined && (!history.projects || history.threads.some(thread => thread.projectId !== projectId))) throw new Error('projectId');
+    if (providerId !== null && (history.rows.some(row => row.providerId !== providerId) || history.threads.some(row => row.providerId !== providerId))) throw new Error('providerId');
+    return history;
+  });
+  readings.set(client, { key, at: Date.now(), result });
+  void result.catch(() => { if (readings.get(client)?.result === result) readings.delete(client); });
+  return result;
 }
 
 /** Every token the provider processed, cache included. */

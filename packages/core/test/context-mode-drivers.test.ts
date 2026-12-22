@@ -106,7 +106,8 @@ test('opencode 2: servers come from mcp.servers of the config home its own XDG_C
   expect(two.env['XDG_CONFIG_HOME']).toBe(env.XDG_CONFIG_HOME);
   two.dispose();
   const neutral = openCodeContext('opencode-v2', mode(opencode2, 'neutral'), env, project)!;
-  expect(JSON.parse(neutral.env['OPENCODE_CONFIG_CONTENT']!).plugins).toEqual(['-*']);
+  // OpenCode 2's providers and model list are built-in plugins: `-*` alone leaves it no model.
+  expect(JSON.parse(neutral.env['OPENCODE_CONFIG_CONTENT']!).plugins).toEqual(['-*', 'opencode.*']);
   expect(neutral.env['OPENCODE_PURE']).toBeUndefined();
   const one = openCodeContext('opencode', mode(opencode, 'neutral'), { HOME: home }, project)!;
   expect(one.env).toMatchObject({ OPENCODE_PURE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' });

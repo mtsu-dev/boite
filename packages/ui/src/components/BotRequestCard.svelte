@@ -42,7 +42,6 @@
   const rows = $derived([
     { id: 'name', label: words.name, value: setting.bot.name },
     { id: 'role', label: words.role, value: setting.bot.domain || words.none },
-    { id: 'projects', label: words.projects, value: setting.projects.length > 0 ? setting.projects.join(', ') : words.none },
     { id: 'model', label: words.model, value: setting.model || words.none },
   ]);
 

@@ -24,14 +24,10 @@ export const fr: Translation = {
       threadsWorkingMany: '{count} conversations au travail',
       mochisWorkingOne: '1 conversation ou mochi au travail',
       mochisWorkingMany: '{count} conversations et mochis au travail',
-      atWork: 'Au travail',
-      atWorkNone: 'Rien au travail',
       state: { waiting: 'a besoin de vous', failed: 'a échoué', working: 'travaille', paused: 'en pause' },
       unread: 'nouvelles réponses',
       unreadOne: '1 nouvelle réponse',
       unreadMany: '{count} nouvelles réponses',
-      /** The rail's limits button, in its name card under the sentence (LimitsButton.svelte): how long until the first account serves again. */
-      limitsBack: 'retour dans {time}',
       /** Activity's name card: a middle click on the button takes the finished rows off without opening it. */
       middleClickFinished: 'clic molette pour ranger dans Terminés ce que leur agent a fini et effacer les échecs',
     }

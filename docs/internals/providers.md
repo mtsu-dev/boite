@@ -338,7 +338,17 @@ shared prompt hash or a process-wide session value.
 A custom provider only knows the models its configuration names, so the core
 keeps the last catalog it read (the journal setting
 `subscription-proxy-opencode-models`) and writes it into that block at every
-spawn; a restart starts a turn on a gateway model without probing first. While
+spawn; a restart starts a turn on a gateway model without probing first. Linux
+starts no program with one environment string over 128 KiB (E2BIG), which a
+catalog of a few hundred models and their speed twins passes. Once the inline
+configuration would exceed 24 KiB (Windows takes 32,767 characters per
+variable), the block's `models` go to
+`<XDG_CONFIG_HOME>/opencode/boite-gateway-<provider>-<kind>.json`, the
+account's own configuration folder (BoiteOS maps it into a thread's sandbox),
+named by `OPENCODE_CONFIG`. OpenCode merges them into the block, whose address
+and key stay inline, above a project's own `opencode.json`; the driver finds a
+speed twin in that file too. A profile that names its own `OPENCODE_CONFIG`
+keeps the catalog inline, with a warning. While
 the proxy is on, either OpenCode account reads `ok` with no native sign-in.
 OpenCode 2 lists none of an injected provider's models in its ACP model option
 and still takes them, and for about half a second after `session/new` it refuses
@@ -1422,9 +1432,17 @@ a Job Object and in the trace like any other, then asks the protocol's own quest
   the draft's process starts, and that answer is as fresh as a probe's.
 - ACP after a sign-in: the login process, already running and signed in,
   opens one `session/new` in an empty folder and its answer becomes the
-  account's catalog, told to clients as `providers.probed`. No probe process
-  starts for an account that just signed in. A sign-in whose session did not
-  open within 30 seconds is still signed in; the next look at the models probes.
+  account's catalog, told to clients as `providers.probed` with `signIn`. No
+  probe process starts for it. A sign-in whose session did not open within 30
+  seconds, or listed nothing, is still signed in, and its models are read as
+  after any other sign-in.
+- Every other sign-in that leaves the account usable (a terminal login, a
+  Codex or Claude login, an ACP one without a list) reads the account's models
+  at once with a `refresh` probe (`readSignedInModels` in `account-login.ts`).
+  That read's `providers.probed` carries `signIn: true`, and a client moves a
+  composer on that account to the provider's default model. Other reads, a
+  cancelled login (`accounts.loginCancel`) and a provider a subscription proxy
+  serves read nothing for the sign-in and move no composer.
 - Under the `antigravity` quirk a probe waits 90 seconds instead of 20. The
   agent is a PyInstaller one-file program that unpacks itself before its
   server reads a line: 45 to 54 seconds on an 8 GB laptop with 600 MB free

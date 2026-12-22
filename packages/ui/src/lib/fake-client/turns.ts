@@ -339,14 +339,10 @@ const TURN_MARKERS: TurnMarker[] = [
   })),
   { matches: prompt => prompt.includes(AGENT_SETTING_MARKER), run: (ctx, thread, turn) => {
     const agent = ctx.agents.liveProfiles()[0];
-    const held = agent?.projectIds ?? [];
-    const project = ctx.projects.find(p => p.id === thread.projectId && p.kind !== 'drafts' && !held.includes(p.id))
-      ?? ctx.projects.find(p => p.kind !== 'drafts' && !held.includes(p.id));
-    if (agent && project) {
-      try {
-        requestAgentSetting(ctx, thread, turn, { threadId: thread.id, agent: agent.id, key: 'projects', value: { add: [project.id] }, reason: AGENT_SETTING_REASON.replace('{name}', agent.name) });
-      } catch { /* already entrusted, or already asked */ }
-    }
+    if (!agent) return;
+    try {
+      requestAgentSetting(ctx, thread, turn, { threadId: thread.id, agent: agent.id, key: 'nightlyTidy', value: !ctx.agents.configOf(agent.id).nightlyTidy, reason: AGENT_SETTING_REASON.replace('{name}', agent.name) });
+    } catch { /* already set, or already asked */ }
   } },
   { matches: prompt => prompt.includes(AGENT_MODEL_MARKER), run: (ctx, thread, turn) => {
     const agent = ctx.agents.liveProfiles()[0];
@@ -488,6 +484,7 @@ function finishTurn(ctx: FakeContext, thread: Thread, turn: Turn, message: Messa
   ctx.inFlight.delete(thread.id);
   thread.status = 'idle';
   thread.progress = null;
+  if (thread.agentSessionId) ctx.agents.report(thread, turn);
   // As the core's settlement: a compaction or a stop leaves the thread as read as it was.
   if (!thread.unread && turnIsNews(turn) && !ctx.bus.subscribed.has(thread.id)) {
     thread.unread = true;

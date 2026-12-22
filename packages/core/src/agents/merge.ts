@@ -17,7 +17,7 @@
  * shared parts and one line per domain: nothing is cut.
  *
  * Projects are their union; routines are copied (one morning brief stays on),
- * triggers change hands with their address and secret; the desk, entrusted
+ * triggers and remote accesses change hands with their address and secret; the desk, entrusted
  * threads, waiting facts, decision books, connector choices and team places
  * go to the merged mochi. Rights and permission mode take the strictest of
  * theirs; route, account and ways of writing come from `into`, the mochi whose
@@ -35,7 +35,7 @@ import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync,
 import { dirname, join } from 'node:path';
 import {
   AGENT_DAILY_BUDGET, AGENT_DOMAINS_FILE, AGENT_NOTEBOOK_MAX, AGENT_NOTEBOOK_NAME_MAX, AGENT_NOTEBOOKS_MAX, AGENT_OPEN_FILE, AGENT_OPEN_HEADER, AGENT_OPEN_ITEMS_MAX, AGENT_OPEN_MAX,
-  AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX,
+  AGENT_OPEN_TEXT_MAX, AGENT_RIGHTS_LINES_MAX, AGENT_RIGHTS_LISTS, AGENT_ROUTINE_NAME_MAX, AGENT_ROUTINES_MAX, AGENT_TRIGGERS_MAX, AGENT_MAILBOXES_MAX, AGENT_REMOTE_ACCESSES_MAX, distinctRemoteName,
   mergedAgentRights, mergedInstructions, mergedRole, agentFaceAvatar, notebookName, openItemLine, parseOpenItem, domainRulesLines, mergedRulesFile, rulesTogether, spentAgentRoutine, strictestPermissionMode,
   type AgentDomainsFile, type AgentMergeBlock, type AgentMergeCandidate, type AgentMergeInfo, type AgentMergeParams, type AgentMergePlan, type AgentMergePreview, type AgentMergeProblem,
   type AgentMergeResult, type AgentMergeUndoBlock, type AgentOpenItem, type AgentProfile, type AgentRoutine, type AgentRuntimeConfig, type AgentSession,
@@ -46,6 +46,7 @@ import { messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { checkBrainPath, createBrainFile, readBrainFile, TEMPORARY_FILE } from './brain-files.ts';
 import { MEMORY_ARCHIVE } from './context.ts';
+import { firmerFollow, joinDesks } from './desk-follows.ts';
 import { NOTEBOOKS } from './notebooks.ts';
 import { ARCHIVE_HEADER } from './open-items.ts';
 import { BRAIN_FILES } from './resident.ts';
@@ -63,8 +64,8 @@ const MERGED_INTO = 'agents:merged-into:';
 /** What a turn reads of AGENTS.md (`AGENTS_MD_MAX` in `context.ts`) and the skills its context lists (`SKILLS_MAX`). */
 const RULES_MAX = 32_000;
 const SKILLS_MAX = 50;
-/** The projects a profile holds (`saveProfile`) and its name. */
-const PROJECTS_MAX = 50;
+/** Maximum number of profiles to merge and length of a name. */
+const MERGE_PROFILES_MAX = 50;
 const NAME_MAX = 100;
 /** An old mochi's notebook name, short enough for `-<part>` and for the names it prefixes. */
 const SLUG_MAX = 24;
@@ -116,6 +117,8 @@ interface MergeRecord {
   triggers: { id: string; agentId: string; enabled: boolean }[];
   /** Each mailbox that changed hands with its owner before; absent from a record written before mailboxes moved. */
   mailboxes?: { id: string; agentId: string }[];
+  /** Each remote access that changed hands with its owner and name before; absent from a record written before they moved. */
+  remote?: { id: string; agentId: string; name: string }[];
   entrusted: { threadId: string; agentId: string }[];
   /** The desk threads the merged mochi took over: one it follows besides these goes to `into` on undo. */
   follows: string[];
@@ -296,7 +299,7 @@ export class BotMerges {
 
   preview(params: RpcParams<'agents.merge.preview'>): RpcResult<'agents.merge.preview'> {
     object(params, 'params');
-    const wanted = ids(params.agentIds ?? [], 'agentIds', PROJECTS_MAX);
+    const wanted = ids(params.agentIds ?? [], 'agentIds', MERGE_PROFILES_MAX);
     const below = this.#below();
     const candidates: AgentMergeCandidate[] = this.#store.records.list('profile').filter(agent => agent.status !== 'archived').map(agent => ({
       agentId: agent.id, name: agent.name, domain: agent.domain, avatar: agent.avatar, status: agent.status === 'paused' ? 'paused' : 'active',
@@ -536,16 +539,16 @@ export class BotMerges {
       const lines = rights?.[list].length ?? 0;
       if (lines > AGENT_RIGHTS_LINES_MAX) problems.push({ kind: 'rights', list, lines, max: AGENT_RIGHTS_LINES_MAX });
     }
-    const projects = this.#projects(agents);
     const routines = layout.routines.filter(routine => !spentAgentRoutine(routine.from)).length;
     const triggers = sources.reduce((sum, source) => sum + source.triggers.length, 0);
     const mailboxes = this.#store.records.list('mailbox').filter(mailbox => agentIds.includes(mailbox.agentId)).length;
+    const remote = this.#store.records.list('remote').filter(access => agentIds.includes(access.agentId)).length;
     if (layout.notebooks.length > AGENT_NOTEBOOKS_MAX) problems.push({ kind: 'notebooks', count: layout.notebooks.length, max: AGENT_NOTEBOOKS_MAX });
     if (layout.skills > SKILLS_MAX) problems.push({ kind: 'skills', count: layout.skills, max: SKILLS_MAX });
     if (routines > AGENT_ROUTINES_MAX) problems.push({ kind: 'routines', count: routines, max: AGENT_ROUTINES_MAX });
     if (triggers > AGENT_TRIGGERS_MAX) problems.push({ kind: 'triggers', count: triggers, max: AGENT_TRIGGERS_MAX });
     if (mailboxes > AGENT_MAILBOXES_MAX) problems.push({ kind: 'mailboxes', count: mailboxes, max: AGENT_MAILBOXES_MAX });
-    if (projects.length > PROJECTS_MAX) problems.push({ kind: 'projects', count: projects.length, max: PROJECTS_MAX });
+    if (remote > AGENT_REMOTE_ACCESSES_MAX) problems.push({ kind: 'remote', count: remote, max: AGENT_REMOTE_ACCESSES_MAX });
     if (layout.rules > RULES_MAX) problems.push({ kind: 'rules', characters: layout.rules, max: RULES_MAX });
     const entrusted = this.#store.entrusted.list().filter(entry => agentIds.includes(entry.agentId)).map(entry => entry.threadId);
     const threads = new Set([...agentIds.flatMap(id => this.#store.projects.watchesOf(id).map(watch => watch.threadId)), ...entrusted]);
@@ -555,14 +558,10 @@ export class BotMerges {
     };
     const checks = layout.routines.filter(routine => !spentAgentRoutine(routine.from) && routine.from.check?.trim()).length;
     return {
-      agentIds, into: agentIds[0]!, notebooks: layout.notebooks, projects: projects.length, routines, triggers, threads: threads.size,
+      agentIds, into: agentIds[0]!, notebooks: layout.notebooks, projects: 0, routines, triggers, threads: threads.size,
       connectors: this.#core.mcp.linkedTo(agentIds).map(server => server.name), budgetUsd: this.#budget(agentIds), problems, rules: layout.rulesPlan,
       ...workFolders, ...(checks === 0 ? {} : { checks }),
     };
-  }
-
-  #projects(agents: readonly AgentProfile[]): string[] {
-    return [...new Set(agents.flatMap(agent => agent.projectIds ?? []))];
   }
 
   /** The sum of their daily budgets, so each domain keeps what it could spend; none when one of them had no cap. */
@@ -603,7 +602,7 @@ export class BotMerges {
 
   merge(params: AgentMergeParams): AgentMergeResult {
     object(params, 'params');
-    const agentIds = ids(params.agentIds, 'agentIds', PROJECTS_MAX);
+    const agentIds = ids(params.agentIds, 'agentIds', MERGE_PROFILES_MAX);
     const into = text(params.into, 'into', 160);
     const name = text(params.name, 'name', NAME_MAX);
     const requestId = params.requestId === undefined ? undefined : text(params.requestId, 'requestId', 128);
@@ -684,7 +683,7 @@ export class BotMerges {
     const profile = records.adopt('profile', agentId, {
       name, domain, instructions,
       avatar: agentFaceAvatar(into.id, into.avatar), selection, status: olds.every(agent => agent.status === 'paused') ? 'paused' : 'active',
-      projectIds: this.#projects(olds),
+      projectIds: [],
       ...(into.pinned === true ? { pinned: true } : {}),
       ...(into.notify !== undefined ? { notify: into.notify } : {}),
       ...(into.watchMinutes != null ? { watchMinutes: into.watchMinutes } : {}),
@@ -698,7 +697,7 @@ export class BotMerges {
       defaultRoute: selection,
       allowedRoutes: base.allowedRoutes.map(route => ({ ...route, permissionMode })),
       subagents: { ...base.subagents, enabled: configs.every(c => c.subagents.enabled), paused: configs.some(c => c.subagents.paused), anyModel: configs.every(c => c.subagents.anyModel !== false) },
-      autoMemory: base.autoMemory !== false, nightlyTidy: base.nightlyTidy !== false, eventWakes: base.eventWakes === true,
+      autoMemory: base.autoMemory !== false, nightlyTidy: base.nightlyTidy !== false, eventWakes: false,
       addProjects: configs.every(c => c.addProjects === true), dailyBudgetUsd: plan.budgetUsd,
     };
     this.#core.journal.setSetting(`agents:runtime:${agentId}`, config);
@@ -735,15 +734,19 @@ export class BotMerges {
       records.update('mailbox', id, revision, { ...kept, agentId });
       mailboxes.push({ id, agentId: mailbox.agentId });
     }
-
-    // The desk: what any of them started, was entrusted or follows; a thread one of them started stays started.
-    const desk: Record<string, ReturnType<AgentStore['projects']['saved']>[string]> = {};
-    for (const id of oldIds) {
-      for (const [threadId, follow] of Object.entries(this.#store.projects.saved(id))) {
-        const held = desk[threadId];
-        if (held === undefined || (follow.origin === 'started' && held.origin !== 'started') || (held.origin !== 'started' && follow.at > held.at)) desk[threadId] = follow;
-      }
+    // Remote accesses keep their address and token; a name two of them share takes its old mochi's name after it.
+    const remote: NonNullable<MergeRecord['remote']> = [];
+    const names = new Set<string>();
+    for (const access of records.list('remote').filter(entry => oldIds.includes(entry.agentId))) {
+      const owner = olds.find(agent => agent.id === access.agentId)?.name ?? '';
+      const name = distinctRemoteName(access.name, owner, names);
+      names.add(name.toLowerCase());
+      records.update('remote', access.id, access.revision, { ...access, agentId, name, configRevision: access.revision + 1 });
+      remote.push({ id: access.id, agentId: access.agentId, name: access.name });
     }
+
+    // The desk: what any of them started, was entrusted or follows, each thread as the firmest of them holds it.
+    const desk = joinDesks(oldIds.map(id => this.#store.projects.saved(id)));
     if (Object.keys(desk).length) this.#store.projects.setSaved(agentId, desk);
     this.#store.group.gatherFollows(agentId, oldIds);
     const entrusted = this.#store.entrusted.list().filter(entry => oldIds.includes(entry.agentId)).map(entry => ({ threadId: entry.threadId, agentId: entry.agentId }));
@@ -758,7 +761,7 @@ export class BotMerges {
       this.#store.setStatus(agent, 'archived');
       this.#core.journal.setSetting(`${MERGED_INTO}${agent.id}`, agentId);
     }
-    const record: MergeRecord = { v: 1, at, agentId, into: into.id, from, triggers, mailboxes, entrusted, follows: Object.keys(desk) };
+    const record: MergeRecord = { v: 1, at, agentId, into: into.id, from, triggers, mailboxes, remote, entrusted, follows: Object.keys(desk) };
     this.#core.journal.append({ type: 'agents.merged', threadId: null, version: 1, payload: { agentId, from: oldIds } }, () => this.#core.journal.setSetting(`${MERGE}${agentId}`, record));
     this.#core.journal.deleteSetting(`${MERGING}${agentId}`);
     return { agentId, threadId: session.threadId, name, from: olds.map(agent => agent.name) };
@@ -811,7 +814,7 @@ export class BotMerges {
     const run = (): RpcResult<'agents.merge.undo'> => {
       const records = this.#store.records;
       for (const old of record.from) this.#store.setStatus(records.get('profile', old.agentId), old.status);
-      // Mailboxes go back; one connected since goes to `into`.
+      // Mailboxes go back; one connected since goes to `into`. `owners`: who each one, each trigger and each entrusted thread went back to.
       const owners = new Map<string, string>();
       for (const mailbox of records.list('mailbox').filter(entry => entry.agentId === agentId)) {
         const { id, revision, createdAt: _created, updatedAt: _updated, ...kept } = mailbox;
@@ -825,13 +828,40 @@ export class BotMerges {
         const { id, revision, createdAt: _created, updatedAt: _updated, ...kept } = trigger;
         const owner = (trigger.source.kind === 'mail' ? owners.get(trigger.source.mailboxId) : undefined) ?? before?.agentId ?? record.into;
         records.update('trigger', id, revision, { ...kept, agentId: owner, enabled: before?.enabled ?? trigger.enabled, configRevision: revision + 1 });
+        owners.set(id, owner);
+      }
+      // Remote accesses go back under their names; one added since goes to `into`.
+      for (const access of records.list('remote').filter(entry => entry.agentId === agentId)) {
+        const before = record.remote?.find(entry => entry.id === access.id);
+        records.update('remote', access.id, access.revision, { ...access, agentId: before?.agentId ?? record.into, name: before?.name ?? access.name, configRevision: access.revision + 1 });
       }
       this.#store.entrusted.reassign(this.#store.entrusted.list().filter(entry => entry.agentId === agentId)
         .map(entry => ({ threadId: entry.threadId, agentId: record.entrusted.find(before => before.threadId === entry.threadId)?.agentId ?? record.into })));
-      // What its desk took on since the merge goes to `into`; theirs were never changed.
-      const gained = Object.entries(this.#store.projects.saved(agentId)).filter(([threadId]) => !record.follows.includes(threadId));
-      if (gained.length) this.#store.projects.setSaved(record.into, { ...this.#store.projects.saved(record.into), ...Object.fromEntries(gained) });
-      this.#core.agentRuntime.gather(record.into, [agentId]);
+      // One that ended since, or went to another mochi, leaves the desk of the mochi that had it, as it left the merged one's.
+      const ended = record.entrusted.filter(before => this.#store.entrusted.of(before.threadId)?.agentId !== before.agentId);
+      for (const before of ended) this.#store.projects.release(records.get('profile', before.agentId), before.threadId);
+      // What its desk took on since the merge, or holds more firmly than they do, goes to `into`; the rest of theirs never changed.
+      const oldIds = record.from.map(old => old.agentId);
+      const held = joinDesks(oldIds.map(id => this.#store.projects.saved(id)));
+      const desk = this.#store.projects.saved(agentId);
+      const gained = Object.fromEntries(Object.entries(desk)
+        .filter(([threadId, follow]) => held[threadId] ? firmerFollow(follow, held[threadId]) : !record.follows.includes(threadId) || ended.some(before => before.threadId === threadId)));
+      if (Object.keys(gained).length) this.#store.projects.setSaved(record.into, joinDesks([this.#store.projects.saved(record.into), gained]));
+      // A thread entrusted since brings `into` its follow, even one that another of them already held as firmly.
+      const since = this.#store.entrusted.list().filter(entry => entry.agentId === record.into && !record.entrusted.some(before => before.threadId === entry.threadId));
+      for (const { threadId } of since) {
+        if (desk[threadId] && !this.#store.projects.saved(record.into)[threadId]?.owner) this.#store.projects.follow(record.into, threadId, 'entrusted');
+      }
+      this.#store.group.returnFollows(agentId, record.into, oldIds);
+      // News that waits goes to each old mochi whose desk holds its threads, else to the one its mailbox, trigger or entrusted thread went back to, else to `into`.
+      for (const before of record.entrusted) owners.set(before.threadId, before.agentId);
+      const olds = oldIds.map(id => records.get('profile', id));
+      this.#core.agentRuntime.handBack(agentId, fact => {
+        const threads = this.#core.agentRuntime.factThreads(fact);
+        const hearers = threads.length === 0 ? [] : olds.filter(old => threads.every(thread => this.#store.projects.mayHear(old, thread)));
+        if (hearers.length > 0) return hearers.map(old => old.id);
+        return [fact.key.split(':').map(part => owners.get(part)).find(owner => owner !== undefined) ?? record.into];
+      });
       this.#store.setStatus(records.get('profile', agentId), 'archived');
       for (const old of record.from) this.#core.journal.deleteSetting(`${MERGED_INTO}${old.agentId}`);
       this.#core.journal.append({ type: 'agents.merge.undone', threadId: null, version: 1, payload: { agentId } }, () => this.#core.journal.setSetting(`${MERGE}${agentId}`, { ...record, undoneAt: Date.now() }));

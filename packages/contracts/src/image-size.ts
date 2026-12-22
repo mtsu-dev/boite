@@ -99,15 +99,17 @@ function jpegSize(b: Uint8Array): Size | null | 'more' {
   }
 }
 
-/** A still AVIF's spatial extents, inside meta/iprp/ipco. */
+/** A still AVIF's spatial extents, inside meta/iprp/ipco, the way round its rotation (irot) has the browser draw it. */
 function avifSize(b: Uint8Array): Size | null {
   let start = 0;
   let end = b.length;
+  let turned = false;
   for (const kind of ['meta', 'iprp', 'ipco', 'ispe']) {
     let found = false;
     for (let at = start; at + 8 <= end;) {
       const length = u32be(b, at);
       if (length < 8 || at + length > end) return null;
+      if (kind === 'ispe' && length === 9 && ascii(b, at + 4, 'irot')) turned = b[at + 8]! % 2 === 1;
       if (ascii(b, at + 4, kind)) {
         if (kind === 'ispe') {
           const size = length === 20 ? sized(u32be(b, at + 12), u32be(b, at + 16)) : null;
@@ -125,7 +127,8 @@ function avifSize(b: Uint8Array): Size | null {
     }
     if (!found) return null;
   }
-  return sized(u32be(b, start + 12), u32be(b, start + 16));
+  const width = u32be(b, start + 12), height = u32be(b, start + 16);
+  return turned ? sized(height, width) : sized(width, height);
 }
 
 function sizeOf(b: Uint8Array): Size | null | 'more' {

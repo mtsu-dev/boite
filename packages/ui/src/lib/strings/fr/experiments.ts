@@ -47,6 +47,10 @@ export const fr: Translation = {
       title: 'Applications du panneau',
       hint: 'Les agents peuvent créer et mettre à jour des applications HTML dans les onglets du panneau de droite. Chaque application conserve son état. Vous autorisez chaque source de données dans le panneau. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
     },
+    'remote-access': {
+      title: 'Accès à distance',
+      hint: 'Un agent extérieur que vous connectez, comme un bot hébergé, parle à un mochi par MCP avec un jeton que vous lui donnez, et Boite le prévient par webhook quand une réponse est prête. Ajoutez-en un dans les réglages d’un mochi, sous Accès à distance. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
     incidents: {
       title: 'Incidents',
       hint: 'Retrouvez les incidents de tous les projets sur une page. Le panneau de la conversation montre ceux que son agent a signalés ou résolus. Écrivez !12 dans un message pour en désigner un. S’applique à cette machine. Pas encore prêt pour un usage quotidien'

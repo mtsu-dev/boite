@@ -165,3 +165,22 @@ test('retry only reads failed projects and leaves the other reports visible', as
   await vi.waitFor(() => expect(ids('incident-row')).toHaveLength(4));
   expect(rpc.mock.calls.filter(([method]) => method === 'incidents.list')).toHaveLength(1);
 });
+
+test('a personal mochi lists incidents for the live projects without assignments', async () => {
+  const local = new FakeClient({ delayMs: 0, incidentsDemo: true });
+  followDesktopOf(store);
+  store.attach(local);
+  try {
+    await store.connect();
+    const bot = await local.call('agents.profile.save', { value: { name: 'Mira', domain: '', instructions: '', avatar: '', status: 'active', selection: { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: null, permissionMode: 'default' } } });
+    const { threadId } = await local.call('agents.open', { agentId: bot.id });
+    await store.open(threadId);
+    app = mount(IncidentsSurface, { target: document.body, props: { store } });
+    const names = () => [...document.querySelectorAll('[data-testid=incidents-project]')].map(button => button.textContent?.trim());
+    const projects = store.projects.filter(p => !p.archived && p.kind !== 'drafts');
+    expect(projects.length).toBeGreaterThan(1);
+    await vi.waitFor(() => expect(names()).toEqual(projects.map(p => p.name)));
+    await local.call('projects.archive', { projectId: 'p-notes' });
+    await vi.waitFor(() => expect(names()).toEqual(projects.filter(p => p.id !== 'p-notes').map(p => p.name)));
+  } finally { local.close(); }
+});

@@ -55,7 +55,7 @@ and the step fails only if the model is still missing.
 | `id` | Letters, digits, `_` and `-`, starting with a letter |
 | `model` | Optional. `provider/model`, a model id or a unique part of one, matched like `delegate spawn --model`. Refused when the owner turned off "Let the agent choose the model" and it is not a suggested one |
 | `effort` | Optional. One of the model's reasoning levels. Left out: the parent's level on the same model, else the model's default |
-| `profile` | Optional. A delegation profile id of this thread. Left out with no `model`, the step runs on the conversation's model |
+| `profile` | Optional. A delegation profile id of this thread. With neither `model` nor `profile`, the step uses the conversation's model |
 | `context` | Optional. A [context mode](context-modes.md): `"light"`, `"neutral"` or `{ "preset", "keep", "drop", "tools", "rules" }`. Checked against the step's provider before anything starts |
 | `task` | The brief. `{{step}}`, `{{step.field}}`, `{{item}}` and `{{index}}` are filled in when the step starts |
 | `after` | Steps that must end first. A step named in `forEach`, `when` or the task is added automatically |
@@ -66,7 +66,7 @@ and the step fails only if the model is still missing.
 | `output` | The JSON shape the step must return: `"string"`, `"number"`, `"boolean"`, `"any"`, `[shape]` or `{ "key": shape }` |
 | `worktree` | Optional. `true` runs the step in a git worktree of its own on a new branch from the conversation's HEAD, as `delegate spawn --worktree` does ([delegation](delegation.md#children-in-their-own-worktree)). The step's `worktree` record, `boite workflow show <run-id> <step-or-execution>` and the run's summary name the branch to merge, or say it was removed with nothing in it |
 | `machine` | Optional. Another machine of the group, by name or core id prefix as `delegate spawn --machine` takes it. The step runs there ([below](#steps-on-another-machine)). Not with `compute` |
-| `project` | Optional, with `machine` only. One of that machine's projects, as `delegate spawn --project`. Left out, the one named like this conversation's project |
+| `project` | A personal mochi may name an active local project, or must name a project on a remote `machine`. Ordinary local threads stay in their project. Incompatible with `compute` |
 
 ### Steps on another machine
 

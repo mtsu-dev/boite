@@ -15,8 +15,9 @@ current file in the project. Open a project link to see the current version.
    Remove any file you added by mistake before you send.
 3. Send the message.
 
-A picture you sent shows its file name under it in the message, and a new
-conversation you start with pictures alone is first titled after the first one.
+A picture you sent shows as a thumbnail alone in the message: hover it to read
+its file name. A new conversation you start with pictures alone is first titled
+after the first one.
 
 You can attach up to 50 files. Large files, including files over 1 GB, go
 straight to the computer running the conversation. The progress bar shows
@@ -52,9 +53,17 @@ most 512 MB.
 - Images, videos and sounds show in the conversation. A video never plays on
   its own and has seek and full screen controls.
 - Images, including those over 5 MB, load a small preview as you scroll.
-  Click the preview to load the original in a viewer with zoom, fit and
-  download. Animated images play in the viewer. If a preview is unavailable,
-  open the image from its card.
+  A placeholder keeps the space for the picture. When a blurred preview is
+  available, you can see the outline before the details arrive.
+  Click the preview to load the original. Animated images play in the viewer.
+  If a preview is unavailable, open the image from its card.
+- Roll the wheel over a detail to zoom in or out, then drag to move around.
+  Double-click or double-tap to zoom in and back out. On a phone you can also
+  pinch. Click the percentage or press 0 to fit the picture again.
+- Right-click a picture or video, press and hold a picture, or open **Media
+  actions** to download the original or copy the file name. **Copy image** copies the
+  whole picture, even when zoomed in, on devices that support it. Use Ctrl+C
+  to copy the picture and Ctrl+S to download it (Command on Mac).
 - A PDF has an inline preview while Chat files and previews is on (below):
   click its name or Preview. Other files are a download.
 - In the desktop app, the card shows the progress of a large download. Click
@@ -70,6 +79,10 @@ image on your phone even if the original changes. A missing file, an image
 outside the folder or a web address stays a link. Examples in fenced blocks and inline code
 stay as code. Boite skips automatic copies in incognito conversations,
 shared threads, councils and subagent replies.
+
+If Claude points to a screenshot outside the folder, Boite can ask it once
+to attach a copy before finishing. This can use another model request.
+Boite itself never reads the outside file to make the preview.
 
 Relative paths start at the thread's folder. If the agent works in a
 subfolder, include that folder in the path or use an absolute path.

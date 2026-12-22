@@ -42,7 +42,7 @@
 <style>
   .group { margin-bottom: var(--space-3); }
   .project, .entry { display: flex; width: 100%; gap: var(--space-2); align-items: center; min-height: var(--control); }
-  .project { justify-content: space-between; color: var(--color-accent); margin-bottom: var(--space-2); }
+  .project { justify-content: space-between; color: var(--color-foreground); margin-bottom: var(--space-2); }
   .entry { text-align: start; height: auto; padding-block: var(--space-3); }
   .state, .number, .meta, p { color: var(--color-muted-foreground); }
   .state[data-status='resolved'] { color: var(--color-success); }

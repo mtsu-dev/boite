@@ -46,10 +46,12 @@ export const NO_BOT = 'open Contacts in the app: opening it the first time creat
  * `throughHost`: on a member, an ask of its thread the group's Bots host holds: filed there (`pendingHost` before), or kept here when its contact moved there (`group-link.ts` `release`); a cancel goes there.
  * `cancelTo`: the machines of the group still to hear that this ask was withdrawn (`host-asks.ts`): every member for one asked
  * through the Bots host, the holder for one sent through it, the Bots host for one it sent back through this holder.
+ * `ownEnd`: a refused ask this core, or the machine of its group that relayed the answer, ended itself before any contact
+ * decided (`host-asks.ts` `#refuse`, `expire`): its notice holds only Boite's words (`endedItself`).
  */
 export type StoredRequest = ContactRequest & {
   pendingSend?: true; remoteId?: string; pendingHost?: HostAsk; pendingMember?: true; holder?: string; pendingHolder?: true; holderAdmission?: HolderAdmission;
-  askedBy?: string; pendingCancel?: true; throughHost?: true; cancelTo?: string[];
+  askedBy?: string; pendingCancel?: true; throughHost?: true; cancelTo?: string[]; ownEnd?: true;
 };
 /** The member's group admission (`memberAdmission`) and the contact's `addedAt` on that member. */
 export interface HolderAdmission { member: string; contact: number }
@@ -65,6 +67,14 @@ export function want(value: unknown, field: string): ContactRequestWant {
 export const given = (value: unknown): boolean => value !== undefined && value !== null && value !== '';
 /** How an agent writes a contact in an address: `<name>/<thread-id>`. */
 export const dashed = (name: string): string => name.replace(/\s+/g, '-');
+
+/**
+ * `ownEnd` as a machine of the group hands it with an answer (`contact.hand`, sealed group link only), kept on a
+ * refusal no contact decided; anything else is cleared, so a contact's decision never reads as Boite's own.
+ */
+export function relayedEnd(raw: unknown, request: Partial<ContactRequest> | undefined): { ownEnd: true | undefined } {
+  return { ownEnd: (raw as { ownEnd?: unknown } | null)?.ownEnd === true && request?.status === 'refused' && request.decidedBy === undefined ? true : undefined };
+}
 
 export class ContactRequests {
   readonly #core: Core;
@@ -165,7 +175,7 @@ export class ContactRequests {
   }
 
   view(request: StoredRequest): ContactRequest {
-    const { pendingSend: _send, remoteId: _remote, pendingHost: _host, pendingMember: _member, holder: _holder, pendingHolder: _held, holderAdmission: _admission, askedBy: _by, pendingCancel: _cancel, throughHost: _through, cancelTo: _to, ...shown } = request;
+    const { pendingSend: _send, remoteId: _remote, pendingHost: _host, pendingMember: _member, holder: _holder, pendingHolder: _held, holderAdmission: _admission, askedBy: _by, pendingCancel: _cancel, throughHost: _through, cancelTo: _to, ownEnd: _own, ...shown } = request;
     // A bot may have gone since this request arrived, including before a restart.
     if (shown.direction === 'in' && shown.status === 'pending' && (shown.stage === 'bot' || shown.stage === 'owner') && contactsBot(this.#core) === null) delete shown.stage;
     return shown;
@@ -195,8 +205,21 @@ export class ContactRequests {
   ownsAnswer(letter: AgentLetter): boolean {
     // Only this core writes its requests: a removed contact's are gone, a moved contact's answer is kept here (`group-link.ts`).
     if (letter.origin !== 'contact') return false;
+    // Without the contact's name, only the notice of an ask this core's record says it ended itself (`answers.ts`).
+    if (!letter.contact) return this.endedItself(letter.from.coreId, letter.from.threadId, letter.to.threadId);
     return this.list().some(r => r.coreId === letter.from.coreId && r.id === letter.from.threadId
       && (r.direction === 'out' ? r.status !== 'pending' && r.from.threadId === letter.to.threadId : r.relation?.local.threadId === letter.to.threadId));
+  }
+
+  /**
+   * Ask `id` of thread `threadId` here, to contact `coreId`, ended by this core
+   * or the machine of its group that told it, before any contact decided: no
+   * contact wrote a word of its notice. Read from this core's record only.
+   */
+  endedItself(coreId: string, id: string, threadId: string): boolean {
+    const self = this.#core.coordination.card().coreId;
+    return this.list().some(r => r.direction === 'out' && r.id === id && r.coreId === coreId && r.from.coreId === self && r.from.threadId === threadId
+      && r.ownEnd === true && r.status === 'refused' && r.decidedBy === undefined);
   }
 
   // -- Asking.
@@ -340,7 +363,8 @@ export class ContactRequests {
       if (kept.status !== 'pending') continue;
       if (copy.status === 'pending') { if (copy.pendingSend) kept.pendingSend = true; continue; }
       const { status, decidedBy, decidedAt, reason, project, relation } = copy;
-      Object.assign(kept, { status, decidedAt: decidedAt ?? Date.now() }, decidedBy ? { decidedBy } : {}, reason ? { reason } : {}, project ? { project } : {}, relation ? { relation } : {});
+      Object.assign(kept, { status, decidedAt: decidedAt ?? Date.now() }, decidedBy ? { decidedBy } : {}, reason ? { reason } : {}, project ? { project } : {}, relation ? { relation } : {},
+        copy.ownEnd && status === 'refused' && !decidedBy ? { ownEnd: true } : {});
       if (copy.status !== 'cancelled') decided.push(kept);
     }
     return changed ? decided : null;
@@ -624,11 +648,13 @@ export class ContactRequests {
 
   /** The member whose thread asked, or the Bots host that sent the ask through this core, hears the answer; false when it did not, and the request stays marked. */
   async tellMember(request: ContactRequest, name: string, threads: AgentContact[] = []): Promise<boolean> {
-    const to = this.#askedBy(request.id) ?? request.from.coreId;
+    const stored = this.list().find(entry => entry.id === request.id && entry.direction === 'out');
+    const to = stored?.askedBy ?? request.from.coreId;
     const member = this.#core.group.peers().find(peer => peer.coreId === to);
     // A machine that left the group has no thread to tell.
     if (!member) { this.#mark(request.id, false); return true; }
-    try { await this.#core.coordination.request(member, 'contact.hand', { action: 'answer', request, name, threads: threads.slice(0, 20) }); }
+    // `ownEnd`: this core ended the ask itself, so its thread reads the notice as Boite's own (`relayedEnd`).
+    try { await this.#core.coordination.request(member, 'contact.hand', { action: 'answer', request, name, threads: threads.slice(0, 20), ...(stored?.ownEnd ? { ownEnd: true } : {}) }); }
     catch (error) {
       this.#core.log('warn', `contacts: ${member.name} did not take the answer to ${request.id} (${messageOf(error)})`, { source: 'contacts' });
       // A member whose contacts are off hears the answer once they are on again.
@@ -662,7 +688,7 @@ export class ContactRequests {
     for (const request of late) {
       delete request.pendingSend;
       delete request.pendingCancel;
-      if (request.direction === 'out' && request.status === 'pending') Object.assign(request, { status: 'refused', reason: `Not delivered: ${request.contact} stayed unreachable for 7 days`, decidedAt: now });
+      if (request.direction === 'out' && request.status === 'pending') Object.assign(request, { status: 'refused', reason: `Not delivered: ${request.contact} stayed unreachable for 7 days`, decidedAt: now, ownEnd: true });
     }
     this.save(requests);
     this.#store.changed();

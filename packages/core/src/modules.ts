@@ -135,6 +135,7 @@ export function registerModules(core: Core): void {
   registerProviderMethods(core);
   const probe = registerProbeMethods(core);
   core.activity.useProbe(probe);
+  core.accounts.useProbe(probe);
   core.threads.spawns.useProbe(probe);
   core.delegation.remote.useProbe(probe);
   core.workforce.builtins.useProbe(probe);
@@ -144,6 +145,7 @@ export function registerModules(core: Core): void {
   core.router.register('delegation.wait', (params, ctx) => core.delegation.wait(params, ctx.connection));
   core.router.register('delegation.get', params => core.delegation.get(params.threadId));
   core.router.register('delegation.configure', params => core.delegation.configure(params.threadId, params.config));
+
   core.router.register('delegation.models', params => core.delegation.models(params.threadId, probe, params.machine, params.refresh === true));
   core.router.register('delegation.spawn', async params => {
     if (params.machine !== undefined) return core.delegation.remote.spawn(params);

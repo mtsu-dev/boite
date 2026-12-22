@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import type { AgentLetter, ContactRequest } from '@boite/contracts';
 import { agentsCommand } from '../src/agents-cli.ts';
 import type { AgentFact } from '../src/agents/runtime.ts';
+import { runCli } from '../src/cli.ts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { contactsCommand } from '../src/contacts/cli.ts';
+import { ContactsBotMethods } from '../src/contacts/bot.ts';
 import { contactsBotOf } from './contacts-fixture.ts';
 import { startTestCore, testProject, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -56,6 +58,229 @@ async function linked(dirs: { host?: string; guest?: string } = {}) {
 
 const lettersOf = (h: TestCore, threadId: string): AgentLetter[] => h.core.coordination.get(threadId).messages;
 const incomingOf = (h: TestCore, remoteId: string) => h.core.contacts.requests.list().find(request => request.direction === 'in' && request.remoteId === remoteId);
+
+test('only a fresh mention wakes the other Operator, with shared context, and replies return to the same chat', async () => {
+  const { host, guest, hostClient, guestClient, hostId, guestId, hostBot, guestBot, hostFacts, guestFacts, hostThread } = await linked();
+  const target = { threadId: hostBot.threadId, coreId: guestId };
+  await guestClient.call('contacts.message', { coreId: hostId, requestId: 'old', text: 'private before upgrade' });
+  const first = await guestClient.call('contacts.message', { coreId: hostId, requestId: 'context', text: 'Check the release notes', chat: 'human' });
+  await waitFor(() => host.core.contacts.messages.shared(guestId).messages.length === 1);
+  expect(hostFacts.filter(f => f.key.startsWith('contact-chat-'))).toHaveLength(0);
+  expect((await hostClient.call('contacts.bot.chat', target)).messages.map(row => row.text)).toEqual([first.text]);
+  expect(await thrown(hostClient.call('contacts.bot.chat', { ...target, threadId: hostThread }))).toThrow('only the Contacts mochi');
+  await hostClient.call('contacts.message', { coreId: guestId, requestId: 'answer', text: 'Focus on spelling', chat: 'human' });
+  await waitFor(() => host.core.contacts.messages.shared(guestId).messages.length === 2);
+  const ask = { coreId: hostId, requestId: 'ask', text: 'Does that work?', chat: 'mention' as const };
+  await guestClient.call('contacts.message', ask);
+  await waitFor(() => hostFacts.some(f => f.key.startsWith('contact-chat-')));
+  const mention = (await hostClient.call('contacts.bot.chat', target)).messages.at(-1)!.seq;
+  const wake = hostFacts.find(f => f.key.startsWith('contact-chat-'))!;
+  expect(wake.text).toContain(first.text);
+  expect(wake.text).toContain('Focus on spelling');
+  expect(wake.text).toContain(ask.text);
+  expect(wake.text).not.toContain('private before upgrade');
+  host.core.contacts.messages.receive(guestId, { id: ask.requestId, text: ask.text, chat: ask.chat }, true);
+  expect(hostFacts.filter(f => f.key === wake.key)).toHaveLength(1);
+  expect(await thrown(guestClient.call('contacts.message', { ...ask, chat: 'human' }))).toThrow('requestId');
+  expect(await thrown(hostClient.call('contacts.bot.reply', { ...target, mention: mention - 1, text: 'wrong' }))).toThrow('mention');
+  const answer = { ...target, mention, text: 'On it' };
+  await hostClient.call('contacts.bot.reply', answer);
+  await hostClient.call('contacts.bot.reply', answer);
+  await waitFor(() => guest.core.contacts.messages.shared(hostId).messages.some(row => row.chat === 'operator'));
+  const replies = (await guestClient.call('contacts.bot.chat', { coreId: hostId, threadId: guestBot.threadId })).messages.filter(row => row.chat === 'operator');
+  expect(replies).toMatchObject([{ direction: 'in', text: 'On it' }]);
+  expect(guestFacts.filter(f => f.key.startsWith('contact-chat-'))).toHaveLength(0);
+  const delta = await guestClient.call('contacts.history', { coreId: hostId, after: first.seq, pending: [first.seq] });
+  expect(delta.messages.map(row => row.chat)).toEqual(['human', 'mention', 'operator']);
+  expect(delta.updates).toEqual([{ seq: first.seq, status: 'delivered' }]);
+  expect(guest.core.contacts.messages.preview(hostId)?.unread).toBe(2);
+}, 60000);
+
+test('a busy Operator defers only the wake and batches long mentions without blocking human messages', async () => {
+  const { host, guestId, hostBot } = await linked();
+  const messages = host.core.contacts.messages;
+  const receive = (id: string) => messages.receive(guestId, { id, text: 'Question ' + id + '"'.repeat(3900), chat: 'mention' }, true);
+  spies[0]!.mockRestore();
+  const busy = spyOn(host.core.workforce, 'fact').mockReturnValueOnce(false);
+  spies.push(busy);
+  expect(receive('one')).toEqual({ id: 'one' });
+  expect(messages.receive(guestId, { id: 'human', text: 'Still here', chat: 'human' }, true)).toEqual({ id: 'human' });
+  expect(messages.shared(guestId).messages.map(row => row.id)).toEqual(['one', 'human']);
+  expect(receive('one')).toEqual({ id: 'one' });
+  expect(receive('two')).toEqual({ id: 'two' });
+  const rows = messages.shared(guestId).messages;
+  const notices = host.core.agentRuntime.facts(hostBot.agentId).filter(f => f.key.startsWith('contact-chat-'));
+  expect(notices).toHaveLength(1);
+  expect(notices[0]!.text).toContain('Question two');
+  expect(notices[0]!.text).toContain(String(rows[0]!.seq));
+  expect(notices[0]!.text.length).toBeLessThan(1600);
+  expect(host.core.workforce.fact(hostBot.agentId, { key: 'other-contact', urgent: true, text: 'x'.repeat(14900) })).toBe(true);
+  expect(receive('three')).toEqual({ id: 'three' });
+  expect(host.core.agentRuntime.facts(hostBot.agentId).some(f => f.key === 'other-contact')).toBe(true);
+  expect(messages.shared(guestId).messages).toHaveLength(4);
+  expect(host.core.workforce.fact(hostBot.agentId, { key: 'other-contact', urgent: true, replace: true, text: 'done' })).toBe(true);
+  messages.retryWakes();
+  expect(host.core.agentRuntime.facts(hostBot.agentId).find(f => f.key.startsWith('contact-chat-'))?.text).toContain('Question three');
+}, 60000);
+
+test('settled chat work follows incoming mentions to a new inbox with different sequence numbers', async () => {
+  const { host, guest, hostId, guestId, hostBot, guestBot, guestFacts } = await linked();
+  const source = host.core.contacts.messages, target = guest.core.contacts.messages;
+  spies.push(spyOn(host.core.contacts, 'flush').mockImplementation(() => {}), spyOn(guest.core.contacts, 'flush').mockImplementation(() => {}));
+  target.receive(hostId, { id: 'prefix', text: 'Earlier local row' });
+  spies[0]!.mockRestore();
+  for (const id of ['no', 'yes']) source.receive(guestId, { id, text: 'Work?', chat: 'mention' }, true);
+  const [no, yes] = source.shared(guestId).messages;
+  const reply = source.reply({ coreId: guestId, threadId: hostBot.threadId, mention: no!.seq, text: 'Not today' });
+  source.recordWork(yes!.seq, { project: 'p-old', brief: 'Check', threadId: 'old-thread' });
+  const move = target.beginMove('member', hostId, guest.core.contacts.find(hostId)!.addedAt);
+  const peer = host.core.contacts.peers().find(p => p.coreId === guestId)!;
+  // The spare Operator has this notice in its queue but has not read it yet.
+  source.receive(guestId, { id: 'queued', text: 'Can you check?', chat: 'mention' }, true);
+  const queued = () => host.core.agentRuntime.facts(hostBot.agentId).filter(f => f.key.startsWith('contact-chat-'));
+  expect(queued()).toHaveLength(1);
+  const duringTransfer = spyOn(host.core.workforce, 'fact');
+  spies.push(duringTransfer);
+  spies.push(spyOn(host.core.group, 'roleOf').mockReturnValue(guestId));
+  spies.push(spyOn(host.core.coordination, 'request').mockImplementation(async (_peer, method, params) => {
+    expect(method).toBe('contact.hand');
+    const { messages } = params as { messages: unknown };
+    target.adopt('member', hostId, move, messages);
+    target.adopt('member', hostId, move, messages);
+    // The owner answers while the first receipt is on the wire.
+    source.recordWork(no!.seq);
+    source.receive(guestId, { id: 'late', text: 'Still there?', chat: 'mention' }, true);
+    return { ok: true };
+  }));
+  await source.transfer(host.core.contacts.find(guestId)!, peer, move);
+  const moved = target.shared(hostId).messages;
+  expect(moved).toHaveLength(4);
+  expect(queued()).toHaveLength(0);
+  expect(duringTransfer).not.toHaveBeenCalled();
+  target.retryWakes();
+  expect(guestFacts.filter(f => f.key.startsWith('contact-chat-'))).toHaveLength(1);
+  expect(guestFacts.find(f => f.key.startsWith('contact-chat-'))?.key).toEndWith(':' + moved[2]!.seq);
+  expect(moved[0]!.seq).not.toBe(no!.seq);
+  const retried = target.reply({ coreId: hostId, threadId: guestBot.threadId, mention: moved[0]!.seq, text: 'Not today' });
+  expect(retried.id).toBe(reply.id);
+  expect(() => target.workResult(moved[0]!.seq, 'new', 'Check')).toThrow('declined');
+  expect(() => target.workResult(moved[1]!.seq, 'new', 'Check')).toThrow('already started');
+}, 60000);
+
+test('chat work needs a current grant and an owner decision unless the receiving owner trusts the sender', async () => {
+  const { host, hostClient, guestClient, guestId, hostId, hostBot, hostThread, hostFacts } = await linked();
+  const project = host.core.threads.require(hostThread).projectId!;
+  const work = { threadId: hostBot.threadId, coreId: guestId, project, brief: 'Check the docs' };
+  const ask = async (id: string) => {
+    await guestClient.call('contacts.message', { coreId: hostId, requestId: id, text: 'Can you check this?', chat: 'mention' });
+    await waitFor(() => host.core.contacts.messages.shared(guestId).messages.some(row => row.id === id));
+    return host.core.contacts.messages.shared(guestId).messages.at(-1)!.seq;
+  };
+  const mention = await ask('first');
+  expect(await thrown(hostClient.call('contacts.bot.work', { ...work, mention }))).toThrow('not open');
+  host.core.contacts.grant({ coreId: guestId, projectId: project });
+  await guestClient.call('contacts.update', { coreId: hostId, trusted: true });
+  const card = await hostClient.call('contacts.bot.work', { ...work, mention });
+  if (!('questionId' in card)) throw Error('expected owner approval');
+  expect(await hostClient.call('contacts.bot.work', { ...work, mention })).toEqual(card);
+  host.core.contacts.revoke({ coreId: guestId, projectId: project });
+  await hostClient.call('questions.answer', { threadId: hostBot.threadId, questionId: card.questionId, optionIds: ['accept'] });
+  await waitFor(() => hostFacts.some(f => f.key === `chat-work-${card.questionId}` && f.text.includes('not open')));
+  host.core.contacts.grant({ coreId: guestId, projectId: project });
+  const accepted = { ...work, mention: await ask('approved') };
+  const yes = await hostClient.call('contacts.bot.work', accepted);
+  if (!('questionId' in yes)) throw Error('expected approval');
+  await hostClient.call('questions.answer', { threadId: hostBot.threadId, questionId: yes.questionId, optionIds: ['accept'] });
+  await waitFor(() => hostFacts.some(f => f.key === `chat-work-${yes.questionId}` && f.text.includes('started thread')));
+  expect(await hostClient.call('contacts.bot.work', accepted)).toHaveProperty('threadId');
+  const denied = { ...work, mention: await ask('declined') };
+  const no = await hostClient.call('contacts.bot.work', denied);
+  if (!('questionId' in no)) throw Error('expected approval');
+  await hostClient.call('questions.answer', { threadId: hostBot.threadId, questionId: no.questionId, optionIds: ['refuse'] });
+  expect(await thrown(hostClient.call('contacts.bot.work', denied))).toThrow('declined');
+  await hostClient.call('contacts.update', { coreId: guestId, trusted: true });
+  expect(await thrown(hostClient.call('contacts.bot.work', denied))).toThrow('declined');
+  const next = { ...work, mention: await ask('second') };
+  const started = await hostClient.call('contacts.bot.work', next);
+  if (!('threadId' in started)) throw Error('expected a thread');
+  expect(host.core.threads.require(started.threadId).projectId).toBe(project);
+  expect(await hostClient.call('contacts.bot.work', next)).toEqual(started);
+  // The host can learn the owner's decision after starting preparation but before the first turn.
+  const pending = { ...work, mention: await ask('moving') };
+  const inbox = host.core.contacts.messages;
+  const move = inbox.beginMove('member', guestId, host.core.contacts.find(guestId)!.addedAt);
+  const launch = new ContactsBotMethods(host.core).chatWork(pending);
+  const row = inbox.mention(guestId, pending.mention);
+  inbox.adopt('member', guestId, move, [{ ...row, unread: 0, work: 'declined' }]);
+  expect(await thrown(launch)).toThrow('declined');
+}, 60000);
+
+test('the Contacts mochi hears and steers the threads it started, and no other thread of that project', async () => {
+  const { host, hostClient, guestClient, guestId, hostId, hostBot, hostThread } = await linked();
+  // Its facts wait to be read instead of waking it.
+  host.core.workforce.setLimits({ paused: true });
+  const facts = () => host.core.agentRuntime.facts(hostBot.agentId);
+  const project = host.core.threads.require(hostThread).projectId!;
+  host.core.contacts.grant({ coreId: guestId, projectId: project });
+  await hostClient.call('contacts.update', { coreId: guestId, trusted: true });
+  await guestClient.call('contacts.message', { coreId: hostId, requestId: 'check', text: 'Can you check this?', chat: 'mention' });
+  await waitFor(() => host.core.contacts.messages.shared(guestId).messages.length === 1);
+  const mention = host.core.contacts.messages.shared(guestId).messages.at(-1)!.seq;
+  const started = await hostClient.call('contacts.bot.work', { threadId: hostBot.threadId, coreId: guestId, project, brief: 'Check the docs', mention });
+  if (!('threadId' in started)) throw Error('expected a thread');
+  const worker = started.threadId;
+  const { projects } = host.core.workforce;
+
+  await waitFor(() => facts().some(f => f.key.startsWith('turn:') && f.threadIds?.includes(worker)));
+  expect(projects.watchesOf(hostBot.agentId).map(watch => [watch.threadId, watch.origin])).toEqual([[worker, 'started']]);
+  expect(projects.urgent(hostBot.agentId, worker)).toBe(true);
+  const { questionId } = await hostClient.call('questions.ask', { threadId: worker, text: 'Fix the title too?', options: ['Yes', 'No'] });
+  expect(facts().map(f => f.key)).toContain(`ask:${questionId}`);
+  // The notice sends it to `boite thread show`, which lists the ask there; a thread it did not start shows as a contact.
+  const cli = async (...words: string[]) => {
+    let out = '';
+    const env = { BOITE_THREAD_ID: hostBot.threadId, BOITE_CORE_URL: host.url, BOITE_AGENT_TOKEN: host.core.agents.tokenFor(hostBot.threadId) };
+    const code = await runCli([...words, '--json'], { out: s => { out += s; }, err: s => { out += s; }, env, cwd: host.dataDir });
+    return { code, out };
+  };
+  const show = async (id: string) => {
+    const { code, out } = await cli('thread', 'show', id);
+    expect(code).toBe(0);
+    return JSON.parse(out);
+  };
+  expect((await show(worker)).questions).toMatchObject([{ id: questionId, threadId: worker }]);
+  // Without an id it reads them on every thread it started, and only there.
+  expect(projects.view(hostBot.threadId)).toEqual({ agentId: null, name: null, projects: [], started: [worker] });
+  const pending = await cli('questions');
+  expect(pending.code).toBe(0);
+  expect(JSON.parse(pending.out)).toMatchObject({ questions: [{ id: questionId }], unavailable: [] });
+  expect(await cli('permissions')).toMatchObject({ code: 0 });
+  const other = await show(hostThread);
+  expect([other.contact?.title, other.questions]).toEqual(['Docs upkeep', undefined]);
+
+  const own = await connect(host.url, host.core.agents.tokenFor(hostBot.threadId));
+  try {
+    expect((await own.call('resident.thread', { threadId: hostBot.threadId, target: worker })).thread.id).toBe(worker);
+    const option = host.core.threads.listQuestions(worker).find(question => question.id === questionId)!.options[0]!.id;
+    expect(await own.call('resident.answer', { threadId: hostBot.threadId, target: worker, questionId, optionIds: [option] })).toEqual({ ok: true });
+    expect((await own.call('resident.act', { threadId: hostBot.threadId, target: worker, action: 'rename', title: 'Docs check' })).thread.title).toBe('Docs check');
+    expect(projects.over(hostBot.threadId, worker)?.id).toBe(hostBot.agentId);
+
+    expect(projects.over(hostBot.threadId, hostThread)).toBeNull();
+    expect(await thrown(own.call('resident.thread', { threadId: hostBot.threadId, target: hostThread }))).toThrow('is not an accessible project conversation');
+    expect(await thrown(own.call('resident.threads', { threadId: hostBot.threadId }))).toThrow('expected a personal mochi conversation');
+  } finally { own.close(); }
+
+  // What it puts away it can reopen, and only that.
+  await waitFor(() => !['running', 'queued'].includes(host.core.threads.require(worker).status));
+  expect((await cli('thread', 'done', worker)).code).toBe(0);
+  expect(host.core.threads.require(worker).archived).toBe(true);
+  expect(await cli('thread', 'unarchive', worker)).toMatchObject({ code: 0 });
+  expect(host.core.threads.require(worker).archived).toBe(false);
+  host.core.threads.archive(hostThread, true);
+  expect((await cli('thread', 'unarchive', hostThread)).code).toBe(1);
+  expect(host.core.threads.require(hostThread).archived).toBe(true);
+}, 60000);
 
 test('an ask wakes the mochi, which forwards it; an untrusted contact waits for the owner\'s Yes; connect puts both threads in touch, in a project opened to the contact, and the relation outlives the grant; cut ends both sides', async () => {
   const { host, guest, hostClient, guestClient, hostId, guestId, hostBot, guestBot, hostFacts, guestFacts, hostName, guestName, hostThread, guestThread } = await linked();
@@ -445,6 +670,9 @@ test('boite contacts sends each command\'s words to its method, as the mochi typ
   const client = { call: async (method: string, params: unknown) => {
     calls.push([method, params]);
     if (method === 'contacts.bot.view') return { requests: [], relations: [], flags: [], contacts: [], projects: [] };
+    if (method === 'contacts.bot.chat') return { messages: [{ seq: 12, chat: 'mention', direction: 'in', text: 'Ready?' }], more: true };
+    if (method === 'contacts.bot.reply') return { seq: 13, status: 'pending' };
+    if (method === 'contacts.bot.work') return { threadId: 'thr_chat' };
     if (method === 'contacts.bot.start') return { request: {}, threadId: 'thr_new' };
     if (method === 'contacts.bot.share' || method === 'contacts.bot.askOwner') return { questionId: 'q1' };
     if (method === 'contacts.bot.cut') return { relations: 1, projects: 0 };
@@ -454,6 +682,9 @@ test('boite contacts sends each command\'s words to its method, as the mochi typ
   const printed: string[] = [];
   const run = (words: string[], options = { worktree: false }) => contactsCommand(client, 'thr_bot', words, options, lines => { printed.push(...lines); });
   await run([]);
+  await run(['chat', 'core-b', '14']);
+  await run(['reply', 'core-b', '12', 'All', 'set']);
+  await run(['work', 'core-b', '12', 'docs', 'Check', 'spelling']);
   await run(['forward', 'creq_1', 'Studio-B/thr_x', 'Please', 'look']);
   await run(['connect', 'creq_2', 'thr_here']);
   await run(['start', 'creq_3', 'docs', 'Review', 'the', 'notes'], { worktree: true, model: 'echo', effort: 'high' } as never);
@@ -464,6 +695,9 @@ test('boite contacts sends each command\'s words to its method, as the mochi typ
   await run(['block', 'cflag_1', 'Not', 'ours']);
   expect(calls).toEqual([
     ['contacts.bot.view', { threadId: 'thr_bot' }],
+    ['contacts.bot.chat', { threadId: 'thr_bot', coreId: 'core-b', before: 14 }],
+    ['contacts.bot.reply', { threadId: 'thr_bot', coreId: 'core-b', mention: 12, text: 'All set' }],
+    ['contacts.bot.work', { threadId: 'thr_bot', coreId: 'core-b', mention: 12, project: 'docs', brief: 'Check spelling' }],
     ['contacts.bot.forward', { threadId: 'thr_bot', id: 'creq_1', contact: 'Studio-B', target: 'thr_x', text: 'Please look' }],
     ['contacts.bot.connect', { threadId: 'thr_bot', id: 'creq_2', target: 'thr_here' }],
     ['contacts.bot.start', { threadId: 'thr_bot', id: 'creq_3', project: 'docs', brief: 'Review the notes', model: 'echo', effort: 'high', worktree: true }],
@@ -475,5 +709,6 @@ test('boite contacts sends each command\'s words to its method, as the mochi typ
   ]);
   expect(printed[0]).toBe('requests (0):');
   expect(await thrown(run(['refuse', 'creq_1']))).toThrow('contacts refuse needs the reason');
-  expect(await thrown(run(['dance']))).toThrow('contacts expects forward');
+  expect(printed).toContain('Earlier messages: boite contacts chat core-b 12');
+  expect(await thrown(run(['dance']))).toThrow('contacts expects chat, reply, work, forward');
 });

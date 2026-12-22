@@ -1,7 +1,7 @@
 /** Accounts, their quotas and the fake sign-in a login runs. */
 import { QUOTA_ALERT_MAX, QUOTA_ALERT_PERIODS, quotaAlertThresholds, RpcErrorCode, subscriptionProxyOf, subscriptionProxyOnly, threadActive, type ProviderSummary, type Account, type AccountQuota, type QuotaAlerts, type GatewayQuotaEntry, type QuotaWindow, type RpcEvents, type SubscriptionProxyQuotas } from '@boite/contracts';
 import { RpcFailure } from '../client';
-import { announceProviders } from './provider-catalog';
+import { announceProviders, probe } from './provider-catalog';
 import { sessionStatus } from './checks';
 import { DATA_DIR } from './shared';
 import { quotaReadBlocked } from './policy';
@@ -193,12 +193,22 @@ async function finishFakeLogin(ctx: FakeContext, account: Account): Promise<void
   });
   account.status = 'ok';
   account.identity = 'you@example.com';
-  // As the core: a sign-in may change the login behind the same row.
-  account.loginRevision = `login-${++loginRevisions}`;
-  ctx.emit('accounts.updated', structuredClone(account));
+  announceSignIn(ctx, account);
 }
 
 let loginRevisions = 0;
+
+/**
+ * As the core after a sign-in that left the account usable: the login behind
+ * the row may be another one, and its models are read at once.
+ */
+export function announceSignIn(ctx: FakeContext, account: Account): void {
+  account.loginRevision = `login-${++loginRevisions}`;
+  ctx.emit('accounts.updated', structuredClone(account));
+  // While the gateway serves the provider, its models are the gateway's, which no sign-in changes.
+  if (gatewayServes(ctx, ctx.providers.find((p) => p.id === account.providerId))) return;
+  void probe(ctx, account.providerId, account.id, true).catch(() => undefined);
+}
 
 export function accountMethods(ctx: FakeContext) {
   return {

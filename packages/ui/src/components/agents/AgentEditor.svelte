@@ -12,7 +12,7 @@
   import { openAgent, resetBuiltin, type AgentsView } from '../../lib/agents.svelte';
   import type { Store } from '../../lib/store.svelte';
   import type { MenuItem } from '../../lib/menu';
-  import { listedName, machineName, workspace } from '../../lib/workspace.svelte';
+  import { listedName, workspace } from '../../lib/workspace.svelte';
   import { botsHost } from '../../lib/operator';
   import ModelPicker from '../ModelPicker.svelte';
   import EffortSlider from '../EffortSlider.svelte';
@@ -26,9 +26,7 @@
   import AgentConnectors from './AgentConnectors.svelte';
   import AgentWhenItWrites from './AgentWhenItWrites.svelte';
   import AgentRights from './AgentRights.svelte';
-  import AgentProjectPicker from './AgentProjectPicker.svelte';
   import AgentDomains from './AgentDomains.svelte';
-  import type { PickerProject } from '../../lib/agent-project-picker';
 
   /**
    * Creates an agent with its Create button, or edits one in its settings (`embedded`), where
@@ -93,13 +91,8 @@
   let dressing = $state(false);
   let status = $state(profile?.status ?? 'active');
   let saving = $state(false);
-  /** The projects the owner entrusts to the agent. */
-  let projectIds = $state(profile?.projectIds ?? []);
   /** A new mochi's three lists, from the proposed ones (AgentRights); a saved mochi's save themselves there. */
   let rights = $state<Rights>();
-  const projectKey = (ids: readonly string[] | undefined) => JSON.stringify([...(ids ?? [])].sort());
-  /** The agent's projects this form last read: what tells an edit here from a change made elsewhere. */
-  let projectsRead = projectKey(profile?.projectIds);
   /** The name and status this form last read, followed the same way: the list's menu renames, pauses and archives too. */
   let nameRead = profile?.name ?? '';
   let statusRead = profile?.status ?? 'active';
@@ -122,38 +115,11 @@
   const avatar = () => picture ?? (robotTouched ? encodeRobot(robot) : profile?.avatar ?? '');
   /** Back to a robot: dice, the customizer and dropping the picture all leave the picture. */
   function wearRobot(next: typeof robot) { robot = next; robotTouched = true; picture = null; avatarChoice++; edited(); }
-  /** The owner entrusts local ids here and <core-id>/<project-id> on other members of the bot's group. */
-  const projectMachines = $derived.by(() => {
-    const local = {
-      id: 'local', name: hostMachine ? machineName(hostMachine) : strings.machines.local, reason: null as string | null,
-      projects: host.projects.filter(p => p.kind !== 'drafts'),
-    };
-    const members = (host.group?.cores ?? []).filter(core => core.coreId !== host.group?.self);
-    const coreIds = new Set(members.map(core => core.coreId));
-    for (const id of projectIds) if (id.includes('/')) coreIds.add(id.slice(0, id.indexOf('/')));
-    const others = [...coreIds].map(coreId => {
-      const member = members.find(core => core.coreId === coreId);
-      const machine = workspace.machineOf(coreId);
-      const target = machine?.store;
-      const reason = !member ? labels.projectsOutsideGroup
-        : target?.connection !== 'ready' ? labels.machineOffline
-        : target.settings?.groupBots !== true ? fill(labels.projectsBotsOff, { setting: strings.machines.groupBots, page: strings.settings.tabs.machines }) : null;
-      const prefix = `${coreId}/`;
-      const projects: PickerProject[] = (member ? target?.projects ?? [] : []).filter(p => p.kind !== 'drafts').map(p => ({ id: prefix + p.id, name: p.name, path: p.path }));
-      // A cached list can be missing after a reconnect: keep existing grants visible and removable.
-      for (const id of projectIds) if (id.startsWith(prefix) && !projects.some(p => p.id === id)) projects.push({ id, name: id.slice(prefix.length) });
-      return { id: coreId, name: machine ? machineName(machine) : member?.name ?? coreId, reason, projects };
-    });
-    return [local, ...others];
-  });
-
   function pickHost(id: string) {
     const next = workspace.machines.find(m => m.id === id)?.store;
     if (!next || next === host) return;
     host = next;
     selection = defaultSelection(next, selection.permissionMode);
-    // The form's local project ids belong to the host it was showing.
-    projectIds = [];
   }
 
   /** Creates the agent on another machine's core, then shows it there. */
@@ -178,23 +144,18 @@
   }
 
   /**
-   * An agent's projects change outside this form too: a card in a thread
-   * applied, or the snapshot this page drew first was older. So do its name
-   * and status, from the list's menu or the header's. The form follows each
+   * An agent's name and status change outside this form too, from the list's
+   * menu or the header's, or the snapshot this page drew first was older. The form follows each
    * while its own field is untouched, and keeps an edit in progress.
    */
   $effect(() => {
     const latest = stored();
     if (!latest) return;
-    const next = projectKey(latest.projectIds);
     untrack(() => {
       if (latest.revision <= revisionRead) return;
       revisionRead = latest.revision;
       if (latest.name !== nameRead) { if (name === nameRead) name = latest.name; nameRead = latest.name; }
       if (latest.status !== statusRead) { if (status === statusRead) status = latest.status; statusRead = latest.status; }
-      if (next === projectsRead) return;
-      if (projectKey(projectIds) === projectsRead) projectIds = [...(latest.projectIds ?? [])];
-      projectsRead = next;
     });
   });
 
@@ -248,19 +209,20 @@
     const fields = (r: AgentProfile) => JSON.stringify([r.name, r.domain, r.instructions, r.avatar, r.status]);
     return send(() => {
       const latest = stored();
-      // Projects, a name and a status this form followed from elsewhere count as read, not as a stale copy.
-      const projects = (r: AgentProfile) => projectKey(r.projectIds) === projectsRead || projectKey(r.projectIds) === projectKey(base?.projectIds);
+      // A name and a status this form followed from elsewhere count as read, not as a stale copy.
       const unchanged = (r: AgentProfile, now: AgentProfile) => fields(now) === fields(r) || now.revision > r.revision && fields(now) === fields({ ...r, name: nameRead, status: statusRead });
-      const rebase = !!latest && !!base && unchanged(base, latest) && projects(latest);
+      const rebase = !!latest && !!base && unchanged(base, latest);
       const version = base ? { id: base.id, expectedRevision: (rebase ? latest! : base).revision } : {};
-      return { ...version, value: { name, domain, instructions, avatar: avatar(), selection: creating || !rebase ? selection : latest!.selection, status, projectIds, ...(creating && rights ? { rights } : {}) } };
+      // A machine on an older Boite reads a save without them as a mochi whose projects were all removed.
+      const projectIds = (rebase ? latest! : base)?.projectIds;
+      return { ...version, value: { name, domain, instructions, avatar: avatar(), selection: creating || !rebase ? selection : latest!.selection, status, ...(projectIds?.length ? { projectIds: [...projectIds] } : {}), ...(creating && rights ? { rights } : {}) } };
     });
   }
   async function create() {
     if (busy) return;
     saving = true;
     try {
-      if (host !== view.store) return await createOn(host, { name, domain, instructions, avatar: avatar(), selection, status, projectIds, ...(rights ? { rights } : {}) });
+      if (host !== view.store) return await createOn(host, { name, domain, instructions, avatar: avatar(), selection, status, ...(rights ? { rights } : {}) });
       const result = await save(params => view.call('agents.profile.save', params()));
       if (result) ondone(result);
     } finally { saving = false; }
@@ -366,8 +328,6 @@
     {/if}
     {#if locked}<p class="hint agent-locked" data-testid="agent-guest-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.onComputer}</p>
     {:else if builtin}<p class="hint agent-locked" data-testid="agent-locked"><Lock size={12} strokeWidth={2} aria-hidden="true" />{labels.builtin.locked}</p>{/if}
-    <!-- The projects it looks after: it follows their threads, starts new ones and answers for them. -->
-    <AgentProjectPicker machines={projectMachines} bind:projectIds onchange={() => edited()} />
     {#if !builtin}<AgentRights {view} agent={creating ? null : stored() ?? profile ?? null} bind:draft={rights} />{/if}
     {#if embedded}
       <div class="agent-field"><span>{labels.status}</span>

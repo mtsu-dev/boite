@@ -3,7 +3,6 @@ import { isNamedModel } from './model-order';
 
 export interface ModelDefault { model: string; effort: string | null }
 export type ModelDefaults = Record<string, ModelDefault>;
-export const MODEL_DEFAULTS_KEY = 'boite.model-defaults:v1';
 const level = (id: string, label: string) => ({ id, label });
 const LOW_TO_XHIGH = [level('low', 'Low'), level('medium', 'Medium'), level('high', 'High'), level('xhigh', 'Extra high')];
 
@@ -35,22 +34,6 @@ export const DEFAULT_MODEL_NAMES: Record<string, string> = {
   'gpt-5.4-mini': 'GPT 5.4 mini'
 };
 
-export function readModelDefaults(): ModelDefaults {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(MODEL_DEFAULTS_KEY) ?? '{}');
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-    return Object.fromEntries(Object.entries(raw).filter(([, value]) =>
-      value && typeof value === 'object' && typeof value.model === 'string' &&
-      isNamedModel({ id: value.model, name: value.model }) &&
-      (value.effort === null || typeof value.effort === 'string')));
-  } catch { return {}; }
-}
-
-export function writeModelDefaults(defaults: ModelDefaults): void {
-  try { localStorage.setItem(MODEL_DEFAULTS_KEY, JSON.stringify(defaults)); }
-  catch { /* Keep the preference for this session when storage is unavailable. */ }
-}
-
 export function defaultEffortFor(model: ModelInfo, ...preferred: (string | null | undefined)[]): string | null {
   const scale = model.effort;
   if (!scale) return null;
@@ -58,8 +41,8 @@ export function defaultEffortFor(model: ModelInfo, ...preferred: (string | null 
 }
 
 /** Only choose ids the account's descriptor or probe actually offers. */
-export function resolveModelDefault(providerId: string, models: ModelInfo[], defaults: ModelDefaults): ModelDefault | null {
-  const preferred = defaults[providerId] ?? INITIAL_MODEL_DEFAULTS[providerId];
+export function resolveModelDefault(providerId: string, models: ModelInfo[]): ModelDefault | null {
+  const preferred = INITIAL_MODEL_DEFAULTS[providerId];
   const selection = resolveModelSelection(models, preferred?.model, preferred?.effort);
   const model = selection?.model ??
     models.find((m) => m.default) ?? models.find((m) => !m.legacy) ?? models[0];
@@ -72,7 +55,6 @@ export function resolveModelDefault(providerId: string, models: ModelInfo[], def
  * later revision of the same model (`claude-opus-5-5` to
  * `claude-opus-5-5-20261101`), else the catalog's own default, its first
  * current model, its first model.
- * A default the user configured is never replaced this way.
  */
 export function fallbackModelDefault(providerId: string, models: ModelInfo[]): ModelDefault | null {
   const named = models.filter(isNamedModel);

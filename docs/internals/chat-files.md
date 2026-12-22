@@ -45,6 +45,14 @@ council members do not publish automatically. Missing or
 rejected images stay links.
 Use `boite attach` for other formats or larger files.
 
+On a user turn, the Claude Code Stop hook checks standalone image paths
+against the thread's folder and files already published in the turn. For
+an unmatched outside path or local file URI it can ask Claude once to
+attach its own capture. It ignores network shares and web URLs.
+The check never opens the path or quotes it in the prompt. It skips plan
+mode, automatic and delegated work, councils, mochis, archived, shared and incognito threads, and
+sessions with hooks or guides off or a custom panel instruction.
+
 The answer decides where a published file goes. The part keeps the path it
 was published from (`source`, relative to the working directory), and the
 command prints the line that places it:
@@ -83,7 +91,21 @@ whatever the switch says. Media keeps its aspect ratio in a bounded card; videos
 playback, seeking and fullscreen controls and never autoplay. Images open in a
 keyboard-accessible viewer with zoom, fit and download controls. Near the
 visible chat, the client asks `messages.attachment` or `artifacts.read` for a
-WebP preview sized for the card and the device's pixel ratio. The core caches
+WebP preview sized for the card and the device's pixel ratio, capped at 2x
+for file cards. Image snapshots carry dimensions when their headers give them
+without waiting for a decode. A loaded picture whose proportions contradict
+that header, such as one its metadata turns, sets the size of its box instead.
+After the message commits, the background queue
+prepares a ThumbHash for snapshots up to 32 MB within the pixel limit. Files
+under a shared access policy stay behind the authorized read. Compact pages
+include cached blurs without changing stored messages or resume proofs.
+A live card shows a skeleton until a preview arrives. The client keeps
+preview URLs in a bounded cache and requests
+a fresh ticket once if an image fails to load. Through a group relay the desktop
+shell requests inline preview bytes for both attachments and artifacts, since
+it cannot load file tickets through that route. Those bytes stay on screen
+until the client's cache lets them go, even after the file's access is revoked;
+an evicted or new preview is refused. The core caches
 each preset for the message until the message is removed. If the encoder cannot
 convert the image, the browser can draw its original when the header fits the
 requested size and its base64 stays within 8 KiB. Larger images that could

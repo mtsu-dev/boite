@@ -492,6 +492,12 @@ local core and HTTP or HTTPS `/file/` routes on remote cores. A shell driving
 another machine can preview its images, videos and audio through the same
 short-lived tickets. Other remote image paths stay blocked.
 
+To copy a picture, the chat viewer loads the original as an anonymous CORS
+image and draws it at its natural size. Direct and relayed file tickets return
+`Access-Control-Allow-Origin` only for images and only to a specific origin
+already allowed to open a socket. Responses vary by `Origin` so a cached
+preview without that header cannot block the copy.
+
 The reads (`git.*`, `files.list`, `files.read`, `todos.list`, the tasks) are
 the owner's and the thread's own agent's. A paired phone also reads `git.status`,
 `git.diff` against `HEAD` only, `files.list` and `files.read`, on a thread whose

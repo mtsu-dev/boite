@@ -26,7 +26,10 @@ asks for one. A child on another agent uses your account there: the default
 signed-in one.
 
 Every child is an ordinary Boite conversation, with its own permissions and
-usage. It starts in the parent's project, folder and permission mode.
+usage. It inherits the parent's permission mode. A personal mochi's children
+start in its own folder unless it names an active project. On another machine,
+the mochi must name the project and that machine must allow both mochis and
+new conversations from the group.
 
 ## Follow the children
 
@@ -140,8 +143,9 @@ worktree.
 - One level only: a child cannot start subagents of its own.
 - A brief is limited to 12,000 characters. The parent's conversation is not
   copied into the child.
-- A child's answer returns capped at 4,000 characters; the rest stays readable
-  by the agent. Tool output stays in the child's conversation.
+- A child is asked to lead with the result and anything unfinished or
+  unchecked. The parent receives up to 4,000 characters and can read the
+  rest. Tool output stays in the child's conversation.
 - No limit on the number of children. Each conversation runs one turn at a
   time.
 - A finished child is archived as done. It comes back when you or its parent
@@ -157,7 +161,9 @@ worktree.
 - A mochi has its own Allow subagents switch, in its settings. Its children
   use only the accounts its [Account access](mochis.md) allows.
 - A child can run on another machine of your group only while that machine's
-  Conversations from other machines switch is on.
+  Conversations from other machines switch is on. A mochi's child also needs
+  Mochis from other machines on there. With a switch off, its parent can stop
+  the child but no longer send it instructions.
 
 ## Going further
 

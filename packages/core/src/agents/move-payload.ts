@@ -14,7 +14,7 @@ import { checkMoveHistory, type MoveHistory } from '../threads/move-history.ts';
 import { MEMORY_ARCHIVE } from './context.ts';
 import { BRAIN_FILES_MAX, BRAIN_TOTAL_MAX, isSha, sizeText, type brainCounts } from './move-brain.ts';
 import { checkSchedule } from './routines.ts';
-import { boolean, ids, integer, object, oneOf, text } from './validation.ts';
+import { boolean, integer, object, oneOf, text } from './validation.ts';
 
 /** The brain files a target older than `features.botMoveBrain` takes, in this order, at most `MOVE_BRAIN_MAX` bytes together (contracts). */
 export const MOVED_BRAIN_FILES = ['AGENTS.md', 'MEMORY.md', MEMORY_ARCHIVE] as const;
@@ -111,7 +111,7 @@ export function readPayload(raw: unknown): BotMovePayload {
     ...(p.notify === undefined ? {} : { notify: oneOf(p.notify, 'bot.move.profile.notify', AGENT_NOTIFY) }),
     ...(p.watchMinutes === undefined ? {} : { watchMinutes: integer(p.watchMinutes, 'bot.move.profile.watchMinutes', AGENT_WATCH_MINUTES.min, AGENT_WATCH_MINUTES.max) }),
     ...movedRights(p.rights),
-    projectIds: ids(p.projectIds, 'bot.move.profile.projectIds', 50),
+    projectIds: [],
     ...(p.picture === undefined ? {} : { picture: text(p.picture, 'bot.move.profile.picture', PICTURE_URL_MAX) }),
     selection: {
       providerId: text(s.providerId, 'bot.move.profile.selection.providerId', 100),
@@ -191,6 +191,7 @@ function movedTree(v: 1 | 2, rawTree: unknown, rawLeft: unknown): { tree?: Moved
       picture: boolean(rawLeft.picture, 'bot.move.left.picture'), merged: rawLeft.merged.map((name: unknown, index: number) => text(name, `bot.move.left.merged[${index}]`, 100)), messages: count('messages'),
       ...movedWorkFolder(rawLeft.workFolder),
       ...(rawLeft.checks === undefined ? {} : { checks: movedChecks(rawLeft.checks) }),
+      ...(rawLeft.remote === undefined ? {} : { remote: count('remote') }),
     };
   }
   return out;
@@ -254,6 +255,7 @@ export function moveNote(move: { from: string; to: string; at: number; machine: 
     const stayed = [
       ...(left.triggers ? [plural(left.triggers, 'trigger')] : []),
       ...(left.mailboxes ? [plural(left.mailboxes, 'mailbox', 'mailboxes')] : []),
+      ...(left.remote ? [`${plural(left.remote, 'remote access', 'remote accesses')} (removed there with their tokens: the owner creates new ones here)`] : []),
       ...(left.connectors ? [`your own choice of ${plural(left.connectors, 'connector')} (the connectors set up here apply)`] : []),
       ...(left.decisions ? [plural(left.decisions, 'decision card')] : []),
       ...(left.threads ? [`${plural(left.threads, 'thread')} on your desk (watch again those of your projects there you still need: \`boite mochi watch ${move.machine}/<thread-id>\`)`] : []),

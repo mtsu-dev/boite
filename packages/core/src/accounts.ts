@@ -10,7 +10,7 @@ import { stripAnsi } from './ansi.ts';
 import { invalidParams, messageOf, notFound, refused } from './errors.ts';
 import { runAcpLogin, type AcpLoginRun } from './drivers/acp/login.ts';
 import { antigravityCertificates } from './drivers/antigravity.ts';
-import { loginCommand, loginFolders, publishLoginCatalog, pumpLoginLines } from './account-login.ts';
+import { loginCommand, loginFolders, publishLoginCatalog, pumpLoginLines, readSignedInModels } from './account-login.ts';
 import { AccountOperations } from './account-operations.ts';
 import { IdentityReads, readsIdentity } from './account-identity.ts';
 import { openCodeBackgroundCompaction } from './providers/opencode.ts';
@@ -21,6 +21,7 @@ import { accountSessionStatus } from './account-session-status.ts';
 import { browserNoopPath, browserNoopScript, currentOs, homePath } from './paths.ts';
 import { shareKeys, shareProfile, unshareProfile, type ShareProblem } from './profile-share.ts';
 import type { SpawnedPipedProcess } from './procs.ts';
+import type { ProviderProbe } from './providers/probe.ts';
 import { logAccountStatus, logLoginState } from './account-log.ts';
 import { announceAccount, dropLoginRevision, noteLogin, noteSignIn, shownAccount } from './account-login-revision.ts';
 import { announcedCallback, loopbackCallback } from './login-callback.ts';
@@ -86,6 +87,8 @@ export class AccountStore {
   readonly #checks = new Map<AccountId, Promise<Account>>();
   readonly #logins = new Map<AccountId, LoginRun>();
   readonly #removing = new Set<AccountId>();
+  /** Login terminals `loginCancel` closed: their exit signs nobody in. */
+  readonly #cancelledTerminals = new Set<AccountId>();
   /** Sign-in refusals recorded by this core, per account (`refusalsRecorded`). */
   readonly #refusals = new Map<AccountId, number>();
   /** The share problems last logged per account, so a spawn repeats a warning only when it changed. */
@@ -98,8 +101,15 @@ export class AccountStore {
   /** Checks, discovery, quota reads and resets: what removal stops and waits for. */
   readonly operations: AccountOperations;
 
+  #probe: ProviderProbe | null = null;
+
   constructor(core: Core) {
     this.#core = core; this.operations = new AccountOperations(core); this.identities = new IdentityReads(core); }
+
+  /** How a finished sign-in reads the account's models again (`readSignedInModels`). */
+  useProbe(probe: ProviderProbe): void { this.#probe = probe; }
+
+  #readSignedInModels(account: Account): void { readSignedInModels(this.#core, this.#probe, account); }
 
   list(): Account[] {
     return this.#core.journal.listAccounts();
@@ -354,7 +364,7 @@ export class AccountStore {
     const env = this.profileEnv(account, provider);
     if (provider.quirks?.includes('antigravity') === true) Object.assign(env, antigravityCertificates(currentOs(), process.env, existsSync));
     // OpenCode 2's own background compaction follows the thread type, off included; the driver adds the limit once it knows the window.
-    return openCodeBackgroundCompaction(provider.id, effectiveCompaction(this.#core.settings.get(), thread).backgroundCompaction, { ...env, ...(gateway ? subscriptionProxyEnv(this.#core, provider) : {}) });
+    return openCodeBackgroundCompaction(provider.id, effectiveCompaction(this.#core.settings.get(), thread).backgroundCompaction, { ...env, ...(gateway ? subscriptionProxyEnv(this.#core, provider, env) : {}) });
   }
 
   /** The profile's own variables for this account, `{isolationDir}` filled in; reads and writes nothing. */
@@ -576,7 +586,7 @@ export class AccountStore {
     const [first, ...args] = argv.map(place);
     if (first === undefined) throw refused('the login command is empty', { accountId, field: 'login.command' });
     const starting = !this.#core.terminals.has(id);
-    if (starting) this.#core.providers.installs.acquire(provider.id);
+    if (starting) { this.#core.providers.installs.acquire(provider.id); this.#cancelledTerminals.delete(accountId); }
     try {
       return this.#core.terminals.open(id, {
         cwd: isolationDir ?? homePath(),
@@ -587,8 +597,11 @@ export class AccountStore {
         onExit: () => {
           this.#core.providers.installs.release(provider.id);
           if (this.#core.journal.isClosed()) return;
-          // A usable account after the login shell is a login: it may be another one.
-          try { this.check(accountId, true, true); } catch { /* the account was removed while its terminal ran */ }
+          // A usable account after the login shell is a login, unless it was cancelled: it may be another one.
+          const signedIn = !this.#cancelledTerminals.delete(accountId);
+          let checked: Account;
+          try { checked = this.check(accountId, true, signedIn); } catch { return; /* the account was removed while its terminal ran */ }
+          if (signedIn) this.#readSignedInModels(checked);
         },
       });
     } catch (error) {
@@ -691,6 +704,7 @@ export class AccountStore {
 
   /** Stop login and its final check, including while removal locks the account against new work. */
   async #cancelLoginRun(accountId: AccountId): Promise<{ ok: true }> {
+    if (this.#core.terminals.has(loginThreadId(accountId))) this.#cancelledTerminals.add(accountId);
     await this.#core.terminals.close(loginThreadId(accountId));
     const run = this.#logins.get(accountId);
     if (run !== undefined) {
@@ -728,9 +742,16 @@ export class AccountStore {
         if (!run.cancelled && provider.protocol === 'codex-appserver') {
           const checked = await this.verify(accountId, failure === null);
           if (failure === null && checked.status !== 'ok') failure = 'Codex finished signing in but the account is not connected. Retry the connection.';
+          if (failure === null) this.#readSignedInModels(checked);
         } else {
           const checked = this.check(accountId, true, !run.cancelled && failure === null);
-          if (!run.cancelled && failure === null && checked.status === 'ok' && catalog !== null) void publishLoginCatalog(this.#core, checked, provider, catalog, loginThreadId(accountId));
+          if (!run.cancelled && failure === null && checked.status === 'ok') {
+            if (catalog === null) this.#readSignedInModels(checked);
+            else void publishLoginCatalog(this.#core, checked, provider, catalog, loginThreadId(accountId)).then((published) => {
+              const current = published ? null : this.#core.journal.getAccount(accountId);
+              if (current !== null) this.#readSignedInModels(current);
+            });
+          }
         }
       }); } catch (error) { failure ??= messageOf(error); }
     }
@@ -848,10 +869,15 @@ export class AccountStore {
     // Chosen once no reload runs or waits: a removal still waiting on its reload may yet fail.
     try { await this.#core.providers.betweenReloads(async () => {
       const provider = this.#core.providers.require(this.require(accountId).providerId);
-      if (!run.cancelled && exitCode === 0 && provider.protocol === 'claude-sdk') {
+      const signedIn = !run.cancelled && exitCode === 0;
+      if (signedIn && provider.protocol === 'claude-sdk') {
         const checked = await this.verify(accountId, failure === null);
         if (failure === null && checked.status !== 'ok') failure = 'The sign-in finished but the account is not connected. Retry the connection.';
-      } else this.check(accountId, true, !run.cancelled && exitCode === 0);
+        if (failure === null) this.#readSignedInModels(checked);
+      } else {
+        const checked = this.check(accountId, true, signedIn);
+        if (signedIn) this.#readSignedInModels(checked);
+      }
     }); } catch (error) { failure ??= messageOf(error); }
     this.#logins.delete(accountId);
     if (run.cancelled) failure = 'Sign-in cancelled';

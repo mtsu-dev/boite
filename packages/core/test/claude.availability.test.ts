@@ -39,6 +39,28 @@ test('an overloaded_error ends the try and the same turn answers on the next one
   expect(JSON.stringify(thread.messages)).toContain('answered');
 });
 
+test('a capacity retry after writing does not request the same image correction twice', async () => {
+  CAPACITY_RETRY.delaysMs = [20];
+  harness.core.journal.setSetting('brain', { path: null, enabled: false, boiteGuide: true });
+  const client = await harness.connect();
+  const threadId = await claudeThread(client);
+  const session = 'sess-image-retry';
+  const line = '![Capture](%2e%2e/scratch/panel.png)';
+  const decisions: unknown[] = [];
+  scripted(() => {}, async fake => {
+    fake.emit(init(session));
+    fake.emit(assistant(session, [{ type: 'text', text: line }]));
+    const stop = calls.at(-1)!.options.hooks!.Stop![0]!.hooks[0]!;
+    decisions.push(await stop({ hook_event_name: 'Stop', session_id: session, transcript_path: '', cwd: harness.dataDir,
+      stop_hook_active: false, last_assistant_message: line }, undefined, { signal: new AbortController().signal }));
+    if (decisions.length === 1) {
+      for (const message of apiError(session, 'overloaded', 'API Error: 529 Overloaded')) fake.emit(message);
+    } else fake.emit(success(session));
+  });
+  expect(await runTurn(client, threadId, 'Show the panel')).toBe('done');
+  expect(decisions).toEqual([expect.objectContaining({ decision: 'block' }), {}]);
+});
+
 test('a rejected window before a rate_limit error plans the resume at that window reset', async () => {
   harness.core.settings.set({ autoResumeLimitedThreads: true });
   const client = await harness.connect();

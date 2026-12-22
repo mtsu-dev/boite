@@ -1,6 +1,7 @@
 /** Coordination between threads, on this core and on the other fake cores it trusts. */
 import { archivedContacts, archiveReach, contactFlagNeedsOwner, contactToolRefusal, coordinationReach, defaultCoordinationConfig, fitTranscript, reachRefusal, RpcErrorCode, TRANSCRIPT_ENTRY_PAGE, TRANSCRIPT_ENTRY_TEXT, TRANSCRIPT_READ_ENTRIES, transcriptStretch, type AgentAddress, type AgentContact, type AgentLetter, type AgentMatch, type AgentRelation, type Contact, type ContactRelation, type ContactRequest, type ContactsState, type CoordinationConfig, type HeldContactLetter, type CoordinationPeer, type CoordinationView, type Thread, type ThreadId } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { mochiWorksIn } from './checks';
 import { archiveProject } from './project-archive';
 import { approveContactMail, contactHistory, contactMailRoute, contactToolsHeld, holdContactMail, recordContactDelivery } from './contact-hold';
 import type { FakeContext, FakeMethods } from './context';
@@ -58,16 +59,16 @@ export const checkContactTier = (ctx: FakeContext, thread: Thread) => contactSta
 const rejected = (message: string) => new RpcFailure({ code: RpcErrorCode.Refused, message });
 const deliveredAt = new WeakMap<AgentLetter, number>();
 
+/** Mirrors the core: a relation alone holds nothing, the mail it carries holds the history that read it. */
 export function assertFakeContactTool(ctx: FakeContext, threadId: string, method: string): void {
   const contacts = contactStates.get(ctx);
-  const relations = contacts?.state().relations;
   const bot = ctx.agents.builtinThread('contacts');
   for (const id of contactHistory(ctx, threadId)) {
     const lastFinished = ctx.threads.get(id)?.turns.findLast(turn => turn.finishedAt !== null)?.finishedAt ?? 0;
     const recent = ctx.letters.get(id)?.some(letter => letter.to.coreId === ctx.identity.coreId && letter.to.threadId === id
-      && (letter.contact !== undefined || letter.origin === 'contact') && (deliveredAt.get(letter) ?? letter.createdAt) >= lastFinished
+      && letter.contact !== undefined && (deliveredAt.get(letter) ?? letter.createdAt) >= lastFinished
       && (letter.status === 'delivered' || letter.status === 'uncertain' || letter.status === 'received' && letter.expiresAt > ctx.now()));
-    if (id === bot || contacts?.starts.has(id) || relations?.some(relation => relation.local.threadId === id) || contactToolsHeld(ctx, id) || recent) {
+    if (id === bot || contacts?.starts.has(id) || contactToolsHeld(ctx, id) || recent) {
       throw new RpcFailure({ code: RpcErrorCode.Refused, message: contactToolRefusal(method), data: { threadId } });
     }
   }
@@ -258,13 +259,14 @@ function starterOf(thread: Thread): ThreadId | undefined {
   return undefined;
 }
 
-/** Whether `peer` is the session of an active bot the owner entrusted `self`'s project to. */
+/** Whether `peer` is the session of a personal mochi and `self` a top-level thread of an active project outside drafts (the core's `over`). */
 function residentOver(ctx: FakeContext, peer: Thread, self: Thread): boolean {
-  if (!peer.agentSessionId || self.agentSessionId || self.projectId === null) return false;
+  if (!peer.agentSessionId || peer.archived || peer.parentThreadId || self.agentSessionId || self.parentThreadId || self.projectId === null) return false;
+  if (!mochiWorksIn(ctx, self.projectId)) return false;
   const snapshot = ctx.agents.snapshot();
   const agentId = snapshot.sessions.find(session => session.id === peer.agentSessionId)?.agentId;
   const agent = snapshot.profiles.find(profile => profile.id === agentId);
-  return agent?.status === 'active' && (agent.projectIds ?? []).includes(self.projectId);
+  return agent !== undefined && agent.status !== 'archived' && !agent.builtin;
 }
 
 /** How `other` relates to `threadId`, worked out the way the real core's `Coordination.relation` does. */

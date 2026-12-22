@@ -19,7 +19,8 @@ import { ChildWorktrees } from './delegation/worktrees.ts';
 import { checkConfig, createChild, readConfig, type ChildRequest } from './delegation/children.ts';
 import { Retirements } from './delegation/retirement.ts';
 import { pauseHold, pauseOver } from './delegation/pauses.ts';
-import { continuation } from './delegation/resume.ts';
+import { resumeChildren } from './delegation/resume.ts';
+import { ModelSwitches } from './delegation/model-switch.ts';
 import { carryChildTurn, crashPendingRoots, dropRestartCuts, endRestart, resumeRestartCuts } from './delegation/restart.ts';
 import { delegationPrompt, mailOrigin, subagentRole, teamInstructions } from './delegation/guide.ts';
 import { RemoteDelegation } from './delegation/remote.ts';
@@ -57,11 +58,12 @@ export class Delegation {
   readonly #permissionWakes = new Map<RequestId, { threadId: string; at: number }>();
   readonly #off: () => void;
   readonly #timer = new DeadlineTimer(() => this.#tick());
-
+  /** `boite thread model --now` on a running delegate ([model-switch](./delegation/model-switch.ts)). */
+  readonly modelSwitches: ModelSwitches;
   readonly #core: Core;
-
   constructor(core: Core) {
     this.#core = core;
+    this.modelSwitches = new ModelSwitches(core);
     this.worktrees = new ChildWorktrees(core, threadId => {
       const thread = this.#core.journal.getThread(threadId);
       if (thread?.parentThreadId) this.#changed(thread.parentThreadId);
@@ -152,9 +154,7 @@ export class Delegation {
     // The tick remains for expiry and a steer a driver was not ready for; arm it only when work is pending.
     if (pendingMail(core.journal.db).length > 0) this.#schedule();
   }
-
   #schedule(): void { if (!this.#closed) this.#timer.schedule(1000); }
-
   #track(job: Promise<void>): void {
     this.#jobs.add(job);
     void job.finally(() => this.#jobs.delete(job));
@@ -174,7 +174,6 @@ export class Delegation {
   #live(): boolean {
     return !this.#closed && !this.#core.journal.isClosed();
   }
-
   #root(threadId: string): ThreadSummary {
     const thread = this.#core.threads.require(threadId);
     return thread.parentThreadId ? this.#core.threads.require(thread.parentThreadId) : thread;
@@ -318,7 +317,8 @@ export class Delegation {
   route(parent: ThreadSummary, config: DelegationConfig, profileId: string | null): ChildRoute | undefined {
     const named = profileId === null ? undefined : config.profiles.find(p => p.id === profileId);
     if (named) return named;
-    if (profileId === null || profileId === CONVERSATION_PROFILE_ID) return conversationRoute(parent);
+    if (profileId === null) return conversationRoute(parent);
+    if (profileId === CONVERSATION_PROFILE_ID) return conversationRoute(parent);
     return undefined;
   }
   /** A profile, a free model choice or this conversation's model, checked; what a workflow step or a spawn runs on. */
@@ -424,7 +424,8 @@ export class Delegation {
     if (sender.archived || (recipient.archived && (sender.parentThreadId || !this.retirements.revivable(recipient)))) throw refused('delegation messages require unarchived threads');
     const fromCore = origin === 'result' || origin === 'question';
     const count = this.#core.journal.db.query('SELECT count(*) AS n FROM delegation_messages WHERE root_id = ? AND created_at > ?').get(root.id, Date.now() - 3_600_000) as { n: number };
-    if (!fromCore && count.n >= 100) throw refused('delegation hourly message limit reached');
+    const switched = marks.carriesOn === true && requestId.startsWith('model:'); // stands in for the result a switch's stop withheld
+    if (!fromCore && !switched && count.n >= 100) throw refused('delegation hourly message limit reached');
     // A parent writing to a child that waits on a question answers that question: a waiting child takes no mail.
     const reply = sender.parentThreadId ? null : delegationReply(this.#core.threads.listQuestions(recipient.id), body);
     if (typeof reply === 'string') throw refused(reply, { field: 'text', toThreadId: recipient.id });
@@ -550,7 +551,8 @@ export class Delegation {
    */
   #finished(turn: Turn, followUp = false): void {
     const end = childEnd(this.#core, turn);
-    if (end.kind === 'maintenance') return;
+    // A `--now` model switch stopped it to continue it on the new model: no result yet.
+    if (end.kind === 'maintenance' || this.modelSwitches.absorbs(turn)) return;
     const thread = this.#core.journal.getThread(turn.threadId);
     if (!thread) return;
     const link = thread.parentThreadId ? undefined : this.remote.parentOf(thread.id);
@@ -771,6 +773,7 @@ export class Delegation {
     // A child at rest on its own background work is at work too: stopping it ends that work.
     const waiting = withLoad(this.#core, this.#core.threads.require(id)).backgroundWait?.state === 'waiting';
     this.#stopped.add(id);
+    this.#core.threads.agentState.models.stopped(id);
     this.#core.pullRequestWatches.endThread(id);
     this.#core.activity.pauseAll(id);
     this.#core.coordination.pause(id);
@@ -801,14 +804,8 @@ export class Delegation {
     }
     if (!this.config(root.id).enabled) throw refused('subagents are off for this conversation; tell the user the owner turns them back on in Subagents > Settings');
     const unpaused = this.unpause(root.id, principal);
-    const agents: string[] = [];
-    for (const row of this.#rows(root.id)) {
-      if (agentId !== undefined && row.thread_id !== agentId) continue;
-      const next = continuation(this.#core, root.id, row.thread_id);
-      if (!next) continue;
-      this.send({ threadId: root.id, toThreadId: row.thread_id, ...next }, principal === 'agent' ? 'agent' : 'user', carriesOn ? { carriesOn } : {});
-      agents.push(row.thread_id);
-    }
+    const children = this.#rows(root.id).map(row => row.thread_id).filter(id => agentId === undefined || id === agentId);
+    const agents = resumeChildren(this.#core, root.id, children, (id, next) => void this.send({ threadId: root.id, toThreadId: id, ...next }, principal === 'agent' ? 'agent' : 'user', carriesOn ? { carriesOn } : {}));
     const runs = agentId === undefined ? this.#core.workflows.resumePaused(root.id, principal) : [];
     this.#changed(root.id);
     return { unpaused, agents, runs };

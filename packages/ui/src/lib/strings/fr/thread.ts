@@ -101,7 +101,7 @@ export const fr: Translation = {
     terminalHint: 'Terminal dans le dossier de cette conversation',
     cwd: 'Répertoire de travail',
     model: 'Modèle',
-    defaultModel: 'Modèle par défaut',
+    defaultModel: 'Choix du fournisseur',
     renamePlaceholder: 'Titre de la conversation',
     start: 'Lancer une conversation',
     inWorktree: 'dans un worktree',

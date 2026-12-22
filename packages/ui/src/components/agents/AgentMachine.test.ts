@@ -188,10 +188,10 @@ test('a move that did not finish keeps its requestId through a reload, and a new
   expect(localStorage.getItem('boite.agentMoves')).toBeNull();
 });
 
-test('a mochi at work moves once its turn ends: the dialog names the projects the target lacks, the row says where it goes, and a cancelled move keeps its id', async () => {
+test('a mochi at work moves once its turn ends: the dialog names no project, even of a legacy profile, the row says where it goes, and a cancelled move keeps its id', async () => {
   const { first, second, bot, view } = await setup();
   await unmount(component!);
-  // A project Second also lists under its name, one only First has, and one it had from Second that Second no longer has.
+  // A legacy profile still listing projects: a project Second also lists, one only First has, one of Second it no longer has.
   const twin = first.store.projects.find(project => project.kind !== 'drafts')!;
   expect(second.store.projects.some(project => project.name === twin.name)).toBe(true);
   const only = await first.client.call('projects.add', { path: '/home/owner/site', name: 'site' });
@@ -213,10 +213,6 @@ test('a mochi at work moves once its turn ends: the dialog names the projects th
   expect(confirm.current!.body).toBe([
     fill(labels.later, names),
     fill(labels.whole, { ...names, brain: labels.brain.memory, size: bytes(counted.brain.bytes) }),
-    fill(labels.projectsAbsent, { ...names, projects: 'site' }),
-    fill(labels.projectsTwin, { ...names, projects: twin.name }),
-    fill(labels.projectsReachOff, { ...names, setting: strings.machines.groupBots, page: strings.settings.tabs.machines }),
-    fill(labels.projectsLost, { ...names, projects: 'p-gone' }),
     fill(labels.recall, names),
   ].join('\n\n'));
   confirm.answer(true);

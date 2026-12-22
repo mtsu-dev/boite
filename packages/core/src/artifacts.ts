@@ -2,7 +2,7 @@ import { open, mkdir, rename, unlink, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, proofMessage, proofPart, type Turn, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
+import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, imageSize, proofMessage, proofPart, type Turn, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { existingInside, mediaOf } from './workdir.ts';
 import { invalidParams, notFound, refused } from './errors.ts';
@@ -10,6 +10,11 @@ import { newId } from './ids.ts';
 import type { SharedFilePermit } from './contacts/access-policy.ts';
 
 const tooLarge = (path: string) => refused('artifacts.publish file must be at most 512 MB', { path });
+
+/** Reserve the image's box now. Pixel decoding starts only after its message commits. */
+function dimensions(header: Uint8Array) {
+  return imageSize(Buffer.from(header.subarray(0, 256 * 1024)).toString('base64')) ?? {};
+}
 
 /** A capture already encoded by the core, stored with the same lifecycle as a published file. */
 export async function snapshotWindowCapture(core: Core, name: string, bytes: Uint8Array): Promise<{ part: Extract<MessagePart, { type: 'artifact' }>; discard(): Promise<void> }> {
@@ -26,7 +31,8 @@ export async function snapshotWindowCapture(core: Core, name: string, bytes: Uin
     await discard();
     throw error;
   }
-  return { part: { type: 'artifact', id, mimeType: 'image/png', name, bytes: bytes.length, windowCapture: true }, discard };
+  const meta = dimensions(bytes);
+  return { part: { type: 'artifact', id, mimeType: 'image/png', name, bytes: bytes.length, ...meta, windowCapture: true }, discard };
 }
 
 // The extension selects a preview renderer, but cannot by itself authorize an implicit copy.
@@ -80,12 +86,14 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
     const output = await open(temporary, 'wx');
     let total = 0;
     let pdfSignature = false;
+    const mime = mediaOf(found.relative).mime;
+    let size: ReturnType<typeof dimensions> | undefined;
     try {
       const buffer = Buffer.alloc(1024 * 1024);
       let tail = '';
       for (;;) {
         const { bytesRead } = await source.read(buffer, 0, buffer.length, null);
-        if (total === 0 && imageBudget !== undefined && !imageHeader(mediaOf(found.relative).mime, buffer.subarray(0, bytesRead), Number(found.stats.size))) {
+        if (total === 0 && imageBudget !== undefined && !imageHeader(mime, buffer.subarray(0, bytesRead), Number(found.stats.size))) {
           throw refused('Expected an image signature', { path });
         }
         if (!bytesRead) break;
@@ -93,7 +101,12 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
           const text = buffer.subarray(0, bytesRead).toString('utf8');
           permit.inspect(tail + text); tail = text.slice(-512);
         }
-        if (total === 0) pdfSignature = buffer.subarray(0, Math.min(5, bytesRead)).toString() === '%PDF-';
+        if (total === 0) {
+          pdfSignature = buffer.subarray(0, Math.min(5, bytesRead)).toString() === '%PDF-';
+          if (CHAT_PREVIEW_IMAGES.test(mime) && (imageBudget !== undefined || Number(found.stats.size) > ATTACHMENT_MAX_BYTES)) {
+            size = dimensions(buffer.subarray(0, bytesRead));
+          }
+        }
         total += bytesRead;
         if (total > limit) throw tooLarge(path);
         let written = 0;
@@ -109,7 +122,7 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
     permit?.check();
     const mimeType = /\.pdf$/i.test(name)
       ? pdfSignature ? 'application/pdf' : 'application/octet-stream'
-      : mediaOf(found.relative).mime;
+      : mime;
     // A gallery can contain many small images. Keep automatic copies off the message wire.
     if (imageBudget === undefined && total <= ATTACHMENT_MAX_BYTES) {
       const data = (await readFile(temporary)).toString('base64');
@@ -117,7 +130,7 @@ async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFi
     }
     await rename(temporary, destination);
     completed = true;
-    return { part: { type: 'artifact', id, name, mimeType, bytes: total, source: found.relative }, stored: destination };
+    return { part: { type: 'artifact', id, name, mimeType, bytes: total, ...size, source: found.relative }, stored: destination };
   } finally {
     await source.close();
     if (!completed) await unlink(temporary).catch(() => {});
@@ -220,7 +233,7 @@ export async function readArtifact(core: Core, params: RpcParams<'artifacts.read
     const parent = thread.parentThreadId ? core.journal.getThread(thread.parentThreadId) : null;
     const copy = await core.media.chatPreview(thread.id, message!.id, message!.parts.indexOf(part), params.previewMax,
       () => CHAT_PREVIEW_IMAGES.test(part.mimeType) ? { data: Bun.file(found.absolute), mimeType: part.mimeType } : null,
-      { ticket: true, permit, noStore: thread.incognito || parent?.incognito });
+      { ticket: params.ticket !== false, permit, noStore: thread.incognito || parent?.incognito });
     return { name: part.name, mimeType: copy.mimeType, bytes: part.bytes, url: copy.url ?? (copy.data ? `data:${copy.mimeType};base64,${copy.data}` : '') };
   }
   if (params.view) {

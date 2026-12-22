@@ -1,6 +1,6 @@
 import type { ServerWebSocket } from 'bun';
 import type { Channel, RpcEventName, RpcEvents, ThreadId } from '@boite/contracts';
-import { AGENT_TRIGGER_WEBHOOK_ROUTE, FILE_ROUTE, RPC_MAX_FRAME_BYTES, RPC_PATH, RpcCloseCode, VIEW_ROUTE, SUBSCRIBED_EVENTS, agentHearsEvent } from '@boite/contracts';
+import { AGENT_REMOTE_ROUTE, AGENT_TRIGGER_WEBHOOK_ROUTE, FILE_ROUTE, RPC_MAX_FRAME_BYTES, RPC_PATH, RpcCloseCode, VIEW_ROUTE, SUBSCRIBED_EVENTS, agentHearsEvent } from '@boite/contracts';
 import { timingSafeEqual } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
@@ -18,7 +18,7 @@ import { tailnetAddress } from './group/addresses.ts';
 import { encryptedLink, hostName, isLoopbackAddress, isLoopbackHost, localHealthProbe, RELAYED_LINK_HEADER } from './server/peer.ts';
 import { parseRelayPath, RelayHub, type RelaySocketData } from './group/relay.ts';
 import { browserStreamMessage, browserStreamOpened, browserStreamRequest, type StreamSocketData } from './server/browser-stream.ts';
-import { isAllowedOrigin, SHELL_ORIGINS } from './server/origin.ts';
+import { isAllowedOrigin, readableImage, SHELL_ORIGINS } from './server/origin.ts';
 import type { Connection } from './router.ts';
 import type { EventFrames, SocketData } from './server/connection.ts';
 import { OUTBOUND_MAX_BUFFERED_BYTES, ServerConnection } from './server/connection.ts';
@@ -32,10 +32,12 @@ import { externalAddresses, NetworkWatch, ownerPresent } from './network-watch.t
 import { extraNetwork } from './server/extra-listeners.ts';
 import { staticFile } from './server/static-ui.ts';
 import { Refusals } from './server/refusals.ts';
+import { strangerAddress, TrustedProxies } from './server/trusted-proxies.ts';
 import { ticketedFile, viewPage } from './server/tickets.ts';
 export { ServerConnection } from './server/connection.ts';
 export { isAllowedOrigin } from './server/origin.ts';
 export { encryptedLink, isLoopbackAddress, isLoopbackHost } from './server/peer.ts';
+export { strangerAddress } from './server/trusted-proxies.ts';
 
 const DEFAULT_HELLO_TIMEOUT_MS = 5000;
 /** A hello is a few hundred bytes; nothing larger is parsed from a socket nobody has authenticated. */
@@ -143,20 +145,6 @@ function linkEncrypted(core: Core, address: string | null, headers: Headers): bo
     if (url.protocol === 'https:') hosts.push(hostName(url.host));
   } catch { /* No address, or not one: nothing to trust. */ }
   return encryptedLink(address, headers.get('host'), headers.get('origin'), headers.get(RELAYED_LINK_HEADER), tailnet !== null, hosts, externalAddresses(() => interfaces).filter((own) => own !== tailnet));
-}
-
-/**
- * Who a stranger's request to a peer route is counted under, or null for one
- * never counted. Tailscale Funnel hands what it receives from the internet
- * over from loopback, marked `Tailscale-Funnel-Request` and with the sender in
- * `X-Forwarded-For`, both set by tailscaled whatever the sender wrote
- * (`contacts/funnel.ts`): those count under the sender. Other loopback
- * requests are this machine's own.
- */
-export function strangerAddress(address: string | null, headers: Pick<Headers, 'get'>): string | null {
-  if (address === null || !isLoopbackAddress(address)) return address;
-  if (headers.get('tailscale-funnel-request') !== '?1') return null;
-  return headers.get('x-forwarded-for')?.split(',').pop()?.trim() || 'funnel';
 }
 
 /**
@@ -439,6 +427,7 @@ export function startServer(options: ServerOptions): RunningServer {
   });
   const peerRequests = new Set<Promise<Response>>();
   const refusals = new Refusals();
+  const proxies = new TrustedProxies(() => ({ setting: core.settings.get().trustedProxies, env: process.env.BOITE_TRUSTED_PROXIES }), message => core.log('warn', message));
   // A client of this machine carried to another member of its group: its key here, never an agent's, opens the way.
   const relays = new RelayHub(core, (credential) => {
     if (typeof credential !== 'string') {
@@ -469,13 +458,17 @@ export function startServer(options: ServerOptions): RunningServer {
       if (stopping) return new Response('core stopping', { status: 503 });
       const url = new URL(request.url);
       if (contactsOnly?.() === true && (core.policy.networkOff('lan') || !lanRequestAllowed(url.pathname, self.requestIP(request)?.address ?? null))) return new Response('not found', { status: 404 });
-      if (url.pathname.startsWith(AGENT_TRIGGER_WEBHOOK_ROUTE)) {
+      const webhook = url.pathname.startsWith(AGENT_TRIGGER_WEBHOOK_ROUTE);
+      if (webhook || url.pathname.startsWith(AGENT_REMOTE_ROUTE)) {
         if (core.stopping) return new Response('core stopping', { status: 503 });
         const peer = self.requestIP(request)?.address ?? null;
-        const stranger = strangerAddress(peer, request.headers);
+        const stranger = strangerAddress(peer, request.headers, proxies.list());
         const answered = stranger === null ? () => undefined : refusals.begin(stranger);
         if (answered === null) return new Response('too many refused requests from this address', { status: 429 });
-        const response = core.workforce.triggers.http(request, url.pathname.slice(AGENT_TRIGGER_WEBHOOK_ROUTE.length), stranger ?? peer ?? 'unknown').then((answer) => {
+        const answer = webhook
+          ? core.workforce.triggers.http(request, url.pathname.slice(AGENT_TRIGGER_WEBHOOK_ROUTE.length), stranger ?? peer ?? 'unknown')
+          : core.workforce.remote.http(request, url.pathname.slice(AGENT_REMOTE_ROUTE.length));
+        const response = answer.then((answer) => {
           answered(answer.status === 400 || answer.status === 401 || answer.status === 404 || answer.status === 405 || answer.status === 408 || answer.status === 413
             ? 403
             : answer.status === 429 && answer.headers.has('retry-after') ? 200 : answer.status);
@@ -544,9 +537,16 @@ export function startServer(options: ServerOptions): RunningServer {
         return core.lazyMcp.http(request, url.pathname.slice(LAZY_MCP_ROUTE.length), () => self.timeout(request, 0));
       }
 
+      // What this machine trusts of its own accord: itself, the shell, and the addresses its owner gave it.
+      const ownOrigin = (origin: string | null): boolean => isAllowedOrigin(origin, self.port ?? 0, hostname)
+        || (origin !== null && (core.settings.get().browserOrigins?.includes(origin) === true || origin === core.settings.get().publicUrl));
+      // A page served by one machine of the group opens its socket on the others.
+      const allowedOrigin = (origin: string | null): boolean => ownOrigin(origin) || (origin !== null && core.group.allowsOrigin(origin));
+
       if (url.pathname.startsWith(`${FILE_ROUTE}/`)) {
         if (request.method !== 'GET') return new Response('method not allowed', { status: 405 });
-        return ticketedFile(core, url.pathname.slice(FILE_ROUTE.length + 1), request.headers.get('range'));
+        return ticketedFile(core, url.pathname.slice(FILE_ROUTE.length + 1), request.headers.get('range'))
+          .then(response => readableImage(response, request, allowedOrigin));
       }
 
       if (url.pathname.startsWith(`${VIEW_ROUTE}/`)) {
@@ -554,17 +554,11 @@ export function startServer(options: ServerOptions): RunningServer {
         return viewPage(core, url.pathname.slice(VIEW_ROUTE.length + 1), acceptedEncodings(request.headers.get('accept-encoding')).includes('gzip'));
       }
 
-      // What this machine trusts of its own accord: itself, the shell, and the addresses its owner gave it.
-      const ownOrigin = (origin: string | null): boolean => isAllowedOrigin(origin, self.port ?? 0, hostname)
-        || (origin !== null && (core.settings.get().browserOrigins?.includes(origin) === true || origin === core.settings.get().publicUrl));
-      // A page served by one machine of the group opens its socket on the others.
-      const allowedOrigin = (origin: string | null): boolean => ownOrigin(origin) || (origin !== null && core.group.allowsOrigin(origin));
-
       const relayed = parseRelayPath(url.pathname);
       if (relayed !== null) {
         if (core.stopping) return new Response('core stopping', { status: 503 });
         return relays.http(request, relayed).then((answer) => {
-          if (answer !== null) return answer;
+          if (answer !== null) return relayed.rest.startsWith(`${FILE_ROUTE}/`) ? readableImage(answer, request, allowedOrigin) : answer;
           const origin = request.headers.get('origin');
           if (!allowedOrigin(origin)) {
             core.log('warn', `refused a relayed websocket from origin ${origin === null ? '(none)' : clientField(origin, 100)}`, { source: 'connections', event: 'connection.origin-refused' });

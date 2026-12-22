@@ -65,6 +65,8 @@ export interface AdminPolicy {
   modelPrices?: boolean;
   /** False refuses connecting a mochi's mailbox and stops reading the connected ones: no sign-in, renewal, read or revocation goes to the mail provider. */
   mailTriggers?: boolean;
+  /** False closes every mochi's Remote access: its MCP route answers 404, no notice goes out and none can be added or changed. Stored accesses stay. */
+  mochiRemoteAccess?: boolean;
 }
 
 /** Every key a policy can lock, as messages and `PolicyState.locked` name them. */
@@ -84,6 +86,7 @@ export const POLICY_KEYS = [
   'pullRequests',
   'modelPrices',
   'mailTriggers',
+  'mochiRemoteAccess',
 ] as const;
 export type PolicyKey = typeof POLICY_KEYS[number];
 
@@ -105,6 +108,7 @@ export const STRICTEST_POLICY: AdminPolicy = Object.freeze({
   pullRequests: false,
   modelPrices: false,
   mailTriggers: false,
+  mochiRemoteAccess: false,
 }) as AdminPolicy;
 
 /** The keys a policy's values lock, in `POLICY_KEYS` order. A `true` that restricts nothing locks nothing. */

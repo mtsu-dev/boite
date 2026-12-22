@@ -1,4 +1,5 @@
 import type { AgentWatch } from './agent-watch';
+export { firmerWatch, watchOrigin } from './agent-watch';
 export type { AgentWatch, AgentWatchPullRequest } from './agent-watch';
 import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } from './index';
 import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
@@ -8,6 +9,7 @@ import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-m
 import type { AgentDomainsRpcMethods } from './agent-domains';
 import type { AgentOpenItem, AgentOpenList, AgentTidyNote } from './agent-open';
 import type { AgentMailbox, AgentMailFilter, AgentMailItem, AgentMailTriage } from './agent-mail';
+import type { AgentRemoteAccess, AgentRemoteRpcMethods } from './agent-remote';
 import type { IncidentAction, IncidentPriority, IncidentStatus } from './incidents';
 
 /**
@@ -17,11 +19,12 @@ import type { IncidentAction, IncidentPriority, IncidentStatus } from './inciden
  * permissions, subagents and the side panel all work there. What the agent adds
  * is a persona, a brain folder (AGENTS.md, MEMORY.md, skills/), a clock
  * (routines), a desk of the threads it runs or watches, and wakes: turns the
- * core starts on its thread when a routine is due or something happens in its
- * projects. A wake that needs nothing from the user ends its answer with a line
+ * core starts on its thread when a routine is due or a thread it watches
+ * needs attention. A wake with nothing new answers with a single line
  * `[quiet] <what it checked>`; clients fold that turn and nothing is unread.
  */
 export interface AgentRuntimeConfig {
+  /** The current model of this mochi. The field name stays compatible with older clients. */
   defaultRoute: AgentSelection;
   allowedRoutes: DelegationProfile[];
   subagents: DelegationConfig;
@@ -38,17 +41,9 @@ export interface AgentRuntimeConfig {
    * on too. On unless the owner turns it off.
    */
   nightlyTidy?: boolean;
-  /**
-   * Every project and desk fact wakes this bot. Default false: then only facts
-   * about threads it started, was entrusted or watches (`boite mochi watch`), and
-   * outside events (`agents.event`), wake it; the rest wait for its next routine.
-   */
+  /** Legacy input. Only explicit thread follows can wake a mochi for thread activity. */
   eventWakes?: boolean;
-  /**
-   * The bot may register a folder of its machine as a project (`boite projects
-   * add`), which is entrusted to it at once. Default false: the owner turns it
-   * on, and a bot asks for it with a card like any of its settings.
-   */
+  /** Register local folders as projects. Requires owner approval and is unavailable to built-ins. */
   addProjects?: boolean;
   /**
    * What the agent may spend in a day in API-equivalent dollars, counted from
@@ -58,6 +53,12 @@ export interface AgentRuntimeConfig {
    * user's own messages still run. Null or missing: no cap.
    */
   dailyBudgetUsd?: number | null;
+}
+
+/** The sending core checks a mochi's models. Account ids belong to the receiving core. */
+export function remoteMochiModelAllowed(team: DelegationConfig, route: Pick<AgentSelection, 'providerId' | 'model'>): boolean {
+  if (team.profiles.length === 0) return team.anyModel !== false;
+  return team.profiles.some(profile => profile.providerId === route.providerId && profile.model === route.model);
 }
 export interface AgentAccountGrant { accountId: string; agentIds: string[] | null }
 export interface AgentBrain {
@@ -164,9 +165,9 @@ export interface AgentCheckpoint {
 export const AGENT_MORNING_TIME = '09:00';
 /** The name and prompt of the morning brief Boite gives a new mochi (`AgentRoutine.builtin`). */
 export const AGENT_MORNING_NAME = 'Morning brief';
-export const AGENT_MORNING_PROMPT = 'Morning brief: at most three short lines, in the user\'s language. "For you": what waits on the user first (a decision, a merge, an answer it needs). '
-  + '"Moved": what changed since yesterday in your projects (pull requests, threads, CI), from `boite threads` and your desk. "I suggest": one action. '
-  + 'Check what you name. If nothing waits and nothing moved, end with `[quiet] <what you checked>` and send nothing else.';
+export const AGENT_MORNING_PROMPT = 'Morning brief: at most three short lines, in the user\'s language. "For you": start with overdue items, deadlines today, decisions and blockers. '
+  + '"Moved": what changed since yesterday on your desk and in projects named in your instructions or by the user (pull requests, threads, CI), from `boite threads` and your desk. "I suggest": one action. '
+  + 'Check what you name. If nothing waits and nothing moved, reply with only `[quiet] <what you checked>`.';
 /**
  * How a mochi marks something useful it found by itself, unasked: the first
  * line of its message opens with this, then what it found. The core reads it
@@ -275,6 +276,10 @@ export interface AgentSelection {
   effort: string | null;
   permissionMode: PermissionMode;
 }
+export function sameAgentSelection(a: AgentSelection, b: AgentSelection): boolean {
+  return a.providerId === b.providerId && a.accountId === b.accountId && a.model === b.model
+    && (a.effort ?? null) === (b.effort ?? null) && a.permissionMode === b.permissionMode;
+}
 export interface AgentProfile extends AgentRecord {
   name: string;
   domain: string;
@@ -283,11 +288,7 @@ export interface AgentProfile extends AgentRecord {
   selection: AgentSelection;
   /** Paused: no wakes, the user can still write to it. Archived: its thread is read-only. */
   status: 'active' | 'paused' | 'archived';
-  /**
-   * Projects the owner entrusted to this agent. It reads their threads, starts,
-   * steers, archives, moves and stops them, answers their questions, and is
-   * woken when one it runs ends, fails, asks, waits on a permission or stalls.
-   */
+  /** Legacy input only. Scope comes from the task, subscriptions from the desk. */
   projectIds?: string[];
   /**
    * A bot Boite ships rather than one the owner wrote. `contacts` is the
@@ -337,9 +338,8 @@ export interface AgentMoveResult {
   machine: string;
   /** The bot's new thread on the target. */
   threadId: string;
-  /** Its projects as the target holds them: local ids, or `<core-id>/<project-id>` for another machine's. */
+  /** Empty on current cores. Kept for older move receipts. */
   projectIds: string[];
-  /** Those of the machine it left: they work while that machine keeps `groupBots` on. */
   groupProjects: string[];
 }
 /**
@@ -414,6 +414,8 @@ export interface AgentMovePreview {
   left: {
     triggers: number; mailboxes: number; connectors: number; decisions: number; threads: number; grants: number; picture: boolean; merged: string[]; messages: number;
     workFolder?: WorkFolderCount & { path: string }; checks?: string[];
+    /** Its remote accesses, removed with their tokens; absent from an older core. */
+    remote?: number;
   };
   /** Why the brain cannot go as it is, naming the file, or null: a file or the whole past the caps, a link, a name the target cannot write. */
   problem: string | null;
@@ -448,13 +450,13 @@ export interface AgentMergeCandidate {
  * What refuses a merge as checked, before anything is written: a rights list
  * past `AGENT_RIGHTS_LINES_MAX` lines, more notebooks than a mochi keeps,
  * more skills than its context lists, more routines, triggers, mailboxes or
- * projects than a mochi holds, or brain rules (AGENTS.md) past what a turn
- * reads even once each one's rules went to its notebook (`rules`, which an
- * older core also sends for rules that a newer one moves to the notebooks).
+ * remote accesses than a mochi holds, or brain rules (AGENTS.md) past what
+ * a turn reads even once each one's rules went to its notebook. Older cores
+ * can also report a project limit or count rules now moved to notebooks.
  */
 export type AgentMergeProblem =
   | { kind: 'rights'; list: 'alone' | 'ask' | 'never'; lines: number; max: number }
-  | { kind: 'notebooks' | 'skills' | 'routines' | 'triggers' | 'mailboxes' | 'projects'; count: number; max: number }
+  | { kind: 'notebooks' | 'skills' | 'routines' | 'triggers' | 'mailboxes' | 'remote' | 'projects'; count: number; max: number }
   | { kind: 'rules'; characters: number; max: number };
 /** The merge of the checked mochis, as it would go now. */
 export interface AgentMergePlan {
@@ -464,6 +466,7 @@ export interface AgentMergePlan {
   into: string;
   /** The notebooks of the merged mochi: one per old mochi, named after it, then each one's own, prefixed with its name where two share one. */
   notebooks: { name: string; from: string; characters: number }[];
+  /** Always zero on cores without project assignments. */
   projects: number;
   routines: number;
   /** Triggers that follow, each with its address and secret unchanged. */
@@ -598,6 +601,8 @@ export interface AgentsSnapshot {
   triggers?: AgentTrigger[];
   /** Absent when connected to a core predating Mail triggers. */
   mailboxes?: AgentMailbox[];
+  /** Absent when connected to a core predating Remote access. A mochi reads its own, its notify URLs cut to their origin. */
+  remoteAccesses?: AgentRemoteAccess[];
   status: AgentStatus[];
   /** Every agent's desk, open threads first, then the newest settled ones. */
   watches: AgentWatch[];
@@ -615,7 +620,7 @@ export interface AgentsSnapshot {
 export interface AgentBrainRoot { path: string; custom: boolean }
 export type AgentDraft<T extends AgentRecord> = Omit<T, keyof AgentRecord>;
 export type AgentSave<T extends AgentRecord> = { id?: string; expectedRevision?: number; value: AgentDraft<T> };
-export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
+export interface AgentsRpcMethods extends AgentDomainsRpcMethods, AgentRemoteRpcMethods {
   /**
    * `desk` narrows `watches` to one agent's desk, or to none with null: the
    * Agents page asks only the open agent's. Absent: every desk it may read.
@@ -787,11 +792,12 @@ export interface AgentsRpcMethods extends AgentDomainsRpcMethods {
   /**
    * `boite mochi open add`: one item, with a new id, starting OPEN.md when
    * there is none. `waits` says who it waits for; left out, it is in
-   * progress. Only the mochi (its own thread) and the owner write the list.
+   * progress. `due`: a calendar day, YYYY-MM-DD. Only the mochi (its own
+   * thread) and the owner write the list.
    */
-  'agents.open.add': { params: { threadId?: string; agentId?: string; text: string; waits?: 'user' | 'other'; blockedBy?: string; see?: string }; result: { item: AgentOpenItem; path: string; count: number } };
-  /** `boite mochi open update <id>`: what it gives replaces; `waits: null` puts it back in progress, `null` clears `blockedBy` or `see`. */
-  'agents.open.update': { params: { threadId?: string; agentId?: string; id: string; text?: string; waits?: 'user' | 'other' | null; blockedBy?: string | null; see?: string | null }; result: { item: AgentOpenItem; path: string } };
+  'agents.open.add': { params: { threadId?: string; agentId?: string; text: string; waits?: 'user' | 'other'; due?: string; blockedBy?: string; see?: string }; result: { item: AgentOpenItem; path: string; count: number } };
+  /** `boite mochi open update <id>`: what it gives replaces; `waits: null` puts it back in progress, `null` clears `due`, `blockedBy` or `see`. */
+  'agents.open.update': { params: { threadId?: string; agentId?: string; id: string; text?: string; waits?: 'user' | 'other' | null; due?: string | null; blockedBy?: string | null; see?: string | null }; result: { item: AgentOpenItem; path: string } };
   /** `boite mochi open close <id>`: the item leaves the list for `memories-archive.md`, dated, where `agents.memory.recall` finds it. */
   'agents.open.close': { params: { threadId?: string; agentId?: string; id: string; reason?: string }; result: { item: AgentOpenItem; archive: string; count: number } };
   /** The notes of the mochi's last nightly tidies, newest first, and whether the tidy is on. From its own thread, a paired device or the owner. */

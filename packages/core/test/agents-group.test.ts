@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { AgentProfile, AgentSettingAsk, AgentSpawn, CoordinationPeer } from '@boite/contracts';
+import type { AgentProfile, AgentSpawn, CoordinationPeer } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { connect } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
@@ -15,7 +15,7 @@ import { makeAgent, settled } from './agent-fixture.ts';
 import { echoThread, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
-/* A bot of one machine looks after a project another machine of its group entrusted to it. */
+/* A bot of one machine looks after an open project on another machine of its group. */
 
 const cores: TestCore[] = [];
 const restores: (() => unknown)[] = [];
@@ -81,44 +81,46 @@ async function setup(entrusted = true) {
   return { desk, pc, owner, pcOwner, pcId, deskId, notes, accounts, letter, ledger, grant, self, cli, facts, agent: fresh, machine, ref: `${machine}/${letter}` };
 }
 
-test('a mochi sees, drives and hears a thread of a project another machine entrusted to it, until that machine takes its permission back', async () => {
+test('a mochi sees and drives the threads of every open project of another machine of its group, hears the ones it watches, until that machine takes its permission back', async () => {
   const prompts = answering();
   const { desk, pc, pcOwner, pcId, deskId, letter, ledger, self, cli, facts, agent, machine, ref } = await setup();
 
-  // Off by default on the machine that holds the project: the bot is told how to ask for it, and sees nothing there.
+  // Off by default on the machine that holds the projects: that machine refuses, and the bot sees nothing there.
   const closed = await cli(['threads']);
   expect(closed.code).toBe(0);
-  expect(closed.out).toContain(`unavailable: ${pc.core.info().hostname} does not let the mochis of the other machines of its group look after its projects`);
-  expect(closed.out).toContain(`boite settings request groupBots true --machine ${machine} --why`);
   expect(closed.out).not.toContain(letter);
+  expect(await thrown(desk.core.workforce.group.threads({ threadId: self, machine }))).toThrow('does not let the mochis of the other machines of its group look after its projects');
 
   await pcOwner.call('settings.set', { groupBots: true });
   // Invalid targets fail as targets, without contaminating the lease shared by concurrent requests.
   for (const target of ['', 'x'.repeat(129)]) {
     expect(await thrown(desk.core.workforce.group.send({ threadId: self, machine, target, text: 'Invalid target', requestId: `invalid-${target.length}` }))).toThrow('bot.send.target');
   }
+  await desk.core.workforce.group.sync(pcId);
   const listed = await cli(['threads']);
   expect([listed.code, listed.err]).toEqual([0, '']);
-  // The entrusted project's thread, named by its machine; Accounts was not entrusted, so its thread stays out.
-  expect(listed.out.trim().split('\n')).toEqual([`${ref} idle "Letter" project="Notes" machine=${machine}`]);
+  // Every open project there, named by its machine: no attribution, so Accounts is listed too.
+  expect(listed.out).toContain(`${ref} idle "Letter" project="Notes" machine=${machine}`);
+  expect(listed.out).toContain(`${machine}/${ledger} idle "Ledger" project="Accounts" machine=${machine}`);
   expect((await cli(['threads', '--project', `${machine}/notes`])).out.trim()).toBe(`${ref} idle "Letter" project="Notes" machine=${machine}`);
   // The machine part is taken as --machine takes it: a shorter core id prefix names it too.
   expect((await cli(['threads', '--project', `${pcId.slice(0, 6)}/Notes`])).out.trim()).toBe(`${ref} idle "Letter" project="Notes" machine=${machine}`);
   expect((await cli(['thread', 'show', ref])).out).toStartWith(`${ref} idle "Letter"`);
-  expect((await cli(['thread', 'show', `${machine}/${ledger}`])).err).toContain(`${ledger} is not a thread of the projects`);
-  // A rejected send must not leave its provisional watch in later leases.
-  const denied = await cli(['thread', 'send', `${machine}/${ledger}`, 'Outside the grant']);
-  expect(denied.err).toContain(`${ledger} is not a thread of the projects`);
+  expect((await cli(['thread', 'show', `${machine}/${ledger}`])).out).toStartWith(`${machine}/${ledger} idle "Ledger"`);
+  // A thread of a project there that is gone is refused, and leaves no watch in later leases.
+  const denied = await cli(['thread', 'send', `${machine}/thr_gone`, 'Nowhere']);
+  expect(denied.err).toContain('thr_gone');
   await desk.core.workforce.group.sync(pcId);
   expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toEqual([]);
 
   await cli(['thread', 'rename', ref, 'Letter to the bank']);
   expect(pc.core.threads.require(letter).title).toBe('Letter to the bank');
 
-  // Its message reaches the thread as the bot's, and the turn it starts comes back as an event, without polling.
+  // It watches the thread on purpose: its message reaches the thread as the bot's, and the turn it starts comes back as an event, without polling.
+  await desk.core.workforce.group.watch(agent(), machine, letter, true);
   const sent = await cli(['thread', 'send', ref, 'Draft it', '--request-id', 'draft-1']);
   expect([sent.code, sent.err]).toEqual([0, '']);
-  expect(sent.out).toContain('as: the agent of its project');
+  expect(sent.out).toContain('as: a personal mochi');
   await waitFor(() => (prompts.get(letter) ?? []).some(prompt => prompt.includes('Draft it')));
   await waitFor(() => facts().some(fact => fact.text.includes(`Turn done in thread ${ref} on ${pc.core.info().hostname}, titled "Letter to the bank"`)));
   expect(facts().find(fact => fact.text.includes(ref))!.key).toStartWith(`remote:${pcId}:turn:`);
@@ -173,7 +175,7 @@ test('a mochi sees, drives and hears a thread of a project another machine entru
   expect(cut.code).not.toBe(0);
   expect(cut.err).toContain('does not let the mochis of the other machines of its group look after its projects');
   // Its thread stays on the desk as last seen, saying why it cannot be reached.
-  expect((await cli(['threads'])).out).toStartWith(`${ref} idle "Letter to the bank" desk=touched machine=${machine} unreachable="${pc.core.info().hostname} has groupBots off"\nunavailable: `);
+  expect((await cli(['threads'])).out).toContain(`${ref} idle "Letter to the bank" desk=followed machine=${machine} unreachable="${pc.core.info().hostname} has groupBots off"\n`);
   expect(await thrown(pc.core.workforce.groupHost.handle(peer, 'bot.thread', { lease, target: letter }))).toThrow('groupBots is off on this machine');
 }, 30_000);
 
@@ -195,6 +197,8 @@ test('a machine that does not answer is named unreachable, and its events reach 
   }) as typeof deskRequest;
   restores.push(() => { desk.core.coordination.request = deskRequest; });
   await pcOwner.call('settings.set', { groupBots: true });
+  // Only a thread it watches sends its turns back: writing to it alone subscribes to nothing.
+  await desk.core.workforce.group.watch(agent(), machine, letter, true);
   await cli(['thread', 'send', ref, 'Draft it', '--request-id', 'draft-1']);
   const turnFacts = () => facts().filter(fact => fact.key.startsWith(`remote:${pcId}:turn:`));
   await waitFor(() => turnFacts().length === 1);
@@ -246,8 +250,10 @@ test('a machine that does not answer is named unreachable, and its events reach 
 
 test('a machine that stops while its mochi events are on their way leaves no unhandled rejection, which would end its core', async () => {
   answering();
-  const { pc, pcOwner, letter, cli, facts, pcId, ref } = await setup();
+  const { desk, pc, pcOwner, letter, cli, facts, pcId, ref, agent, machine } = await setup();
   await pcOwner.call('settings.set', { groupBots: true });
+  // Only a thread it watches sends its turns back: writing to it alone subscribes to nothing.
+  await desk.core.workforce.group.watch(agent(), machine, letter, true);
   await cli(['thread', 'send', ref, 'Draft it', '--request-id', 'draft-1']);
   await waitFor(() => facts().some(fact => fact.key.startsWith(`remote:${pcId}:turn:`)));
   const unhandled: unknown[] = [];
@@ -271,42 +277,16 @@ test('a machine that stops while its mochi events are on their way leaves no unh
   expect(unhandled).toEqual([]);
 });
 
-test('a setting card offers the projects of the other machines by machine, and the owner applying it entrusts one', async () => {
+test('a historic attribution on a mochi grants nothing and reaches no lease: that machine reads its own open projects', async () => {
   answering();
-  const { desk, owner, pc, pcOwner, pcId, deskId, notes, accounts, letter, grant, self, cli, agent, machine } = await setup(false);
+  // Ada was saved with the old `projectIds` naming Notes alone.
+  const { desk, pc, pcOwner, pcId, deskId, letter, ledger, self, agent, machine } = await setup(true);
   await pcOwner.call('settings.set', { groupBots: true });
-  // A sync already on its way when the card reads the names: the read waits for it rather than reading none.
-  const real = desk.core.coordination.request.bind(desk.core.coordination);
-  let slow = true;
-  desk.core.coordination.request = (async (to: CoordinationPeer, operation: string, payload: unknown) => {
-    if (slow && operation === 'bot.lease') { slow = false; await Bun.sleep(300); }
-    return real(to, operation as never, payload);
-  }) as typeof real;
-  restores.push(() => { desk.core.coordination.request = real; });
-  void desk.core.workforce.group.sync(pcId).catch(() => undefined);
-  const read = await cli(['settings', 'bot', 'projects']);
-  expect([read.code, read.err]).toEqual([0, '']);
-  expect(read.out).toContain(`${machine}/Notes (${grant})`);
-  expect(read.out).toContain(`${machine}/Accounts (${pcId}/${accounts.id})`);
-
-  const asked = await cli(['settings', 'bot', 'request', 'projects', `+${machine}/Notes`, '--why', 'Look after the letters', '--json']);
-  expect(asked.err).toBe('');
-  const card = JSON.parse(asked.out) as { questionId: string; setting: AgentSettingAsk };
-  expect(card.setting.value).toEqual([grant]);
-  expect(card.setting.labels).toEqual({ [grant]: `${machine}/Notes` });
-  await owner.call('agents.settings.apply', { threadId: self, questionId: card.questionId });
-  await waitFor(() => agent().projectIds?.includes(grant) === true);
-  // pc hears the grant now, not at the bot's first request.
-  await waitFor(() => pc.core.workforce.groupHost.leases(deskId)[agent().id]?.projectIds.includes(notes.id) === true);
-
-  // A project of a machine outside the group cannot be entrusted.
-  const current = agent();
-  expect(await thrown(owner.call('agents.profile.save', { id: current.id, expectedRevision: current.revision, value: { ...current, projectIds: ['core_elsewhere/prj_x'] } }))).toThrow();
-
-  // Taking back its last project of pc empties the lease there, and pc stops answering for that bot at once.
-  await owner.call('agents.profile.save', { id: current.id, expectedRevision: current.revision, value: { ...current, projectIds: [] } });
-  await waitFor(() => pc.core.workforce.groupHost.leases(deskId)[agent().id] === undefined);
-  expect((await cli(['threads'])).out).not.toContain(letter);
+  await desk.core.workforce.group.sync(pcId);
+  const lease = pc.core.workforce.groupHost.leases(deskId)[agent().id]!;
+  expect([lease.projectIds, lease.all]).toEqual([[], true]);
+  // Accounts, which the old attribution left out, is listed as Notes is.
+  expect((await desk.core.workforce.group.threads({ threadId: self, machine })).map(row => row.id)).toEqual(expect.arrayContaining([letter, ledger]));
 }, 30_000);
 
 test('the machine holding the projects decides: its own switch, members of its group only, open projects only', async () => {
@@ -320,6 +300,9 @@ test('the machine holding the projects decides: its own switch, members of its g
   await pcOwner.call('settings.set', { groupBots: true });
   expect(await thrown(host.handle({ ...peer, coreId: 'core_stranger' }, 'bot.threads', { lease }))).toThrow('only a machine of this core\'s group');
   expect((await host.handle(peer, 'bot.threads', { lease }) as { id: string }[]).map(row => row.id).sort()).toEqual([letter, ledger].sort());
+  // A legacy sender names individual projects and expects the answer through its watched list.
+  await host.handle(peer, 'bot.send', { lease, target: letter, text: 'Report back', id: 'legacy-send' });
+  expect(host.leases(deskId)[lease.agentId]?.watched).toContain(letter);
   // An archived project leaves every lease, and the list of projects a bot may be entrusted.
   await pcOwner.call('projects.archive', { projectId: accounts.id, archived: true });
   expect(host.scope(lease)).toEqual([notes.id]);
@@ -330,14 +313,13 @@ test('the machine holding the projects decides: its own switch, members of its g
   expect(offered.projects.map(project => project.name)).not.toContain('Accounts');
 }, 30_000);
 
-test('a mochi starts a thread in a project another machine entrusted to it, and hears its first answer once, on its desk', async () => {
+test('a mochi starts a thread in an open project of another machine of its group, and hears its first answer once, on its desk', async () => {
   const prompts = answering();
   const { desk, pc, pcOwner, pcId, deskId, notes, self, cli, facts, agent, machine } = await setup();
   await pcOwner.call('settings.set', { groupBots: true });
   // Its context block tells it how, so it never refuses to start one there.
   const told = desk.core.workforce.projects.instructions(agent());
-  expect(told).toContain('Projects of other machines of the group entrusted to you: ');
-  expect(told).toContain('`boite thread new <machine>/<project> <brief>` starts a thread there');
+  expect(told).toContain('`boite thread new <machine>/<project> <brief>`');
   expect(told).not.toContain('cannot start threads');
   const started = await cli(['thread', 'new', `${machine}/Notes`, 'Sort the letters', '--title', 'Sort', '--request-id', 'sort-1']);
   expect([started.code, started.err]).toEqual([0, '']);
@@ -410,7 +392,7 @@ test('a mochi starting in an entrusted remote project honors explicit model, eff
   expect(pc.core.journal.listThreads()).toHaveLength(before + 1);
 }, 30_000);
 
-test('a mochi starts no thread on a machine whose groupBots is off, nor in a project of it not entrusted to the mochi', async () => {
+test('a mochi starts no thread on a machine whose groupBots is off, nor in an archived or drafts project there', async () => {
   answering();
   const { desk, pc, pcOwner, deskId, notes, accounts, cli, agent, machine } = await setup();
   const off = await cli(['thread', 'new', `${machine}/Notes`, 'Sort the letters', '--request-id', 'sort-1']);
@@ -420,15 +402,18 @@ test('a mochi starts no thread on a machine whose groupBots is off, nor in a pro
   expect(pc.core.journal.listThreads().filter(t => t.projectId === notes.id).map(t => t.title)).toEqual(['Letter']);
 
   await pcOwner.call('settings.set', { groupBots: true });
-  // A project of that machine not entrusted to it: the refusal names the ones it may use there.
+  // An archived project there: the refusal names the open ones it may use.
+  await pcOwner.call('projects.archive', { projectId: accounts.id, archived: true });
   const outside = await cli(['thread', 'new', 'Accounts', 'Pay the bills', '--machine', machine]);
   expect(outside.code).not.toBe(0);
-  expect(outside.err).toContain(`Accounts is not a project of ${pc.core.info().hostname} entrusted to ${agent().name}; there it may start threads in ${machine}/Notes, and here in any project`);
+  expect(outside.err).toContain(`Accounts is not an open project of ${pc.core.info().hostname}; there it may start threads in`);
+  expect(outside.err).toContain(`${machine}/Notes`);
+  expect(outside.err).not.toContain(`${machine}/Accounts`);
   // That machine checks on its own too, whatever the bot's machine sent.
   const peer = pc.core.group.peers().find(member => member.coreId === deskId)! as CoordinationPeer;
   const lease = pc.core.workforce.groupHost.leases(deskId)[agent().id]!;
   expect(await thrown(pc.core.workforce.groupHost.handle(peer, 'bot.start', { lease, project: accounts.id, prompt: 'Pay the bills', title: 'Pay', worktree: false, requestId: 'pay-1', agent: { providerId: 'echo', permissionMode: 'default' } })))
-    .toThrow(`bot.start.project: ${accounts.id} is not a project entrusted to ${agent().name} here; its projects here are Notes`);
+    .toThrow(`bot.start.project: ${accounts.id} is not an open project available to`);
   expect(pc.core.journal.listThreads().filter(t => t.projectId === accounts.id).map(t => t.title)).toEqual(['Ledger']);
 
   // --machine with the project's name there starts it.
@@ -491,6 +476,9 @@ test('a thread a mochi started on another machine whose answer was lost comes ba
   const { desk, pc, pcOwner, pcId, deskId, cli, facts, agent, machine } = await setup();
   await pcOwner.call('settings.set', { groupBots: true });
   await desk.core.workforce.group.sync(pcId);
+  // Also lose the initial row so only the lease can recover the start in this scenario.
+  const forward = pc.core.coordination.request.bind(pc.core.coordination);
+  pc.core.coordination.request = async (peer, op, payload) => op === 'bot.event' ? { ok: true } : forward(peer, op, payload);
   // That machine starts the thread, then its answer is lost on the way back.
   const request = desk.core.coordination.request.bind(desk.core.coordination);
   desk.core.coordination.request = async (peer, op, payload) => {
@@ -504,6 +492,7 @@ test('a thread a mochi started on another machine whose answer was lost comes ba
   const id = pc.core.journal.listThreads().find(t => t.title === 'Sort')!.id;
   expect(desk.core.workforce.group.desk(agent())).toEqual([]);
 
+  pc.core.coordination.request = forward;
   // A lease sync that does not list it keeps it watched there, and the desk takes it back.
   await desk.core.workforce.group.sync(pcId);
   expect(pc.core.workforce.groupHost.leases(deskId)[agent().id]!.watched).toContain(id);
@@ -628,23 +617,3 @@ test('a machine rejoining the group exchanges the mochis that changed while it w
   await waitFor(() => roster().includes(bob.threadId), 8_000);
   expect(pc.core.workforce.roster.remote()).toHaveLength(1);
 }, 25_000);
-
-test('a renamed project reaches the other machine without saving the mochi again', async () => {
-  answering();
-  const { desk, pc, pcOwner, pcId, notes, accounts, machine, agent } = await setup();
-  await pcOwner.call('settings.set', { groupBots: true });
-  const bob = await makeAgent(pc, pcOwner, { name: 'Bob', projectIds: [accounts.id] });
-  const roster = () => desk.core.workforce.roster.text(agent());
-  const other = () => pc.core.workforce.roster.text(bob.agent);
-  await waitFor(() => roster().includes('Projects: Accounts.') && other().includes(`Projects: ${machine}/Notes.`), 10_000);
-  // Only the rename can push the new name once the initial exchanges have settled.
-  await Bun.sleep(2_500);
-  await pcOwner.call('projects.rename', { projectId: accounts.id, name: 'Memo' });
-  await waitFor(() => roster().includes('Projects: Memo.'), 8_000);
-  expect(roster()).not.toContain('Projects: Accounts.');
-  // Ada's project is on another machine. Its new name comes in the next lease answer.
-  await pcOwner.call('projects.rename', { projectId: notes.id, name: 'Diary' });
-  await desk.core.workforce.group.sync(pcId);
-  await waitFor(() => other().includes(`Projects: ${machine}/Diary.`), 8_000);
-  expect(other()).not.toContain(`Projects: ${machine}/Notes.`);
-}, 35_000);

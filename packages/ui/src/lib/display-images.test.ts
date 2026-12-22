@@ -116,3 +116,41 @@ test('a copy comes as a file route address at the machine it was asked of, by si
     images.clear();
   }
 });
+
+test('an original picture without data or a ticket is unavailable', async () => {
+  const call = vi.fn(async (): Promise<{ data: string; url?: string }> => ({ data: '', url: '' })).mockResolvedValueOnce({ data: '' });
+  const images = new DisplayImages({ client: { call } } as unknown as StoreContext);
+  await expect(images.original('t', 'm', 0, 'image/png')).rejects.toThrow();
+  await expect(images.original('t', 'm', 1, 'image/png')).rejects.toThrow();
+  await expect(images.original('t', 'm', 2, 'video/mp4')).rejects.toThrow('This media could not be previewed');
+});
+
+test('artifact preview reads are cached per preview size and re-fetched after forgetArtifactPreview', async () => {
+  let ticket = 0;
+  const call = vi.fn(async () => ({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: `/file/t-${++ticket}` }));
+  const images = new DisplayImages({ client: { call }, store: { endpointUrl: 'http://core.test:7777' } } as unknown as StoreContext);
+  try {
+    const first = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
+    const cached = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
+    const wider = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 1536);
+    expect(first).toEqual({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: 'http://core.test:7777/file/t-1' });
+    expect(cached).toEqual(first);
+    expect(wider).toEqual({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: 'http://core.test:7777/file/t-2' });
+    expect(call).toHaveBeenCalledTimes(2);
+    images.forgetArtifactPreview('t-1', 'm-1', 'a-1', 704);
+    const refreshed = await images.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
+    expect(refreshed).toEqual({ name: 'shot.png', mimeType: 'image/png', bytes: 512, url: 'http://core.test:7777/file/t-3' });
+    expect(call).toHaveBeenCalledTimes(3);
+    window.__TAURI_INTERNALS__ = {} as never;
+    try {
+      const store = { endpointUrl: `http://core.test:7777/group/relay/${'a'.repeat(64)}` };
+      const relay = new DisplayImages({ client: { call }, store } as unknown as StoreContext);
+      try {
+        await relay.loadArtifactPreview('t-1', 'm-1', 'a-1', 704);
+        expect(call).toHaveBeenLastCalledWith('artifacts.read', expect.objectContaining({ ticket: false }));
+      } finally { relay.clear(); }
+    } finally { delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__; }
+  } finally {
+    images.clear();
+  }
+});

@@ -241,3 +241,10 @@ test('progress for a new child turn reaches the team row when its read completes
     expect(store.delegation!.agents.find(agent => agent.thread.id === threadId)!.thread.progress).toEqual(progress);
   } finally { spy.mockRestore(); fixture.close(); }
 });
+
+test('the delegation view has no global model override', async () => {
+  const fixture = await team();
+  try {
+    expect(fixture.store.delegation).not.toHaveProperty('defaultRoute');
+  } finally { fixture.close(); }
+});

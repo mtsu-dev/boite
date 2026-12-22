@@ -204,6 +204,11 @@ export class SharedAccess {
     const {compute: _compute, ...binding} = record;
     this.core.journal.setSetting(`shared-publication:${messageId}`, {threadId, binding, files});
   }
+  /** One synchronous projection shares the thread check. Each copy keeps its own scope, without issuing an audited permit. */
+  publicationPreviews(threadId: string): (messageId: string) => boolean {
+    const restricted = this.#protected(threadId);
+    return messageId => !restricted && this.core.journal.getSetting(`shared-publication:${messageId}`) === undefined;
+  }
   /** Published copies retain their original host scope even after a restart. Unknown pre-policy copies fail closed. */
   publication(threadId: string, messageId: string): SharedFilePermit | undefined {
     const value = this.core.journal.getSetting(`shared-publication:${messageId}`) as Publication | null;

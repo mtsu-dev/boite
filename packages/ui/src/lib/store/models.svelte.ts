@@ -1,5 +1,5 @@
 import { nativeModelId, resolveModelSelection, tierOf, type ModelFavorites, type ModelInfo, type ProviderId, type ProviderSummary } from '@boite/contracts';
-import { BUILT_IN_MODELS, DEFAULT_MODEL_NAMES, INITIAL_MODEL_DEFAULTS, writeModelDefaults, defaultEffortFor, resolveModelDefault, fallbackModelDefault, type ModelDefault, type ModelDefaults } from '../model-defaults';
+import { BUILT_IN_MODELS, DEFAULT_MODEL_NAMES, INITIAL_MODEL_DEFAULTS, resolveModelDefault, fallbackModelDefault } from '../model-defaults';
 import { isNamedModel } from '../model-order';
 import { connected } from '../provider-setup';
 import { modelFavorites, resolveFavorites, type FavoritesTarget, type ResolvedFavorite } from '../model-favorites.svelte';
@@ -12,6 +12,8 @@ import { SvelteMap } from 'svelte/reactivity';
 import { sameJson } from './same-json';
 import { proxyRevision } from './proxy-revision';
 import { agentListsModels } from '../agent-listed';
+import { droppedFailure, wasDropped } from '../rpc-error';
+import { validateProbe, type ProbeRequest } from './probe-request';
 
 /**
  * Every model a probe listed on any machine of this client, keyed by provider
@@ -53,18 +55,12 @@ function droppedBy(scope: string, key: string): boolean {
   return scope.startsWith('p:') ? key.startsWith(`${id}::`) : key.endsWith(`::${id}`);
 }
 
-/**
- * What the composer runs on: the remembered choice, the per-provider model
- * defaults, the favorites, and what each agent answered `providers.probe` with.
- */
-
-/** A model read in flight, with the drops it was asked under (`epochOf`). */
 /** A scale drawn over a list that names none (`Models.#lent`), and whether the copy showed it. */
 interface LentScale { effort: NonNullable<ModelInfo['effort']>; kept: boolean }
-interface ProbeRequest { request: Promise<void>; reportFailure: boolean; epoch: string; error?: unknown }
+
+/** The composer's model defaults, favorites, choices and per-account catalogs. */
 export class Models {
   prefs = $state<ComposerPrefs>(defaultPrefs());
-  modelDefaults = $state<ModelDefaults>({});
   draftChoice = $state<Choice | null>(null);
   /** The shared favorites as this machine offers them (`lib/model-favorites.svelte.ts`). */
   favorites = $derived.by((): ResolvedFavorite[] => resolveFavorites(modelFavorites.current.items, this.ctx.store));
@@ -456,7 +452,7 @@ export class Models {
     const models = this.ctx.store.modelsOf(choice.providerId, choice.accountId);
     const offered = this.#resolve(choice.providerId, models, choice.model, choice.effort)?.model;
     if (offered) return offered;
-    const preferred = this.#configured(choice.providerId, choice.accountId) ?? INITIAL_MODEL_DEFAULTS[choice.providerId];
+    const preferred = INITIAL_MODEL_DEFAULTS[choice.providerId];
     // Display the configured target before probing, with the built-in effort
     // scale when it is the built-in model. It never joins modelsOf's selectable list.
     if (!choice.model) return null;
@@ -483,16 +479,6 @@ export class Models {
   resolvedChoice(choice: Choice): Choice {
     const selected = this.#resolve(choice.providerId, this.modelsOf(choice.providerId, choice.accountId), choice.model, choice.effort);
     return selected ? { ...choice, model: selected.model.id, effort: selected.effort } : choice;
-  }
-
-  /** The configured default, under the id this account's catalog lists it as. */
-  #configured(providerId: string, accountId?: string | null): ModelDefault | undefined {
-    const configured = this.modelDefaults[providerId];
-    if (!configured || !accountId) return configured;
-    const selected = this.#resolve(providerId, this.modelsOf(providerId, accountId), configured.model, configured.effort);
-    if (!selected) return configured;
-    const effort = selected.model.effort ? defaultEffortFor(selected.model, selected.effort, selected.alias?.effort) : selected.effort;
-    return { model: selected.model.id, effort };
   }
 
   /**
@@ -532,10 +518,7 @@ export class Models {
     return pending.request;
   }
 
-  /**
-   * The core already listed this model for this account: a pick can land at
-   * once, and a refresh running behind it keeps that list until it answers.
-   */
+  /** A model the core listed on this connection can be picked during a background refresh. */
   catalogHas(providerId: ProviderId, accountId: string, model: string): boolean {
     const key = probeKey(providerId, accountId);
     return this.confirmed.has(key) && resolveModelSelection(this.probedModels[key] ?? [], model) !== undefined;
@@ -559,30 +542,23 @@ export class Models {
     return accountId !== null && !this.probedModels[probeKey(providerId, accountId)] && this.isProbing(providerId, accountId);
   }
 
-  /**
-   * Ask the agent what it can run. Reopening after five minutes forces a fresh
-   * catalog; cached rows stay visible while it reads, including after a failure.
-   * `look` is the user opening the picker: before five minutes it still asks
-   * the core, which answers from its cache and reads again behind the answer
-   * only when the agent was updated or reconfigured outside Boite; the new list
-   * then arrives as `providers.probed`.
-   */
+  /** Reopening a stale picker asks for background revalidation. Only a manual refresh forces discovery. */
   probeModels(providerId: ProviderId, accountId: string, refresh = false, options: { validate?: boolean; model?: string; look?: boolean } = {}): Promise<void> {
     const client = this.ctx.client;
     const key = probeKey(providerId, accountId);
     // A request the core dropped this list under is refused there: a look since asks again rather than join it.
     const existing = this.probeRequests.get(key);
-    if (existing && existing.epoch === this.epochOf(providerId, accountId)) {
-      // A refresh can join automatic discovery while its agent is still answering.
+    // A manual refresh can join cold discovery, but a warm look may answer before the agent does.
+    if (existing && existing.epoch === this.epochOf(providerId, accountId) && !(refresh && existing.mayReturnCache)) {
       if (refresh) existing.reportFailure = true;
-      return options.validate ? existing.request.then(() => { if (existing.error !== undefined) throw existing.error; }) : existing.request;
+      return options.validate ? validateProbe(existing) : existing.request;
     }
     const attempted = this.probeAttempts.has(key);
     const stale = attempted && Date.now() - (this.probeTimes.get(key) ?? 0) >= MODEL_CATALOG_MAX_AGE_MS;
     if (!client) return Promise.resolve();
     // Discovery from a composer drawn before hello (the saved copy's agents) would only fail: the connection asks
     // nothing until it is ready, and the composer asks again when hello brings the machine's own providers.
-    if (!refresh && !options.validate && !options.look && client.state !== 'ready') return Promise.resolve();
+    if (!refresh && !options.validate && client.state !== 'ready') return Promise.resolve();
     if (!refresh && attempted && !stale && !(options.validate && !this.confirmed.has(key))) {
       if (options.look) this.lookModels(providerId, accountId);
       return Promise.resolve();
@@ -591,27 +567,42 @@ export class Models {
     if (!refresh && (account?.status === 'unauthenticated' || account?.status === 'error')) return Promise.resolve();
     this.probeAttempts.add(key);
     this.probeTimes.set(key, Date.now());
-    // A list cached on this device is refreshed on its first look; the saved copy's is not: the machine answers with
-    // its own catalog, and a forced read would drop the one the agent holds (ACP) for a general list without its scales.
-    const force = refresh || (!options.validate && (stale || (!attempted && this.probedModels[key] !== undefined && !this.keeps(key))));
+    const revalidate = stale && !options.validate && !refresh;
     const epoch = this.epochOf(providerId, accountId);
     if (!this.probingModels.includes(key)) this.probingModels = [...this.probingModels, key];
-    const pending: ProbeRequest = { request: Promise.resolve(), reportFailure: refresh, epoch };
+    const pending: ProbeRequest = {
+      request: Promise.resolve(), reportFailure: refresh, epoch,
+      mayReturnCache: !refresh && (revalidate || this.probedModels[key] !== undefined)
+    };
     pending.request = (async () => {
       try {
-        const { models } = await client.call('providers.probe', { providerId, accountId, ...(force ? { refresh: true } : {}), ...(options.model ? { model: options.model } : {}) });
-        if (client !== this.ctx.client || epoch !== this.epochOf(providerId, accountId)) return;
-        this.takeProbed(key, models, options.model);
+        const before = this.probedModels[key];
+        const current = () => client === this.ctx.client && epoch === this.epochOf(providerId, accountId) && this.probeRequests.get(key) === pending;
+        let model = options.model;
+        let { models } = await client.call('providers.probe', {
+          providerId, accountId, ...(refresh ? { refresh } : {}), ...(revalidate ? { revalidate } : {}),
+          ...(model ? { model } : {})
+        });
+        if (!current()) return;
+        // Discovery publishes and confirms its list before it answers. A core-only cache or a list read back here does not.
+        const published = this.probedModels[key] !== before && this.confirmed.has(key);
+        if (!refresh && pending.reportFailure && !published) {
+          model = undefined;
+          ({ models } = await client.call('providers.probe', { providerId, accountId, refresh: true }));
+          if (!current()) return;
+        } else if (!refresh && !model && published) return;
+        this.takeProbed(key, models, model);
         this.confirmed.add(key);
         this.saveModels();
       } catch (error) {
         pending.error = error;
-        if (client !== this.ctx.client) return;
+        // The disconnect released this read before its loss lands here: one the user asked for still says why it stopped.
+        const dropped = wasDropped(error);
+        if (client !== this.ctx.client || (!dropped && this.probeRequests.get(key) !== pending)) return;
         // The account or the descriptors changed while the agent answered: the
         // core refused a stale list, and the next look asks again.
-        if (epoch !== this.epochOf(providerId, accountId)) {
-          // Unless a look since asked again and holds the attempt.
-          if (this.probeRequests.get(key) === pending) this.probeAttempts.delete(key);
+        if (!dropped && epoch !== this.epochOf(providerId, accountId)) {
+          this.probeAttempts.delete(key);
         }
         else if (pending.reportFailure) this.ctx.fail(error);
         // Discovery also runs when the composer mounts, before any user action.
@@ -625,8 +616,9 @@ export class Models {
         }
       }
     })();
+    if (existing?.epoch === epoch) existing.replace?.(pending);
     this.probeRequests.set(key, pending);
-    return options.validate ? pending.request.then(() => { if (pending.error !== undefined) throw pending.error; }) : pending.request;
+    return options.validate ? validateProbe(pending) : pending.request;
   }
 
   /**
@@ -639,28 +631,28 @@ export class Models {
   lookModels(providerId: ProviderId, accountId: string): void {
     const client = this.ctx.client;
     const key = probeKey(providerId, accountId);
-    if (!client || !this.confirmed.has(key) || this.probeRequests.has(key)) return;
+    if (client?.state !== 'ready' || !this.confirmed.has(key) || this.probeRequests.has(key)) return;
     // As for a probe, an account signed out or failing starts no agent.
     const status = this.ctx.store.accountOf(accountId)?.status;
     if (status === 'unauthenticated' || status === 'error') return;
     // A newer list follows as `providers.probed`; an older core answers it here alone.
     const epoch = this.epochOf(providerId, accountId);
+    const before = this.probedModels[key];
     void client.call('providers.probe', { providerId, accountId }).then(({ models }) => {
-      if (client === this.ctx.client && epoch === this.epochOf(providerId, accountId)) this.takeProbed(key, models);
+      if (client === this.ctx.client && epoch === this.epochOf(providerId, accountId)
+        && this.probedModels[key] === before && !this.probeRequests.has(key)) this.takeProbed(key, models);
     }).catch(() => undefined);
   }
 
   defaultModelOf(provider: ProviderSummary, accountId?: string): string | null {
     const models = accountId ? this.ctx.store.modelsOf(provider.id, accountId) : provider.models;
-    const configured = this.#configured(provider.id, accountId);
-    if (configured) return configured.model;
     // The built-in default is a preference: once the account's own catalog is
     // read and does not list it, the catalog decides.
     if (accountId && this.probedModels[probeKey(provider.id, accountId)]) {
       const fallback = fallbackModelDefault(provider.id, models);
       if (fallback) return fallback.model;
     }
-    return INITIAL_MODEL_DEFAULTS[provider.id]?.model ?? resolveModelDefault(provider.id, models, this.modelDefaults)?.model ?? null;
+    return INITIAL_MODEL_DEFAULTS[provider.id]?.model ?? resolveModelDefault(provider.id, models)?.model ?? null;
   }
 
   /** Replace old agent-selected aliases for the next prompt, preserving named choices. */
@@ -677,24 +669,13 @@ export class Models {
   defaultEffortOf(providerId: string, accountId: string, model: string | null): string | null {
     const s = this.ctx.store;
     const offered = s.modelsOf(providerId, accountId);
-    const own = this.#configured(providerId, accountId);
     const selected = this.#resolve(providerId, offered, model);
     if (selected?.effort) return selected.effort;
-    const configured = own ?? INITIAL_MODEL_DEFAULTS[providerId];
+    const configured = INITIAL_MODEL_DEFAULTS[providerId];
     if (configured?.model === model && (!offered.some((entry) => entry.id === model) ||
       (s.providerOf(providerId)?.protocol === 'claude-sdk' && !this.probedModels[probeKey(providerId, accountId)]))) return configured.effort;
-    const preferred = own
-      ? resolveModelDefault(providerId, offered, { ...this.modelDefaults, [providerId]: own }) : fallbackModelDefault(providerId, offered);
+    const preferred = fallbackModelDefault(providerId, offered);
     return preferred?.model === model ? preferred.effort : selected?.model.effort?.default ?? null;
-  }
-
-  setModelDefault(providerId: string, accountId: string, model: string, effort: string | null): void {
-    const selected = this.#resolve(providerId, this.modelsOf(providerId, accountId), model, effort);
-    if (!selected || !isNamedModel(selected.model)) return;
-    const offered = selected.model;
-    const validEffort = defaultEffortFor(offered, selected.effort, selected.alias?.effort);
-    this.modelDefaults = { ...this.modelDefaults, [providerId]: { model: offered.id, effort: validEffort } };
-    writeModelDefaults(this.modelDefaults);
   }
 
   /**
@@ -720,6 +701,9 @@ export class Models {
     // The remembered account while it can run, else one that can, else any to sign in again.
     const account = s.usableAccountOf(provider.id, this.prefs.accountId) ?? s.accountsOf(provider.id)[0];
     if (!account) return null;
+    if (provider.id === this.prefs.providerId && account.id === this.prefs.accountId && this.prefs.model && isNamedModel({ id: this.prefs.model, name: this.prefs.model })) {
+      return this.#offered({ ...this.prefs, providerId: provider.id, accountId: account.id, model: this.prefs.model });
+    }
     const model = s.defaultModelOf(provider, account.id);
     const effort = s.defaultEffortOf(provider.id, account.id, model);
     return {
@@ -787,7 +771,7 @@ export class Models {
     // A choice saved under a vendor's route is that same model under the id the catalog lists.
     const selected = this.#resolve(choice.providerId, catalog ?? this.modelsOf(choice.providerId, choice.accountId), choice.model, choice.effort);
     if (selected && selected.model.id !== choice.model) return { ...choice, model: selected.model.id, effort: selected.effort };
-    if (this.modelDefaults[choice.providerId] || choice.model !== INITIAL_MODEL_DEFAULTS[choice.providerId]?.model) return choice;
+    if (choice.model !== INITIAL_MODEL_DEFAULTS[choice.providerId]?.model) return choice;
     const offered = catalog ?? this.probedModels[probeKey(choice.providerId, choice.accountId)];
     if (!offered || offered.some((model) => model.id === choice.model)) return choice;
     const fallback = fallbackModelDefault(choice.providerId, offered);
@@ -810,25 +794,27 @@ export class Models {
       if (!client) return null;
       const epoch = this.epochOf(choice.providerId, choice.accountId);
       const unchanged = () => client === this.ctx.client && epoch === this.epochOf(choice.providerId, choice.accountId);
+      // A Send the lost link stops says so, whether the reply or its loss came first.
+      const stopped = (error: unknown = droppedFailure('connection closed')) => {
+        if (!options.background && client === this.ctx.client && (unchanged() || client.state !== 'ready')) this.ctx.fail(error);
+        return null;
+      };
       try {
         // Join the composer's discovery request; typing and Send must not
         // launch a second catalog read while the first one is pending.
         await this.probeModels(choice.providerId, choice.accountId, false, { validate: true,
           ...(provider.protocol === 'acp' && choice.effort !== null ? { model: choice.model } : {}) });
-        if (!unchanged()) return null;
+        if (!unchanged()) return stopped();
         if (provider.protocol === 'acp' && choice.effort !== null) {
           await s.probeModelEffort(choice.providerId, choice.accountId, choice.model);
-          if (!unchanged()) return null;
+          if (!unchanged()) return stopped();
         }
-
       } catch (error) {
-        const current = unchanged();
         // An effort probe can fail for a model the catalog already lists. The
         // draft still starts. Any other probe failure still stops it.
         const known = this.#resolve(provider.id, s.modelsOf(provider.id, choice.accountId), choice.model);
-        if (current && provider.protocol === 'acp' && choice.effort !== null && known) return this.resolvedChoice(choice);
-        if (current && !options.background) this.ctx.fail(error);
-        return null;
+        if (unchanged() && provider.protocol === 'acp' && choice.effort !== null && known) return this.resolvedChoice(choice);
+        return stopped(error);
       }
     }
     const offered = s.modelsOf(provider.id, choice.accountId);

@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { subscriptionProxyName, type ModelFamily, type ModelInfo, type ProviderDescriptor, type SubscriptionProxy } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { OPENCODE_V2 } from '../providers/opencode.ts';
@@ -91,8 +94,10 @@ function openCodeGatewayModels(core: Core): GatewayModel[] {
  * (the denial of OpenCode's own subagents) is kept. A custom provider lists
  * only the models its configuration names, hence the stored catalog. The key
  * goes by environment, where the provider block tells OpenCode to look.
+ * `accountEnv`, the account's environment without the gateway, says where its
+ * OpenCode reads its configuration, for a catalog too large to go inline.
  */
-export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, proxy: SubscriptionProxy, key: string): Record<string, string> {
+export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, proxy: SubscriptionProxy, key: string, accountEnv: Record<string, string> = {}): Record<string, string> {
   let base: Record<string, unknown> = {};
   try {
     const declared: unknown = JSON.parse(profileFor(provider)?.env?.['OPENCODE_CONFIG_CONTENT'] ?? '{}');
@@ -119,21 +124,84 @@ export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, pro
       : { ...entry, id: model.id, options: { service_tier: tier } }] as const);
     return [[model.id, entry] as const, ...twins];
   }));
-  const integration = v2 ? {
+  const connection = v2 ? {
     package: '@opencode/ai/providers/openai-compatible', name: subscriptionProxyName(proxy.kind),
-    settings: { baseURL: proxyApiUrl(proxy) }, env: [PROXY_KEY_ENV], models,
+    settings: { baseURL: proxyApiUrl(proxy) }, env: [PROXY_KEY_ENV],
   } : {
     npm: '@ai-sdk/openai-compatible', name: subscriptionProxyName(proxy.kind),
-    options: { baseURL: proxyApiUrl(proxy), apiKey: `{env:${PROXY_KEY_ENV}}` }, models,
+    options: { baseURL: proxyApiUrl(proxy), apiKey: `{env:${PROXY_KEY_ENV}}` },
   };
-  const content = {
-    ...base,
-    [collection]: {
-      ...others,
-      [proxy.kind]: integration,
-    },
-  };
-  return { OPENCODE_CONFIG_CONTENT: JSON.stringify(content), [PROXY_KEY_ENV]: key, [PROXY_PREFIX_ENV]: `${proxy.kind}/` };
+  const withGateway = (integration: Record<string, unknown>) => JSON.stringify({ ...base, [collection]: { ...others, [proxy.kind]: integration } });
+  const env = { [PROXY_KEY_ENV]: key, [PROXY_PREFIX_ENV]: `${proxy.kind}/` };
+  const inline = withGateway({ ...connection, models });
+  if (Buffer.byteLength(inline) <= INLINE_CONFIG_LIMIT) return { OPENCODE_CONFIG_CONTENT: inline, ...env };
+  // Only the models move: OpenCode merges them into the block, and the gateway's address keeps the inline precedence a project's opencode.json cannot override.
+  const file = spilledGatewayConfig(core, provider, proxy, accountEnv, { [collection]: { [proxy.kind]: { models } } });
+  if (file === null) return { OPENCODE_CONFIG_CONTENT: inline, ...env };
+  return { OPENCODE_CONFIG_CONTENT: withGateway(connection), OPENCODE_CONFIG: file, ...env };
+}
+
+/**
+ * Linux starts no program whose environment holds one string over 128 KiB
+ * (`MAX_ARG_STRLEN`): the spawn fails with E2BIG before the agent runs.
+ * Windows takes 32,767 characters per variable. A gateway catalog of a few
+ * hundred models, each speed tier a twin, passes both in
+ * `OPENCODE_CONFIG_CONTENT`. Over this many UTF-8 bytes, which leaves room for
+ * what the drivers add later (MCP servers, compaction, context-mode switches),
+ * the gateway's models go to a file OpenCode reads through `OPENCODE_CONFIG`
+ * instead; the rest, the gateway's address and key included, stays inline and
+ * keeps its precedence over the file and over a project's own configuration.
+ */
+export const INLINE_CONFIG_LIMIT = 24 * 1024;
+
+/**
+ * Writes `config` beside the account's own OpenCode configuration, a folder
+ * every place its agent runs can read (BoiteOS maps it into a thread's
+ * sandbox), under a name OpenCode never loads by itself. Returns its path, or
+ * null when it cannot: a profile that names its own `OPENCODE_CONFIG` keeps
+ * it, and an unwritable folder leaves the catalog inline.
+ */
+function spilledGatewayConfig(core: Core, provider: ProviderDescriptor, proxy: SubscriptionProxy, accountEnv: Record<string, string>, config: Record<string, unknown>): string | null {
+  // The account's environment is laid over Boite's own when the agent starts, so a variable it leaves unset comes from there.
+  const inherited = (name: string) => accountEnv[name] ?? process.env[name];
+  if (inherited('OPENCODE_CONFIG') || profileFor(provider)?.env?.['OPENCODE_CONFIG']) {
+    warnOnce(core, `${provider.id}:declared`, `subscription proxy: the ${provider.id} profile names its own OPENCODE_CONFIG, so the gateway catalog stays inline, where it may be too large to start the agent`);
+    return null;
+  }
+  const folder = join(resolve(inherited('XDG_CONFIG_HOME') || join(inherited('HOME') || homedir(), '.config')), 'opencode');
+  const file = join(folder, `boite-gateway-${provider.id}-${proxy.kind}.json`);
+  const text = JSON.stringify(config);
+  try {
+    let current: string | null = null;
+    try {
+      current = readFileSync(file, 'utf8');
+    } catch {
+      // Not written yet.
+    }
+    if (current !== text) {
+      mkdirSync(folder, { recursive: true });
+      // Renamed into place: a process starting meanwhile reads the old catalog or the new one, never half of it.
+      const temp = `${file}.${process.pid}.tmp`;
+      writeFileSync(temp, text);
+      try {
+        renameSync(temp, file);
+      } catch (error) {
+        try { unlinkSync(temp); } catch { /* Already gone. */ }
+        throw error;
+      }
+    }
+    return file;
+  } catch (error) {
+    warnOnce(core, `${provider.id}:${folder}`, `subscription proxy: the gateway catalog could not be written to ${file}, so it stays inline, where it may be too large to start the agent: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
+}
+
+const warned = new Set<string>();
+function warnOnce(core: Core, key: string, message: string): void {
+  if (warned.has(key)) return;
+  warned.add(key);
+  core.log('warn', message);
 }
 
 const OWN_HARNESS: ReadonlySet<ModelFamily> = new Set(['anthropic', 'openai', 'xai', 'google']);
@@ -181,11 +249,21 @@ export function openCodeSpeedModel(env: Record<string, string>, model: string | 
   let config: unknown;
   try { config = JSON.parse(env['OPENCODE_CONFIG_CONTENT'] ?? 'null'); }
   catch { return model; }
-  const root = config !== null && typeof config === 'object' ? config as Record<string, Record<string, { models?: Record<string, unknown> }> | undefined> : {};
   const kind = prefix.slice(0, -1);
-  const models = (root['providers'] ?? root['provider'])?.[kind]?.models;
+  // A catalog too large for the environment sits in the file OPENCODE_CONFIG names.
+  const models = gatewayModelsIn(config, kind) ?? (env['OPENCODE_CONFIG'] ? gatewayModelsIn(configFile(env['OPENCODE_CONFIG']), kind) : undefined);
   const twin = `${model.slice(prefix.length)}${SPEED_MARK}${speed}`;
   return models && Object.hasOwn(models, twin) ? `${prefix}${twin}` : model;
+}
+
+function gatewayModelsIn(config: unknown, kind: string): Record<string, unknown> | undefined {
+  const root = config !== null && typeof config === 'object' ? config as Record<string, Record<string, { models?: Record<string, unknown> }> | undefined> : {};
+  return (root['providers'] ?? root['provider'])?.[kind]?.models;
+}
+
+function configFile(path: string): unknown {
+  try { return JSON.parse(readFileSync(path, 'utf8')); }
+  catch { return null; }
 }
 
 /** The ids of the twins of `models` at their speeds: a picker shows each as its model's Speed row, not as a model. */

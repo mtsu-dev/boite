@@ -49,7 +49,7 @@ export function seed(ctx: FakeContext): ContactsState {
     trusted: false,
     grants: mine ? [{ projectId: mine.id, readThreads: false, grantedAt: at - 3 * DAY }] : [],
     offers: [{ projectId: 'chris-website', name: 'website' }],
-    capabilities: { sharedProjects: 1, humanLetters: 1, directMessages: 1, contactsBot: 1 },
+    capabilities: { sharedProjects: 1, humanLetters: 1, directMessages: 1, operatorChat: 1, contactsBot: 1 },
     bot: { threadId: 'chris-operator', title: 'Operator' },
     link: 'connected',
     lastSeenAt: at,

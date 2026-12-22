@@ -109,6 +109,18 @@ export interface DelegationModels {
 }
 /** The profile every conversation has without configuring one: its own harness, account, model and effort. */
 export const CONVERSATION_PROFILE_ID = 'conversation';
+/** Reserved for the source label of historical children. */
+export const OWNER_DEFAULT_PROFILE_ID = 'owner-default';
+/**
+ * Where a child's route came from, read from its `profileId`: the owner's
+ * default, the conversation's own route, a `--model` the agent named
+ * (`provider/model`) or one of the owner's profiles.
+ */
+export function routeSource(profileId: string): 'owner default' | 'this conversation' | '--model' | `profile ${string}` {
+  if (profileId === OWNER_DEFAULT_PROFILE_ID) return 'owner default';
+  if (profileId === CONVERSATION_PROFILE_ID) return 'this conversation';
+  return profileId.includes('/') ? '--model' : `profile ${profileId}`;
+}
 export interface DelegationResultRef { agentId: ThreadId; turnId: TurnId }
 /** `needs_input`: a child waits on a question or a permission request; its `needsInput` says which. */
 export type DelegationSettlement = 'result_available' | 'waiting_for_children' | 'needs_input' | 'settled';
@@ -223,19 +235,19 @@ export interface DelegationRpcMethods {
    * part of the user's setup; left out, it gets all of it.
    *
    * `worktree: true` runs the child in a git worktree of its own on a new
-   * `boite/sub-<id>` branch from the parent's current HEAD (the entrusted
+   * `boite/sub-<id>` branch from the parent's current HEAD (the named
    * project's for a bot) instead of the shared checkout; refused outside a
    * git repository. Uncommitted edits are not copied.
-   * A bot can name an entrusted `project` by id, name or path. Without it,
-   * its sole entrusted project is used; otherwise the child stays personal.
+   * A bot can name a live `project` by id, name or path. Without it,
+   * the child stays in the bot's own workspace.
    * Project children of bots appear in that project's conversation list.
    *
    * `machine` (a member's name or core id prefix) starts the child on that
    * member of the group while its owner keeps `groupThreads` on, in its
    * `project` or else its project named like the parent's. The model is
    * matched against that machine's list; left out, the child runs on the
-   * parent's model there or is refused, never another model. Refused for a
-   * bot's thread.
+   * parent's model there or is refused. A mochi must name a project and
+   * the host must also allow group mochis.
    */
   'delegation.spawn': { params: { threadId: ThreadId; project?: string; profileId?: string; model?: string; effort?: string; speed?: string; context?: ContextRequest | ContextPreset; task: string; title?: string; worktree?: boolean; machine?: string; requestId: string }; result: DelegatedAgent };
   /**

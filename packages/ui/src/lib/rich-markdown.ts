@@ -72,7 +72,20 @@ export function richMarkdown(node: HTMLElement, options: RichMarkdownOptions = {
     }
   };
   draw();
-  const observer = new MutationObserver(draw);
+  let scheduled = false;
+  const observer = new MutationObserver((records) => {
+    if (scheduled || !live) return;
+    let hasElement = false;
+    for (const record of records) {
+      for (const added of record.addedNodes) {
+        if (added.nodeType === 1) { hasElement = true; break; }
+      }
+      if (hasElement) break;
+    }
+    if (!hasElement) return;
+    scheduled = true;
+    queueMicrotask(() => { scheduled = false; draw(); });
+  });
   observer.observe(node, { childList: true, subtree: true });
   // A drawing copies as its source, a file chip as its path; any other copy is the browser's own.
   const copy = (event: ClipboardEvent): void => copySource(node, event);

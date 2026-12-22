@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import type { AgentProfile, AgentRuntimeConfig, ModelInfo } from '@boite/contracts';
+import { DEFAULT_DELEGATION_CONFIG, type AgentProfile, type AgentRuntimeConfig, type ModelInfo } from '@boite/contracts';
+import { checkConfig } from '../src/delegation/children.ts';
 import { scripted } from './agent-fixture.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 
@@ -41,6 +42,19 @@ afterEach(async () => { await h?.stop(); });
 
 const save = (value: AgentRuntimeConfig) => client.call('agents.runtime.configure', {
   agentId: agent.id, expectedRevision: agent.revision, config: value,
+});
+
+test('a reordered selection allows renaming a mochi whose old model policy now excludes it', async () => {
+  h.core.journal.setSetting(`agents:runtime:${agent.id}`, { ...config, allowedRoutes: [] });
+  const selection = { permissionMode: agent.selection.permissionMode, effort: agent.selection.effort,
+    model: agent.selection.model, accountId: agent.selection.accountId, providerId: agent.selection.providerId };
+  const edit = (value: AgentProfile['selection']) => client.call('agents.profile.save', {
+    id: agent.id, expectedRevision: agent.revision, value: { ...agent, name: 'Renamed', selection: value },
+  });
+  agent = await edit(selection);
+  expect(agent.name).toBe('Renamed');
+  expect(agent.selection).toEqual(selection);
+  expect((await edit({ ...selection, model: 'current', effort: null }).catch(error => error)).message).toContain('must be allowed');
 });
 
 test('runtime settings keep approved models and effort after the provider replaces its catalog', async () => {
@@ -121,4 +135,15 @@ test("a pick outside a mochi's routes is refused by name, and a turn on one says
   } finally {
     checkpoints.begin = begin;
   }
+});
+
+test("a mochi's child inherits the conversation even with an old saved subagent override", async () => {
+  const threadId = h.core.workforce.sessionOf(agent.id)!.threadId;
+  const accountId = agent.selection.accountId;
+  h.core.journal.setSetting('delegation-default-route', { providerId: 'echo', accountId, model: 'old-helper', effort: null });
+  expect(h.core.delegation.resolve(threadId, { profileId: null })).toMatchObject({ id: 'conversation', model: 'echo' });
+  expect(h.core.delegation.get(threadId)).not.toHaveProperty('defaultRoute');
+  // The built-in id cannot name a profile, whose source would read as the owner's default.
+  const profile = { id: 'owner-default', name: 'Mine', providerId: 'echo', accountId, model: 'old-helper', effort: null };
+  expect(() => checkConfig(h.core, { ...DEFAULT_DELEGATION_CONFIG, enabled: true, profiles: [profile] })).toThrow('profile.id: owner-default');
 });

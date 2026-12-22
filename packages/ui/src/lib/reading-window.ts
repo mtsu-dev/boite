@@ -20,6 +20,15 @@ export function fillShort(box: HTMLElement | undefined, open: boolean, navigatin
   });
 }
 
+/** A restored window near its lower edge may get no scroll event until the reader moves. */
+export function fillBelow(store: Store, box: HTMLElement | undefined, height: number, reach: number): void {
+  if (!box) return;
+  const thread = store.openThread?.id;
+  void tick().then(() => {
+    if (box.isConnected && box.clientHeight && thread === store.openThread?.id) pullNewer(store, box, Math.max(reach, height));
+  });
+}
+
 /**
  * Asks for the page below a window `threads.get` cut around a reading
  * position once the reader is within `reach` pixels of its bottom. The store

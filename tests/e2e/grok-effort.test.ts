@@ -24,13 +24,10 @@ beforeAll(async () => {
     const models = [{id:'grok-4.7', name:'Grok 4.7', default:true, effort:${JSON.stringify(effort)}}];
     s.providers = s.providers.map(p => p.id === 'grok' ? {...p, models} : p);
     s.probedModels = {...s.probedModels, 'grok::a-grok':models};
-    s.setModelDefault('grok', 'a-grok', 'grok-4.7', 'xhigh');
+    s.startDraft();
+    s.draftChoice = {providerId:'grok', accountId:'a-grok', model:'grok-4.7', effort:'xhigh', permissionMode:'default'};
   })()`);
-  await page.click('[data-testid=nav-settings]');
-  await page.click('[data-testid=settings-tab-accounts]');
-  await page.click('[data-provider-id=grok] [data-testid=provider-details-toggle]');
-  await page.click('[data-provider-id=grok] [data-testid=provider-advanced]');
-  await page.click('[data-default-provider=grok] [data-testid=composer-effort]');
+  await page.click('[data-testid=composer] [data-testid=composer-effort]');
   await page.waitFor(`document.querySelector('[data-testid=effort-track]')`);
 }, 60_000);
 
@@ -47,13 +44,16 @@ test('Grok effort increases from left to right without changing the saved effort
   expect(await page.evaluate(`document.querySelector('[data-testid=effort-track]').getAttribute('aria-valuenow')`)).toBe('3');
   await page.evaluate(`document.querySelector('[data-testid=effort-track]').dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true}))`);
   await page.waitFor(`document.querySelector('[data-testid=effort-track]')?.getAttribute('aria-valuetext') === 'Low'`);
-  expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.defaultEffortOf('grok', 'a-grok', 'grok-4.7')`)).toBe('low');
+  expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.draftChoice.effort`)).toBe('low');
   await page.evaluate(`document.querySelector('[data-testid=effort-track]').dispatchEvent(new KeyboardEvent('keydown', {key:'End', bubbles:true}))`);
   // The top level reads its plain name; the agent's own word (xhigh) stays in its tooltip.
   await page.waitFor(`document.querySelector('[data-testid=effort-track]')?.getAttribute('aria-valuetext') === 'Extra high'`);
 }, 30_000);
 
 test('phone effort options keep the same ascending Grok scale', async () => {
+  // The first test leaves the menu open: a second click would shut it instead of opening the phone's sheet.
+  await page.click('[data-testid=composer] [data-testid=composer-effort][aria-expanded=true]');
+  await page.waitFor(`!document.querySelector('[data-testid=composer-effort-menu]')`);
   await page.evaluate(`(() => {
     const s = globalThis.__boiteTest.workspace.active;
     s.page = 'chat';

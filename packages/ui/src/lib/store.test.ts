@@ -1670,7 +1670,7 @@ describe('Store', () => {
     } finally { gate.resolve(); await refresh; spy.mockRestore(); }
   });
 
-  test('cached models survive reload and remain visible during a forced refresh', async ({ ready }) => {
+  test('reloading checks cached models with the core and only a manual refresh forces a read', async ({ ready }) => {
     // The same machine both times: another core behind the address has catalogs of its own.
     const first = await ready({ coreId: 'core-reload' });
     await first.store.probeModels('opencode', 'a-opencode');
@@ -1693,7 +1693,9 @@ describe('Store', () => {
     const second = store.probeModels('opencode', 'a-opencode');
     expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(1);
     release(); await Promise.all([request, second]);
-    expect(calls).toHaveBeenCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', refresh: true });
+    expect(calls).toHaveBeenCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode' });
+    await store.probeModels('opencode', 'a-opencode', true);
+    expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', refresh: true });
   });
 
   test('opening a stale catalog refreshes its models without changing saved defaults', async ({ store, client }) => {
@@ -1707,18 +1709,181 @@ describe('Store', () => {
     });
     const now = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
-    const defaults = { ...store.modelDefaults };
+    const prefs = { ...store.prefs };
     await store.probeModels('opencode', 'a-opencode');
     await store.probeModels('opencode', 'a-opencode');
     expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(1);
     expect(store.modelsOf('opencode', 'a-opencode')[0]?.legacy).toBe(true);
     clock.mockReturnValue(now + 5 * 60_000);
     await store.probeModels('opencode', 'a-opencode');
-    expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', refresh: true });
+    expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: 'opencode', accountId: 'a-opencode', revalidate: true });
     expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(2);
     expect(store.modelsOf('opencode', 'a-opencode')).toEqual([{ id: 'vendor/new-model', name: 'New model' }]);
-    expect(store.modelDefaults).toEqual(defaults);
+    expect(store.prefs).toEqual(prefs);
     clock.mockRestore();
+  });
+
+  test('a manual refresh waits for a fresh read even while a stale picker is revalidating', async ({ store, client }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    await store.probeModels(...key);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const calls = vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
+      const manual = (params as { refresh?: boolean }).refresh;
+      if (!manual) await gate;
+      const id = manual ? 'new' : 'old';
+      return { models: [{ id, name: id }], probedAt: Date.now() } as never;
+    });
+    try {
+      const look = store.probeModels(...key, false, { look: true });
+      const manual = store.probeModels(...key, true);
+      expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: key[0], accountId: key[1], refresh: true });
+      await manual;
+      release();
+      await look;
+      expect(store.modelsOf(...key)[0]?.id).toBe('new');
+    } finally { release(); clock.mockRestore(); }
+  });
+
+  test.for(['lookup', 'refresh'])('a draft follows the manual refresh even if %s finishes first', async (firstReply, { ready }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    const first = await ready({ coreId: 'core-refresh' });
+    await first.store.probeModels(...key);
+    const model = first.store.modelsOf(...key)[0]!.id;
+    first.store.detach();
+    const { store, client } = await ready({ coreId: 'core-refresh' });
+    expect(store.modelsOf(...key)[0]?.id).toBe(model);
+    expect(store.catalogHas(...key, model)).toBe(false);
+    const gate = deferred();
+    vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
+      const manual = (params as { refresh?: boolean }).refresh === true;
+      if (manual === (firstReply === 'lookup')) await gate.promise;
+      const id = manual ? 'replacement' : model;
+      return { models: [{ id, name: id }], probedAt: Date.now() } as never;
+    });
+    const look = store.probeModels(...key);
+    const draft = store.prepareDraftChoice({ providerId: key[0], accountId: key[1], permissionMode: 'default', model, effort: null, speed: null });
+    const refresh = store.probeModels(...key, true);
+    try {
+      if (firstReply === 'lookup') await look;
+      else {
+        await refresh;
+        const validated = vi.fn();
+        void draft.then(validated);
+        await vi.waitFor(() => expect(validated).toHaveBeenCalledWith(null));
+      }
+    } finally { gate.resolve(); }
+    await Promise.all([look, refresh]);
+    expect(await draft).toBeNull();
+    expect(store.modelsOf(...key)[0]?.id).toBe('replacement');
+  });
+
+  test('a refresh joining the first lookup waits for a new list even when only the core has a cache', async ({ store, client }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    expect(store.probedModels).toEqual({});
+    const calls = vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
+      const id = (params as { refresh?: boolean }).refresh ? 'new' : 'saved';
+      return { models: [{ id, name: id }], probedAt: Date.now() } as never;
+    });
+    const first = store.probeModels(...key);
+    await store.probeModels(...key, true);
+    await first;
+    expect(calls).toHaveBeenLastCalledWith('providers.probe', { providerId: key[0], accountId: key[1], refresh: true });
+    expect(store.modelsOf(...key)[0]?.id).toBe('new');
+  });
+
+  test('a late look cannot overwrite a manual model refresh', async ({ store, client }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    await store.probeModels(...key);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(client, 'call').mockImplementation(async (_, params) => {
+      const manual = (params as { refresh?: boolean }).refresh;
+      if (!manual) await gate;
+      const id = manual ? 'new' : 'old';
+      return { models: [{ id, name: id }], probedAt: Date.now() } as never;
+    });
+    store.lookModels(...key);
+    await store.probeModels(...key, true);
+    release();
+    await gate;
+    await Promise.resolve();
+    expect(store.modelsOf(...key)[0]?.id).toBe('new');
+  });
+
+  test('disconnecting after the probe replies invalidates a draft before it can accept the saved model', async ({ ready }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    const first = await ready({ coreId: 'draft-disconnect' });
+    await first.store.probeModels(...key);
+    const model = first.store.modelsOf(...key)[0]!.id;
+    first.store.detach();
+    const { store, client } = await ready({ coreId: 'draft-disconnect' });
+    expect(store.modelsOf(...key)[0]?.id).toBe(model);
+    expect(store.catalogHas(...key, model)).toBe(false);
+    vi.spyOn(client, 'call').mockResolvedValueOnce({ models: [], probedAt: Date.now() } as never);
+    const draft = store.prepareDraftChoice({ providerId: key[0], accountId: key[1], permissionMode: 'default', model, effort: null, speed: null });
+    client.drop();
+    expect(await draft).toBeNull();
+    expect(store.errorOffline).toBe(true);
+  });
+
+  test('a Send the disconnect stops while its model is checked says so until the link is back', async ({ store, client }) => {
+    const choice = { providerId: 'opencode', accountId: 'a-opencode', permissionMode: 'default' as const, model: 'opencode/unlisted', effort: null, speed: null };
+    const lost = () => vi.spyOn(client, 'call').mockImplementationOnce(() => new Promise((_, reject) => { lose = () => reject(droppedFailure('connection closed')); }));
+    let lose!: () => void;
+    const drop = () => { lose(); client.drop(); };
+    // Nobody waits on a draft started in the background, so its loss says nothing.
+    lost();
+    const background = store.prepareDraftChoice(choice, { background: true });
+    drop();
+    expect(await background).toBeNull();
+    expect(store.error).toBeNull();
+    await client.restore();
+
+    lost();
+    const draft = store.prepareDraftChoice(choice);
+    drop();
+    expect(await draft).toBeNull();
+    expect(store.errorOffline).toBe(true);
+    await client.restore();
+    expect(store.error).toBeNull();
+
+    // The user asked for this read: its loss is named too, and the spinner goes.
+    lost();
+    const refresh = store.probeModels('opencode', 'a-opencode', true);
+    drop();
+    await refresh;
+    expect(store.errorOffline).toBe(true);
+    expect(store.isProbing('opencode', 'a-opencode')).toBe(false);
+    await client.restore();
+    expect(store.error).toBeNull();
+  });
+
+  test('a Send the disconnect stops while the effort of its model is read says so', async ({ store, client }) => {
+    const model = 'opencode/plain';
+    let lose!: () => void;
+    // The list names no effort for the model, so the Send reads it on its own.
+    vi.spyOn(client, 'call').mockResolvedValueOnce({ models: [{ id: model, name: 'Plain' }], probedAt: Date.now() } as never).mockImplementationOnce(() => new Promise((_, reject) => { lose = () => reject(droppedFailure('connection closed')); }));
+    const draft = store.prepareDraftChoice({ providerId: 'opencode', accountId: 'a-opencode', permissionMode: 'default', model, effort: 'high', speed: null });
+    await vi.waitFor(() => expect(lose).toBeTypeOf('function'));
+    lose(); client.drop();
+    expect(await draft).toBeNull();
+    expect(store.errorOffline).toBe(true);
+  });
+
+  test('a disconnect releases the pending model spinner and a picker waits for hello', async ({ store, client }) => {
+    const key = ['opencode', 'a-opencode'] as const;
+    const calls = vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('manual refresh disconnected'));
+    const read = store.probeModels(...key, true);
+    expect(store.isProbing(...key)).toBe(true);
+    client.drop();
+    await read;
+    expect(store.error).not.toBe('manual refresh disconnected');
+    expect(store.isProbing(...key)).toBe(false);
+    await store.probeModels('codex', 'a-codex', false, { look: true });
+    expect(calls.mock.calls.filter(([method]) => method === 'providers.probe')).toHaveLength(1);
+    await client.restore();
   });
 
   test('failed probes wait for manual retry instead of looping', async ({ store, client }) => {
@@ -1801,6 +1966,71 @@ describe('Store', () => {
     expect(probed.slice(0, 3)).toEqual(['default', 'anthropic/claude-sonnet-5', 'openai/gpt-5-codex']);
     // A provider that is not ACP keeps the descriptor's list either way.
     expect(store.modelsOf('echo', 'a-echo').map((m) => m.id)).toEqual(['echo-1']);
+  });
+
+  test('automatic retries of the same refused page report the error once until recovery', async ({ createStore }) => {
+    const { client, store } = createStore({ delayMs: 0, long: true });
+    store.attach(client);
+    await store.connect();
+    await store.open('t-long');
+    const calls = vi.spyOn(client, 'call');
+    const fail = async (from = 0, reason = 'page refused') => {
+      calls.mockRejectedValueOnce(new Error(reason));
+      expect(await store.loadRange(from, 120)).toBe(0);
+    };
+    await fail();
+    expect(store.error).toBe('page refused');
+    store.error = null;
+    await fail();
+    expect(store.error).toBeNull();
+    await fail(120, 'other refusal');
+    expect(store.error).toBe('other refusal');
+    store.error = null;
+    await fail();
+    expect(store.error).toBeNull();
+    expect(await store.loadRange(0, 120)).toBeGreaterThan(0);
+    await fail();
+    expect(store.error).toBe('page refused');
+  });
+
+  test('automatic retries of the same newer cursor respect dismissal until recovery', async ({ createStore }) => {
+    const { client, store } = createStore({ delayMs: 0, long: true });
+    store.attach(client);
+    await store.connect();
+    await store.open('t-long');
+    store.openThread!.messagesAfter = 'm-long-119';
+    const calls = vi.spyOn(client, 'call');
+    const fail = async () => {
+      calls.mockRejectedValueOnce(new Error('page refused'));
+      expect(await store.loadNewer()).toBe(0);
+    };
+    await fail();
+    expect(store.error).toBe('page refused');
+    store.error = null;
+    await fail();
+    expect(store.error).toBeNull();
+    expect(await store.loadNewer()).toBeGreaterThan(0);
+    store.openThread!.messagesAfter = 'm-long-119';
+    await fail();
+    expect(store.error).toBe('page refused');
+  });
+
+  test('a history gap does not send its automatic retries over a disconnected socket', async ({ createStore }) => {
+    const { client, store } = createStore({ delayMs: 0, long: true });
+    store.attach(client);
+    await store.connect();
+    await store.open('t-long');
+    store.openThread!.messagesAfter = 'm-long-119';
+    client.drop();
+    const calls = vi.spyOn(client, 'call');
+    expect(await store.loadRange(0, 120)).toBe(0);
+    expect(await store.loadNewer()).toBe(0);
+    expect(calls.mock.calls.filter(([method]) => method === 'messages.list')).toHaveLength(0);
+    expect(store.error).toBeNull();
+    // An explicit jump should report the offline connection without trying a dead socket.
+    await store.loadLatest();
+    expect(store.errorOffline).toBe(true);
+    expect(calls.mock.calls.filter(([method]) => method === 'threads.get')).toHaveLength(0);
   });
 
   test('a long thread is placed whole on open, and any stretch of it fills by position', async ({ createStore }) => {
@@ -2571,6 +2801,32 @@ test('connecting a second account moves the composer to that account, not the fi
   store.accounts = store.accounts.map((a) => (a.id === 'a-claude-side' ? { ...a, status: 'unauthenticated' } : a));
   expect(store.useProvider('claude', 'a-claude-side')).toBe(true);
   expect(store.prefs.accountId).toBe('a-claude-main');
+});
+
+test('a sign-in reads the account\'s models and moves the composer on it to the provider\'s default model', async () => {
+  const store = new Store();
+  const client = new FakeClient({ delayMs: 0 });
+  store.attach(client);
+  await store.connect();
+  const provider = store.providerOf('opencode')!;
+  const accountId = 'a-opencode';
+  // A model the previous login listed, which the new one may not.
+  const stale = { providerId: 'opencode', accountId, permissionMode: 'default' as const, model: 'fireworks-ai/old-model', effort: null, speed: null };
+  store.remember(stale);
+  const reads: string[] = [];
+  client.on('providers.probed', (event) => { if (event.accountId === accountId) reads.push(event.accountId); });
+  await client.call('accounts.loginTerminal', { accountId, cols: 80, rows: 24 });
+  await client.call('terminals.close', { id: `login:${accountId}` });
+  // No picker asked: the sign-in itself read the list.
+  await vi.waitFor(() => expect(reads).toEqual([accountId]));
+  expect(store.prefs.model).toBe(store.defaultModelOf(provider, accountId));
+  expect(store.prefs.model).not.toBe(stale.model);
+  // A list read again with no sign-in before it leaves the pick alone.
+  const picked = store.modelsOf('opencode', accountId).find((model) => model.id !== store.prefs.model)!.id;
+  store.remember({ ...stale, model: picked });
+  await client.call('providers.probe', { providerId: 'opencode', accountId });
+  await vi.waitFor(() => expect(reads).toHaveLength(2));
+  expect(store.prefs.model).toBe(picked);
 });
 
 test('a machine that refuses the hello of the device key in no group is taken at its word, until that key opens it again', async () => {

@@ -5,6 +5,8 @@
   import { Check, Download, FileText, FolderOpen, Image, Film, Music2, Maximize2, RefreshCw } from '@lucide/svelte';
   import { ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_TICKET_TTL_MS, chatPreviewSize, decodedBytes, imageSize, type ChatPreviewSize, type MessagePart } from '@boite/contracts';
   import { onView } from '../lib/on-view';
+  import { phoneLayout } from '../lib/viewport';
+  import ImageSkeleton from './ImageSkeleton.svelte';
   import type { Store } from '../lib/store.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { fill, strings } from '../lib/strings';
@@ -15,7 +17,7 @@
   import { browserDownload, decodeBase64, saveAttachment, saveAttachmentUrl } from '../lib/attachment-save';
   import { galleryFrom, media, viewerHost, type Gallery, type MediaItem } from '../lib/media-gallery';
   import { videoPlayable } from '../lib/video-support';
-  import { mediaKey, rememberedSize, rememberSize, type MediaSize } from '../lib/media-size';
+  import { mediaKey, rememberedSize, rememberSize, sameShape, type MediaSize } from '../lib/media-size';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
 
@@ -67,17 +69,20 @@
    * nothing below moves when the picture decodes.
    */
   const box = $derived.by(() => {
-    if (file?.type !== 'file' || !file.mimeType.startsWith('image/')) return null;
+    if (!file || !file.mimeType.startsWith('image/')) return null;
     if (file.width && file.height) return { width: file.width, height: file.height };
-    return file.data ? imageSize(file.data) : null;
+    return file.type === 'file' && file.data ? imageSize(file.data) : null;
   });
   /** The size this attachment loaded at, here or in an earlier mount of its row (lib/media-size.ts). */
   const sizeKey = $derived(mediaKey({ threadId, messageId, partIndex, artifactId: file?.type === 'artifact' ? file.id : undefined }));
   let learned = $state<MediaSize | null>(null);
   /** A picture or a video, known from the part before an artifact's bytes say so. */
   const visual = $derived(image || video || (!mime && /^(image|video)\//.test(file?.mimeType ?? '')));
-  /** What the preview reserves before the bytes or the metadata arrive: the picture's own size, else a size already learnt. */
-  const frame = $derived(box ?? (visual ? learned ?? rememberedSize(sizeKey) : null));
+  /** What the preview reserves before the bytes or the metadata arrive: the picture's own size, else a size already learnt. A loaded picture that contradicts its header wins, or the box would crop it. */
+  const frame = $derived.by(() => {
+    const loaded = visual ? learned ?? rememberedSize(sizeKey) : null;
+    return loaded && !(box && sameShape(box, loaded)) ? loaded : box;
+  });
   const boxWidth = $derived(frame === null ? undefined : `min(${frame.width}px, calc(min(480px, 65vh) * ${frame.width} / ${frame.height}))`);
   const boxRatio = $derived(frame === null ? undefined : `${frame.width} / ${frame.height}`);
   /**
@@ -103,12 +108,21 @@
     return result.value.url;
   }
 
-  /** Near the screen, request the physical pixel size of the box. */
+  /** Near the screen, request the physical pixel size of the box (capped at 2x so 3x phones stay fast; tapping still opens the full original). */
   function near(): void {
     if (!timelineImage || !file || !shot || copy || copyAsked) return;
     copyAsked = true;
     error = '';
-    requested = chatPreviewSize(Math.max(shot.clientWidth, shot.clientHeight) * (window.devicePixelRatio || 1));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // An early intersection can precede layout. Fall back to the card's long edge.
+    let edge = Math.max(shot.clientWidth, shot.clientHeight);
+    if (!edge) {
+      const available = shot.parentElement?.clientWidth || window.innerWidth || 560;
+      const width = frame && phoneLayout() ? available : Math.min(560, available);
+      const height = Math.min(480, window.innerHeight * 0.65 || 480);
+      edge = frame ? Math.max(frame.width, frame.height) * Math.min(1, width / frame.width, height / frame.height) : width;
+    }
+    requested = chatPreviewSize(edge * dpr);
     const pending = file.type === 'artifact' ? artifactUrl(requested) : store!.loadDisplayImage(threadId!, messageId!, partIndex!, file.mimeType, requested);
     pending.then((value) => { if (!disposed) copy = value; }, (reason: unknown) => {
       copyAsked = false;
@@ -126,8 +140,9 @@
     copy = '';
     copyShown = false;
     copyAsked = false;
-    if (store && threadId && messageId && partIndex !== undefined) {
-      store.forgetDisplayImage(threadId, messageId, partIndex, requested);
+    if (store && threadId && messageId) {
+      if (file?.type === 'artifact') store.forgetArtifactPreview?.(threadId, messageId, file.id, requested);
+      else if (partIndex !== undefined) store.forgetDisplayImage?.(threadId, messageId, partIndex, requested);
     }
     if (copyRetried) { error = strings.artifacts.mediaFailed; return; }
     copyRetried = true;
@@ -141,6 +156,7 @@
       if (attachment.type === 'artifact') {
         const result = await owner.readArtifact(thread, message, attachment.id);
         if (!result.ok) throw new Error(result.error);
+        if (!result.value.url) throw new Error(strings.chat.imageUnavailable);
         return result.value.url;
       }
       return await owner.loadMediaAttachment(thread, message, index, attachment.mimeType);
@@ -301,7 +317,7 @@
   async function load() {
       loading = true;
       retrySave = null;
-      error = ''; previewError = false; attempt++;
+      error = ''; previewError = false; dimensions = ''; attempt++;
       if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = ''; }
       if (file?.type === 'file') { url = ''; body = null; }
       try {
@@ -360,9 +376,8 @@
 
   function previewLoaded(event: Event): void {
     copyShown = true;
-    if (box !== null) return;
-    const element = event.currentTarget as HTMLImageElement;
-    learned = rememberSize(sizeKey, element.naturalWidth, element.naturalHeight);
+    const { naturalWidth: width, naturalHeight: height } = event.currentTarget as HTMLImageElement;
+    if (box === null || !sameShape(box, { width, height })) learned = rememberSize(sizeKey, width, height);
   }
 
   function mediaLoaded(event: Event) {
@@ -391,16 +406,16 @@
 <section class="chat-file" class:inline-media={inlineMedia} class:sound={inlineMedia && audio} data-testid="chat-file" aria-busy={loading || saving} use:onView={nearMedia}>
   {#if timelineImage}
     <div class="preview" data-testid="artifact-content">
-      <button type="button" class="shot boxed" style:width={boxWidth ?? '560px'} style:aspect-ratio={boxRatio ?? '16 / 9'} bind:this={shot} use:onView={near}
-        use:media={previewItem} onclick={openOriginal} title={strings.artifacts.enlarge} aria-label={strings.artifacts.enlarge} data-testid="artifact-open-original">
-        {#if file?.type === 'file' && file.preview && !copyShown}<img class="blur" src={file.preview} alt="" aria-hidden="true" data-testid="artifact-blur" />{/if}
-        {#if copy}<img src={copy} alt={name} decoding="async" onload={previewLoaded} onerror={copyFailed} data-testid="artifact-copy" />{/if}
+      <button type="button" class="shot boxed" class:shown={copyShown} style:width={boxWidth ?? '560px'} style:aspect-ratio={boxRatio ?? '16 / 9'} bind:this={shot} use:onView={near}
+        use:media={previewItem} onclick={openOriginal} title={strings.artifacts.enlarge} aria-label={fill(strings.artifacts.enlargeFile, { name })} data-testid="artifact-open-original">
+        {#if copy}<img class="copy" src={copy} alt={name} decoding="async" onload={previewLoaded} onerror={copyFailed} data-testid="artifact-copy" />{/if}
+        <ImageSkeleton preview={file?.preview} previewId="artifact-blur" shown={copyShown} failed={!!error} />
         <span class="enlarge"><Maximize2 size={16} /></span>
       </button>
     </div>
   {:else if reserved}
     <!-- Mounted again, the file keeps the size it loaded at while its bytes come back. -->
-    <div class="preview" data-testid="artifact-reserved"><div class="clip boxed" style:width={boxWidth} style:aspect-ratio={boxRatio}></div></div>
+    <div class="preview" data-testid="artifact-reserved"><div class="clip boxed" style:width={boxWidth} style:aspect-ratio={boxRatio}><ImageSkeleton /></div></div>
   {:else if showPreview && url}
     <div class="preview" data-testid="artifact-content">
       {#if previewError || unplayable}
@@ -412,7 +427,10 @@
         </div>
       {:else}
         {#key attempt}
-          {#if image}<button type="button" class="shot" class:boxed={frame !== null} style:width={boxWidth} style:aspect-ratio={boxRatio} bind:this={shot} use:media={mediaItem} onclick={() => view(shot)} title={strings.artifacts.enlarge} aria-label={strings.artifacts.enlarge} data-testid="artifact-enlarge">{#if box !== null && !dimensions && file?.type === 'file' && file.preview}<img class="blur" src={file.preview} alt="" aria-hidden="true" />{/if}<img src={url} alt={name} loading="lazy" decoding="async" onload={imageLoaded} onerror={() => previewError = true} /><span class="enlarge"><Maximize2 size={16} /></span></button>
+          {#if image}<button type="button" class="shot" class:boxed={frame !== null} class:shown={!!dimensions} style:width={boxWidth} style:aspect-ratio={boxRatio} bind:this={shot} use:media={mediaItem} onclick={() => view(shot)} title={strings.artifacts.enlarge} aria-label={fill(strings.artifacts.enlargeFile, { name })} data-testid="artifact-enlarge">
+            <img class:copy={frame !== null} src={url} alt={name} loading="lazy" decoding="async" onload={imageLoaded} onerror={() => previewError = true} />
+            {#if frame !== null}<ImageSkeleton preview={box !== null ? file?.preview : undefined} shown={!!dimensions} />{/if}
+            <span class="enlarge"><Maximize2 size={16} /></span></button>
           {:else if pdf && file}
             <!-- Only signature-checked PDF content reaches the built-in viewer. -->
             <iframe title={name} src={url} referrerpolicy="no-referrer"></iframe>
@@ -469,6 +487,8 @@
   /* Sized from the picture, the box keeps its height while the bytes load and decode. */
   .shot.boxed { max-width: 100%; margin: auto; overflow: hidden; background: var(--color-surface-2); }
   .shot.boxed img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; min-height: 0; max-height: none; object-fit: cover; }
+  .shot.boxed .copy { opacity: 0; }
+  .shot.boxed.shown .copy { opacity: 1; }
   .enlarge { position: absolute; right: 10px; top: 10px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-sm); background: var(--color-surface); box-shadow: var(--shadow-e1); opacity: 0; transition: opacity var(--dur-1); }
   .shot:hover .enlarge, .shot:focus-visible .enlarge, .shot.boxed:hover .enlarge, .clip:hover .enlarge, .clip .enlarge:focus-visible { opacity: 1; }
   .clip { position: relative; }

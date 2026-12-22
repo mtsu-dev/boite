@@ -67,9 +67,20 @@ account of a thread holds at most one ([switching back](#switching-back)). When 
 
 ## Agent requests
 
-`agent.model` changes the next selection on the same account. A request
-uses the current model catalog, keeps a compatible speed and defaults to
-the new model's own effort. The caller can name itself, a direct delegate
+`agent.model` changes the next selection. A model of the target's current
+provider stays on its account. Another provider's model runs on one of that
+provider's connected accounts (not `unauthenticated` or `error`) on which the
+target's mochi routes and account grants allow it: the only one, or the one
+`account` names. Several candidates without `account`, none, or an `account`
+outside them are refused with the candidate ids; nothing is picked silently.
+Such a change always asks the owner (approve once or keep, never a reusable
+grant), names the account, and says when it is billed per token (`auth.kind:
+'api-key'`). It applies through the owner's account switch (`threads.update`
+with `accountId`): a fresh session with context from the journal, the session
+left kept. At settlement the account must still be connected and the target
+still on the account it was asked on. A request uses the target account's
+model catalog, keeps a compatible speed and defaults to the new model's own
+effort. The caller can name itself, a direct delegate
 or another thread in its local coordination directory. A mochi's allowed
 routes still apply. The general picker method stays closed to agents.
 
@@ -78,15 +89,40 @@ per target in memory until the source and any running target have succeeded.
 A card in the source asks the owner to approve once, decline, or allow the
 same source to change this target again. Only self and direct delegates can
 get that grant. The parent and child can each hold a grant for the child.
-Agent changes preserve both grants. A manual selection on the child revokes
+Agent changes on the same account preserve both grants. A change to another
+account ends both: they were given for the account the child leaves, and the
+new one may be billed per token. A manual selection on the child revokes
 both, while a manual selection on the parent revokes the parent's grant.
 Dropping speed or risking a warm cache always needs a new approval.
 A restart drops requests and grants.
 
 At settlement and again at approval, the core checks reach, account,
 selection revision, latest turn and last user message on both sides.
-A later conversation turn (including compaction), a correction within the
-same turn or a stop cancels the request. A cache keepalive leaves the
+A later conversation turn (including compaction) or a correction within the
+same turn cancels the request. A direct delegate that stops or fails after
+the request keeps it: the change then applies at once after any approval,
+before `delegate resume` continues the delegate (`AgentModelRequests.resuming`
+holds that continuation until the card is answered; a Stop of the delegate
+meanwhile cancels that held continuation). A delegate whose turn is stopping
+accepts a request; a source whose own turn is stopping is refused.
+
+`now: true` (`boite thread model --thread <child> --now`) is only for a direct
+delegate. It does not wait for the source's turn: approval comes first, then
+the delegate's running turn is stopped (`ModelSwitches` in
+`packages/core/src/delegation/model-switch.ts`). A queued turn carries someone's
+input: it runs, and the change waits for it. That stop is no result for the
+parent. Once the turn ends the change applies, and the parent sends the
+delegate a continuation note naming the model it now runs on; the note does not
+count toward the hourly message limit. A refused or dropped change still sends
+the note once the stopped turn has ended, naming the unchanged model; a request
+the parent files meanwhile takes that note over and applies first. A stop the
+scheduler cannot send yet is tried again when the change next settles. A Stop by
+the owner or the parent stays final: the delegate gets no note, and a request
+on a turn already stopping waits for that turn to end (the answer carries
+`stopping`). An idle delegate switches at once. A switch that could not apply
+is refused with the reason.
+
+A cache keepalive leaves the
 conversation snapshot intact. An approval during a ping waits for settlement
 and goes through the checks again. A failed or stopped ping, including one
 interrupted to deliver a result, cancels the pending change before settlement.
@@ -96,15 +132,13 @@ The synchronous write uses the thread store without automatic quota resume.
 The card answer never enters the prompt queue. The next turn records the
 ordinary switch divider.
 
-## Provider defaults
+## Starting a conversation
 
-Settings > Providers stores a default model and effort per provider on this
-device. New threads use those defaults; Ctrl+Enter preserves an explicit choice.
-Existing threads keep their selection. A first send probes when needed and
-refuses a preset unavailable on that account by name. Presets live in client
-configuration; descriptor lists and native probes own availability.
+The composer remembers the last selection on the same account. Existing
+threads keep their selection. A first send probes the account when needed.
+The retired per-provider overrides have no effect on a new draft.
 
-Without a configured preset, Claude starts on Opus 5.5 at high effort, Codex
+Before the first choice, Claude starts on Opus 5.5 at high effort, Codex
 on GPT 6.3 Astra at medium and Grok on Grok 4.7 at high (`BUILT_IN_MODELS` in
 `packages/ui/src/lib/model-defaults.ts`). Each built-in entry carries the
 effort scale its agent reported, so the composer offers reasoning levels
@@ -181,9 +215,14 @@ the first answer lands. Claude ships no model catalog and never offers descripto
 placeholders after a failed read. An empty catalog offers a refresh instead.
 Paired phones can discover and refresh the same account models and ACP effort
 metadata as desktop clients, without access to provider or account configuration.
-Reopening the picker after five minutes refreshes that account's catalog, and a
-catalog restored from storage is also revalidated. These reads replace the
-displayed models and their legacy flags without changing per-provider defaults.
+Reopening the picker after five minutes asks the core to revalidate that
+account's catalog in the background. After a reload, the core can confirm
+a list from its own cache while the picker shows the local copy. A manual
+refresh waits for discovery. A draft validating a saved choice follows that
+refresh if it supersedes the lookup. A late lookup cannot replace a newer
+catalog. A saved list alone cannot confirm the effort scale for a resumed turn.
+These reads update the displayed models and their legacy flags without changing
+per-provider defaults.
 Before creating a thread with a named model, the composer awaits the owning
 core's catalog even when the client already has cached rows. A restarted remote
 core reads the agent's models first; a core with a catalog reuses it. The selected
@@ -193,9 +232,11 @@ changing its model, effort or speed, so a client need not open the picker first.
 Renaming a stored thread or changing its permission mode preserves its already
 validated selection without discovery. Its next turn keeps the stored effort
 and speed when the core has not read their scales since restarting.
-The refresh button forces a new probe; concurrent requests share one
-operation. A failed read keeps the visible list and backs off for five minutes;
-the refresh button can retry immediately.
+Concurrent manual refreshes share one probe. If only the client has a saved
+list, a refresh during the first lookup can queue a second read. The client
+cannot tell whether the pending lookup will return a cached answer.
+A failed read keeps the visible list and backs off for five minutes.
+The refresh button can retry immediately.
 Each provider column has a compact search field matching names and ids. Search
 includes legacy models directly in the main results, without opening a submenu.
 Long lists retain prefix groups and a bounded first page; search reaches every
@@ -411,19 +452,16 @@ lines.
 
 ## Storage and concurrent changes
 
-The composer resolves an old `default` or `auto` model alias to the configured
-provider preset for the next prompt when one is configured. A named model stays
-selected. Before sending on an old thread, the UI verifies the preset against the
-account's model catalog
-and saves it with the thread's selection revision. An unavailable preset or a
-concurrent selection change refuses the send; it never silently runs the alias.
-The built-in preset is a preference, not a setting: when the account's catalog
-does not list it, the UI moves to a later revision of the same model
-(`claude-opus-5-5` to `claude-opus-5-5-20261101`), else to the catalog's default or first
-current model, and the composer shows that model as soon as the catalog is
-read. A preset the user configured and a model picked by hand are still refused
-when the catalog does not list them.
-The picker also ignores saved presets containing these aliases.
+A new draft remembers the last selection on the same account. Boite ignores
+old per-provider presets. A child without an explicit profile or model uses
+the parent conversation's selection.
+
+The composer replaces an old `default` or `auto` alias with a named model.
+Before sending, it checks that model against the account's catalog and saves
+it with the thread's selection revision. A concurrent change refuses the send.
+If the initial suggestion is missing from the catalog, the composer shows a
+later revision of it, then the catalog's preferred or first current model.
+An unavailable model picked by hand outside that fallback is refused.
 
 Schema 9 adds `threads.session_generation`, `threads.selection_version` and
 `turns.execution`. Existing native session IDs survive migration. Execution

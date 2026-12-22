@@ -59,3 +59,11 @@ test('fake wait timeout leaves accepted child work active', async ({ createClien
   const snapshot = await client.call('threads.get', { threadId: child.thread.id });
   expect(snapshot.turns.at(-1)!.status).toBe('running');
 });
+
+test('fake spawns naming no model inherit the conversation', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  await client.call('delegation.configure', { threadId: 't-trace', config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
+  expect(await client.call('delegation.get', { threadId: 't-trace' })).not.toHaveProperty('defaultRoute');
+  const own = await client.call('delegation.spawn', { threadId: 't-trace', task: 'Inspect tests', requestId: 'own-route' });
+  expect(own.profileId).toBe(CONVERSATION_PROFILE_ID);
+});

@@ -1,6 +1,6 @@
 /** Delegation: a parent thread's team of child threads, their usage and letters. */
 import { errorText } from '../errors';
-import { collectNativeAgents, collectProcessAgents, CONVERSATION_PROFILE_ID, DEFAULT_DELEGATION_CONFIG, delegationNeeds, delegationReply, matchSpeed, providerEnabled, RpcErrorCode, SPEED_NEEDS_MODEL, speedRefusal, threadActive, workingChildren, type AgentLetter, type DelegatedAgent, type DelegationConfig, type DelegationModelChoice, type DelegationProfile, type DelegationView, type DelegationWaitResult, type RpcParams, type Message, type Thread, type ThreadId, type Turn } from '@boite/contracts';
+import { collectNativeAgents, collectProcessAgents, CONVERSATION_PROFILE_ID, DEFAULT_DELEGATION_CONFIG, OWNER_DEFAULT_PROFILE_ID, delegationNeeds, delegationReply, matchSpeed, providerEnabled, RpcErrorCode, SPEED_NEEDS_MODEL, speedRefusal, threadActive, workingChildren, type AgentLetter, type DelegatedAgent, type DelegationConfig, type DelegationModelChoice, type DelegationProfile, type DelegationView, type DelegationWaitResult, type RpcParams, type Message, type Thread, type ThreadId, type Turn } from '@boite/contracts';
 import { fakeContextMode } from './context-mode';
 import { RpcFailure } from '../client';
 import { addUsage, emptyUsage, toSummary } from './shared';
@@ -44,7 +44,7 @@ function pickSpeed(ctx: FakeContext, route: ChildRoute, wanted: string | undefin
 /** A named profile, else the conversation's own route under its built-in id. */
 function namedRoute(parent: Thread, config: DelegationConfig, profileId: string | undefined): ChildRoute | undefined {
   const id = profileId ?? CONVERSATION_PROFILE_ID;
-  return config.profiles.find(entry => entry.id === id)
+  return (profileId == null ? undefined : config.profiles.find(entry => entry.id === id))
     ?? (id === CONVERSATION_PROFILE_ID ? { id: CONVERSATION_PROFILE_ID, name: parent.model ?? parent.providerId, providerId: parent.providerId, accountId: parent.accountId, model: parent.model, effort: parent.effort ?? null } : undefined);
 }
 
@@ -237,13 +237,13 @@ export function seedDelegationDemo(ctx: FakeContext): void {
 /** A profile, or the conversation's own route, whose model may be the provider's default. */
 export type ChildRoute = Omit<DelegationProfile, 'model'> & { model: string | null };
 
-export function workflowChild(ctx: FakeContext, root: Thread, profile: ChildRoute, title: string, task: string, context?: unknown): ThreadId {
+export function workflowChild(ctx: FakeContext, root: Thread, profile: ChildRoute, title: string, task: string, context?: unknown, project?: string): ThreadId {
   const id = `t-${++ctx.seq}`;
   const at = ctx.now();
   const contextMode = fakeContextMode(ctx.providers.find(entry => entry.id === profile.providerId) ?? { protocol: 'echo', name: profile.providerId }, context);
   const turn: Turn = { id: `turn-${id}`, threadId: id, status: 'running', queuedAt: at, startedAt: at, finishedAt: null, usage: null, error: null };
   const child: Thread = {
-    ...delegationProject(ctx, root), id, parentThreadId: root.id, parentIsBot: root.agentSessionId ? true : undefined, incognitoParent: root.incognito ? true : undefined, agentSessionId: undefined, title, titleSource: 'user',
+    ...delegationProject(ctx, root, project), id, parentThreadId: root.id, parentIsBot: root.agentSessionId ? true : undefined, incognitoParent: root.incognito ? true : undefined, agentSessionId: undefined, title, titleSource: 'user',
     providerId: profile.providerId, accountId: profile.accountId, model: profile.model, effort: profile.effort, contextMode,
     status: 'running', unread: false, archived: false, pinned: false,
     sessionId: null, sessionGeneration: 0, selectionVersion: 0, load: null, context: null, activity: undefined, moveNote: null,
@@ -472,6 +472,7 @@ export function delegationMethods(ctx: FakeContext) {
       const profiles = value.profiles.map(profile => {
         const provider = ctx.providers.find(entry => entry.id === profile.providerId);
         const account = ctx.accounts.find(entry => entry.id === profile.accountId);
+        if (profile.id === OWNER_DEFAULT_PROFILE_ID) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `profile.id: ${OWNER_DEFAULT_PROFILE_ID} is reserved for historical subagents; expected another id` });
         if (!profile.id || !profile.name.trim() || !provider || !account || account.providerId !== provider.id || !profile.model) {
           throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'each profile needs a unique id, name, provider, account and model' });
         }
@@ -498,8 +499,6 @@ export function delegationMethods(ctx: FakeContext) {
       if (params.worktree !== undefined && typeof params.worktree !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'worktree: expected true, false or absent' });
       if (params.project !== undefined && (typeof params.project !== 'string' || !params.project.trim() || params.project.length > 4096)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'project: expected 1 to 4096 characters' });
       const wantedProject = params.project?.trim();
-      // As the core: a bot's subagents stay on its machine, and the machine is part of the request.
-      if (params.machine !== undefined && parent.agentSessionId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation.spawn.machine: a mochi\'s subagents run on its own machine', data: { field: 'machine' } });
       const machine = params.machine === undefined ? undefined : fakeMember(ctx, params.machine, 'delegation.spawn');
       const fingerprint = JSON.stringify([params.profileId ?? null, params.model ?? null, params.effort ?? null, params.speed ?? null, task, params.title ?? null, params.context ?? null, params.worktree === true, ...(wantedProject === undefined ? [] : [wantedProject]), ...(machine === undefined ? [] : [{ machine: machine.coreId }])]);
       const requestKey = `${parent.id}:${params.requestId}`;
@@ -629,6 +628,12 @@ export function delegationMethods(ctx: FakeContext) {
       if (unpaused) {
         ctx.delegationConfigs.set(root, { ...config, paused: false });
         ctx.emit('delegation.changed', { threadId: root });
+      }
+      // A model change a stopped child holds applies before it goes on, as in the core.
+      for (const row of ctx.delegationAgents.get(root) ?? []) {
+        if (row.machine !== undefined || (params.agentId !== undefined && row.threadId !== params.agentId)) continue;
+        const last = ctx.threads.get(row.threadId)?.turns.at(-1)?.status;
+        if (last === 'stopped' || last === 'error') ctx.agentModels.resuming(row.threadId, () => {});
       }
       return { unpaused, agents: [], runs: [] };
     },

@@ -19,6 +19,12 @@ export interface ContactsOptions {
 export const CONTACTS_HELP = `Contacts mochi (only its own thread):
   contacts                       requests waiting on you, relations, open flags,
                                  contacts and the projects you may use
+  contacts chat <core-id> [before-seq]
+                                 read shared messages, newest page first
+  contacts reply <core-id> <mention-seq> <text>
+                                 reply as the Operator in that chat
+  contacts work <core-id> <mention-seq> <project> <brief>
+                                 start in an open project, with trust or owner approval
   contacts forward <request-id> <contact>[/<thread-id>] [text]
                                  send a request of this owner's threads on
   contacts connect <request-id> <thread-id>
@@ -69,7 +75,7 @@ function viewLines(view: ContactsBotView): string[] {
     `relations (${view.relations.length}):`, ...(view.relations.length ? view.relations.map(relationLine) : ['  none']),
     `open flags (${flags.length}):`, ...(flags.length ? flags.map(flagLine) : ['  none']),
     `contacts (${view.contacts.length}):`,
-    ...(view.contacts.length ? view.contacts.map(contact => `  ${contact.name} (${contact.link}${contact.trusted ? ', trusted' : ''}${contact.bot ? ', has a Contacts mochi' : ''}${contact.heldBy ? `, linked through ${contact.heldBy}${contact.heldReason ? `: ${contact.heldReason}` : ''}` : ''}) opened to us: ${contact.offers.join(', ') || 'nothing'}; we opened: ${contact.granted.join(', ') || 'nothing'}`) : ['  none']),
+    ...(view.contacts.length ? view.contacts.map(contact => `  ${contact.name} [${contact.coreId}] (${contact.link}${contact.trusted ? ', trusted' : ''}${contact.bot ? ', has a Contacts mochi' : ''}${contact.heldBy ? `, linked through ${contact.heldBy}${contact.heldReason ? `: ${contact.heldReason}` : ''}` : ''}) opened to us: ${contact.offers.join(', ') || 'nothing'}; we opened: ${contact.granted.join(', ') || 'nothing'}`) : ['  none']),
     `projects here (${view.projects.length}):`,
     ...view.projects.map(project => `  ${project.name} (${project.id})${project.gitRemote ? ` ${project.gitRemote}` : ''}`),
   ];
@@ -94,6 +100,22 @@ export async function contactsCommand(client: CoreClient, threadId: string, rest
     print(viewLines(view), view);
   } else if (action === 'help') {
     print([CONTACTS_HELP], null);
+  } else if (action === 'chat') {
+    const coreId = want(1, 'a contact core id');
+    const page = await client.call('contacts.bot.chat', { threadId, coreId, ...(rest[2] ? { before: Number(rest[2]) } : {}) });
+    const lines = page.messages.map(row => `${row.seq} ${row.direction === 'in' ? 'contact' : 'here'} ${row.chat}: ${JSON.stringify(row.text)}`);
+    if (page.more) lines.push(`Earlier messages: boite contacts chat ${coreId} ${page.messages[0]!.seq}`);
+    print(lines.length ? lines : ['No shared messages.'], page);
+  } else if (action === 'reply' || action === 'work') {
+    const coreId = want(1, 'a contact core id');
+    const mention = Number(want(2, 'an incoming mention number'));
+    if (action === 'reply') {
+      const message = await client.call('contacts.bot.reply', { threadId, coreId, mention, text: text(3, 'a reply') });
+      print([`Chat reply ${message.seq}: ${message.status}`], message);
+    } else {
+      const result = await client.call('contacts.bot.work', { threadId, coreId, mention, project: want(3, 'an open project'), brief: text(4, 'a brief') });
+      print(['threadId' in result ? `Started thread ${result.threadId}` : `Waiting for the owner on card ${result.questionId}`], result);
+    }
   } else if (action === 'forward') {
     const id = want(1, 'a request id');
     const [contact = '', target] = want(2, 'a contact, or <contact>/<thread-id>').split('/');
@@ -141,5 +163,5 @@ export async function contactsCommand(client: CoreClient, threadId: string, rest
     const reason = action === 'block' ? text(2, 'a reason') : rest.slice(2).join(' ').trim();
     const flag = await client.call('contacts.bot.flag', { threadId, id, deliver: action === 'deliver', ...(reason ? { reason } : {}) });
     print([`${flag.id}: ${flag.status}`], flag);
-  } else throw new Usage('contacts expects forward, connect, start, share, ask-owner, refuse, cut, deliver, block or help');
+  } else throw new Usage('contacts expects chat, reply, work, forward, connect, start, share, ask-owner, refuse, cut, deliver, block or help');
 }

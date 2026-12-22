@@ -10,13 +10,13 @@ can contain unfinished work. Back up your data before switching channels.
 Linux and macOS, in a terminal:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh
+curl -fsSL https://mtsu.dev/boite/install.sh | sh
 ```
 
 Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1 | iex
+irm https://mtsu.dev/boite/install.ps1 | iex
 ```
 
 What the command does:
@@ -30,12 +30,13 @@ What the command does:
 4. Prints each step before it runs it.
 
 Read the scripts first if you like: [install.sh](../scripts/install/install.sh)
-and [install.ps1](../scripts/install/install.ps1).
+and [install.ps1](../scripts/install/install.ps1). The `mtsu.dev/boite` addresses
+forward to these two files on the `main` branch of the repository.
 
 Options go after `sh -s --` on Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh -s -- --nightly --dry-run
+curl -fsSL https://mtsu.dev/boite/install.sh | sh -s -- --nightly --dry-run
 ```
 
 | Option | Effect |
@@ -48,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install
 On Windows, options need this form:
 
 ```powershell
-iex "& { $(irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1) } -Nightly"
+iex "& { $(irm https://mtsu.dev/boite/install.ps1) } -Nightly"
 ```
 
 On Linux the command stops when the system's glibc is older than 2.35 and

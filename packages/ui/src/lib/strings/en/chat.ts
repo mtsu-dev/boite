@@ -211,6 +211,9 @@ export const strings = {
     fold: {
       worked: 'Worked {time}', workedBare: 'Worked',
       quiet: 'Checked, nothing to report', quietWith: 'Checked: {reason}',
+      /** Identical quiet wakes in a row, folded to one line. */
+      quietSeries: 'Checked {count} times, nothing to report', quietSeriesWith: 'Checked {count} times: {reason}',
+      showSeries: 'Show each check', hideSeries: 'Fold these checks',
       showSteps: 'Show the steps', hideSteps: 'Hide the steps',
       showTurn: 'Show the whole turn', hideTurn: 'Fold this turn',
       memory: { running: 'Updating its memory', done: 'Memory updated', unchanged: 'Memory checked, nothing to change', error: 'Memory update failed' },

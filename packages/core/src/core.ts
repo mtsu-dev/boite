@@ -417,6 +417,7 @@ export class Core {
       this.logs.record(level, message, { source: 'core', event: 'core.stall', durationMs: stall.ms, data: { cpuMs: stall.cpuMs, held: stall.held.map(entry => `${entry.label} ${entry.ms} ms`).join(', ') || null } });
     });
     this.logs.attach(this.bus);
+    this.media.attach(this.bus);
     this.bus.onError = (message) => this.log('error', message);
     this.policy = new PolicyStore(policyFileFor(options.policyFile), {
       log: (level, message, data) => this.logs[level](message, { source: 'policy', event: 'policy.read', data }),
@@ -603,6 +604,7 @@ export class Core {
     this.scratchCleanup.start();
     this.pullRequestWatches.start();
     this.workforce.triggers.start();
+    this.workforce.remote.start();
     this.workforce.mail.start();
     this.delegation.retirements.sweep();
     this.logs.record('info', `Core ${this.version} started in ${Date.now() - this.startedAt} ms, ${process.platform} ${process.arch}, Bun ${process.versions.bun ?? 'unknown'}`, {
@@ -688,6 +690,7 @@ export class Core {
     void this.scratchCleanup.close();
     void this.pullRequestWatches.close();
     this.workforce.triggers.close();
+    void this.workforce.remote.close();
     this.group.beginClose();
     this.contacts.beginClose();
     this.sharedProjects.beginClose();

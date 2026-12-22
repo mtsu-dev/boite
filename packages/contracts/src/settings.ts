@@ -121,6 +121,13 @@ export interface Settings {
   browserBuiltinProfiles?: BrowserBuiltinProfiles;
   /** HTTPS origin served by the reverse proxy, used in phone pairing links. */
   publicUrl?: string | null;
+  /**
+   * The reverse proxies whose `X-Forwarded-For` names the real sender on the
+   * public webhook and remote MCP routes: IP addresses or CIDR ranges, at most
+   * `TRUSTED_PROXIES_MAX`. Missing or empty: none. `BOITE_TRUSTED_PROXIES`
+   * (a comma list) replaces it. Never read for RPC or pairing.
+   */
+  trustedProxies?: string[];
   /** Minutes a Claude process stays warm after a turn. 0 releases it at once. */
   warmProcessMinutes: number;
   /** Bind the RPC to every interface so a phone on the LAN can pair. */
@@ -311,6 +318,12 @@ export interface Settings {
   /** HTML apps maintained by a conversation in right panel tabs. Off unless enabled on this machine. */
   panelApps?: boolean;
   /**
+   * An outside agent reaches one mochi over MCP at `/mcp/mochi/<id>`, and Boite
+   * wakes it back by webhook (docs/internals/mochis.md#remote-access). An
+   * experiment (`remote-access`). Missing reads as off.
+   */
+  remoteAccess?: boolean;
+  /**
    * The desktop app of this computer shows "Playing Boite" in the chat apps
    * listening here, Discord and the clients that read its socket
    * (docs/internals/presence.md). This machine's own: the chat apps are on the
@@ -333,7 +346,7 @@ export interface Settings {
   groupThreads?: boolean;
   /**
    * The bots of the other machines of this machine's group may look after the
-   * projects here their owner entrusted to them: list their threads, read and
+   * active projects here outside drafts: list their threads, read and
    * steer them, answer their questions, archive, stop or rename them, and hear
    * their events. Never delete them, decide tool permissions or change this
    * machine's settings. Turned off, every such access ends at once. Each

@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import { BrowserStreamClose, groupRelayUrl, type RemoteBrowserInput, type RemoteStreamMessage, type RemoteStreamPage } from '@boite/contracts';
 import { connect } from '../src/client.ts';
-import { startTestCore, waitFor } from './harness.ts';
+import { echoThread, startTestCore, waitFor } from './harness.ts';
 import { createBrowserFixture, jpegSize, picture } from './browser/fixture.ts';
 import { renderScale } from '../src/browser/chromium.ts';
 import { thrown } from './settle.ts';
@@ -95,6 +95,65 @@ real('a viewer is pushed the page then its pictures on a socket of its own, at t
   await waitFor(() => viewer.closed !== undefined, 10_000);
   expect(viewer.closed).toBe(BrowserStreamClose.TabGone);
 }, 120_000);
+
+async function closeAnotherTab(tabId: string | undefined) {
+  const { harness, owner } = browserFixture;
+  // A still taken during a tab switch can restore the old size. Start with the page at rest.
+  await Bun.sleep(600);
+  const { threadId: other } = await echoThread(harness, owner, 'other');
+  const second = await owner.call('browser.command', { threadId: other, action: { kind: 'open', url: url(), manual: true } });
+  await owner.call('browser.command', { threadId: other, tabId: second.tabId, action: { kind: 'close' } });
+  await evaluate("document.body.style.background = 'aliceblue'", tabId);
+}
+
+real('the first pull of a pinned page after a tab closes shows the whole viewport', async () => {
+  const { owner, agent, threadId } = browserFixture;
+  const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } });
+  await owner.call('threads.subscribe', { threadId });
+  await agent.call('browser.command', { threadId, tabId, action: { kind: 'resize', width: 780, height: 1400 } });
+  const first = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390 }));
+  await closeAnotherTab(tabId);
+  const frame = await picture(owner.call('browser.remoteFrame', { threadId, tabId, maxWidth: 390, after: first.id }));
+  expect(frame.sizing).toBe('pinned');
+  expect(jpegSize(frame.base64)).toEqual({ width: 390, height: 700 });
+}, 60_000);
+
+real('a fitted page keeps its picture and tap coordinates when another conversation closes a tab', async () => {
+  const { harness, owner, agent, threadId } = browserFixture;
+  const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } });
+  await owner.call('threads.subscribe', { threadId });
+  const connectViewer = async (maxWidth: number) => {
+    const answer = await owner.call('browser.remoteStream', { threadId, tabId, maxWidth });
+    if (!('path' in answer)) throw new Error('expected a stream');
+    return watch(harness.url + answer.path);
+  };
+  let viewer = await connectViewer(984);
+  try {
+    const fit = async (width: number, height: number) => {
+      await waitFor(() => viewer.pages.length > 0);
+      await owner.call('browser.remoteInput', { threadId, frameId: viewer.pages.at(-1)!.id, input: { kind: 'viewport', width, height, fit: true, follow: true } });
+      await waitFor(() => viewer.pages.at(-1)?.width === width && viewer.pages.at(-1)?.height === height);
+    };
+    await fit(984, 1458);
+    await waitFor(() => size(viewer.pictures.at(-1)!.jpeg).height === 1458);
+    await closeAnotherTab(tabId);
+    // Ask for a fresh picture on the live socket without changing the page's size.
+    viewer.size(492);
+    await waitFor(() => size(viewer.pictures.at(-1)!.jpeg).width === 492);
+    expect(viewer.pages.at(-1)).toMatchObject({ width: 984, height: 1458, sizing: 'fit' });
+    expect(size(viewer.pictures.at(-1)!.jpeg)).toEqual({ width: 492, height: 729 });
+    expect(viewer.closed).toBeUndefined();
+    viewer.socket.close();
+    viewer = await connectViewer(984);
+    await waitFor(() => viewer.pictures.length > 0);
+    expect(size(viewer.pictures[0]!.jpeg)).toEqual({ width: 984, height: 1458 });
+    await evaluate('document.onclick = e => document.title = String(e.clientY)', tabId);
+    await owner.call('browser.remoteInput', { threadId, frameId: viewer.pages.at(-1)!.id, input: { kind: 'tap', x: 0.5, y: 0.95, width: 984, height: 1458 } });
+    expect(await evaluate('document.title', tabId)).toBe('1385');
+    await fit(984, 540);
+    await waitFor(() => size(viewer.pictures.at(-1)!.jpeg).height === 540);
+  } finally { viewer.socket.close(); }
+}, 60_000);
 
 real('a viewer’s fit is followed, a size someone chose stays, and the stream says which even when the size stays', async () => {
   const { harness, owner, agent, threadId } = browserFixture;

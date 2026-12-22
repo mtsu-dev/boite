@@ -68,6 +68,36 @@ test('a write the last load armed goes under its lists, and a catalog of the nex
   expect(cached()?.models).toEqual({ 'claude::acc-1': first });
 });
 
+test.each([['a first look', false], ['a manual refresh that joins it', true]])('the cache read back during %s never stands in for the answer of the core', async (_case, refresh) => {
+  const earlier = machine();
+  earlier.load();
+  earlier.models.takeProbed('claude::acc-1', first);
+  earlier.models.saveModels();
+  earlier.models.flushModels();
+
+  const { models, lists, ctx } = machine();
+  const answers: ((value: { models: typeof first }) => void)[] = [];
+  const call = vi.fn((_method: string, _input: unknown) => new Promise(resolve => { answers.push(resolve); }));
+  Object.assign(ctx.client!, { state: 'ready', call });
+  lists.loading();
+  lists.listIn('providers');
+  lists.listIn('accounts');
+  const asked = [models.probeModels('claude', 'acc-1')];
+  if (refresh) asked.push(models.probeModels('claude', 'acc-1', true));
+  // The settings come last, and with them the list this device kept.
+  lists.settingsIn();
+  expect(models.probedModels['claude::acc-1']).toEqual(first);
+  answers[0]!({ models: refresh ? first : later });
+  if (refresh) {
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+    expect(call).toHaveBeenLastCalledWith('providers.probe', { providerId: 'claude', accountId: 'acc-1', refresh: true });
+    answers[1]!({ models: later });
+  }
+  await Promise.all(asked);
+  expect(models.probedModels['claude::acc-1']).toEqual(later);
+  expect(models.catalogHas('claude', 'acc-1', 'later')).toBe(true);
+});
+
 test('a catalog of an account that changed while the link was down goes, on screen and on disk', () => {
   const { models, load, cached } = machine();
   load();

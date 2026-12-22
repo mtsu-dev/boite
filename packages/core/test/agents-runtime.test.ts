@@ -18,7 +18,7 @@ import { LIMIT_RESUME } from '../src/threads/limit-resume.ts';
 import { AUTO_CONTINUE } from '../src/threads/auto-continue.ts';
 import { COORDINATION_SENT_PREFIX } from '../src/threads/coordination-context.ts';
 import { costing, makeAgent, scripted, settled, turnsOf } from './agent-fixture.ts';
-import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
 let h: TestCore;
@@ -56,12 +56,14 @@ test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s proj
     expect(thread).toContain(projectBound);
     expect(bot).not.toContain(projectBound);
   }
-  for (const own of ['[quiet]', 'boite mochi remember', 'boite mochi schedule', 'boite mochi watch|unwatch', 'boite mochi new-session','boite settings mochi request', '--open <url>', 'boite send <id> <text>', 'boite answer <id> <ask-id> <option-or-text>']) expect(BOT_GUIDE).toContain(own);
+  for (const own of ['[quiet]', 'use a workflow for dependent steps', 'If in doubt', '--see <thread>', '--due YYYY-MM-DD', 'boite mochi remember', 'boite mochi schedule', 'boite mochi watch|unwatch', 'boite mochi new-session','boite settings mochi request', '--open <url>', 'boite send <id> <text>', 'boite answer <id> <ask-id> <option-or-text>']) expect(BOT_GUIDE).toContain(own);
   // The guide-off block leaves out what the Boite guide switch is about: Boite's tools.
   expect(bot).toContain('## Boite tools');
   expect(BOT_GUIDE).not.toContain('## Boite tools');
   // A bot proposes a setting that stopped fitting on its own, not only when asked: none of five real bots drew a card in about 970 turns.
-  for (const when of ['When one no longer fits, propose the change yourself', 'eventWakes false', 'Never work around a setting']) expect(OWN_SETTINGS).toContain(when);
+  for (const when of ['When one no longer fits, propose the change yourself', 'Never work around a setting']) expect(OWN_SETTINGS).toContain(when);
+  // Wakes follow the desk, not a setting: no card asks for them.
+  expect(OWN_SETTINGS).not.toContain('eventWakes');
   expect(DELEGATION_WORDS.test(OWN_SETTINGS)).toBe(false);
 
   // The test core starts with the Boite guide off; a bot first meets it on.
@@ -330,7 +332,11 @@ test('a failed occurrence never blocks the next; a running one skips the next an
 });
 
 test('a quiet event leaves the thread read, notifies nobody and skips the memory pass; one with news does not', async () => {
-  const driver = scripted(ctx => ({ text: ctx.prompt.includes('nothing new') ? 'Checked the two PRs.\n[quiet] both green' : ctx.prompt.includes('You keep the long-term memory') ? 'SUMMARY: no change' : 'PR 12 failed its checks.' }));
+  const driver = scripted(ctx => {
+    if (ctx.prompt.includes('You keep the long-term memory')) return { text: 'SUMMARY: no change' };
+    if (ctx.prompt.includes('nothing new on the desk')) return { text: '[quiet] both green' };
+    return { text: ctx.prompt.includes('a PR failed') ? 'PR 12 failed its checks.\n[quiet] CI' : 'Ready.' };
+  });
   restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client, {}, false);
   // No memory pass of the introduction is left running.
@@ -360,7 +366,74 @@ test('a quiet event leaves the thread read, notifies nobody and skips the memory
   expect(h.core.threads.require(threadId).unread).toBe(true);
   expect(notifiesOnFinish(h.core.threads.require(threadId), told, 0)).toBe(true);
   await waitFor(() => passes() === before + 1);
-  expect((await client.call('agents.snapshot', {})).status[0]).toMatchObject({ unread: 1, last: { text: 'PR 12 failed its checks.' } });
+  expect((await client.call('agents.snapshot', {})).status[0]).toMatchObject({ unread: 1, last: { text: expect.stringContaining('PR 12 failed its checks.') } });
+});
+
+test('a quiet marker cannot bury news, a failed command, a question or a new decision on the open list', async () => {
+  let mode = '';
+  const driver = scripted(ctx => {
+    if (mode === 'decision') h.core.workforce.memory.open.add(agent.id, { agentId: agent.id, text: 'Confirm the release', waits: 'user' });
+    if (mode === 'failed' || mode === 'finding' || mode === 'question') {
+      const id = ctx.emit.startMessage('assistant');
+      if (mode === 'finding') ctx.emit.part(id, 0, { type: 'text', text: '[spotted] A build failed' });
+      if (mode === 'failed') ctx.emit.part(id, 0, { type: 'tool', toolId: 'build', name: 'build', input: {}, output: 'failed', status: 'error' });
+      if (mode === 'question') ctx.emit.part(id, 0, { type: 'question', questionId: 'q1', text: 'Proceed?', options: [], allowText: true, multiple: false, answer: null });
+      ctx.emit.complete(id, 'complete');
+    }
+    return { text: mode.startsWith('[') ? mode : '[quiet] CI' };
+  });
+  restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client);
+  for (mode of ['[quiet] CI\nRelease blocked', '[quiet]CI', '[quiet]', 'failed', 'finding', 'question', 'decision', 'unchanged']) {
+    const wake = h.core.agentRuntime.wake(agent.id, { kind: 'event', label: 'Check', prompt: 'Check CI' })!;
+    await waitFor(() => settled(h, threadId));
+    const done = h.core.journal.getTurn(wake.id)!;
+    expect(done.status).toBe('done');
+    expect([mode, !!done.quiet]).toEqual([mode, mode === 'unchanged']);
+  }
+});
+
+test('a failed scheduled check stays visible even when the mochi answers with a quiet line', async () => {
+  const driver = scripted(() => ({ text: '[quiet] No new releases' }));
+  restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client, { notify: 'morning-only' });
+  h.core.workforce.routines.morning(agent.id, '08:00');
+  for (const queued of [false, true]) {
+    const saved = await routine(agent.id, { check: 'exit 3' });
+    const resume = queued ? holdAccountTurns(h) : null;
+    due(saved.id);
+    if (resume) {
+      await waitFor(() => turnsOf(h, threadId).some(t => t.status === 'queued'));
+      resume();
+    }
+    await waitFor(() => read(saved.id).lastOutcome != null && settled(h, threadId));
+    const result = h.core.journal.getTurn(read(saved.id).lastTurnId!)!;
+    expect(read(saved.id).lastOutcome).toBe('done');
+    expect(notifiesOnFinish(h.core.threads.require(threadId), result, 0)).toBe(true);
+  }
+});
+
+test('morning-only keeps routine news for memory and defers the toast, except when the user is needed', async () => {
+  let ask = false;
+  const driver = scripted(ctx => {
+    if (ctx.prompt.includes('You keep the long-term memory')) return { text: 'SUMMARY: no change' };
+    if (ask) h.core.workforce.memory.open.add(agent.id, { agentId: agent.id, text: 'Confirm the release', waits: 'user' });
+    return { text: ask ? 'Confirm the release?' : 'CI passed.' };
+  });
+  restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client, { notify: 'morning-only' }, false);
+  const passes = () => h.core.journal.listThreads().filter(t => t.parentThreadId === threadId).length;
+  await waitFor(() => !h.core.workforce.memory.busy());
+  const before = passes();
+  for (ask of [false, true]) {
+    const wake = h.core.agentRuntime.wake(agent.id, { kind: 'event', label: 'Check', prompt: 'Check CI' })!;
+    await waitFor(() => settled(h, threadId));
+    const done = h.core.journal.getTurn(wake.id)!;
+    expect(done.status).toBe('done');
+    expect(done.quiet).toBeUndefined();
+    expect(notifiesOnFinish(h.core.threads.require(threadId), done, 0)).toBe(ask);
+    await waitFor(() => passes() > before && !h.core.workforce.memory.busy());
+  }
 });
 
 test('past its daily budget a wake is skipped with one line, and the user\'s messages still run', async () => {
@@ -601,8 +674,6 @@ test('a paired device lands an outside event on a mochi: it wakes it with defaul
 test('scheduled-only mochis retain facts across runtime restart and failed admission, then deliver once with a routine', async () => {
   const driver = scripted(() => ({ text: 'Caught up.' })); restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
-  const config = await client.call('agents.runtime.get', { agentId: agent.id });
-  await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: agent.revision, config: { ...config, eventWakes: false } });
   const runtime = () => h.core.agentRuntime as unknown as Omit<AgentRuntime, 'tick'> & { tick(): void };
   const events = () => turnsOf(h, threadId).filter(t => t.execution?.operation === 'event');
   const before = events().length;
@@ -647,49 +718,73 @@ test('scheduled-only mochis retain facts across runtime restart and failed admis
   expect(events()).toHaveLength(before);
 }, 15_000);
 
-test('deferred arrivals leave the automatic event allowance available after re-enabling wakes', async () => {
+test('a legacy eventWakes left on a runtime config wakes nothing: a fact about a thread the mochi does not follow waits for its routine', async () => {
+  const driver = scripted(() => ({ text: 'Caught up.' })); restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
-  const config = await client.call('agents.runtime.get', { agentId: agent.id });
-  const save = (eventWakes: boolean) => client.call('agents.runtime.configure', {
-    agentId: agent.id, expectedRevision: h.core.workforce.records.get('profile', agent.id).revision, config: { ...config, eventWakes },
-  });
-  await save(false);
+  // An older core's saved value, read back as is: the runtime no longer asks for it.
+  const resident = h.core.workforce.resident;
+  const config = resident.config.bind(resident);
+  resident.config = id => ({ ...config(id), eventWakes: true });
+  const tick = () => (h.core.agentRuntime as unknown as { tick(): void }).tick();
+  const events = () => turnsOf(h, threadId).filter(t => t.execution?.operation === 'event');
+  const before = events().length;
+  expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'touched', text: 'TOUCHED_FACT', threadIds: [], delay: 0 })).toBe(true);
+  expect(h.core.agentRuntime.facts(agent.id)).toMatchObject([{ key: 'touched', deferred: true }]);
+  tick();
+  await Bun.sleep(200);
+  expect(events()).toHaveLength(before);
+  // The routine carries it, and spends it.
+  const saved = await routine(agent.id);
+  due(saved.id);
+  tick();
+  await waitFor(() => read(saved.id).lastOutcome === 'done');
+  const message = h.core.journal.listMessages(threadId).find(m => m.turnId === read(saved.id).lastTurnId && m.role === 'system')!;
+  expect(message.parts[0]?.type === 'text' ? message.parts[0].text : '').toContain('TOUCHED_FACT');
+  expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(0);
+  expect(events()).toHaveLength(before);
+});
+
+test('deferred arrivals leave the hourly allowance of waking facts whole', async () => {
+  const driver = scripted(() => ({ text: 'Seen.' }));
+  restore = driver.restore;
+  const { agent, threadId } = await makeAgent(h, client);
   for (let i = 0; i < NOTICES_PER_HOUR; i++) h.core.agentRuntime.fact(agent.id, { urgent: false, key: `deferred:${i}`, text: `Deferred ${i}.`, threadIds: [] });
   expect(h.core.agentRuntime.start(agent, { kind: 'routine', label: 'Morning', prompt: 'Catch up.' })).toBeDefined();
   await waitFor(() => settled(h, threadId));
+  const prompt = driver.prompts.get(threadId)?.at(-1);
+  expect(prompt).toContain('Deferred 0.');
+  expect(prompt).toContain(`Deferred ${NOTICES_PER_HOUR - 1}.`);
   expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(0);
-  await save(true);
   for (let i = 0; i < NOTICES_PER_HOUR; i++) {
-    expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: `automatic:${i}`, text: `Automatic ${i}.`, threadIds: [] })).toBe(true);
+    expect(h.core.agentRuntime.fact(agent.id, { urgent: true, key: `automatic:${i}`, text: `Automatic ${i}.`, threadIds: [] })).toBe(true);
   }
-  expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'over-cap', text: 'Over cap.', threadIds: [] })).toBe(false);
-  expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(NOTICES_PER_HOUR);
+  expect(h.core.agentRuntime.fact(agent.id, { urgent: true, key: 'over-cap', text: 'Over cap.', threadIds: [] })).toBe(false);
+  // A deferred one still lands past the cap: it wakes nothing.
+  expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'deferred:late', text: 'Deferred late.', threadIds: [] })).toBe(true);
+  expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(NOTICES_PER_HOUR + 1);
 });
 
-test('re-enabling event wakes drains a deferred backlog in bounded batches without replay after restart', async () => {
+test('a backlog of waking facts larger than one prompt drains in bounded batches without replay after restart; facts that wake nothing stay out of it', async () => {
   const driver = scripted(ctx => ({ text: 'Seen.', hold: ctx.prompt.includes('BACKLOG_0') })); restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
-  const config = await client.call('agents.runtime.get', { agentId: agent.id });
-  const save = (eventWakes: boolean) => client.call('agents.runtime.configure', {
-    agentId: agent.id, expectedRevision: h.core.workforce.records.get('profile', agent.id).revision, config: { ...config, eventWakes },
-  });
   const tick = () => (h.core.agentRuntime as unknown as { tick(): void }).tick();
   const events = () => turnsOf(h, threadId).filter(t => t.execution?.operation === 'event');
-  await save(false);
-  const now = Date.now;
-  const arrived = now();
-  // Facts in one burst share a timestamp; each batch must still have its own receipt.
-  Date.now = () => arrived;
-  try {
-    for (let i = 0; i < 5; i++) h.core.agentRuntime.fact(agent.id, { urgent: false, key: `backlog:${i}`, text: `BACKLOG_${i} ${'x'.repeat(6000)}`, threadIds: [], delay: 0 });
-  } finally { Date.now = now; }
   const before = events().length;
-  await save(true);
+  // Filing trims waking facts to one prompt; a larger backlog comes from the durable queue,
+  // one an older core or a move left. Facts in one burst share a timestamp; each batch must still have its own receipt.
+  const arrived = Date.now();
+  await h.core.agentRuntime.close();
+  h.core.journal.setSetting(`agents:pending:${agent.id}`, { events: [], facts: Array.from({ length: 5 }, (_, i) => ({
+    key: `backlog:${i}`, text: `BACKLOG_${i} ${'x'.repeat(6000)}`, at: arrived, notBefore: arrived, written: arrived + i, threadIds: [], urgent: true,
+  })) });
+  (h.core as { agentRuntime: AgentRuntime }).agentRuntime = new AgentRuntime(h.core);
+  expect(h.core.agentRuntime.facts(agent.id)).toHaveLength(5);
   const delivered: string[] = [];
-  for (const remaining of [4, 3, 0]) {
+  for (const remaining of [4, 3, 2]) {
     tick();
     if (remaining === 4) {
       await waitFor(() => driver.held.length === 1);
+      // A thread the mochi only touched: it waits for the routine, and neither trims the backlog nor joins its batches.
       expect(h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'new-live', text: 'NEW_LIVE', threadIds: [], delay: 0 })).toBe(true);
       const keys = ['backlog:2', 'backlog:3', 'backlog:4', 'new-live'];
       expect(h.core.agentRuntime.facts(agent.id).map(f => f.key)).toEqual(keys);
@@ -718,10 +813,11 @@ test('re-enabling event wakes drains a deferred backlog in bounded batches witho
       expect(persisted.facts.map(f => f.key)).toEqual(keys);
     }
   }
-  expect(delivered).toEqual(['BACKLOG_0', 'BACKLOG_1', 'BACKLOG_2', 'BACKLOG_3', 'BACKLOG_4', 'NEW_LIVE', 'RESTART_LIVE']);
+  expect(delivered).toEqual(['BACKLOG_0', 'BACKLOG_1', 'BACKLOG_2', 'BACKLOG_3', 'BACKLOG_4']);
   expect(events()).toHaveLength(before + 3);
   tick();
   expect(events()).toHaveLength(before + 3);
+  expect(h.core.agentRuntime.facts(agent.id).map(f => [f.key, f.deferred])).toEqual([['new-live', true], ['restart-live', true]]);
 });
 
 test('routine fact consumption rolls back before any driver starts and commits before delivery, without request replay', async () => {
@@ -731,8 +827,6 @@ test('routine fact consumption rolls back before any driver starts and commits b
     return { text: 'Seen.' };
   }); restore = driver.restore;
   const { agent, threadId } = await makeAgent(h, client);
-  const config = await client.call('agents.runtime.get', { agentId: agent.id });
-  await client.call('agents.runtime.configure', { agentId: agent.id, expectedRevision: agent.revision, config: { ...config, eventWakes: false } });
   h.core.agentRuntime.fact(agent.id, { urgent: false, key: 'durable', text: 'DURABLE_FACT', threadIds: [], delay: 0 });
   const before = turnsOf(h, threadId).length;
   const calls = delivered.length;

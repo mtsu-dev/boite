@@ -66,8 +66,8 @@ export function shrunkJpeg(send: Send, jpeg: string, maxWidth: number, quality: 
   return inPage(send, SHRINK_JPEG, [jpeg, maxWidth, quality]);
 }
 
-/** The width a JPEG says it has, from its frame header. Null for anything else. */
-export function jpegWidth(bytes: Uint8Array): number | null {
+/** The dimensions a JPEG reports, from its frame header. Null for anything else. */
+export function jpegSize(bytes: Uint8Array): { width: number; height: number } | null {
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   let at = 2;
   while (at + 8 < bytes.length) {
@@ -75,7 +75,10 @@ export function jpegWidth(bytes: Uint8Array): number | null {
     const marker = bytes[at + 1]!;
     if (marker === 0xff) { at += 1; continue; }
     // A start of frame, which the tables that share its range are not.
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return (bytes[at + 7]! << 8) | bytes[at + 8]!;
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return {
+      height: (bytes[at + 5]! << 8) | bytes[at + 6]!,
+      width: (bytes[at + 7]! << 8) | bytes[at + 8]!,
+    };
     at += 2 + ((bytes[at + 2]! << 8) | bytes[at + 3]!);
   }
   return null;

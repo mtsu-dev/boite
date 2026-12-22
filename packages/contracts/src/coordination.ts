@@ -270,7 +270,7 @@ export interface ProjectThreadDetail {
 /** `recover`: a `threads.recoverFolder` action (`recovery`) on a thread whose folder is gone; `folder` names one of the mochi's projects in `project`. */
 export type ResidentThreadAction = 'archive' | 'done' | 'unarchive' | 'stop' | 'rename' | 'move' | 'recover';
 /**
- * The calling agent and the projects the owner entrusted to it. Empty when
+ * The calling agent and the active projects available to it. Empty when
  * this thread is not such an agent's. A project of another machine of the
  * group has `machine` set, an id of `<core-id>/<project-id>`, a name of
  * `<machine>/<name>` and no path.
@@ -279,6 +279,8 @@ export interface ResidentView {
   agentId: string | null;
   name: string | null;
   projects: { id: ProjectId; name: string; path: string; machine?: string }[];
+  /** For a built-in mochi, which has no project: the threads it started, the only ones it reads and steers. */
+  started?: ThreadId[];
 }
 /** Public contact card. No owner token or private signing key crosses a core. */
 export interface CoordinationPeer {
@@ -566,8 +568,9 @@ export interface ContactFunnelState {
   repaired: boolean;
 }
 export const CONTACT_UNREAD_LIMIT = 2000;
-/** A private message between the two owners. Never part of an agent transcript. */
+/** Only explicitly shared messages enter Operator history. Older messages stay private. */
 export interface ContactMessage {
+  chat?: 'human' | 'mention' | 'operator';
   seq: number;
   id: string;
   direction: 'in' | 'out';
@@ -691,9 +694,9 @@ export interface CoordinationRpcMethods {
    */
   'collaboration.wait': { params: { threadId: ThreadId; from?: AgentAddress; timeoutMs: number }; result: { letters: AgentLetter[] } };
   /**
-   * The calling persistent agent and the projects entrusted to it. The
+   * The calling persistent agent and the active projects available to it. The
    * `resident.*` methods name the agent's own direct conversation as
-   * `threadId`; the core holds them to the projects of its profile.
+   * `threadId`; the core checks current project availability.
    * `machine` names another machine of the group (name or core id prefix):
    * the call goes there over the group's sealed link, and that machine
    * answers only while its own `groupBots` setting is on. One that does not
@@ -706,7 +709,7 @@ export interface CoordinationRpcMethods {
   'resident.thread': { params: { threadId: ThreadId; target: ThreadId; machine?: string }; result: ProjectThreadDetail };
   /**
    * Act on a thread of its projects: `rename` takes `title`, `move` takes
-   * `project` (another project entrusted to it). Every action leaves a system
+   * `project` (another active project). Every action leaves a system
    * line in the target's timeline naming the agent.
    */
   'resident.act': { params: { threadId: ThreadId; target: ThreadId; action: ResidentThreadAction; title?: string; project?: string; recovery?: ThreadFolderAction; machine?: string }; result: { thread: ProjectThreadRow } };
@@ -734,8 +737,11 @@ export interface CoordinationRpcMethods {
     params: { threadId: ThreadId; coreId: string; remoteThreadId: ThreadId; before?: number };
     result: { messages: { seq: number; letter: AgentLetter }[]; more: boolean };
   };
-  'contacts.history': { params: { coreId: string; before?: number }; result: { messages: ContactMessage[]; more: boolean } };
-  'contacts.message': { params: { coreId: string; requestId: string; text: string }; result: ContactMessage };
+  'contacts.history': {
+    params: { coreId: string; before?: number; after?: number; pending?: number[] };
+    result: { messages: ContactMessage[]; more: boolean; updates?: Pick<ContactMessage, 'seq' | 'status' | 'inboxFull'>[] };
+  };
+  'contacts.message': { params: { coreId: string; requestId: string; text: string; chat?: 'human' | 'mention' }; result: ContactMessage };
   'contacts.read': { params: { coreId: string; through: number }; result: { ok: true } };
   'contacts.cancelMessage': { params: { coreId: string; requestId: string }; result: { cancelled: boolean } };
   /** Contacts, requests, settings and the Tailscale state. Owner only. */
@@ -811,6 +817,12 @@ export interface CoordinationRpcMethods {
   'collaboration.ask': { params: { threadId: ThreadId; contact?: string; text: string; target?: string; want?: ContactRequestWant }; result: ContactRequest };
   /** What the Contacts bot reads: requests, relations, flags, contacts and projects. Its own thread only. */
   'contacts.bot.view': { params: { threadId: ThreadId }; result: ContactsBotView };
+  'contacts.bot.chat': { params: { threadId: ThreadId; coreId: string; before?: number }; result: { messages: ContactMessage[]; more: boolean } };
+  'contacts.bot.reply': { params: { threadId: ThreadId; coreId: string; mention: number; text: string }; result: ContactMessage };
+  'contacts.bot.work': {
+    params: { threadId: ThreadId; coreId: string; mention: number; project: string; brief: string };
+    result: { threadId: ThreadId } | { questionId: RequestId };
+  };
   /** The bot sends an outgoing request (`stage: 'bot'`) to `contact`, rewording `text` or naming `target` when it found better. */
   'contacts.bot.forward': { params: { threadId: ThreadId; id: string; contact: string; text?: string; target?: ThreadId; want?: ContactRequestWant }; result: ContactRequest };
   /** The bot accepts an incoming request by putting its asking thread in relation with `target`, a thread of this core. */

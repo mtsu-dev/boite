@@ -366,6 +366,23 @@ function compactionByTypeRule(value: unknown): Settings['compactionByType'] | Re
 }
 
 /** A list of distinct strings, each `valid`, at most `max` of them; `map` applies before the repeats go. */
+export const TRUSTED_PROXIES_MAX = 32;
+
+/**
+ * One entry of `trustedProxies`: an IPv4 or IPv6 address, or a CIDR range of
+ * one, as the core reads it (trimmed, lower case), or null when it is neither.
+ */
+export function trustedProxyEntry(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const entry = value.trim().toLowerCase();
+  const [address = '', bits, extra] = entry.split('/');
+  if (extra !== undefined || (bits !== undefined && !/^\d{1,3}$/.test(bits))) return null;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
+  if (v4) return v4.slice(1).every(part => Number(part) <= 255 && String(Number(part)) === part) && (bits === undefined || Number(bits) <= 32) ? entry : null;
+  if (!address.includes(':') || !/^[0-9a-f:.]+$/.test(address) || (bits !== undefined && Number(bits) > 128)) return null;
+  try { new URL(`http://[${address}]/`); return entry; } catch { return null; }
+}
+
 const list = (max: number, valid: (item: string) => boolean, message: string, map = (item: string) => item) => (value: unknown): string[] | Refusal =>
   Array.isArray(value) && value.length <= max && value.every(item => typeof item === 'string' && valid(item)) ? [...new Set((value as string[]).map(map))] : refuse(message);
 
@@ -393,6 +410,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
     const unique = origins && !origins.includes(null) ? [...new Set(origins as string[])] : null;
     return unique === null || unique.length > BROWSER_ORIGINS_MAX ? refuse(`browserOrigins must contain at most ${BROWSER_ORIGINS_MAX} HTTP or HTTPS origins`) : unique;
   },
+  trustedProxies: list(TRUSTED_PROXIES_MAX, item => trustedProxyEntry(item) !== null, `trustedProxies must list at most ${TRUSTED_PROXIES_MAX} IP addresses or CIDR ranges, such as 127.0.0.1 or 10.0.0.0/8`, item => trustedProxyEntry(item)!),
   browserProfiles: browserProfilesRule,
   browserDefaultProfile: (value, next) => {
     const known = value === DEFAULT_BROWSER_PROFILE || (browserProfileIdError(value) === null
@@ -443,6 +461,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   decisionsNote: bool('decisionsNote') as FieldRule<'decisionsNote'>,
   incidents: bool('incidents') as FieldRule<'incidents'>,
   panelApps: bool('panelApps') as FieldRule<'panelApps'>,
+  remoteAccess: bool('remoteAccess') as FieldRule<'remoteAccess'>,
   dexterPointerUrl: value => {
     if (value === null) return null;
     return dexterServerUrl(value) ?? refuse(DEXTER_URL_EXPECTED);

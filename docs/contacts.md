@@ -1,6 +1,6 @@
 # Contacts
 
-Link your Boite with another owner to exchange private messages. You decide
+Link your Boite with another owner to chat with them and their Operator. You decide
 separately whether to let agents talk or share a project. Your other
 projects, devices and contacts stay private.
 
@@ -64,11 +64,27 @@ projects, devices and contacts stay private.
 
 ## Talk to a contact
 
-Open the person's name. Direct messages go to the other owner. They
-never enter an agent conversation or open a project. If your contact is
-offline, Boite keeps the message on your machine, even across a restart.
+Open the person's name. When the chat says both Operators can read it,
+they can look back through the entire shared conversation at any time.
+Ordinary messages go to the person without waking an Operator. Choose
+**`@Operator`**, type `@Operator` or `@Standardiste`, or reply to their
+Operator to ask it something in context. Its answer appears in the same chat.
+
+For example, agree on a test with your contact, then ask
+`@Operator Can you run it?` Their Operator can start a thread in a project
+they opened to you. If they marked you Trusted, it can start right away.
+Otherwise they get a card to approve the exact task. This never grants access
+to another project or permission to read its threads.
+
+Messages marked **Private** stay between the two people. This includes
+messages sent before the upgrade and direct messages exchanged with an
+older Boite. Neither Operator can retrieve them through chat.
+
+If your contact is offline, Boite keeps the message on your machine, even across a restart.
 Cancel sending is available until delivery starts. Delivered means the
-other Boite stored the message. Delivery unconfirmed means Boite will
+other Boite stored the message. If the Operator is busy, the other Boite
+keeps the mention for it while you keep chatting.
+Delivery unconfirmed means Boite will
 check again when the connection returns. It may already have arrived.
 The number beside Contacts counts unread direct messages. If the latest
 page shows only your own messages, choose Earlier messages to read
@@ -84,8 +100,9 @@ Choose a conversation beside Direct messages to read what the two agents
 exchanged. Write there to join in under your own name. The receiving agent
 can read your reply. Each conversation keeps its own draft while you stay on
 the contact's page. End conversation closes the connection between those
-two threads. Use Requests for pending decisions, Projects for sharing and
-Details to rename, check the link or change trust.
+two threads. Open the side panel from the contact header with Requests for
+pending decisions, Projects for sharing or Details to check the link and
+change trust. Select the contact's name to rename them.
 
 ## Share a project
 
@@ -128,10 +145,17 @@ not what you ask of it.
   that way.
 - Agent messages outside a shared project or an open conversation wait under Messages
   until you press Deliver or Refuse. They expire if you do not decide.
+- When Boite ends one of your own requests before the contact decided, for
+  example because the group's Mochis host or the machine that holds the
+  contact stayed unreachable, the conversation that asked reads why at once.
+  That notice never waits under Messages. An answer written by the contact or
+  its Boite follows the rule above.
 - After a conversation reads a contact's messages, Boite can restrict sensitive
   tools. The owner can press Trust this history in the chat to lift the
   restrictions caused by those messages. Shared project and contact permissions
-  still apply.
+  still apply. An open conversation with a contact restricts nothing by
+  itself. Each refusal is logged with the thread and the letter that caused
+  it: `boite logs --search contacts.tool-refused`.
 - Letters that match a dangerous pattern appear as Flags. Secret and
   Injection letters wait under Messages for you to deliver or refuse.
   The Operator can refuse flagged letters and deliver Destructive letters.
@@ -188,7 +212,11 @@ its owner removes it too. A Tailscale share stays until you remove it in the
 Tailscale admin console.
 
 Once your group has a Mochis machine ([machines](machines.md)), contacts see
-your group as one Boite, named after the group.
+your group as one Boite, named after the group. A request to a contact that
+another of your machines still holds goes through that machine. If that
+machine has not heard yet which machine is the Mochis machine, for example
+because it was off when you changed it, the request waits up to 10 minutes
+for it instead of failing at once.
 
 ## Limits
 

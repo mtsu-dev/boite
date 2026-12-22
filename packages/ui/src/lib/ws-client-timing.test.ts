@@ -110,3 +110,72 @@ test('reconnection timings on a fake clock', async () => {
     vi.useRealTimers();
   }
 });
+
+test('ClientEvents coalesces adjacent message.delta and thread.load frames without reordering other events', async () => {
+  const { ClientEvents } = await import('./ws-client-frames');
+  vi.useFakeTimers({ now: 0 });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  try {
+    const events = new ClientEvents();
+    const seen: [string, unknown][] = [];
+    events.on('message.delta', (payload) => seen.push(['delta', payload]));
+    events.on('thread.load', (payload) => seen.push(['load', payload]));
+    events.on('message.completed', (payload) => seen.push(['completed', payload]));
+
+    events.emit('message.delta', { threadId: 't1', messageId: 'm1', partIndex: 0, text: 'Hel' });
+    events.emit('message.delta', { threadId: 't1', messageId: 'm1', partIndex: 0, text: 'lo ' });
+    events.emit('message.delta', { threadId: 't1', messageId: 'm1', partIndex: 0, text: 'world' });
+    const sample = (memoryBytes: number) => ({ threadId: 't1', load: { memoryBytes, processes: 1, cpuPercent: 0 } });
+    events.emit('thread.load', sample(100));
+    events.emit('thread.load', sample(250));
+    const next = { threadId: 't1', messageId: 'm1', partIndex: 0, text: '!' };
+    events.emit('message.delta', next);
+    events.emit('thread.load', sample(300));
+    // Non-batched event flushes queued coalesced frames first in order.
+    events.emit('message.completed', { id: 'm1', threadId: 't1' });
+
+    expect(seen).toEqual([
+      ['delta', { threadId: 't1', messageId: 'm1', partIndex: 0, text: 'Hello world' }],
+      ['load', sample(250)],
+      ['delta', next],
+      ['load', sample(300)],
+      ['completed', { id: 'm1', threadId: 't1' }]
+    ]);
+
+    // Timer flush also delivers coalesced deltas after the 8ms frame window.
+    seen.length = 0;
+    events.emit('message.delta', { threadId: 't1', messageId: 'm2', partIndex: 0, text: 'A' });
+    events.emit('message.delta', { threadId: 't1', messageId: 'm2', partIndex: 0, text: 'B' });
+    expect(seen).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seen).toEqual([['delta', { threadId: 't1', messageId: 'm2', partIndex: 0, text: 'AB' }]]);
+
+    events.emit('message.delta', next);
+    const late = vi.fn();
+    const unsubscribe = events.on('message.delta', late);
+    events.emit('message.delta', next);
+    unsubscribe();
+    events.on('message.delta', late);
+    // As with the fake client, registering the same callback twice keeps one listener.
+    events.on('message.delta', late);
+    events.emit('message.delta', next);
+    events.flush();
+    expect(late).toHaveBeenCalledExactlyOnceWith(next);
+
+    // A continuous single-part burst must make progress before the timer gets a turn.
+    late.mockClear();
+    const chunk = { ...next, text: 'x'.repeat(4096) };
+    for (let index = 0; index < 129; index++) events.emit('message.delta', chunk);
+    expect(late).toHaveBeenCalledTimes(2);
+    events.flush();
+    expect(late.mock.calls.map(([value]) => value.text.length)).toEqual([64 * 4096, 64 * 4096, 4096]);
+
+    late.mockClear();
+    for (let index = 0; index < 64; index++) events.emit('message.delta', chunk);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(late).toHaveBeenCalledExactlyOnceWith({ ...chunk, text: chunk.text.repeat(64) });
+  } finally {
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});

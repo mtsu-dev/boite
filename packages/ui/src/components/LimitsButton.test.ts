@@ -2,7 +2,6 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { AccountQuota } from '@boite/contracts';
 import type { Store } from '../lib/store.svelte';
-import { quotaResetTime } from '../lib/format';
 import LimitsButton from './LimitsButton.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -16,92 +15,103 @@ type Listener = (rows: AccountQuota[]) => void;
 function storeOf(rows: () => AccountQuota[], endpointUrl: string, ids: string[]) {
   let update: Listener = () => {};
   const store = { client: { call: vi.fn(async () => rows()), on: (event: string, listener: Listener) => { if (event === 'quotas.updated') update = listener; return () => {}; } },
+    providerOf: () => ({ id: 'claude', protocol: 'claude-sdk' }), composerChoice: (choice: typeof thread) => choice,
     connection: 'ready', owner: true, endpointUrl, accounts: ids.map(id => ({ id, status: 'ok' })) } as unknown as Store;
   return { store, update: (next: AccountQuota[]) => update(next) };
 }
 
-test('quiet, the gauge alone; low, an amber ring of what is left; it keeps the limits test ids and opens the glance', async () => {
-  let rows = [{ ...quota, windows: [{ ...quota.windows[0]!, usedPercent: 30 }] }];
-  const { store, update } = storeOf(() => rows, 'limits-button-low', ['claude-account']);
+const button = () => document.querySelector<HTMLButtonElement>('[data-testid=nav-limits]')!;
+const thread = { providerId: 'claude', accountId: 'claude-account', model: 'opus' };
+
+test('the gauge follows the primary window of this account even when a different provider is out', async () => {
+  const other = { ...quota, providerId: 'mistral', accountId: 'studio', providerName: 'Mistral',
+    windows: [{ id: 'budget', label: 'API monthly budget', usedPercent: 100, resetsAt: Date.now() + 11 * 86400_000 }] };
+  const home = { ...quota, windows: [{ id: '5h', label: '5 hours', usedPercent: 99, resetsAt: null }, ...quota.windows] };
+  const rows = [other, { ...quota, accountId: 'work', windows: [] }, home];
+  const { store, update } = storeOf(() => rows, 'limits-button-current', ['claude-account', 'work']);
+  Object.assign(store, { openThread: thread });
   mounted = mount(LimitsButton, { target: document.body, props: { store } });
   await settle();
+  expect(button().textContent?.trim()).toBe('12%');
+  expect(button().querySelector('svg.lucide-gauge')).not.toBeNull();
+  expect(button().getAttribute('aria-label')).toContain("12% of Claude's weekly limit left on Home");
 
-  const button = document.querySelector<HTMLButtonElement>('[data-testid=nav-limits]')!;
-  expect(document.querySelector('[data-testid=limits-gauge]')).toBeNull();
-  expect(button.getAttribute('aria-label')).toBe('Account limits');
-
-  rows = [quota];
-  update(rows);
+  update([{ ...quota, windows: [{ ...quota.windows[0]!, usedPercent: 32.5 }] }]);
   await settle();
-  const ring = document.querySelector<SVGElement>('[data-testid=limits-gauge]')!;
-  expect(ring.dataset.left).toBe('12');
-  expect(ring.dataset.limit).toBe('low');
-  expect(ring.dataset.share).toBe('0.12');
-  expect(button.closest('.limits.low')).not.toBeNull();
-  // One Claude account: the sentence names whose limit it is; the account follows.
-  expect(button.getAttribute('aria-label')).toBe('12% of Claude\'s weekly limit left · Home');
-  expect(document.querySelector('[data-testid=limits-countdown]')).toBeNull();
-
-  button.click();
+  expect(button().textContent?.trim()).toBe('67.5%');
+  update([{ ...quota, credits: { kind: 'balance', enabled: true, remaining: 42, limit: null, unlimited: false } }]);
+  await settle();
+  expect(button().textContent?.trim()).toBe('12%');
+  button().click();
   await settle();
   expect(document.querySelector('[data-testid=limits-glance]')).not.toBeNull();
 });
 
-test('out: a red ring filled by the wait already done, the time left under it, and gone once the reset passes', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'] });
-  const start = new Date('2026-11-17T10:00:00Z').getTime();
-  vi.setSystemTime(start);
-  // A 5-hour window spent, back in 1 h 30: 3 h 30 of 5 h already waited.
-  const rows = [{ ...quota, windows: [{ id: '5h', label: '5 hours', usedPercent: 100, resetsAt: start + 90 * 60_000 }] }];
-  const { store } = storeOf(() => rows, 'limits-button-out', ['claude-account']);
+test('zero stays a percentage until reset, then the gauge stands alone', async () => {
+  vi.useFakeTimers();
+  const spent = { ...quota, windows: [{ ...quota.windows[0]!, usedPercent: 100, resetsAt: Date.now() + 60_000 }] };
+  const { store } = storeOf(() => [spent], 'limits-button-out', ['claude-account']);
+  Object.assign(store, { openThread: thread });
   mounted = mount(LimitsButton, { target: document.body, props: { store } });
   await settle();
-
-  const ring = document.querySelector<SVGElement>('[data-testid=limits-gauge]')!;
-  expect(ring.dataset.limit).toBe('out');
-  expect(ring.dataset.share).toBe('0.70');
-  expect(document.querySelector('[data-testid=limits-countdown]')!.textContent).toBe('1h30');
-  expect(document.querySelector('[data-testid=nav-limits]')!.getAttribute('aria-label')).toBe(`Claude's 5-hour limit is used up · back in 1h30 · Home · 5-hour · ${quotaResetTime(start + 90 * 60_000, start)}`);
-
-  vi.advanceTimersByTime(60 * 60_000);
+  expect(button().textContent?.trim()).toBe('0%');
+  expect(button().querySelector('svg.lucide-gauge')).not.toBeNull();
+  vi.advanceTimersByTime(62_000);
   await settle();
-  expect(document.querySelector('[data-testid=limits-countdown]')!.textContent).toBe('30m');
-
-  // The reset passes with no fresh reading: the stale one no longer says out.
-  vi.advanceTimersByTime(31 * 60_000);
-  await settle();
-  expect(document.querySelector('[data-testid=limits-gauge]')).toBeNull();
-  expect(document.querySelector('[data-testid=limits-countdown]')).toBeNull();
+  expect(button().textContent?.trim()).toBe('');
+  expect(button().getAttribute('aria-label')).toBe('Account limits');
 });
 
-test('several accounts: silent while one has room, then every account out until the first reset', async () => {
-  const windows = (used: number, resetsAt: number | null = null) => [{ id: 'week', label: 'Weekly', usedPercent: used, resetsAt }];
-  let rows: AccountQuota[] = [quota, { ...quota, accountId: 'claude-work', label: 'Work', windows: windows(40) }];
-  const { store, update } = storeOf(() => rows, 'limits-button-several', ['claude-account', 'claude-work']);
+test('only a single identifiable subscription on the model route has a percentage', async () => {
+  const gateway: NonNullable<AccountQuota['gateway']> = {
+    kind: 'douane', entryId: 'a', display: 'accounts', accounts: 1, plan: null, status: 'ready', credits: [],
+  };
+  const codex = { ...quota, accountId: 'proxy:codex:a', providerId: 'codex', providerName: 'Codex', gateway };
+  const { store, update } = storeOf(() => [quota, codex], 'limits-button-proxy', ['claude-account']);
+  Object.assign(store, { openThread: { ...thread, model: 'codex/gpt-6.1' },
+    settings: { subscriptionProxy: { enabled: true, kind: 'douane' } } });
   mounted = mount(LimitsButton, { target: document.body, props: { store } });
   await settle();
-  expect(document.querySelector('[data-testid=limits-gauge]')).toBeNull();
-
-  rows = [{ ...quota, windows: windows(100, Date.now() + 3_600_000) }, { ...rows[1]!, windows: windows(100, Date.now() + 7_200_000) }];
-  update(rows);
+  expect(button().getAttribute('aria-label')).toContain("12% of Codex's weekly limit left");
+  update([codex, { ...codex, accountId: 'proxy:codex:b', gateway: { ...gateway, entryId: 'b' } }]);
   await settle();
-  expect(document.querySelector<SVGElement>('[data-testid=limits-gauge]')!.dataset.limit).toBe('out');
-  expect(document.querySelector('[data-testid=nav-limits]')!.getAttribute('aria-label')).toMatch(/^Every Claude account is out · back in \d/);
+  expect(button().textContent?.trim()).toBe('');
+  update([{ ...codex, accountId: 'proxy:codex:b', gateway: { ...gateway, entryId: 'b', status: 'disabled' } }, codex]);
+  await settle();
+  expect(button().textContent?.trim()).toBe('12%');
+  update([{ ...codex, gateway: { ...gateway, display: 'average', accounts: 2 } }]);
+  await settle();
+  expect(button().textContent?.trim()).toBe('');
+  update([{ ...codex, status: 'unavailable' }]);
+  await settle();
+  expect(button().textContent?.trim()).toBe('');
 });
 
-test('an account used outside Douane lights a red dot on the quiet gauge and names the account', async () => {
+test('the default model uses the same gateway subscription as the composer', async () => {
+  const account: AccountQuota = { ...quota, providerId: 'antigravity', accountId: 'proxy:antigravity:a',
+    gateway: { kind: 'douane', entryId: 'a', display: 'accounts', accounts: 1, plan: null, status: 'ready', credits: [] } };
+  const { store } = storeOf(() => [account], 'limits-button-default', []);
+  Object.assign(store, { openThread: { ...thread, model: 'default' },
+    composerChoice: () => ({ ...thread, model: 'antigravity/gemini-3-pro' }),
+    settings: { subscriptionProxy: { enabled: true, kind: 'douane' } } });
+  mounted = mount(LimitsButton, { target: document.body, props: { store } });
+  await settle();
+  expect(button().textContent?.trim()).toBe('12%');
+});
+
+test('an account used outside Douane lights a dot on the quiet gauge and names the account', async () => {
   const rows = [{ ...quota, label: 'nefreex2', windows: [{ id: 'month', label: 'Monthly', usedPercent: 84, resetsAt: null, outsidePercent: 40 }] },
     { ...quota, accountId: 'claude-work', label: 'Work', windows: [{ id: 'week', label: 'Weekly', usedPercent: 20, resetsAt: null }] }];
   const { store } = storeOf(() => rows, 'limits-button-leak', ['claude-account', 'claude-work']);
   mounted = mount(LimitsButton, { target: document.body, props: { store } });
   await settle();
 
-  expect(document.querySelector('[data-testid=limits-gauge]')).toBeNull();
+  expect(button().textContent?.trim()).toBe('');
   expect(document.querySelector('[data-testid=limits-leak]')).not.toBeNull();
-  expect(document.querySelector('[data-testid=nav-limits]')!.getAttribute('aria-label')).toBe('40% of nefreex2 (Claude) used outside Douane');
+  expect(document.querySelector('[data-testid=nav-limits]')!.getAttribute('aria-label')).toBe('Account limits · 40% of nefreex2 (Claude) used outside Douane');
 });
 
-test('the red dot follows each leaky window to its reset, one wake after another', async () => {
+test('the dot follows each leaky window to its reset, one wake after another', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'] });
   const start = new Date('2026-11-17T10:00:00Z').getTime();
   vi.setSystemTime(start);
@@ -113,11 +123,11 @@ test('the red dot follows each leaky window to its reset, one wake after another
   mounted = mount(LimitsButton, { target: document.body, props: { store } });
   await settle();
   const label = () => document.querySelector('[data-testid=nav-limits]')!.getAttribute('aria-label');
-  expect(label()).toBe('50% of Home (Claude) used outside Douane');
+  expect(label()).toBe('Account limits · 50% of Home (Claude) used outside Douane');
 
   vi.advanceTimersByTime(61 * 60_000);
   await settle();
-  expect(label()).toBe('20% of Home (Claude) used outside Douane');
+  expect(label()).toBe('Account limits · 20% of Home (Claude) used outside Douane');
 
   vi.advanceTimersByTime(60 * 60_000);
   await settle();

@@ -1603,6 +1603,9 @@ limits expensive work while streaming, typing and scrolling:
 
 - Window-wide scrims use `--color-scrim`; backdrop blur stays on bounded
   floating surfaces such as the composer, activity panel and notifications.
+- The media viewer softens the text behind the picture with a shadow and
+  blurs individual surfaces. A single filter on the workspace would redraw
+  the whole window as a reply streams or a picture zooms.
 - Endless animations use opacity or transforms, apart from the small repainting
   boxes named in `render-cost.test.ts`; the running group's shimmer moves in 33
   steps a sweep, so it repaints 15 times a second instead of every frame. They

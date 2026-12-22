@@ -30,8 +30,6 @@ export const strings = {
       mochisWorkingOne: '1 conversation or mochi at work',
       mochisWorkingMany: '{count} conversations and mochis at work',
       /** The list that count opens on a click: its heading, and the list when nothing works any more while it is open. */
-      atWork: 'At work',
-      atWorkNone: 'Nothing at work',
       /** The same states as the two words beside a mochi's name when the pointer is on its picture. */
       state: { waiting: 'needs you', failed: 'failed', working: 'at work', paused: 'paused' },
       /** A mochi or team with replies not read yet: its picture's badge, in words. */
@@ -39,8 +37,6 @@ export const strings = {
       /** The same with how many: the count on a mochi's picture. */
       unreadOne: '1 new reply',
       unreadMany: '{count} new replies',
-      /** The rail's limits button, in its name card under the sentence (LimitsButton.svelte): how long until the first account serves again. */
-      limitsBack: 'back in {time}',
       /** Activity's name card: a middle click on the button sends the threads done by their agent to Done without opening it. */
       middleClickFinished: 'middle-click to send Done by their agent to Done and clear the failures',
     }

@@ -1,7 +1,7 @@
 # Mochis
 
-Create a mochi for work that repeats. Give it a role, a model and access to
-specific projects. It keeps its identity and memory across conversations. A
+Create a mochi for work that repeats. Give it a role and a model. Name the
+projects in its instructions or in the conversation. A mochi keeps its memory across conversations. A
 routine runs on a schedule. A [trigger](#triggers) wakes it when an event
 occurs.
 
@@ -49,8 +49,6 @@ Review opens the mochi for a command too long to read there.
 
 ## Create a mochi
 
-![A mochi with a name, role and one assigned project in its settings](images/mochis.png)
-
 [See its Desk on a phone](images/mochis-phone.png).
 
 1. On the desktop, press the `+` beside Mochis at the head of the sidebar and
@@ -65,20 +63,18 @@ Review opens the mochi for a command too long to read there.
    example "every morning, read the new issues and sum them up in five lines".
    Its settings keep that field under the same name. Escape leaves the form,
    as Cancel does.
-3. Its robot and model come filled in; change them if you like. Tick the
-   projects it should look after: none is ticked at first, and a mochi with
-   no project still works and can get projects later. It starts on Auto,
+3. Check its robot, model and permissions. It starts on Auto,
    which runs everything without asking (the line under Permissions says
    what the chosen mode allows); pick another permission mode before Create
    if you want it to ask.
 4. Press Create. Its conversation opens: it introduces itself, reads its
    instructions, sets up the routines they call for and tells you its plan.
-   It also looks at the last four weeks of its projects (conversations, pull
+   It also reviews the last four weeks in the projects you named (conversations, pull
    requests, CI) and proposes one to three routines; it sets up none of those until you say which. A mochi
    you create starts with its morning brief on.
 
 You can also ask the agent of any conversation to set a mochi up for you. A
-card then appears in that conversation with the mochi's name, role, projects and
+card then appears in that conversation with the mochi's name, role and
 model, and the line "This mochi runs with full access to this machine". Approve
 creates it; Decline creates nothing, and the agent is told either way. To let
 agents create mochis without that card, turn on Create mochis without asking in
@@ -105,16 +101,17 @@ General, and Restore there brings the mochi back to the sidebar.
 ## Routines and wakes
 
 - A new mochi writes you a morning brief at 9:00, in the time zone of the
-  machine that runs it: three lines at
-  most, what waits for you, what moved since yesterday in its projects (pull
-  requests, conversations, CI) and one suggestion. With nothing to say it sends
+  machine that runs it. In up to three lines it puts overdue items, today's
+  deadlines and decisions first, then project news and one suggestion. With nothing to say it sends
   nothing. It is listed with its routines as Morning brief. A mochi without
   one may propose one to you, once, on a card.
 - In the mochi's settings, When it writes to you sets:
   - Notify me: When needed (it writes when something needs you), At each step
     (a short line each time a wake moved something) or Only in the morning
-    brief (it keeps the rest for its brief, unless only you can unblock
-    something).
+    brief. In that last mode you can still read updates in the conversation.
+    Notifications wait for the brief. Failures, findings and requests for your
+    input still reach you right away. If you turn the brief off, notifications
+    resume as usual.
   - Watch: how often its routines that only look for news (those with
     "Only when there is news") check. Each routine's own pace keeps theirs;
     another pace applies to all of them from the mochi's next turn.
@@ -146,7 +143,14 @@ General, and Restore there brings the mochi back to the sidebar.
 - A routine brings what waited for it: the latest news of each conversation, and
   how many more conversations moved when they do not all fit.
 - A wake with nothing to report folds to one "Checked" line and sends no
-  notification.
+  notification. Consecutive checks with the same result share a line with
+  the count and the last check time. Open the line to see each check, then
+  open a check to see its steps. A different result starts a new line.
+
+  ![Four release checks expanded to show the time of each run](images/mochi-checks.png)
+
+  [See the same checks folded on a phone](images/mochi-checks-phone.png).
+
 - A routine can wake the mochi only when there is news. Under More options,
   "Only when there is news" takes a command, for example
   `gh pr list --json number,title`. When the routine is due, Boite runs it in
@@ -217,7 +221,7 @@ the event that should wake it and say what to do when it wakes.
   Boite's built-in Tailscale Funnel routes expose contacts and coordination
   only; to receive webhooks from the internet, configure a public URL or a
   Tailscale Funnel route to Boite's server.
-- Project files watches a project you granted to the mochi on this
+- Project files watches an active project on this
   machine. Enter comma-separated paths or patterns such as `src/**/*.{ts,tsx}`,
   or leave them blank for all source paths. Boite groups changes before
   waking the mochi, skips ignored, dependency, build and Git folders, and
@@ -227,8 +231,8 @@ the event that should wake it and say what to do when it wakes.
   to their cooldown and daily budget).
   The trigger shows when Boite cannot watch the project (for example, if it
   has more than 512 watchable folders) and is retrying.
-- Pull requests listens to pull requests that Boite already watches in a
-  granted project. Choose failed CI, review requests, requests for changes,
+- Pull requests listens to pull requests that Boite already watches in an
+  active project. Choose failed CI, review requests, requests for changes,
   merge conflicts or merges.
 - Mail wakes the mochi on each new mail of a Gmail or Google Workspace
   mailbox, read through the Gmail server of MCP Servers, read-only.
@@ -255,6 +259,60 @@ its own triggers from its conversation, following [What it may do](#what-it-may-
 a webhook's secret reaches only you, and a Mail trigger or a mailbox always
 takes your card. Triggers belong to their machine and are removed when a mochi
 moves to another one.
+
+## Remote access
+
+Remote access lets an outside agent, such as a hosted bot with custom MCP
+connectors, talk to one mochi, and lets Boite call that agent back when a
+reply is ready. It is an experiment: turn on Remote access in Settings,
+Experiments. An administrator's policy can turn it off.
+
+1. Open the mochi's settings. Below Triggers, choose Add remote access, type
+   the name the mochi will call the outside agent (for example Juniper), then
+   Create. A mochi has 4 remote accesses at most.
+2. Copy the MCP server address and the token. Boite shows the token once;
+   Hide token removes it from the screen. In the outside agent's MCP
+   connector settings, paste the address and add the custom header
+   `Authorization: Bearer <token>`.
+3. If the outside agent can be woken by a webhook, paste its address in
+   Notify URL and, when it asks for one, its header line in Notify header
+   (for example `Authorization: Bearer abc`). A stored header shows as Set;
+   Clear, then Save, removes it. Turn on Notify when a reply is ready, then
+   Save.
+4. Use Test notice to send a sample notice. The card shows the last call
+   from the outside agent and the last notice, with the HTTP status when one
+   failed.
+
+The outside agent sends the mochi a request, then reads the reply once the
+mochi has answered; a notice tells it a reply is ready, never what it says.
+It sees only its own requests, their replies and the notes the mochi leaves
+it, never the rest of the mochi's conversation or your messages. The mochi
+treats each request as coming from an outside agent, not from you: it
+follows its instructions and [What it may do](#what-it-may-do), and asks you
+before anything that needs your approval. The mochi can also leave the
+outside agent a note on its own, which wakes it the same way.
+
+Rotate token gives a new token and stops the old one at once. The Enabled
+switch turns an access off without removing it; Remove deletes it with its
+requests and replies. Create an access, rotate its token or set its header
+from the local app or an encrypted connection.
+
+The address must be reachable from the internet. Without a Public HTTPS
+address (Settings, Phone app), the card shows only the path: serve it
+through your own HTTPS reverse proxy, relaying only `/mcp/mochi/` to Boite.
+Behind your own reverse proxy, list its address in `BOITE_TRUSTED_PROXIES`
+(for example `BOITE_TRUSTED_PROXIES=127.0.0.1`) so Boite tells outside agents
+apart: one that keeps sending a wrong token is turned away without blocking
+the others. Remote accesses belong to their machine and are removed when a
+mochi moves to another one.
+
+## Delegating work
+
+When you allow subagents, the mochi can hand off independent tasks and use
+a [workflow](workflows.md) when one step depends on another. It keeps the
+conversation with you and links ongoing work to the relevant conversation
+in its open list. It compares each result with your request and follows up
+with the same agent if something is missing or unclear.
 
 ## The info panel
 
@@ -309,9 +367,10 @@ notebooks under its memory and ways of working: open one to read it.
 
 What the mochi follows or waits for, a promise it made, an answer it waits
 from you, a review it waits on, goes in its open list, `OPEN.md` in the brain
-folder: one line per item with a short id, its state and its dates. The mochi
-adds, updates and closes items itself; a closed item moves to its older notes,
-dated, where it can still find it. The list starts with the first item, or with
+folder. Each entry has a short id, a state and an optional deadline. Tell
+the mochi when something is due or when a date changes. After a conversation
+is summarized, the mochi sees overdue items, today's deadlines, decisions
+and blockers first. It moves closed items to its older notes. The list starts with the first item, or with
 the first nightly tidy, which moves the follow-ups out of `MEMORY.md`.
 
 At night, around 3 a.m., after a day you spoke with it and while it is not
@@ -371,16 +430,13 @@ and opens on the note.
 
 ## Projects and conversations
 
-- In its settings, Projects shows the projects it looks after, by machine,
-  with their count. It follows their conversations, starts new ones, steers them,
-  answers their questions and tells you what matters. The cross on a project
-  takes it off, even on a machine that is offline or left the group. Add
-  projects opens the full list, and Close the list folds it again; a new mochi
-  starts with it open. Type in Filter projects to find one by name or folder.
-  Each machine is a row that says how many of its projects are checked; the
-  rows holding a checked project start open, and a click opens or closes one.
-  Select all and None only change the projects the filter shows. A project
-  without a name, such as one at the root of a disk, shows its folder.
+- Personal mochis can work in any active project outside Drafts. Tell a mochi
+  which project to use for the task. Its helpers stay in its own folder unless
+  it names a project. Another machine in your group must allow mochis, and
+  must also allow remote conversations for a helper to run there.
+- A conversation wakes the mochi when it started it, you gave it the work,
+  or it watches the conversation. Reading a project does not subscribe the
+  mochi to every conversation in it.
 - To hand one conversation over, open its menu and pick Give to a mochi. The mochi
   takes the work where it stands and carries it to a verified result. Take it
   back ends it.
@@ -448,8 +504,7 @@ mochi never sees your password.
 | Setting | What it does |
 | --- | --- |
 | Daily budget for its own wakes, in dollars | Past it, routines and events wait until tomorrow. Your messages always run |
-| Automatic project and desk wakes | Off by default: only conversations it started, was entrusted or watches wake it. Other events wait for the next routine |
-| Add projects | Off by default: lets it add a folder on its own machine as a project and entrusts the new project to it |
+| Add projects | Lets it register an existing local folder as a project. Off until you allow it. The Contacts mochi does not have it |
 | Allow subagents | Lets it hand work to [subagents](subagents.md), on the models listed under Subagent models |
 | Pause | No routine or event wakes it. You can still write to it |
 | Pause every mochi | The same for every mochi on this machine |
@@ -524,10 +579,11 @@ mochi on the machine the entry stays greyed: a merge takes two or more.
   notebook of its domain, nothing is cut, and the merged mochi proposes short
   common rules for you to approve. Only when the rules they share are too long
   on their own does the merge stop, the reason in red under the plan.
-- It keeps every project, routine, event trigger (same address and secret),
+- It keeps every routine, event trigger (same address and secret),
   connected mailbox and conversation on their desks. A Mail trigger keeps
   its mailbox and reads on from where it was, so no mail is lost or comes
-  twice. A mochi keeps at most 3 mailboxes. Its rights and permission mode are the
+  twice. Remote accesses keep their address and token. A mochi keeps at most 3
+  mailboxes and 4 remote accesses. Its rights and permission mode are the
   strictest of theirs; its daily budget is the sum of theirs, or none if one of
   them had no cap.
 - Their work folders stay where they are and nothing is copied: the merged

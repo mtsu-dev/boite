@@ -76,7 +76,7 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
 
 /** The lines of USAGE for control-cli.ts. */
 export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
-                                 owner: all local threads. Mochi: desk and entrusted
+                                 owner: all local threads. Mochi: desk and active
                                  projects, including <machine>/<id> and unavailable
                                  machines (--project <machine>/<name>).
                                  Other agents: reachable threads here and on linked
@@ -102,7 +102,7 @@ export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
   permissions [<id>]             pending tool permissions
   allow|deny <id> <request-id>   (owner only, threads of this machine)
   A mochi's <id> may be <machine>/<thread-id>: a thread of a project of that
-  machine entrusted to it, which that machine lets mochis of the group drive`;
+  machine while it lets mochis of the group drive threads`;
 
 /** The lines of USAGE for a mochi's own commands (agents/cli.ts). */
 export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, its path and its notebooks
@@ -116,7 +116,9 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
                                  conversations and desk answers (--limit <n>)
   mochi open [--waiting]         its open list: what it follows or waits for
   mochi open add|update|close    add <text> [--waits user|other], update <id>
-                                 [text], close <id> [how]; --blocked, --see
+                                 [text], close <id> [how]. Add and update take
+                                 --due YYYY-MM-DD, --blocked and --see.
+                                 Clear a deadline with update <id> --due none
   mochi tidy [undo [<id>]]       its nightly tidy's notes, or undo one
   mochi routines|triggers        list routines or event triggers
   mochi trigger <json>           create a trigger (name, prompt, source, enabled,
@@ -125,6 +127,8 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
   mochi trigger-test <trigger-id>
                                  wake once with a sample event
   mochi mail [<action>]          its mailboxes, Mail plans (boite mochi mail help)
+  mochi notice <text> [--access <name>]
+                                 a note its remote accesses' outside agents read
   mochi schedule <json>          name, prompt, schedule; optional id (an edit keeps what it leaves out), enabled, check (a command: wake only when it prints something new) and apart (true: a pass apart prepares it, you hear only what it found)
   mochi checkpoints [routine]    what the passes of routines run apart left: the
                                  last of each, or the last few of one routine
@@ -133,7 +137,7 @@ export const BOT_HELP = `  mochi memory                   a mochi's MEMORY.md, i
   mochi watch|unwatch <thread-id>
                                  put a thread of its projects on its desk, or
                                  take one off; <machine>/<thread-id> for a
-                                 project another machine entrusted to it
+                                 project on another group machine
   mochi new-session              start a new conversation: the next turn opens a
                                  fresh session without the earlier messages;
                                  memory, routines, desk and the thread's history

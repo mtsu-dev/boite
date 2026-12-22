@@ -12,20 +12,23 @@ export const USAGE = `usage: boite <command> [args] [--json]
 
   mcp                            serve bounded thread-scoped tools over MCP stdio
   where                          this thread, project, cwd, branch
-  thread model [provider/model] [--effort <level>] [--thread <local-id>]
-                                 read or request a change after this turn, same account
+  thread model [provider/model] [--account <id>] [--effort <level>] [--thread <local-id>] [--now]
+                                 read or request a change after this turn. Switching
+                                 provider requires owner approval.
+                                 --now stops your own subagent's turn and continues it switched
   thread move <project>          move after this turn (name, id or folder)
   thread propose-move <reason>   ask to move to another machine
   thread new <project> <brief>   start and get its first answer
                                  Terminal: --worktree, --title <title>, --core <url>.
                                  --machine <name> needs permission.
-                                 Mochis: <machine>/<project> for entrusted projects.
+                                 Mochis: <machine>/<project> on a group machine that allows mochis.
                                  delegate models lists --model, --effort, --speed.
   projects                       registered projects
   projects add <folder>          add an existing folder (--name <name>).
                                  Agents can use --machine <name> and an absolute
                                  path there with that owner's permission. Mochis
-                                 with addProjects can add and hold a local folder.
+                                 with addProjects can add a local folder as a
+                                 project.
   projects categories            the Projects view's categories
   projects category add|rename|remove|order|set|clear  changes them
   projects archive|unarchive|remove <p>
@@ -117,9 +120,7 @@ ${CONTROL_HELP}
                                  a card asking the user to change one, for you
                                  or --mochi <name>: name Ada, status paused,
                                  model codex/gpt-6.3-astra (<provider>/<model>,
-                                 any provider), projects +boite -old
-                                 (+<machine>/<name> for a project of another
-                                 machine of the group), instructions with
+                                 any provider), instructions with
                                  --instructions-file <path>, avatar with
                                  --picture <image>; the outcome
                                  arrives as a message (applied, changed, refused)
@@ -130,7 +131,7 @@ ${CONTROL_HELP}
                                  characters, "" for the robot its id draws
   settings mochi create <name>   ask for the mochi the user asked for, on your
                                  own route or --model <provider/model>
-                                 (--effort, --project a,b, --domain <text>,
+                                 (--effort, --domain <text>,
                                  --instructions-file <path>): the owner reads
                                  a card, or the mochi is created at once where
                                  the setting agentBotCreation is free
@@ -171,8 +172,8 @@ ${BOT_HELP}
                                  Use --context light|neutral, --keep|--drop <parts>,
                                  --tools <Tool,...>, --rules <text>|--rules-file <path>.
                                  Use --drop guides for self-contained briefs. Mochis use
-                                 --project <p> for entrusted projects. --machine <name>
-                                 runs in the matching or named project on a group machine.
+                                 --project <p> to work in an active project. A mochi
+                                 using --machine <name> must name the project there.
   delegate list [--details]      every subagent, workflow and council: state, model, time
   delegate council <request>     independent read-only answers with scores /10 in one message
                                  (--models <model>[:<effort>],... from delegate models,
@@ -209,7 +210,7 @@ ${BOT_HELP}
 
   Outside a thread, threads, thread, questions, answer, permissions, allow,
   deny and projects need no --thread. Owners prompt any thread. Mochis
-  send messages as themselves only in projects entrusted to them.
+  send messages as themselves in active projects.
 
   --core <url>                   another core, with its token in BOITE_TOKEN
                                  (an owner token, or a paired device's session)

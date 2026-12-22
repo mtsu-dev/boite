@@ -135,7 +135,7 @@ export function checkSteps(value: unknown, options: CheckOptions, field = 'steps
     const machine = raw.machine === undefined || raw.machine === null ? undefined : text(raw.machine, `${at}.machine`, 128).trim();
     if (machine !== undefined && compute) fail(`${at}.machine: a step runs on another machine of the group or on a shared-project host, not both; drop machine or compute`);
     const project = raw.project === undefined || raw.project === null ? undefined : text(raw.project, `${at}.project`, 4096).trim();
-    if (project !== undefined && machine === undefined) fail(`${at}.project: names a project of another machine; set machine too, or leave project out`);
+    if (project !== undefined && compute) fail(`${at}.project: the shared-project host owns the checkout`);
     const profile = raw.profile === undefined || raw.profile === null ? undefined : text(raw.profile, `${at}.profile`, 64);
     if (profile !== undefined && profile !== CONVERSATION_PROFILE && !options.profiles.includes(profile)) fail(`${at}.profile: "${profile}" is not a profile of this thread; ${options.profiles.length ? `expected one of ${options.profiles.join(', ')}, or` : 'none is configured:'} leave profile out to run the step on the conversation's model`);
     const model = raw.model === undefined || raw.model === null ? undefined : text(raw.model, `${at}.model`, 256);

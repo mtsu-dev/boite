@@ -1,8 +1,11 @@
 import { secureId } from './secure-id';
 import { errorText } from './errors';
-import { RpcErrorCode, providerEnabled, type Account, type AccountQuota, type CoreInfo, type QuotaAlertPeriod, type ProviderSummary, type SubscriptionProxyQuotas, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, providerEnabled, type Account, type AccountQuota, type CoreInfo, type QuotaAlertPeriod, type ProviderSummary, type SubscriptionProxyQuotas } from '@boite/contracts';
 import { RpcFailure, type Client } from './client';
 import { fill, strings } from './strings';
+import type { Store } from './store.svelte';
+import { chipChoice } from './composer-choice';
+import { pinnedQuotaRows } from './pinned-quota-target';
 import { accountName } from './account-name';
 
 /**
@@ -44,12 +47,21 @@ export function shownQuotas(rows: AccountQuota[], accounts?: Account[], provider
   });
 }
 
-/** The conversation's account, or its provider's sole gateway row. With several rows the gateway picks per call. */
-export function currentQuotaAccount(rows: readonly AccountQuota[] | null, thread: Pick<ThreadSummary, 'accountId' | 'providerId'> | null): string | null {
-  if (!thread || !rows) return null;
-  if (rows.some(row => row.accountId === thread.accountId)) return thread.accountId;
-  const same = rows.filter(row => row.gateway && row.providerId === thread.providerId);
-  return same.length === 1 ? same[0]!.accountId : null;
+/**
+ * The thread keeps its local account id even behind a gateway. Resolve the
+ * model's route first. A pool or an average cannot identify one subscription.
+ */
+export function currentQuotaAccount(rows: AccountQuota[] | null, store: Store): AccountQuota | null {
+  const thread = store.openThread;
+  if (!thread || !rows?.length) return null;
+  const provider = store.providerOf(thread.providerId);
+  const routed = thread.providerId === 'muse' && store.gatewayOf('muse')
+    ? rows.filter(row => row.gateway?.kind === 'douane' && row.providerId === 'meta')
+    : pinnedQuotaRows(rows, chipChoice(store, thread), provider, store.settings);
+  const candidates = routed.filter(row => row.gateway?.status !== 'disabled');
+  const [first] = candidates;
+  if (!first?.gateway) return candidates.find(row => row.accountId === thread.accountId) ?? null;
+  return candidates.length === 1 && first.gateway.display === 'accounts' && first.gateway.accounts === 1 ? first : null;
 }
 
 /** A provider turned off is not read any more: a row kept from before says nothing current. */
@@ -96,6 +108,11 @@ export function quotaCredits(row: AccountQuota) {
   if (credits.kind === 'balance') return credits.enabled === false ? null : credits;
   return row.windows.some((window) => quotaTone(window.usedPercent) === 'out') && credits.enabled === true &&
     credits.limit !== null && Number.isFinite(credits.limit) && credits.limit > 0 ? credits : null;
+}
+
+/* The popup and gauge only replace subscription limits with credits once a window runs out. */
+export function headlineCredits(row: AccountQuota) {
+  return row.windows.some(limit => quotaTone(limit.usedPercent) === 'out') ? quotaCredits(row) : null;
 }
 
 /**

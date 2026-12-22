@@ -15,7 +15,7 @@ function gatewayProvider(model: string | null, provider: Pick<ProviderSummary, '
   if (route) return null;
   if (provider.protocol === 'claude-sdk') return 'claude';
   if (provider.protocol === 'codex-appserver') return 'codex';
-  return provider.id === 'grok' ? 'grok' : null;
+  return provider.id === 'grok' || provider.id === 'antigravity' ? provider.id : null;
 }
 
 /** All visible accounts for the selected model's source, without mixing gateway and local readings. */

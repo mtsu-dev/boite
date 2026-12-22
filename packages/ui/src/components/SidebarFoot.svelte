@@ -1,11 +1,11 @@
 <script lang="ts">
   import { flushSync, type Snippet } from 'svelte';
   import PrivateText from './PrivateText.svelte';
-  import { Bot, Inbox, Settings, UsersRound } from '@lucide/svelte';
+  import { Bot, ChartSpline, Inbox, Settings, UsersRound } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
-  import { count, projectName } from '../lib/format';
-  import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
+  import { count } from '../lib/format';
+  import { machineName, workspace } from '../lib/workspace.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { contactsShown } from '../lib/contacts-rail.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
@@ -14,8 +14,8 @@
   import { feedThread, inbox } from '../lib/inbox.svelte';
   import { activityFeed, readableThreads } from '../lib/activity-feed';
   import { workCountLabel, workRows } from '../lib/work-counts';
-  import type { MenuItem } from '../lib/menu';
-  import Menu from './Menu.svelte';
+    import Menu from './Menu.svelte';
+  import PopoverFrame from './PopoverFrame.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import MachineStatus from './MachineStatus.svelte';
   import { whipEntry } from '../lib/whip-entry.svelte';
@@ -25,7 +25,7 @@
 
   /**
    * The sidebar's compact desktop foot: Activity and Contacts on the left, then
-   * what runs on every machine (the conversations and mochis, then their subagents; a click lists them), then machines, updates, limits and Settings on the right. The mochis are
+   * what runs on every machine (the conversations and mochis, then their subagents; a click shows today's tokens), then machines, updates, limits and Settings on the right. The mochis are
    * at the list's head (SidebarMochis.svelte). Every button opens its own tooltip card above
    * it so nothing clips past the window's left edge, and every popover opens
    * beside the sidebar column. One card at a time (`tip`): the last gesture, a pointer over a button or the
@@ -51,29 +51,22 @@
   const busyLabel = $derived(workCountLabel(working, helpers, mochisOn ? 'mochis' : 'threads'));
   const tally = (value: number) => value > 99 ? '99+' : count(value);
 
-  /** The work count's list: each conversation with its project, its machine when there are several, and its subagents. */
-  const workKey = (machine: Machine, threadId: string) => `${machines.indexOf(machine)}:${threadId}`;
-  const workItems = $derived<MenuItem[]>(workList.length ? workList.map(({ machine, thread, helpers: under }) => {
-    const project = projectName(machine.store.projects.find(each => each.id === thread.projectId));
-    const place = machines.length > 1 ? [project, machineName(machine)].filter(Boolean).join(' · ') : project;
-    const subagents = under === 0 ? null : under === 1 ? strings.app.rail.subagentsOne : fill(strings.app.rail.subagentsMany, { count: count(under) });
-    return { id: workKey(machine, thread.id), label: thread.title, hint: [place, subagents].filter(Boolean).join(' · ') || undefined, clip: true };
-  }) : [{ id: 'none', label: strings.app.rail.atWorkNone, disabled: true }]);
-
-  function openWork(id: string) {
-    const row = workList.find(each => workKey(each.machine, each.thread.id) === id);
-    if (!row) return;
-    inbox.open = false;
-    void workspace.select(row.machine.store, row.thread.id);
+  /** The work count opens today's tokens, on the machines that answer; the others are named, never counted as zero. */
+  const usageMachines = $derived(machines.filter(machine => machine.store.client !== null && machine.store.connection === 'ready'));
+  const usageMissing = $derived(machines.filter(machine => !usageMachines.includes(machine)).map(machineName));
+  function openUsage(close: () => void) {
+    close();
+    store.showSettings('usage');
   }
 
   /**
-   * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' countdown
-   * (the ring's fill stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
+   * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' percentage
+   * (the gauge stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
    * glyph's shoulder; 5, the work at hand goes altogether. Steps 1 to 4 stay in their name cards and labels. Measured,
    * since which buttons show varies by machine.
    */
   let tight = $state(0);
+  let percentage = $state('');
   let foot = $state<HTMLElement>();
   const TIGHTEST = 5;
   const whipOn = $derived(featureOn('whip') && !!whipEntry.feature);
@@ -97,7 +90,7 @@
   // A figure already given up has no width to change, so a count that moves measures again on its own.
   $effect(() => {
     const nav = foot;
-    void [working, helpers, waiting];
+    void [working, helpers, waiting, percentage];
     if (!nav || typeof requestAnimationFrame === 'undefined') return;
     const frame = requestAnimationFrame(() => fit(nav));
     return () => cancelAnimationFrame(frame);
@@ -214,9 +207,22 @@
       </div>
     {/if}
     {#if busyLabel}
-      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. A click lists them. -->
+      <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. A click shows today's tokens. -->
       <div class="slot work-slot" data-slot="work" data-tip={tipOf('work')}>
-        <Menu items={workItems} onpick={openWork} label={busyLabel} variant="ghost" testid="foot-work" titled={false} heading={strings.app.rail.atWork} cap={420}>
+        <Menu label={busyLabel} variant="ghost" testid="foot-work" titled={false} panelLabel={strings.usage.today} anchored>
+          {#snippet panel(close)}
+            <PopoverFrame testid="foot-work-panel" actionLabel={strings.usage.heading} actionTestid="foot-work-usage-page" onaction={() => openUsage(close)} {close}>
+              {#snippet heading()}<ChartSpline size={16} /><span>{strings.usage.today}</span>{/snippet}
+              <div class="work-usage" data-testid="foot-work-usage">
+                {#if usageMachines.length}
+                  {#await import('./TodayTokens.svelte') then part}
+                    <part.default stores={usageMachines.map(machine => machine.store)} />
+                  {:catch}<small>{strings.usage.noUsage}</small>{/await}
+                {:else}<small>{strings.usage.offline}</small>{/if}
+                {#if usageMachines.length && usageMissing.length}<small data-testid="foot-work-usage-missing">{fill(strings.usage.machinesOffline, { machines: usageMissing.join(', ') })}</small>{/if}
+              </div>
+            </PopoverFrame>
+          {/snippet}
           {#if working}<span class="part"><span class="work-ring" aria-hidden="true"></span><span data-testid="foot-work-threads">{tally(working)}</span></span>{/if}{#if helpers}<span class="part helpers"><Bot size={14} strokeWidth={2} aria-hidden="true" /><span data-testid="foot-work-subagents">{tally(helpers)}</span></span>{/if}
         </Menu>
         {@render railName(busyLabel)}
@@ -237,7 +243,7 @@
       {@const WhipButton = whipEntry.feature.WhipButton}
       <div class="slot extra" data-slot="whip" data-tip={tipOf('whip')}><WhipButton name={statusName} /></div>
     {/if}
-    <div class="slot extra limits-slot" data-slot="limits" data-tip={tipOf('limits')}><LimitsButton {store} name={limitsName} /></div>
+    <div class="slot extra limits-slot" data-slot="limits" data-tip={tipOf('limits')}><LimitsButton {store} name={limitsName} onpercentage={text => { percentage = text; }} /></div>
     <div class="slot" class:selected={store.page === 'settings'} data-slot="settings" data-tip={tipOf('settings')}>
       <button type="button" class="ghost icon foot-btn" class:on={store.page === 'settings'} aria-current={store.page === 'settings' ? 'page' : undefined}
         aria-label={strings.sidebar.settings} aria-describedby={settingsKey ? 'rail-settings-key' : undefined}
@@ -250,6 +256,9 @@
 </nav>
 
 <style>
+  /* Today's tokens, alone in the frame's body. */
+  .work-usage { display: grid; gap: var(--space-2); width: min(300px, calc(100vw - 48px)); padding: var(--space-1); }
+  .work-usage small { font-size: var(--text-meta); color: var(--color-muted-foreground); }
   .sidebar-foot {
     display: flex;
     align-items: center;
@@ -289,8 +298,6 @@
   .slot[data-slot="whip"] :global(svg path) { transform: translateY(-1.5px); }
   .sidebar-foot :global(.machines .trigger) { width: var(--foot-btn); height: var(--foot-btn); }
   .sidebar-foot :global(.machines .trigger svg) { width: 17px; height: 17px; }
-  .sidebar-foot :global(.limits .trigger svg:not(.ring)) { width: 17px; height: 17px; }
-  .sidebar-foot :global(.limits .ring) { width: 19px; height: 19px; }
   .sidebar-foot :global(.machines:not(:has(.trigger))) { display: none; }
   .status:not(:has(:global(.trigger))) { display: none; }
   .extra:not(:has(:global(button))) { display: none; }
@@ -303,7 +310,7 @@
   .sidebar-foot :global(.machines .name) { display: none; }
 
   /* Every number in the foot sits beside its glyph on the glyph's centre line, in one face and size: Activity's
-     waiting count, the work at hand and the limits' countdown (LimitsButton.svelte) read as one row. */
+     waiting count, the work at hand and the limits' percentage (LimitsButton.svelte) read as one row. */
   .sidebar-foot { --foot-figure: var(--text-xs); }
   .sidebar-foot .foot-btn.counted { width: auto; gap: 5px; padding: 0 7px 0 6px; }
   .count, .work-slot :global(button.trigger) {
@@ -374,7 +381,7 @@
     .sidebar-foot { --foot-btn: 28px; margin-inline: 6px; }
   }
   /* Too little room (`tight`): the narrowest list keeps 32 px buttons (controls.css). */
-  .t1 :global(.limits .countdown) { display: none; }
+  .t1 :global(.limits .percentage) { display: none; }
   .t1 :global(.limits.counting .trigger) { width: var(--foot-btn); padding: 0; }
   .t2 .part.helpers:not(:only-child) { display: none; }
   .t3 .foot-btn.counted { gap: 4px; padding: 0 4px 0 3px; }

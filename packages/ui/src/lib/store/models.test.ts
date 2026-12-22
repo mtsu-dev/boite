@@ -152,8 +152,12 @@ test('a list that drops a model keeps the effort attempts of the account; one th
 test('a look asks nothing for an account that is signed out or failing', () => {
   const account = { ...accounts[0]!, status: 'ok' };
   const call = vi.fn(() => Promise.resolve({ models: [], probedAt: 1 }));
-  const cache = new Models({ client: { call }, store: { providers, accounts: [account], accountOf: () => account } } as unknown as StoreContext);
+  const client = { call, state: 'connecting' };
+  const cache = new Models({ client, store: { providers, accounts: [account], accountOf: () => account } } as unknown as StoreContext);
   cache.confirmed.add('claude::acc-1');
+  cache.lookModels('claude', 'acc-1');
+  expect(call).not.toHaveBeenCalled();
+  client.state = 'ready';
   cache.lookModels('claude', 'acc-1');
   expect(call).toHaveBeenCalledTimes(1);
   for (const status of ['unauthenticated', 'error']) {

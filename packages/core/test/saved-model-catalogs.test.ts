@@ -12,7 +12,7 @@ import type { CoreClient } from '../src/client.ts';
 import { activeSubscriptionProxy } from '../src/subscription-proxy.ts';
 import { startTestCore } from './harness.ts';
 
-const before: ModelInfo[] = [{ id: 'saved', name: 'Saved', default: true }];
+const before: ModelInfo[] = [{ id: 'saved', name: 'Saved', default: true, effort: { levels: [{ id: 'high', label: 'High' }], default: 'high' } }];
 const after: ModelInfo[] = [{ id: 'fresh', name: 'Fresh', default: true }];
 
 test.each(['claude/claude-fable-5-2', 'claude-fable-5-2'])('a saved Claude catalog retains the historical alias for %s and keeps foreign routes distinct', async id => {
@@ -129,6 +129,8 @@ test('a restarted core answers the saved model list at once and reads a fresh on
   const saved = await answered(client.call('providers.probe', { providerId: 'echo', accountId }), 2000);
   expect(saved?.models).toEqual(before);
   expect(reads()).toBe(1);
+  // A resumed turn needs the driver's current effort scale, even if a picker loaded yesterday's list.
+  const effort = client.call('providers.probe', { providerId: 'echo', accountId, model: 'saved' });
   // A second look while the agent still starts gets the same list, and no second agent.
   expect((await answered(client.call('providers.probe', { providerId: 'echo', accountId }), 2000))?.models).toEqual(before);
   expect(reads()).toBe(1);
@@ -136,6 +138,7 @@ test('a restarted core answers the saved model list at once and reads a fresh on
   expect(probedModelsOf('echo', 'echo', accountId)).toEqual(before);
   answer();
   expect((await fresh).models).toEqual(after);
+  expect((await effort).models).toEqual(after);
   expect((await client.call('providers.probe', { providerId: 'echo', accountId })).models).toEqual(after);
   expect(reads()).toBe(1);
 }));
@@ -216,7 +219,7 @@ test.each(['descriptor', 'sign-in'] as const)('a saved model list read before a 
   }
 });
 
-test('a list read more than six hours ago answers at once and is read again behind the answer, so a model released since shows up', async () => {
+test.each(['age', 'picker'])('a cached list answers at once while a %s refresh reads the new models', async (trigger) => {
   let reads = 0;
   let read: ModelInfo[] | null = null;
   const restore = setDriver('echo', {
@@ -232,12 +235,13 @@ test('a list read more than six hours ago answers at once and is read again behi
     const account = await client.call('accounts.add', { providerId: 'echo', label: 'Old list' });
     expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id })).models).toEqual(before);
     expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id })).models).toEqual(before);
+    expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id, model: 'saved' })).models).toEqual(before);
     expect(reads).toBe(1);
     const now = Date.now();
-    clock.mockImplementation(() => now + STALE_CATALOG_MS + 1000);
+    clock.mockImplementation(() => now + (trigger === 'age' ? STALE_CATALOG_MS : 5 * 60_000) + 1000);
     const fresh = client.next('providers.probed', event => event.accountId === account.id, 5000);
     // The old list answers without waiting for the agent.
-    expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id })).models).toEqual(before);
+    expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id, revalidate: trigger === 'picker' })).models).toEqual(before);
     await fresh;
     expect(reads).toBe(2);
     expect((await client.call('providers.probe', { providerId: 'echo', accountId: account.id })).models).toEqual(after);

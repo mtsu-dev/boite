@@ -68,8 +68,8 @@ export const strings = {
     /** The line under each switch in a machine's menu; the request card an agent sends keeps the full hint. */
     groupThreadsBrief: 'Their agents may start conversations and add projects here.',
     groupBots: 'Mochis from other machines',
-    groupBotsBrief: 'Their mochis may run the projects entrusted to them here.',
-    groupBotsHint: 'A mochi of another machine of the group may look after the projects of this machine its owner entrusted to it: list, read and steer their conversations and answer their questions. Never tool permissions, deleting conversations or this machine\'s settings. Turning it off cuts them off at once. Off by default.',
+    groupBotsBrief: "Their personal mochis can use all active projects here except drafts.",
+    groupBotsHint: "Personal mochis on other machines in this group can list, read and steer conversations in every active project except drafts. They can answer questions. Only you can approve tools, delete conversations or change this machine's settings. Turning this off cuts access immediately. Off by default.",
     /** A project card's head and a Machines row while the machine is out of reach, beside Reconnect. */
     offlineLine: '{machine} is offline',
     connectingLine: 'Connecting to {machine}',

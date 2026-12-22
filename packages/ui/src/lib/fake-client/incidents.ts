@@ -5,6 +5,7 @@
  */
 import { incidentParticipation, incidentWindow } from '@boite/contracts';
 import type { Incident, IncidentAction, IncidentActor, IncidentScope, IncidentsRpcMethods, IncidentStatus, ProjectId } from '@boite/contracts';
+import { mochiWorksIn } from './checks';
 import { refusal } from './shared';
 import type { FakeContext } from './context';
 import { sortIncidents } from '../incidents';
@@ -37,7 +38,8 @@ function scopeOf(ctx: FakeContext, scope: IncidentScope): { projectId: ProjectId
       const id = snapshot.sessions.find(row => row.threadId === scope.threadId)?.agentId
         ?? snapshot.status?.find(row => row.threadId === scope.threadId)?.agentId;
       const mochi = snapshot.profiles.find(row => row.id === id);
-      if (!mochi?.projectIds?.includes(projectId) || mochi.status === 'archived' || !ctx.projects.some(p => p.id === projectId && !p.archived)) {
+      // As the core: a personal mochi reaches any active project outside drafts; a built-in only its own.
+      if (!mochi || mochi.builtin || mochi.status === 'archived' || !mochiWorksIn(ctx, projectId)) {
         throw refusal('projectId: this conversation cannot access this project');
       }
     }

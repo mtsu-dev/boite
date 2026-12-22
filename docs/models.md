@@ -6,16 +6,25 @@ changing providers during a long task.
 
 ## Let an agent request a change
 
-An agent can propose a different model or reasoning effort for future turns
-on the same account. The current turn and any turn running in the other
+An agent can propose a different model or reasoning effort for future turns.
+Switching providers always needs your approval. The card names the account
+and warns you if it bills by the token. If several connected accounts qualify,
+the agent must name one with `--account <id>`. The current turn and any turn running in the other
 conversation must finish successfully. You can also approve a change in
 a conversation that already stopped or failed. Approval starts no new work.
+
+For its own subagent, the parent agent can also ask for the change now. The
+card then says the subagent's running turn will stop: after **Approve once**,
+the subagent stops, switches and continues the same task on the new model. If
+a subagent stops or fails while a request for it waits, the change applies
+before the subagent is resumed.
 
 - **Keep current settings** declines the request.
 - **Approve once** changes the selection until you or the agent change it again.
 - **Allow future model and effort changes** lets this agent make further changes
   in this conversation or the specific subagent you approved. Picking a different
-  selection yourself, archiving the conversation or restarting Boite ends that permission.
+  selection yourself, switching to another provider, archiving the conversation or
+  restarting Boite ends that permission.
 
 You can grant a subagent and its parent separate permissions to change the
 subagent's model. Picking the subagent's settings yourself ends both permissions.
@@ -73,15 +82,22 @@ to approve two requests, approve the other conversation first.
   itself when you reopen the picker after five minutes, and the next time you
   open it after the agent was updated or its settings file edited outside
   Boite: the picker shows the old list at once, then the new one.
+- Signing in to an account, or signing in again with another plan or key,
+  reads its list at once. A new message on that account then starts on a
+  model offered by the new sign-in. A cancelled
+  sign-in changes neither.
+- If an agent lists no models at all, Boite still asks it for the chosen
+  model for a few seconds while the list loads. When it still refuses, the
+  message says the agent's model list did not load: check its configuration,
+  or reinstall it from Settings, Providers.
 - On a phone, the agent logos form a strip above the models instead of a
   column, and the search field waits for a tap.
 
-## Default models
+## Starting a conversation
 
-In Settings, Providers, expand an agent's row: its Default model sets the
-model and effort for new conversations, on this device. Existing conversations keep their own choice. Without one,
-Claude starts on Opus 5.5 at high effort, Codex on GPT 6.3 Astra at medium and
-Grok on Grok 4.7 at high.
+The composer remembers your last selection on the same account. Existing
+conversations keep their own model. Helpers and workflow steps inherit the
+conversation's model unless the request names another model or profile.
 
 ## Change during a conversation
 

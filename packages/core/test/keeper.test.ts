@@ -62,6 +62,12 @@ let keeperPids: number[] = [];
 let shellPids: number[] = [];
 let sockets: string[] = [];
 
+/** Ends a captured process that may exit on its own meanwhile. */
+function kill(pid: number): void {
+  try { process.kill(pid, 'SIGKILL'); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+}
+
 beforeEach(() => {
   process.env.BOITE_KEEPER = '1';
   // The keeper this test starts goes away a second after its last shell.
@@ -76,9 +82,9 @@ afterEach(async () => {
     if (value === undefined) delete process.env[name]; else process.env[name] = value;
   }
   // Only the pids this test captured: the shells first, then their keeper.
-  for (const pid of shellPids) if (alive(pid)) process.kill(pid, 'SIGKILL');
+  for (const pid of shellPids) kill(pid);
   for (const pid of keeperPids) {
-    await waitFor(() => !alive(pid), 5_000).catch(() => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
+    await waitFor(() => !alive(pid), 5_000).catch(() => kill(pid));
   }
   // A stopped keeper leaves its lock file: the next keeper of that directory takes it again.
   for (const socket of sockets) rmSync(`${socket}.lock`, { force: true });

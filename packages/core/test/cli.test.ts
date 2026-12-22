@@ -303,8 +303,9 @@ test('a mochi reads its memory, notes facts, keeps its routines and its desk fro
   mkdirSync(join(harness.dataDir, 'elsewhere'), { recursive: true });
   const elsewhere = await client.call('projects.add', { path: join(harness.dataDir, 'elsewhere'), name: 'Elsewhere' });
   const outside = await client.call('threads.create', { projectId: elsewhere.id, providerId: 'echo', accountId: harness.core.threads.require(worker).accountId, title: 'Outside' });
-  expect((await boite(['bot', 'watch', outside.id])).err).toContain('is not in a project entrusted to Ada');
-  expect((await boite(['bot', 'inbox'])).err).toContain('mochi expects memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, untrigger, trigger-test, mail, schedule, unschedule, watch, unwatch or new-session');
+  expect((await boite(['bot', 'watch', outside.id])).code).toBe(0);
+  expect((await client.call('agents.snapshot', {})).watches.map(w => w.threadId)).toEqual([outside.id]);
+  expect((await boite(['bot', 'inbox'])).err).toContain('mochi expects memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, untrigger, trigger-test, mail, notice, schedule, unschedule, watch, unwatch or new-session');
   // An ordinary thread is no agent's.
   threadId = worker;
   expect((await boite(['bot', 'routines'])).err).toContain("no mochi's thread");
@@ -385,8 +386,9 @@ describe('usage', () => {
     // The mochi card keys notify, watch and morningBrief take one more line; mochi recall, the notebook flags, mochi open and mochi tidy a few; thread recover two;
     // a mochi's decision card (ask --decide) takes five (371 bytes); a mochi's own triggers and its Mail commands, whose detail is in boite mochi mail help, six (399 bytes);
     // changing a workflow on its way (workflow edit|skip|continue, detailed in boite workflow help) one (42 bytes);
-    // the project categories two (132 bytes), whose arguments the category command's usage error names.
-    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(21_088);
+    // the project categories two (132 bytes), whose arguments the category command's usage error names;
+    // a mochi's notice to the outside agents of its remote accesses two (112 bytes).
+    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(21_200);
     expect(help.err).not.toContain('mochi mail client');
     expect(help.out).toBe('');
     // Help names bots and threads; the old spellings still run but are not shown.
@@ -413,6 +415,22 @@ describe('usage', () => {
         expect(JSON.parse(results[0]!.out).help).toContain('boite incidents resolve <n> --why <text>');
       }
     }
+    // A lone help where a brief goes asks for the help: it never starts a child or a thread working on "help".
+    const offline = { [AGENT_ENV.threadId]: '', [AGENT_ENV.coreUrl]: '', [AGENT_ENV.token]: '' };
+    const helpOf = async (args: string[]): Promise<string> => {
+      const result = await boite([...args, '--json', '--core', 'http://127.0.0.1:1'], offline);
+      expect([result.code, result.err], args.join(' ')).toEqual([0, '']);
+      return JSON.parse(result.out).help as string;
+    };
+    const delegateHelp = await helpOf(['delegate', 'help']);
+    for (const args of [['delegate', 'spawn', 'help'], ['delegate', 'spawn', '-h'], ['delegate', 'spawn', '--help'], ['delegate', 'spawn']]) {
+      expect(await helpOf(args), args.join(' ')).toBe(delegateHelp);
+    }
+    const threadHelp = await helpOf(['thread', 'help']);
+    for (const args of [['thread', 'new', 'help'], ['thread', 'new', 'boite', 'help']]) expect(await helpOf(args), args.join(' ')).toBe(threadHelp);
+    expect(await helpOf(['workflow', 'run', 'help'])).toBe(await helpOf(['workflow', 'help']));
+    expect(await helpOf(['delegate', 'council', 'help'])).toBe(await helpOf(['delegate', 'council', '--help']));
+    expect(parse(['delegate', 'spawn', '--', 'help']).help).toBeUndefined();
     const client = await harness.connect();
     const finished = client.next('turn.finished', turn => turn.threadId === threadId);
     await client.call('turns.start', { threadId, prompt: 'hello' });

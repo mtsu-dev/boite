@@ -1,6 +1,7 @@
 <script lang="ts">
   import { chatPreviewSize, imageSize, type ChatPreviewSize, type Message } from '@boite/contracts';
   import { onView } from '../lib/on-view';
+  import ImageSkeleton from './ImageSkeleton.svelte';
   import { fill, strings } from '../lib/strings';
   import { transferBytes } from '../lib/format';
   import type { Store } from '../lib/store.svelte';
@@ -13,7 +14,7 @@
    * A prompt's picture as a thumbnail, in a box of its final size from the
    * first frame. A picture a light page left on the core comes with its size and its
    * blur: the box shows the blur, asks for the bytes once it nears the screen,
-   * and the picture fades in over it. One that came with its bytes reads its
+   * and the blur fades off the picture. One that came with its bytes reads its
    * size from their header. Nothing around the box moves when the bytes land.
    */
   let {
@@ -91,13 +92,12 @@
   data-state={shown ? 'shown' : failed ? 'failed' : src ? 'loading' : 'waiting'}
   use:onView={load}
 >
-  {#if image.preview && !shown}
-    <img class="blur" src={image.preview} alt="" aria-hidden="true" data-testid="image-preview" />
-  {:else if !src && !shown}
-    <span class="waiting" aria-hidden="true">{image.bytes ? fill(strings.chat.partLoading, { size: transferBytes(image.bytes) }) : ''}</span>
-  {/if}
   {#if src}
     <img class="picture" data-testid="image-part" {src} alt={image.alt ?? ''} decoding="async" onload={() => (shown = true)} onerror={broke} />
+  {/if}
+  <ImageSkeleton preview={image.preview} previewId="image-preview" {shown} {failed} />
+  {#if !image.preview && !src && !shown}
+    <span class="waiting" aria-hidden="true">{image.bytes ? fill(strings.chat.partLoading, { size: transferBytes(image.bytes) }) : ''}</span>
   {/if}
 </span>
 
@@ -110,7 +110,6 @@
     background: var(--color-surface-2);
   }
 
-  .blur,
   .picture {
     position: absolute;
     top: 0;
@@ -119,6 +118,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+    opacity: 0;
   }
 
   .waiting {
@@ -130,11 +130,6 @@
     color: var(--color-muted-foreground);
     font-size: var(--text-xs);
     text-align: center;
-  }
-
-  .picture {
-    opacity: 0;
-    transition: opacity var(--dur-2) var(--ease-out-quint);
   }
 
   .shown .picture {

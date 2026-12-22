@@ -22,6 +22,15 @@ export function mediaKey(source: { threadId?: string; messageId?: string; partIn
   return null;
 }
 
+/**
+ * Whether a loaded picture has the proportions its header gave. A reduced copy is off by its rounding to whole pixels;
+ * more than that is a header that does not say how the picture is drawn, as one turned by its metadata.
+ */
+export function sameShape(header: MediaSize, loaded: MediaSize): boolean {
+  const scale = Math.max(loaded.width, loaded.height) / Math.max(header.width, header.height);
+  return Math.abs(header.width * scale - loaded.width) <= 2 && Math.abs(header.height * scale - loaded.height) <= 2;
+}
+
 export function rememberedSize(key: string | null): MediaSize | null {
   return key === null ? null : sizes.get(key) ?? null;
 }

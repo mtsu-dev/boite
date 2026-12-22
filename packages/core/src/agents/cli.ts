@@ -6,7 +6,7 @@ import { notebookCommand } from './notebook-cli.ts';
 import { openCommand } from './open-cli.ts';
 import { triggerCommand } from './trigger-cli.ts';
 
-const BOT_ACTIONS = 'memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, untrigger, trigger-test, mail, schedule, unschedule, watch, unwatch or new-session';
+const BOT_ACTIONS = 'memory, remember, recall, open, tidy, routines, checkpoints, triggers, trigger, untrigger, trigger-test, mail, notice, schedule, unschedule, watch, unwatch or new-session';
 
 
 /** `boite mochi ...` (`boite agent` before) from a bot's own thread. Authentication stays in the existing boite CLI. */
@@ -54,6 +54,22 @@ export async function botCommand(client: CoreClient, threadId: string, args: str
         : { section: memoryHeading(brain.memory.split('\n'), placement.section) >= 0 ? placement.section : `no heading ${JSON.stringify(placement.section)}: noted at the end` };
       return { noted: text, ...(placement.replace === undefined ? {} : { replaced: placement.replace }), ...section, memory: `${brain.path}/MEMORY.md`, characters: brain.memory.length };
     }
+    case 'notice': {
+      // A note for the outside agents of its remote accesses (agents/remote.ts); --access <name> picks one.
+      const words: string[] = [];
+      let access: string | undefined;
+      for (let index = 0; index < rest.length; index += 1) {
+        const word = rest[index]!;
+        if (word !== '--access') { words.push(word); continue; }
+        const value = rest[index + 1];
+        if (value === undefined || value.startsWith('--') || !value.trim()) throw new Error('mochi notice --access needs the name of one of its remote accesses');
+        access = value;
+        index += 1;
+      }
+      const text = words.join(' ').trim();
+      if (!text) throw new Error('mochi notice needs the text to send');
+      return client.call('agents.remote.notice', { threadId, text, ...(access === undefined ? {} : { access }) });
+    }
     case 'routines': return snapshot.routines;
     case 'triggers': return snapshot.triggers ?? [];
     case 'checkpoints': {
@@ -84,7 +100,7 @@ export async function botCommand(client: CoreClient, threadId: string, args: str
     case 'unschedule': return client.call('agents.routine.remove', { threadId, routineId: need(0, 'a routine id (boite mochi routines lists them)') });
     case 'watch':
     case 'unwatch': {
-      // `<machine>/<thread-id>`: a thread of a project another machine of the group entrusted to the bot.
+      // `<machine>/<thread-id>`: a thread in an active project of another machine of the group.
       const { target, machine } = targetOf(need(0, 'a thread id'));
       const watched = await client.call('agents.watch', { threadId, watchThreadId: target, watched: action === 'watch', ...(machine === undefined ? {} : { machine }) });
       return watched ?? { unwatched: rest[0] };

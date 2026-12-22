@@ -217,9 +217,35 @@ A local contact stays on the member with access to that network.
 
 ## Direct messages
 
-The owners exchange `contact.message` after both ends advertise
-`directMessages: 1`. The owner methods in `contacts/rpc.ts` never wake
-a thread. `contacts/messages.ts` stores a local inbox and outbox in SQLite.
+The owners exchange private `contact.message` mail with `directMessages: 1`.
+With `operatorChat: 1` the chat uses `contact.chat`. The SQLite `chat` column
+holds `human`, `mention` or `operator`. NULL keeps older rows private.
+The sender chooses human or mention explicitly. Only the local Contacts
+mochi can send an Operator reply, against a specific incoming mention.
+Pending mentions from one contact share a wake with recent context and a
+cursor command for earlier pages. Each contact may trigger 15 new wakes
+per rolling hour. When the Operator is unavailable or its queue is full,
+the receiver stores the mention and its pending wake together. The
+contact timer retries the wake without delaying later messages. Reading the delivered shared chat never clears
+the owner's unread count. Neither ordinary chat nor a reply wakes a mochi.
+
+`contacts.bot.work` checks the incoming mention, the local project grant
+and trust on the receiving side. Without trust, the owner sees the project
+and brief on an approval card. A worker reports back to the Operator.
+The receiver records refusals and started threads by mention sequence, so
+retries cannot reopen a declined card or start another thread. Handover
+copies the decision and any pending wake by message id. Thread ids and
+briefs stay on the machine that started the work.
+No relation to another thread is created. The Operator decides what to
+send back with `contacts.bot.reply`.
+
+The UI caches direct messages and scroll position per Store, peer and
+contact lifetime. `contacts.history` takes `after` to return the next 40
+messages in ascending sequence order, plus status updates for the outgoing
+sequences in `pending`. An older core omits `updates` and returns its
+latest page. `before` still pages back through the conversation.
+
+`contacts/messages.ts` stores a local inbox and outbox in SQLite.
 Peer, direction and request id identify one message. A pending send may
 be cancelled until transmission starts. An interrupted send retains its
 id on reconnect. A receipt acknowledges storage, independently of reading.
@@ -279,7 +305,7 @@ these routes is signed and sealed as on the tailnet, with TLS instead of
 WireGuard under it. Requests Funnel hands over come from loopback, marked
 `Tailscale-Funnel-Request` with the sender in `X-Forwarded-For`, both set by
 tailscaled: the refusal quota counts them under that sender
-(`strangerAddress` in `server.ts`).
+(`strangerAddress` in `server/trusted-proxies.ts`).
 
 The journal keeps `contacts:funnel`, the loopback targets the mounts may
 proxy to, while they may be up. An invitation holds the mounts until its
@@ -649,7 +675,13 @@ which passes it on to the asking member, a refusal the contact's core made
 itself (a model tier, a full queue) included. An ask the holder has not
 taken when the contact moves to the Mochis host is sent from there at once,
 whether the holder answers or not. When the holder refuses, left, or joined
-the group again, the ask is refused with the reason. A contact
+the group again, the ask is refused with the reason. A holder whose roster
+still names another Mochis host (`route.held`, a roster changed while it was
+away) is the one exception while the asking core reads itself as the host:
+that core keeps the ask, offers its roster to the holder at the next group
+round, and refuses the ask only if the holder still refuses it 10 minutes
+after its first refusal. A core that is not the host in its own roster takes
+the refusal at once. A contact
 that moves to the Mochis host while the holder still had to send an ask brings
 the holder's copy of it: the host's record takes what the copy knows, still
 to send or the contact's answer. An ask whose holder stays
@@ -1326,6 +1358,24 @@ waits from it. Held mail expires like any letter: 15 minutes for agent and
 human mail (7 days from a contact whose group has a Mochis host,
 [Group to group](#group-to-group)), 6 hours for a request answer. A tool-free thread (echo in default
 mode) reads it at once and takes the hold below.
+
+The asking thread's own core can end an ask before any contact decided: the
+Mochis host stayed unreachable for 7 days, no machine of the group hosts the
+Contacts mochi, the member that holds the contact refused it, left or joined
+the group again, the ask failed the core's own checks, or it stayed undelivered
+for 7 days. That notice, "Your request <id> was not sent: <reason>" (or
+"<name>'s Boite refused your request: <reason>" when a machine of the group
+relays it), holds only the words of Boite and of the owner's own machines. It
+carries no `contact`, so its thread reads it at once like any notice: it is
+never held mail, lists nowhere for the owner and holds no tool. The core
+decides this from its own request record only: `ownEnd`, set where `host-asks.ts`
+`#refuse` or `requests.ts` `expire` ended the ask, or taken from the sealed
+`contact.hand` answer of the group machine that ended it, for a refusal with no
+decider. A letter from another core, whatever it claims, still carries
+`contact`, and `ownsAnswer` admits a letter without it only for such a record.
+The notice still waits while contacts are off. A refusal the contact's core
+made itself (a model tier, a full queue) and the contact's own decision keep
+the rule above, as does an answer relayed by a machine on an older Boite.
 
 Legacy correspondence and pre-policy consumed history have no captured file
 authority: they use the no-tools route and deny file/tool/upload/publication

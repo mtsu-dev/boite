@@ -51,8 +51,16 @@ export interface StreamCdp {
   on(method: string, listener: (params: Record<string, unknown>, sessionId: string | undefined) => void): () => void;
 }
 
+export interface Surface { width: number; height: number }
+
+/** Chromium reports the unscaled drawing surface in device-independent pixels, even for a reduced JPEG. */
+export function screencastSurface(params: Record<string, unknown>): Surface | undefined {
+  const metadata = params.metadata as { deviceWidth?: number; deviceHeight?: number } | undefined;
+  if (metadata?.deviceWidth && metadata.deviceHeight) return { width: metadata.deviceWidth, height: metadata.deviceHeight };
+}
+
 /** One picture of the screencast, numbered across every stream so a held number never meets a newer stream's. */
-export interface StreamFrame { seq: number; data: string; info: Promise<PageInfo | null> | null }
+export interface StreamFrame { surface?: Surface; seq: number; data: string; info: Promise<PageInfo | null> | null }
 
 export interface StreamOptions { maxWidth: number | undefined; quality: number }
 
@@ -120,7 +128,7 @@ export class ViewerStream {
     const screencast = Number(params.sessionId);
     if (this.closed || screencast <= this.#stale || typeof params.data !== 'string') return;
     this.#screencast = screencast; this.#unacked++; this.#received++;
-    this.#latest = { seq: ++streamSeq, data: params.data, info: null };
+    this.#latest = { surface: screencastSurface(params), seq: ++streamSeq, data: params.data, info: null };
     for (const wake of [...this.#waiters]) wake();
   }
 

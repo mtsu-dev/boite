@@ -172,6 +172,7 @@ export const CONTACT_CAPABILITIES = {
   sharedProjects: 1,
   humanLetters: 1,
   directMessages: 1,
+  operatorChat: 1,
   contactsBot: 1,
   groupLink: 1,
   guestSeat: 1,

@@ -46,6 +46,10 @@ export const strings = {
       title: 'Panel apps',
       hint: 'Agents can create and update HTML apps in tabs in the right panel. Each app keeps its state. You approve each data source in the panel. Applies to this machine. Not ready for everyday use'
     },
+    'remote-access': {
+      title: 'Remote access',
+      hint: 'An outside agent you connect, such as a hosted bot, talks to one mochi over MCP with a token you give it, and Boite tells it by webhook when a reply is ready. Add one in a mochi\'s settings, under Remote access. Applies to this machine. Not ready for everyday use'
+    },
     incidents: {
       title: 'Incidents',
       hint: 'See incidents across projects on one page. The conversation panel shows only those its agent reported or resolved. Write !12 in a message to point at one. Applies to this machine. Not ready for everyday use'

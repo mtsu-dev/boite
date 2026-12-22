@@ -16,6 +16,13 @@ children to the conversation's model and the suggested models. Suggested
 models are named profiles the owner adds with the same picker the composer
 uses; the agent sees them by name, for example `reviewer`.
 
+### Choosing a model
+
+A spawn or workflow step with no model or profile inherits the conversation's
+selection. Older saved overrides are ignored. The CLI reports `this conversation`,
+`--model` or `profile <id>` as the source. The historical profile id
+`owner-default` stays reserved so past runs remain readable.
+
 Boite picks the child's account: the parent's own when the model belongs to the
 parent's provider, else that provider's logged-in default login. A provider
 whose model list was never read is probed once, at most 30 seconds, when the
@@ -33,8 +40,9 @@ phone's bottom navigation, in every build. Each mochi opens its ordinary convers
 the right panel ([mochis](mochis.md)).
 
 A mochi delegates project work with `boite delegate spawn "<brief>" --project <project>`.
-The project must be entrusted to that mochi. With one entrusted project, delegation
-uses it automatically; with several or none, an unnamed child stays personal.
+The project must be active and outside drafts. Without `--project` a local
+child stays in the mochi's workspace. A remote child requires both `--machine`
+and `--project`. The destination must allow both group mochis and remote threads.
 Project workers run in the project's folder and appear in its thread list,
 including Done and Archived, while the mochi keeps steering them from Subagents.
 Ordinary conversations keep their helpers under their parent. Memory passes
@@ -354,7 +362,14 @@ The machine that runs the child decides, through the same **Conversations from o
 off the spawn is refused with the settings card to propose, and a letter from
 the parent is refused too. Stops, result pages and reports always pass. The
 parent's own gates apply first: subagents on and unpaused, the owner's
-any-model rule. A mochi's subagents run on its own machine only.
+any-model rule.
+
+A personal mochi also needs **Mochis from other machines** (`groupBots`) on
+there, and names an open project of that machine with `--project`. That machine
+checks both, and its account grants, at the start, on every letter to the
+subagent and before a retry after a usage limit
+(`RemoteDelegation.requireAdmitted`), so turning the switch off, archiving the
+project or withdrawing the account ends its instructions and retries at once.
 
 Without `--model`, `--effort` or `--speed`, the child runs on the parent's
 provider and model (or the named `--profile`) there, at the parent's level when
@@ -672,7 +687,7 @@ true` on a [workflow](workflows.md) step) gives the child a git worktree of its
 own on a new `boite/sub-<id>` branch, in the configured worktree folder. Its
 branch and folder are chosen at spawn and shown in the spawn output; the
 worktree starts from a commit resolved before Git creates it. In the parent's
-checkout it uses the parent's current HEAD. In an entrusted project or on a
+checkout it uses the parent's current HEAD. In an explicitly named project or on a
 different machine it uses the execution project's default branch. Only
 committed changes follow. A conversation outside a Git repository is refused
 by name.

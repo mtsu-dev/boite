@@ -12,6 +12,7 @@ import { strings as agentSettingRequest } from './strings/en/agentSettingRequest
 import { strings as decisions } from './strings/en/decisions';
 import { strings as mailAccess } from './strings/en/mailAccess';
 import { strings as agentRights } from './strings/en/agentRights';
+import { strings as agentRemote } from './strings/en/agentRemote';
 import { strings as remoteBrowser } from './strings/en/remoteBrowser';
 import { strings as agentBrowser } from './strings/en/agentBrowser';
 import { strings as devicePanel } from './strings/en/devicePanel';
@@ -62,7 +63,6 @@ import { strings as thread } from './strings/en/thread';
 import { strings as chat } from './strings/en/chat';
 import { strings as agentMessages } from './strings/en/agentMessages';
 import { strings as coordination } from './strings/en/coordination';
-import { strings as resident } from './strings/en/resident';
 import { strings as contextMode } from './strings/en/contextMode';
 import { strings as delegation } from './strings/en/delegation';
 import { strings as workflow } from './strings/en/workflow';
@@ -120,6 +120,7 @@ export const strings = {
   ...decisions,
   ...mailAccess,
   ...agentRights,
+  ...agentRemote,
   ...council,
   ...remoteBrowser,
   ...agentBrowser,
@@ -171,7 +172,6 @@ export const strings = {
   ...chat,
   ...agentMessages,
   ...coordination,
-  ...resident,
   ...contextMode,
   ...delegation,
   ...workflow,
