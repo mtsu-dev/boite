@@ -78,8 +78,6 @@ pub struct Listing {
     pub cards: Vec<Card>,
     /// Those where nothing goes on, when they are one line.
     pub idle: Vec<Card>,
-    /// The subagents of each conversation, those at work first.
-    pub crews: HashMap<ThreadId, Vec<Row>>,
 }
 
 /// When the person last spoke in a conversation. `updated_at` moves with every event: rows would jump.
@@ -203,7 +201,7 @@ impl Listing {
         if display.recent {
             let known = |thread: &Thread| thread.project_id.is_some_and(|id| store.project(id).is_some());
             let cards = vec![Card { rows: listed(&known), ..Card::default() }];
-            return Self { cards, idle: Vec::new(), crews };
+            return Self { cards, idle: Vec::new() };
         }
         let mut projects: Vec<_> = store.projects.iter().filter(|project| project.archived != Some(true)).collect();
         projects.sort_by_cached_key(|project| Reverse(lively(project, &threads)));
@@ -217,7 +215,7 @@ impl Listing {
         });
         let is_idle = |card: &Card| card.rows.iter().all(|row| matches!(row.state, State::Rests));
         let (idle, cards) = cards.partition(|card| display.group_idle && is_idle(card));
-        Self { cards, idle, crews }
+        Self { cards, idle }
     }
 
     /// The same news in the places of `before`: a row does not move from under the pointer. What is new comes last.
@@ -246,7 +244,6 @@ fn crews(store: &Store) -> HashMap<ThreadId, Vec<Row>> {
             crews.entry(parent.id).or_default().push(row);
         }
     }
-    crews.values_mut().for_each(|crew| crew.sort_by_key(|row| (row.state.rank() != 2, row.state.rank())));
     crews
 }
 

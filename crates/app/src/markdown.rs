@@ -3,7 +3,7 @@
 
 use crate::{
     app::Order,
-    sheet::{Look, Setter, Sheet, extent},
+    sheet::{Act, Look, Setter, Sheet, extent},
     theme::{Face, LEADING_READING, RADIUS_MD, RADIUS_SM, TEXT_META, TEXT_READING, Theme, icon},
 };
 use egui::{
@@ -298,7 +298,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         sheet.fill(ground, RADIUS_MD, set.theme.surface_2, set.theme.border);
         sheet.text(pos2(15.0, 13.0), galley);
         let mut copy = Sheet::default();
-        copy.tool(set, pos2(width - 22.0, 20.0), icon::COPY, set.words.copy, Order::Copy(code));
+        copy.tool(set, pos2(width - 22.0, 20.0), icon::COPY, set.words.copy, Act::Does(Order::Copy(code)));
         sheet.aside(ground, copy);
         sheet
     }

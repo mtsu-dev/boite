@@ -2,16 +2,16 @@
 
 use super::{App, FOUND, Shown};
 use crate::{
-    back,
-    changes::Changes,
-    choices,
+    back, choices,
     composer::Composer,
     edits,
     facts::Errand,
     files::Given,
     kept::Kept,
+    link::Link,
     naming::{Named, Naming, same},
     pages::Page,
+    panel,
     pictures::Picture,
     portraits,
     runs::Fold,
@@ -21,7 +21,7 @@ use crate::{
     waiting::Wish,
 };
 use api::{
-    MessageId, MochiId, ProjectId, ThreadId, Time, TurnId,
+    MessageId, Method, MochiId, ProjectId, ThreadId, Time, TurnId,
     accounts::{self, AddParams, QuotasParams},
     branches::{self, ForkParams},
     composer::{Choice, Queued},
@@ -35,6 +35,7 @@ use api::{
 };
 use egui::Context;
 use serde_json::Value;
+use std::{fmt, sync::Arc};
 
 /// What a person asked for, wherever they did.
 #[derive(Clone, Debug)]
@@ -115,10 +116,9 @@ pub enum Order {
     Again(TurnId),
     /// Opens the score of the team, or closes it.
     Score,
-    /// Opens what the agent changed in its files, or closes it.
-    Changes,
-    /// All the lines of one of these files, or a few.
-    WholeFile(usize),
+    Panel(panel::Wish),
+    /// Has the core do something that events tell the rest of.
+    Call(Call),
     Fetch(Picture),
     /// Asks for the picture that a mochi wears.
     Portrait(String),
@@ -126,6 +126,26 @@ pub enum Order {
     Look(Picture, String),
     Copy(String),
     Visit(String),
+}
+
+/// Something for the core to do, once more each time.
+#[derive(Clone)]
+pub struct Call(Arc<dyn Fn(&Link) + Send + Sync>);
+
+impl fmt::Debug for Call {
+    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        out.write_str("Call")
+    }
+}
+
+impl Order {
+    pub fn call<M: Method>(params: M::Params) -> Self
+    where
+        M::Params: Clone + Sync,
+    {
+        let done = |answer| News::or_refused(answer, |_| News::Done);
+        Self::Call(Call(Arc::new(move |link| link.ask::<M>(params.clone(), done))))
+    }
 }
 
 impl App {
@@ -240,12 +260,8 @@ impl App {
             }
             Order::PutBack(message) => back::give(&self.link, self.thread()?, message),
             Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
-            Order::Changes => {
-                let open = self.thread().filter(|thread| self.changes.thread != Some(*thread));
-                self.changes = Changes::of(open);
-                self.changes.ask(&self.link);
-            }
-            Order::WholeFile(file) => self.changes.whole(file),
+            Order::Panel(wish) => self.grant(wish)?,
+            Order::Call(Call(call)) => call(&self.link),
             Order::Fetch(picture) => picture.fetch(&self.link, self.store.open.as_ref()?),
             Order::Portrait(avatar) => portraits::fetch(&self.link, avatar),
             Order::Look(picture, name) => {
@@ -277,6 +293,13 @@ impl App {
         if self.sidebar.kept.display.done != before {
             self.list();
         }
+        Some(())
+    }
+
+    fn grant(&mut self, wish: panel::Wish) -> Option<()> {
+        let thread = self.thread()?;
+        self.panel.grant(wish, &mut self.sidebar.kept.panel, (&self.link, &self.store), thread);
+        self.remember();
         Some(())
     }
 

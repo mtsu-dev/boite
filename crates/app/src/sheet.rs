@@ -3,8 +3,12 @@
 
 use crate::{
     app::Order,
+    logo, menu,
+    order::State,
     pictures::Picture,
-    theme::{Face, RADIUS_MD, TEXT_META, Theme},
+    portraits::Portrait,
+    state,
+    theme::{self, Face, RADIUS_MD, TEXT_META, Theme},
     words::Words,
 };
 use api::Time;
@@ -47,6 +51,19 @@ enum Piece {
         look: Look,
         order: Order,
     },
+    /// A small button that is an icon.
+    Tool {
+        center: Pos2,
+        icon: char,
+        name: String,
+        act: Act,
+        words: &'static Words,
+    },
+    /// Who speaks: an agent by its mark, a mochi by its face.
+    Sign {
+        at: Pos2,
+        sign: Sign,
+    },
     /// Whole in its place, or all over it.
     Picture {
         rect: Rect,
@@ -74,6 +91,25 @@ enum Piece {
     },
 }
 
+/// What a small button does.
+#[derive(Clone)]
+pub enum Act {
+    Does(Order),
+    /// Asks which of these.
+    Offers(Vec<(char, &'static str, Order)>),
+    /// Only says its name, which holds what there is to know.
+    Tells,
+}
+
+#[derive(Clone)]
+pub enum Sign {
+    /// What identifies the agent, then its name.
+    Agent(String, String),
+    Mochi(Portrait),
+    /// How a conversation stands.
+    State(State),
+}
+
 /// How a thing that is pressed looks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Look {
@@ -81,8 +117,6 @@ pub enum Look {
     Drawn,
     /// Nothing until the pointer is over it.
     Bare,
-    /// The same, and its name shows under the pointer: it has no words.
-    Icon,
     /// A link: only the pointer's shape tells.
     Link,
     Outline,
@@ -170,9 +204,12 @@ impl Sheet {
                 Piece::Fill { rect, .. } | Piece::Press { rect, .. } | Piece::Picture { rect, .. } => {
                     *rect = rect.translate(by)
                 }
-                Piece::Text { at, .. } | Piece::Mark { at, .. } | Piece::Clock { at, .. } | Piece::Spin { at } => {
-                    *at += by
-                }
+                Piece::Text { at, .. }
+                | Piece::Mark { at, .. }
+                | Piece::Clock { at, .. }
+                | Piece::Spin { at }
+                | Piece::Sign { at, .. }
+                | Piece::Tool { center: at, .. } => *at += by,
                 Piece::Aside { over, sheet } => {
                     let mut moved = Self::default();
                     moved.place(sheet, by);
@@ -196,9 +233,14 @@ impl Sheet {
     }
 
     /// A small button that is an icon, around there.
-    pub fn tool(&mut self, set: &Setter, center: Pos2, icon: char, name: &str, order: Order) {
-        self.press(Rect::from_center_size(center, vec2(28.0, 24.0)), name, Look::Icon, order);
-        self.mark(Align2::CENTER_CENTER, center, set.icon(icon, 14.0, set.theme.suggestion));
+    pub fn tool(&mut self, set: &Setter, center: Pos2, icon: char, name: impl Into<String>, act: Act) {
+        self.pieces.push(Piece::Tool { center, icon, name: name.into(), act, words: set.words });
+        self.reach(center + TOOL / 2.0);
+    }
+
+    pub fn sign(&mut self, at: Pos2, sign: Sign) {
+        self.pieces.push(Piece::Sign { at, sign });
+        self.reach(at);
     }
 
     fn reach(&mut self, to: Pos2) {
@@ -219,6 +261,8 @@ impl Sheet {
                 Piece::Press { .. }
                 | Piece::Aside { .. }
                 | Piece::Picture { .. }
+                | Piece::Tool { .. }
+                | Piece::Sign { .. }
                 | Piece::Clock { .. }
                 | Piece::Spin { .. } => {}
             }
@@ -258,10 +302,21 @@ impl Sheet {
                     if pressed.clicked() {
                         orders.push(order.clone());
                     }
-                    if *look == Look::Icon {
-                        pressed.on_hover_text(name);
-                    }
                 }
+                Piece::Tool { center, icon, name, act, words } => {
+                    let set = Setter { ctx: ui.ctx(), theme, words };
+                    tool(ui, &set, id.with(number), *center + by, (*icon, name), act, orders);
+                }
+                Piece::Sign { at, sign } => match sign {
+                    Sign::Agent(id, name) => {
+                        let set = Setter { ctx: ui.ctx(), theme, words: Words::of("en") };
+                        logo::show(ui, &set, id, name, *at + by, 14.0);
+                    }
+                    Sign::State(state) => {
+                        state::mark(ui, &Setter { ctx: ui.ctx(), theme, words: Words::of("en") }, *state, *at + by);
+                    }
+                    Sign::Mochi(face) => orders.extend(face.small(ui, *at + by).map(Order::Portrait)),
+                },
                 Piece::Picture { rect, picture, corners, fills } => {
                     if picture.paint(ui, rect.translate(by), *corners, *fills) {
                         orders.push(Order::Fetch(*picture));
@@ -292,6 +347,37 @@ impl Sheet {
     }
 }
 
+const TOOL: Vec2 = vec2(28.0, 24.0);
+/// How long a button says that it copied.
+const COPIED: f64 = 1.5;
+
+fn tool(ui: &Ui, set: &Setter, id: Id, center: Pos2, (icon, name): (char, &str), act: &Act, orders: &mut Vec<Order>) {
+    let pressed = press(ui, id, Rect::from_center_size(center, TOOL), name, Look::Bare, set.theme);
+    let now = ui.input(|input| input.time);
+    match act {
+        Act::Does(order) if pressed.clicked() => {
+            if matches!(order, Order::Copy(_)) {
+                ui.data_mut(|data| data.insert_temp(id, now));
+                ui.ctx().request_repaint_after_secs(COPIED as f32);
+            }
+            orders.push(order.clone());
+        }
+        Act::Does(_) => {}
+        Act::Offers(ways) => menu::under(&pressed, |ui| {
+            let chosen = ways.iter().filter(|(mark, name, _)| menu::item(ui, set, *mark, name));
+            orders.extend(chosen.map(|(.., order)| order.clone()));
+        }),
+        Act::Tells if pressed.has_focus() => pressed.show_tooltip_text(name),
+        Act::Tells => {}
+    }
+    let copied = ui.data(|data| data.get_temp::<f64>(id)).is_some_and(|since| now - since < COPIED);
+    let (icon, name) = if copied { (theme::icon::CHECK, set.words.copied()) } else { (icon, name) };
+    let ink = if pressed.hovered() { set.theme.foreground } else { set.theme.suggestion };
+    let mark = set.icon(icon, 14.0, ink);
+    ui.painter().galley(center - mark.size() / 2.0, mark, ink);
+    pressed.on_hover_text(name);
+}
+
 /// A place of the same layer that is hidden or cut apart from the rest.
 pub fn part(ui: &Ui, id: Id, shown: Rect) -> Ui {
     let mut part = Ui::new(ui.ctx().clone(), id, UiBuilder::new().layer_id(ui.layer_id()).max_rect(shown));
@@ -308,7 +394,7 @@ pub fn press(ui: &Ui, id: Id, rect: Rect, name: &str, look: Look, theme: &Theme)
     });
     let corners = CornerRadius::same(RADIUS_MD);
     match look {
-        Look::Link | Look::Bare | Look::Icon | Look::Drawn => {}
+        Look::Link | Look::Bare | Look::Drawn => {}
         Look::Outline => {
             ui.painter().rect(rect, corners, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
         }
@@ -331,7 +417,7 @@ pub fn press(ui: &Ui, id: Id, rect: Rect, name: &str, look: Look, theme: &Theme)
 pub fn icon_button(ui: &Ui, set: &Setter, center: Pos2, icon: char, size: f32, name: &str, on: bool) -> bool {
     let ink = if on { set.theme.muted } else { set.theme.faint };
     let galley = set.icon(icon, size, ink);
-    let rect = Rect::from_center_size(center, Vec2::splat(crate::theme::CONTROL_HEAD));
+    let rect = Rect::from_center_size(center, Vec2::splat(theme::CONTROL_HEAD));
     let pressed =
         on && press(ui, ui.scope_id().with(name), rect, name, Look::Bare, set.theme).on_hover_text(name).clicked();
     ui.painter().galley(center - galley.size() / 2.0, galley, ink);

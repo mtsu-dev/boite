@@ -1,11 +1,18 @@
 //! What the keyboard does in the window, besides writing.
 
 use super::{App, Order, Shown, View};
-use crate::{composer, search::Sought, sheet::Setter, theme::Theme};
+use crate::{
+    composer,
+    panel::{Surface, Wish},
+    search::Sought,
+    sheet::Setter,
+    theme::Theme,
+};
 use egui::{Context, Event, Key, Modifiers, Popup, Ui};
 
 impl App {
     pub(super) fn keys(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) {
+        self.panels(ui, orders);
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
         if pressed(Modifiers::ALT, Key::ArrowUp) {
             self.step(ui.ctx(), -1);
@@ -36,8 +43,33 @@ impl App {
         self.digit(ui, orders);
         let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
         let covered = self.looked.is_some() || Popup::is_any_open(ui.ctx());
+        if self.panel.over && !covered && pressed(Modifiers::NONE, Key::Escape) {
+            orders.push(Order::Panel(Wish::Toggle));
+        }
         if running && !covered && pressed(Modifiers::NONE, Key::Escape) {
             orders.push(Order::Stop);
+        }
+    }
+
+    /// The keys of the panel and of what it shows.
+    fn panels(&self, ui: &Ui, orders: &mut Vec<Order>) {
+        let Some(thread) = self.thread() else { return };
+        let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        let both = Modifiers::COMMAND | Modifiers::SHIFT;
+        let keys = [
+            (Modifiers::COMMAND | Modifiers::ALT, Key::B, Wish::Toggle),
+            (both, Key::J, Wish::Key(Surface::Browser)),
+            (both, Key::F, Wish::Key(Surface::Files)),
+            (both, Key::K, Wish::Key(Surface::Tasks)),
+            (both, Key::C, Wish::Key(Surface::Changes)),
+        ];
+        let wished = keys.into_iter().filter(|(with, key, _)| pressed(*with, *key));
+        orders.extend(wished.map(|(.., wish)| Order::Panel(wish)));
+        // The system says a copy in the place of that last key.
+        let copies = ui.input(|input| input.modifiers.shift && input.events.contains(&Event::Copy));
+        orders.extend(copies.then_some(Order::Panel(Wish::Key(Surface::Changes))));
+        if self.sidebar.kept.panel.is_open(thread) && pressed(Modifiers::COMMAND, Key::W) {
+            orders.push(Order::Panel(Wish::Shut));
         }
     }
 

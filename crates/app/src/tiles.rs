@@ -4,6 +4,7 @@
 use crate::{
     app::Order,
     diff,
+    panel::{Surface, Wish},
     pictures::Picture,
     said::Scene,
     sheet::{Look, Setter, Sheet, meta},
@@ -149,7 +150,7 @@ fn lay(set: &Setter, tile: &Tile, place: Rect, turn: TurnId, sheet: &mut Sheet) 
             return;
         }
         Tile::Files(files) => {
-            ground(set.words.changes, Order::Changes);
+            ground(set.words.changes, Order::Panel(Wish::Show(Surface::Changes)));
             let shown = if files.len() > NAMED { NAMED - 1 } else { files.len() };
             for (row, (path, changed)) in files[..shown].iter().enumerate() {
                 let middle = first + row as f32 * 20.5;

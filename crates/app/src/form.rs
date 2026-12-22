@@ -161,7 +161,7 @@ impl Form<'_> {
         let set = self.view.set;
         let place = Rect::from_center_size(center, Vec2::splat(24.0));
         let mark = press(self.ui, self.ui.scope_id().with(("about", name)), place, about, Look::Bare, set.theme);
-        let sign = set.icon(icon::ABOUT, 14.0, set.theme.muted);
+        let sign = set.icon(icon::INFO, 14.0, set.theme.muted);
         self.ui.painter().galley(center - sign.size() / 2.0, sign, set.theme.muted);
         if mark.has_focus() {
             mark.show_tooltip_text(about);

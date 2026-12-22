@@ -23,8 +23,9 @@ search folder-plus folder git-pull-request git-merge git-pull-request-closed pul
 git-branch git-fork archive pin moon ellipsis sparkles trash bot check-check paperclip star refresh-cw at-sign
 square-slash folder-up hash inbox file-text lock-open play file-pen list-checks ban minimize-2 star-filled zap-filled workflow
 file globe wrench triangle-exclamation-point shield-check shield-x file-diff flask-conical image
-gauge settings house sliders-horizontal palette keyboard key-round plug chart-column monitor stethoscope cpu circle-arrow-down
-log-in log-out external-link repeat book-open list-todo message-circle-question-mark circle-check eye info""".split()
+gauge settings house sliders-horizontal palette keyboard key-round plug chart-column monitor stethoscope cpu
+circle-arrow-down message-circle-question-mark circle-check info external-link panel-right-open panel-right-close
+maximize-2 folder-tree git-compare message-square messages-square users-round circle circle-dashed""".split()
 LOGOS = "claude codex opencode pi grok mistral openrouter".split()
 # A pull request whose checks fail says it with the exclamation mark of the wave, in the place of its second branch.
 OURS = {"pull-request-failed": [["circle", {"cx": "6", "cy": "6", "r": "3"}], ["path", {"d": "M6 9v12"}],

@@ -216,7 +216,7 @@ impl Words {
     }
 
     pub fn weight(&self, bytes: u64) -> String {
-        let kilo = (bytes + 512) / 1024;
+        let kilo = ((bytes + 512) / 1024).max(1);
         match kilo {
             ..1024 => self.either(format!("{kilo} KB"), format!("{kilo} ko")),
             _ => self.either(format!("{} MB", (kilo + 512) / 1024), format!("{} Mo", (kilo + 512) / 1024)),

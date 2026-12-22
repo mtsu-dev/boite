@@ -3,10 +3,11 @@
 
 use crate::{
     app::Order,
+    rail::{Rail, WIDE},
     runs::Fold,
     said::{self, Scene},
     score::Score,
-    sheet::{Look, Setter, Sheet, icon_button, meta, press},
+    sheet::{Look, Setter, Sheet, meta, press},
     store::{Conversation, Message, Store},
     strip::{Open, Stage, Strip, Turn},
     team::{State, Team},
@@ -22,8 +23,6 @@ const GUESS: f32 = 160.0;
 const BOTTOM: f32 = 27.0;
 /// Older messages are asked for when the first known one is this near.
 const NEAR: usize = 8;
-/// The arrows from one prompt to another need this much beside the column.
-const HOPS: f32 = 930.0;
 
 #[derive(Default)]
 pub struct Timeline {
@@ -38,6 +37,7 @@ pub struct Timeline {
     pub wave: bool,
     pub score: Option<Score>,
     folds: HashSet<Fold>,
+    rail: Rail,
     /// The oldest message known when older ones were asked for.
     asked: Option<MessageId>,
     /// What everything was laid out for: the width, the density, light or dark, and the state of the font atlas.
@@ -166,7 +166,11 @@ impl Timeline {
         self.forget(open, &seen);
         self.bar(ui, view, open, &seen);
         self.jump(ui, set, view);
-        self.hops(ui, set, view, open);
+        if left - view.left() > WIDE
+            && let Some(prompt) = self.rail.show(ui, set, view, open, self.reads(open), orders)
+        {
+            self.place = Place::At(prompt, 0.0);
+        }
         if let (Some(before), Some((first, _))) = (open.before, seen.first())
             && *first < NEAR
             && self.asked != Some(before)
@@ -205,6 +209,11 @@ impl Timeline {
         if laid.is_none() {
             tail.draw(ui, ui.scope_id().with("tail"), at, orders);
         }
+    }
+
+    /// The item a person reads: the one at the top, or the last one at the end.
+    fn reads(&self, open: &Conversation) -> usize {
+        if self.place == Place::End { open.messages.len() } else { self.first.0 }
     }
 
     /// How far a person scrolled since the last frame.
@@ -326,27 +335,6 @@ impl Timeline {
         );
         if press(ui, ui.scope_id().with("jump"), rect, set.words.jump, Look::Link, set.theme).clicked() {
             self.go_to_end();
-        }
-    }
-
-    /// The arrows from one prompt to the one before it and to the next.
-    fn hops(&mut self, ui: &Ui, set: &Setter, view: Rect, open: &Conversation) {
-        let prompts = open.messages.iter().enumerate().filter(|(_, message)| message.head.role == Role::User);
-        let prompts: Vec<usize> = prompts.map(|(item, _)| item).collect();
-        if prompts.len() < 2 || view.width() < HOPS {
-            return;
-        }
-        let (item, top) = self.first;
-        // One whose top is in view, even a little lower, is the one that is read.
-        let before = prompts.iter().rfind(|prompt| **prompt < item || **prompt == item && top < -1.0);
-        let next = prompts.iter().find(|prompt| **prompt > item);
-        let middle = pos2(view.left() + 30.0, view.center().y - 60.0);
-        if icon_button(ui, set, middle, icon::CHEVRON_UP, 16.0, set.words.prompt_before, before.is_some()) {
-            self.place = before.map_or(self.place, |prompt| Place::At(*prompt, 0.0));
-        }
-        let below = middle + vec2(0.0, 34.0);
-        if icon_button(ui, set, below, icon::CHEVRON_DOWN, 16.0, set.words.prompt_next, self.place != Place::End) {
-            self.place = next.map_or(Place::End, |prompt| Place::At(*prompt, 0.0));
         }
     }
 }

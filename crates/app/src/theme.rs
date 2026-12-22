@@ -342,9 +342,18 @@ pub mod icon {
     pub const STETHOSCOPE: char = '\u{e04d}';
     pub const CPU: char = '\u{e04e}';
     pub const DOWNLOAD: char = '\u{e04f}';
-    pub const ASKS: char = '\u{e056}';
-    pub const DONE: char = '\u{e057}';
-    pub const ABOUT: char = '\u{e059}';
+    pub const ASKS: char = '\u{e050}';
+    pub const CIRCLE_CHECK: char = '\u{e051}';
+    pub const INFO: char = '\u{e052}';
+    pub const OUT: char = '\u{e053}';
+    pub const SIDE_OPEN: char = '\u{e054}';
+    pub const SIDE_CLOSE: char = '\u{e055}';
+    pub const LARGER: char = '\u{e056}';
+    pub const TREE: char = '\u{e057}';
+    pub const COMPARE: char = '\u{e058}';
+    pub const CREW: char = '\u{e05b}';
+    pub const CIRCLE: char = '\u{e05c}';
+    pub const CIRCLE_DASHED: char = '\u{e05d}';
 }
 
 impl Theme {

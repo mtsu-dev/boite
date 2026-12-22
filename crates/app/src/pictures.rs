@@ -129,8 +129,12 @@ impl Picture {
 /// Decodes what came, no larger than this: it runs on the thread that talks to the core.
 pub fn decode(data: &str, side: u32) -> Option<ColorImage> {
     // An address has its bytes after a comma.
-    let bytes = BASE64_STANDARD.decode(data.rsplit(',').next()?).ok()?;
-    let image = image::load_from_memory(&bytes).ok()?;
+    read(&BASE64_STANDARD.decode(data.rsplit(',').next()?).ok()?, side)
+}
+
+/// The same for the bytes of a file.
+pub fn read(bytes: &[u8], side: u32) -> Option<ColorImage> {
+    let image = image::load_from_memory(bytes).ok()?;
     let large = image.width().max(image.height()) > side;
     let image = if large { image.resize(side, side, FilterType::Triangle) } else { image }.into_rgba8();
     let size = [image.width() as usize, image.height() as usize];

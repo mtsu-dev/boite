@@ -8,7 +8,6 @@ pub use orders::Order;
 
 use crate::{
     activity, back,
-    changes::{self, Changes},
     composer::Composer,
     conversation::Timeline,
     experiments::Experiment,
@@ -18,6 +17,7 @@ use crate::{
     kept::{Kept, Language, Tone},
     link::Link,
     pages::{Page, Pages},
+    panel::Panel,
     pictures::{self, Picture},
     portraits,
     search::Search,
@@ -95,7 +95,7 @@ pub struct App {
     sidebar: Sidebar,
     timeline: Timeline,
     composer: Composer,
-    changes: Changes,
+    panel: Panel,
     folders: Option<Folders>,
     search: Option<Search>,
     /// A picture shown large, and its name.
@@ -118,7 +118,7 @@ impl App {
             sidebar: Sidebar::new(Kept::read(&folder)),
             timeline: Timeline::default(),
             composer: Composer::default(),
-            changes: Changes::default(),
+            panel: Panel::default(),
             folders: None,
             search: None,
             looked: None,
@@ -148,8 +148,8 @@ impl App {
             }
             News::Picture(picture, image) => image.into_iter().for_each(|image| picture.keep(ctx, image)),
             News::Portrait(name, image) => portraits::keep(ctx, name, image),
-            News::Changed(thread, changes) if self.changes.thread == Some(thread) => self.changes.came(changes),
-            News::Diff(thread, diff) if self.changes.thread == Some(thread) => self.changes.read(*diff),
+            News::Panel(heard) => self.panel.hear((&self.link, &self.store), heard),
+            News::Told(told) => self.panel.told((&self.link, &self.store), &told),
             News::Browsed(folder) => self.folders.iter_mut().for_each(|folders| folders.found(folder.clone())),
             News::Found(found) => self.search.iter_mut().for_each(|search| search.hear(found.clone())),
             news => return Some(news),
@@ -163,6 +163,7 @@ impl App {
         match &news {
             News::Connected(_) => {
                 self.composer.drafts.again();
+                self.panel.again();
                 self.greet();
             }
             News::Created(thread, prompt) => {
@@ -201,11 +202,12 @@ impl App {
             // An answer that comes after the person went elsewhere.
             News::Opened(open) if !here(&open.thread) => return,
             News::ThreadGone(thread) if here(thread) => self.shown = Shown::Nothing,
-            News::Turn(turn) if turn.finished_at.is_some() && self.changes.thread == Some(turn.thread_id) => {
-                self.changes.ask(&self.link);
-            }
+            News::Turn(turn) if turn.finished_at.is_some() && here(&turn.thread_id) => self.panel.again(),
             News::Turned(thread) if here(thread) => self.open(*thread, None),
-            News::Stirred(thread) if here(thread) => self.team(*thread),
+            News::Stirred(thread) if here(thread) => {
+                self.panel.again();
+                self.team(*thread);
+            }
             News::Begun(project) => {
                 self.composer.drafts.carry(Shown::Draft(project.id));
                 self.visit(Shown::Draft(project.id));
@@ -234,7 +236,6 @@ impl App {
         self.store.facts.drop_pages();
         self.ask_page();
         self.store.open = None;
-        self.changes = Changes::default();
     }
 
     fn visit(&mut self, to: Shown) {
@@ -342,7 +343,7 @@ impl App {
         let above = pos2(page.right() - 1.0, foot.bottom() - self.composer.height);
         let place = Rect::from_min_max(page.min + vec2(1.0, 1.0), above);
         ui.scope_builder(UiBuilder::new().max_rect(place).id_salt("timeline"), |ui| {
-            ui.set_clip_rect(place);
+            ui.set_clip_rect(ui.clip_rect().intersect(place));
             self.timeline.show(ui, set, &self.store, orders);
         });
         let view = View { set, store: &self.store, shown: self.shown, wave: self.wave() };
@@ -392,11 +393,9 @@ impl eframe::App for App {
         let all = ui.max_rect();
         ui.painter().rect_filled(all, 0, set.theme.frame);
         let left = if self.sidebar.kept.hidden { FRAME_GAP } else { SIDEBAR + FRAME_GAP };
-        let mut page = Rect::from_min_max(pos2(left, TITLEBAR), all.max - vec2(FRAME_GAP, FRAME_GAP));
-        let panel = self.changes.thread.map(|_| changes::place(page));
-        if let Some(panel) = panel.filter(|panel| *panel != page) {
-            page.max.x = panel.left() - FRAME_GAP;
-        }
+        let page = Rect::from_min_max(pos2(left, TITLEBAR), all.max - vec2(FRAME_GAP, FRAME_GAP));
+        let place = self.panel.place(&ctx, &self.sidebar.kept.panel, self.thread(), page);
+        let page = place.page;
         ui.painter().rect_filled(page, RADIUS_LG, set.theme.background);
         ui.painter().rect_stroke(page, RADIUS_LG, Theme::hairline(set.theme.frame_edge), StrokeKind::Inside);
         self.column(ui, &set, page, &mut orders);
@@ -407,7 +406,14 @@ impl eframe::App for App {
                 let view = View { set: &set, store: &self.store, shown: self.shown, wave: self.wave() };
                 home::show(ui, &view, page, &mut self.composer, &mut orders);
             }
-            Shown::Thread(_) => self.conversation(ui, &set, page, &mut orders),
+            Shown::Thread(_) if place.covers() => {}
+            Shown::Thread(_) => {
+                let room = UiBuilder::new().max_rect(place.laid).id_salt("conversation");
+                ui.scope_builder(room, |ui| {
+                    ui.set_clip_rect(page);
+                    self.conversation(ui, &set, place.laid, &mut orders);
+                });
+            }
             Shown::Activity => {
                 let rows = self.sidebar.listed(ui, &self.store);
                 let view = View { set: &set, store: &self.store, shown: self.shown, wave: false };
@@ -418,8 +424,9 @@ impl eframe::App for App {
                 self.pages.show(ui, &view, page, on, &mut orders);
             }
         }
-        if let Some(panel) = panel {
-            self.changes.show(ui, &set, &self.link, panel, &mut orders);
+        let view = View { set: &set, store: &self.store, shown: self.shown, wave: self.wave() };
+        if self.panel.show(ui, &view, &self.link, &mut self.sidebar.kept.panel, &place, &mut orders) {
+            self.remember();
         }
         self.over(ui, &set, &mut orders);
         self.problem(ui, &set, page);

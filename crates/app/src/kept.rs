@@ -1,7 +1,7 @@
 //! What the window remembers from one opening to the next: how the list is shown, and what is tried. A file of its own,
 //! beside what the core keeps.
 
-use crate::{experiments::Experiments, order::Display, theme};
+use crate::{experiments::Experiments, order::Display, panel::Layout, theme};
 use api::ProjectId;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::Path};
@@ -17,6 +17,7 @@ pub struct Kept {
     pub folded: HashSet<ProjectId>,
     /// Those that are on.
     pub experiments: Experiments,
+    pub panel: Layout,
     pub look: Looks,
 }
 

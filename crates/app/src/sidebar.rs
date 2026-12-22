@@ -36,8 +36,6 @@ pub struct Sidebar {
     /// The projects of which all is shown, and the parts of others that were opened, or closed for those at work.
     whole: HashSet<ProjectId>,
     parts: HashSet<(ProjectId, Counted)>,
-    /// The conversations whose subagents are shown.
-    crews: HashSet<ThreadId>,
     idle: bool,
     listing: Listing,
     /// What the listing was made from, and the minute it was.
@@ -47,8 +45,6 @@ pub struct Sidebar {
 /// A line of a card.
 enum Line<'a> {
     Row(&'a Row),
-    /// A subagent of the row above.
-    Member(&'a Row),
     /// Those at work, when the head has no room to say how many.
     Works(usize),
     More(usize),
@@ -60,7 +56,7 @@ impl Line<'_> {
     fn height(&self, store: &Store) -> f32 {
         match self {
             Self::Row(row) => row::height(row, store),
-            Self::Member(_) | Self::Works(_) | Self::Part(_) => SMALL,
+            Self::Works(_) | Self::Part(_) => SMALL,
             Self::More(_) => LINE,
         }
     }
@@ -117,7 +113,7 @@ impl Sidebar {
         let count = shown.len();
         let rows: Vec<_> = shown.into_iter().enumerate().filter(kept).map(|(_, row)| row).collect();
         let more = count - rows.len();
-        lines.extend(rows.into_iter().flat_map(|row| self.with_crew(row)));
+        lines.extend(rows.into_iter().map(Line::Row));
         lines.extend((more > 0).then_some(Line::More(more)));
         let words = view.set.words;
         for (on, name, rows) in
@@ -129,12 +125,6 @@ impl Sidebar {
             }
         }
         lines
-    }
-
-    /// A conversation, and its subagents once they were asked for.
-    fn with_crew<'a>(&'a self, row: &'a Row) -> impl Iterator<Item = Line<'a>> {
-        let crew = self.listing.crews.get(&row.thread).filter(|_| self.crews.contains(&row.thread));
-        [Line::Row(row)].into_iter().chain(crew.into_iter().flatten().map(Line::Member))
     }
 
     fn counts(&self, project: &Project, card: &Card) -> Counts {
@@ -240,7 +230,7 @@ impl Sidebar {
         ui.painter().rect_filled(place, RADIUS_LG, view.set.theme.card);
         ui.set_clip_rect(ui.clip_rect().intersect(place));
         let inside = place.shrink2(vec2(4.0, 0.0));
-        let (mut unfolded, mut asked) = (Vec::new(), None);
+        let mut asked = None;
         for (line, top) in lines.iter().zip(places) {
             let place = Rect::from_min_size(
                 pos2(inside.left(), inside.top() + top),
@@ -249,16 +239,14 @@ impl Sidebar {
             if ui.is_rect_visible(place) {
                 let pressed = self.line(ui, view, (card, line), place, &mut naming, orders);
                 match (pressed, line) {
-                    (true, Line::Row(row)) => unfolded.push(row.thread),
                     (true, Line::Works(_)) => asked = Some(Pressed::Count(Counted::Working)),
                     (true, Line::More(_)) => asked = Some(Pressed::Name),
-                    (true, Line::Member(_) | Line::Part(_)) | (false, _) => {}
+                    (true, Line::Row(_) | Line::Part(_)) | (false, _) => {}
                 }
             }
         }
         drop(lines);
         self.naming = naming;
-        unfolded.into_iter().for_each(|thread| toggle(&mut self.crews, thread));
         let Some(project) = card.project.and_then(|id| view.store.project(id)) else { return };
         if asked == Some(Pressed::Name) {
             self.whole.insert(project.id);
@@ -311,10 +299,7 @@ impl Sidebar {
                     ui.interact(mark, Id::unique(("of", row.thread)), Sense::hover()).on_hover_text(name);
                     place = place.with_min_x(mark.right());
                 }
-                row::show(ui, view, (row, self.crews.contains(&row.thread)), place, naming, orders)
-            }
-            Line::Member(row) => {
-                row::member(ui, view, row, place, orders);
+                row::show(ui, view, row, place, naming, orders);
                 false
             }
             Line::Works(count) => works(ui, view.set, (card, *count), place, self.open(card).working),

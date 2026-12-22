@@ -61,6 +61,7 @@ fn a_person_takes_a_prompt_back_and_forks() {
     window.click("Take it back");
     window.gone("Stop");
     window.click("Fork from here");
+    window.click("Fork into a new conversation");
     // The copy opens by itself, and has the same button: that of the first conversation goes before.
     window.gone("Edit and send again from here");
     window.see("Take it back (fork)");
@@ -68,6 +69,21 @@ fn a_person_takes_a_prompt_back_and_forks() {
     window.until("the prompt in the field", |window| {
         window.get_by_role(Role::MultilineTextInput).value().is_some_and(|text| text.contains("The first words"))
     });
+}
+
+#[test]
+fn a_person_reads_what_a_turn_took_and_goes_back_to_a_prompt() {
+    let Some(core) = Core::start("rail") else { return };
+    let long: String = (1..=80).map(|line| format!("Line {line} of the first prompt\n")).collect();
+    core.conversation("Go back up", &long);
+    let mut window = core.window();
+    window.click("Go back up");
+    window.until("the end of the turn", |window| window.query_all_by_label_contains("Worked for").count() > 0);
+    window.ask("The second prompt");
+    window.until("two answers", |window| window.query_all_by_label_contains("input tokens").count() > 0);
+    window.see("Go to message 2: The second prompt");
+    window.press("Go to message 1: Line 1 of the first prompt");
+    window.until("the first prompt again", |window| window.query_all_by_label("The second prompt").next().is_none());
 }
 
 #[test]

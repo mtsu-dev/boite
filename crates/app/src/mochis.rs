@@ -28,7 +28,7 @@ pub struct Mochi {
     doing: Option<String>,
     wake: Option<NextWake>,
     unread: u32,
-    portrait: Portrait,
+    pub portrait: Portrait,
 }
 
 /// Those that are not put away: the ones with a pin, then the oldest.

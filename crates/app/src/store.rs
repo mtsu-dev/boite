@@ -4,7 +4,7 @@ mod news;
 mod open;
 
 pub use news::News;
-pub use open::{Conversation, Message};
+pub use open::{Conversation, Doing, Message};
 
 use crate::{choices, facts::Facts, mochis::Mochi, order::spoken};
 use api::{
@@ -228,8 +228,8 @@ impl Store {
             | News::Met(_)
             | News::Turned(_)
             | News::Stirred(_)
-            | News::Changed(..)
-            | News::Diff(..)
+            | News::Panel(_)
+            | News::Told(_)
             | News::Picture(..)
             | News::Portrait(..)
             | News::Done => return,
@@ -239,6 +239,8 @@ impl Store {
             | News::Part(..)
             | News::MessageEnded(_)
             | News::Commands(_)
+            | News::Activity(_)
+            | News::Background(_)
             | News::Pulls(..)
             | News::Team(..)
             | News::Worked(..)

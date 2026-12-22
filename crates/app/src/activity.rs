@@ -159,7 +159,7 @@ impl Entry<'_> {
             (State::Stopped, _) => (icon::BAN, theme.subtle, words.stopped),
             (State::Waits, Some(Request::Permission(_))) => (icon::KEY, theme.live, words.say(PERMISSION)),
             (State::Waits, _) => (icon::ASKS, theme.live, words.say(QUESTION)),
-            _ => (icon::DONE, theme.subtle, words.done),
+            _ => (icon::CIRCLE_CHECK, theme.subtle, words.done),
         }
     }
 

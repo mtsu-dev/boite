@@ -16,17 +16,20 @@ use api::{
     mochis::{GetPicture, Picture},
 };
 use egui::{
-    Color32, ColorImage, Context, Id, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2,
-    emath::GuiRounding, pos2,
+    Align2, Color32, ColorImage, Context, FontId, Id, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, Ui,
+    Vec2, emath::GuiRounding, pos2,
 };
 use std::{collections::HashMap, f32::consts::TAU};
 
 /// How far the picture reaches from its middle, and the ring around it.
 pub const ROUND: f32 = 20.0;
 const RING: f32 = ROUND + 2.5;
+/// The same for a small one, beside what it said.
+const SMALL: f32 = 9.0;
 /// The longest side of a picture, in pixels: enough for a screen that has three for a point.
 const LARGEST: u32 = 128;
 
+#[derive(Clone)]
 pub enum Portrait {
     Robot(Robot),
     /// The picture the core keeps under this name, and the robot in its place when it has none.
@@ -74,6 +77,28 @@ impl Portrait {
         }
     }
 
+    /// Draws a small one, in greys and without its ring. Returns the same.
+    pub fn small(&self, ui: &Ui, middle: Pos2) -> Option<String> {
+        let robot = match self {
+            Self::Robot(robot) => robot,
+            Self::Given(name, robot) => match given(ui.ctx(), name) {
+                Some(Given::Here(both)) => {
+                    paint(ui, &both[0], middle, SMALL);
+                    return None;
+                }
+                Some(Given::Asked | Given::Missing) => robot,
+                None => return Some(name.clone()),
+            },
+            Self::Letters(letters) => {
+                let font = FontId::new(SMALL, Face::Title.into());
+                ui.painter().text(middle, Align2::CENTER_CENTER, letters, font, Theme::of(ui.ctx()).foreground);
+                return None;
+            }
+        };
+        paint(ui, &drawn(ui, *robot, Stand { state: State::Rests, asleep: false, lit: false }), middle, SMALL);
+        None
+    }
+
     /// Draws it. Returns the name of the picture that is still to be asked for.
     pub fn show(&self, ui: &Ui, set: &Setter, middle: Pos2, stand: Stand) -> Option<String> {
         let theme = set.theme;
@@ -82,7 +107,7 @@ impl Portrait {
             Self::Robot(robot) => Some(robot),
             Self::Given(name, robot) => match given(ui.ctx(), name) {
                 Some(Given::Here(both)) => {
-                    paint(ui, &both[usize::from(stand.lit)], middle);
+                    paint(ui, &both[usize::from(stand.lit)], middle, ROUND);
                     None
                 }
                 Some(Given::Missing) => Some(robot),
@@ -100,7 +125,7 @@ impl Portrait {
             }
         };
         if let Some(robot) = own {
-            paint(ui, &drawn(ui, *robot, stand), middle);
+            paint(ui, &drawn(ui, *robot, stand), middle, ROUND);
         }
         let rest = own.map_or(theme.edge, |robot| faces::color(*robot).gamma_multiply(0.5));
         ui.painter().extend(ring(theme, stand, rest, middle));
@@ -166,12 +191,12 @@ fn load(ctx: &Context, image: ColorImage) -> TextureHandle {
 }
 
 /// The middle of it, cut to the disc.
-fn paint(ui: &Ui, texture: &TextureHandle, middle: Pos2) {
-    let place = Rect::from_center_size(middle, Vec2::splat(2.0 * ROUND));
+fn paint(ui: &Ui, texture: &TextureHandle, middle: Pos2, round: f32) {
+    let place = Rect::from_center_size(middle, Vec2::splat(2.0 * round));
     let place = place.translate(place.min.round_to_pixels(ui.pixels_per_point()) - place.min);
     let size = texture.resolution_vec2();
     let part = Rect::from_center_size(pos2(0.5, 0.5), Vec2::splat(size.min_elem()) / size);
-    let disc = egui::epaint::RectShape::filled(place, ROUND, Color32::WHITE).with_texture(texture.id(), part);
+    let disc = egui::epaint::RectShape::filled(place, round, Color32::WHITE).with_texture(texture.id(), part);
     ui.painter().add(disc);
 }
 

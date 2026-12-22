@@ -5,11 +5,12 @@ use crate::{
     asks, cut, menu,
     naming::Named,
     order::{Awaited, Row, State},
+    panel::Wish,
     search::Sought,
     sheet::{Look, icon_button, meta, press},
     sidebar::Sidebar,
     store::Request,
-    theme::{Face, TITLEBAR, Theme, icon},
+    theme::{FRAME_GAP, Face, TITLEBAR, Theme, icon},
     times::elapsed,
 };
 use api::{Time, threads::Thread};
@@ -45,7 +46,13 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     if icon_button(ui, set, pos2(page.left() + 22.0, MIDDLE), panel, 16.0, set.words.sidebar, true) {
         sidebar.kept.hidden = !sidebar.kept.hidden;
     }
+    // The button of the panel stays where it is when the page makes room for it.
+    let edge = ui.ctx().content_rect().right() - FRAME_GAP - 22.0;
+    let end = page.right().min(edge - 12.0) - 12.0;
     let Shown::Thread(thread) = view.shown else { return };
+    if icon_button(ui, set, pos2(edge, MIDDLE), icon::SIDE_OPEN, 16.0, set.words.panel(), true) {
+        orders.push(Order::Panel(Wish::Toggle));
+    }
     let Some(thread) = view.store.thread(thread) else { return };
     let mut left = page.left() + 47.0;
     let parent = thread.parent_thread_id.and_then(|id| view.store.thread(id)).map(|parent| &*parent.title);
@@ -60,21 +67,21 @@ pub fn place(ui: &mut Ui, view: &View, sidebar: &mut Sidebar, page: Rect, orders
     }
     let line = |right: f32| Rect::from_min_max(pos2(left, MIDDLE - 12.0), pos2(right, MIDDLE + 12.0));
     if let Some(name) = sidebar.naming.as_mut().filter(|name| name.what == Named::Title(thread.id)) {
-        let place = line((left + 420.0).min(page.right() - 48.0));
+        let place = line((left + 420.0).min(end));
         if name.field(ui, set, place, FontId::new(TEXT, Face::Title.into()), orders) {
             sidebar.naming = None;
         }
         return;
     }
     let title = set.line(&thread.title, Theme::text(Face::Title, TEXT, theme.foreground), f32::INFINITY);
-    let place = line((left + title.size().x).min(page.right() - 82.0));
+    let place = line((left + title.size().x).min(end - 34.0));
     let ground = Rect::from_min_max(place.min - vec2(7.0, 4.0), place.max + vec2(44.0, 4.0));
     let pressed = press(ui, Id::unique("title"), ground, &thread.title, Look::Bare, theme);
     cut::line(ui, title, place, theme.frame);
     let chevron = set.icon(icon::CHEVRON_DOWN, 14.0, theme.foreground);
     ui.painter().galley(pos2(place.right() + 24.0, MIDDLE - chevron.size().y / 2.0), chevron, theme.foreground);
     menu::under(&pressed, |ui| menu::conversation(ui, view, thread, Named::Title(thread.id), orders));
-    wait(ui, view, thread, Rect::from_min_max(pos2(place.right() + 54.0, 0.0), pos2(page.right() - 48.0, TITLEBAR)));
+    wait(ui, view, thread, Rect::from_min_max(pos2(place.right() + 54.0, 0.0), pos2(end, TITLEBAR)));
 }
 
 /// What the conversation in view waits for, and since when.

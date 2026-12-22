@@ -30,6 +30,8 @@ use std::{
 mod composer;
 #[path = "window/mochis.rs"]
 mod mochis;
+#[path = "window/panel.rs"]
+mod panel;
 #[cfg(unix)]
 #[path = "window/settings.rs"]
 mod settings;
@@ -244,7 +246,9 @@ impl Window<'_> {
     /// Asks something, and lets the agent say it again.
     fn ask(&mut self, text: &str) {
         self.write(text);
-        self.until("the question and its answer", |window| window.query_all_by_label_contains(text).count() == 2);
+        // The rail of the prompts says it too, on a button.
+        let said = || kittest::By::new().role(Role::Label).label_contains(text);
+        self.until("the question and its answer", |window| window.query_all(said()).count() == 2);
         self.gone("Stop");
     }
 
@@ -260,8 +264,10 @@ fn a_person_looks_at_the_subagents_of_a_conversation() {
     let Some(core) = Core::paced("crew", 60) else { return };
     core.conversation("Count the bikes", "/run boite delegate spawn Count_the_station --title Station\nI wait for it");
     let mut window = core.window();
+    // Its chip opens them beside the conversation, where one says how it stands and opens.
     window.click("1 subagent at work");
-    window.click("Station");
+    window.see("Result");
+    window.press("Station");
     window.see("You are a Boite subagent");
 }
 

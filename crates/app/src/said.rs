@@ -7,7 +7,7 @@ use crate::{
     app::{Order, Shown},
     asks, mail, markdown,
     runs::{self, Fold, Piece},
-    sheet::{Look, Setter, Sheet, extent, meta},
+    sheet::{Act, Look, Setter, Sheet, Sign, extent, meta},
     shown::file,
     store::{Conversation, Message, Request, Store},
     team::Team,
@@ -20,8 +20,9 @@ use api::{
     Time,
     branches::{ForkParams, PointParams},
     messages::{Part, Role},
+    providers::Model,
     threads::Thread,
-    turns::{ResumeParams, Turn, TurnStatus},
+    turns::{Execution, ResumeParams, Turn, TurnStatus},
 };
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Vec2, pos2, vec2};
 use std::{
@@ -194,7 +195,7 @@ fn asked(scene: &Scene, message: &Message) -> Sheet {
     // What a turn at work was asked cannot be taken back.
     let running = open.running().is_some_and(|turn| turn.id == message.head.turn_id);
     for (nth, (mark, name, order)) in [edit, copy].into_iter().skip(usize::from(running)).enumerate() {
-        tools.tool(set, pos2(left - 21.0 - nth as f32 * 32.0, middle), mark, name, order);
+        tools.tool(set, pos2(left - 21.0 - nth as f32 * 32.0, middle), mark, name, Act::Does(order));
     }
     // Where no name comes under it, its room stays. Its tools may reach further.
     let size = vec2(width, bubble.bottom() + AFTER_PROMPT + if wave { NAME } else { 0.0 });
@@ -241,7 +242,13 @@ fn answered(scene: &Scene, message: &Message, laid: &mut Laid) -> Sheet {
     }
     let mut whole = Sheet::default();
     whole.place(&sheet, vec2(0.0, NAME));
-    whole.aside(Rect::from_min_size(Pos2::ZERO, whole.size), name(scene, message));
+    let name = name(scene, message);
+    // A mochi signs what it says. Which model answers is only of interest to who looks.
+    if scene.store.mochis.iter().any(|mochi| mochi.thread == Some(open.thread)) {
+        whole.place(&name, Vec2::ZERO);
+    } else {
+        whole.aside(Rect::from_min_size(Pos2::ZERO, whole.size), name);
+    }
     whole
 }
 
@@ -286,26 +293,49 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
     })
 }
 
-/// Which model answers.
+/// Who answers: a mochi by its face, or the model by the mark of its agent.
 fn name(scene: &Scene, message: &Message) -> Sheet {
     let Scene { set, store, open, .. } = *scene;
     let mut sheet = Sheet::default();
-    let turn = open.turns.iter().find(|turn| turn.id == message.head.turn_id).map(|turn| &turn.execution);
-    let provider = turn.map(|turn| &*turn.provider_id).or_else(|| Some(&*store.thread(open.thread)?.provider_id));
-    let Some(provider) = provider else { return sheet };
-    let agent = store.agent(provider);
-    let models = store.provider(provider).map_or(&[][..], |provider| &provider.models);
-    let asked = turn.and_then(|turn| turn.effective_model.as_ref().or(turn.model.as_ref()));
-    let model = models.iter().find(|model| asked.map_or(model.default, |id| *id == model.id));
-    let model = model.filter(|_| models.len() > 1).map_or(agent, |model| &model.name);
-    let letter = Theme::text(Face::Title, 10.0, set.theme.muted);
-    sheet.mark(
-        Align2::CENTER_CENTER,
-        pos2(11.0, 10.0),
-        set.line(agent.chars().take(1).collect::<String>(), letter, 20.0),
-    );
-    sheet.mark(Align2::LEFT_CENTER, pos2(24.0, 10.0), meta(set, model, set.theme.muted));
+    let (name, sign) = if let Some(mochi) = store.mochis.iter().find(|mochi| mochi.thread == Some(open.thread)) {
+        (mochi.name.clone(), Sign::Mochi(mochi.portrait.clone()))
+    } else {
+        let turn = open.turns.iter().find(|turn| turn.id == message.head.turn_id).map(|turn| &turn.execution);
+        let provider = turn.map(|turn| &*turn.provider_id);
+        let Some(provider) = provider.or_else(|| Some(&*store.thread(open.thread)?.provider_id)) else { return sheet };
+        let agent = store.agent(provider);
+        let models = store.provider(provider).map_or(&[][..], |provider| &provider.models);
+        let model = model(store, provider, turn).filter(|_| models.len() > 1);
+        (model.map_or(agent, |model| &model.name).to_string(), Sign::Agent(provider.into(), agent.into()))
+    };
+    sheet.sign(pos2(11.0, 10.0), sign);
+    sheet.mark(Align2::LEFT_CENTER, pos2(24.0, 10.0), meta(set, name, set.theme.muted));
     sheet
+}
+
+/// The model a turn ran on, or the one its agent takes when none was asked for.
+fn model<'a>(store: &'a Store, provider: &str, turn: Option<&Execution>) -> Option<&'a Model> {
+    let asked = turn.and_then(|turn| turn.effective_model.as_ref().or(turn.model.as_ref()));
+    store.provider(provider)?.models.iter().find(|model| asked.map_or(model.default, |id| *id == model.id))
+}
+
+/// All there is to know of a turn, a line each: what it ran on, how hard it thought, what it used and what that costs.
+fn details(scene: &Scene, turn: &Turn) -> String {
+    let (words, on) = (scene.set.words, &turn.execution);
+    let model = model(scene.store, &on.provider_id, Some(on));
+    let name = model.map_or_else(|| on.model.clone(), |model| Some(model.name.clone()));
+    let agent = scene.store.agent(&on.provider_id);
+    let runs = name.filter(|name| name != agent).map_or_else(|| agent.into(), |name| format!("{agent}, {name}"));
+    let level = on.effort.as_ref().map(|effort| {
+        let known = model.and_then(|model| model.effort.as_ref()?.levels.iter().find(|level| level.id == *effort));
+        words.set_to(words.effort, known.map_or(&**effort, |level| words.level(level)))
+    });
+    let times = turn.started_at.zip(turn.finished_at);
+    let worked = times.map(|(from, to)| words.worked(turn.status, (to.0 - from.0) as f32 / 1000.0));
+    let used = turn.usage.iter().flat_map(|usage| words.used(usage));
+    let cost = turn.usage.as_ref().and_then(|usage| usage.cost_usd_equivalent).map(|cost| words.cost(cost));
+    let lines = [Some(runs), level, worked].into_iter().flatten().chain(used).chain(cost);
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// What the last message of a turn ends with: why it failed, how long it worked and what can be done with it.
@@ -358,12 +388,20 @@ fn foot(scene: &Scene, message: &Message, turn: Option<&Turn>, at: Pos2, ends: b
         _ => None,
     });
     let words = words.collect::<Vec<_>>().join("\n\n");
-    let copy = (!words.is_empty()).then_some((icon::COPY, set.words.copy, Order::Copy(words)));
-    let again = ends.then_some((icon::AGAIN, set.words.again, Order::Again(message.head.turn_id)));
-    let point = PointParams { thread_id: message.head.thread_id, message_id: message.head.id };
-    let fork = Some((icon::FORK, set.words.fork, Order::Fork(ForkParams { point, worktree: false })));
-    for (mark, name, order) in [copy, again, fork].into_iter().flatten() {
-        more.tool(set, pos2(left, at.y), mark, name, order);
+    let said = !words.is_empty();
+    let does = |mark, name: &str, act| Some((mark, name.to_string(), act));
+    let copy = does(icon::COPY, set.words.copy, Act::Does(Order::Copy(words))).filter(|_| said);
+    let again = does(icon::AGAIN, set.words.again, Act::Does(Order::Again(message.head.turn_id))).filter(|_| ends);
+    let fork = |worktree| {
+        let point = PointParams { thread_id: message.head.thread_id, message_id: message.head.id };
+        Order::Fork(ForkParams { point, worktree })
+    };
+    let ways =
+        [(icon::FORK, set.words.fork_here(), fork(false)), (icon::BRANCH, set.words.fork_worktree(), fork(true))];
+    let fork = does(icon::FORK, set.words.fork, Act::Offers(ways.into()));
+    let tells = turn.and_then(|turn| does(icon::INFO, &details(scene, turn), Act::Tells));
+    for (mark, name, act) in [copy, again, fork, tells].into_iter().flatten() {
+        more.tool(set, pos2(left, at.y), mark, name, act);
         left += 32.0;
     }
     sheet.place(&line, Vec2::ZERO);

@@ -11,9 +11,9 @@ use crate::{
 use api::{
     AccountId, Event, Json, MessageId, Problem, ProjectId, ThreadId,
     accounts::{self, Account, Login},
+    activity,
     branches::{Restored, Truncated},
     composer::Queued,
-    git::{GitChange, GitDiff},
     installs::{self, InstallState},
     messages::{self, Attachment, Part},
     permissions::{self, Permission},
@@ -102,9 +102,9 @@ pub enum News {
     /// What the turn of each of these conversations did so far, then each step as it begins and ends.
     Steps(Vec<Work>),
     Stepped(Stepped),
-    /// The files the agent changed, and one of them.
-    Changed(ThreadId, Vec<GitChange>),
-    Diff(ThreadId, Box<GitDiff>),
+    /// What a surface of the panel asked for, and what the core says to one that listens.
+    Panel(crate::panel::Heard),
+    Told(Told),
     /// A picture, or nothing when there is none to show.
     Picture(Picture, Option<egui::ColorImage>),
     /// The one that a mochi wears.
@@ -114,6 +114,9 @@ pub enum News {
     /// About what is written and not sent.
     Box(Box<Heard>),
     Commands(threads::CommandsChanged),
+    /// What the agent of a conversation set itself to do, and what it left running.
+    Activity(activity::ActivityChanged),
+    Background(threads::BackgroundChanged),
     /// The core took what was chosen for a conversation, or says why not.
     Chosen(ThreadId, Option<String>),
     Refused(String),
@@ -142,6 +145,8 @@ impl News {
             .or_else(|| read(told).map(|gone: threads::Removed| Self::ThreadGone(gone.thread_id)))
             .or_else(|| read(told).map(Self::Progress))
             .or_else(|| read(told).map(Self::Commands))
+            .or_else(|| read(told).map(Self::Activity))
+            .or_else(|| read(told).map(Self::Background))
             .or_else(|| read(told).map(elsewhere))
             .or_else(|| read(told).map(|settings::Updated(settings)| Self::settings(settings)))
             .or_else(|| {

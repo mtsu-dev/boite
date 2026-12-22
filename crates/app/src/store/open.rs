@@ -4,12 +4,16 @@ use super::{News, page, put, readable};
 use crate::team::Team;
 use api::{
     MessageId, ThreadId, TurnId,
+    activity::Activity,
     messages::{self, Head, MessageState, Part, Role},
     pulls::LinkedPullRequest,
-    threads::{Command, Snapshot},
+    threads::{BackgroundChanged, BackgroundRecord, BackgroundTask, Command, Snapshot},
     turns::{Turn, TurnStatus},
 };
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::{
+    mem::take,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 
 pub struct Conversation {
     pub thread: ThreadId,
@@ -27,6 +31,17 @@ pub struct Conversation {
     pub pulls: Vec<LinkedPullRequest>,
     /// The subagents it gave work to.
     pub team: Option<Team>,
+    pub doing: Doing,
+}
+
+/// What its agent set itself to do, and what it left running in the background.
+#[derive(Default)]
+pub struct Doing {
+    pub activity: Activity,
+    pub running: Vec<BackgroundTask>,
+    pub ended: Vec<BackgroundRecord>,
+    /// Another number at each change.
+    pub revision: u64,
 }
 
 pub struct Message {
@@ -55,6 +70,12 @@ impl From<Snapshot> for Conversation {
             taken: None,
             pulls: Vec::new(),
             team: None,
+            doing: Doing {
+                activity: shown.activity,
+                running: shown.background,
+                ended: shown.background_history,
+                revision: revision(),
+            },
         }
     }
 }
@@ -119,6 +140,13 @@ impl Conversation {
             }
             News::Worked(thread, works) if thread == self.thread => {
                 self.team.iter_mut().for_each(|team| team.read(works.clone()));
+            }
+            News::Activity(changed) if changed.thread_id == self.thread => {
+                (self.doing.activity, self.doing.revision) = (changed.activity, revision());
+            }
+            News::Background(changed) if changed.thread_id == self.thread => {
+                let BackgroundChanged { tasks: running, history: ended, .. } = changed;
+                self.doing = Doing { activity: take(&mut self.doing.activity), running, ended, revision: revision() };
             }
             News::Stepped(step) => self.team.iter_mut().for_each(|team| team.step(step)),
             News::Pulls(thread, pulls) if thread == self.thread => {
@@ -205,6 +233,7 @@ mod tests {
             taken: None,
             pulls: Vec::new(),
             team: None,
+            doing: Doing::default(),
         };
         (thread, Store { open: Some(open), ..Store::default() })
     }
