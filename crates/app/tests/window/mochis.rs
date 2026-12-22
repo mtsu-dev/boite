@@ -3,7 +3,7 @@
 use super::{Core, Window};
 use api::{
     Method, MochiId, ThreadId, accounts,
-    mochis::{Create, Get, GetBrain, PutOnDesk, PutPicture, PutPictureParams, Save},
+    mochis::{Create, Get, GetBrain, GetConfig, PutOnDesk, PutPicture, PutPictureParams, Save, SaveBrain},
     notebooks::ListItems,
     questions,
 };
@@ -129,6 +129,32 @@ fn a_mochi_has_its_head_its_menu_and_its_side() {
 }
 
 #[test]
+fn a_person_takes_back_what_a_mochi_tidied() {
+    let Some(core) = Core::start("mochi-night") else { return };
+    let id = core.mochi("Olive", None);
+    let brain = || core.call::<GetBrain>(json!({ "agentId": id }));
+    let mut window = core.window();
+    window.press("Olive, Done");
+    window.see("Copy");
+    // What the pass after this answer says, and that of the night again.
+    window.write("/pass SUMMARY: In order.\n<memory>\n# Printer\n- It is grey.\n</memory>");
+    window.until("what it keeps of the answer", |_| brain().memory.contains("It is grey"));
+    let more = json!({
+        "agentId": id, "instructions": "", "memory": "# Printer\n- It is grey.\n- The ink is low.\n",
+        "expectedRevision": brain().revision,
+    });
+    core.call::<SaveBrain>(more);
+    window.click("Actions of Olive");
+    window.click("Brain");
+    window.reach("Tidy now");
+    window.until("the memory in order", |_| !brain().memory.contains("The ink is low"));
+    window.reach("Undo");
+    window.until("the memory as it was", |_| brain().memory.contains("The ink is low"));
+    window.see("undone");
+    window.gone("Undo");
+}
+
+#[test]
 fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
     let Some(core) = Core::start("mochi-card") else { return };
     core.mochi("Olive", None);
@@ -151,10 +177,10 @@ fn a_person_plans_what_a_mochi_does_alone_and_what_it_may() {
     window.reach("Pause");
     window.until("its pause", |_| own(&core).routines.iter().any(|one| one.prompt == "/say The news." && !one.enabled));
     window.fill("Daily budget for its own wakes, in dollars", "2,5");
-    window.wait();
-    window.click("Back to the conversation");
-    window.press("Olive's settings");
-    window.see("2.5");
+    window.until("the budget", |_| {
+        let id = own(&core).profiles[0].id;
+        core.call::<GetConfig>(json!({ "agentId": id })).daily_budget_usd == Some(2.5)
+    });
 }
 
 #[test]

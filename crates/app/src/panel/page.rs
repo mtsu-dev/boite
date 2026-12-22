@@ -12,7 +12,8 @@ use crate::{
 };
 use api::Time;
 use egui::{
-    Align2, Color32, FontId, Frame, Id, Key, Margin, Rect, RichText, ScrollArea, Sense, StrokeKind, TextEdit, Ui, pos2,
+    Align2, Color32, FontId, Frame, Id, Key, Margin, Rect, RichText, Role, ScrollArea, Sense, StrokeKind, TextEdit, Ui,
+    WidgetInfo, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
@@ -132,10 +133,18 @@ impl Page {
 impl Item {
     fn draw(&mut self, ui: &Ui, set: &Setter, nth: usize, place: Rect, orders: &mut Vec<Order>) {
         let id = ui.scope_id().with(nth);
-        if let Some(tip) = self.row.as_ref().map(|row| &row.tip).filter(|tip| !tip.is_empty()) {
-            ui.interact(place, id.with("tip"), Sense::hover()).on_hover_text(tip);
-        }
         let row = self.row.as_ref();
+        if let Some(row) = row {
+            let read = ui.interact(place, id.with("tip"), Sense::hover());
+            // One that does nothing has no button to say its name.
+            if row.order.is_none() {
+                let said = format!("{}\n{}", row.title, row.under);
+                read.widget_info(|| WidgetInfo::labeled(Role::Label, true, said.trim_end()));
+            }
+            if !row.tip.is_empty() {
+                read.on_hover_text(&row.tip);
+            }
+        }
         let sheet = self.sheet.get_or_insert_with(|| row.map(|row| row.lay(set, place.size())).unwrap_or_default());
         sheet.draw(ui, id, place.min, orders);
     }
