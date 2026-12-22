@@ -57,11 +57,11 @@ export class ThreadAddresses {
     else this.#threads.delete(threadId);
   }
 
-  /** What opens a page, an action, a viewer's input or a panel surface, with its `url` where the conversation's agent means it. */
+  /** An action, a viewer's input or a panel surface, with its `url` where the conversation's agent means it. */
   resolved<T extends { kind: string }>(threadId: ThreadId, target: T): T {
     const labels = this.#threads.get(threadId);
     const url = (target as { url?: unknown } | null | undefined)?.url;
-    if (!labels || typeof url !== 'string' || !OPENS.has(target.kind)) return target;
+    if (!labels || typeof url !== 'string' || !ADDRESSED.has(target.kind)) return target;
     return { ...target, url: threadAddress(url, labels, this.#ownPort) };
   }
 
@@ -70,5 +70,5 @@ export class ThreadAddresses {
   }
 }
 
-/** The kinds whose `url` is a page to open: the one a `wait` names is a pattern, and stays. */
-const OPENS = new Set(['open', 'navigate', 'browser']);
+/** The kinds whose `url` is a page to open, or the one a `wait` looks for: the tab shows the rewritten address. */
+const ADDRESSED = new Set(['open', 'navigate', 'browser', 'wait']);

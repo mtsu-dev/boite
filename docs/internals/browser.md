@@ -633,14 +633,15 @@ over plain http. The `boite` CLI sends `BOITEOS_THREAD` and `BOITEOS_PROJECT`
 from its environment (`boiteos`) with `panel.open` and the `browser.command`
 of each step, and `ThreadAddresses` (`boiteos/thread-address.ts`) keeps them
 per conversation, in memory, until it is archived or removed. The addresses
-that pass through `browser.command` (`open`, `navigate`), `browser.remoteInput`
-(`navigate`), `panel.open` and `questions.openPage` are then rewritten when
-they are http, on `localhost`, `127.0.0.1` or `[::1]`, with a port; the rest
-of the address is kept as written. The core's own port and its HTML previews
-stay on the host. The names count only from an agent, for its own
+that pass through `browser.command` (`open`, `navigate`, `wait`),
+`browser.remoteInput` (`navigate`), `panel.open` and `questions.openPage` are
+then rewritten when they are http, on `localhost`, `127.0.0.1` or `[::1]`, with
+a port; the rest of the address is kept as written. The core's own port and its
+HTML previews stay on the host. The names count only from an agent, for its own
 conversation, and each must be one DNS label, lower-cased, or the pair is
-dropped: they choose that address and nothing else. A `wait` on a URL, a
-request filter and a script of the page see the address the tab shows.
+dropped: they choose that address and nothing else. A `wait` on a URL is
+rewritten too, since it is compared with the address the tab shows; a request
+filter and a script of the page are not, and see that address.
 `boiteos-thread-address.test.ts` covers each case, with a local server in
 place of the proxy.
 

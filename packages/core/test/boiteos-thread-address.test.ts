@@ -77,12 +77,17 @@ const NAMES = { BOITEOS_THREAD: 'Fix-Login', BOITEOS_PROJECT: 'shop' };
 const THERE = 'http://5173.fix-login.shop.localhost:8070/';
 
 test('every command that opens a page reaches the thread\'s server, and nothing changes without the two names', async () => {
-  const { harness, boite } = await recorded();
+  const { harness, owner, threadId, boite } = await recorded();
   const script = join(harness.dataDir, 'open.js');
   writeFileSync(script, 'await page.goto("http://localhost:5173/");');
   const commands = [['browse', 'http://localhost:5173/'], ['browser', 'open', 'http://localhost:5173/'], ['browser', 'navigate', 'http://localhost:5173/'], ['browser', 'tab', 'new', 'http://localhost:5173/'], ['browser', 'run', script]];
   for (const command of commands) expect(await boite(command)).toEqual(['http://localhost:5173/']);
-  for (const command of commands) expect(await boite(command, NAMES)).toEqual([THERE]);
+  for (const command of commands) {
+    // Put away and back, the conversation has no pair: each command has to send the names itself.
+    await owner.call('threads.archive', { threadId, archived: true });
+    await owner.call('threads.archive', { threadId, archived: false });
+    expect(await boite(command, NAMES)).toEqual([THERE]);
+  }
   // The core's own pages answer on the host.
   expect(await boite(['browser', 'open', `${harness.url}/`], NAMES)).toEqual([`${harness.url}/`]);
   // A bad name is no pair, and drops the one before it.
@@ -118,9 +123,12 @@ test('what the user opens in the conversation follows its agent, never another c
   expect(await boite(['browser', 'status'], NAMES)).toEqual([]);
   expect(await typed(threadId)).toEqual([THERE, THERE]);
   expect(await typed(other)).toEqual(plain);
-  // The address a wait looks for is a pattern: it stays.
-  await owner.call('browser.command', { threadId, action: { kind: 'wait', url: 'http://localhost:5173/' } });
-  expect(opened.splice(0)).toEqual(['http://localhost:5173/']);
+  // Not every call of the CLI carries the names: one without them keeps the pair.
+  expect(await boite(['browser', 'status'])).toEqual([]);
+  expect(await typed(threadId)).toEqual([THERE, THERE]);
+  // A wait looks for the address the tab shows; a pattern that names no port of this machine stays.
+  expect(await boite(['browser', 'wait', '--url', 'http://localhost:5173/**'], NAMES)).toEqual([`${THERE}**`]);
+  expect(await boite(['browser', 'wait', '--url', '**/cart'], NAMES)).toEqual(['**/cart']);
 
   await owner.call('turns.start', { threadId, prompt: 'hello' });
   await waitFor(() => harness.core.journal.lastTurn(threadId) !== null);
@@ -152,5 +160,6 @@ real('the browser opens the address of the thread and shows what its server answ
     expect(reply.title).toBe('Thread server');
     expect(reply.url).toBe(`http://5173.fix-login.shop.localhost:${proxy.port}/cart?id=4`);
     expect(hosts[0]).toBe(`5173.fix-login.shop.localhost:${proxy.port}`);
+    await agent.call('browser.command', { threadId, action: { kind: 'wait', url: 'http://localhost:5173/cart', timeoutMs: 3000 }, boiteos: pair });
   } finally { agent.close(); await proxy.stop(true); }
 }, 60_000);
