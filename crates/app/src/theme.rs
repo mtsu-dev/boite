@@ -28,7 +28,6 @@ pub struct Theme {
     pub live_soft: Color32,
     pub success: Color32,
     pub danger: Color32,
-    pub danger_soft: Color32,
     pub suggestion: Color32,
     pub selection: Color32,
     pub card: Color32,
@@ -38,6 +37,11 @@ pub struct Theme {
     pub wave_read: Color32,
     pub wave_edit: Color32,
     pub rest_edit: Color32,
+    /// Under what the person says.
+    pub said: Color32,
+    /// Under the lines a change took away, and those it brought.
+    pub gone: Color32,
+    pub come: Color32,
 }
 
 /// A colour of `tokens.css` that lets the ground through.
@@ -70,7 +74,6 @@ static DARK: Theme = Theme {
     live_soft: veil(247, 181, 74, 31),
     success: Color32::from_rgb(76, 195, 138),
     danger: Color32::from_rgb(242, 85, 90),
-    danger_soft: Color32::from_rgb(52, 40, 42),
     suggestion: Color32::from_rgb(146, 146, 148),
     selection: veil(227, 227, 233, 46),
     card: Color32::from_rgb(25, 25, 28),
@@ -80,6 +83,9 @@ static DARK: Theme = Theme {
     wave_read: Color32::from_rgb(137, 137, 139),
     wave_edit: Color32::from_rgb(182, 156, 255),
     rest_edit: Color32::from_rgb(154, 133, 215),
+    said: Color32::from_rgb(45, 41, 59),
+    gone: Color32::from_rgb(53, 44, 46),
+    come: Color32::from_rgb(45, 51, 50),
 };
 
 static LIGHT: Theme = Theme {
@@ -104,7 +110,6 @@ static LIGHT: Theme = Theme {
     live_soft: veil(181, 123, 8, 31),
     success: Color32::from_rgb(22, 163, 74),
     danger: Color32::from_rgb(220, 38, 38),
-    danger_soft: Color32::from_rgb(247, 226, 226),
     suggestion: Color32::from_rgb(108, 108, 111),
     selection: veil(28, 28, 35, 36),
     card: Color32::from_rgb(250, 250, 251),
@@ -114,6 +119,9 @@ static LIGHT: Theme = Theme {
     wave_read: Color32::from_rgb(104, 104, 107),
     wave_edit: Color32::from_rgb(114, 103, 164),
     rest_edit: Color32::from_rgb(103, 93, 149),
+    said: Color32::from_rgb(231, 226, 248),
+    gone: Color32::from_rgb(246, 236, 235),
+    come: Color32::from_rgb(236, 243, 237),
 };
 
 pub const TEXT_META: f32 = 13.5;
@@ -133,7 +141,6 @@ pub const FRAME_GAP: f32 = 8.0;
 pub const COLUMN: f32 = 820.0;
 /// A row of the list with the card's inset around it.
 pub const ROW: f32 = 38.0;
-pub const CONTROL: f32 = 30.0;
 pub const CONTROL_HEAD: f32 = 32.0;
 
 /// A weight of Inter, the fixed width face, or the icons.
@@ -167,7 +174,10 @@ pub mod icon {
     pub const PANEL_OPEN: char = '\u{e004}';
     pub const CHEVRON_RIGHT: char = '\u{e005}';
     pub const CHEVRON_DOWN: char = '\u{e006}';
+    pub const CHEVRON_UP: char = '\u{e007}';
     pub const COPY: char = '\u{e008}';
+    pub const CHECK: char = '\u{e009}';
+    pub const AGAIN: char = '\u{e00a}';
     pub const ARROW_UP: char = '\u{e00b}';
     pub const ARROW_DOWN: char = '\u{e00c}';
     pub const SQUARE: char = '\u{e00d}';
@@ -177,6 +187,25 @@ pub mod icon {
     pub const ZAP: char = '\u{e011}';
     pub const ALERT: char = '\u{e012}';
     pub const CLOSE: char = '\u{e013}';
+    pub const PENCIL: char = '\u{e014}';
+    pub const FORK: char = '\u{e015}';
+    pub const PULL: char = '\u{e016}';
+    pub const MERGED: char = '\u{e017}';
+    pub const CLOSED: char = '\u{e018}';
+    pub const TEAM: char = '\u{e019}';
+    pub const FILE: char = '\u{e01a}';
+    pub const TEXT: char = '\u{e01b}';
+    pub const PEN: char = '\u{e01c}';
+    pub const SEARCH: char = '\u{e01d}';
+    pub const GLOBE: char = '\u{e01e}';
+    pub const BOT: char = '\u{e01f}';
+    pub const WRENCH: char = '\u{e020}';
+    pub const WARNING: char = '\u{e021}';
+    pub const ALLOWED: char = '\u{e022}';
+    pub const DENIED: char = '\u{e023}';
+    pub const DIFF: char = '\u{e024}';
+    pub const FLASK: char = '\u{e025}';
+    pub const IMAGE: char = '\u{e026}';
 }
 
 impl Theme {

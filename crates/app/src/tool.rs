@@ -1,251 +1,310 @@
-//! What an agent does between its words: a run of calls and thoughts is one line, which opens on each of them.
+//! A step of an agent: what it is about in a line, and the card it opens on, with all that came of it.
 
 use crate::{
     app::Order,
+    diff,
+    pictures::Picture,
+    runs::Fold,
     sheet::{Look, Setter, Sheet, meta},
-    theme::{Face, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
-    words::Deed,
+    theme::{Face, RADIUS_SM, TEXT_BODY, Theme},
+    words::Words,
+    work::Source,
 };
-use api::messages::{Document, Part, Tool, ToolStatus};
-use egui::{Align2, Color32, Rect, pos2, vec2};
-use std::collections::HashSet;
+use api::{
+    messages::{Decision, Document, Part, Tool, ToolStatus},
+    questions::QuestionAnswer,
+    steps::Deed,
+};
+use egui::{Align2, Rect, pos2, vec2};
 
-const LINE: f32 = 30.0;
-/// How much of an output is laid out until a person wants all of it.
-const GLANCE: usize = 40;
+/// How many lines of an output or of a change are laid out until a person wants all of it.
+const GLANCE: usize = 12;
 
-/// The parts of one message that follow each other without a word to the person. `key` names the message.
-pub fn run(set: &Setter, key: &str, parts: &[(usize, &Part)], opened: &HashSet<String>, width: f32) -> Sheet {
-    let theme = set.theme;
-    let calls = || parts.iter().filter_map(|(_, part)| if let Part::Tool(call) = part { Some(call) } else { None });
-    let live = calls().find(|call| call.status == ToolStatus::Running);
-    let name = live.map_or_else(|| summary(set, calls()), title);
-    let ink = if live.is_some() { theme.accent } else { theme.muted };
-    let key = format!("{key}/{}", parts.first().map_or(0, |(index, _)| *index));
+/// What is said of a step.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub deed: Option<Deed>,
+    /// A command, a file, the words of a thought.
+    pub name: String,
+    /// Whether the name is that of a thing, and not words.
+    pub code: bool,
+    /// What came of it, shortly.
+    pub detail: String,
+    /// The lines an edit added and took away.
+    pub changed: (usize, usize),
+}
 
-    let mut sheet = Sheet::default();
-    let mark = if calls().next().is_some() { icon::TERMINAL } else { icon::BRAIN };
-    let open = head(set, &mut sheet, vec2(0.0, 0.0), width, Head { mark, name, ink, mono: false, key: &key }, opened);
-    if open {
-        let mut top = LINE + 4.0;
-        for (index, part) in parts {
-            let step = step(set, &format!("{key}/{index}"), part, opened, width - 23.0);
-            sheet.place(&step, vec2(23.0, top));
-            top += step.size.y + 4.0;
+/// What the part a step comes from says of it.
+pub fn about(words: &Words, parts: &[Part], index: usize) -> About {
+    match parts.get(index) {
+        Some(Part::Thinking(thought)) => {
+            let first = thought.text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
+            let name = thought.title.clone().unwrap_or_else(|| first.trim_matches(['*', '#', ' ']).into());
+            About { name, ..About::default() }
         }
-        let rail = Rect::from_min_max(pos2(14.0, LINE + 4.0), pos2(15.0, top));
-        sheet.fill(rail, 0, theme.border, Color32::TRANSPARENT);
-    }
-    sheet
-}
-
-struct Head<'a> {
-    mark: char,
-    name: String,
-    ink: Color32,
-    mono: bool,
-    key: &'a str,
-}
-
-/// A line that opens and closes what is under it. Says whether it is open.
-fn head(set: &Setter, sheet: &mut Sheet, at: egui::Vec2, width: f32, head: Head, opened: &HashSet<String>) -> bool {
-    let theme = set.theme;
-    let open = opened.contains(head.key);
-    let rect = Rect::from_min_size(at.to_pos2(), vec2(width, LINE));
-    let middle = rect.center().y;
-    sheet.press(rect, head.name.clone(), Look::Bare, Order::Fold(head.key.into()));
-    sheet.mark(Align2::CENTER_CENTER, pos2(at.x + 15.0, middle), set.icon(head.mark, 15.0, theme.subtle));
-    let face = if head.mono { Face::Mono } else { Face::Text };
-    let size = if head.key.matches('/').count() == 1 { TEXT_BODY } else { TEXT_META };
-    let name = set.line(head.name, Theme::text(face, size, head.ink), width - 60.0);
-    let right = at.x + 33.0 + name.size().x;
-    sheet.mark(Align2::LEFT_CENTER, pos2(at.x + 33.0, middle), name);
-    let chevron = if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT };
-    sheet.mark(Align2::LEFT_CENTER, pos2(right + 8.0, middle), set.icon(chevron, 12.0, theme.subtle));
-    open
-}
-
-fn step(set: &Setter, key: &str, part: &Part, opened: &HashSet<String>, width: f32) -> Sheet {
-    let theme = set.theme;
-    let mut sheet = Sheet::default();
-    match part {
-        Part::Thinking(thought) => {
-            let first = thought.text.lines().find(|line| !line.trim().is_empty()).unwrap_or(set.words.thinking);
-            let name = thought.title.clone().unwrap_or_else(|| first.trim_matches(['*', '#', ' ', '.']).into());
-            let line = Head { mark: icon::BRAIN, name, ink: theme.muted, mono: false, key };
-            if head(set, &mut sheet, vec2(0.0, 0.0), width, line, opened) {
-                let format = Theme::text(Face::Text, TEXT_META, theme.muted);
-                sheet.text(pos2(33.0, LINE + 8.0), set.text(thought.text.trim(), format, width - 40.0));
-                sheet.size.y += 8.0;
-            }
-        }
-        Part::Tool(call) => {
-            let ink = if call.status == ToolStatus::Running { theme.accent } else { theme.muted };
-            let line = Head { mark: mark(deed(&call.name)), name: title(call), ink, mono: true, key };
-            let open = head(set, &mut sheet, vec2(0.0, 0.0), width, line, opened);
-            let ending = match call.status {
-                ToolStatus::Error => Some(set.words.failed),
-                ToolStatus::Denied => Some(set.words.denied),
-                ToolStatus::Running | ToolStatus::Done => None,
+        Some(Part::Tool(call)) => About {
+            deed: call.deed,
+            name: subject(call).unwrap_or(&call.name).into(),
+            code: true,
+            detail: outcome(words, call),
+            changed: match (call.deed, diff::count(&change(&parts[index]))) {
+                // A light copy only knows how many there are.
+                (Some(Deed::Edit), (0, 0)) => (call.lines.unwrap_or_default() as usize, 0),
+                (_, changed) => changed,
+            },
+        },
+        Some(Part::Permission { tool_name, decision, .. }) => {
+            // It is asked for the call before it.
+            let call = parts[..index]
+                .iter()
+                .rev()
+                .find_map(|part| if let Part::Tool(call) = part { Some(call) } else { None });
+            let detail = match decision {
+                Some(Decision::Allow) => words.allowed,
+                Some(Decision::Deny) => words.denied,
+                None => "",
             };
-            if let Some(ending) = ending {
-                let word = meta(set, ending, theme.danger);
-                sheet.mark(Align2::RIGHT_CENTER, pos2(width - 8.0, LINE / 2.0), word);
-            }
-            if open {
-                body(set, &mut sheet, key, call, opened, width);
-            }
+            let name = call.and_then(subject).unwrap_or(tool_name).into();
+            About { name, code: true, detail: detail.into(), ..About::default() }
         }
-        _ => {}
-    }
-    sheet
-}
-
-fn body(set: &Setter, sheet: &mut Sheet, key: &str, call: &Tool, opened: &HashSet<String>, width: f32) {
-    let input = serde_json::to_string_pretty(&call.input).unwrap_or_default();
-    if call.documents.is_empty() {
-        block(set, sheet, set.words.input, &input, width);
-    }
-    for document in &call.documents {
-        match document {
-            Document::Diff { path, old_text, new_text } => diff(set, sheet, path, old_text, new_text, width),
-            Document::Markdown { title, text } => block(set, sheet, title.as_deref().unwrap_or_default(), text, width),
-            // Not decoded yet: its words say what it is.
-            Document::Image { alt, mime_type, .. } => {
-                block(set, sheet, set.words.output, alt.as_ref().unwrap_or(mime_type), width);
-            }
+        Some(Part::Question { text, options, answer, .. }) => {
+            let said = |answer: &QuestionAnswer| {
+                let picked = options.iter().filter(|option| answer.option_ids.contains(&option.id));
+                picked.map(|option| option.label.clone()).chain(answer.text.clone()).collect::<Vec<_>>().join(", ")
+            };
+            let detail = answer.as_ref().and_then(|answer| answer.as_ref()).map(said).unwrap_or_default();
+            About { name: text.clone(), detail, ..About::default() }
         }
-    }
-    let Some(output) = call.output.as_deref().filter(|output| !output.is_empty()) else { return };
-    let all = format!("{key}/all");
-    let glance = output.lines().nth(GLANCE).filter(|_| !opened.contains(&all));
-    let Some(cut) = glance else { return block(set, sheet, set.words.output, output, width) };
-    let cut = cut.as_ptr() as usize - output.as_ptr() as usize;
-    block(set, sheet, set.words.output, &output[..cut], width);
-    let name = meta(set, set.words.show_all, set.theme.muted);
-    let rect = Rect::from_min_size(pos2(32.0, sheet.size.y), vec2(name.size().x + 16.0, 26.0));
-    sheet.press(rect, set.words.show_all, Look::Bare, Order::Fold(all));
-    sheet.mark(Align2::CENTER_CENTER, rect.center(), name);
-}
-
-/// A titled box of text as the agent or the tool wrote it.
-fn block(set: &Setter, sheet: &mut Sheet, title: &str, text: &str, width: f32) {
-    let theme = set.theme;
-    let top = sheet.size.y + if sheet.size.y > LINE { 10.0 } else { 4.0 };
-    let head = set.line(title, Theme::text(Face::Title, TEXT_META, theme.muted), width - 40.0);
-    sheet.mark(Align2::LEFT_TOP, pos2(32.0, top), head);
-    let format = Theme::text(Face::Mono, TEXT_META, theme.foreground);
-    let said = set.text(text.trim_end_matches('\n'), format, width - 58.0);
-    let ground = Rect::from_min_size(pos2(32.0, top + 24.0), vec2(width - 36.0, said.size().y + 18.0));
-    sheet.fill(ground, RADIUS_SM, theme.surface_2, theme.border);
-    sheet.text(ground.min + vec2(11.0, 9.0), said);
-}
-
-/// What changed in a file: the lines that went, then those that came, without what is the same around them.
-fn diff(set: &Setter, sheet: &mut Sheet, path: &str, old: &str, new: &str, width: f32) {
-    let theme = set.theme;
-    let (old, new) = changed(old, new);
-    let top = sheet.size.y + 4.0;
-    let head = set.line(path, Theme::text(Face::Title, TEXT_META, theme.muted), width - 40.0);
-    sheet.mark(Align2::LEFT_TOP, pos2(32.0, top), head);
-    let mut top = top + 24.0;
-    for (sign, lines, ink) in [("-", old, theme.danger), ("+", new, theme.success)] {
-        if lines.is_empty() {
-            continue;
-        }
-        let text: Vec<_> = lines.iter().take(GLANCE * 5).map(|line| format!("{sign} {line}")).collect();
-        let said = set.text(text.join("\n"), Theme::text(Face::Mono, TEXT_META, theme.foreground), width - 58.0);
-        let ground = Rect::from_min_size(pos2(32.0, top), vec2(width - 36.0, said.size().y + 8.0));
-        sheet.fill(ground, RADIUS_SM, ink.gamma_multiply(0.12), Color32::TRANSPARENT);
-        sheet.text(ground.min + vec2(11.0, 4.0), said);
-        top = ground.bottom() + 2.0;
+        _ => About::default(),
     }
 }
 
-/// The lines that differ, once those that start and end both texts are left out.
-fn changed<'a>(old: &'a str, new: &'a str) -> (Vec<&'a str>, Vec<&'a str>) {
-    let (mut old, mut new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
-    let same = old.iter().zip(&new).take_while(|(old, new)| old == new).count();
-    (old, new) = (old.split_off(same), new.split_off(same));
-    while !old.is_empty() && old.last() == new.last() {
-        old.pop();
-        new.pop();
-    }
-    (old, new)
+/// What it is for. A shell is its command, whatever that one does.
+pub fn deed(call: &Tool) -> Deed {
+    command(call).map_or(call.deed.unwrap_or(Deed::Other), |_| Deed::Command)
 }
 
-fn deed(name: &str) -> Deed {
-    match name {
-        "Shell" | "Bash" | "shell" | "exec_command" => Deed::Command,
-        "Read" | "read" => Deed::Read,
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "apply_patch" | "edit" | "write" => Deed::Edit,
-        "Grep" | "Glob" | "LS" | "grep" | "find" => Deed::Search,
-        "WebFetch" | "WebSearch" => Deed::Web,
-        "Agent" | "Task" => Deed::Agent,
-        _ => Deed::Other,
-    }
+fn command(call: &Tool) -> Option<&str> {
+    ["command", "cmd"].iter().find_map(|key| call.input.get(key)?.as_str())
 }
 
-fn mark(deed: Deed) -> char {
-    match deed {
-        Deed::Command | Deed::Read | Deed::Edit | Deed::Search | Deed::Web | Deed::Other => icon::TERMINAL,
-        Deed::Agent => icon::BRAIN,
-    }
+pub fn runs(call: &Tool) -> bool {
+    call.status == ToolStatus::Running
 }
 
-/// What a call is about: its command, its file, or its name.
+/// What a call is about: its command, its file.
+pub fn subject(call: &Tool) -> Option<&str> {
+    let about = ["command", "cmd", "file_path", "path", "pattern", "query", "url", "description"];
+    about.iter().find_map(|key| call.input.get(key)?.as_str())?.lines().next()
+}
+
+/// What a call is about, with the name of its tool unless it is a command.
 pub fn title(call: &Tool) -> String {
-    let about = ["command", "file_path", "path", "pattern", "query", "url", "description"];
-    let said = about.iter().find_map(|key| call.input.get(key)?.as_str());
-    match (deed(&call.name), said.and_then(|said| said.lines().next())) {
-        (Deed::Command, Some(line)) => line.into(),
+    match (call.deed, subject(call)) {
+        (Some(Deed::Command), Some(line)) => line.into(),
         (_, Some(line)) => format!("{} {line}", call.name),
         (_, None) => call.name.clone(),
     }
 }
 
-/// `Ran 2 commands, read 1 file`, in the order of what came first.
-fn summary<'a>(set: &Setter, calls: impl Iterator<Item = &'a Tool>) -> String {
-    let mut counts: Vec<(Deed, usize)> = Vec::new();
-    for call in calls {
-        let deed = deed(&call.name);
-        match counts.iter_mut().find(|(known, _)| *known == deed) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((deed, 1)),
+fn outcome(words: &Words, call: &Tool) -> String {
+    let last = || call.output.as_deref().and_then(|output| output.lines().rev().find(|line| !line.trim().is_empty()));
+    match (call.status, call.deed, &call.summary) {
+        (ToolStatus::Denied, ..) => words.denied.into(),
+        (_, Some(Deed::Edit), _) => String::new(),
+        (_, _, Some(summary)) => summary.clone(),
+        (ToolStatus::Done, Some(Deed::Read | Deed::Search | Deed::Web), None) => {
+            call.lines.filter(|lines| *lines > 0).map(|lines| words.lines(lines)).unwrap_or_default()
         }
+        _ => last().unwrap_or_default().trim().into(),
     }
-    if counts.is_empty() {
-        return set.words.thinking.into();
-    }
-    let said = counts.iter().enumerate().map(|(place, (deed, count))| {
-        let words = set.words.deeds(*deed, *count);
-        if place == 0 {
-            words
-        } else {
-            words.chars().take(1).flat_map(char::to_lowercase).chain(words.chars().skip(1)).collect()
-        }
+}
+
+/// The lines an edit took away and brought, in all of its files.
+pub fn change(part: &Part) -> Vec<(diff::Side, &str)> {
+    let Part::Tool(Tool { documents, .. }) = part else { return Vec::new() };
+    let texts = documents.iter().filter_map(|document| match document {
+        Document::Diff { old_text, new_text, .. } => Some((old_text, new_text)),
+        Document::Markdown { .. } | Document::Image { .. } => None,
     });
-    said.collect::<Vec<_>>().join(", ")
+    texts.flat_map(|(old, new)| diff::lines(old, new)).collect()
+}
+
+/// Whether a step has more than its line to show.
+pub fn opens(part: &Part) -> bool {
+    match part {
+        Part::Thinking(thought) => {
+            thought.text_deferred == Some(true)
+                || thought.text.trim().contains('\n')
+                || thought.title.is_some() && !thought.text.is_empty()
+                || thought.text.len() > 90
+        }
+        Part::Tool(call) => {
+            let light = [call.input_deferred, call.output_deferred, call.documents_deferred];
+            light.contains(&Some(true))
+                || !call.documents.is_empty()
+                || call.output.as_deref().is_some_and(|output| !output.trim().is_empty())
+                || subject(call).is_some()
+        }
+        _ => false,
+    }
+}
+
+/// What a card shows, `None` for a step that has nothing more than its line.
+pub fn card(set: &Setter, from: Source, part: &Part, all: bool, width: f32) -> Option<Sheet> {
+    let most = if all { usize::MAX } else { GLANCE };
+    let mut card = Card { set, sheet: Sheet::default(), width, most, from };
+    match part {
+        Part::Thinking(thought) if opens(part) => {
+            let format = Theme::text(Face::Text, TEXT_BODY, set.theme.muted);
+            card.sheet.text(pos2(0.0, 2.0), set.text(thought.text.trim(), format, width - 12.0));
+        }
+        Part::Tool(call) => card.call(call),
+        _ => return None,
+    }
+    (card.sheet.size.y > 0.0).then_some(card.sheet)
+}
+
+struct Card<'a> {
+    set: &'a Setter<'a>,
+    sheet: Sheet,
+    width: f32,
+    most: usize,
+    from: Source,
+}
+
+impl Card<'_> {
+    fn call(&mut self, call: &Tool) {
+        for (index, document) in call.documents.iter().enumerate() {
+            match document {
+                Document::Diff { path, old_text, new_text } => {
+                    self.head(path);
+                    self.change(old_text, new_text);
+                }
+                Document::Markdown { title, text } => {
+                    self.head(title.as_deref().unwrap_or_default());
+                    self.text(text);
+                }
+                Document::Image { alt, mime_type, .. } => self.picture(index, alt.as_ref().unwrap_or(mime_type)),
+            }
+        }
+        let output = call.output.as_deref().unwrap_or_default().trim_end();
+        match command(call) {
+            Some(command) => self.text(format!("$ {command}\n{output}").trim_end()),
+            None => {
+                // What its line does not say already.
+                let fields = call.input.as_object().map_or(0, |input| input.len());
+                match subject(call) {
+                    _ if !call.documents.is_empty() => {}
+                    Some(subject) if fields == 1 => self.head(subject),
+                    _ if fields > 0 => self.text(&serde_json::to_string_pretty(&call.input).unwrap_or_default()),
+                    _ => {}
+                }
+                self.text(output);
+            }
+        }
+    }
+
+    fn head(&mut self, name: &str) {
+        if !name.is_empty() {
+            let top = self.top();
+            let name = self.set.line(name, Theme::text(Face::Mono, diff::CODE, self.set.theme.suggestion), self.width);
+            self.sheet.mark(Align2::LEFT_TOP, pos2(0.0, top), name);
+        }
+    }
+
+    fn top(&self) -> f32 {
+        if self.sheet.size.y > 0.0 { self.sheet.size.y + 6.0 } else { 0.0 }
+    }
+
+    fn change(&mut self, old: &str, new: &str) {
+        let lines = diff::lines(old, new);
+        let top = self.top();
+        let shown = diff::sheet(self.set, &lines[..lines.len().min(self.most)], self.width, 7);
+        self.sheet.place(&shown, vec2(0.0, top));
+        if lines.len() > self.most {
+            self.more();
+        }
+    }
+
+    fn picture(&mut self, document: usize, name: &str) {
+        let place = Rect::from_min_size(pos2(0.0, self.top()), vec2(self.width.min(560.0), 320.0));
+        let (message, part) = self.from;
+        let picture = Picture { message, part, document: Some(document), side: 0 };
+        let picture = picture.at(place.width(), self.set.ctx.pixels_per_point());
+        self.sheet.picture(place, picture, 7, false);
+        self.sheet.press(place, name, Look::Drawn, Order::Look(picture, name.into()));
+    }
+
+    /// Text as the agent or its tool wrote it.
+    fn text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let cut = text.lines().nth(self.most).map(|cut| cut.as_ptr() as usize - text.as_ptr() as usize);
+        let mut format = Theme::text(Face::Mono, diff::CODE, self.set.theme.foreground);
+        format.line_height = Some(diff::LEADING);
+        let said = self.set.text(text[..cut.unwrap_or(text.len())].trim_end(), format, self.width - 22.0);
+        let ground = Rect::from_min_size(pos2(0.0, self.top()), vec2(self.width, said.size().y + 12.0));
+        self.sheet.fill(ground, RADIUS_SM, self.set.theme.surface_2, self.set.theme.border);
+        self.sheet.text(ground.min + vec2(11.0, 6.0), said);
+        if cut.is_some() {
+            self.more();
+        }
+    }
+
+    fn more(&mut self) {
+        let words = self.set.words;
+        let name = meta(self.set, words.show_all, self.set.theme.muted);
+        let rect = Rect::from_min_size(pos2(0.0, self.sheet.size.y + 2.0), vec2(name.size().x + 16.0, 26.0));
+        self.sheet.press(rect, words.show_all, Look::Bare, Order::Fold(Fold::Output(self.from)));
+        self.sheet.mark(Align2::CENTER_CENTER, rect.center(), name);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use api::RequestId;
     use serde_json::json;
 
-    #[test]
-    fn a_diff_leaves_out_what_is_the_same_around_it() {
-        assert_eq!(changed("a\nb\nc\nd", "a\nB\nc\nd"), (vec!["b"], vec!["B"]));
-        assert_eq!(changed("a\nb", "a\nx\nb"), (vec![], vec!["x"]));
-        assert_eq!(changed("a\na", "a"), (vec!["a"], vec![]));
-        assert_eq!(changed("same", "same"), (vec![], vec![]));
+    fn call(name: &str, deed: Deed, input: serde_json::Value) -> Tool {
+        Tool { name: name.into(), deed: Some(deed), input, status: ToolStatus::Done, ..Tool::default() }
     }
 
     #[test]
     fn a_call_is_named_by_what_it_is_about() {
-        let call = |name: &str, input| Tool { name: name.into(), input, ..Tool::default() };
-        assert_eq!(title(&call("Shell", json!({ "command": "ls -l\npwd" }))), "ls -l");
-        assert_eq!(title(&call("Read", json!({ "file_path": "a.rs" }))), "Read a.rs");
-        assert_eq!(title(&call("Todo", json!(null))), "Todo");
+        assert_eq!(title(&call("Shell", Deed::Command, json!({ "command": "ls -l\npwd" }))), "ls -l");
+        assert_eq!(title(&call("Read", Deed::Read, json!({ "file_path": "a.rs" }))), "Read a.rs");
+        assert_eq!(title(&call("Todo", Deed::Other, json!(null))), "Todo");
+    }
+
+    #[test]
+    fn a_step_says_what_came_of_it() {
+        let words = Words::of("fr");
+        let said = |call: Tool| about(words, &[Part::Tool(call)], 0);
+        let ran = Tool {
+            output: Some("one\n41 tests\n\n".into()),
+            ..call("Bash", Deed::Command, json!({ "command": "test" }))
+        };
+        assert_eq!((said(ran.clone()).name, said(ran).detail), ("test".into(), "41 tests".into()));
+        let read = Tool { lines: Some(118), ..call("Read", Deed::Read, json!({ "file_path": "a.rs" })) };
+        assert_eq!(said(read).detail, "118 lignes");
+        let change = Document::Diff { path: "a".into(), old_text: "a\nb".into(), new_text: "a\nc\nd".into() };
+        let edit = Tool { documents: vec![change], ..call("Edit", Deed::Edit, json!({ "file_path": "a" })) };
+        assert_eq!(said(edit).changed, (2, 1));
+        let light = Tool { lines: Some(38), ..call("Edit", Deed::Edit, json!({ "file_path": "a" })) };
+        assert_eq!(said(light).changed, (38, 0));
+    }
+
+    #[test]
+    fn a_permission_is_named_by_the_call_it_is_for() {
+        let run = Part::Tool(call("Bash", Deed::Command, json!({ "command": "rm -rf target" })));
+        let (request_id, decision) = (RequestId::new(), Some(Decision::Allow));
+        let (unanswered, started_at, finished_at) = (None, None, None);
+        let asked =
+            Part::Permission { request_id, tool_name: "Bash".into(), decision, unanswered, started_at, finished_at };
+        let said = about(Words::of("fr"), &[run, asked], 1);
+        assert_eq!((&*said.name, &*said.detail), ("rm -rf target", "Autorisé par vous"));
     }
 }

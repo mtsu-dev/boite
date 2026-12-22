@@ -17,7 +17,9 @@ from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
 
 ICONS = """arrow-left arrow-right plus panel-left-close panel-left-open chevron-right chevron-down chevron-up copy check
-rotate-ccw arrow-up arrow-down square square-terminal brain hand zap circle-exclamation-point x""".split()
+rotate-ccw arrow-up arrow-down square square-terminal brain hand zap circle-exclamation-point x pencil git-fork
+git-pull-request git-merge git-pull-request-closed workflow file file-text file-pen search globe bot wrench triangle-exclamation-point
+shield-check shield-x file-diff flask-conical image""".split()
 FACES = "Inter-latin Inter-latin-ext GeistMono-latin GeistMono-latin-ext GeistMono-rest NotoSansSymbols2-pictographs"
 WEIGHT, EM, BOX = 1.75, 1000, 24
 

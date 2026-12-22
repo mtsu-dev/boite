@@ -1,20 +1,30 @@
 //! The window: where each surface stands, and what follows from what a person does in it.
 
 use crate::{
+    back,
+    changes::{self, Changes},
     composer::Composer,
     conversation::Timeline,
+    edits,
+    experiments::{Experiment, Experiments},
     link::Link,
+    pictures::{self, Picture},
+    runs::Fold,
     sheet::{Setter, Sheet, icon_button, meta},
     sidebar::Sidebar,
     store::{Conversation, News, Store, page, readable},
+    strip::Open as Unfolded,
     theme::{COLUMN, FRAME_GAP, Face, RADIUS_LG, SIDEBAR, TEXT_BODY, TEXT_META, TITLEBAR, Theme, icon},
     words::Words,
+    work::Source,
 };
 use api::{
-    Empty, MessageId, ProjectId, QuestionId, RequestId, ThreadId, accounts,
+    Empty, MessageId, ProjectId, QuestionId, RequestId, ThreadId, TurnId, accounts,
     messages::{self, Decision, Part},
-    permissions, projects, providers,
+    permissions, projects, providers, pulls,
     questions::{self, QuestionAnswer},
+    steps::{Steps, StepsParams},
+    team,
     threads::{self, Open, UpdateParams},
     turns,
 };
@@ -47,7 +57,30 @@ pub enum Order {
     Skip(QuestionId),
     Change(UpdateParams),
     Older(ThreadId, MessageId),
-    Fold(String),
+    /// Opens a turn as far as this.
+    Unfold(TurnId, Unfolded),
+    Fold(Fold),
+    /// Shows the experiments, and switches one of them.
+    Experiments,
+    Try(Experiment),
+    /// Takes back a prompt, to write it again.
+    Edit(MessageId),
+    /// Gives back what was taken.
+    PutBack(MessageId),
+    /// The same prompt once more.
+    Again(TurnId),
+    /// Goes on with a turn that was cut.
+    Resume(TurnId),
+    Fork(MessageId),
+    /// Opens the score of the team, or closes it.
+    Score,
+    /// Opens what the agent changed in its files, or closes it.
+    Changes,
+    /// All the lines of one of these files, or a few.
+    WholeFile(usize),
+    Fetch(Picture),
+    /// Shows a picture large, by its name.
+    Look(Picture, String),
     Copy(String),
     Visit(String),
 }
@@ -63,6 +96,12 @@ pub struct App {
     sidebar: Sidebar,
     timeline: Timeline,
     composer: Composer,
+    changes: Changes,
+    looked: Option<(Picture, String)>,
+    folder: PathBuf,
+    experiments: Experiments,
+    /// Their list is open.
+    trying: bool,
 }
 
 impl App {
@@ -70,7 +109,10 @@ impl App {
     pub fn new(ctx: &Context, folder: PathBuf, words: &'static Words) -> anyhow::Result<Self> {
         Theme::install(ctx);
         let wake = ctx.clone();
-        Ok(Self {
+        let mut app = Self {
+            experiments: Experiments::read(&folder),
+            trying: false,
+            folder: folder.clone(),
             link: Link::new(folder, move || wake.request_repaint())?,
             store: Store::default(),
             words,
@@ -80,24 +122,51 @@ impl App {
             sidebar: Sidebar::default(),
             timeline: Timeline::default(),
             composer: Composer::default(),
-        })
+            changes: Changes::default(),
+            looked: None,
+        };
+        app.try_out();
+        Ok(app)
     }
 
-    fn hear(&mut self, news: News) {
+    /// The one place that asks what is on.
+    fn try_out(&mut self) {
+        let [wave, score] = [Experiment::Wave, Experiment::Score].map(|one| self.experiments.is_on(one));
+        self.timeline.try_out(wave, score);
+    }
+
+    fn hear(&mut self, ctx: &Context, news: News) {
         match &news {
             News::Connected => self.greet(),
+            News::Forked(thread) => self.visit(Shown::Thread(thread.id)),
+            News::Again(open, prompt) => self.send(open.thread, prompt.clone()),
             News::Created(thread, prompt) => {
                 self.go(Shown::Thread(thread.id));
                 self.send(thread.id, prompt.clone());
             }
             News::NotSent(shown, prompt, _) => self.composer.restore(*shown, prompt),
+            News::TakenBack(open, prompt) if self.shown == Shown::Thread(open.thread) => {
+                self.composer.restore(self.shown, prompt);
+            }
             News::Older(thread, older, _) if self.shown == Shown::Thread(*thread) => self.timeline.shifted(older.len()),
             // An answer that comes after the person went elsewhere.
-            News::Opened(open) if self.shown != Shown::Thread(open.thread) => return,
+            News::Opened(open) | News::TakenBack(open, _) if self.shown != Shown::Thread(open.thread) => return,
             News::ThreadGone(thread) if self.shown == Shown::Thread(*thread) => self.shown = Shown::Nothing,
+            News::Turn(turn) if turn.finished_at.is_some() && self.changes.thread == Some(turn.thread_id) => {
+                self.changes.ask(&self.link);
+            }
+            News::Turned(thread) if self.shown == Shown::Thread(*thread) => self.open(*thread, None),
+            News::Stirred(thread) if self.shown == Shown::Thread(*thread) => self.team(*thread),
             _ => {}
         }
-        self.store.apply(news);
+        let formed = if let News::Team(thread, _) = &news { Some(*thread) } else { None };
+        match news {
+            News::Picture(picture, Some(image)) => picture.keep(ctx, image),
+            News::Changed(thread, changes) if self.changes.thread == Some(thread) => self.changes.came(changes),
+            News::Diff(thread, diff) if self.changes.thread == Some(thread) => self.changes.read(*diff),
+            news => self.store.apply(news),
+        }
+        formed.into_iter().for_each(|thread| self.works(thread));
         if self.shown == Shown::Nothing
             && let Some(project) = self.store.projects.iter().max_by_key(|project| project.created_at.0)
         {
@@ -128,6 +197,28 @@ impl App {
         self.link.ask::<threads::Get>(params, |answer| {
             News::read(answer, |snapshot| News::Opened(Box::new(Conversation::from(snapshot))))
         });
+        self.team(thread_id);
+        self.link.ask::<pulls::Linked>(pulls::LookParams { thread_id, refresh: false }, move |answer| {
+            // There may be no way to ask GitHub.
+            answer.map_or(News::Done, |pulls| News::Pulls(thread_id, pulls))
+        });
+    }
+
+    /// Asks who works for a conversation.
+    fn team(&self, thread_id: ThreadId) {
+        self.link.ask::<team::Get>(team::GetParams { thread_id }, move |answer| {
+            News::or_refused(answer, |team| News::Team(thread_id, Box::new(team)))
+        });
+    }
+
+    /// Asks what each of them did since they were given work.
+    fn works(&self, thread: ThreadId) {
+        let team = self.store.open.as_ref().and_then(|open| open.team.as_ref());
+        let Some(team) = team.filter(|_| self.timeline.score.is_some()) else { return };
+        let thread_ids = team.members.iter().map(|member| member.thread).collect();
+        self.link.ask::<Steps>(StepsParams { thread_ids, since: Some(team.from) }, move |answer| {
+            News::or_refused(answer, |works| News::Worked(thread, works.turns))
+        });
     }
 
     fn go(&mut self, to: Shown) {
@@ -140,6 +231,7 @@ impl App {
         }
         self.shown = to;
         self.store.open = None;
+        self.changes = Changes::default();
     }
 
     fn visit(&mut self, to: Shown) {
@@ -174,7 +266,13 @@ impl App {
         }
     }
 
-    fn obey(&mut self, ctx: &Context, order: Order) {
+    /// The conversation on screen.
+    const fn thread(&self) -> Option<ThreadId> {
+        if let Shown::Thread(thread) = self.shown { Some(thread) } else { None }
+    }
+
+    /// Does what a person asked for, unless what it is about went away.
+    fn obey(&mut self, ctx: &Context, order: Order) -> Option<()> {
         let done = |answer| News::or_refused(answer, |_| News::Done);
         match order {
             Order::Show(to) => self.visit(to),
@@ -182,73 +280,110 @@ impl App {
             Order::Send(shown @ Shown::Draft(project), prompt) => self.begin(shown, project, prompt),
             Order::Send(Shown::Nothing, _) => {}
             Order::Stop => {
-                if let Some(turn) = self.store.open.as_ref().and_then(Conversation::running) {
-                    let params = turns::StopParams { thread_id: turn.thread_id, expected_turn_id: Some(turn.id) };
-                    self.link.ask::<turns::Stop>(params, |answer| News::or_refused(answer, |_| News::Done));
-                }
+                let turn = self.store.open.as_ref()?.running()?;
+                let params = turns::StopParams { thread_id: turn.thread_id, expected_turn_id: Some(turn.id) };
+                self.link.ask::<turns::Stop>(params, |answer| News::or_refused(answer, |_| News::Done));
             }
             Order::Decide(request_id, decision, always) => {
                 self.link.ask::<permissions::Answer>(permissions::AnswerParams { request_id, decision, always }, done);
             }
             Order::Pick(question, option) => {
-                let answer = self.store.open.as_ref().and_then(|open| self.composer.pick(open, question, option));
-                if let Some(answer) = answer {
-                    self.obey(ctx, answer);
-                }
+                let answer = self.composer.pick(self.store.open.as_ref()?, question, option)?;
+                self.obey(ctx, answer)?;
             }
             Order::Answer(question_id, answer) => {
-                if let Shown::Thread(thread_id) = self.shown {
-                    self.link
-                        .ask::<questions::Answer>(questions::AnswerParams { thread_id, question_id, answer }, done);
-                }
+                let thread_id = self.thread()?;
+                self.link.ask::<questions::Answer>(questions::AnswerParams { thread_id, question_id, answer }, done);
             }
             Order::Skip(question_id) => {
-                if let Shown::Thread(thread_id) = self.shown {
-                    self.link.ask::<questions::Skip>(questions::SkipParams { thread_id, question_id }, done);
-                }
+                let thread_id = self.thread()?;
+                self.link.ask::<questions::Skip>(questions::SkipParams { thread_id, question_id }, done);
             }
             Order::Change(params) => {
                 self.link.ask::<threads::Update>(params, |answer| News::or_refused(answer, |_| News::Done));
             }
-            Order::Older(thread_id, before) => {
-                let params = messages::ListParams {
-                    thread_id,
-                    before: Some(before),
-                    after: None,
-                    limit: Some(PAGE),
-                    max_bytes: Some(PAGE_BYTES),
-                };
-                self.link.ask::<messages::List>(params, move |answer| {
-                    News::or_refused(answer, |older| News::Older(thread_id, page(&older.messages), older.before))
-                });
+            Order::Older(thread, before) => self.older(thread, before),
+            Order::Unfold(turn, open) => {
+                self.timeline.unfold(turn, open);
+                if let Unfolded::Steps(Some(step)) = open {
+                    self.complete(step);
+                }
             }
-            Order::Fold(key) => {
-                self.timeline.fold(key);
-                self.complete();
+            Order::Fold(fold) => {
+                self.timeline.fold(fold);
+                for step in edits::changers(self.store.open.as_ref()?, fold) {
+                    self.complete(step);
+                }
+            }
+            Order::Experiments => self.trying = true,
+            Order::Try(one) => {
+                if let Err(error) = self.experiments.turn(one, &self.folder) {
+                    self.store.problem = Some(error.to_string());
+                }
+                self.try_out();
+                self.works(self.thread()?);
+            }
+            Order::Edit(message) => back::take(&self.link, self.thread()?, message, true),
+            Order::Again(turn) => {
+                let prompt = self.store.open.as_ref()?.prompt(turn)?;
+                back::take(&self.link, self.thread()?, prompt, false);
+            }
+            Order::PutBack(message) => back::give(&self.link, self.thread()?, message),
+            Order::Resume(turn) => back::resume(&self.link, self.thread()?, turn),
+            Order::Fork(message) => back::fork(&self.link, self.thread()?, message),
+            Order::Score => self.timeline.score.iter_mut().for_each(|score| score.open = !score.open),
+            Order::Changes => {
+                let open = self.thread().filter(|thread| self.changes.thread != Some(*thread));
+                self.changes = Changes::of(open);
+                self.changes.ask(&self.link);
+            }
+            Order::WholeFile(file) => self.changes.whole(file),
+            Order::Fetch(picture) => picture.fetch(&self.link, self.store.open.as_ref()?),
+            Order::Look(picture, name) => {
+                let side = ctx.content_rect().size().max_elem();
+                self.looked = Some((picture.at(side, ctx.pixels_per_point()), name));
             }
             Order::Copy(text) => ctx.copy_text(text),
             Order::Visit(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
         }
+        Some(())
     }
 
-    /// Fetches the calls a person opened of which the page only had a light copy.
-    fn complete(&self) {
-        let Some(open) = &self.store.open else { return };
-        for message in &open.messages {
-            let id = message.head.id;
-            for (index, part) in message.parts.iter().enumerate() {
-                let Part::Tool(call) = part else { continue };
-                let light = [call.input_deferred, call.output_deferred, call.documents_deferred].contains(&Some(true));
-                if light && self.timeline.is_open(&id.to_string(), index) {
-                    let (thread_id, tool_id) = (open.thread, call.tool_id.clone());
-                    let params = messages::ToolParams { thread_id, message_id: id, tool_id };
-                    self.link.ask::<messages::ToolPart>(params, move |answer| {
-                        let part = answer.map(|answer| answer.part);
-                        News::read(part, |part| News::Tool(thread_id, id, Box::new(part)))
-                    });
-                }
+    fn older(&self, thread_id: ThreadId, before: MessageId) {
+        let (after, limit, max_bytes) = (None, Some(PAGE), Some(PAGE_BYTES));
+        let params = messages::ListParams { thread_id, before: Some(before), after, limit, max_bytes };
+        self.link.ask::<messages::List>(params, move |answer| {
+            News::or_refused(answer, |older| News::Older(thread_id, page(&older.messages), older.before))
+        });
+    }
+
+    /// Fetches all of a part that a person opened, when the page only had a light copy of it.
+    fn complete(&self, (message_id, index): Source) -> Option<()> {
+        let open = self.store.open.as_ref()?;
+        let thread_id = open.thread;
+        let whole = move |part| News::Part(thread_id, message_id, index, Box::new(part));
+        match open.part(message_id, index)? {
+            Part::Tool(call) => {
+                let light = [call.input_deferred, call.output_deferred, call.documents_deferred];
+                light.contains(&Some(true)).then_some(())?;
+                let params = messages::ToolParams { thread_id, message_id, tool_id: call.tool_id.clone() };
+                self.link.ask::<messages::ToolPart>(params, move |answer| {
+                    News::read(answer.map(|answer| answer.part), whole)
+                });
             }
+            Part::Thinking(thought) => {
+                thought.text_deferred.filter(|light| *light)?;
+                let light = messages::Thinking { text_deferred: None, ..thought.clone() };
+                let params = messages::PartParams { thread_id, message_id, part_index: index };
+                self.link.ask::<messages::ThinkingText>(params, move |answer| {
+                    News::or_refused(answer, |all| {
+                        whole(Part::Thinking(messages::Thinking { text: all.text, ..light }))
+                    })
+                });
+            }
+            _ => {}
         }
+        Some(())
     }
 
     fn send(&mut self, thread_id: ThreadId, prompt: String) {
@@ -320,7 +455,12 @@ impl App {
             orders.extend(self.project().map(|project| Order::Show(Shown::Draft(project))));
         }
         let running = self.store.open.as_ref().is_some_and(|open| open.running().is_some());
-        if running && !Popup::is_any_open(ui.ctx()) && pressed(Modifiers::NONE, Key::Escape) {
+        if running
+            && self.looked.is_none()
+            && !self.trying
+            && !Popup::is_any_open(ui.ctx())
+            && pressed(Modifiers::NONE, Key::Escape)
+        {
             orders.push(Order::Stop);
         }
     }
@@ -353,6 +493,9 @@ impl App {
         let panel = if self.sidebar.hidden { icon::PANEL_OPEN } else { icon::PANEL_CLOSE };
         if icon_button(ui, set, pos2(page.left() + 22.0, MIDDLE), panel, 16.0, words.sidebar, true) {
             self.sidebar.hidden = !self.sidebar.hidden;
+        }
+        if icon_button(ui, set, pos2(page.right() - 22.0, MIDDLE), icon::FLASK, 16.0, words.experiments, true) {
+            orders.push(Order::Experiments);
         }
         let Shown::Thread(thread) = self.shown else { return };
         let Some(thread) = self.store.thread(thread) else { return };
@@ -389,6 +532,29 @@ impl App {
         self.composer.show(ui, set, &self.store, self.shown, area, orders);
     }
 
+    /// What was said, over the box where the person answers.
+    fn conversation(&mut self, ui: &mut Ui, set: &Setter, mut page: Rect, orders: &mut Vec<Order>) {
+        let score = self.timeline.score.as_mut().filter(|score| score.open);
+        let team = self.store.open.as_ref().and_then(|open| open.team.as_ref());
+        if let Some((score, team)) = score.zip(team.filter(|team| !team.members.is_empty())) {
+            let (above, foot) = page.split_top_bottom_at_y(page.bottom() - score.tall(team, page));
+            score.show(ui, set, team, foot, orders);
+            page = above;
+        }
+        let width = (page.width() - 40.0).min(COLUMN);
+        let foot = Rect::from_min_max(
+            pos2(page.center().x - width / 2.0, page.top()),
+            pos2(page.center().x + width / 2.0, page.bottom() - 17.0),
+        );
+        let above = pos2(page.right() - 1.0, foot.bottom() - self.composer.height);
+        let view = Rect::from_min_max(page.min + vec2(1.0, 1.0), above);
+        ui.scope_builder(UiBuilder::new().max_rect(view).id_salt("timeline"), |ui| {
+            ui.set_clip_rect(view);
+            self.timeline.show(ui, set, &self.store, orders);
+        });
+        self.composer.show(ui, set, &self.store, self.shown, foot, orders);
+    }
+
     /// What went wrong, until it is dismissed.
     fn problem(&mut self, ui: &Ui, set: &Setter, page: Rect) {
         let lost = (!self.store.connected).then_some(set.words.looking);
@@ -405,12 +571,24 @@ impl App {
             }
         }
     }
+
+    /// What covers all of the window: the experiments, a picture shown large.
+    fn over(&mut self, ui: &mut Ui, set: &Setter, orders: &mut Vec<Order>) {
+        if self.trying {
+            self.trying = self.experiments.show(ui.ctx(), set, orders);
+        }
+        if let Some((picture, name)) = &self.looked {
+            let (stays, asks) = picture.look(ui, name);
+            orders.extend(asks.then_some(Order::Fetch(*picture)));
+            self.looked.take_if(|_| !stays);
+        }
+    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         while let Ok(news) = self.link.news.try_recv() {
-            self.hear(news);
+            self.hear(ui.ctx(), news);
         }
         let ctx = ui.ctx().clone();
         let set = Setter { ctx: &ctx, theme: Theme::of(&ctx), words: self.words };
@@ -420,7 +598,11 @@ impl eframe::App for App {
         let all = ui.max_rect();
         ui.painter().rect_filled(all, 0, set.theme.frame);
         let left = if self.sidebar.hidden { FRAME_GAP } else { SIDEBAR + FRAME_GAP };
-        let page = Rect::from_min_max(pos2(left, TITLEBAR), all.max - vec2(FRAME_GAP, FRAME_GAP));
+        let mut page = Rect::from_min_max(pos2(left, TITLEBAR), all.max - vec2(FRAME_GAP, FRAME_GAP));
+        let panel = self.changes.thread.map(|_| changes::place(page));
+        if let Some(panel) = panel.filter(|panel| *panel != page) {
+            page.max.x = panel.left() - FRAME_GAP;
+        }
         ui.painter().rect_filled(page, RADIUS_LG, set.theme.background);
         ui.painter().rect_stroke(page, RADIUS_LG, Theme::hairline(set.theme.frame_edge), StrokeKind::Inside);
         if !self.sidebar.hidden {
@@ -433,27 +615,17 @@ impl eframe::App for App {
                 ui.painter().galley(page.center() - said.size() / 2.0, said, set.theme.muted);
             }
             Shown::Draft(project) => self.draft(ui, &set, page, project, &mut orders),
-            Shown::Thread(_) => {
-                let width = (page.width() - 40.0).min(COLUMN);
-                let foot = Rect::from_min_max(
-                    pos2(page.center().x - width / 2.0, page.top()),
-                    pos2(page.center().x + width / 2.0, page.bottom() - 17.0),
-                );
-                let view = Rect::from_min_max(
-                    page.min + vec2(1.0, 1.0),
-                    pos2(page.right() - 1.0, foot.bottom() - self.composer.height),
-                );
-                ui.scope_builder(UiBuilder::new().max_rect(view).id_salt("timeline"), |ui| {
-                    ui.set_clip_rect(view);
-                    self.timeline.show(ui, &set, &self.store, &mut orders);
-                });
-                self.composer.show(ui, &set, &self.store, self.shown, foot, &mut orders);
-            }
+            Shown::Thread(_) => self.conversation(ui, &set, page, &mut orders),
+        }
+        if let Some(panel) = panel {
+            self.changes.show(ui, &set, &self.link, panel, &mut orders);
         }
         self.problem(ui, &set, page);
+        self.over(ui, &set, &mut orders);
         for order in orders {
             self.obey(&ctx, order);
             ctx.request_repaint();
         }
+        pictures::sweep(&ctx);
     }
 }

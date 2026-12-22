@@ -223,7 +223,9 @@ async fn an_agent_asks_another_and_gets_one_answer() {
     holds(
         &told,
         &[
-            &format!("{other}  \"I paint the shed\"  (project, idle (not working), echo"),
+            // Its agent may have given it a title by then.
+            &other.to_string(),
+            "I paint the shed\"  (project, idle (not working), echo",
             "matched: ",
             "user: I paint the shed",
             &format!("{} from {one} ", question.id),

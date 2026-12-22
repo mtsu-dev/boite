@@ -11,7 +11,10 @@ use api::{
 use app::{App, Words};
 use client::{Client, Events};
 use egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{self, Queryable},
+};
 use serde_json::Value;
 use std::{
     fs,
@@ -31,7 +34,7 @@ struct Core {
     folder: PathBuf,
     runtime: tokio::runtime::Runtime,
     client: Client,
-    _events: Events,
+    events: Events,
     token: String,
     address: String,
 }
@@ -70,7 +73,7 @@ impl Core {
         let token = core["token"].as_str().unwrap().to_string();
         let joined = runtime.block_on(Client::connect(&format!("http://{address}"), &token, "test")).unwrap();
         let (client, _, events) = joined;
-        Some(Self { child, folder, runtime, client, _events: events, token, address })
+        Some(Self { child, folder, runtime, client, events, token, address })
     }
 
     /// A conversation with this title, in which this was said.
@@ -97,6 +100,12 @@ impl Core {
             self.client.call::<turns::Start>(&params).await.unwrap();
             thread
         })
+    }
+
+    /// Waits for the core to say this.
+    fn told(&mut self, name: &str) {
+        let next = async { while self.events.next().await.expect("the core is there").name != name {} };
+        self.runtime.block_on(async { tokio::time::timeout(STUCK, next).await }).expect(name);
     }
 
     fn window(&self) -> Window<'_> {
@@ -140,7 +149,8 @@ impl Window<'_> {
         while !done(&self.harness) {
             // Something may move without end, and keep asking for frames.
             let left = STUCK.saturating_sub(start.elapsed());
-            assert!(self.woken.recv_timeout(left).is_ok(), "never seen: {what}");
+            let woken = !left.is_zero() && self.woken.recv_timeout(left).is_ok();
+            assert!(woken, "never seen: {what}, in {:?}", self.harness.root());
             self.harness.step();
         }
     }
@@ -154,16 +164,48 @@ impl Window<'_> {
     }
 
     fn click(&mut self, name: &str) {
-        self.see(name);
+        self.until(name, |window| window.query_by_role_and_label(Role::Button, name).is_some());
         self.harness.get_by_role_and_label(Role::Button, name).click();
         self.harness.step();
+    }
+
+    /// Clicks the last button that says this among other things.
+    fn press(&mut self, text: &str) {
+        let says = || kittest::By::new().role(Role::Button).label_contains(text);
+        self.until(text, |window| window.query_all(says()).next().is_some());
+        self.harness.get_all(says()).last().unwrap().click();
+        self.harness.step();
+    }
+
+    /// A key asks for no frame by itself here.
+    fn key(&mut self, with: Modifiers, key: Key) {
+        self.harness.key_press_modifiers(with, key);
+        self.harness.step();
+    }
+
+    /// Switches an experiment on, or off.
+    fn switch(&mut self, name: &str) {
+        self.click("Experiments");
+        self.until(name, |window| window.query_by_role_and_label(Role::Switch, name).is_some());
+        self.harness.get_by_role_and_label(Role::Switch, name).click();
+        self.harness.step();
+        self.click("Dismiss");
+        self.gone("Dismiss");
+        // What the dialog covered takes the keyboard again a frame later.
+        self.harness.step();
+    }
+
+    /// Asks something, and lets the agent say it again.
+    fn ask(&mut self, text: &str) {
+        self.write(text);
+        self.until("the question and its answer", |window| window.query_all_by_label_contains(text).count() == 2);
+        self.gone("Stop");
     }
 
     fn write(&mut self, text: &str) {
         self.harness.get_by_role(Role::MultilineTextInput).type_text(text);
         self.harness.step();
-        self.harness.key_press(Key::Enter);
-        self.harness.step();
+        self.key(Modifiers::NONE, Key::Enter);
     }
 }
 
@@ -175,23 +217,22 @@ fn a_person_opens_a_conversation_and_talks_in_it() {
     let mut window = core.window();
     window.click("Rewrite the parser");
     window.see("The first words");
-    window.write("How long does it take?");
-    window.until("the question and its answer", |window| {
-        window.query_all_by_label_contains("How long does it take?").count() == 2
-    });
-    window.gone("Stop");
+    window.ask("How long does it take?");
     // The one below in the list, by its key, then back.
-    window.harness.key_press_modifiers(Modifiers::ALT, Key::ArrowDown);
+    window.key(Modifiers::ALT, Key::ArrowDown);
     window.see("Something else");
-    window.harness.key_press_modifiers(Modifiers::ALT, Key::ArrowUp);
+    window.key(Modifiers::ALT, Key::ArrowUp);
     window.see("The first words");
 }
 
 #[test]
 fn a_person_answers_what_the_agent_asks() {
-    let Some(core) = Core::start("asks") else { return };
+    let Some(mut core) = Core::start("asks") else { return };
+    // Those that wait go first in the list: they have to be there before one is clicked.
     core.conversation("Which database?", "/ask Which one should it use?");
+    core.told("question.asked");
     core.conversation("Clean the cache", "/allow rm -rf target/tmp");
+    core.told("permission.requested");
     let mut window = core.window();
     window.click("Which database?");
     window.see("Skip question");
@@ -215,4 +256,100 @@ fn a_person_stops_an_answer_and_begins_a_conversation() {
     window.see("Start a conversation in");
     window.write("A new subject");
     window.until("the answer", |window| window.query_all_by_label_contains("A new subject").count() > 2);
+}
+
+#[test]
+fn a_person_opens_what_an_agent_did() {
+    let Some(core) = Core::start("runs") else { return };
+    core.conversation("Two commands", "/tool one\n/tool two\nBoth are done");
+    let mut window = core.window();
+    window.click("Two commands");
+    window.see("Worked for");
+    assert!(window.harness.query_by_label_contains("echo one").is_none(), "nothing is open at first");
+    window.press("Ran 2 commands");
+    assert!(window.harness.query_by_label_contains("$ echo one").is_none(), "a step is only its line");
+    window.click("echo one");
+    window.see("$ echo one");
+    window.press("Ran 2 commands");
+    window.until("the end of the steps", |window| window.query_all_by_label_contains("echo one").next().is_none());
+}
+
+#[test]
+fn a_person_looks_into_the_wave_of_a_turn() {
+    let Some(core) = Core::start("wave") else { return };
+    core.conversation("Two commands", "/tool one\n/tool two\nBoth are done");
+    let mut window = core.window();
+    window.click("Two commands");
+    window.see("Worked for");
+    window.switch("Wave");
+    // The arrows go over the steps of the wave, from its end, and Enter opens the one they are on.
+    let wave = |window: &Harness<App>| window.get_by_role_and_label(Role::Slider, "The work of this turn").value();
+    window.harness.get_by_role_and_label(Role::Slider, "The work of this turn").focus();
+    window.harness.step();
+    for _ in 0..4 {
+        if wave(&window.harness).as_deref() == Some("echo two") {
+            break;
+        }
+        window.key(Modifiers::NONE, Key::ArrowLeft);
+    }
+    assert_eq!(wave(&window.harness).as_deref(), Some("echo two"));
+    window.key(Modifiers::NONE, Key::Enter);
+    window.see("$ echo two");
+    window.press("Fold");
+    window.until("the end of the steps", |window| window.query_by_label_contains("$ echo two").is_none());
+    // Once something else was asked it is a sign, that opens as its wave and then as its steps.
+    window.ask("What else?");
+    window.press("Show the wave of this turn");
+    window.press("Show the steps");
+    window.see("echo one");
+}
+
+#[test]
+fn a_person_takes_a_prompt_back_and_forks() {
+    let Some(core) = Core::start("back") else { return };
+    core.conversation("Take it back", "The first words");
+    let mut window = core.window();
+    window.click("Take it back");
+    window.gone("Stop");
+    window.click("Fork from here");
+    // The copy opens by itself, and has the same button: that of the first conversation goes before.
+    window.gone("Edit and send again from here");
+    window.see("Take it back (fork)");
+    window.click("Edit and send again from here");
+    window.until("the prompt in the field", |window| {
+        window.get_by_role(Role::MultilineTextInput).value().is_some_and(|text| text.contains("The first words"))
+    });
+}
+
+#[test]
+fn a_person_follows_a_team() {
+    let Some(core) = Core::start("team") else { return };
+    core.conversation("Count the bikes", "/run boite delegate spawn Count_the_station --title Station\nI wait for it");
+    let mut window = core.window();
+    window.click("Count the bikes");
+    // It is done, its letter came, and its card stays where it was given the work.
+    window.see("Received from Station");
+    window.until("the end of both turns", |window| window.query_all_by_label_contains("Worked for").count() == 2);
+    // What was said since then pushed the card up.
+    window.key(Modifiers::NONE, Key::PageUp);
+    window.click("1 subagent");
+    window.click("Station");
+    window.gone("Received from Station");
+    window.see("Count_the_station");
+    window.key(Modifiers::ALT, Key::ArrowLeft);
+    window.click("Received from Station");
+    window.gone("Received from Station");
+}
+
+#[test]
+fn a_person_reads_the_score_of_a_team() {
+    let Some(core) = Core::start("score") else { return };
+    core.conversation("Count the bikes", "/run boite delegate spawn /ask now? --title Station\nI wait for it");
+    let mut window = core.window();
+    window.click("Count the bikes");
+    window.see("1 subagent");
+    window.switch("Score");
+    window.press("Open the score");
+    window.press("Station");
+    window.see("Given by");
 }

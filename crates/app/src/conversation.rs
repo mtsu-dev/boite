@@ -3,39 +3,41 @@
 
 use crate::{
     app::Order,
-    asks, markdown,
-    sheet::{Look, Setter, Sheet, extent, meta, press},
+    runs::Fold,
+    said::{self, Scene},
+    score::Score,
+    sheet::{Look, Setter, Sheet, icon_button, meta, press},
     store::{Conversation, Message, Store},
-    theme::{
-        COLUMN, CONTROL, Face, LEADING_READING, RADIUS_BUBBLE, RADIUS_LG, RADIUS_SM, TEXT_META, TEXT_READING, Theme,
-        icon,
-    },
-    tool,
-    words::{local, span},
+    strip::{Open, Stage, Strip, Turn},
+    team::{State, Team},
+    theme::{COLUMN, Theme, icon},
+    work::Course,
 };
-use api::{
-    MessageId, ThreadId, Time,
-    messages::{Part, Role},
-    turns::{Turn, TurnStatus},
-};
-use egui::{Align2, Color32, CornerRadius, Id, Key, Rect, Sense, StrokeKind, Ui, pos2, vec2};
+use api::{MessageId, ThreadId, TurnId, messages::Role, threads::Phase};
+use egui::{Color32, Id, Key, Mesh, Rect, Sense, StrokeKind, Ui, pos2, vec2};
 use std::collections::{HashMap, HashSet};
 
 /// A message nobody has seen yet is taken for this high.
 const GUESS: f32 = 160.0;
-const TOP: f32 = 20.0;
 const BOTTOM: f32 = 27.0;
-const GAP: f32 = 20.0;
 /// Older messages are asked for when the first known one is this near.
 const NEAR: usize = 8;
+/// The arrows from one prompt to another need this much beside the column.
+const HOPS: f32 = 930.0;
 
 #[derive(Default)]
 pub struct Timeline {
     thread: Option<ThreadId>,
     place: Place,
+    /// The first item in view, and where it was drawn.
+    first: (usize, f32),
     laid: HashMap<MessageId, Laid>,
-    /// The runs and calls a person opened.
-    opened: HashSet<String>,
+    /// What was done in each turn.
+    strips: HashMap<TurnId, Strip>,
+    /// Whether each turn has its wave, and a team its score. What was done is on the lines of the answer otherwise.
+    pub wave: bool,
+    pub score: Option<Score>,
+    folds: HashSet<Fold>,
     /// The oldest message known when older ones were asked for.
     asked: Option<MessageId>,
     /// What everything was laid out for: the width, the density, light or dark, and the state of the font atlas.
@@ -55,32 +57,56 @@ enum Place {
 
 #[derive(Default)]
 struct Laid {
-    revision: u64,
+    known: Known,
+    /// With the wave of its turn.
     height: f32,
+    lead: Sheet,
     /// Gone once it is far from the screen: the height stays.
     sheet: Option<Sheet>,
-    prose: HashMap<usize, Vec<markdown::Block>>,
+    parts: said::Laid,
 }
 
-/// What a message is laid out from, besides itself.
-struct Scene<'a> {
-    set: &'a Setter<'a>,
-    store: &'a Store,
-    open: &'a Conversation,
-    width: f32,
-}
+/// What a message was laid out from: itself, what its turn did, how its team is, and whether it is the last one.
+type Known = (u64, u64, u64, bool, bool);
 
 impl Timeline {
-    pub fn fold(&mut self, key: String) {
-        if !self.opened.remove(&key) {
-            self.opened.insert(key);
-        }
-        self.laid.values_mut().for_each(|laid| laid.revision = 0);
+    /// Opens a turn, or folds it.
+    pub fn unfold(&mut self, turn: TurnId, open: Open) {
+        self.strips.entry(turn).or_default().open = open;
+        self.stay();
     }
 
-    /// Whether a part of a message is open.
-    pub fn is_open(&self, message: &str, part: usize) -> bool {
-        self.opened.iter().any(|key| key.starts_with(message) && key.ends_with(&format!("/{part}")))
+    /// Opens something, or closes it.
+    pub fn fold(&mut self, fold: Fold) {
+        if !self.folds.remove(&fold) {
+            self.folds.insert(fold);
+        }
+        if let Fold::Output(step) = fold {
+            self.strips.values_mut().for_each(|strip| strip.fold(step));
+        }
+        self.renew();
+        self.stay();
+    }
+
+    /// Lays everything out again: not what was said, but what was done.
+    fn renew(&mut self) {
+        for laid in self.laid.values_mut() {
+            laid.known = Known::default();
+            laid.parts.refold();
+        }
+    }
+
+    /// Shows a turn as its wave, and a team as its score, or no longer does.
+    pub fn try_out(&mut self, wave: bool, score: bool) {
+        self.wave = wave;
+        self.score = score.then(Score::default);
+        self.strips.clear();
+        self.renew();
+    }
+
+    /// What is in view keeps its place while something under it opens.
+    fn stay(&mut self) {
+        self.place = Place::At(self.first.0, self.first.1);
     }
 
     pub fn go_to_end(&mut self) {
@@ -93,54 +119,54 @@ impl Timeline {
             *item += by;
         }
         // What was the first message no longer is, and is laid out for it.
-        self.laid.values_mut().for_each(|laid| laid.revision = 0);
+        self.laid.values_mut().for_each(|laid| laid.known = Known::default());
     }
 
     pub fn show(&mut self, ui: &mut Ui, set: &Setter, store: &Store, orders: &mut Vec<Order>) {
         let Some(open) = &store.open else { return };
         let view = ui.max_rect();
-        let width = (view.width() - 40.0).min(COLUMN);
-        let scene = Scene { set, store, open, width };
+        let width = (view.width() - 46.0).min(COLUMN);
         if self.thread != Some(open.thread) {
-            *self = Self { thread: Some(open.thread), atlas: self.atlas, ..Self::default() };
+            let score = self.score.as_ref().map(|_| Score::default());
+            *self = Self { thread: Some(open.thread), atlas: self.atlas, wave: self.wave, score, ..Self::default() };
         }
         let ground = (width.to_bits(), ui.pixels_per_point().to_bits(), ui.visuals().dark_mode, self.atlas);
         if self.ground != ground {
             self.ground = ground;
-            self.laid.values_mut().for_each(|laid| (laid.revision, laid.prose) = (0, HashMap::new()));
+            self.laid.values_mut().for_each(|laid| (laid.known, laid.parts) = <_>::default());
+            self.strips.values_mut().for_each(Strip::forget);
         }
 
-        let tail = tail(&scene);
+        let phase = store.thread(open.thread).and_then(|thread| thread.progress.as_ref());
+        let phase = phase.and_then(|progress| match progress.phase {
+            Phase::Starting | Phase::Compacting | Phase::Retrying => set.words.phase(progress.phase),
+            Phase::Thinking | Phase::Tool | Phase::Waiting | Phase::Working => None,
+        });
+        let parent = store.thread(open.thread).filter(|_| self.score.is_some());
+        let parent = parent.and_then(|thread| store.thread(thread.parent_thread_id?));
+        // They are lent for as long as it takes to draw.
+        let folds = std::mem::take(&mut self.folds);
+        let team = open.team.as_ref().filter(|team| !team.members.is_empty());
+        let score = team.filter(|team| self.score.is_some() && scored(open, team));
+        let team = team.filter(|_| score.is_none());
+        let scene = Scene { set, store, open, width, parent, folds: &folds, wave: self.wave, team };
+        let shown = Shown { scene, score, phase, tail: said::tail(&scene, phase) };
         let count = open.messages.len() + 1;
         let moved = self.moved(ui, view);
-        let height = |this: &mut Self, item: usize| match open.messages.get(item) {
-            Some(_) => this.height(&scene, item),
-            None => tail.size.y + BOTTOM,
-        };
         let mut place = self.place;
-        let seen = arrange(&mut place, moved, count, view.height(), |item| height(self, item));
+        let seen = arrange(&mut place, moved, count, view.height(), |item| self.height(&shown, item));
         self.place = place;
+        self.first = seen.first().copied().unwrap_or_default();
 
         let left = view.center().x - width / 2.0;
         for (item, top) in &seen {
-            let at = pos2(left, view.top() + top);
-            match open.messages.get(*item) {
-                Some(message) => {
-                    if let Some(sheet) = self.laid.get(&message.head.id).and_then(|laid| laid.sheet.as_ref()) {
-                        sheet.draw(ui, Id::unique(message.head.id), at, orders);
-                    }
-                }
-                None => tail.draw(ui, ui.scope_id().with("tail"), at, orders),
-            }
+            self.draw(ui, &shown, *item, pos2(left, view.top() + top), orders);
         }
-        if let Some((_, top)) = seen.iter().find(|(item, _)| *item + 1 == count)
-            && open.speaks()
-        {
-            dots(ui, pos2(left + 24.0, view.top() + top - 5.0), set.theme.suggestion);
-        }
+        self.folds = folds;
         self.forget(open, &seen);
-        self.bar(ui, view, open, &seen, tail.size.y);
+        self.bar(ui, view, open, &seen);
         self.jump(ui, set, view);
+        self.hops(ui, set, view, open);
         if let (Some(before), Some((first, _))) = (open.before, seen.first())
             && *first < NEAR
             && self.asked != Some(before)
@@ -154,24 +180,72 @@ impl Timeline {
         }
     }
 
+    fn draw(&mut self, ui: &Ui, shown: &Shown, item: usize, mut at: egui::Pos2, orders: &mut Vec<Order>) {
+        let Shown { scene: Scene { set, open, width, .. }, tail, .. } = shown;
+        let laid = open.messages.get(item).and_then(|message| Some((message, self.laid.get(&message.head.id)?)));
+        if let Some((message, laid)) = laid {
+            laid.lead.draw(ui, Id::unique(message.head.id).with("lead"), at, orders);
+            at.y += laid.lead.size.y;
+            let over = shown.turn(item).and_then(|turn| self.strips.get(&turn.id));
+            at.y += over.map_or(0.0, |strip| strip.tall);
+            if let Some(sheet) = &laid.sheet {
+                sheet.draw(ui, Id::unique(message.head.id), at, orders);
+            }
+            at.y -= over.map_or(0.0, |strip| strip.tall);
+        }
+        if let Some(turn) = shown.turn(item) {
+            let strip = self.strips.entry(turn.id).or_default();
+            let stage = Stage { ui, set, turn: &turn, at, width: *width };
+            match self.score.as_mut().zip(turn.team).filter(|_| strip.open == Open::Folded) {
+                Some((score, team)) => score.fold(&stage, &strip.work.steps, team, orders),
+                None => strip.show(&stage, orders),
+            }
+            at.y += strip.tall;
+        }
+        if laid.is_none() {
+            tail.draw(ui, ui.scope_id().with("tail"), at, orders);
+        }
+    }
+
     /// How far a person scrolled since the last frame.
-    fn moved(&self, ui: &Ui, view: Rect) -> f32 {
+    fn moved(&mut self, ui: &Ui, view: Rect) -> f32 {
         let page = view.height() - 60.0;
         ui.input(|input| {
             let keys = input.num_presses(Key::PageUp) as f32 - input.num_presses(Key::PageDown) as f32;
-            let over = input.pointer.hover_pos().is_some_and(|at| view.contains(at));
-            keys * page + if over { input.smooth_scroll_delta.y } else { 0.0 }
+            let (over, by) = (input.pointer.hover_pos().filter(|at| view.contains(*at)), input.smooth_scroll_delta.y);
+            let taken = over.is_some_and(|at| self.strips.values_mut().any(|strip| strip.scroll(at, by)));
+            keys * page + if over.is_some() && !taken { by } else { 0.0 }
         })
     }
 
-    fn height(&mut self, scene: &Scene, item: usize) -> f32 {
-        let message = &scene.open.messages[item];
-        let laid = self.laid.entry(message.head.id).or_default();
-        if laid.revision != message.revision || laid.sheet.is_none() {
-            let before = item.checked_sub(1).map(|before| &scene.open.messages[before]);
-            let sheet = lay(scene, message, before, &self.opened, &mut laid.prose);
-            (laid.revision, laid.height, laid.sheet) = (message.revision, sheet.size.y, Some(sheet));
+    fn height(&mut self, shown: &Shown, item: usize) -> f32 {
+        let scene = &shown.scene;
+        let mut height = 0.0;
+        if let Some(turn) = shown.turn(item) {
+            let strip = self.strips.entry(turn.id).or_default();
+            strip.read(scene.set, &turn);
+            height += match self.score.as_mut().zip(turn.team).filter(|_| strip.open == Open::Folded) {
+                Some((score, team)) => {
+                    strip.tall = score.height(team);
+                    strip.tall
+                }
+                None => strip.height(scene.set, &turn, scene.width),
+            };
         }
+        let Some(message) = scene.open.messages.get(item) else { return height + shown.tail.size.y + BOTTOM };
+        let id = message.head.id;
+        let laid = self.laid.entry(id).or_default();
+        let of_turn = scene.open.messages.iter().filter(|other| other.head.turn_id == message.head.turn_id);
+        let done = of_turn.map(|message| message.done).max().unwrap_or_default();
+        let team = scene.team.map_or(0, |team| team.revision + 1);
+        let last = item + 1 == scene.open.messages.len();
+        let known = (message.revision, done, team, last, scene.parent.is_some());
+        if laid.known != known || laid.sheet.is_none() {
+            laid.lead = said::lead(scene, item);
+            laid.sheet = Some(said::lay(scene, message, &mut laid.parts));
+            laid.known = known;
+        }
+        laid.height = height + laid.lead.size.y + laid.sheet.as_ref().map_or(0.0, |sheet| sheet.size.y);
         laid.height
     }
 
@@ -183,13 +257,16 @@ impl Timeline {
         let near: HashSet<MessageId> =
             seen.iter().filter_map(|(item, _)| Some(open.messages.get(*item)?.head.id)).collect();
         for (_, laid) in self.laid.iter_mut().filter(|(id, _)| !near.contains(id)) {
-            (laid.sheet, laid.prose) = (None, HashMap::new());
+            (laid.sheet, laid.parts) = <_>::default();
         }
+        let turns: HashSet<_> =
+            seen.iter().filter_map(|(item, _)| Some(open.messages.get(*item)?.head.turn_id)).collect();
+        self.strips.iter_mut().filter(|(id, _)| !turns.contains(id)).for_each(|(_, strip)| strip.forget());
     }
 
-    fn bar(&mut self, ui: &Ui, view: Rect, open: &Conversation, seen: &[(usize, f32)], tail: f32) {
+    fn bar(&mut self, ui: &Ui, view: Rect, open: &Conversation, seen: &[(usize, f32)]) {
         let known = |message: &Message| self.laid.get(&message.head.id).map_or(GUESS, |laid| laid.height);
-        let heights: Vec<f32> = open.messages.iter().map(known).chain([tail + BOTTOM]).collect();
+        let heights: Vec<f32> = open.messages.iter().map(known).chain([BOTTOM]).collect();
         let all: f32 = heights.iter().sum();
         let Some((first, top)) = seen.first() else { return };
         if all <= view.height() {
@@ -223,6 +300,15 @@ impl Timeline {
         if self.place == Place::End {
             return;
         }
+        // What goes on below fades away under it.
+        let mut band = Mesh::default();
+        for (above, alpha) in [(62.0, 0.0), (44.0, 1.0), (0.0, 1.0)] {
+            for across in [view.left() + 1.0, view.right() - 10.0] {
+                band.colored_vertex(pos2(across, view.bottom() - above), set.theme.background.gamma_multiply(alpha));
+            }
+        }
+        (0..4).for_each(|corner| band.add_triangle(corner, corner + 1, corner + 2));
+        ui.painter().add(band);
         let name = meta(set, set.words.jump, set.theme.foreground);
         let size = vec2(name.size().x + 43.0, 26.0);
         let rect = Rect::from_center_size(pos2(view.center().x, view.bottom() - 22.0), size);
@@ -242,6 +328,75 @@ impl Timeline {
             self.go_to_end();
         }
     }
+
+    /// The arrows from one prompt to the one before it and to the next.
+    fn hops(&mut self, ui: &Ui, set: &Setter, view: Rect, open: &Conversation) {
+        let prompts = open.messages.iter().enumerate().filter(|(_, message)| message.head.role == Role::User);
+        let prompts: Vec<usize> = prompts.map(|(item, _)| item).collect();
+        if prompts.len() < 2 || view.width() < HOPS {
+            return;
+        }
+        let (item, top) = self.first;
+        // One whose top is in view, even a little lower, is the one that is read.
+        let before = prompts.iter().rfind(|prompt| **prompt < item || **prompt == item && top < -1.0);
+        let next = prompts.iter().find(|prompt| **prompt > item);
+        let middle = pos2(view.left() + 30.0, view.center().y - 60.0);
+        if icon_button(ui, set, middle, icon::CHEVRON_UP, 16.0, set.words.prompt_before, before.is_some()) {
+            self.place = before.map_or(self.place, |prompt| Place::At(*prompt, 0.0));
+        }
+        let below = middle + vec2(0.0, 34.0);
+        if icon_button(ui, set, below, icon::CHEVRON_DOWN, 16.0, set.words.prompt_next, self.place != Place::End) {
+            self.place = next.map_or(Place::End, |prompt| Place::At(*prompt, 0.0));
+        }
+    }
+}
+
+/// What a frame shows, and what it is laid out from.
+struct Shown<'a> {
+    scene: Scene<'a>,
+    /// The team that shows as its score, and not as a card.
+    score: Option<&'a Team>,
+    /// What the agent is at when it does nothing yet.
+    phase: Option<&'static str>,
+    tail: Sheet,
+}
+
+impl<'a> Shown<'a> {
+    /// The turn whose wave stands over an item: over the first of its answers, or at the end while it has none.
+    fn turn(&self, item: usize) -> Option<Turn<'a>> {
+        let open = self.scene.open;
+        if self.score.is_none() && !self.scene.wave {
+            return None;
+        }
+        let answers = |message: &&Message| message.head.role != Role::User;
+        let id = match open.messages.get(item) {
+            Some(message) => message.head.turn_id,
+            None => open.running()?.id,
+        };
+        let messages: Vec<_> = open.messages.iter().filter(|message| message.head.turn_id == id).collect();
+        if messages.iter().copied().find(answers).map(|first| first.head.id)
+            != open.messages.get(item).map(|at| at.head.id)
+        {
+            return None;
+        }
+        let course = match open.turns.iter().find(|turn| turn.id == id) {
+            Some(turn) => Course::of(turn.status, turn.started_at.unwrap_or(turn.queued_at), turn.finished_at),
+            // A page of older messages comes without its turns.
+            None => Course::of_messages(&messages)?,
+        };
+        let last = open.messages.last().is_none_or(|last| last.head.turn_id == id) || course.to.is_none();
+        let team = self.score.filter(|team| team.turn == id);
+        if team.is_none() && !self.scene.wave {
+            return None;
+        }
+        Some(Turn { id, course, messages, last, waits: open.waits(), phase: self.phase, team })
+    }
+}
+
+/// Whether a team is worth its score: nothing was asked since, or some of it is not done.
+fn scored(open: &Conversation, team: &Team) -> bool {
+    let last = open.messages.last().is_none_or(|last| last.head.turn_id == team.turn);
+    last || team.count(State::Done) < team.members.len()
 }
 
 /// Which items are in view, and where their tops are. `place` moves by `moved` and stays within what there is.
@@ -291,251 +446,6 @@ fn arrange(
         }
         return seen;
     }
-}
-
-fn lay(
-    scene: &Scene,
-    message: &Message,
-    before: Option<&Message>,
-    opened: &HashSet<String>,
-    prose: &mut HashMap<usize, Vec<markdown::Block>>,
-) -> Sheet {
-    let (set, width) = (scene.set, scene.width);
-    let mut sheet = Sheet::default();
-    let day = |message: &Message| local(message.head.created_at).date_naive();
-    let mut top = match before {
-        None => TOP,
-        Some(_) => 0.0,
-    };
-    if before.is_none_or(|before| day(before) != day(message)) {
-        top = divide(set, &mut sheet, message.head.created_at, top + 12.0, width);
-    }
-    let said = match message.head.role {
-        Role::User => asked(set, message, width),
-        Role::Assistant | Role::System => answered(scene, message, opened, prose),
-    };
-    sheet.place(&said, vec2(0.0, top));
-    sheet.size.y += GAP;
-    sheet
-}
-
-/// A new day: its name on a line across.
-fn divide(set: &Setter, sheet: &mut Sheet, at: Time, top: f32, width: f32) -> f32 {
-    let theme = set.theme;
-    let name = set.line(set.words.day(at), Theme::text(Face::Title, TEXT_META, theme.foreground), f32::INFINITY);
-    let pill = Rect::from_center_size(pos2(width / 2.0, top + 9.0), vec2(name.size().x + 26.0, 18.0));
-    for (from, to) in [(0.0, pill.left() - 12.0), (pill.right() + 12.0, width)] {
-        let line = Rect::from_min_max(pos2(from, pill.center().y - 0.5), pos2(to, pill.center().y + 0.5));
-        sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);
-    }
-    sheet.fill(pill, 9, theme.surface_2, theme.border);
-    sheet.mark(Align2::CENTER_CENTER, pill.center(), name);
-    top + 18.0 + 24.0
-}
-
-/// What the person said, in a bubble on their side.
-fn asked(set: &Setter, message: &Message, width: f32) -> Sheet {
-    let theme = set.theme;
-    let mut words = Vec::new();
-    for part in &message.parts {
-        match part {
-            Part::Text(text) => words.push(text.text.clone()),
-            // Named rather than drawn.
-            Part::Image(image) => words.push(image.alt.clone().unwrap_or(image.mime_type.clone())),
-            Part::File(file) => words.push(file.name.clone().unwrap_or(file.mime_type.clone())),
-            _ => {}
-        }
-    }
-    let words = words.join("\n");
-    let mut format = Theme::text(Face::Text, TEXT_READING, theme.foreground);
-    format.line_height = Some(LEADING_READING);
-    let room = width * 0.85 - 34.0;
-    let galley = set.text(words.clone(), format, room);
-    let size = extent(&galley, room) + vec2(34.0, 26.0);
-    let bubble = Rect::from_min_size(pos2(width - size.x, 0.0), size);
-    let mut sheet = Sheet::default();
-    let corners = CornerRadius { se: RADIUS_SM, ..CornerRadius::same(RADIUS_BUBBLE) };
-    sheet.fill(bubble, corners, theme.accent_soft, theme.accent_edge);
-    sheet.text(bubble.min + vec2(17.0, 13.0), galley);
-
-    let middle = bubble.bottom() + 14.0;
-    let time = meta(set, set.words.moment(message.head.created_at), theme.muted);
-    let left = width - 6.0 - time.size().x;
-    sheet.mark(Align2::LEFT_CENTER, pos2(left, middle), time);
-    copy(set, &mut sheet, pos2(left - 21.0, middle), words);
-    sheet.size.y = bubble.bottom() + 24.0;
-    sheet
-}
-
-fn copy(set: &Setter, sheet: &mut Sheet, center: egui::Pos2, text: String) {
-    let size = sheet.size;
-    sheet.press(Rect::from_center_size(center, vec2(CONTROL, CONTROL)), set.words.copy, Look::Bare, Order::Copy(text));
-    sheet.mark(Align2::CENTER_CENTER, center, set.icon(icon::COPY, 16.0, set.theme.muted));
-    sheet.size = size.max(vec2(center.x, center.y));
-}
-
-/// What the agent said and did. Its last words are in a bubble once the turn is over.
-fn answered(
-    scene: &Scene,
-    message: &Message,
-    opened: &HashSet<String>,
-    prose: &mut HashMap<usize, Vec<markdown::Block>>,
-) -> Sheet {
-    let Scene { set, store, open, width } = *scene;
-    let theme = set.theme;
-    let turn = open.turns.iter().find(|turn| turn.id == message.head.turn_id);
-    let mut sheet = Sheet::default();
-    // A page of older messages comes without its turns: the agent of the conversation spoke.
-    let agent = turn.map(|turn| &turn.execution.provider_id).or(store.thread(open.thread).map(|row| &row.provider_id));
-    if let Some(agent) = agent {
-        let name = store.agent(agent);
-        let initial: String = name.chars().take(1).collect();
-        let initial = set.line(initial, Theme::text(Face::Title, 10.0, theme.muted), f32::INFINITY);
-        sheet.mark(Align2::CENTER_CENTER, pos2(11.0, 10.0), initial);
-        sheet.mark(Align2::LEFT_CENTER, pos2(24.0, 10.0), meta(set, name, theme.muted));
-    }
-
-    let quiet = |part: &Part| matches!(part, Part::Tool(_) | Part::Thinking(_));
-    let shown = |part: &Part| !matches!(part, Part::Text(text) if text.text.trim().is_empty());
-    let parts: Vec<(usize, &Part)> = message.parts.iter().enumerate().filter(|(_, part)| shown(part)).collect();
-    let last = parts.last().map(|(index, _)| *index);
-    let mut top = 28.0;
-    for run in parts.chunk_by(|(_, one), (_, next)| quiet(one) && quiet(next)) {
-        let (index, first) = run[0];
-        let part = match first {
-            Part::Text(text) => {
-                let bubble = Some(index) == last && !message.streams();
-                let ink = if bubble { theme.foreground } else { theme.muted };
-                let said = markdown::prose(set, &text.text, width - 46.0, ink, prose.entry(index).or_default());
-                let mut part = Sheet::default();
-                let ground = Rect::from_min_size(pos2(0.0, 0.0), said.size + vec2(34.0, 26.0));
-                if bubble {
-                    let corners = CornerRadius { sw: RADIUS_SM, ..CornerRadius::same(RADIUS_BUBBLE) };
-                    part.fill(ground, corners, theme.surface_2, theme.border);
-                }
-                part.size = ground.size();
-                part.place(&said, vec2(17.0, 13.0));
-                part
-            }
-            Part::Tool(_) | Part::Thinking(_) => tool::run(set, &message.head.id.to_string(), run, opened, width - 4.0),
-            Part::Compaction { .. } => line(set, set.words.compacted, width),
-            Part::Notice { detail, .. } => line(set, detail, width),
-            Part::Error { message } => wrong(set, message, width - 4.0),
-            Part::Question { text, answer: Some(answer), .. } => {
-                let said = answer.as_ref().and_then(|answer| answer.text.clone()).unwrap_or_default();
-                line(set, &format!("{text} {said}"), width)
-            }
-            // A permission and a question that wait have their own card; the rest has no words.
-            _ => continue,
-        };
-        sheet.place(&part, vec2(4.0, top));
-        top += part.size.y + 12.0;
-    }
-    sheet.size.y = top - 12.0;
-    let last = |turn: &&Turn| {
-        let last = open.messages.iter().rfind(|other| other.head.turn_id == turn.id);
-        last.is_some_and(|last| last.head.id == message.head.id)
-    };
-    if let Some(turn) = turn.filter(last) {
-        ended(set, &mut sheet, turn, message, width);
-    }
-    sheet
-}
-
-/// How a turn that is over went, under its last message.
-fn ended(set: &Setter, sheet: &mut Sheet, turn: &Turn, message: &Message, width: f32) {
-    let (Some(from), Some(to)) = (turn.started_at, turn.finished_at) else { return };
-    let took = span(from, to);
-    let said = match turn.status {
-        TurnStatus::Stopped => set.words.stopped_after(&took),
-        TurnStatus::Error => {
-            // Most agents already said why, as a part.
-            if !message.parts.iter().any(|part| matches!(part, Part::Error { .. })) {
-                let why = wrong(set, turn.error.as_deref().unwrap_or_default(), width - 4.0);
-                sheet.place(&why, vec2(4.0, sheet.size.y + 12.0));
-            }
-            format!("{} · {}", set.words.worked_for(&took), set.words.failed_at(&set.words.moment(to)))
-        }
-        TurnStatus::Done | TurnStatus::Queued | TurnStatus::Running => set.words.worked_for(&took),
-    };
-    let left = if turn.status == TurnStatus::Error { 4.0 } else { 0.0 };
-    let said = meta(set, said, set.theme.muted);
-    let (right, middle) = (left + said.size().x, sheet.size.y + 24.0);
-    sheet.mark(Align2::LEFT_CENTER, pos2(left, middle), said);
-    let words = message.parts.iter().filter_map(|part| match part {
-        Part::Text(text) if !text.text.trim().is_empty() => Some(&*text.text),
-        _ => None,
-    });
-    let words: Vec<&str> = words.collect();
-    if !words.is_empty() {
-        copy(set, sheet, pos2(right + 31.0, middle), words.join("\n\n"));
-    }
-    sheet.size.y = middle + 12.0;
-}
-
-fn line(set: &Setter, text: &str, width: f32) -> Sheet {
-    let mut sheet = Sheet::default();
-    sheet.text(pos2(4.0, 4.0), set.text(text, Theme::text(Face::Text, TEXT_META, set.theme.muted), width - 8.0));
-    sheet
-}
-
-/// Why the agent stopped.
-fn wrong(set: &Setter, why: &str, width: f32) -> Sheet {
-    let theme = set.theme;
-    let title = set.line(set.words.error_title, Theme::text(Face::Title, TEXT_META, theme.foreground), width);
-    let why = set.text(why, Theme::text(Face::Text, TEXT_META, theme.muted), width - 50.0);
-    let mut sheet = Sheet::default();
-    let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, why.size().y + 39.0));
-    sheet.fill(ground, RADIUS_LG, theme.danger_soft, Color32::TRANSPARENT);
-    sheet.mark(Align2::CENTER_CENTER, pos2(20.0, 19.0), set.icon(icon::ALERT, 16.0, theme.danger));
-    sheet.mark(Align2::LEFT_CENTER, pos2(38.0, 19.0), title);
-    sheet.text(pos2(38.0, 30.0), why);
-    sheet
-}
-
-/// What follows the last message: what waits on the person, and how the turn goes.
-fn tail(scene: &Scene) -> Sheet {
-    let Scene { set, store, open, width } = *scene;
-    let mut sheet = Sheet::default();
-    let mut top = -GAP + 12.0;
-    if open.speaks() {
-        top += 29.0;
-    }
-    for asked in &open.permissions {
-        let card = asks::permission(set, asked, width - 4.0);
-        sheet.place(&card, vec2(4.0, top + 6.0));
-        top += card.size.y + 18.0;
-    }
-    if let Some(turn) = open.running().filter(|_| !open.waits()) {
-        let since = turn.started_at.unwrap_or(turn.queued_at);
-        let took = span(since, Time::now());
-        let phase = store
-            .thread(open.thread)
-            .and_then(|thread| thread.progress.as_ref())
-            .filter(|progress| progress.turn_id == turn.id);
-        let said = match phase.and_then(|progress| set.words.phase(progress.phase)) {
-            Some(phase) => format!("{phase} · {took}"),
-            None => set.words.working_for(&took),
-        };
-        sheet.mark(Align2::LEFT_CENTER, pos2(4.0, top + 24.0), meta(set, said, set.theme.muted));
-        top += 36.0;
-        // Until the next second.
-        let into = (Time::now().0 - since.0).rem_euclid(1000);
-        set.ctx.request_repaint_after(std::time::Duration::from_millis(1000 - into as u64));
-    }
-    // Nothing follows the last answer: its foot is closer to the box than another message would be.
-    sheet.size.y = if top < 0.0 { 6.0 - BOTTOM } else { top };
-    sheet
-}
-
-/// Three dots that breathe while an answer comes.
-fn dots(ui: &Ui, at: egui::Pos2, color: Color32) {
-    let time = ui.input(|input| input.time) as f32;
-    for number in 0..3 {
-        let breath = (time * 5.7 - number as f32 * 0.8).sin() * 0.3 + 0.7;
-        ui.painter().circle_filled(at + vec2(number as f32 * 9.0, 0.0), 2.5, color.gamma_multiply(breath));
-    }
-    ui.ctx().request_repaint_after_secs(1.0 / 20.0);
 }
 
 #[cfg(test)]

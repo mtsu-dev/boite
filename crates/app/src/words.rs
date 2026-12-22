@@ -1,6 +1,11 @@
 //! What the window says, in the words of `packages/ui/src/lib/strings`.
 
-use api::threads::{PermissionMode, Phase};
+use crate::{experiments::Experiment, team::State, wave::Kind};
+use api::{
+    steps::Deed,
+    threads::{PermissionMode, Phase},
+    turns::TurnStatus,
+};
 use chrono::{DateTime, Datelike, Days, Local};
 
 pub struct Words {
@@ -32,8 +37,6 @@ pub struct Words {
     pub deny: &'static str,
     pub denied: &'static str,
     pub error_title: &'static str,
-    pub input: &'static str,
-    pub output: &'static str,
     pub show_all: &'static str,
     pub thinking: &'static str,
     pub dismiss: &'static str,
@@ -41,7 +44,35 @@ pub struct Words {
     pub model: &'static str,
     pub permissions: &'static str,
     pub default: &'static str,
+    pub answering: &'static str,
+    pub stopped: &'static str,
+    pub allowed: &'static str,
+    pub steps: &'static str,
+    pub unfold: &'static str,
+    pub fold: &'static str,
+    pub wave: &'static str,
+    pub edit: &'static str,
+    pub again: &'static str,
+    pub resume: &'static str,
+    pub fork: &'static str,
+    pub taken: &'static str,
+    pub put_back: &'static str,
+    pub prompt_before: &'static str,
+    pub prompt_next: &'static str,
     pub compacted: &'static str,
+    pub changes: &'static str,
+    pub open_score: &'static str,
+    pub close_score: &'static str,
+    pub not_begun: &'static str,
+    pub given_by: &'static str,
+    pub received: &'static str,
+    pub binary: &'static str,
+    pub granted: &'static str,
+    pub show_diff: &'static str,
+    pub hide_diff: &'static str,
+    pub changed_files: &'static str,
+    pub working: &'static str,
+    pub experiments: &'static str,
 }
 
 static ENGLISH: Words = Words {
@@ -73,8 +104,6 @@ static ENGLISH: Words = Words {
     deny: "Deny",
     denied: "Denied",
     error_title: "The agent couldn't continue",
-    input: "Input",
-    output: "Output",
     show_all: "Show all",
     thinking: "Thinking",
     dismiss: "Dismiss",
@@ -82,7 +111,35 @@ static ENGLISH: Words = Words {
     model: "Model",
     permissions: "Permissions",
     default: "Default",
+    answering: "Answering",
+    stopped: "Stopped",
+    allowed: "Allowed by you",
+    steps: "Show the steps",
+    unfold: "Show the wave of this turn",
+    fold: "Fold",
+    wave: "The work of this turn",
+    edit: "Edit and send again from here",
+    again: "Retry this answer",
+    resume: "Resume",
+    fork: "Fork from here",
+    taken: "The rest of the conversation was taken back",
+    put_back: "Put it back",
+    prompt_before: "Previous message",
+    prompt_next: "Next message",
     compacted: "Context compacted",
+    changes: "Show what changed",
+    open_score: "Open the score",
+    close_score: "Close the score",
+    not_begun: "Not started",
+    given_by: "Given by",
+    received: "Received from",
+    binary: "Not a text",
+    granted: "Allowed",
+    show_diff: "Show diff",
+    hide_diff: "Hide diff",
+    changed_files: "Changed files",
+    working: "Working for",
+    experiments: "Experiments",
 };
 
 static FRENCH: Words = Words {
@@ -114,8 +171,6 @@ static FRENCH: Words = Words {
     deny: "Refuser",
     denied: "Refusé",
     error_title: "L'agent n'a pas pu continuer",
-    input: "Entrée",
-    output: "Sortie",
     show_all: "Tout afficher",
     thinking: "Réflexion",
     dismiss: "Fermer",
@@ -123,20 +178,36 @@ static FRENCH: Words = Words {
     model: "Modèle",
     permissions: "Autorisations",
     default: "Par défaut",
+    answering: "Répond",
+    stopped: "S'est arrêté",
+    allowed: "Autorisé par vous",
+    steps: "Voir les étapes",
+    unfold: "Voir l'onde de ce tour",
+    fold: "Replier",
+    wave: "Le travail de ce tour",
+    edit: "Modifier et renvoyer depuis ici",
+    again: "Relancer cette réponse",
+    resume: "Reprendre",
+    fork: "Bifurquer depuis ici",
+    taken: "La suite de la conversation est retirée",
+    put_back: "La remettre",
+    prompt_before: "Message précédent",
+    prompt_next: "Message suivant",
     compacted: "Contexte compacté",
+    changes: "Voir ce qui a changé",
+    open_score: "Ouvrir la partition",
+    close_score: "Fermer la partition",
+    not_begun: "Pas commencé",
+    given_by: "Confié par",
+    received: "Reçu de",
+    binary: "Ce n'est pas du texte",
+    granted: "Autorisé",
+    show_diff: "Voir le diff",
+    hide_diff: "Masquer le diff",
+    changed_files: "Fichiers modifiés",
+    working: "Travaille depuis",
+    experiments: "Expériences",
 };
-
-/// What a run of calls did, in the order the interface names them.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Deed {
-    Command,
-    Read,
-    Edit,
-    Search,
-    Web,
-    Agent,
-    Other,
-}
 
 impl Words {
     /// The system's language when Boite speaks it, English otherwise.
@@ -164,20 +235,192 @@ impl Words {
         self.either(format!("Or decline, tell {name} what to do"), format!("Ou refusez, dites à {name} quoi faire"))
     }
 
-    pub fn working_for(&self, time: &str) -> String {
-        self.either(format!("Working for {time}"), format!("Travaille depuis {time}"))
+    /// What a step did once it is over, and what it does until then.
+    pub fn verb(&self, kind: Kind, deed: Option<Deed>, over: bool) -> &'static str {
+        let usual = match kind {
+            Kind::Think => return self.tense(["Thought", "Thinking", "Réflexion", "Réfléchit"], over),
+            Kind::Wait => {
+                return self.tense(["Asked you", "Waiting for you", "Vous a demandé", "Vous attend"], over);
+            }
+            Kind::Read => Deed::Read,
+            Kind::Edit => Deed::Edit,
+            Kind::Run => Deed::Other,
+        };
+        self.did(deed.unwrap_or(usual), over)
     }
 
-    pub fn worked_for(&self, time: &str) -> String {
-        self.either(format!("Worked for {time}"), format!("A travaillé {time}"))
+    pub fn did(&self, deed: Deed, over: bool) -> &'static str {
+        let forms = match deed {
+            Deed::Command => ["Ran", "Running", "A exécuté", "Exécute"],
+            Deed::Read => ["Read", "Reading", "A lu", "Lit"],
+            Deed::Edit => ["Edited", "Editing", "A modifié", "Modifie"],
+            Deed::Search => ["Searched", "Searching", "A cherché", "Cherche"],
+            Deed::Web => ["Fetched", "Fetching", "A récupéré", "Récupère"],
+            Deed::Agent => ["Delegated", "Delegating", "A délégué", "Délègue"],
+            Deed::Other => ["Used", "Using", "A utilisé", "Utilise"],
+        };
+        self.tense(forms, over)
     }
 
-    pub fn stopped_after(&self, time: &str) -> String {
-        self.either(format!("Stopped after {time}"), format!("Arrêté après {time}"))
+    const fn tense(&self, [did, does, a_fait, fait]: [&'static str; 4], over: bool) -> &'static str {
+        match (self.french, over) {
+            (false, true) => did,
+            (false, false) => does,
+            (true, true) => a_fait,
+            (true, false) => fait,
+        }
     }
 
-    pub fn failed_at(&self, time: &str) -> String {
-        self.either(format!("failed {time}"), format!("échec à {time}"))
+    /// A length of time, such as `4m 41s`. Its spaces do not break.
+    pub fn lasted(&self, seconds: f32) -> String {
+        let seconds = seconds.max(0.0) as u32;
+        let (hours, minutes, rest) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
+        match (hours, minutes) {
+            (0, 0) => self.either(format!("{rest}s"), format!("{rest}\u{a0}s")),
+            (0, _) => {
+                self.either(format!("{minutes}m\u{a0}{rest:02}s"), format!("{minutes}\u{a0}min\u{a0}{rest:02}\u{a0}s"))
+            }
+            _ => self.either(format!("{hours}h\u{a0}{minutes:02}m"), format!("{hours}\u{a0}h\u{a0}{minutes:02}")),
+        }
+    }
+
+    /// A round moment on a ruler.
+    pub fn minutes(&self, seconds: f32) -> String {
+        match (seconds as u32 / 3600, seconds as u32 % 3600 / 60) {
+            (0, minutes) => self.either(format!("{minutes}m"), format!("{minutes}\u{a0}min")),
+            (hours, 0) => self.either(format!("{hours}h"), format!("{hours}\u{a0}h")),
+            _ => self.lasted(seconds),
+        }
+    }
+
+    /// How long a turn worked, or how long until it was stopped.
+    pub fn worked(&self, status: TurnStatus, seconds: f32) -> String {
+        let time = self.lasted(seconds);
+        match status {
+            TurnStatus::Stopped => self.either(format!("Stopped after {time}"), format!("Arrêté après {time}")),
+            TurnStatus::Queued | TurnStatus::Running | TurnStatus::Done | TurnStatus::Error => {
+                self.either(format!("Worked for {time}"), format!("A travaillé {time}"))
+            }
+        }
+    }
+
+    /// When and how a turn ended.
+    pub fn ended(&self, status: TurnStatus, at: api::Time) -> String {
+        let (english, french) = match status {
+            TurnStatus::Queued | TurnStatus::Running | TurnStatus::Done => ("done", "fini à"),
+            TurnStatus::Error => ("failed", "échec à"),
+            TurnStatus::Stopped => ("stopped", "arrêté à"),
+        };
+        format!("{} {}", if self.french { french } else { english }, self.moment(at))
+    }
+
+    pub fn exit(&self, code: i32) -> String {
+        self.either(format!("Exit code {code}"), format!("Code de sortie {code}"))
+    }
+
+    pub fn issues(&self, count: usize) -> String {
+        let s = if count == 1 { "" } else { "s" };
+        self.either(format!("{count} unsuccessful call{s}"), format!("{count} appel{s} non abouti{s}"))
+    }
+
+    /// Several things that were done, in one sentence.
+    pub fn sentence(&self, clauses: &[String]) -> String {
+        let mut said = String::new();
+        for (at, clause) in clauses.iter().enumerate() {
+            match at {
+                0 => {
+                    said += clause;
+                    continue;
+                }
+                _ if at + 1 == clauses.len() => said += if self.french { " et " } else { " and " },
+                _ => said += ", ",
+            }
+            said += &clause.to_lowercase();
+        }
+        said
+    }
+
+    /// When in a turn something began.
+    pub fn since(&self, seconds: f32) -> String {
+        let time = self.lasted(seconds);
+        self.either(format!("at {time}"), format!("à {time}"))
+    }
+
+    pub fn weight(&self, bytes: u64) -> String {
+        let kilo = (bytes + 512) / 1024;
+        match kilo {
+            ..1024 => self.either(format!("{kilo} KB"), format!("{kilo} ko")),
+            _ => self.either(format!("{} MB", (kilo + 512) / 1024), format!("{} Mo", (kilo + 512) / 1024)),
+        }
+    }
+
+    pub fn tried(&self, count: usize) -> String {
+        let s = if count == 1 { "" } else { "s" };
+        self.either(format!("Attempted {count} call{s}"), format!("Tentative de {count} appel{s}"))
+    }
+
+    pub fn subagents(&self, count: usize) -> String {
+        let s = if count == 1 { "" } else { "s" };
+        self.either(format!("{count} subagent{s}"), format!("{count} sous-agent{s}"))
+    }
+
+    /// How many of them are so.
+    pub fn count(&self, state: State, count: usize) -> String {
+        let s = if count == 1 { "" } else { "s" };
+        let (english, french) = match state {
+            State::Works => ("working", "au travail".into()),
+            State::Waits if count == 1 => ("needs you", "vous attend".into()),
+            State::Waits => ("need you", "vous attendent".into()),
+            State::Done => ("done", format!("terminé{s}")),
+            State::Failed => ("failed", "en erreur".into()),
+            State::Stopped => ("stopped", format!("arrêté{s}")),
+        };
+        self.either(format!("{count} {english}"), format!("{count} {french}"))
+    }
+
+    /// How many subagents there are, and how many of them work or wait for the person.
+    pub fn team(&self, all: usize, work: usize, wait: usize) -> String {
+        let some = [(State::Works, work), (State::Waits, wait)].into_iter().filter(|(_, count)| *count > 0);
+        let some = some.map(|(state, count)| format!(", {}", self.count(state, count)));
+        self.subagents(all) + &some.collect::<String>()
+    }
+
+    /// The name of an experiment, and what it changes.
+    pub const fn experiment(&self, one: Experiment) -> (&'static str, &'static str) {
+        match (one, self.french) {
+            (Experiment::Wave, false) => ("Wave", "The work of a turn as a wave: one mark a step, as long as it took."),
+            (Experiment::Wave, true) => ("Onde", "Le travail d'un tour en onde : un trait par étape, à sa durée."),
+            (Experiment::Score, false) => ("Score", "Subagents as lines on one clock, one under the other."),
+            (Experiment::Score, true) => {
+                ("Partition", "Les sous-agents en lignes l'une sous l'autre, à la même horloge.")
+            }
+        }
+    }
+
+    pub fn done_in(&self, seconds: f32) -> String {
+        let time = self.lasted(seconds);
+        self.either(format!("Done in {time}"), format!("Terminé en {time}"))
+    }
+
+    /// How long something took.
+    pub fn within(&self, seconds: f32) -> String {
+        let time = self.lasted(seconds);
+        self.either(format!("in {time}"), format!("en {time}"))
+    }
+
+    pub fn more_lines(&self, count: usize) -> String {
+        let s = if count == 1 { "" } else { "s" };
+        self.either(format!("Show {count} more line{s}"), format!("Voir {count} ligne{s} de plus"))
+    }
+
+    pub fn more_files(&self, count: usize) -> String {
+        let s = if count == 1 { "" } else { "s" };
+        self.either(format!("{count} more file{s}"), format!("{count} autre{s} fichier{s}"))
+    }
+
+    pub fn lines(&self, count: u32) -> String {
+        let s = if count == 1 { "" } else { "s" };
+        self.either(format!("{count} line{s}"), format!("{count} ligne{s}"))
     }
 
     pub fn more(&self, count: usize) -> String {
@@ -187,13 +430,13 @@ impl Words {
     pub fn deeds(&self, deed: Deed, count: usize) -> String {
         let s = if count == 1 { "" } else { "s" };
         let (english, french) = match deed {
-            Deed::Command => (format!("Ran {count} command{s}"), format!("{count} commande{s} lancée{s}")),
+            Deed::Command => (format!("Ran {count} command{s}"), format!("{count} commande{s} exécutée{s}")),
             Deed::Read => (format!("Read {count} file{s}"), format!("{count} fichier{s} lu{s}")),
             Deed::Edit => (format!("Changed {count} file{s}"), format!("{count} fichier{s} modifié{s}")),
             Deed::Search => {
                 (format!("Searched the code {count} time{s}"), format!("{count} recherche{s} dans le code"))
             }
-            Deed::Web => (format!("Read {count} page{s}"), format!("{count} page{s} lue{s}")),
+            Deed::Web => (format!("Fetched {count} page{s}"), format!("{count} page{s} récupérée{s}")),
             Deed::Agent => (format!("Delegated {count} task{s}"), format!("{count} tâche{s} déléguée{s}")),
             Deed::Other => (format!("Used {count} tool{s}"), format!("{count} outil{s} utilisé{s}")),
         };
@@ -292,6 +535,16 @@ mod tests {
     use api::Time;
 
     #[test]
+    fn a_turn_says_how_long_it_took() {
+        let said = |words: &str| [9.0, 202.4, 300.0, 3960.0].map(|seconds| Words::of(words).lasted(seconds));
+        assert_eq!(said("en"), ["9s", "3m\u{a0}22s", "5m\u{a0}00s", "1h\u{a0}06m"]);
+        assert_eq!(
+            said("fr"),
+            ["9\u{a0}s", "3\u{a0}min\u{a0}22\u{a0}s", "5\u{a0}min\u{a0}00\u{a0}s", "1\u{a0}h\u{a0}06"]
+        );
+    }
+
+    #[test]
     fn times_are_said_shortly_and_in_the_language_of_the_system() {
         let (english, french) = (Words::of("en_GB"), Words::of("fr-FR"));
         assert_eq!(span(Time(0), Time(281_000)), "4m 41s");
@@ -299,7 +552,7 @@ mod tests {
         assert_eq!(english.ago(Time(Time::now().0 - 7_200_000)), "2h");
         assert_eq!(french.ago(Time::now()), "à l'instant");
         assert_eq!((english.day(Time::now()), french.day(Time::now())), ("Today".into(), "Aujourd'hui".into()));
-        assert_eq!(french.deeds(Deed::Command, 2), "2 commandes lancées");
+        assert_eq!(french.deeds(Deed::Command, 2), "2 commandes exécutées");
         assert_eq!(english.deeds(Deed::Read, 1), "Read 1 file");
     }
 }

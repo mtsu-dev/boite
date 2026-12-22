@@ -475,12 +475,14 @@ name = "boite-app"
 version = "3.0.0-dev"
 dependencies = [
  "anyhow",
+ "base64",
  "boite-api",
  "boite-client",
  "chrono",
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "pulldown-cmark",
  "serde",
  "serde_json",

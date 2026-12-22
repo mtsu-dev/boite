@@ -4,11 +4,11 @@
 use crate::{
     app::Order,
     sheet::{Look, Setter, Sheet, extent},
-    theme::{Face, LEADING_READING, RADIUS_MD, RADIUS_SM, TEXT_META, TEXT_READING, Theme},
+    theme::{Face, LEADING_READING, RADIUS_MD, RADIUS_SM, TEXT_META, TEXT_READING, Theme, icon},
 };
 use egui::{
     Align2, Color32, Galley, Margin, Rect, Vec2, pos2,
-    text::{CCursor, LayoutJob, TextFormat, TextWrapping},
+    text::{CCursor, LayoutJob, TextWrapping},
     vec2,
 };
 use pulldown_cmark::{Alignment, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -153,7 +153,7 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
         let theme = self.set.theme;
         let mut job = LayoutJob { wrap: TextWrapping::wrap_at_width(width), ..LayoutJob::default() };
         let (mut strong, mut leaning, mut struck) = (0, 0, 0);
-        let mut links: Vec<(Range<usize>, String)> = Vec::new();
+        let (mut links, mut codes) = (Vec::<(Range<usize>, String)>::new(), Vec::new());
         let mut open: Option<(usize, String)> = None;
         let mut letters = 0;
         while let Some(event) = self.events.next_if(inline) {
@@ -217,14 +217,27 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             if open.is_some() {
                 format.underline = Theme::hairline(ink);
             }
-            if code {
-                framed(&mut format, theme);
-            }
+            let from = letters;
             letters += text.chars().count();
+            if code {
+                // The room of its box, which is drawn under it.
+                format.background_margin = Margin::symmetric(6, 0);
+                codes.push(from..letters);
+            }
             job.append(text, 0.0, format);
         }
         let galley = self.set.job(job);
         let mut sheet = Sheet::default();
+        for rect in codes.iter().flat_map(|letters| rects(&galley, letters)) {
+            // After its last letter, a line counts the room of the box already.
+            let place = Rect::from_x_y_ranges(rect.left() - 6.0..=rect.right(), rect.y_range());
+            sheet.fill(
+                place.shrink2(vec2(0.0, (rect.height() - size * 1.375) / 2.0)),
+                RADIUS_SM,
+                theme.surface_2,
+                theme.border,
+            );
+        }
         sheet.text(pos2(0.0, 0.0), galley.clone());
         sheet.size = extent(&galley, width);
         for (letters, url) in links {
@@ -276,20 +289,17 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
             code.push_str(&text);
         }
         code.truncate(code.trim_end_matches('\n').len());
-        let Setter { theme, words, .. } = *self.set;
-        let mut format = Theme::text(Face::Mono, TEXT_META, theme.foreground);
-        format.line_height = Some(21.6);
-        let galley = self.set.text(code.clone(), format, width - 30.0);
+        let set = self.set;
+        let mut format = Theme::text(Face::Mono, TEXT_META, set.theme.foreground);
+        format.line_height = Some(TEXT_META * 1.6);
+        let galley = set.text(code.clone(), format, width - 30.0);
         let mut sheet = Sheet::default();
         let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, galley.size().y + 26.0));
-        sheet.fill(ground, RADIUS_MD, theme.surface_2, theme.border);
+        sheet.fill(ground, RADIUS_MD, set.theme.surface_2, set.theme.border);
         sheet.text(pos2(15.0, 13.0), galley);
-        let name = self.set.text(words.copy, Theme::text(Face::Text, TEXT_META, theme.muted), f32::INFINITY);
-        let size = vec2(name.size().x + 20.0, 26.0);
-        let button = Rect::from_min_size(pos2(width - 8.0 - size.x, 8.0), size);
-        sheet.fill(button, RADIUS_MD, theme.surface_2, Color32::TRANSPARENT);
-        sheet.press(button, words.copy, Look::Bare, Order::Copy(code));
-        sheet.mark(Align2::CENTER_CENTER, button.center(), name);
+        let mut copy = Sheet::default();
+        copy.tool(set, pos2(width - 22.0, 20.0), icon::COPY, set.words.copy, Order::Copy(code));
+        sheet.aside(ground, copy);
         sheet
     }
 
@@ -339,7 +349,8 @@ impl<'a, I: Iterator<Item = Event<'a>>> Reader<'a, '_, I> {
                 top += 1.0;
             }
         }
-        sheet.size.y = top;
+        // A little air, even when it ends the text.
+        sheet.size.y = top + 12.0;
         sheet
     }
 }
@@ -356,15 +367,6 @@ fn inline(event: &Event) -> bool {
         Event::End(tag) => matches!(tag, Strong | Emphasis | Strikethrough | Link | Image),
         event => !matches!(event, Event::Rule),
     }
-}
-
-/// Code within a line: a small box around it.
-fn framed(format: &mut TextFormat, theme: &Theme) {
-    format.background = theme.surface_2;
-    format.background_stroke = Theme::hairline(theme.border);
-    format.background_corner_radius = RADIUS_SM.into();
-    format.background_margin = Margin::symmetric(5, 1);
-    format.expand_bg = 0.0;
 }
 
 /// Where letters of a text are: a box for each line they are on.

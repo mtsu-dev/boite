@@ -12,10 +12,12 @@ name = "app"
 [dependencies]
 anyhow.workspace = true
 api.workspace = true
+base64.workspace = true
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 client.workspace = true
 egui = { version = "0.38", default-features = false }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "links", "system_fonts", "wayland", "x11"] }
+image.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true

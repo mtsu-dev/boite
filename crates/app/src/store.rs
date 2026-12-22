@@ -1,14 +1,19 @@
 //! What the window knows of the core: a copy that each piece of news changes, and nothing else does.
 
-use crate::app::Shown;
+use crate::{app::Shown, pictures::Picture, team::Team};
 use api::{
-    Event, Json, MessageId, Problem, ProjectId, QuestionId, RequestId, ThreadId, Time,
+    Event, Json, MessageId, Problem, ProjectId, QuestionId, RequestId, ThreadId, Time, TurnId,
     accounts::{self, Account},
-    messages::{self, Head, MessageState, Part},
+    branches::{Restored, Truncated},
+    git::{GitChange, GitDiff},
+    messages::{self, Head, MessageState, Part, Role},
     permissions::{self, Permission},
     projects::{self, Project},
     providers::Provider,
+    pulls::{self, LinkedPullRequest},
     questions::{self, Question},
+    steps::{Stepped, Work},
+    team,
     threads::{self, Opened, Snapshot, Thread, ThreadStatus},
     turns::{self, Turn, TurnStatus},
 };
@@ -37,14 +42,30 @@ pub enum News {
     Message(Box<messages::Message>),
     Delta(messages::Delta),
     Part(ThreadId, MessageId, usize, Box<Part>),
-    /// The whole of a tool call whose page copy was light.
-    Tool(ThreadId, MessageId, Box<Part>),
+    /// Someone took back what was said, or gave it back, maybe from another device.
+    Turned(ThreadId),
     MessageEnded(messages::Completed),
     Turn(Box<Turn>),
     Asked(Question),
     Answered(QuestionId),
     Requested(Permission),
     Resolved(RequestId),
+    /// The person took back a prompt, which is written again, and all that followed it.
+    TakenBack(Box<Conversation>, String),
+    /// The same, for a prompt that is sent again as it was.
+    Again(Box<Conversation>, String),
+    Forked(Box<Thread>),
+    Pulls(ThreadId, Vec<LinkedPullRequest>),
+    /// The team of a conversation changed: who is in it, then what each of them did.
+    Stirred(ThreadId),
+    Team(ThreadId, Box<team::Team>),
+    Worked(ThreadId, Vec<Work>),
+    Stepped(Stepped),
+    /// The files the agent changed, and one of them.
+    Changed(ThreadId, Vec<GitChange>),
+    Diff(ThreadId, Box<GitDiff>),
+    /// A picture, or nothing when there is none to show.
+    Picture(Picture, Option<egui::ColorImage>),
     /// A prompt the core did not take: it goes back where it was typed.
     NotSent(Shown, String, String),
     Refused(String),
@@ -74,6 +95,12 @@ pub struct Conversation {
     pub turns: Vec<Turn>,
     pub permissions: Vec<Permission>,
     pub questions: Vec<Question>,
+    /// From which message on the person took back what was said. It comes back until something else is.
+    pub taken: Option<MessageId>,
+    /// The pull requests it is about.
+    pub pulls: Vec<LinkedPullRequest>,
+    /// The subagents it gave work to.
+    pub team: Option<Team>,
 }
 
 pub struct Message {
@@ -81,6 +108,8 @@ pub struct Message {
     pub parts: Vec<Part>,
     /// Another number at each change, never used before: what was laid out for an older one is laid out again.
     pub revision: u64,
+    /// The one of the last change that was not a word more: what was done in it is read again.
+    pub done: u64,
 }
 
 fn revision() -> u64 {
@@ -119,6 +148,11 @@ impl News {
             .or_else(|| read(told).map(|projects::Updated(project)| Self::Project(project)))
             .or_else(|| read(told).map(|gone: projects::Removed| Self::ProjectGone(gone.project_id)))
             .or_else(|| read(told).map(|accounts::Updated(account)| Self::Account(account)))
+            .or_else(|| read(told).map(Self::Stepped))
+            .or_else(|| read(told).map(|Truncated(at)| Self::Turned(at.thread_id)))
+            .or_else(|| read(told).map(|Restored(at)| Self::Turned(at.thread_id)))
+            .or_else(|| read(told).map(|changed: team::Changed| Self::Stirred(changed.thread_id)))
+            .or_else(|| read(told).map(|links: pulls::LinksChanged| Self::Pulls(links.thread_id, links.pull_requests)))
     }
 
     /// The same for an answer that is a record, which this build may be unable to read.
@@ -166,7 +200,7 @@ impl Store {
                 self.threads = threads;
                 self.sort();
             }
-            News::Thread(thread) | News::Created(thread, _) => {
+            News::Thread(thread) | News::Created(thread, _) | News::Forked(thread) => {
                 put(&mut self.threads, *thread, |thread| thread.id);
                 self.sort();
             }
@@ -179,20 +213,31 @@ impl Store {
                     thread.progress = Some(changed.progress);
                 }
             }
-            News::Opened(conversation) => self.open = Some(*conversation),
+            News::Opened(conversation) | News::TakenBack(conversation, _) | News::Again(conversation, _) => {
+                self.open = Some(*conversation);
+            }
             News::NotSent(_, _, reason) | News::Refused(reason) => self.problem = Some(reason),
-            News::Done => {}
+            // What a panel or a picture shows is kept there.
+            News::Done
+            | News::Stirred(_)
+            | News::Turned(_)
+            | News::Changed(..)
+            | News::Diff(..)
+            | News::Picture(..) => {}
             News::Older(..)
             | News::Message(_)
             | News::Delta(_)
             | News::Part(..)
-            | News::Tool(..)
             | News::MessageEnded(_)
             | News::Turn(_)
             | News::Asked(_)
             | News::Answered(_)
             | News::Requested(_)
-            | News::Resolved(_) => {
+            | News::Resolved(_)
+            | News::Pulls(..)
+            | News::Team(..)
+            | News::Worked(..)
+            | News::Stepped(_) => {
                 if let Some(open) = &mut self.open {
                     open.apply(news);
                 }
@@ -256,6 +301,9 @@ impl From<Snapshot> for Conversation {
             turns: shown.turns,
             permissions,
             questions,
+            taken: None,
+            pulls: Vec::new(),
+            team: None,
         }
     }
 }
@@ -266,11 +314,6 @@ impl Conversation {
         !self.permissions.is_empty() || !self.questions.is_empty()
     }
 
-    /// Whether an answer is coming right now.
-    pub fn speaks(&self) -> bool {
-        !self.waits() && self.messages.last().is_some_and(Message::streams)
-    }
-
     /// Events of another conversation come too: some go to everybody, and the last ones of the one just left.
     fn apply(&mut self, news: News) {
         match news {
@@ -279,34 +322,43 @@ impl Conversation {
                 (self.messages, self.before) = (older, before);
             }
             News::Message(message) if message.head.thread_id == self.thread => {
+                self.taken = None;
+                self.touch();
                 put(&mut self.messages, Message::from(*message), |message| message.head.id);
             }
             News::Delta(delta) if delta.thread_id == self.thread => {
                 self.change(delta.message_id, |message| match message.parts.get_mut(delta.part_index) {
-                    Some(Part::Text(part)) => part.text.push_str(&delta.text),
-                    Some(Part::Thinking(part)) => part.text.push_str(&delta.text),
-                    _ => {}
+                    Some(Part::Text(part)) => {
+                        part.text.push_str(&delta.text);
+                        false
+                    }
+                    Some(Part::Thinking(part)) => {
+                        part.text.push_str(&delta.text);
+                        true
+                    }
+                    _ => false,
                 });
             }
             News::Part(thread, message, index, part) if thread == self.thread => {
-                self.change(message, |message| match message.parts.get_mut(index) {
-                    Some(known) => *known = *part,
-                    None => message.parts.push(*part),
-                })
+                self.change(message, |message| {
+                    match message.parts.get_mut(index) {
+                        Some(known) => *known = *part,
+                        None => message.parts.push(*part),
+                    }
+                    true
+                });
             }
-            News::Tool(thread, message, whole) if thread == self.thread => self.change(message, |message| {
-                let id = |part: &Part| if let Part::Tool(call) = part { Some(call.tool_id.clone()) } else { None };
-                if let Some(known) = message.parts.iter_mut().find(|part| id(part) == id(&whole)) {
-                    *known = *whole;
-                }
-            }),
             News::MessageEnded(ended) if ended.thread_id == self.thread => {
-                self.change(ended.message_id, |message| message.head.state = ended.state);
+                self.change(ended.message_id, |message| {
+                    message.head.state = ended.state;
+                    false
+                });
             }
             News::Turn(turn) if turn.thread_id == self.thread => {
-                // Its last message shows how long it took.
-                let last = self.messages.iter_mut().rfind(|message| message.head.turn_id == turn.id);
-                last.into_iter().for_each(|message| message.revision = revision());
+                // Its messages show what is over with it, and the last one how long it took.
+                let now = revision();
+                let its = self.messages.iter_mut().filter(|message| message.head.turn_id == turn.id);
+                its.for_each(|message| (message.revision, message.done) = (now, now));
                 put(&mut self.turns, *turn, |turn| turn.id);
             }
             News::Asked(question) if question.thread_id == self.thread => {
@@ -317,16 +369,47 @@ impl Conversation {
                 put(&mut self.permissions, asked, |asked| asked.id);
             }
             News::Resolved(id) => self.permissions.retain(|asked| asked.id != id),
+            News::Team(thread, team) if thread == self.thread => {
+                let before = self.team.take();
+                self.team = Team::of(self, &team, before);
+            }
+            News::Worked(thread, works) if thread == self.thread => {
+                self.team.iter_mut().for_each(|team| team.read(works.clone()));
+            }
+            News::Stepped(step) => self.team.iter_mut().for_each(|team| team.step(step)),
+            News::Pulls(thread, pulls) if thread == self.thread => {
+                self.pulls = pulls;
+                self.touch();
+            }
             _ => {}
         }
     }
 
-    fn change(&mut self, id: MessageId, change: impl FnOnce(&mut Message)) {
+    /// Changes a message, and says whether more than its words did.
+    fn change(&mut self, id: MessageId, change: impl FnOnce(&mut Message) -> bool) {
         // The one that changes is nearly always the last.
         if let Some(message) = self.messages.iter_mut().rfind(|message| message.head.id == id) {
-            change(message);
+            let done = change(message);
             message.revision = revision();
+            if done {
+                message.done = message.revision;
+            }
         }
+    }
+
+    /// Lays its last message out again: that one shows what came of the turn.
+    fn touch(&mut self) {
+        self.messages.last_mut().into_iter().for_each(|message| message.revision = revision());
+    }
+
+    pub fn part(&self, message: MessageId, part: usize) -> Option<&Part> {
+        self.messages.iter().find(|known| known.head.id == message)?.parts.get(part)
+    }
+
+    /// What the person said to begin a turn.
+    pub fn prompt(&self, turn: TurnId) -> Option<MessageId> {
+        let said = |message: &&Message| message.head.turn_id == turn && message.head.role == Role::User;
+        self.messages.iter().find(said).map(|message| message.head.id)
     }
 
     pub fn running(&self) -> Option<&Turn> {
@@ -336,7 +419,8 @@ impl Conversation {
 
 impl From<messages::Message> for Message {
     fn from(message: messages::Message) -> Self {
-        Self { head: message.head, parts: readable(&message.parts), revision: revision() }
+        let revision = revision();
+        Self { head: message.head, parts: readable(&message.parts), revision, done: revision }
     }
 }
 
@@ -357,10 +441,7 @@ pub fn busy(thread: &Thread) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api::{
-        TurnId,
-        messages::{Role, Text},
-    };
+    use api::messages::Text;
 
     fn message(thread: ThreadId, state: MessageState, text: &str) -> messages::Message {
         let turn_id = TurnId::new();
@@ -378,7 +459,17 @@ mod tests {
     fn open(messages: Vec<Message>) -> (ThreadId, Store) {
         let thread = ThreadId::new();
         let (turns, permissions, questions) = (Vec::new(), Vec::new(), Vec::new());
-        let open = Conversation { thread, messages, before: None, turns, permissions, questions };
+        let open = Conversation {
+            thread,
+            messages,
+            before: None,
+            turns,
+            permissions,
+            questions,
+            taken: None,
+            pulls: Vec::new(),
+            team: None,
+        };
         (thread, Store { open: Some(open), ..Store::default() })
     }
 
@@ -407,7 +498,7 @@ mod tests {
         store.apply(News::Delta(elsewhere));
         assert_eq!(said(&store, 0), ["One two", "Three"]);
         assert!(store.open.as_ref().unwrap().messages[0].revision > before, "it is laid out again");
-        assert!(store.open.as_ref().unwrap().speaks());
+        assert!(store.open.as_ref().unwrap().messages[0].streams());
     }
 
     #[test]

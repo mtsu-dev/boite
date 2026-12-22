@@ -3,17 +3,19 @@
 
 use crate::{
     app::Order,
+    pictures::Picture,
     theme::{Face, RADIUS_MD, TEXT_META, Theme},
     words::Words,
 };
+use api::Time;
 use egui::{
-    Align2, Color32, Context, CornerRadius, CursorIcon, Galley, Id, Pos2, Rect, Response, Role, Sense, Stroke,
-    StrokeKind, Ui, Vec2, WidgetInfo, pos2,
+    Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Galley, Id, Painter, Pos2, Rect, Response, Role, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
     text_selection::LabelSelectionState,
     vec2,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Default)]
 pub struct Sheet {
@@ -45,6 +47,31 @@ enum Piece {
         look: Look,
         order: Order,
     },
+    /// Whole in its place, or all over it.
+    Picture {
+        rect: Rect,
+        picture: Picture,
+        corners: CornerRadius,
+        fills: bool,
+    },
+    /// How long something has gone on, up to this second, and an arc after it when it `turns`.
+    Clock {
+        anchor: Align2,
+        at: Pos2,
+        since: Time,
+        ink: Color32,
+        words: &'static Words,
+        turns: bool,
+    },
+    /// Something at work.
+    Spin {
+        at: Pos2,
+    },
+    /// What shows only while the pointer is over a place, or the keyboard in it.
+    Aside {
+        over: Rect,
+        sheet: Sheet,
+    },
 }
 
 /// How a thing that is pressed looks.
@@ -54,6 +81,8 @@ pub enum Look {
     Drawn,
     /// Nothing until the pointer is over it.
     Bare,
+    /// The same, and its name shows under the pointer: it has no words.
+    Icon,
     /// A link: only the pointer's shape tells.
     Link,
     Outline,
@@ -124,20 +153,76 @@ impl Sheet {
         rect.left()
     }
 
+    pub fn clock(&mut self, set: &Setter, anchor: Align2, at: Pos2, since: Time, turns: bool) {
+        self.pieces.push(Piece::Clock { anchor, at, since, ink: set.theme.muted, words: set.words, turns });
+        self.reach(at);
+    }
+
+    pub fn spin(&mut self, at: Pos2) {
+        self.pieces.push(Piece::Spin { at });
+        self.reach(at);
+    }
+
     /// Puts another sheet in this one.
     pub fn place(&mut self, sheet: &Self, by: Vec2) {
         self.pieces.extend(sheet.pieces.iter().cloned().map(|mut piece| {
             match &mut piece {
-                Piece::Fill { rect, .. } | Piece::Press { rect, .. } => *rect = rect.translate(by),
-                Piece::Text { at, .. } | Piece::Mark { at, .. } => *at += by,
+                Piece::Fill { rect, .. } | Piece::Press { rect, .. } | Piece::Picture { rect, .. } => {
+                    *rect = rect.translate(by)
+                }
+                Piece::Text { at, .. } | Piece::Mark { at, .. } | Piece::Clock { at, .. } | Piece::Spin { at } => {
+                    *at += by
+                }
+                Piece::Aside { over, sheet } => {
+                    let mut moved = Self::default();
+                    moved.place(sheet, by);
+                    (*over, *sheet) = (over.translate(by), moved);
+                }
             }
             piece
         }));
         self.reach((by + sheet.size).to_pos2());
     }
 
+    /// Another sheet that shows while the pointer is over a place of this one. Its own room is always kept.
+    pub fn aside(&mut self, over: Rect, sheet: Self) {
+        self.reach(sheet.size.to_pos2());
+        self.pieces.push(Piece::Aside { over, sheet });
+    }
+
+    pub fn picture(&mut self, rect: Rect, picture: Picture, corners: impl Into<CornerRadius>, fills: bool) {
+        self.pieces.push(Piece::Picture { rect, picture, corners: corners.into(), fills });
+        self.reach(rect.max);
+    }
+
+    /// A small button that is an icon, around there.
+    pub fn tool(&mut self, set: &Setter, center: Pos2, icon: char, name: &str, order: Order) {
+        self.press(Rect::from_center_size(center, vec2(28.0, 24.0)), name, Look::Icon, order);
+        self.mark(Align2::CENTER_CENTER, center, set.icon(icon, 14.0, set.theme.suggestion));
+    }
+
     fn reach(&mut self, to: Pos2) {
         self.size = self.size.max(to.to_vec2());
+    }
+
+    /// Draws it for who only looks.
+    pub fn paint(&self, painter: &Painter, origin: Pos2) {
+        let by = origin.to_vec2();
+        for piece in &self.pieces {
+            match piece {
+                Piece::Fill { rect, corners, fill, edge } => {
+                    painter.rect(rect.translate(by), *corners, *fill, Theme::hairline(*edge), StrokeKind::Inside);
+                }
+                Piece::Mark { at, galley } | Piece::Text { at, galley } => {
+                    painter.galley(*at + by, galley.clone(), Color32::PLACEHOLDER);
+                }
+                Piece::Press { .. }
+                | Piece::Aside { .. }
+                | Piece::Picture { .. }
+                | Piece::Clock { .. }
+                | Piece::Spin { .. } => {}
+            }
+        }
     }
 
     /// Draws it, and says what was pressed.
@@ -173,10 +258,45 @@ impl Sheet {
                     if pressed.clicked() {
                         orders.push(order.clone());
                     }
+                    if *look == Look::Icon {
+                        pressed.on_hover_text(name);
+                    }
+                }
+                Piece::Picture { rect, picture, corners, fills } => {
+                    if picture.paint(ui, rect.translate(by), *corners, *fills) {
+                        orders.push(Order::Fetch(*picture));
+                    }
+                }
+                Piece::Clock { anchor, at, since, ink, words, turns } => {
+                    let gone = (Time::now().0 - since.0).max(0);
+                    let said = words.lasted(gone as f32 / 1000.0);
+                    let said = ui.painter().text(*at + by, *anchor, said, FontId::proportional(TEXT_META), *ink);
+                    if *turns {
+                        spinner(ui, said.right_center() + vec2(14.0, 0.0), 5.0, theme.accent);
+                    }
+                    ui.ctx().request_repaint_after(Duration::from_millis(1000 - gone as u64 % 1000));
+                }
+                Piece::Spin { at } => spinner(ui, *at + by, 5.0, theme.accent),
+                Piece::Aside { over, sheet } => {
+                    let id = id.with(number);
+                    let held = ui.memory(egui::Memory::focused);
+                    let held = held.is_some_and(|held| (0..sheet.pieces.len()).any(|number| id.with(number) == held));
+                    let mut aside = part(ui, id.with("aside"), ui.clip_rect());
+                    if !held && !ui.rect_contains_pointer(over.translate(by)) {
+                        aside.set_opacity(0.0);
+                    }
+                    sheet.draw(&aside, id, origin, orders);
                 }
             }
         }
     }
+}
+
+/// A place of the same layer that is hidden or cut apart from the rest.
+pub fn part(ui: &Ui, id: Id, shown: Rect) -> Ui {
+    let mut part = Ui::new(ui.ctx().clone(), id, UiBuilder::new().layer_id(ui.layer_id()).max_rect(shown));
+    part.set_clip_rect(ui.clip_rect().intersect(shown));
+    part
 }
 
 /// The ground of something that is pressed, with its name for who cannot see it.
@@ -188,7 +308,7 @@ pub fn press(ui: &Ui, id: Id, rect: Rect, name: &str, look: Look, theme: &Theme)
     });
     let corners = CornerRadius::same(RADIUS_MD);
     match look {
-        Look::Link | Look::Bare | Look::Drawn => {}
+        Look::Link | Look::Bare | Look::Icon | Look::Drawn => {}
         Look::Outline => {
             ui.painter().rect(rect, corners, theme.surface_2, Theme::hairline(theme.edge), StrokeKind::Inside);
         }
