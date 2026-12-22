@@ -1,6 +1,9 @@
 //! Folders: what is in them, what changed, and the ones conversations get for themselves.
 
-use crate::core::{Core, Folder, record};
+use crate::{
+    attachments::emptied,
+    core::{Core, Folder, record},
+};
 use api::{
     Method, Problem, ThreadId, TurnId, accounts,
     branches::{self, FilesStatus},
@@ -316,6 +319,30 @@ async fn files_go_back_and_forth_with_the_messages() {
 }
 
 #[tokio::test]
+async fn a_folder_outside_git_goes_back_too() {
+    let folder = Folder::new();
+    let (path, copies) = (folder.path().join("project"), folder.data().join("copies"));
+    let mut core = Core::start(&folder).await;
+    let id = core.thread(&folder).await.id;
+    write(&path, "letter.txt", "mine\r\n");
+    work(&mut core, id, || write(&path, "letter.txt", "by the agent")).await;
+    let prompt = core.said_by(Role::User, id).await[0];
+    let back = core.rewind(id, prompt).await.files.unwrap();
+    let letter = fs::read_to_string(path.join("letter.txt")).unwrap();
+    assert_eq!((back.status, back.count, &*letter), (FilesStatus::Restored, 1, "mine\r\n"), "{:?}", back.reason);
+    assert!(!path.join(".git").exists());
+    assert_eq!(fs::read_dir(&copies).unwrap().count(), 1);
+
+    // The copies go with the last conversation that needed them.
+    ask::<threads::Remove>(&core, json!({ "threadId": id })).await;
+    core.stop().await;
+    folder.journal().execute_batch("UPDATE trash SET at = 0; UPDATE timers SET at = 0").unwrap();
+    let core = Core::start(&folder).await;
+    emptied(&copies).await;
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn a_fork_has_a_worktree_that_starts_where_its_source_is() {
     let folder = Folder::new();
     let path = repository(&folder);
@@ -357,6 +384,13 @@ async fn an_agent_that_is_ready_still_waits_for_the_copy_of_the_files() {
     let turn = core.finished(turn.id).await;
     let took = turn.finished_at.unwrap().0 - turn.started_at.unwrap().0;
     assert!(took >= 700, "it was given its prompt after {took} ms at most");
+
+    // Whoever goes back at once waits for the copy too.
+    work(&mut core, thread.id, || write(&path, "a.slow", "by the agent")).await;
+    let prompt = core.said_by(Role::User, thread.id).await[2];
+    let back = core.rewind(thread.id, prompt).await.files.unwrap();
+    assert_eq!((back.status, back.count), (FilesStatus::Restored, 1), "{:?}", back.reason);
+    assert_eq!(fs::read_to_string(path.join("a.slow")).unwrap(), "text");
     core.stop().await;
 }
 

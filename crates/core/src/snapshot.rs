@@ -1,16 +1,19 @@
 //! The files of a repository at some moment, as a tree in its own object store.
 //!
 //! The person's index, branches and stash are never touched. The index here is one of ours, beside theirs: it starts as
-//! a copy, so that only what changed is ever read.
+//! a copy, so that only what changed is ever read. A folder in no repository has one that is ours altogether, and that
+//! nobody sees there.
 
 use crate::{
     error::{Result, refuse},
     git::{Git, records},
+    token,
 };
 use api::ThreadId;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
+    env,
     io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
@@ -63,33 +66,52 @@ pub struct Undo {
 /// A repository, with an index of ours.
 pub struct Repository {
     pub root: PathBuf,
+    /// Where git keeps what it knows of it.
+    pub store: PathBuf,
     git: Git,
-    lock: PathBuf,
+    /// Whether nobody else uses it, so nobody else cleans it.
+    ours: bool,
 }
 
 /// All but [`open`](Self::open) is for who has the repository [to itself](crate::App::repositories).
 impl Repository {
     pub async fn open(cwd: &Path) -> Result<Self> {
         let git = Git::at(cwd);
-        let (root, folder) =
+        let (root, store) =
             try_join!(git.line(["rev-parse", "--show-toplevel"]), git.line(["rev-parse", "--absolute-git-dir"]))?;
-        let ours = Path::new(&folder).join("boite");
-        let index = ours.join("index");
-        if !fs::try_exists(&index).await? {
-            fs::create_dir_all(&ours).await?;
-            // One without any commit or file has none.
-            let _ = fs::copy(Path::new(&folder).join("index"), &index).await;
+        Self::with_index(Git::at(&root), root.into(), store.into(), false).await
+    }
+
+    /// One of ours, kept in `copies`, for a folder that is in none.
+    pub async fn own(folder: &Path, copies: &Path) -> Result<Self> {
+        if folder.parent().is_none() || env::home_dir().is_none_or(|home| home.starts_with(folder)) {
+            refuse!("{} holds too much to keep a copy.", folder.display());
         }
-        Ok(Self {
-            git: Git::at(&root).with_index(index).within(PATIENCE),
-            root: root.into(),
-            lock: ours.join("index.lock"),
-        })
+        let store = copies.join(token::hash(&*folder.to_string_lossy()));
+        let git = Git::at(folder).with_store(store.clone());
+        if !fs::try_exists(store.join("HEAD")).await? {
+            drop_store(&store).await;
+            fs::create_dir_all(&store).await?;
+            git.run(["init", "--quiet", "--template="]).await?;
+            // Every file comes back as it was, whatever the person has git do to line endings.
+            git.run(["config", "core.autocrlf", "false"]).await?;
+        }
+        Self::with_index(git, folder.into(), store, true).await
+    }
+
+    async fn with_index(git: Git, root: PathBuf, store: PathBuf, ours: bool) -> Result<Self> {
+        let index = store.join("boite").join("index");
+        if !fs::try_exists(&index).await? {
+            fs::create_dir_all(store.join("boite")).await?;
+            // One without any commit or file has none.
+            let _ = fs::copy(store.join("index"), &index).await;
+        }
+        Ok(Self { git: git.with_index(index).within(PATIENCE), root, store, ours })
     }
 
     pub async fn snapshot(&self) -> Result<Snapshot> {
         // Left by a git that was killed.
-        let _ = fs::remove_file(&self.lock).await;
+        let _ = fs::remove_file(self.store.join("boite").join("index.lock")).await;
         let changed = ["ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z"];
         let (changed, head) =
             try_join!(self.git.run(changed), self.git.ask(["rev-parse", "--verify", "--quiet", "HEAD"]))?;
@@ -123,7 +145,11 @@ impl Repository {
             trees.iter().enumerate().map(|(place, tree)| format!("040000 tree {tree}\t{place:04}\0")).collect();
         let all = self.git.feed(["mktree", "-z"], entries.as_bytes()).await?;
         let all = String::from_utf8_lossy(&all);
-        self.git.run(["update-ref", &held(thread), all.trim()]).await.map(drop)
+        self.git.run(["update-ref", &held(thread), all.trim()]).await?;
+        if self.ours {
+            self.git.run(["gc", "--auto", "--quiet"]).await?;
+        }
+        Ok(())
     }
 
     pub async fn changes(&self, from: &str, to: &str) -> Result<Vec<Change>> {
@@ -210,6 +236,12 @@ impl Repository {
         let mut steps = log.lines().filter_map(|line| line.split_once(' ')).skip_while(|(commit, _)| commit != to);
         Ok(!steps.by_ref().take_while(|(commit, _)| commit != from).all(|(_, what)| what.starts_with("commit")))
     }
+}
+
+/// Removes a repository of ours. One that is half gone has no `HEAD`, and is made anew.
+pub async fn drop_store(store: &Path) {
+    let _ = fs::remove_file(store.join("HEAD")).await;
+    let _ = fs::remove_dir_all(store).await;
 }
 
 /// The ref that keeps the trees of a conversation.

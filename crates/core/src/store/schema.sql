@@ -197,9 +197,11 @@ CREATE VIEW ready AS
 CREATE TABLE checkpoints (
   id     TEXT PRIMARY KEY,
   data   TEXT NOT NULL,
-  thread TEXT AS (data ->> 'thread')
+  thread TEXT AS (data ->> 'thread'),
+  store  TEXT AS (data ->> 'store')
 );
 CREATE INDEX checkpoints_thread ON checkpoints (thread);
+CREATE INDEX checkpoints_store ON checkpoints (store);
 
 -- What waits for a person.
 CREATE TABLE permissions (

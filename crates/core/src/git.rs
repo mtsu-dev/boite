@@ -32,6 +32,8 @@ const LIMIT: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 pub struct Git {
     cwd: PathBuf,
+    /// Where the repository is, when git would not find it from the folder.
+    store: Option<PathBuf>,
     /// An index of ours, for what must not touch the person's.
     index: Option<PathBuf>,
     limit: Duration,
@@ -39,7 +41,11 @@ pub struct Git {
 
 impl Git {
     pub fn at(cwd: impl Into<PathBuf>) -> Self {
-        Self { cwd: cwd.into(), index: None, limit: LIMIT }
+        Self { cwd: cwd.into(), store: None, index: None, limit: LIMIT }
+    }
+
+    pub fn with_store(self, store: PathBuf) -> Self {
+        Self { store: Some(store), ..self }
     }
 
     pub fn with_index(self, index: PathBuf) -> Self {
@@ -65,6 +71,9 @@ impl Git {
         // A core started by a hook or a script of the person would work in that repository instead.
         for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_ASKPASS", "SSH_ASKPASS"] {
             command.env_remove(name);
+        }
+        if let Some(store) = &self.store {
+            command.env("GIT_DIR", store).env("GIT_WORK_TREE", &self.cwd);
         }
         if let Some(index) = &self.index {
             command.env("GIT_INDEX_FILE", index);

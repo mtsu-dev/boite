@@ -38,7 +38,7 @@ fn inside(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Nobody is told when the core clears a folder.
-async fn emptied(folder: &Path) {
+pub async fn emptied(folder: &Path) {
     let empty = async {
         while !inside(folder).is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;

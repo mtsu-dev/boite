@@ -66,7 +66,7 @@ pub async fn rewind(ctx: Ctx, asked: RewindParams) -> Result<Rewound> {
         let whole = view.all(sql, (thread.id, seq), |row| row.get::<_, TurnId>(0))?;
         Ok((thread, whole))
     })?;
-    let (files, undo) = checkpoints::rewind(ctx.app, &thread.cwd, &turns).await;
+    let (files, undo) = checkpoints::rewind(ctx.app, &thread, &turns).await;
     let cut = ctx.app.write_for(ctx.caller, Some(ctx.client), |tx| cut(tx, asked, files, undo.as_ref()));
     if let (Err(_), Some(undo)) = (&cut, &undo) {
         back(ctx, undo).await;
@@ -330,6 +330,6 @@ fn checkpoint(tx: &Tx, thread: &Thread, seq: i64) -> Result<Option<(String, Stri
     let Turn { execution, checkpoint, .. } = tx.get::<Turn>(turn)?;
     let same = execution.provider_id == thread.provider_id && execution.account_id == thread.account_id;
     let goes_back = tx.app.providers.get(&thread.provider_id)?.protocol.is_some_and(Protocol::goes_back);
-    let checkpoint = checkpoint.filter(|_| same && goes_back && !goes_on);
+    let checkpoint = checkpoint.filter(|_| same && goes_back && !goes_on && !thread.is_private());
     Ok(checkpoint.map(|Checkpoint { session_id, entry }| (session_id, entry)))
 }

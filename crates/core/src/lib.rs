@@ -118,6 +118,8 @@ pub struct App {
     pulls: pulls::Kept,
     /// Whoever writes to a repository takes its turn.
     repositories: Turnstile,
+    /// Folders that hold too much to [copy](checkpoints) before every prompt.
+    heavy: Mutex<HashSet<PathBuf>>,
     asides: Mutex<aside::Asides>,
     /// The conversations whose [name](titles) is being written.
     naming: Mutex<HashSet<ThreadId>>,
@@ -160,6 +162,7 @@ impl App {
             names: Shared::default(),
             pulls: pulls::Kept::default(),
             repositories: Turnstile::default(),
+            heavy: Mutex::default(),
             asides: Mutex::default(),
             naming: Mutex::default(),
             timers: Notify::new(),

@@ -3,20 +3,22 @@
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    git::{Git, OUTSIDE},
-    snapshot::{Change, PATIENCE, Repository, Snapshot, Undo, held},
+    git::Git,
+    snapshot::{Change, PATIENCE, Repository, Snapshot, Undo, drop_store, held},
     store::{Row, Tx},
 };
 use api::{
-    Problem, ThreadId, TurnId,
+    Problem, ThreadId, Time, TurnId,
     branches::{Files, FilesStatus},
     threads::Thread,
+    turns::Turn,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use tokio::{fs, time::timeout};
 
@@ -24,13 +26,16 @@ use tokio::{fs, time::timeout};
 const KEPT: usize = 50;
 /// How a client knows that files stayed as they are because somebody else changes them.
 const BUSY: &str = "busy";
+/// A copy that takes longer than this and comes to nothing is not tried again before every prompt.
+const TEDIOUS: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Checkpoint {
     turn: TurnId,
     thread: ThreadId,
-    /// The top of the repository.
+    /// The top of the repository, and where git keeps the trees.
     root: PathBuf,
+    store: PathBuf,
     before: Snapshot,
     after: Option<Snapshot>,
 }
@@ -45,35 +50,56 @@ impl Row for Checkpoint {
     }
 }
 
-/// Notes the files a turn starts from. Outside a repository there is nothing to do.
+fn copies(app: &App) -> PathBuf {
+    app.dir.join("copies")
+}
+
+/// The repository of a folder. One that is in none has one of ours.
+async fn repository(app: &App, folder: &Path) -> Result<Repository> {
+    match Repository::open(folder).await {
+        Err(Error::Because(..)) => Repository::own(folder, &copies(app)).await,
+        found => found,
+    }
+}
+
+/// Notes the files a turn starts from. Of an incognito conversation there is nothing to keep.
 pub async fn before(app: &'static App, thread: &Thread, turn: TurnId) {
+    let (cwd, started) = (Path::new(&thread.cwd), Instant::now());
+    if thread.is_private() || app.heavy.lock().contains(cwd) {
+        return;
+    }
     let noted = async {
-        let repository = Repository::open(Path::new(&thread.cwd)).await?;
+        let repository = repository(app, cwd).await?;
         let _alone = app.repositories.lock(repository.root.clone()).await;
         let before = repository.snapshot().await?;
-        let (thread, root) = (thread.id, repository.root);
+        let (thread, Repository { root, store, .. }) = (thread.id, repository);
         app.write(|tx| {
             // One that ended a moment ago ended with these files.
             for mut last in tx.rows::<Checkpoint>("WHERE thread = ?1 AND data ->> 'after' IS NULL", [thread])? {
-                if last.root == root {
+                if last.store == store {
                     last.after = Some(before.clone());
                     tx.put(&last)?;
                 }
             }
-            tx.put(&Checkpoint { turn, thread, root, before, after: None })
+            tx.put(&Checkpoint { turn, thread, root, store, before, after: None })
         })
     };
-    report(timeout(PATIENCE, noted).await.unwrap_or_else(|late| Err(late.into())));
+    let noted = timeout(PATIENCE, noted).await.unwrap_or_else(|late| Err(late.into()));
+    if noted.is_err() && started.elapsed() > TEDIOUS {
+        app.heavy.lock().insert(cwd.into());
+    }
+    report(noted);
 }
 
 /// Notes the files a turn ends with.
 pub async fn after(app: &'static App, turn: TurnId) {
     let noted = async {
-        let Some(checkpoint) = app.read(|view| view.find::<Checkpoint>(turn))? else { return Ok(()) };
+        let noted = app.read(|view| view.find::<Checkpoint>(turn))?;
+        let Some(checkpoint) = noted.filter(|noted| noted.after.is_none()) else { return Ok(()) };
         if !fs::try_exists(&checkpoint.root).await? {
             return Ok(());
         }
-        let repository = Repository::open(&checkpoint.root).await?;
+        let repository = repository(app, &checkpoint.root).await?;
         let _alone = app.repositories.lock(repository.root.clone()).await;
         let after = repository.snapshot().await?;
         let kept = app.write(|tx| {
@@ -87,7 +113,7 @@ pub async fn after(app: &'static App, turn: TurnId) {
             tx.rows::<Checkpoint>("WHERE thread = ?1 ORDER BY rowid", [checkpoint.thread])
         })?;
         let mut trees = vec![];
-        for Checkpoint { before, after, .. } in kept.into_iter().filter(|kept| kept.root == repository.root) {
+        for Checkpoint { before, after, .. } in kept.into_iter().filter(|kept| kept.store == repository.store) {
             trees.extend([Some(before), after].into_iter().flatten().map(|snapshot| snapshot.tree));
         }
         repository.hold(checkpoint.thread, &trees).await
@@ -95,11 +121,9 @@ pub async fn after(app: &'static App, turn: TurnId) {
     report(noted.await);
 }
 
-/// A turn goes on without its checkpoint. A folder in no repository is no news.
+/// A turn goes on without its checkpoint.
 fn report(noted: Result<()>) {
-    if let Err(error) = noted
-        && !matches!(error, Error::Because(..))
-    {
+    if let Err(error) = noted {
         log!("checkpoint: {error:?}");
     }
 }
@@ -107,15 +131,22 @@ fn report(noted: Result<()>) {
 /// The conversation goes from the trash, and its trees with it.
 pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     // The project has the refs of all its worktrees, and is there when they are not.
-    let sql = "SELECT data ->> 'root' FROM checkpoints WHERE thread = ?1
+    let sql = "SELECT store FROM checkpoints WHERE thread = ?1
                UNION SELECT projects.data ->> 'path' FROM trash JOIN projects ON projects.id = trash.data ->> 'projectId'
                       WHERE trash.id = ?1";
-    let roots = tx.all(sql, [thread], |row| row.get::<_, String>(0))?;
+    let stores = tx.all(sql, [thread], |row| row.get::<_, String>(0))?;
     tx.execute("DELETE FROM checkpoints WHERE thread = ?1", [thread])?;
-    tx.then(move |_| {
+    tx.then(move |app| {
         tokio::spawn(async move {
-            for root in roots {
-                let _ = Git::at(root).run(["update-ref", "-d", &held(thread)]).await;
+            for store in stores {
+                let _ = Git::at(store).run(["update-ref", "-d", &held(thread)]).await;
+            }
+            let Ok(mut ours) = fs::read_dir(copies(app)).await else { return };
+            while let Ok(Some(store)) = ours.next_entry().await.map(|entry| entry.map(|entry| entry.path())) {
+                let used = "SELECT id FROM checkpoints WHERE store = ?1 LIMIT 1";
+                if let Ok(None::<String>) = app.read(|view| view.one(used, [store.to_string_lossy()])) {
+                    drop_store(&store).await;
+                }
             }
         });
     });
@@ -123,17 +154,18 @@ pub fn forget(tx: &mut Tx, thread: ThreadId) -> Result<()> {
 }
 
 /// Puts the files that some turns of a conversation changed, the oldest first, back as they were before them. Says what
-/// became of them, nothing outside a repository, and how to undo it.
-pub async fn rewind(app: &'static App, cwd: &str, turns: &[TurnId]) -> (Option<Files>, Option<Undo>) {
-    match take_back(app, Path::new(cwd), turns).await {
+/// became of them, nothing in an incognito one, and how to undo it.
+pub async fn rewind(app: &'static App, thread: &Thread, turns: &[TurnId]) -> (Option<Files>, Option<Undo>) {
+    if thread.is_private() {
+        return (None, None);
+    }
+    match take_back(app, Path::new(&thread.cwd), turns).await {
         Ok(None) => (Some(Files::default()), None),
         Ok(Some(undo)) => (Some(restored(&undo)), Some(undo)),
         Err(error) => {
             let Problem { message, data, .. } = error.problem();
-            let why = data.as_ref().and_then(|data| data["reason"].as_str());
-            let busy = (why == Some(BUSY)).then_some(true);
-            let left = Files { status: FilesStatus::Unavailable, count: 0, reason: Some(message), busy };
-            ((why != Some(OUTSIDE)).then_some(left), None)
+            let busy = data.is_some_and(|data| data["reason"] == BUSY).then_some(true);
+            (Some(Files { status: FilesStatus::Unavailable, count: 0, reason: Some(message), busy }), None)
         }
     }
 }
@@ -143,7 +175,14 @@ pub fn restored(undo: &Undo) -> Files {
 }
 
 async fn take_back(app: &'static App, cwd: &Path, turns: &[TurnId]) -> Result<Option<Undo>> {
-    let repository = Repository::open(cwd).await?;
+    let repository = repository(app, cwd).await?;
+    // One that ended this very moment is still being noted. Later, what changed since would be taken for its work.
+    if let Some(last) = turns.last()
+        && let Some(ended) = app.read(|view| view.find::<Turn>(*last))?.and_then(|turn| turn.finished_at)
+        && Time::now().0 - ended.0 < PATIENCE.as_millis() as i64
+    {
+        after(app, *last).await;
+    }
     // Whatever begins to work here from now on waits for its own copy, so for this.
     let _alone = app.repositories.lock(repository.root.clone()).await;
     let (busy, noted) = app.read(|view| {
@@ -166,10 +205,10 @@ async fn taken_back(repository: &Repository, noted: &[Checkpoint]) -> Result<Opt
     // By file: what it was before the first turn that changed it, and after the last.
     let mut files = BTreeMap::new();
     let mut last = None;
-    for Checkpoint { root, before, after, .. } in noted {
-        let Some(after) = after else { refuse!("The files of the last turn are still being noted.") };
-        if *root != repository.root {
-            refuse!("The conversation has moved to another folder since.");
+    for Checkpoint { store, before, after, .. } in noted {
+        let Some(after) = after else { refuse!("Nobody noted the files the last turn ended with.") };
+        if *store != repository.store {
+            refuse!("The conversation has moved since, or its folder is a repository now.");
         }
         let mut large = before.large.keys().chain(after.large.keys());
         if let Some(large) = large.find(|name| before.large.get(*name) != after.large.get(*name)) {
@@ -194,7 +233,7 @@ async fn taken_back(repository: &Repository, noted: &[Checkpoint]) -> Result<Opt
 
 /// Puts back what a rewind changed, or the other way round, unless the files changed since.
 pub async fn undo(app: &'static App, undo: &Undo) -> Result<Undo> {
-    let repository = Repository::open(&undo.root).await?;
+    let repository = repository(app, &undo.root).await?;
     let _alone = app.repositories.lock(repository.root.clone()).await;
     repository.undo(undo).await
 }
@@ -236,7 +275,8 @@ mod tests {
         let (thread, mut noted) = (ThreadId::new(), vec![]);
         let mut note = |before: &Snapshot, after: &Snapshot| {
             let (before, after) = (before.clone(), Some(after.clone()));
-            noted.push(Checkpoint { turn: TurnId::new(), thread, root: folder.clone(), before, after });
+            let (root, store) = (folder.clone(), repository.store.clone());
+            noted.push(Checkpoint { turn: TurnId::new(), thread, root, store, before, after });
         };
         let zero = repository.snapshot().await.unwrap();
         write("edited.txt", "the agent's");

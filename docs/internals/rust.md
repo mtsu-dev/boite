@@ -172,6 +172,10 @@ is: that is how its end is matched to the goal it was for.
 
 An incognito conversation is erased, with its folder in `<data>/incognito`, when
 it is archived or deleted and when a core starts or ends (`incognito.rs`).
+Claude Code and Codex are started so that they write nothing of it either. Only
+their process knows it then: it stays an hour for the next prompt, and another
+one is told what was said. The other agents keep what they always keep.
+
 ## What is not sent yet
 
 What a person writes is a row of `drafts`: the box of a conversation, or a
@@ -194,6 +198,8 @@ merges.
 - A checkpoint is two trees in the repository's own object store, made with an
   index of ours in `<git dir>/boite`. The person's index, branches and stash are
   never touched. `refs/boite/turns/<conversation>` keeps the trees from `gc`.
+  A folder in no repository has one of ours, in `<data>/copies`, which goes with
+  the last conversation that used it.
 - The first command of a turn is `held` in the mailbox until its folder is there
   (`worktrees::ready`) and its checkpoint is made (`checkpoints::before`). A core
   that ends meanwhile starts both again.

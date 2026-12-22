@@ -196,7 +196,7 @@ async fn an_edit_shows_its_diff_and_a_refused_call_does_not_run() {
     core.stop().await;
 }
 
-/// The processes of the agent this test started so far.
+/// The processes of the agent this test started so far, those it starts for a moment included.
 fn processes(scene: &Scene) -> Vec<PathBuf> {
     let folder = scene.folder.path().join("project");
     let every = fs::read_dir("/proc").unwrap().flatten().map(|entry| entry.path());
@@ -218,7 +218,8 @@ async fn stops(program: &str) {
     let turn = core.prompt(thread, "more").await;
     assert_eq!(core.finished(turn.id).await.status, TurnStatus::Done);
     assert_eq!(core.last_words(thread).await, "again");
-    assert!(!before.is_empty() && processes(&scene) == before, "the same process answered");
+    let after = processes(&scene);
+    assert!(before.iter().any(|process| after.contains(process)), "the same process answered");
     core.stop().await;
 }
 
