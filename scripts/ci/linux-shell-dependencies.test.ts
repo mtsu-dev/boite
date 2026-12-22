@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,7 +39,7 @@ test('both Linux apt steps install through the Ubuntu-only script', () => {
   expect(x11).not.toContain('apt-get');
 });
 
-function fixture(format: 'list' | 'sources', failure?: 'unavailable' | 'signature' | 'unresolvable') {
+function fixture(format: 'list' | 'sources', failure?: 'unavailable' | 'signature' | 'unresolvable' | 'stalled' | 'stalled packages') {
   const packages = desktopPackages(format === 'sources');
   const root = mkdtempSync(join(tmpdir(), 'boite-linux-apt-'));
   const command = (args: string[]) => {
@@ -71,7 +71,8 @@ function fixture(format: 'list' | 'sources', failure?: 'unavailable' | 'signatur
     }
     if (failure === 'signature') writeFileSync(release, readFileSync(release, 'utf8').replace('Origin: Ubuntu', 'Origin: changed'));
     // The image's mirror during an outage: the apt-get wrapper below answers for it.
-    const uri = failure === 'unresolvable' ? 'http://boite-fixture.invalid/ubuntu'
+    const stalled = failure?.startsWith('stalled');
+    const uri = failure === 'unresolvable' || stalled ? 'http://boite-fixture.invalid/ubuntu'
       : `file:${failure === 'unavailable' ? `${root}/missing-ubuntu` : repo}`;
     writeFileSync(`${root}/os-release`, 'VERSION_CODENAME=stable\n');
     const ubuntu = format === 'list' ? `${sources}/sources.list` : `${sources}/sources.list.d/ubuntu.sources`;
@@ -84,31 +85,46 @@ function fixture(format: 'list' | 'sources', failure?: 'unavailable' | 'signatur
     const config = `${root}/apt.conf`;
     writeFileSync(config, `Dir::Etc::sourcelist "${sources}/sources.list";\nDir::Etc::sourceparts "${sources}/sources.list.d";\nDir::Etc::parts "${root}/config-parts";\nDir::Etc::main "-";\nDir::State::lists "${root}/lists";\nDir::State::status "${root}/status";\nDir::Cache::archives "${root}/archives";\nDir::Cache::pkgcache "${root}/pkgcache.bin";\nDir::Cache::srcpkgcache "${root}/srcpkgcache.bin";\nDir::Log "${root}";\nDir::Etc::trusted "${root}/trusted.gpg";\nDir::Etc::trustedparts "${root}/trusted.gpg.d";\nAPT::Architecture "amd64";\nAcquire::Languages "none";\n`);
     // Execute the desktop step's script and packages verbatim except its machine paths,
-    // its fallback mirrors and components, and its privilege boundary. Only installation
-    // and the unresolvable mirrors' DNS answer are simulated; index acquisition and
-    // signatures use real APT. During the outage the first fallback mirror does not
-    // resolve either, as archive.ubuntu.com did not on 2026-11-11.
+    // its fallback mirrors and components, its time limit and its privilege boundary. Only
+    // installation, the unresolvable mirrors' DNS answer and the stalled mirror's silence
+    // are simulated; index acquisition and signatures use real APT. During the outage the
+    // first fallback mirror does not resolve either, as archive.ubuntu.com did not on 2026-11-11.
+    const bin = `${root}/bin`;
+    mkdirSync(bin);
+    const executable = (name: string, body: string) => { writeFileSync(`${bin}/${name}`, `#!/usr/bin/env bash\n${body}`); chmodSync(`${bin}/${name}`, 0o755); };
+    executable('sudo', 'exec "$@"\n');
+    executable('apt-get', `real=${Bun.which('apt-get')}
+command= list= download=
+for arg in "$@"; do
+  case "$arg" in
+    update|install) command=$arg ;;
+    --download-only) download=1 ;;
+    Dir::Etc::sourcelist=*) list=\${arg#*=} ;;
+  esac
+done
+if [ -n "$list" ] && grep -q boite-fixture.invalid "$list"; then
+  case "${failure}" in
+    stalled) echo "stalled on $command"; exec sleep 60 ;;
+    'stalled packages') [ "$command" = update ] && exit; echo "stalled on $command"; exec sleep 60 ;;
+  esac
+  echo "Err:1 http://boite-fixture.invalid/ubuntu stable InRelease"
+  echo "  Temporary failure resolving 'boite-fixture.invalid'"
+  exit 100
+fi
+if [ "$command" = install ]; then
+  if [ -n "$download" ]; then echo "downloaded from $list"; exit; fi
+  exec "$real" --simulate "$@"
+fi
+exec "$real" "$@"
+`);
     let mirror = 0;
-    const run = `sudo() { "$@"; }
-apt-get() {
-  local arg list=
-  for arg in "$@"; do
-    if [ "$arg" = install ]; then command apt-get --simulate "$@"; return; fi
-    case "$arg" in Dir::Etc::sourcelist=*) list=\${arg#*=} ;; esac
-  done
-  if [ -n "$list" ] && grep -q boite-fixture.invalid "$list"; then
-    echo "Err:1 http://boite-fixture.invalid/ubuntu stable InRelease"
-    echo "  Temporary failure resolving 'boite-fixture.invalid'"
-    return 100
-  fi
-  command apt-get "$@"
-}
-set -- ${packages.join(' ')}
+    const run = `set -- ${packages.join(' ')}
 ${script.replaceAll('/etc/apt', sources).replaceAll('/etc/os-release', `${root}/os-release`)
+    .replace(/^limit=\d+$/m, line => stalled ? 'limit=2' : line)
     .replace(/https?:\/\/[a-z.]+\/ubuntu(?:-ports)?/g, () => failure === 'unresolvable' && mirror++ % 3 === 0 ? 'http://boite-fixture.invalid/ubuntu' : `file:${repo}`)
     .replace("components='main restricted universe multiverse'", "components='main'")}`;
     const result = Bun.spawnSync(['bash', '-c', run], {
-      env: { ...process.env, APT_CONFIG: config }, stdout: 'pipe', stderr: 'pipe',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, APT_CONFIG: config }, stdout: 'pipe', stderr: 'pipe', timeout: 30_000,
     });
     return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString(), packages };
   } finally {
@@ -132,6 +148,8 @@ test.skipIf(!available)('Linux shell dependency setup still fails on unavailable
     expect(result.code).not.toBe(0);
     expect(result.output).toContain(failure === 'unavailable' ? 'missing-ubuntu' : 'BADSIG');
     expect(result.output).not.toContain('Inst ');
+    // Only the fallback mirrors' list reads this suite: the script stopped at the image's mirror.
+    expect(result.output).not.toContain('stable-updates');
   }
 });
 
@@ -143,3 +161,14 @@ test.skipIf(!available)('Linux shell dependencies fall back to Ubuntu\'s archive
   expect(result.code, result.output).toBe(0);
   for (const name of result.packages) expect(result.output).toContain(`Inst ${name} `);
 });
+
+// The runner's mirror kept the X11 step waiting 262 and 311 s for packages that take 2 s, until
+// the job's limit cut it (runs 51105239306 and 51127320446, 2026-12-22).
+for (const failure of ['stalled', 'stalled packages'] as const) {
+  test.skipIf(!available)(`Linux shell dependencies move to another mirror when the image's stalls on its ${failure === 'stalled' ? 'indexes' : 'packages'}`, () => {
+    const result = fixture('sources', failure);
+    expect(result.code, result.output).toBe(0);
+    expect(result.output).toContain(`stalled on ${failure === 'stalled' ? 'update' : 'install'}`);
+    for (const name of result.packages) expect(result.output).toContain(`Inst ${name} `);
+  }, 40_000);
+}

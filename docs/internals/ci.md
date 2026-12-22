@@ -300,10 +300,16 @@ desktop` starts a real virtual desktop of its own, runs programs on it and
 stops it. Linux desktop packages build on Ubuntu 22.04,
 setting a glibc 2.35 floor. Both Linux apt steps, these packages and the X11
 capture tools, run `scripts/ci/ubuntu-apt.sh`: it reads only Ubuntu's sources
-and, when a mirror's name does not resolve, as no `ubuntu.com` name did for hours
-on 2026-11-11, tries Ubuntu mirrors on other domains (kernel.org, MIT, dotsrc)
-before Ubuntu's own archive. apt still checks each index against Ubuntu's key,
-and a missing index or a bad signature fails the step.
+and downloads the packages before installing them. When a mirror's name does not
+resolve, as no `ubuntu.com` name did for hours on 2026-11-11, or when it takes more
+than 60 s for its indexes or for the packages, the script tries Ubuntu's own archive
+with the same limit, then slower mirrors on other domains (kernel.org, MIT, dotsrc)
+with 240 s for each download.
+The image's mirror usually takes 1 to 10 s. On 2026-12-22 it stopped sending the X11
+packages in two runs (51105239306 and 51127320446): apt waited more than four minutes,
+and the job reached its limit after every core test had passed.
+apt still checks each index against Ubuntu's key, and a missing index or a bad
+signature on the image's mirror fails the step.
 Portable jobs run Rust tests and installed smoke checks against Debian, extracted AppImage and macOS application bundles.
 These verify startup, UI serving, authenticated RPC and a fixture echo turn
 outside the checkout. Native WebView2 E2E remains Windows-only.
