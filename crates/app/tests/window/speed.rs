@@ -34,13 +34,19 @@ impl Core {
     }
 }
 
+/// What this thread had of a processor. The clock also counts what the machine does for others.
+fn worked() -> Duration {
+    let read = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    Duration::from_nanos(read.split(' ').next().and_then(|spent| spent.parse().ok()).unwrap_or_default())
+}
+
 /// A frame, with the shapes that the graphics card is given.
 fn frame(window: &mut Window, taken: &mut Vec<Duration>) {
-    let start = Instant::now();
+    let start = worked();
     window.harness.step();
     let output = window.harness.output();
     let shapes = window.harness.ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
-    taken.push(start.elapsed());
+    taken.push(worked() - start);
     drop(shapes);
 }
 
