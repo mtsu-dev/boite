@@ -239,9 +239,10 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
     }
 }
 
-/// What can be answered from here to a question of one choice.
+/// What can be answered from here to a question of one choice. A card with an approval is answered where all of it is.
 fn answers(rows: &mut Rows, view: &View, asked: &Question) {
-    for option in asked.options.iter().filter(|_| !asked.multiple) {
+    let is_card = asked.setting.is_some() || asked.agent_setting.is_some();
+    for option in asked.options.iter().filter(|_| !asked.multiple && !is_card) {
         let answer = QuestionAnswer { option_ids: vec![option.id.clone()], text: None, value: None };
         let answer = AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer };
         rows.row(Row {
