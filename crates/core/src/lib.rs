@@ -74,6 +74,7 @@ mod turns;
 mod usage;
 mod veil;
 mod web;
+mod workflows;
 mod worktrees;
 
 use accounts::logins::Logins;
@@ -254,6 +255,7 @@ fn routes() -> Routes {
     todos::routes(&mut routes);
     turns::routes(&mut routes);
     usage::routes(&mut routes);
+    workflows::routes(&mut routes);
     worktrees::routes(&mut routes);
     routes
 }

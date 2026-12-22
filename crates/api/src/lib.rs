@@ -65,10 +65,11 @@ pub mod trace;
 pub mod trash;
 pub mod turns;
 pub mod usage;
+pub mod workflows;
 pub mod worktrees;
 
 pub use call::{AGENT, Audience, Callers, DEVICE, Event, Method, OWNER};
-pub use id::{AccountId, MessageId, ProjectId, QuestionId, RequestId, SessionId, ThreadId, TurnId, random};
+pub use id::{AccountId, MessageId, ProjectId, QuestionId, RequestId, RunId, SessionId, ThreadId, TurnId, random};
 pub use json::{Json, merge, none};
 pub use time::Time;
 pub use wire::{Incoming, Problem, Request, close, code};

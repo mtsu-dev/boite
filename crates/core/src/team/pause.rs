@@ -6,7 +6,7 @@ use crate::{
     error::{Result, refuse},
     letters,
     store::{Db, Tx},
-    turns,
+    turns, workflows,
 };
 use api::{
     ThreadId, Time,
@@ -41,14 +41,29 @@ pub fn hold(db: &Db, caller: Caller, root: ThreadId, config: &Config) -> Result<
         PauseOrigin::Agent | PauseOrigin::Restart => None,
         PauseOrigin::Owner => Some("the owner paused subagents in Subagents > Settings; only they resume them"),
         PauseOrigin::Stop => {
-            let wrote = "SELECT 1 FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'
-                          AND data ->> 'createdAt' > ?2 LIMIT 1";
-            let since = config.paused_at.unwrap_or(Time(0));
-            db.one::<i64>(wrote, (root, since))?
-                .is_none()
-                .then_some("the owner stopped this conversation; once they write to it again, you may resume")
+            let hold = "the owner stopped this conversation; once they write to it again, you may resume";
+            (!wrote_since(db, root, config.paused_at)?).then_some(hold)
         }
     })
+}
+
+/// Whether a person wrote to a conversation after something happened to it.
+pub fn wrote_since(db: &Db, thread: ThreadId, at: Option<Time>) -> Result<bool> {
+    let wrote = "SELECT 1 FROM messages WHERE thread = ?1 AND data ->> 'role' = 'user'
+                  AND data ->> 'createdAt' > ?2 LIMIT 1";
+    Ok(db.one::<i64>(wrote, (thread, at.unwrap_or(Time(0))))?.is_some())
+}
+
+/// Lifts the pause of a team that is switched on, or says why the caller may not.
+pub fn unpause(tx: &mut Tx, root: ThreadId) -> Result<()> {
+    let before = config(tx, root)?;
+    if !before.enabled || !before.paused {
+        return Ok(());
+    }
+    if let Some(hold) = hold(tx, tx.caller, root, &before)? {
+        refuse!("subagents stay paused: {hold}");
+    }
+    put_config(tx, root, &Config { paused: false, paused_by: None, paused_at: None, ..before })
 }
 
 /// Stops every child that has something to do. Says how many had.
@@ -71,9 +86,11 @@ pub fn let_read(tx: &mut Tx, root: ThreadId) -> Result<()> {
 /// had something to do.
 pub fn stopped(tx: &mut Tx, thread: ThreadId) -> Result<bool> {
     let children = children(tx, thread)?;
-    let has_news = !children.is_empty() && letters::waits(tx, thread)?;
-    if matches!(tx.caller, Caller::Agent(_)) || !has_news && !children.iter().any(is_at_work) {
-        return Ok(false);
+    let has_news = !children.is_empty() && (letters::waits(tx, thread)? || workflows::has_news(tx, thread)?);
+    let works = children.iter().any(is_at_work);
+    let had_runs = workflows::stop(tx, thread, "Stopped with its thread")?;
+    if matches!(tx.caller, Caller::Agent(_)) || !has_news && !works && !had_runs {
+        return Ok(had_runs);
     }
     pause(tx, thread, PauseOrigin::Stop)?;
     stop_children(tx, thread)?;
@@ -118,17 +135,12 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
     if !before.enabled {
         refuse!("{}", super::spawn::OFF);
     }
-    if let Some(hold) = hold(tx, tx.caller, root, &before)? {
-        refuse!("subagents stay paused: {hold}");
-    }
+    let (unpaused, since) = (before.paused, before.paused_at);
+    unpause(tx, root)?;
     let members = match agent_id {
         Some(id) => vec![child(tx, root, id)?],
         None => children(tx, root)?,
     };
-    let (unpaused, since) = (before.paused, before.paused_at);
-    if unpaused {
-        put_config(tx, root, &Config { paused: false, paused_by: None, paused_at: None, ..before })?;
-    }
     let mut agents = vec![];
     for member in members {
         // All of them are those that the pause stopped. One by its name is whatever became of it.
@@ -148,9 +160,10 @@ pub fn resume(tx: &mut Tx, MemberParams { thread_id: root, agent_id }: MemberPar
             agents.push(member.id);
         }
     }
+    let runs = if agent_id.is_none() { workflows::resume(tx, root)? } else { vec![] };
     let_read(tx, root)?;
     changed(tx, root);
-    Ok(Resumed { unpaused, agents, runs: vec![] })
+    Ok(Resumed { unpaused, agents, runs })
 }
 
 /// What kept a child at rest from its result, if something did.

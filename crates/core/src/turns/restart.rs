@@ -14,6 +14,7 @@ use crate::{
     error::{Result, log},
     goals,
     store::Tx,
+    workflows,
 };
 use api::{
     ThreadId, Time,
@@ -40,7 +41,9 @@ pub fn recover(app: &'static App, survivors: Vec<Status>) -> Result<()> {
     let closed = app.write(|tx| {
         hold_old_prompts(tx)?;
         let closed = tx.document::<bool>(CLOSED)?;
-        goals::recover(tx, closed, Time(tx.now.0 - ABSENCE.as_millis() as i64))?;
+        let old = Time(tx.now.0 - ABSENCE.as_millis() as i64);
+        goals::recover(tx, closed, old)?;
+        workflows::recover(tx, closed, old)?;
         tx.execute("DELETE FROM documents WHERE id = ?1", [CLOSED])?;
         Ok(closed)
     })?;

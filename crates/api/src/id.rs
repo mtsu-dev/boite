@@ -101,6 +101,8 @@ ids! {
     QuestionId = "qst_";
     /// A device that was let in.
     SessionId = "ses_";
+    /// A workflow that was started.
+    RunId = "wfr_";
 }
 
 #[cfg(test)]

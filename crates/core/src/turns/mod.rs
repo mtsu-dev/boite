@@ -33,7 +33,7 @@ use crate::{
     tasks, team,
     threads::{self, UNTITLED},
     timers::{self, Timer},
-    titles, worktrees,
+    titles, workflows, worktrees,
 };
 use agents::{Command, Outcome, Prompt};
 use api::{
@@ -450,6 +450,9 @@ fn started(tx: &mut Tx, turn: TurnId) -> Result<Turn> {
             thread.background_wait = None;
         }
     })?;
+    if turn.execution.operation != Some(Operation::Compact) {
+        workflows::taken_up(tx, &turn)?;
+    }
     resume::begun(tx, &turn)?;
     tasks::suggest(tx, turn.thread_id, None)?;
     tx.emit(&Started(turn.clone()));

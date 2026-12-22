@@ -192,6 +192,15 @@ CREATE UNIQUE INDEX letters_id ON letters (id);
 CREATE INDEX letters_sender ON letters (sender);
 CREATE INDEX letters_reader ON letters (reader);
 
+-- The workflows of conversations, each as clients see it. Its row is all there is of one: `workflows/mod.rs`.
+CREATE TABLE workflows (
+  id     TEXT PRIMARY KEY,
+  data   TEXT NOT NULL,
+  thread TEXT AS (data ->> 'rootThreadId'),
+  state  TEXT AS (data ->> 'status')
+);
+CREATE INDEX workflows_thread ON workflows (thread);
+
 -- What the core has to tell an agent. A row leaves with the change that hands it over.
 CREATE TABLE commands (
   seq    INTEGER PRIMARY KEY,

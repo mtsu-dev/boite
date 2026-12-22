@@ -4,6 +4,7 @@
 use crate::{
     args::Args,
     commands::{Boite, Said},
+    workflow,
 };
 use anyhow::{Context, Result, bail};
 use api::{
@@ -17,6 +18,7 @@ use api::{
     },
     threads::{BackgroundWait, Interruption, Thread, ThreadStatus},
     turns::TurnStatus,
+    workflows::{self, ListParams, Run, RunStatus},
 };
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -90,18 +92,26 @@ pub async fn profiles(boite: Boite) -> Result<Said> {
 pub async fn list(boite: Boite) -> Result<Said> {
     boite.no_more_than(0)?;
     let detailed = boite.args.has("--details");
-    let team = boite.call::<Get>(GetParams { thread_id: boite.thread()? }).await?;
+    let thread_id = boite.thread()?;
+    let team = boite.call::<Get>(GetParams { thread_id }).await?;
+    let runs = boite.call::<workflows::List>(ListParams { thread_id }).await?;
     let children = rows(&team.agents)?;
-    let mut lines = vec![summary(&team, &children, boite.agent.is_none())];
+    let mut lines = vec![summary(&team, &children, &runs, boite.agent.is_none())];
     lines.extend(children.iter().flat_map(|child| child.lines(detailed)));
-    if children.is_empty() {
+    lines.extend(runs.iter().map(|run| workflow::row(run, Time::now())));
+    if children.is_empty() && runs.is_empty() {
         lines.push("No subagent yet: boite delegate spawn \"<brief>\" starts one.".into());
-    } else if children.iter().any(Row::is_busy) {
+    } else if children.iter().any(Row::is_busy) || runs.iter().any(|run| run.status == RunStatus::Running) {
         lines.push("Results arrive as messages: keep working or end your turn, do not poll.".into());
     }
     let mut value = json!(team);
+    value["workflows"] = json!(runs);
     if !detailed {
-        value = json!({ "config": value["config"], "agents": value["agents"] });
+        let runs = runs
+            .iter()
+            .map(|run| json!({ "id": run.id, "name": run.name, "status": run.status, "pausedBy": run.paused_by }));
+        let runs = runs.collect::<Vec<_>>();
+        value = json!({ "config": value["config"], "agents": value["agents"], "workflows": runs });
         for agent in value["agents"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
             agent.remove("task");
             agent.remove("result");
@@ -110,17 +120,23 @@ pub async fn list(boite: Boite) -> Result<Said> {
     Said::new(lines, &value)
 }
 
-fn summary(team: &Team, children: &[Row], owner: bool) -> String {
+fn summary(team: &Team, children: &[Row], runs: &[Run], owner: bool) -> String {
     let states: Vec<_> = children.iter().map(Row::state).collect();
     let count = |wanted: &[&str]| states.iter().filter(|state| wanted.contains(state)).count();
     let interrupted = match count(&["interrupted"]) {
         0 => String::new(),
         some => format!(", {some} interrupted"),
     };
+    let running = runs.iter().filter(|run| run.status == RunStatus::Running).count();
+    let workflows = match runs.len() {
+        0 => String::new(),
+        1 => "; 1 workflow".into(),
+        some => format!("; {some} workflows"),
+    };
     format!(
-        "subagents: {}; {} running, {} waiting, {} done, {} failed, {} stopped{interrupted}",
+        "subagents: {}; {} running, {} waiting, {} done, {} failed, {} stopped{interrupted}{workflows}",
         state_of_team(&team.config, owner),
-        count(&["queued", "running", "approval", "question"]),
+        count(&["queued", "running", "approval", "question"]) + running,
         count(&["waiting"]),
         count(&["done"]),
         count(&["failed"]),
@@ -264,7 +280,7 @@ impl Row<'_> {
 }
 
 /// `42s`, `3m05s`, `1h02m`.
-fn elapsed(from: Time, to: Time) -> String {
+pub fn elapsed(from: Time, to: Time) -> String {
     let seconds = (to.0 - from.0).max(0).saturating_add(500) / 1000;
     match seconds {
         0..60 => format!("{seconds}s"),
@@ -317,7 +333,7 @@ pub async fn spawn(boite: Boite) -> Result<Said> {
     Said::new(lines, &child)
 }
 
-fn request(boite: &Boite) -> String {
+pub fn request(boite: &Boite) -> String {
     let given = boite.args.text("--request-id").map(str::to_string);
     given.unwrap_or_else(|| String::from_utf8_lossy(&api::random::<24>("req_")).into())
 }
@@ -376,7 +392,9 @@ pub async fn resume(boite: Boite) -> Result<Said> {
     } else {
         format!("continued: {}", agents.join(", "))
     };
-    Said::new(unpaused.into_iter().chain([continued]), &answer)
+    let runs: Vec<_> = answer.runs.iter().map(ToString::to_string).collect();
+    let resumed = (!runs.is_empty()).then(|| format!("workflows resumed: {}", runs.join(", ")));
+    Said::new(unpaused.into_iter().chain([continued]).chain(resumed), &answer)
 }
 
 pub async fn wait(boite: Boite) -> Result<Said> {

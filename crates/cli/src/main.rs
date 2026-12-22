@@ -13,6 +13,7 @@ mod settings;
 mod show;
 mod threads;
 mod todos;
+mod workflow;
 
 use anyhow::{Context, Result, bail};
 use std::{

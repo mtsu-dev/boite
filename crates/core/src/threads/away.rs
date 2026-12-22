@@ -12,7 +12,7 @@ use crate::{
     store::{Tx, View},
     terminals,
     timers::{self, Timer},
-    turns, usage, worktrees,
+    turns, usage, workflows, worktrees,
 };
 use api::{
     DONE, Done, Empty, Json, ThreadId, Time, merge,
@@ -54,6 +54,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
     if archived {
         for id in all {
             goals::pause(tx, id)?;
+            workflows::stop(tx, id, "The thread was archived.")?;
             turns::stop_all(tx, id)?;
             turns::review(tx, id);
             terminals::close_all(tx, id);
@@ -93,6 +94,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
     }
     for Thread { id, archived, .. } in all {
         goals::pause(tx, id)?;
+        workflows::stop(tx, id, "Conversation deleted")?;
         turns::cut(tx, id)?;
         asks::close_all(tx, id)?;
         secrets::conversation_over(tx, id)?;
@@ -183,6 +185,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;
     tx.execute("DELETE FROM documents WHERE id LIKE '%/' || ?1", [thread])?;
+    tx.execute("DELETE FROM workflows WHERE thread = ?1", [thread])?;
     tx.execute("DELETE FROM letters WHERE sender = ?1 OR reader = ?1", [thread]).map(drop)
 }
 

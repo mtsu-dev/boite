@@ -17,16 +17,19 @@ mod view;
 pub use asking::{asked, closed, count, permission, permission_waits};
 pub use ends::{ask_final, ended, recover, settle, work_ended};
 pub use guide::guide;
-pub use pause::stopped;
+pub use pause::{let_read, stopped, unpause, wrote_since};
+pub use spawn::{Wanted, born, prepare};
+pub use view::{Used, folder, used};
 
 use crate::{
     error::{Result, refuse},
     letters,
     router::Routes,
     store::{Db, Tx},
+    workflows::StepOf,
 };
 use api::{
-    ThreadId,
+    ThreadId, Time,
     accounts::Account,
     letters::Letter,
     team::{
@@ -63,6 +66,9 @@ pub fn routes(routes: &mut Routes) {
 struct Given {
     task: String,
     profile_id: String,
+    /// The step of a workflow that it is for.
+    #[serde(default)]
+    step: Option<StepOf>,
     /// What its worktree had that was new, when it last ended.
     left: Option<Left>,
 }
@@ -79,8 +85,25 @@ fn given(db: &Db, child: ThreadId) -> Result<Given> {
     db.document(&format!("child/{child}"))
 }
 
+/// The step of a workflow that a conversation is for.
+pub fn step(db: &Db, child: ThreadId) -> Result<Option<StepOf>> {
+    Ok(given(db, child)?.step)
+}
+
 fn config(db: &Db, root: ThreadId) -> Result<Config> {
     db.document(&format!("team/{root}"))
+}
+
+/// Who paused a team, and when.
+pub fn paused(db: &Db, root: ThreadId) -> Result<Option<(PauseOrigin, Time)>> {
+    let Config { enabled, paused, paused_by, paused_at, .. } = config(db, root)?;
+    let since = (paused_by.unwrap_or(PauseOrigin::Owner), paused_at.unwrap_or(Time(0)));
+    Ok((enabled && paused).then_some(since))
+}
+
+/// The names of the profiles that a child can have.
+pub fn profiles(db: &Db, root: ThreadId) -> Result<Vec<String>> {
+    Ok(config(db, root)?.profiles.into_iter().map(|profile| profile.id).collect())
 }
 
 fn put_config(tx: &mut Tx, root: ThreadId, config: &Config) -> Result<()> {
@@ -167,7 +190,7 @@ fn configure(tx: &mut Tx, root: ThreadId, mut asked: Config) -> Result<()> {
     };
     let halts = !asked.enabled || asked.paused && !before.paused;
     put_config(tx, root, &asked)?;
-    if halts { pause::stop_children(tx, root).map(drop) } else { pause::let_read(tx, root) }
+    if halts { pause::stop_children(tx, root).map(drop) } else { let_read(tx, root) }
 }
 
 /// Refuses a route that this machine cannot run.

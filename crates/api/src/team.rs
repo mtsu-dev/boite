@@ -3,7 +3,7 @@
 use crate::{
     AGENT, AccountId,
     Audience::{Everyone, Watchers},
-    DEVICE, Json, OWNER, ThreadId, Time, TurnId,
+    DEVICE, Json, OWNER, RunId, ThreadId, Time, TurnId,
     call::{events, methods},
     context::Asked,
     letters::Letter,
@@ -362,8 +362,8 @@ pub struct StoppedTeam {
 pub struct Resumed {
     pub unpaused: bool,
     pub agents: Vec<ThreadId>,
-    /// Workflows, which this core does not have yet.
-    pub runs: Vec<String>,
+    /// The workflows that go on.
+    pub runs: Vec<RunId>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

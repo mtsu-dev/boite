@@ -7,7 +7,7 @@ use crate::{
     goals, letters, messages,
     store::Tx,
     timers::{self, Timer},
-    turns, worktrees,
+    turns, workflows, worktrees,
 };
 use api::{
     ThreadId, TurnId,
@@ -52,6 +52,14 @@ pub fn ended(tx: &mut Tx, turn: &Turn) -> Result<()> {
     let mut left: Vec<_> = background::running(tx, thread.id)?.iter().map(name).collect();
     if let Some(wake) = &thread.wake {
         left.push(wake.reason.clone().unwrap_or_else(|| "a scheduled wake".into()));
+    }
+    // A step that gave its answer needs nothing more, and its run waits for it.
+    if !left.is_empty()
+        && let Some(step) = given(tx, thread.id)?.step
+        && workflows::has_answered(tx, &step, turn)?
+    {
+        turns::stop_all(tx, thread.id)?;
+        left.clear();
     }
     match how(turn.execution.operation, turn.status, thread.retry.is_some(), !left.is_empty()) {
         How::Aside | How::Again => {}
@@ -120,6 +128,13 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
     let Some(parent) = child.parent_thread_id.map(|parent| tx.find::<Thread>(parent)).transpose()?.flatten() else {
         return Ok(());
     };
+    let Given { step, left, .. } = given(tx, child.id)?;
+    let folder = view::folder(child, left);
+    if let Some(step) = step
+        && workflows::ended(tx, &step, turn, child, folder.clone())?
+    {
+        return Ok(());
+    }
     // Whoever stopped all of it knows.
     if turn.status == TurnStatus::Stopped && (parent.archived || is_held(tx, &parent)?) {
         return Ok(());
@@ -138,7 +153,6 @@ fn tell(tx: &mut Tx, turn: &Turn, child: &Thread) -> Result<()> {
             String::new(),
         ),
         None => {
-            let folder = view::folder(child, given(tx, child.id)?.left);
             let status = serde_json::to_value(turn.status)?;
             let head = format!("{title}: {}", status.as_str().unwrap_or_default());
             (head, folder.map(|folder| format!("\n{}", folder.line())).unwrap_or_default())
@@ -183,6 +197,16 @@ pub fn work_ended(tx: &mut Tx, id: ThreadId, gone: &[BackgroundRecord], why: Opt
     let wait = BackgroundWait::Interrupted { r#for: names.clone(), reason, at: tx.now };
     let child = tx.edit(id, |thread: &mut Thread| thread.background_wait = Some(wait))?;
     let (Some(turn), Some(parent)) = (turns::last(tx, id)?, tx.find::<Thread>(parent)?) else { return Ok(()) };
+    if let Some(step) = given(tx, id)?.step {
+        let why = format!(
+            "It was waiting on its background work ({names}), which ended without waking it: {words}. Its last answer \
+             was a checkpoint, not its result."
+        );
+        let why = (reason != Interruption::Cancelled).then_some(why);
+        if workflows::lost(tx, &step, id, why)? {
+            return Ok(());
+        }
+    }
     let text = format!(
         "{}: interrupted\nIt was waiting on its background work ({names}), which ended without waking it: {words}. Its \
          last message was a checkpoint, not its final result. boite delegate resume {id} continues it; boite send {id} \

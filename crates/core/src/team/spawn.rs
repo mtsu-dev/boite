@@ -2,16 +2,19 @@
 
 use super::{Given, changed, config, models, pause::hold, view};
 use crate::{
-    Caller, context,
+    App, Caller, context,
     error::{Result, refuse},
     git::Git,
     router::Ctx,
-    store::Db,
-    threads, titles, turns, worktrees,
+    store::{Db, Tx},
+    threads, titles, turns,
+    workflows::StepOf,
+    worktrees,
 };
 use api::{
     ThreadId,
     accounts::Account,
+    context::{Asked, ContextMode},
     projects::Project,
     team::{Child, SpawnParams},
     threads::{Thread, TitleSource},
@@ -24,17 +27,28 @@ pub const ALONE: &str = "This version of Boite knows no other machine and no oth
 const TASK: usize = 12_000;
 const TITLE: usize = 120;
 
-/// What an agent asks its child to run on.
+/// What an agent asks its child to run on, and where.
 pub struct Wanted {
     pub profile_id: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub speed: Option<String>,
+    pub context: Option<Asked>,
+    pub worktree: bool,
+}
+
+/// What it will have, once somebody made sure that it can.
+pub struct Ready {
+    id: ThreadId,
+    chosen: models::Chosen,
+    context_mode: Option<ContextMode>,
+    /// Its branch and its folder.
+    own: Option<(String, String)>,
 }
 
 pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
     let app = ctx.app;
-    let SpawnParams { thread_id, task, title, request_id, worktree, .. } = asked;
+    let SpawnParams { thread_id, task, title, request_id, context, worktree, .. } = asked;
     let (task, key) = (task.trim().to_string(), format!("{thread_id}:{request_id}"));
     if asked.machine.is_some() || asked.project.is_some() {
         refuse!("{ALONE}");
@@ -52,47 +66,64 @@ pub async fn spawn(ctx: Ctx, asked: SpawnParams) -> Result<Child> {
         return app.read(|view| view::member(view, &view.get(child)?));
     }
     let parent = app.read(|view| may_spawn(view, ctx.caller, thread_id))?;
-    let wanted = Wanted { profile_id: asked.profile_id, model: asked.model, effort: asked.effort, speed: asked.speed };
-    let chosen = models::choose(app, &parent, &wanted).await?;
-    let provider = app.providers.get(&chosen.provider_id)?;
-    provider.runnable()?;
-    let context_mode = context::resolve(&provider, asked.context)?;
-    let id = ThreadId::new();
-    let own = if worktree { Some(own_folder(&ctx, &parent, id).await?) } else { None };
+    let SpawnParams { profile_id, model, effort, speed, .. } = asked;
+    let ready = prepare(app, &parent, Wanted { profile_id, model, effort, speed, context, worktree }).await?;
     let child = app.write_for(ctx.caller, Some(ctx.client), |tx| {
         // The same request may have come twice at once.
         if let Some(child) = made(tx, &key, &task)? {
             return Ok(child);
         }
         let parent = may_spawn(tx, tx.caller, thread_id)?;
-        let account = tx.get::<Account>(chosen.account_id)?;
-        let (branch, cwd) = own.map_or((None, parent.cwd.clone()), |(branch, path)| (Some(branch), path));
-        let child = Thread {
-            id,
-            project_id: parent.project_id,
-            parent_thread_id: Some(parent.id),
-            title: title.or_else(|| titles::from_prompt(&task)).unwrap_or_default(),
-            title_source: TitleSource::Agent,
-            model: chosen.model,
-            effort: chosen.effort,
-            speed: chosen.speed,
-            permission_mode: parent.permission_mode,
-            incognito_parent: parent.incognito,
-            branch,
-            context_mode,
-            ..threads::blank(tx.now, &account, cwd)
-        };
-        threads::open_new(tx, &child)?;
-        tx.put_document(
-            &format!("child/{id}"),
-            &Given { task: task.clone(), profile_id: chosen.profile_id, ..Given::default() },
-        )?;
-        turns::remember(tx, Some(&key), id)?;
-        turns::go_on(tx, id, Operation::Delegation, brief(&parent, &child, &task)?, &task)?;
-        changed(tx, parent.id);
-        Ok(id)
+        let title = title.or_else(|| titles::from_prompt(&task)).unwrap_or_default();
+        let child = born(tx, &parent, ready, title, task.clone(), None)?;
+        turns::remember(tx, Some(&key), child.id)?;
+        turns::go_on(tx, child.id, Operation::Delegation, brief(&parent, &child, &task)?, &task)?;
+        Ok(child.id)
     })?;
     app.read(|view| view::member(view, &view.get(child)?))
+}
+
+/// Chooses what a child runs on and where, or refuses what this machine cannot do.
+pub async fn prepare(app: &'static App, parent: &Thread, wanted: Wanted) -> Result<Ready> {
+    let chosen = models::choose(app, parent, &wanted).await?;
+    let provider = app.providers.get(&chosen.provider_id)?;
+    provider.runnable()?;
+    let context_mode = context::resolve(&provider, wanted.context)?;
+    let id = ThreadId::new();
+    let own = if wanted.worktree { Some(own_folder(app, parent, id).await?) } else { None };
+    Ok(Ready { id, chosen, context_mode, own })
+}
+
+/// The conversation of a child, which has yet to be told anything.
+pub fn born(
+    tx: &mut Tx,
+    parent: &Thread,
+    Ready { id, chosen, context_mode, own }: Ready,
+    title: String,
+    task: String,
+    step: Option<StepOf>,
+) -> Result<Thread> {
+    let account = tx.get::<Account>(chosen.account_id)?;
+    let (branch, cwd) = own.map_or((None, parent.cwd.clone()), |(branch, path)| (Some(branch), path));
+    let child = Thread {
+        id,
+        project_id: parent.project_id,
+        parent_thread_id: Some(parent.id),
+        title,
+        title_source: TitleSource::Agent,
+        model: chosen.model,
+        effort: chosen.effort,
+        speed: chosen.speed,
+        permission_mode: parent.permission_mode,
+        incognito_parent: parent.incognito,
+        branch,
+        context_mode,
+        ..threads::blank(tx.now, &account, cwd)
+    };
+    threads::open_new(tx, &child)?;
+    tx.put_document(&format!("child/{id}"), &Given { task, profile_id: chosen.profile_id, step, left: None })?;
+    changed(tx, parent.id);
+    Ok(child)
 }
 
 /// The child a request already made.
@@ -126,16 +157,16 @@ fn may_spawn(db: &Db, caller: Caller, parent: ThreadId) -> Result<Thread> {
 }
 
 /// The branch and the folder a child will have. Both are made as its first turn begins.
-async fn own_folder(ctx: &Ctx, parent: &Thread, id: ThreadId) -> Result<(String, String)> {
+async fn own_folder(app: &'static App, parent: &Thread, id: ThreadId) -> Result<(String, String)> {
     let Some(project) = parent.project_id else {
         refuse!("worktree: this conversation has no project; a worktree needs a git repository");
     };
     if Git::at(&parent.cwd).ask(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).await?.is_none() {
         refuse!("worktree: {} is not a git repository; spawn without --worktree to share the checkout", parent.cwd);
     }
-    let project = ctx.app.read(|view| view.get::<Project>(project))?;
+    let project = app.read(|view| view.get::<Project>(project))?;
     let branch = format!("boite/sub-{}", &id.to_string()[4..14]);
-    let path = worktrees::place(ctx.app, &project, &branch).await?;
+    let path = worktrees::place(app, &project, &branch).await?;
     Ok((branch, path.to_string_lossy().into_owned()))
 }
 

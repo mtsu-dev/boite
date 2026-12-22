@@ -1,7 +1,7 @@
 //! The commands an agent and its owner type. A new one is a function in the file of its family, and its line in
 //! [`COMMANDS`], which also is the help.
 
-use crate::{args::Args, ask, delegate, logs, place, pulls, report, secrets, settings, show, threads, todos};
+use crate::{args::Args, ask, delegate, logs, place, pulls, report, secrets, settings, show, threads, todos, workflow};
 use anyhow::{Context, Result, anyhow, bail};
 use api::{Method, ThreadId, agent::env as names};
 use client::Client;
@@ -47,13 +47,27 @@ const COMMANDS: &[Command] = commands! {
     "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--request-id <id>]"
         ["--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]
         delegate::spawn, "give a subagent a bounded job and get its result as a message";
-    "delegate list|status" "[--details]" ["--details"] delegate::list, "every subagent: state, model, time";
+    "delegate list|status" "[--details]" ["--details"] delegate::list, "every subagent and workflow: state, model, time";
     "delegate send" "<thread-id> <text> [--request-id <id>]" ["--request-id"] delegate::send, "write to a subagent or to your parent";
     "delegate stop" "[thread-id]" [] delegate::stop, "stop one subagent, or all of them and pause the team";
     "delegate resume" "[thread-id]" [] delegate::resume, "continue stopped subagents, or one";
     "delegate wait" "[thread-id] [--timeout <seconds>]" ["--timeout"] delegate::wait, "block until subagents finish or one asks something";
     "delegate result" "<thread-id> <turn> [offset] [--limit <characters>]" ["--limit"] delegate::result, "a page of what a subagent answered";
     "delegate profiles" "" [] delegate::profiles, "the owner's named routes";
+    "workflow" "[help]" [] workflow::help, "the plan format, with an example";
+    "workflow check" "<plan>" [] workflow::check, "validate a JSON plan (file or inline)";
+    "workflow run" "<plan> [--request-id <id>]" ["--request-id"] workflow::run, "start a JSON plan (file or inline)";
+    "workflow list" "" [] workflow::list, "runs of this thread";
+    "workflow show|status" "<run-id> [<step-or-execution>|--details]" ["--details"] workflow::show, "each step's state, or one result, or everything";
+    "workflow extend" "<run-id> <steps> [--request-id <id>]" ["--request-id"] workflow::extend, "add steps to a run that is not over";
+    "workflow edit" "<run-id> <step> [--request-id <id>]" ["--request-id"] workflow::edit, "change a step that has not started";
+    "workflow skip" "<run-id> <step>" [] workflow::skip, "leave out a step that has not started";
+    "workflow continue" "<run-id> [step]" [] workflow::go_on, "let the steps after a checkpoint start";
+    "workflow pause" "<run-id>" [] workflow::pause, "start no more steps; those at work finish";
+    "workflow resume" "<run-id>" [] workflow::resume, "go on after a pause";
+    "workflow stop" "<run-id>" [] workflow::stop, "end a run and all its steps";
+    "workflow retry" "<run-id> [step]" [] workflow::retry, "run again what failed, of one step or of all";
+    "workflow output" "<json>" [] workflow::output, "a step's structured result, checked on the spot";
     "send" "<to> <text> [--request-id <id>]" ["--request-id"] delegate::send, "write to a subagent, to your parent, or to whoever wrote a message";
     "ask" "<question> [option ...] [--multiple]" ["--multiple"] ask::ask, "ask while you work: the answer arrives as a message";
     "ask list" "" [] ask::list, "the questions of this thread that wait";

@@ -36,7 +36,6 @@ const ANSWERS: &[(&str, &str)] = &[
     ("plugins.list", "[]"),
     ("plugins.ui", "[]"),
     ("sharedProjects.list", "[]"),
-    ("workflows.list", "[]"),
     ("workflows.templates.list", "[]"),
 ];
 

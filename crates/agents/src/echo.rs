@@ -11,7 +11,8 @@
 //! It fails with `/fail <message>`, `/busy <message>`, `/limit <ms until the reset>` or `/signout`, and with `/lose` for
 //! want of the conversation, unless it is told what was said in it before. After its answer,
 //! `/leave <ms> <text>` keeps something running for that long, then says the text in a turn of its own, and
-//! `/linger <ms>` takes that long to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`.
+//! `/linger <ms>` takes that long to leave once its input is closed. It offers the models of `BOITE_ECHO_MODELS`, and
+//! pauses for `BOITE_ECHO_PACE` between words when nobody says `/slow`, 15 ms without it.
 //!
 //! What follows `/aside` is for the [bare](Session::bare) session that is shown the prompt, which hears nothing else.
 
@@ -269,7 +270,8 @@ pub fn run() {
 }
 
 fn answer(prompt: &str, inputs: &mut impl Iterator<Item = Input>, after: &mut After) -> Output {
-    let (mut pause, mut words) = (Duration::from_millis(15), 0);
+    let pace = env::var("BOITE_ECHO_PACE").ok().and_then(|pace| pace.parse().ok());
+    let (mut pause, mut words) = (Duration::from_millis(pace.unwrap_or(15)), 0);
     // What comes next, or nothing when the turn was interrupted instead.
     let mut wait = || match inputs.next() {
         Some(Input::Answer(answer)) => Some(answer.as_str().unwrap_or_default().to_string()),

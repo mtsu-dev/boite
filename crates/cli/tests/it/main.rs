@@ -45,4 +45,5 @@ mod turns;
 #[cfg(unix)]
 mod updates;
 mod usage;
+mod workflows;
 mod workspace;

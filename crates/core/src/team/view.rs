@@ -17,6 +17,7 @@ use api::{
     threads::Thread,
     turns::{Turn, Usage},
 };
+use rusqlite::Params;
 use std::{pin::pin, time::Duration};
 use tokio::time::{Instant, timeout_at};
 
@@ -33,26 +34,8 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
     let default_route = default_route(view)?;
     let latest = "WHERE seq IN (SELECT seq FROM letters WHERE sender = ?1 OR reader = ?1 ORDER BY seq DESC LIMIT ?2)
                   ORDER BY seq";
-    let sum = |field: &str| format!("coalesce(sum(turns.data -> 'usage' ->> '{field}'), 0)");
-    let used = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "cacheWriteHourTokens"];
-    let used = used.map(sum).join(", ");
-    let used = format!(
-        "SELECT count(*), {used}, sum(turns.data -> 'usage' ->> 'costUsdEquivalent')
-           FROM turns JOIN threads ON turns.thread = threads.id WHERE parent = ?1"
-    );
-    let used = view.all(&used, [root], |row| {
-        let tokens = |at| Ok::<_, rusqlite::Error>(row.get::<_, i64>(at)? as u64);
-        let usage = Usage {
-            input_tokens: tokens(1)?,
-            output_tokens: tokens(2)?,
-            cache_read_tokens: tokens(3)?,
-            cache_write_tokens: tokens(4)?,
-            cache_write_hour_tokens: Some(tokens(5)?).filter(|tokens| *tokens > 0),
-            cost_usd_equivalent: row.get(6)?,
-        };
-        Ok((row.get(0)?, usage))
-    })?;
-    let (turns_used, usage) = used.into_iter().next().unwrap_or_default();
+    let Used { turns: turns_used, usage, .. } =
+        used(view, "''", "WHERE parent = ?1", [root])?.into_iter().next().unwrap_or_default();
     Ok(Team {
         root_thread_id: root,
         settlement,
@@ -64,6 +47,40 @@ pub fn team(view: &View, thread: ThreadId) -> Result<Team> {
         messages: letters::all(view, latest, (root, LETTERS))?,
         turns_used,
         usage,
+    })
+}
+
+/// What some turns of children used.
+#[derive(Default)]
+pub struct Used {
+    /// What they were grouped by.
+    pub by: String,
+    pub turns: u32,
+    /// How many of them said what they used.
+    pub known: u32,
+    pub usage: Usage,
+}
+
+/// Adds up the turns that `rest` leaves of all those of children, by an expression if it ends in `GROUP BY 1`.
+pub fn used(db: &Db, by: &str, rest: &str, params: impl Params) -> Result<Vec<Used>> {
+    let sum = |field: &str| format!("coalesce(sum(turns.data -> 'usage' ->> '{field}'), 0)");
+    let sums = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "cacheWriteHourTokens"];
+    let sums = sums.map(sum).join(", ");
+    let sql = format!(
+        "SELECT {by}, count(*), count(turns.data ->> 'usage'), {sums}, sum(turns.data -> 'usage' ->> 'costUsdEquivalent')
+           FROM turns JOIN threads ON turns.thread = threads.id {rest}"
+    );
+    db.all(&sql, params, |row| {
+        let tokens = |at| Ok::<_, rusqlite::Error>(row.get::<_, i64>(at)? as u64);
+        let usage = Usage {
+            input_tokens: tokens(3)?,
+            output_tokens: tokens(4)?,
+            cache_read_tokens: tokens(5)?,
+            cache_write_tokens: tokens(6)?,
+            cache_write_hour_tokens: Some(tokens(7)?).filter(|tokens| *tokens > 0),
+            cost_usd_equivalent: row.get(8)?,
+        };
+        Ok(Used { by: row.get(0)?, turns: row.get(1)?, known: row.get(2)?, usage })
     })
 }
 

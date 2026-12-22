@@ -2,7 +2,7 @@
 //! words that an agent keeps from one turn to the next.
 
 use super::config;
-use crate::{error::Result, store::Db};
+use crate::{error::Result, store::Db, workflows};
 use api::{
     team::{Config, Profile},
     threads::Thread,
@@ -28,7 +28,7 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     }
     let Config { enabled, any_model, profiles, .. } = config(db, thread.id)?;
     if !enabled {
-        return Ok(Some(format!("{HEAD} {OFF}\n")));
+        return Ok(Some(format!("{HEAD} {OFF}\n{}", workflows::GUIDE)));
     }
     let models = match (any_model, profiles.is_empty()) {
         (Some(true) | None, _) => {
@@ -43,5 +43,5 @@ pub fn guide(db: &Db, thread: &Thread) -> Result<Option<String>> {
     };
     let named = profiles.iter().map(profile).collect::<Vec<_>>().join(", ");
     let named = if named.is_empty() { named } else { format!(" --profile: {named}.") };
-    Ok(Some(format!("{HEAD}\n{SPAWN}{models}{named}\n{REST}\n")))
+    Ok(Some(format!("{HEAD}\n{SPAWN}{models}{named}\n{REST}\n{}", workflows::GUIDE)))
 }

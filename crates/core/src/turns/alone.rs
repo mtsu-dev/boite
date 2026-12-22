@@ -8,6 +8,7 @@ use crate::{
     store::Tx,
     threads,
     timers::{self, Timer},
+    workflows,
 };
 use agents::{Command, Prompt};
 use api::{
@@ -75,8 +76,13 @@ pub fn stop_own(tx: &mut Tx, thread: ThreadId, own: ActivityTurn) -> Result<()> 
 }
 
 /// Has the agent of a conversation read the letters that wait for it: now if it takes additions to its turn, else in a
-/// turn of its own once it is free.
+/// turn of its own once it is free. What a workflow has to say comes first, in a turn that names it.
 pub fn read_letters(tx: &mut Tx, thread: ThreadId) -> Result<()> {
+    if active(tx, thread)?.is_empty()
+        && let Some((text, label)) = workflows::news(tx, thread)?
+    {
+        go_on(tx, thread, Operation::Delegation, text, &label)?;
+    }
     if !letters::waits(tx, thread)? {
         return Ok(());
     }
