@@ -87,7 +87,7 @@ fn put(tx: &mut Tx, asked: PutParams) -> Result<PutAnswer> {
     let PutParams { key, mut value, expected_revision, send_now, send_now_for } = asked;
     if let Some(value) = &mut value {
         check(tx, &key, value)?;
-        queue::drop_sent(tx, &mut value.input)?;
+        queue::drop_sent(tx, &key, &mut value.input)?;
     }
     let mut record = find(tx, key.clone())?;
     if record.revision != expected_revision {

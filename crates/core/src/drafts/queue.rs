@@ -23,6 +23,7 @@ use api::{
     threads::{ArchiveParams, CreateParams, NewWorktree, Thread, ThreadStatus},
     turns::{Execution, RecoveryKind, StartParams, Turn, TurnStatus},
 };
+use std::fmt::Display;
 
 /// In the words of `COMPACTION_FAILED` in `packages/contracts/src/composer.ts`, which the clients look for.
 const COMPACTION_FAILED: &str = "The compaction before this message failed; send it as is or compact again.";
@@ -41,7 +42,8 @@ pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
     let mut record = find(tx, key_of(thread_id))?;
     let thread = tx.get::<Thread>(thread_id)?;
     let is_private = thread.incognito;
-    let sent = turns::made::<String>(tx, Some(&request_id))?;
+    let own = turns::request_in(thread_id, &request_id);
+    let sent = turns::made::<String>(tx, Some(&own))?;
     // A subagent that was done with goes on when its owner speaks to it.
     if thread.archived && thread.parent_thread_id.is_some() && sent.is_none() {
         threads::archive(tx, ArchiveParams { thread_id, archived: Some(false), only_if_idle: false })?;
@@ -75,7 +77,8 @@ pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
         choice: None,
         more: Default::default(),
     });
-    match value.input.queued.iter().find(|item| item.id == request_id) {
+    let is_it = |item: &&Queued| item.request.as_ref().is_some_and(|request| request.id == request_id);
+    match value.input.queued.iter().find(is_it) {
         Some(item) if item.text != prompt => refuse!("clientRequestId was already used for different content"),
         Some(_) => {}
         None => {
@@ -87,7 +90,7 @@ pub fn add(tx: &mut Tx, asked: EnqueueParams) -> Result<Enqueued> {
                 more: Default::default(),
             };
             value.input.queued.push(Queued {
-                id: request_id.clone(),
+                id: own,
                 text: prompt,
                 attachments: vec![],
                 after_compaction: None,
@@ -110,11 +113,11 @@ pub fn waits(db: &Db, thread: ThreadId) -> Result<bool> {
 }
 
 /// Drops what became a turn already, for a client that did not see it leave.
-pub fn drop_sent(db: &Db, input: &mut Input) -> Result<()> {
+pub fn drop_sent(db: &Db, key: &Key, input: &mut Input) -> Result<()> {
     let mut left = vec![];
     for item in input.queued.drain(..) {
         let sent = |id: &str| turns::made::<String>(db, Some(id)).map(|made| made.is_some());
-        if !sent(&item.id)? && !item.request.as_ref().map_or(Ok(false), |request| sent(&request.id))? {
+        if !sent(&item.id)? && !sent(&request_of(&item, &key.id))? {
             left.push(item);
         }
     }
@@ -155,7 +158,7 @@ pub fn leave(tx: &mut Tx, id: ThreadId) -> Result<()> {
         return Ok(());
     }
     let Some(Value { input, .. }) = &mut record.value else { return Ok(()) };
-    drop_sent(tx, input)?;
+    drop_sent(tx, &record.key, input)?;
     match send(tx, id, &input.queued) {
         Ok(sent) => drop(input.queued.drain(..sent)),
         Err(Error::Internal(error)) => return Err(Error::Internal(error)),
@@ -188,7 +191,7 @@ fn send(tx: &mut Tx, thread_id: ThreadId, queued: &[Queued]) -> Result<usize> {
             turns::say_on(tx, said, choice(first), from)?.id.to_string()
         }
     };
-    remember(tx, &queued[..count], &made)?;
+    remember(tx, thread_id, &queued[..count], &made)?;
     Ok(count)
 }
 
@@ -213,15 +216,21 @@ fn batch(tx: &Tx, first: &Queued, queued: &[Queued]) -> Result<Batch> {
     Ok(Batch { count, prompt, attachments, from })
 }
 
-/// A client that lost the answer may send these again.
-fn remember(tx: &mut Tx, sent: &[Queued], made: &str) -> Result<()> {
+/// A client that lost the answer may send these again: in the queue, be it of the draft they came from, or as a turn.
+fn remember(tx: &mut Tx, thread: ThreadId, sent: &[Queued], made: &str) -> Result<()> {
     for item in sent {
         turns::remember(tx, Some(&item.id), made)?;
-        if let Some(request) = item.request.as_ref().filter(|request| request.id != item.id) {
-            turns::remember(tx, Some(&request.id), made)?;
+        let request = request_of(item, thread);
+        if request != item.id {
+            turns::remember(tx, Some(&request), made)?;
         }
     }
     Ok(())
+}
+
+/// The request that a prompt is when it is said in a conversation.
+fn request_of(item: &Queued, thread: impl Display) -> String {
+    turns::request_in(thread, item.request.as_ref().map_or(&item.id, |request| &request.id))
 }
 
 /// The first prompts join a turn whose agent takes additions, if they were written for what it runs on. What does not
@@ -242,7 +251,7 @@ pub fn join(tx: &mut Tx, turn: TurnId) -> Result<()> {
         Err(_) => return Ok(()),
         Ok(()) => {}
     }
-    remember(tx, &input.queued[..count], &turn.id.to_string())?;
+    remember(tx, turn.thread_id, &input.queued[..count], &turn.id.to_string())?;
     input.queued.drain(..count);
     save(tx, &mut record)
 }

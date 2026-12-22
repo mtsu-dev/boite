@@ -384,6 +384,38 @@ async fn what_waits_joins_a_turn_when_a_call_of_it_ends() {
 }
 
 #[tokio::test]
+async fn a_request_is_known_in_its_own_conversation_only() {
+    let folder = Folder::new();
+    let mut core = Core::start(&folder).await;
+    let (one, other) = (core.thread(&folder).await.id, core.thread(&folder).await.id);
+    let asked = |thread, prompt: &str| json!({ "threadId": thread, "prompt": prompt, "clientRequestId": "again" });
+    for thread in [one, other] {
+        let told = ask::<composer::Enqueue>(&core, asked(thread, "Hello")).await;
+        assert_eq!(ask::<composer::Enqueue>(&core, asked(thread, "Hello")).await.turn_id, told.turn_id);
+        assert_eq!(ask::<turns::Start>(&core, asked(thread, "Hello")).await.id, told.turn_id.unwrap());
+        core.next_finished().await;
+        assert_eq!(core.said(thread).await, ["Hello"], "once in each of them");
+    }
+
+    // The same for those that wait.
+    let busy = [core.busy(one).await, core.busy(other).await];
+    let asked = |thread| json!({ "threadId": thread, "prompt": "Later", "clientRequestId": "later" });
+    for turn in &busy {
+        for _ in 0..2 {
+            assert_eq!(ask::<composer::Enqueue>(&core, asked(turn.thread_id)).await.status, Standing::Queued);
+        }
+    }
+    for turn in &busy {
+        core.stop_turn(turn).await;
+        core.queue(&key(Section::Inputs, turn.thread_id), &[]).await;
+        core.next_finished().await;
+        assert_eq!(ask::<composer::Enqueue>(&core, asked(turn.thread_id)).await.status, Standing::Sent);
+        assert_eq!(core.said(turn.thread_id).await, ["Hello", "/busy No room.", "Later"]);
+    }
+    core.stop().await;
+}
+
+#[tokio::test]
 async fn what_waits_joins_a_turn_whose_next_call_began_at_once() {
     let folder = Folder::new();
     let mut core = Core::start(&folder).await;
