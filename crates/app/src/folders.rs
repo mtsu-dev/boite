@@ -4,9 +4,10 @@ use crate::{
     app::Order,
     cut,
     sheet::{Look, Setter, press},
+    store::News,
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
-use api::projects::{AddParams, Browsed};
+use api::projects::{Add, AddParams, Browsed};
 use egui::{
     Align2, FontId, Frame, Id, Key, Margin, Modal, Pos2, Rect, ScrollArea, Sense, StrokeKind, TextEdit, Ui, pos2, vec2,
 };
@@ -33,7 +34,7 @@ impl Folders {
     pub fn show(&mut self, ui: &Ui, set: &Setter, orders: &mut Vec<Order>) -> bool {
         let theme = set.theme;
         let frame = Frame::popup(ui.style()).corner_radius(18).inner_margin(Margin::same(16)).fill(theme.surface_2);
-        let before = orders.len();
+        let mut chosen = false;
         let shown = Modal::new(Id::unique("folders")).frame(frame).show(ui.ctx(), |ui| {
             let area = ui.allocate_response(SIZE, Sense::hover()).rect;
             self.field(ui, set, area.with_max_y(area.top() + FIELD), orders);
@@ -45,12 +46,12 @@ impl Folders {
             let path = self.at.as_ref().map(|at| at.path.clone());
             let choose = end(ui, set, area.right_bottom(), set.words.choose_folder, Look::Primary);
             if let Some(path) = path.filter(|_| choose.1) {
-                orders.push(Order::AddProject(AddParams { path, name: None }));
+                orders.push(Order::ask::<Add>(AddParams { path, name: None }, News::Begun));
+                chosen = true;
             }
             end(ui, set, choose.0 - vec2(8.0, 0.0), set.words.cancel, Look::Bare).1
         });
-        let added = orders[before..].iter().any(|order| matches!(order, Order::AddProject(_)));
-        !(added || shown.inner || shown.should_close())
+        !(chosen || shown.inner || shown.should_close())
     }
 
     fn field(&mut self, ui: &mut Ui, set: &Setter, place: Rect, orders: &mut Vec<Order>) {

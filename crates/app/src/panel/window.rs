@@ -103,7 +103,7 @@ impl Window {
         let (set, theme, middle) = (view.set, view.set.theme, bar.height() / 2.0);
         let mut sheet = Sheet::default();
         let mut right = bar.width() - 10.0;
-        let closes = self.thread.map(|thread_id| Order::call::<Close>(ThreadParams { thread_id }));
+        let closes = self.thread.map(|thread_id| Order::tell::<Close>(ThreadParams { thread_id }));
         let hides = self.seen.then(|| flip("hide"));
         for (name, order) in [(CLOSE, closes), (HIDE, hides)] {
             let Some(order) = order else { continue };

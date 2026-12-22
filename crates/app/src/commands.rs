@@ -110,7 +110,7 @@ pub fn read(view: &View, text: &str, queued: bool) -> Option<Result<Order, Text>
         let Some(open) = open.filter(|open| !open.turns.is_empty()) else { return Some(Err(NO_THREAD)) };
         let command = command.trim().to_string();
         let run = RunParams { thread_id: open.thread, command };
-        return Some(if run.command.is_empty() { Err(NO_COMMAND) } else { Ok(Order::call::<Run>(run)) });
+        return Some(if run.command.is_empty() { Err(NO_COMMAND) } else { Ok(Order::tell::<Run>(run)) });
     }
     if text == "/undo" && !offered("undo") {
         return Some(open.and_then(|open| undo(open, queued)).ok_or(NOTHING));

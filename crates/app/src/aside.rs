@@ -35,7 +35,7 @@ impl Aside {
         let about = AsideParams { thread_id, request_id: RequestId::new().to_string() };
         let params = AskAsideParams { thread_id, question: question.clone(), request_id: about.request_id.clone() };
         let request_id = about.request_id.clone();
-        link.ask::<AskAside>(params, move |answer| match answer {
+        link.try_ask::<AskAside>(params, move |answer| match answer {
             Ok(_) => News::Done,
             Err(problem) => {
                 News::Aside(AsideAnswered { thread_id, request_id, answer: None, error: Some(problem.message) })
@@ -53,7 +53,7 @@ impl Aside {
     /// Nobody waits for it any more.
     pub fn leave(self, link: &Link) {
         if self.answer.is_none() {
-            link.ask::<CancelAside>(self.about, |_| News::Done);
+            link.try_ask::<CancelAside>(self.about, |_| News::Done);
         }
     }
 
@@ -85,11 +85,7 @@ impl Aside {
         if matches!(self.answer, Some(Ok(_)))
             && menu::small(ui, set, Id::unique("fork aside"), right, icon::FORK, words.fork_here()).clicked()
         {
-            let about = self.about.clone();
-            orders.push(Order::link(move |link| {
-                let forked = |thread| News::Created(Box::new(thread), None);
-                link.ask::<ForkAside>(about.clone(), move |answer| News::read(answer, forked));
-            }));
+            orders.push(Order::fork::<ForkAside>(self.about.clone()));
         }
         let top = place.top() + 38.0;
         let under = pos2(place.left() + 14.0, top + asked.size().y + 10.0);

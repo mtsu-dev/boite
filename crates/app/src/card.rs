@@ -13,8 +13,8 @@ use crate::{
     words::Counted,
 };
 use api::projects::{
-    ArchiveParams, Project, ProjectParams, Remove, SetAutoArchiveMergedPr, SetAutoRemoveWorktrees, SetWorktreeDefault,
-    SwitchParams,
+    Archive, ArchiveParams, Project, ProjectParams, Remove, SetAutoArchiveMergedPr, SetAutoRemoveWorktrees,
+    SetWorktreeDefault, SwitchParams,
 };
 use egui::{Color32, Id, Popup, Pos2, Rect, Role, Sense, Ui, Vec2, WidgetInfo, containers::menu::SubMenu, pos2, vec2};
 
@@ -260,7 +260,7 @@ fn manage(ui: &mut Ui, set: &Setter, project: &Project, orders: &mut Vec<Order>)
         menu::rule(ui, set);
     }
     if menu::item(ui, set, icon::ARCHIVE, words.archive_project) {
-        orders.push(Order::ArchiveProject(ArchiveParams { project_id, archived: Some(true) }));
+        orders.push(Order::tell::<Archive>(ArchiveParams { project_id, archived: Some(true) }));
     }
     // Its conversations stop, so it is asked for twice.
     let remove = menu::grave(ui, set, words.say(REMOVE), Some(words.say(REMOVED)));

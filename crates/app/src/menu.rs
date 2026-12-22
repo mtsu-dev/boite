@@ -12,11 +12,11 @@ use crate::{
 };
 use api::{
     Time,
-    branches::{ForkParams, PointParams},
+    branches::{Fork, ForkParams, PointParams},
     moves::{self, MoveParams},
     projects::Project,
     pulls::Badge,
-    threads::{ArchiveParams, PinParams, SnoozeParams, Thread},
+    threads::{Archive, ArchiveParams, Pin, PinParams, Remove, Retitle, Snooze, SnoozeParams, Thread, ThreadParams},
 };
 use chrono::{DateTime, Datelike, Days, Local, NaiveTime, Weekday};
 use egui::{
@@ -142,11 +142,15 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
         orders.push(Order::Name(named, thread.title.clone()));
     }
     if item(ui, set, icon::SPARKLES, words.retitle) {
-        orders.push(Order::Retitle(thread_id));
+        orders.push(Order::tell::<Retitle>(ThreadParams { thread_id }));
     }
     if thread.archived {
         if item(ui, set, icon::ARCHIVE, words.restore) {
-            orders.push(Order::Archive(ArchiveParams { thread_id, archived: Some(false), only_if_idle: false }));
+            orders.push(Order::tell::<Archive>(ArchiveParams {
+                thread_id,
+                archived: Some(false),
+                only_if_idle: false,
+            }));
         }
     } else {
         put_away(ui, view, thread, orders);
@@ -156,7 +160,7 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
         && item(ui, set, icon::FORK, words.fork_whole)
     {
         let point = PointParams { thread_id, message_id: last.head.id };
-        orders.push(Order::Fork(ForkParams { point, worktree: false }));
+        orders.push(Order::fork::<Fork>(ForkParams { point, worktree: false }));
     }
     if last.is_some() && item(ui, set, icon::SEARCH, words.say(HERE)) {
         orders.push(Order::Seek(Sought::Here));
@@ -176,7 +180,7 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
     let delete = grave(ui, set, words.delete, (days > 0).then_some(&*purged));
     SubMenu::new().show(ui, &delete, |ui| {
         if item(ui, set, icon::TRASH, &words.delete_named(&thread.title)) {
-            orders.push(Order::Delete(thread_id));
+            orders.push(Order::tell::<Remove>(ThreadParams { thread_id }));
         }
     });
 }
@@ -185,13 +189,13 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
 fn put_away(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
     let (set, words, thread_id) = (view.set, view.set.words, thread.id);
     if item(ui, set, icon::PIN, if thread.pinned { words.unpin } else { words.pin }) {
-        orders.push(Order::Pin(PinParams { thread_id, pinned: Some(!thread.pinned) }));
+        orders.push(Order::tell::<Pin>(PinParams { thread_id, pinned: Some(!thread.pinned) }));
     }
     let later = line(ui, set, Some(icon::ALARM), words.snooze, Some(icon::CHEVRON_RIGHT));
     SubMenu::new().show(ui, &later, |ui| {
         for (name, until) in later_than(set, Local::now()) {
             if item(ui, set, icon::CLOCK, name) {
-                orders.push(Order::Snooze(SnoozeParams { thread_id, until: Some(until) }));
+                orders.push(Order::tell::<Snooze>(SnoozeParams { thread_id, until: Some(until) }));
             }
         }
     });
@@ -203,7 +207,7 @@ fn put_away(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) 
     ] {
         if lines(ui, set, (Some(mark), None, set.theme.foreground), name, Some(about)).clicked() {
             ui.close();
-            orders.push(Order::Archive(ArchiveParams { thread_id, archived: None, only_if_idle }));
+            orders.push(Order::tell::<Archive>(ArchiveParams { thread_id, archived: None, only_if_idle }));
         }
     }
 }
@@ -241,7 +245,7 @@ fn move_to(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
             for project in projects {
                 if item(ui, view.set, icon::FOLDER, &project.name) {
                     let params = MoveParams { thread_id: thread.id, project_id: project.id, stop_background: None };
-                    orders.push(Order::call::<moves::Move>(params));
+                    orders.push(Order::tell::<moves::Move>(params));
                 }
             }
         });

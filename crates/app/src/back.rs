@@ -16,7 +16,7 @@ use api::{
 /// Takes a prompt and what followed it out of the conversation. It goes back in the box, or is sent again.
 pub fn take(link: &Link, thread_id: ThreadId, message_id: MessageId, edit: bool) {
     let params = RewindParams { point: PointParams { thread_id, message_id }, keep: true };
-    link.ask::<Rewind>(params, move |answer| {
+    link.try_ask::<Rewind>(params, move |answer| {
         let taken = answer.map_err(|problem| problem.message);
         let read = taken.and_then(|taken| Ok((taken.thread.read().map_err(|error| error.to_string())?, taken)));
         match read {
@@ -33,7 +33,7 @@ pub fn take(link: &Link, thread_id: ThreadId, message_id: MessageId, edit: bool)
 
 /// Gives back what was taken.
 pub fn give(link: &Link, thread_id: ThreadId, message_id: MessageId) {
-    link.ask::<Unrewind>(PointParams { thread_id, message_id }, |answer| {
+    link.try_ask::<Unrewind>(PointParams { thread_id, message_id }, |answer| {
         News::read(answer.map(|back| back.thread), |back| News::Opened(Box::new(Conversation::from(back))))
     });
 }
@@ -48,7 +48,7 @@ pub fn again(link: &Link, thread_id: ThreadId, prompt: String, attachments: Vec<
         expected_selection_version: None,
         client_request_id: None,
     };
-    link.ask::<Start>(params, move |answer| match answer {
+    link.try_ask::<Start>(params, move |answer| match answer {
         Ok(turn) => News::Turn(turn.into()),
         Err(problem) => News::NotSent(Shown::Thread(thread_id), drafts::item(prompt, Vec::new()), problem.message),
     });

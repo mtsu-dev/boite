@@ -13,7 +13,7 @@ pub use rules::{MORNING, notifies};
 use super::{Here, head};
 use crate::{
     app::{Order, View},
-    facts::Errand,
+    ask::Ask,
     form::{self, Form, Written},
     models::Picker,
     sheet::icon_button,
@@ -84,17 +84,17 @@ impl Sheet {
         }
     }
 
-    pub fn asks(&self) -> Vec<Errand> {
+    pub fn asks(&self) -> Vec<Ask> {
         match self.what {
             What::New | What::Routine(..) => Vec::new(),
-            What::Settings(id) => vec![Errand::about::<GetConfig>(id, MochiParams { agent_id: id })],
+            What::Settings(id) => vec![Ask::about::<GetConfig>(id, MochiParams { agent_id: id })],
             What::Brain(id) => {
                 let who = Who { agent_id: Some(id), thread_id: None };
                 vec![
-                    Errand::about::<GetBrain>(id, who),
-                    Errand::about::<List>(id, who),
-                    Errand::about::<ListItems>(id, ListItemsParams { who, waiting: None }),
-                    Errand::about::<ListTidies>(id, who),
+                    Ask::about::<GetBrain>(id, who),
+                    Ask::about::<List>(id, who),
+                    Ask::about::<ListItems>(id, ListItemsParams { who, waiting: None }),
+                    Ask::about::<ListTidies>(id, who),
                 ]
             }
         }

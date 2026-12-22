@@ -16,7 +16,7 @@ use crate::{
     home,
     kept::{Kept, Language, Tone},
     link::Link,
-    mochis::{Here, Sheet},
+    mochis::{self, Here, Sheet},
     pages::{Page, Pages},
     panel::{self, Panel},
     pictures::{self, Picture},
@@ -47,8 +47,6 @@ use std::path::PathBuf;
 /// How many messages a page has.
 const PAGE: usize = 40;
 const PAGE_BYTES: usize = 128 << 10;
-/// How many messages a search gives.
-const FOUND: usize = 20;
 
 /// What stands beside the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -243,7 +241,7 @@ impl App {
             {
                 return;
             }
-            News::Made(agent_id) => drop(self.obey(ctx, Order::Meet(*agent_id))),
+            News::Made(agent_id) => drop(self.obey(ctx, mochis::meet(*agent_id))),
             News::Learned(fact) => fact.read::<mcp::List>().into_iter().for_each(|all| self.signs(all)),
             // The page of a sign-in opens where the person began it.
             News::Sign(sign, true) => {

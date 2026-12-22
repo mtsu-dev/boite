@@ -95,7 +95,7 @@ impl Pane for Tasks {
         let place = Rect::from_center_size(foot.center(), foot.size() - vec2(20.0, 16.0));
         if page::field(ui, view.set, place, (icon::PLUS, view.set.words.add_task()), &mut self.written) {
             let text = std::mem::take(&mut self.written);
-            orders.push(Order::call::<todos::Add>(todos::AddParams { thread_id, text }));
+            orders.push(Order::tell::<todos::Add>(todos::AddParams { thread_id, text }));
         }
     }
 }
@@ -142,7 +142,7 @@ pub fn controls(
 ) -> Vec<(char, String, Act)> {
     let control = |mark, name: &str, action| {
         let params = ControlParams { thread_id, kind, action };
-        (mark, name.to_string(), Act::Does(Order::call::<ControlActivity>(params)))
+        (mark, name.to_string(), Act::Does(Order::tell::<ControlActivity>(params)))
     };
     let first = match status {
         CourseStatus::Active => Some(control(icon::MOON, words.pause(), Control::Pause)),
@@ -195,7 +195,7 @@ fn background(rows: &mut Rows, view: &View, thread_id: ThreadId, outputs: &HashM
         rows.row(Row {
             mark: Some(Mark::Icon(icon::SQUARE, theme.muted)),
             title: words.stop_processes().into(),
-            order: Some(Order::call::<KillTree>(KillTreeParams { thread_id })),
+            order: Some(Order::tell::<KillTree>(KillTreeParams { thread_id })),
             quiet: true,
             ..Row::default()
         });
@@ -209,7 +209,7 @@ fn watched(rows: &mut Rows, view: &View, thread_id: ThreadId, watch: &PullReques
     let conflict = watch.seen.as_ref().filter(|seen| seen.conflicting).map(|seen| words.conflict(&seen.base));
     let checks = checks.map(|checks| words.checks_of(checks.total, checks.running, checks.failed));
     let mark = if failing { icon::PULL_FAILING } else { icon::PULL_OPEN };
-    let stop = Order::call::<Unwatch>(WatchParams { thread_id, url: Some(watch.url.clone()) });
+    let stop = Order::tell::<Unwatch>(WatchParams { thread_id, url: Some(watch.url.clone()) });
     rows.row(Row {
         mark: Some(Mark::Icon(mark, theme.pull_open)),
         title: format!("{} #{}", watch.repository, watch.number),
@@ -241,14 +241,14 @@ fn project(rows: &mut Rows, view: &View, thread_id: ThreadId, todo: &Todo) {
     let (words, theme) = (view.set.words, view.set.theme);
     let put = |status| {
         let params = todos::UpdateParams { thread_id, todo_id: todo.id.clone(), status: Some(status), text: None };
-        Order::call::<todos::Update>(params)
+        Order::tell::<todos::Update>(params)
     };
     let (mark, ink, name, next) = match todo.status {
         TodoStatus::Open => (icon::CIRCLE, theme.muted, words.confirm_done(), TodoStatus::Done),
         TodoStatus::Claimed => (icon::CIRCLE, theme.live, words.confirm_done(), TodoStatus::Done),
         TodoStatus::Done => (icon::CIRCLE_CHECK, theme.success, words.to_do_again(), TodoStatus::Open),
     };
-    let remove = Order::call::<todos::Remove>(todos::RemoveParams { thread_id, todo_id: todo.id.clone() });
+    let remove = Order::tell::<todos::Remove>(todos::RemoveParams { thread_id, todo_id: todo.id.clone() });
     let claimed = todo.status == TodoStatus::Claimed;
     rows.row(Row {
         mark: Some(Mark::Tick(mark, ink, format!("{name}: {}", todo.text), put(next))),

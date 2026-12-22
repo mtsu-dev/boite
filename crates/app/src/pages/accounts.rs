@@ -5,13 +5,13 @@ use crate::{
     form::{Field, Form},
     popover::meter,
     sheet::Look,
-    store::Store,
+    store::{News, Store},
     texts::Text,
     updates::FAILED,
 };
 use api::{
     accounts::{
-        self, Account, AccountStatus, AddParams, CheckParams, InputParams, Login, LoginState, Named, RenameParams,
+        self, Account, AccountStatus, Add, AddParams, CheckParams, InputParams, Login, LoginState, Named, RenameParams,
     },
     installs::{self, InstallState, UpdateState},
     providers::{self, Provider},
@@ -121,7 +121,7 @@ fn known(form: &mut Form, agent: &Provider) {
     if form.button(words.say(ANOTHER), "", words.say(SIGN_IN), Look::Outline) {
         let label = format!("{} {}", agent.short_name, accounts.len() + 1);
         let params = AddParams { provider_id: agent.id.clone(), label, use_default_location: false };
-        form.orders.push(Order::Join(params));
+        form.orders.push(Order::ask::<Add>(params, News::Joined));
     }
     if form.switch(&words.fill(USE, &agent.name), "", true) {
         form.orders.push(turn(agent, false));

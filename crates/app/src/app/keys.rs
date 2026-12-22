@@ -14,7 +14,7 @@ use crate::{
 };
 use api::{
     ThreadId,
-    threads::{ArchiveParams, PinParams},
+    threads::{Archive, ArchiveParams, Pin, PinParams, Retitle, ThreadParams},
 };
 use egui::{Context, Event, Key, Modifiers, Popup, Ui};
 use std::collections::HashSet;
@@ -91,7 +91,7 @@ impl App {
             "reopen-thread" => {
                 let away = self.store.threads.iter().filter(|thread| thread.archived);
                 let last = away.max_by_key(|thread| thread.done_at.or(thread.archived_at))?.id;
-                self.obey(ctx, Order::Archive(restored(last)));
+                self.obey(ctx, Order::tell::<Archive>(restored(last)));
                 Order::Show(Shown::Thread(last))
             }
             _ if id.ends_with("-previous") || id.ends_with("-next") => return self.step(ctx, id),
@@ -131,10 +131,10 @@ impl App {
         let thread_id = thread.id;
         Some(match id {
             "find" => Order::Seek(Sought::Here),
-            "pin" => Order::Pin(PinParams { thread_id, pinned: Some(!thread.pinned) }),
+            "pin" => Order::tell::<Pin>(PinParams { thread_id, pinned: Some(!thread.pinned) }),
             "rename" => Order::Name(Named::Title(thread_id), thread.title.clone()),
-            "retitle" => Order::Retitle(thread_id),
-            "archive" => Order::Archive(ArchiveParams { thread_id, archived: Some(true), only_if_idle: false }),
+            "retitle" => Order::tell::<Retitle>(ThreadParams { thread_id }),
+            "archive" => Order::tell::<Archive>(ArchiveParams { thread_id, archived: Some(true), only_if_idle: false }),
             "copy-answer" => Order::Copy(self.store.open.as_ref()?.answer()?),
             _ => return None,
         })

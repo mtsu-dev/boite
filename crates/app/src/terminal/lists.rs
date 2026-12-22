@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     app::{Order, View},
+    ask::Ask,
     palette::answers,
     sheet::{Look, Setter, icon_button, press},
     texts::Text,
@@ -165,7 +166,7 @@ impl Recent {
             _ => "\x05\x15",
         };
         let data = format!("{clear}{}{}", keys::paste(command, *live.screen.mode()), if put { "" } else { "\r" });
-        orders.push(Order::call::<Write>(WriteParams { id, data }));
+        orders.push(Order::tell::<Write>(WriteParams { id, data }));
         false
     }
 
@@ -239,15 +240,12 @@ fn ran(ui: &Ui, set: &Setter, nth: usize, row: Rect, command: &str, at: bool) ->
 /// Asks the core what a shell ran before. The answer goes in the card, if it is still there.
 fn asks(shells: &Shells, id: TerminalId) -> Order {
     let shells = shells.clone();
-    Order::link(move |link| {
-        let shells = shells.clone();
-        link.ask::<History>(TerminalParams { id }, move |answer| {
-            if let Some(shell) = shells.get(id)
-                && let Some(recent) = &mut shell.look.lock().recent
-            {
-                recent.commands = Some(answer.map(|answer| answer.commands).unwrap_or_default());
-            }
-            crate::store::News::Done
-        });
-    })
+    Order::Ask(Ask::of::<History>(TerminalParams { id }, move |answer| {
+        if let Some(shell) = shells.get(id)
+            && let Some(recent) = &mut shell.look.lock().recent
+        {
+            recent.commands = Some(answer.map(|answer| answer.commands).unwrap_or_default());
+        }
+        crate::store::News::Done
+    }))
 }

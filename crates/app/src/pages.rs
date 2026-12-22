@@ -10,7 +10,7 @@ mod table;
 
 use crate::{
     app::{Order, Shown, View},
-    facts::Errand,
+    ask::Ask,
     form::{self, Form, Written, named},
     limits,
     sheet::{Look, icon_button, press},
@@ -96,25 +96,25 @@ impl Page {
     }
 
     /// What it shows that the window does not know yet.
-    pub fn asks(self) -> Vec<Errand> {
-        let machine = || Errand::learn::<resources::Machine>(Empty {});
+    pub fn asks(self) -> Vec<Ask> {
+        let machine = || Ask::learn::<resources::Machine>(Empty {});
         match self {
             Self::Home | Self::General | Self::Appearance | Self::Experiments => Vec::new(),
-            Self::Keyboard => vec![Errand::learn::<api::keybindings::Get>(Empty {})],
-            Self::Accounts => vec![Errand::learn::<installs::Updates>(installs::UpdatesParams { refresh: false })],
+            Self::Keyboard => vec![Ask::learn::<api::keybindings::Get>(Empty {})],
+            Self::Accounts => vec![Ask::learn::<installs::Updates>(installs::UpdatesParams { refresh: false })],
             Self::Limits => {
-                vec![Errand::learn::<api::accounts::Quotas>(QuotasParams { refresh: true, request_id: None })]
+                vec![Ask::learn::<api::accounts::Quotas>(QuotasParams { refresh: true, request_id: None })]
             }
-            Self::Usage => vec![Errand::learn::<api::usage::History>(others::month())],
-            Self::Mcp => vec![Errand::learn::<api::mcp::List>(Empty {})],
-            Self::Brain => vec![Errand::learn::<api::brain::Get>(Empty {})],
+            Self::Usage => vec![Ask::learn::<api::usage::History>(others::month())],
+            Self::Mcp => vec![Ask::learn::<api::mcp::List>(Empty {})],
+            Self::Brain => vec![Ask::learn::<api::brain::Get>(Empty {})],
             Self::Machines => vec![
-                Errand::learn::<api::group::Get>(Empty {}),
-                Errand::learn::<update::Get>(update::StatusParams { refresh: true }),
+                Ask::learn::<api::group::Get>(Empty {}),
+                Ask::learn::<update::Get>(update::StatusParams { refresh: true }),
             ],
             Self::Advanced => vec![machine()],
-            Self::Resources => vec![machine(), Errand::learn::<resources::List>(Empty {})],
-            Self::Diagnostics => vec![Errand::learn::<api::logs::Logs>(Default::default())],
+            Self::Resources => vec![machine(), Ask::learn::<resources::List>(Empty {})],
+            Self::Diagnostics => vec![Ask::learn::<api::logs::Logs>(Default::default())],
         }
     }
 }

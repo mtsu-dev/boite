@@ -14,8 +14,8 @@ use crate::{
 };
 use api::{
     messages::Decision,
-    permissions::AnswerParams,
-    questions::SkipParams,
+    permissions::{Answer, AnswerParams},
+    questions::{Skip, SkipParams},
     threads::{self, MarkReadParams, Thread},
 };
 use egui::{Align2, Color32, Id, Rect, Ui, pos2, vec2};
@@ -302,14 +302,14 @@ impl Entry<'_> {
                     (words.always_allow, Look::Outline, Decision::Allow, true),
                     (words.deny, Look::Outline, Decision::Deny, false),
                 ] {
-                    button(name, look, Order::Decide(AnswerParams { request_id: asked.id, decision, always }));
+                    button(name, look, Order::tell::<Answer>(AnswerParams { request_id: asked.id, decision, always }));
                 }
             }
             Some(Request::Question(asked)) => {
                 button(words.answer, Look::Primary, open(asked.thread_id));
                 if asked.thread_id == self.thread.id {
                     let skip = SkipParams { thread_id: asked.thread_id, question_id: asked.id };
-                    button(words.skip, Look::Outline, Order::Skip(skip));
+                    button(words.skip, Look::Outline, Order::tell::<Skip>(skip));
                 }
             }
             Some(Request::Window(thread, asked)) if *thread == self.thread.id => {
