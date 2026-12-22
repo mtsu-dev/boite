@@ -15,6 +15,7 @@ mod conversation;
 mod cut;
 mod diff;
 mod drafts;
+mod edge;
 mod edits;
 mod effort;
 mod experiments;

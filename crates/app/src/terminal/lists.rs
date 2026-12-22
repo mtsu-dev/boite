@@ -1,6 +1,11 @@
 //! What comes over a shell: a search in what it printed, and the commands it ran before.
 
-use super::{keys, lines::seen, live::Live, shell::Shells};
+use super::{
+    keys,
+    lines::{found, seen},
+    live::Live,
+    shell::Shells,
+};
 use crate::{
     app::{Order, View},
     palette::answers,
@@ -10,15 +15,13 @@ use crate::{
 };
 use alacritty_terminal::{
     grid::Dimensions,
-    index::{Column, Direction, Point},
-    term::search::{Match, RegexIter, RegexSearch},
+    term::search::{Match, RegexSearch},
 };
 use api::terminals::{History, ShellKind, TerminalId, TerminalParams, Write, WriteParams};
 use egui::{
     Align, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect, Response, RichText, ScrollArea, StrokeKind,
     TextEdit, Ui, UiBuilder, pos2, vec2,
 };
-use std::sync::PoisonError;
 
 /// How many are found, and how many commands are listed.
 const FOUND: usize = 2000;
@@ -119,12 +122,8 @@ impl Find {
 
     /// Looks through all that was printed, and goes to the one before or after, from the last.
     fn step(&mut self, live: &mut Live, by: isize) {
-        let screen = &live.screen;
-        let last = Point::new(screen.bottommost_line(), screen.last_column());
-        let first = Point::new(screen.topmost_line(), Column(0));
-        self.all = self.search.as_mut().map_or_else(Vec::new, |search| {
-            RegexIter::new(first, last, Direction::Right, screen, search).take(FOUND).collect()
-        });
+        let all = live.screen.topmost_line()..=live.screen.bottommost_line();
+        self.all = self.search.as_mut().map(|search| found(live, search, all, FOUND)).unwrap_or_default();
         let count = self.all.len();
         self.at = self.at.min(count.saturating_sub(1)).saturating_add_signed(by);
         self.at = if by < 0 && self.at == 0 && count > 0 { self.at } else { self.at % count.max(1) };
@@ -244,7 +243,7 @@ fn asks(shells: &Shells, id: TerminalId) -> Order {
         let shells = shells.clone();
         link.ask::<History>(TerminalParams { id }, move |answer| {
             if let Some(shell) = shells.get(id)
-                && let Some(recent) = &mut shell.look.lock().unwrap_or_else(PoisonError::into_inner).recent
+                && let Some(recent) = &mut shell.look.lock().recent
             {
                 recent.commands = Some(answer.map(|answer| answer.commands).unwrap_or_default());
             }

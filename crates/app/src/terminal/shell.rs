@@ -14,10 +14,11 @@ use api::{
     terminals::{Exited, Open, OpenParams, Printed, TerminalId, TerminalState, Write, WriteParams},
 };
 use client::{Client, Told};
+use egui::mutex::Mutex;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
 };
@@ -61,23 +62,22 @@ impl Shell {
 
 impl Shells {
     pub fn get(&self, id: TerminalId) -> Option<Arc<Shell>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&id).cloned()
+        self.0.lock().get(&id).cloned()
     }
 
     fn all(&self) -> Vec<(TerminalId, Arc<Shell>)> {
-        let shells = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        shells.iter().map(|(id, shell)| (*id, shell.clone())).collect()
+        self.0.lock().iter().map(|(id, shell)| (*id, shell.clone())).collect()
     }
 
     /// Makes room for a shell that is about to open.
     pub fn expect(&self, id: TerminalId, (columns, lines): (usize, usize)) -> Arc<Shell> {
         let shell = Arc::new(Shell::new(Live::new(columns, lines)));
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id, shell.clone());
+        self.0.lock().insert(id, shell.clone());
         shell
     }
 
     pub fn forget(&self, id: TerminalId) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        self.0.lock().remove(&id);
     }
 
     /// Attaches to a shell, which starts if it does not run.

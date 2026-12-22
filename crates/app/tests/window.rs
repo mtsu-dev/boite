@@ -56,10 +56,10 @@ struct Core {
     address: String,
 }
 
-/// The window, and the news that it wants a frame.
+/// The window, and the news that it wants a frame, with how long it can wait for it.
 struct Window<'a> {
     harness: Harness<'a, App>,
-    woken: Receiver<()>,
+    woken: Receiver<Duration>,
 }
 
 impl Core {
@@ -143,8 +143,8 @@ impl Core {
             .build_eframe(|cc| App::new(&cc.egui_ctx, folder, Words::of("en")).unwrap());
         let (wake, woken) = channel();
         // The news that came before this line woke nobody.
-        wake.send(()).unwrap();
-        harness.ctx.set_request_repaint_callback(move |_| wake.send(()).unwrap_or_default());
+        wake.send(Duration::ZERO).unwrap();
+        harness.ctx.set_request_repaint_callback(move |wish| wake.send(wish.delay).unwrap_or_default());
         Window { harness, woken }
     }
 }

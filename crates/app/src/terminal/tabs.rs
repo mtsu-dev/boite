@@ -21,7 +21,6 @@ use egui::{
     Id, PointerButton, Pos2, Rangef, Rect, ScrollArea, Stroke, Ui, UiBuilder, pos2,
     scroll_area::ScrollBarVisibility::AlwaysHidden, vec2,
 };
-use std::sync::PoisonError;
 
 const DOWN: Text = Text("Split down", "Diviser en bas");
 const RIGHT: Text = Text("Split right", "Diviser à droite");
@@ -158,17 +157,13 @@ fn buttons(ui: &Ui, view: &View, id: TerminalId, deck: &Deck, place: Rect, order
         }
         let pressed = icon_button(ui, view.set, center, mark, 15.0, view.set.words.say(name), on);
         if mark == icon::SQUARE {
-            halves(
-                ui,
-                center,
-                name == DOWN,
-                Theme::hairline(if on { view.set.theme.muted } else { view.set.theme.faint }),
-            );
+            let ink = if on { view.set.theme.muted } else { view.set.theme.faint };
+            halves(ui, center, name == DOWN, Theme::hairline(ink));
         }
         match (wish, view.store.shells.get(id).filter(|_| pressed)) {
             (Some(wish), _) if pressed => orders.extend(does(wish, id)),
             (None, Some(shell)) => {
-                let look = &mut *shell.look.lock().unwrap_or_else(PoisonError::into_inner);
+                let look = &mut *shell.look.lock();
                 look.find = (name == FIND).then(Default::default);
                 look.recent = (name == RECENT).then(Default::default);
             }

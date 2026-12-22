@@ -17,6 +17,7 @@ use alacritty_terminal::{
     vte::ansi::{Color, NamedColor},
 };
 use egui::Color32;
+use std::ops::RangeInclusive;
 
 /// What the lines on screen are drawn from: as long as it is the same, so are they.
 #[derive(PartialEq)]
@@ -29,12 +30,16 @@ pub struct Drawn {
     pub near: Option<Match>,
 }
 
-/// What a search finds in the lines that are in view.
+/// What a search finds in these lines, up to so many.
+pub fn found(live: &Live, search: &mut RegexSearch, lines: RangeInclusive<Line>, most: usize) -> Vec<Match> {
+    let (from, to) = (Point::new(*lines.start(), Column(0)), Point::new(*lines.end(), live.screen.last_column()));
+    RegexIter::new(from, to, Direction::Right, &live.screen, search).take(most).collect()
+}
+
+/// What it finds in those in view.
 pub fn seen(live: &Live, search: &mut RegexSearch) -> Vec<Match> {
-    let offset = live.screen.grid().display_offset() as i32;
-    let from = Point::new(Line(-offset), Column(0));
-    let to = Point::new(Line(live.size().1 as i32 - 1 - offset), live.screen.last_column());
-    RegexIter::new(from, to, Direction::Right, &live.screen, search).take(1000).collect()
+    let first = -(live.screen.grid().display_offset() as i32);
+    found(live, search, Line(first)..=Line(first + live.size().1 as i32 - 1), 1000)
 }
 
 /// What to draw of each line in view.

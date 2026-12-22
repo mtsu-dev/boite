@@ -1,6 +1,6 @@
 //! A person works in the shells of a conversation, which are real ones.
 
-use super::{Core, Window};
+use super::{Core, STUCK, Window};
 use app::App;
 use egui::{Event, Key, Modifiers, accesskit::Role};
 use egui_kittest::{
@@ -73,12 +73,14 @@ fn a_person_runs_commands_under_a_conversation() {
     window.types("again");
     window.reads("back again");
     window.reads("six 7 bikes");
-    // Its cursor blinks while it has the keyboard, and then the window is at rest.
+    // Its cursor blinks while it has the keyboard. Without it the window is at rest, but for a clock that counts minutes.
     window.harness.ctx.memory_mut(|memory| memory.focused().into_iter().for_each(|held| memory.surrender_focus(held)));
     let start = Instant::now();
-    while window.woken.recv_timeout(Duration::from_millis(700)).is_ok() {
-        assert!(start.elapsed() < Duration::from_secs(20), "it never rests");
-        window.harness.step();
+    while let Ok(wait) = window.woken.recv_timeout(Duration::from_millis(700)) {
+        assert!(start.elapsed() < STUCK, "it never rests");
+        if wait < Duration::from_secs(5) {
+            window.harness.step();
+        }
     }
     window.harness.get_by_role_and_label(Role::Terminal, "Terminal 1").click();
     window.harness.step();

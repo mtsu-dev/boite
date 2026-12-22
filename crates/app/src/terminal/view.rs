@@ -7,7 +7,6 @@ use super::{
     lines::{Drawn, lines},
     lists::{Find, Recent},
     live::{FAILED, Live, PASSED, READY, RUNS, State},
-    shell::Shell,
 };
 use crate::{
     app::{Order, View},
@@ -27,7 +26,7 @@ use egui::{
     Context, Event, EventFilter, FontId, Galley, IMEPurpose, Id, ImeEvent, Key, Modifiers, Painter, Pos2, Rect,
     Response, Role, Sense, StrokeKind, Ui, Vec2, WidgetInfo, output::IMEOutput, pos2, vec2,
 };
-use std::sync::{Arc, PoisonError, atomic::Ordering::Relaxed};
+use std::sync::{Arc, atomic::Ordering::Relaxed};
 
 /// How long a size has to last before the shell hears of it.
 const SETTLED: f64 = 0.08;
@@ -96,44 +95,23 @@ pub fn show(ui: &mut Ui, view: &View, id: TerminalId, name: &str, place: Rect, o
         shells.expect(id, (80, 24))
     });
     shell.drawn.store(true, Relaxed);
-    let look = &mut *shell.look.lock().unwrap_or_else(PoisonError::into_inner);
+    let (look, live) = (&mut *shell.look.lock(), &mut *shell.live.lock());
+    live.theme = Some(view.set.theme);
     let held = ui.interact(place, widget(id), Sense::click_and_drag());
-    let runs = {
-        let live = &mut *shell.live.lock();
-        live.theme = Some(view.set.theme);
-        held.widget_info(|| {
-            let text = Some(live.screen.bounds_to_string(Point::new(Line(0), Column(0)), end(live)));
-            WidgetInfo { current_text_value: text, ..WidgetInfo::labeled(Role::Terminal, true, name) }
-        });
-        let screen = &mut Screen { ui, view, id, live, look, held, place, orders };
-        screen.show();
-        screen.live.state != State::Over
-    };
-    lists(ui, view, id, &shell, look, place, orders);
-    runs
-}
-
-/// What lies over a shell: a search in it, or what it ran.
-fn lists(
-    ui: &mut Ui,
-    view: &View,
-    id: TerminalId,
-    shell: &Shell,
-    look: &mut Look,
-    place: Rect,
-    orders: &mut Vec<Order>,
-) {
-    let live = &mut *shell.live.lock();
+    held.widget_info(|| {
+        let end = Point::new(live.screen.bottommost_line(), live.screen.last_column());
+        let text = Some(live.screen.bounds_to_string(Point::new(Line(0), Column(0)), end));
+        WidgetInfo { current_text_value: text, ..WidgetInfo::labeled(Role::Terminal, true, name) }
+    });
+    Screen { ui, view, id, live, look, held, place, orders }.show();
+    // What lies over it: a search in it, or what it ran.
     let before = (look.find.is_some(), look.recent.is_some());
     look.find.take_if(|find| !find.show(ui, view.set, live, place));
     look.recent.take_if(|recent| !recent.show(ui, view, id, live, place, orders));
     if before != (look.find.is_some(), look.recent.is_some()) {
         focus(ui.ctx(), id);
     }
-}
-
-fn end(live: &Live) -> Point {
-    Point::new(live.screen.bottommost_line(), live.screen.last_column())
+    live.state != State::Over
 }
 
 pub struct Screen<'a, 'b> {

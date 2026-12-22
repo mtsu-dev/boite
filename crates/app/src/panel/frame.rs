@@ -3,6 +3,7 @@
 use super::{Asks, BESIDE, LEAST, Layout, Panel, Surface, Tabs, WIDE, Wish};
 use crate::{
     app::{Order, View},
+    edge::{Pull, pull},
     link::Link,
     motion::glide,
     sheet::{Look, icon_button, press},
@@ -11,8 +12,8 @@ use crate::{
 };
 use api::ThreadId;
 use egui::{
-    Area, Context, CursorIcon, Id, Key, Modifiers, PointerButton, Rect, ScrollArea, Sense, StrokeKind, Ui, UiBuilder,
-    Vec2, lerp, pos2, scroll_area::ScrollBarVisibility::AlwaysHidden, vec2,
+    Area, Context, Id, Key, Modifiers, PointerButton, Rect, ScrollArea, Sense, StrokeKind, Ui, UiBuilder, Vec2, lerp,
+    pos2, scroll_area::ScrollBarVisibility::AlwaysHidden, vec2,
 };
 
 const STRIP: f32 = 44.0;
@@ -136,26 +137,16 @@ impl Panel {
 fn handle(ui: &Ui, view: &View, ground: Rect, layout: &mut Layout, place: &Place) -> bool {
     let grip =
         Rect::from_center_size(ground.left_center() - vec2(FRAME_GAP / 2.0, 0.0), vec2(FRAME_GAP, ground.height()));
-    let held = ui.interact(grip, Id::unique("panel edge"), Sense::click_and_drag());
     let name = view.set.words.resize_panel();
-    held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, true, name));
-    let keys = |key| held.has_focus() && ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
-    let by = if held.dragged() { -held.drag_delta().x } else { 0.0 };
-    let by = by + if keys(Key::ArrowLeft) { 16.0 } else { 0.0 } - if keys(Key::ArrowRight) { 16.0 } else { 0.0 };
-    let before = layout.wide;
-    if held.double_clicked() {
+    let Pull { by, back, done } = pull(ui, view.set.theme, Id::unique("panel edge"), grip, name);
+    if back {
         layout.wide = WIDE;
     } else if by != 0.0 {
         // From what is seen, which a small window makes narrower than what was asked.
         let most = if place.over { place.page.width() } else { ground.width() + place.page.width() - BESIDE };
         layout.wide = (ground.width() + by).min(most).max(LEAST);
     }
-    if held.hovered() || held.dragged() || held.has_focus() {
-        ui.set_cursor_icon(CursorIcon::ResizeHorizontal);
-        let line = grip.shrink2(vec2(3.0, RADIUS_LG as f32));
-        ui.painter().rect_filled(line, 1, view.set.theme.accent);
-    }
-    held.on_hover_text(name).drag_stopped() || by == 0.0 && layout.wide != before
+    done
 }
 
 /// The tabs, then what opens one more, gives the panel all of the page and puts it away.

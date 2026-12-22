@@ -10,6 +10,7 @@ use super::{
 use crate::{
     app::{Order, View},
     composer,
+    edge::{Pull, pull},
     motion::glide,
     store::News,
     texts::Text,
@@ -21,7 +22,6 @@ use api::{
     terminals::{Close, List, ListParams, Terminal, TerminalId, TerminalParams},
 };
 use egui::{Context, CursorIcon, Event, Id, Key, Modifiers, Rect, Sense, StrokeKind, Ui, UiBuilder, lerp, pos2, vec2};
-use std::sync::PoisonError;
 
 const HEAD: f32 = 32.0;
 const LEAST: f32 = 120.0;
@@ -139,7 +139,7 @@ impl Drawer {
             })
         };
         let both = Modifiers::COMMAND | Modifiers::SHIFT;
-        let look = &mut *shell.look.lock().unwrap_or_else(PoisonError::into_inner);
+        let look = &mut *shell.look.lock();
         if pressed(both, Key::F) {
             look.find = look.find.take().xor(Some(Find::default()));
         }
@@ -288,20 +288,12 @@ pub fn does(wish: Wish, id: TerminalId) -> impl Iterator<Item = Order> {
 fn edge(ui: &Ui, view: &View, ground: Rect, tall: &mut f32) -> bool {
     let grip =
         Rect::from_center_size(ground.center_top() - vec2(0.0, FRAME_GAP / 2.0), vec2(ground.width(), FRAME_GAP));
-    let held = ui.interact(grip, Id::unique("drawer edge"), Sense::click_and_drag());
     let name = view.set.words.say(Text("Resize the terminal", "Redimensionner le terminal"));
-    held.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, true, name));
-    let key = |key| held.has_focus() && ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
-    let keys = 16.0 * (f32::from(u8::from(key(Key::ArrowUp))) - f32::from(u8::from(key(Key::ArrowDown))));
-    let by = keys - if held.dragged() { held.drag_delta().y } else { 0.0 };
-    if held.double_clicked() {
+    let Pull { by, back, done } = pull(ui, view.set.theme, Id::unique("drawer edge"), grip, name);
+    if back {
         *tall = TALL;
     } else if by != 0.0 {
         *tall = (ground.height() + by).max(LEAST);
     }
-    if held.hovered() || held.dragged() || held.has_focus() {
-        ui.set_cursor_icon(CursorIcon::ResizeVertical);
-        ui.painter().rect_filled(grip.shrink2(vec2(RADIUS_LG as f32, 3.0)), 1, view.set.theme.accent);
-    }
-    held.drag_stopped() || held.double_clicked() || keys != 0.0
+    done
 }
