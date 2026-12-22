@@ -64,14 +64,21 @@ impl Link {
         Ok(Self { asks, news, shells, told })
     }
 
-    /// Asks the core for something. What `then` makes of the answer comes with the rest of the news.
-    pub fn ask<M: Method>(
+    /// Asks the core for something. What `news` makes of the answer comes with the rest of the news, and a refusal is said.
+    pub fn ask<M: Method<Params: Send + 'static>>(
+        &self,
+        params: M::Params,
+        news: impl FnOnce(M::Answer) -> News + Send + 'static,
+    ) {
+        self.try_ask::<M>(params, |answer| News::or_refused(answer, news));
+    }
+
+    /// The same when there is something else to do about a refusal.
+    pub fn try_ask<M: Method<Params: Send + 'static>>(
         &self,
         params: M::Params,
         then: impl FnOnce(Result<M::Answer, Problem>) -> News + Send + 'static,
-    ) where
-        M::Params: Send + 'static,
-    {
+    ) {
         let _ = self.asks.send(Ask {
             post: Box::new(move |client| client.post::<M>(&params)),
             then: Box::new(move |told| then(told.and_then(Told::answer::<M>))),

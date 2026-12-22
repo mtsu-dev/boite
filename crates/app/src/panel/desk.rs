@@ -225,7 +225,7 @@ fn one(rows: &mut Rows, view: &View, here: &Here, watch: &Watch) {
         under: under.into_iter().flatten().collect::<Vec<_>>().join(", "),
         end: words.ago(watch.last_activity_at),
         order: Some(Order::Show(Shown::Thread(watch.thread_id))),
-        tools: vec![(icon::CLOSE, words.fill(DROP, &watch.title), Act::Does(Order::call::<PutOnDesk>(drop)))],
+        tools: vec![(icon::CLOSE, words.fill(DROP, &watch.title), Act::Does(Order::tell::<PutOnDesk>(drop)))],
         tip: [Some(watch.title.clone()), project, Some(words.say(origin).into())]
             .into_iter()
             .flatten()
@@ -248,7 +248,7 @@ fn answers(rows: &mut Rows, view: &View, asked: &Question) {
         rows.row(Row {
             mark: Some(Mark::Icon(icon::CHEVRON_RIGHT, view.set.theme.live)),
             title: option.label.clone(),
-            order: Some(Order::call::<Answer>(answer)),
+            order: Some(Order::tell::<Answer>(answer)),
             depth: 1,
             ..Row::default()
         });

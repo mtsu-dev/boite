@@ -92,7 +92,7 @@ impl Browser {
 
     fn input(&self, input: Gesture) -> Option<Order> {
         let (thread_id, frame_id) = (self.thread?, self.frame.as_ref()?.id.clone());
-        Some(Order::call::<Input>(InputParams { thread_id, frame_id, input }))
+        Some(Order::tell::<Input>(InputParams { thread_id, frame_id, input }))
     }
 
     /// Back, forward, again, and where the page is.

@@ -3,6 +3,7 @@
 
 use crate::{
     app::{Order, View},
+    ask::Ask,
     panel::{Surface, Wish, tasks},
     sheet::{Look, Setter, Sheet, Sign, meta},
     store::{Conversation, News},
@@ -78,13 +79,11 @@ fn stop(view: &View, open: &Conversation, busy: &[&crate::team::Member]) -> Orde
     let thread_id = view.store.root(open.thread);
     let whole = thread_id == open.thread;
     let agents: Vec<_> = if whole { vec![None] } else { busy.iter().map(|member| Some(member.thread)).collect() };
-    Order::link(move |link| {
-        for agent_id in agents.clone() {
-            link.ask::<StopTeam>(MemberParams { thread_id, agent_id }, |answer| {
-                News::or_refused(answer, |_| News::Done)
-            });
+    Order::Ask(Ask::by("stop subagents", move |link| {
+        for &agent_id in &agents {
+            link.ask::<StopTeam>(MemberParams { thread_id, agent_id }, |_| News::Done);
         }
-    })
+    }))
 }
 
 /// A button with an icon before its words, whose right end is at `right`. Returns its left one.

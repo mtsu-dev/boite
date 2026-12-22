@@ -85,7 +85,7 @@ impl Pane for Councils {
         let place = Rect::from_center_size(foot.center(), foot.size() - vec2(20.0, 16.0));
         if page::field(ui, view.set, place, (icon::PENCIL, view.set.words.say(WRITE)), &mut self.written) {
             let text = std::mem::take(&mut self.written);
-            orders.push(Order::call::<Write>(WriteParams { council_id: id.to_string(), text, id: None }));
+            orders.push(Order::tell::<Write>(WriteParams { council_id: id.to_string(), text, id: None }));
         }
     }
 }
@@ -123,8 +123,8 @@ fn one(rows: &mut Rows, view: &View, council: &Council) {
     let (words, theme) = (view.set.words, view.set.theme);
     let busy = is_sitting(council);
     let (council_id, thread_id) = (council.id, council.parent_thread_id);
-    let stop = Order::call::<Stop>(OwnParams { council_id: council_id.to_string(), thread_id: Some(thread_id) });
-    let close = Order::call::<CloseRound>(CouncilParams { council_id: council_id.to_string() });
+    let stop = Order::tell::<Stop>(OwnParams { council_id: council_id.to_string(), thread_id: Some(thread_id) });
+    let close = Order::tell::<CloseRound>(CouncilParams { council_id: council_id.to_string() });
     let tools = [
         (icon::CHECK, words.close_round().to_string(), Act::Does(close)),
         (icon::SQUARE, words.stop().to_string(), Act::Does(stop)),

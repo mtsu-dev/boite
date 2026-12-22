@@ -12,7 +12,10 @@ use crate::{
     texts::Text,
     theme::{Face, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, Theme, icon},
 };
-use api::{pulls::PullState, threads::ArchiveParams, threads::Thread};
+use api::{
+    pulls::PullState,
+    threads::{Archive, ArchiveParams, Thread},
+};
 use egui::{Color32, FontId, Id, Pos2, Rect, RectAlign, Response, Stroke, Tooltip, Ui, pos2, vec2};
 
 const LOW: f32 = 38.0;
@@ -106,7 +109,7 @@ fn actions(ui: &Ui, view: &View, thread: &Thread, row: &Row, at: Pos2, orders: &
     let at = at - vec2(32.0, 0.0);
     if menu::small(ui, set, id.with("done"), at, icon::CHECK, words.mark_done).clicked() {
         let thread_id = thread.id;
-        orders.push(Order::Archive(ArchiveParams { thread_id, archived: None, only_if_idle: true }));
+        orders.push(Order::tell::<Archive>(ArchiveParams { thread_id, archived: None, only_if_idle: true }));
     }
     at.x - 16.0
 }

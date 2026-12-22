@@ -14,7 +14,7 @@ use api::{
     ThreadId,
     messages::{Decision, Tool},
     permissions::{self, Permission},
-    questions::{Question, SkipParams},
+    questions::{Question, Skip, SkipParams},
     threads::Thread,
     windows::{Answer, Ask, CaptureKind, Consent, ConsentParams},
 };
@@ -37,7 +37,9 @@ pub fn about(words: &Words, asked: &Request) -> String {
 /// The call an agent waits to make, and the answers to it.
 pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
     let title = decision::title(set.words, asked);
-    let answer = |decision, always| Order::Decide(permissions::AnswerParams { request_id: asked.id, decision, always });
+    let answer = |decision, always| {
+        Order::tell::<permissions::Answer>(permissions::AnswerParams { request_id: asked.id, decision, always })
+    };
     let answers = [
         (set.words.allow_once, Look::Primary, answer(Decision::Allow, false)),
         (set.words.always_allow, Look::Outline, answer(Decision::Allow, true)),
@@ -172,7 +174,7 @@ pub fn question(set: &Setter, asked: &Question, of: Option<&Thread>, picked: &[S
         }
         top = row.bottom();
     }
-    let skip = Order::Skip(SkipParams { thread_id: asked.thread_id, question_id: asked.id });
+    let skip = Order::tell::<Skip>(SkipParams { thread_id: asked.thread_id, question_id: asked.id });
     sheet.button(set, width - 14.0, top + 29.0, set.words.skip, Look::Outline, skip);
     let line = Rect::from_min_size(pos2(14.0, top + 60.0), vec2(width - 28.0, 1.0));
     sheet.fill(line, 0, theme.border, Color32::TRANSPARENT);

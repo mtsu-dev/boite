@@ -105,7 +105,7 @@ impl Pane for Agents {
             });
             let (busy, over): (Vec<_>, Vec<_>) =
                 known.partition(|(.., row)| row.state.is_busy() || row.state == State::Waits);
-            let stop = |agent_id| Order::call::<StopTeam>(MemberParams { thread_id: root, agent_id });
+            let stop = |agent_id| Order::tell::<StopTeam>(MemberParams { thread_id: root, agent_id });
             if busy.len() > 1 {
                 rows.row(Row {
                     mark: Some(Mark::Icon(icon::SQUARE, view.set.theme.muted)),
@@ -196,7 +196,7 @@ fn workflow(rows: &mut Rows, view: &View, thread_id: ThreadId, run: &Run) {
     let done = run.nodes.iter().filter(|node| node.status == StepStatus::Done).count();
     let control = |mark, name: &str, action| {
         let params = ControlParams { thread_id, run_id: run.id.to_string(), action, step_id: None };
-        (mark, name.to_string(), Act::Does(Order::call::<Control>(params)))
+        (mark, name.to_string(), Act::Does(Order::tell::<Control>(params)))
     };
     let stop = || control(icon::SQUARE, words.stop(), Action::Stop);
     let (state, tools) = match run.status {

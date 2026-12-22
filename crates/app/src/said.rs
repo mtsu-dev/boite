@@ -19,12 +19,12 @@ use crate::{
 };
 use api::{
     Time,
-    branches::{ForkParams, PointParams},
+    branches::{Fork, ForkParams, PointParams},
     hooks::Outcome,
     messages::{Part, Role},
     providers::Model,
     threads::Thread,
-    turns::{Execution, ResumeParams, Turn, TurnStatus},
+    turns::{Execution, Resume, ResumeParams, Turn, TurnStatus},
 };
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Vec2, pos2, vec2};
 use std::{
@@ -411,7 +411,7 @@ fn foot(scene: &Scene, message: &Message, turn: Option<&Turn>, at: Pos2, ends: b
     let again = does(icon::AGAIN, set.words.again, Act::Does(Order::Again(message.head.turn_id))).filter(|_| ends);
     let fork = |worktree| {
         let point = PointParams { thread_id: message.head.thread_id, message_id: message.head.id };
-        Order::Fork(ForkParams { point, worktree })
+        Order::fork::<Fork>(ForkParams { point, worktree })
     };
     let ways =
         [(icon::FORK, set.words.fork_here(), fork(false)), (icon::BRANCH, set.words.fork_worktree(), fork(true))];
@@ -485,7 +485,7 @@ fn wrong(scene: &Scene, message: &Message, why: &str) -> Sheet {
             effort: None,
             expected_selection_version: None,
         };
-        sheet.press(button, set.words.resume, Look::Outline, Order::Resume(resume));
+        sheet.press(button, set.words.resume, Look::Outline, Order::tell::<Resume>(resume));
         let mark = set.icon(icon::AGAIN, 13.0, theme.muted);
         sheet.mark(Align2::CENTER_CENTER, button.left_center() + vec2(18.0, 0.0), mark);
         sheet.mark(Align2::LEFT_CENTER, button.left_center() + vec2(31.0, 0.0), name);

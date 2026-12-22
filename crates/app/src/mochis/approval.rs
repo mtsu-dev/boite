@@ -48,7 +48,7 @@ pub fn show(view: &View, asked: &Question, width: f32) -> Option<Sheet> {
     if let Some(SettingAsk::Bot { bot, model, .. }) = &asked.setting {
         let or_none = |text: &str| if text.is_empty() { words.say(NOTHING).into() } else { text.to_string() };
         let facts = [(Key::Name, &bot.name), (Key::Domain, &bot.domain), (Key::Model, model)];
-        let agree = Order::call::<Approve>(CardParams { thread_id, question_id, value: None });
+        let agree = Order::tell::<Approve>(CardParams { thread_id, question_id, value: None });
         let card = Card {
             asks: words.fill(CREATES, &bot.name),
             facts: facts.map(|(key, value)| (words.say(name(key)), or_none(value))).into(),
@@ -60,7 +60,7 @@ pub fn show(view: &View, asked: &Question, width: f32) -> Option<Sheet> {
     }
     let ask = asked.agent_setting.as_ref()?;
     let retired = ask.key.retired().is_some();
-    let agree = Order::call::<Apply>(ApplyParams { thread_id, question_id, value: None });
+    let agree = Order::tell::<Apply>(ApplyParams { thread_id, question_id, value: None });
     let facts = [
         (words.say(name(ask.key)), said(view, ask, &ask.previous)),
         (words.say(Text("becomes", "devient")), said(view, ask, &ask.value)),

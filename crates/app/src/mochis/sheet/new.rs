@@ -10,12 +10,13 @@ use crate::{
     portraits::{Portrait, ROUND, Stand},
     robots::Robot,
     sheet::Look,
+    store::News,
     texts::Text,
 };
 use api::{
     MochiId,
     composer::Choice,
-    mochis::{Draft, Get, Profile, SaveParams, Selection, Standing},
+    mochis::{Draft, Get, Profile, Save, SaveParams, Selection, Standing},
     threads::PermissionMode,
 };
 use egui::vec2;
@@ -130,7 +131,9 @@ impl Made {
         form.ui.add_enabled_ui(!name.is_empty(), |ui| {
             if button(ui, form.view.set, place, ("new", words.say(CREATE)), Look::Primary) {
                 let value = head::fields(json!(Draft { name, ..own.clone() }));
-                form.orders.push(Order::Make(Box::new(SaveParams { id: None, expected_revision: None, value })));
+                form.orders.push(Order::ask::<Save>(SaveParams { id: None, expected_revision: None, value }, |made| {
+                    News::Made(made.id)
+                }));
             }
         });
         archived(form);

@@ -5,6 +5,7 @@ use crate::{
     asks, chords,
     order::{State, spoken, state},
     palette::{Line, Palette, answers},
+    store::News,
     texts::Text,
     theme::icon,
 };
@@ -12,13 +13,15 @@ use api::{
     MessageId, Time,
     messages::{Part, Role},
     projects::Project,
-    search::{Found, Match},
+    search::{Found, Match, Search as Messages, SearchParams},
     threads::Thread,
 };
 use std::cmp::Reverse;
 
 /// How many are shown by their name.
 const NAMES: usize = 8;
+/// How many messages.
+const FOUND: usize = 20;
 /// How many places of one conversation.
 const PASSAGES: usize = 50;
 const OVER: Text = Text("Done", "Terminés");
@@ -66,7 +69,8 @@ impl Search {
             if written.is_empty() {
                 self.found.clear();
             } else {
-                orders.push(Order::Search(written.into()));
+                let params = SearchParams { query: written.into(), limit: Some(FOUND), include_archived: Some(true) };
+                orders.push(Order::ask::<Messages>(params, News::Found));
             }
         }
         match self.of {

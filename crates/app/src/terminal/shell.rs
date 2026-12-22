@@ -100,10 +100,10 @@ impl Shells {
         };
         match id {
             TerminalId::Beside(thread_id, _) => {
-                link.ask::<Open>(OpenParams { thread_id, cols, rows, terminal_id: id.key() }, then);
+                link.try_ask::<Open>(OpenParams { thread_id, cols, rows, terminal_id: id.key() }, then);
             }
             TerminalId::SignIn(account_id) => {
-                link.ask::<SignInTerminal>(SignInTerminalParams { account_id, cols, rows }, then);
+                link.try_ask::<SignInTerminal>(SignInTerminalParams { account_id, cols, rows }, then);
             }
         }
     }

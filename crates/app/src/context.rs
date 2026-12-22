@@ -7,7 +7,7 @@ use crate::{
     texts::Text,
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
-use api::threads::{Stats, Thread, ThreadParams, ThreadStatus};
+use api::threads::{Compact, CompactParams, Stats, Thread, ThreadParams, ThreadStatus};
 use egui::{Color32, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -109,7 +109,8 @@ fn card(ui: &mut Ui, view: &View, thread: &Thread, orders: &mut Vec<Order>) {
         ui.painter().galley(pos2(left, place.center().y - mark.size().y / 2.0), mark, ink);
         ui.painter().galley(pos2(left + 22.0, place.center().y - name.size().y / 2.0), name, ink);
         if pressed.clicked() {
-            orders.push(Order::Compact(thread.id));
+            orders
+                .push(Order::tell::<Compact>(CompactParams { thread_id: thread.id, expected_selection_version: None }));
             ui.close();
         }
     });

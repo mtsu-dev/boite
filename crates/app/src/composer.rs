@@ -22,7 +22,7 @@ use api::{
     composer::Choice,
     messages::Decision,
     permissions,
-    questions::{AnswerParams, Question, QuestionAnswer},
+    questions::{Answer, AnswerParams, Question, QuestionAnswer},
 };
 use egui::{
     Color32, Context, Event, FontId, Frame, Id, ImeEvent, Key, KeyboardShortcut, Margin, Modifiers, Pos2, Rect,
@@ -330,7 +330,11 @@ impl Composer {
             // Refused, with what to do in its place.
             if worded(ui, set, end, set.words.decline_send, Some(Look::Outline)) || entered {
                 let (request_id, decision) = (asked.id, Decision::Deny);
-                orders.push(Order::Decide(permissions::AnswerParams { request_id, decision, always: false }));
+                orders.push(Order::tell::<permissions::Answer>(permissions::AnswerParams {
+                    request_id,
+                    decision,
+                    always: false,
+                }));
                 orders.push(Order::Send(shown, written.leave().into(), true));
             }
             return;
@@ -348,7 +352,7 @@ pub fn field() -> Id {
 
 fn answer(asked: &Question, option_ids: Vec<String>, text: Option<String>) -> Order {
     let answer = QuestionAnswer { option_ids, text, value: None };
-    Order::Answer(AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer })
+    Order::tell::<Answer>(AnswerParams { thread_id: asked.thread_id, question_id: asked.id, answer })
 }
 
 /// What the box says while it is empty.

@@ -9,7 +9,7 @@ use crate::{
 use api::{
     Time,
     threads::{Thread, ThreadParams},
-    turns::{RecoveryKind, ResumeParams},
+    turns::{CancelRetry, RecoveryKind, Resume, ResumeParams},
 };
 use egui::{Rect, Response, StrokeKind, Ui, pos2, vec2};
 
@@ -53,14 +53,14 @@ pub fn show(ui: &Ui, view: &View, thread: &Thread, below: Rect, orders: &mut Vec
                         let (thread_id, model) = (thread.id, Some(Some(model.id.clone())));
                         let resume =
                             ResumeParams { thread_id, turn_id, model, effort: None, expected_selection_version: None };
-                        orders.push(Order::Resume(resume));
+                        orders.push(Order::tell::<Resume>(resume));
                     }
                 }
             });
         }
     }
     if thread.retry.is_some() && button(ui, view, &mut right, words.no_retry, Look::Outline).clicked() {
-        orders.push(Order::Forget(ThreadParams { thread_id: thread.id }));
+        orders.push(Order::tell::<CancelRetry>(ThreadParams { thread_id: thread.id }));
     }
     TALL + 8.0
 }

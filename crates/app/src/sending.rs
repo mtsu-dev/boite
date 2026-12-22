@@ -57,7 +57,7 @@ impl Upload {
     fn begin(link: &Link, place: Place, file: Attachment, bytes: Vec<u8>) {
         let (name, mime_type) = (file.name.clone().unwrap_or_default(), file.mime_type.clone());
         let params = BeginParams { name, mime_type, bytes: bytes.len() as u64 };
-        link.ask::<Begin>(params, move |answer| match answer {
+        link.try_ask::<Begin>(params, move |answer| match answer {
             Ok(sent) => Heard::Piece(Box::new(Self { place, file, bytes, id: sent.id, at: 0 })).into(),
             Err(problem) => Heard::NoFile(place, problem.message).into(),
         });
@@ -67,7 +67,7 @@ impl Upload {
         let end = (self.at + PIECE).min(self.bytes.len());
         let data = BASE64_STANDARD.encode(&self.bytes[self.at..end]);
         let params = AppendParams { id: self.id.clone(), offset: self.at as u64, data };
-        link.ask::<Append>(params, move |answer| match answer {
+        link.try_ask::<Append>(params, move |answer| match answer {
             Ok(Appended { file: Some(file), .. }) => {
                 // The whole is there: this one stands for it.
                 (self.file, self.bytes) = (file, Vec::new());
@@ -85,7 +85,7 @@ impl Upload {
 /// Has the core keep a file under the name of its bytes.
 fn put(link: &Link, place: Place, attachment: Attachment) {
     let named = attachment.clone();
-    link.ask::<AssetPut>(AssetPutParams { attachment, incognito: false }, move |answer| match answer {
+    link.try_ask::<AssetPut>(AssetPutParams { attachment, incognito: false }, move |answer| match answer {
         Ok(Asset { asset_id }) => {
             let Attachment { kind, mime_type, name, .. } = named;
             Heard::File(place, Named { kind, mime_type, name, asset_id }).into()
@@ -178,14 +178,14 @@ impl Composer {
     /// Asks for the box of what is shown, and writes down those that changed.
     pub fn keep(&mut self, ctx: &Context, link: &Link, shown: Shown) {
         if let Some(key) = self.drafts.missing(shown) {
-            link.ask::<Get>(key, |answer| match answer {
+            link.try_ask::<Get>(key, |answer| match answer {
                 Ok(record) => Heard::Kept(record).into(),
                 Err(problem) => News::Refused(problem.message),
             });
         }
         let (puts, next) = self.drafts.due(ctx.input(|input| input.time));
         for (shown, params) in puts {
-            link.ask::<Put>(params, move |answer| Heard::Put(shown, answer.ok()).into());
+            link.try_ask::<Put>(params, move |answer| Heard::Put(shown, answer.ok()).into());
         }
         if let Some(seconds) = next {
             ctx.request_repaint_after_secs(seconds as f32);
@@ -195,9 +195,7 @@ impl Composer {
     /// The files of a project whose name is like what is written after `@`.
     pub fn find(link: &Link, project_id: api::ProjectId, query: String) {
         let params = FilesParams { project_id, query: query.clone(), limit: Some(FILES) };
-        link.ask::<ListFiles>(params, move |answer| {
-            News::or_refused(answer, |found| Heard::Found(query, found).into())
-        });
+        link.ask::<ListFiles>(params, move |found| Heard::Found(query, found).into());
     }
 }
 

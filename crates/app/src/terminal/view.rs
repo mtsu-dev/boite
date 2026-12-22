@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     app::{Order, View},
+    ask::Ask,
     theme::{Face, Theme},
 };
 use alacritty_terminal::{
@@ -91,7 +92,7 @@ pub fn show(ui: &mut Ui, view: &View, id: TerminalId, name: &str, place: Rect, o
     let shells = &view.store.shells;
     let shell = shells.get(id).unwrap_or_else(|| {
         let opening = shells.clone();
-        orders.push(Order::link(move |link| opening.open(link, id)));
+        orders.push(Order::Ask(Ask::by("open a shell", move |link| opening.open(link, id))));
         shells.expect(id, (80, 24))
     });
     shell.drawn.store(true, Relaxed);
@@ -162,7 +163,7 @@ impl Screen<'_, '_> {
         } else if left <= 0.0 {
             self.live.resize(size);
             let (cols, rows) = (size.0 as u16, size.1 as u16);
-            self.orders.push(Order::call::<Resize>(ResizeParams { id: self.id, cols, rows }));
+            self.orders.push(Order::tell::<Resize>(ResizeParams { id: self.id, cols, rows }));
         } else {
             self.ui.ctx().request_repaint_after_secs(left as f32);
         }
@@ -173,7 +174,7 @@ impl Screen<'_, '_> {
         if self.live.state == State::Opening {
             self.look.early += &data;
         } else if !data.is_empty() {
-            self.orders.push(Order::call::<Write>(WriteParams { id: self.id, data }));
+            self.orders.push(Order::tell::<Write>(WriteParams { id: self.id, data }));
         }
     }
 
