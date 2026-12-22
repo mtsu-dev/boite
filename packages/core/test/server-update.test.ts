@@ -133,7 +133,8 @@ async function updatingCore(prefix: string) {
   const h = await startTestCore({ onShutdown: () => { state.stops++; }, serverUpdates: { platform, pollMs: 5,
     findOffer: async () => ({ version: '2.0.0-beta.2', publishedAt: '2026-10-01T00:00:00Z', url: 'https://example.test/signed.zip', signature: 'signed' }),
     prepare: async () => 'a'.repeat(64) } });
-  Object.defineProperty(h.core.updates, 'busy', { get: () => state.agentUpdating, configurable: true });
+  // An updater that runs is both: an update asked for and an install under way.
+  for (const name of ['busy', 'installing']) Object.defineProperty(h.core.updates, name, { get: () => state.agentUpdating, configurable: true });
   const admitted = () => { try { return readFileSync(join(dirname(state.planFile), 'admitted'), 'utf8'); } catch { return null; } };
   return { root, state, h, admitted, stop: async () => { await h.stop(); rmSync(root, { recursive: true, force: true }); } };
 }

@@ -29,6 +29,7 @@ import { authenticateToken } from './server/hello.ts';
 import { FrameQueue } from './server/frame-queue.ts';
 import { requiresThreadSubscription } from './server/event-scope.ts';
 import { externalAddresses, NetworkWatch, ownerPresent } from './network-watch.ts';
+import { startWaiting } from './providers/update-drain.ts';
 import { extraNetwork } from './server/extra-listeners.ts';
 import { staticFile } from './server/static-ui.ts';
 import { Refusals } from './server/refusals.ts';
@@ -347,6 +348,7 @@ export function shutdownResponse(core: Core, request: Request, mode: 'now' | 'id
     return new Response('pid must name this core process', { status: 412 });
   }
   if (mode === 'handoff') {
+    if (!core.stopping && core.updates.installing) return new Response('an agent updater is running; retry after it finishes', { status: 409 });
     if (core.requestHandoffShutdown() === 'unsupported') return new Response('this embedded core has no process to stop', { status: 501 });
   } else if (mode === 'idle') {
     const admission = core.requestIdleShutdown();
@@ -741,6 +743,8 @@ export function startServer(options: ServerOptions): RunningServer {
   // the caller's own setup: `main` writes `core.json` right behind this call.
   setTimeout(() => {
     if (stopping) return;
+    // Before any turn starts: those the restart cut wait for the new version.
+    startWaiting(core);
     core.scheduler.startupReady();
     core.threads.handoff.resume();
     // Give the installed provider list time to settle before resuming teams,

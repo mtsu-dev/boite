@@ -157,6 +157,9 @@ updates and restarts. After the restart:
   original request are not sent again.
 - Queued messages stay queued and run on the new version.
 - Subagents and workflow steps continue the same way.
+- An agent update that was waiting for a conversation to pause runs first, and
+  the conversations then continue on the agent's new version. If an agent is
+  being installed at that moment, Boite restarts when the install ends.
 - A conversation you stopped stays stopped. If an interruption is too old for
   automatic recovery, the conversation can show a reason and a Resume button.
 

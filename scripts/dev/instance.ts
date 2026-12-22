@@ -379,9 +379,12 @@ async function handoffDevCore(state: State): Promise<void> {
   try {
     const record = coreFile(state.dataDir);
     if (record?.pid !== state.pid || typeof record.token !== 'string' || typeof record.port !== 'number') throw new Refusal('core.json must identify the running Dev core', 1);
-    const result = await fetch(`http://127.0.0.1:${record.port}/shutdown-for-update?pid=${state.pid}`, {
+    const ask = () => fetch(`http://127.0.0.1:${record.port}/shutdown-for-update?pid=${state.pid}`, {
       method: 'POST', headers: { authorization: `Bearer ${record.token}` }, signal: AbortSignal.timeout(5_000),
     });
+    let result = await ask();
+    // 409: an agent's updater runs, and the restart would cut it. An npm install takes a few minutes at most.
+    for (const until = Date.now() + 300_000; result.status === 409 && Date.now() < until; result = await ask()) await Bun.sleep(250);
     const ack = result.status === 202 ? await result.json() as { ok?: boolean; pid?: number } : null;
     if (ack?.ok !== true || ack.pid !== state.pid) throw new Refusal(`the running Dev core did not admit a restart (HTTP ${result.status})`, 1);
   } catch (error) {

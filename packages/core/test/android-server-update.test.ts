@@ -19,7 +19,8 @@ async function fixture() {
     launch: async (_run: unknown, _installation: unknown, plan: string) => { state.plan = plan; if (state.ready) writeFileSync(join(dirname(plan), 'ready'), ''); },
   };
   const h = await startTestCore({ onShutdown: () => { state.stops++; }, serverUpdates: { androidPlatform, pollMs: 5 } });
-  Object.defineProperty(h.core.updates, 'busy', { get: () => state.busy, configurable: true });
+  // An updater that runs is both: an update asked for and an install under way.
+  for (const name of ['busy', 'installing']) Object.defineProperty(h.core.updates, name, { get: () => state.busy, configurable: true });
   return { root, state, h, stop: async () => { await h.stop(); rmSync(root, { force: true, recursive: true }); } };
 }
 

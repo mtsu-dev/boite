@@ -15,15 +15,19 @@ import { inside, readVersion } from '../src/providers/updates.ts';
 import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { compareVersions } from '../src/providers/install-latest.ts';
 import type { ServerUpdatePlatform } from '../src/server-update/types.ts';
-import { holdAccountTurns, echoThread, startTestCore, waitFor } from './harness.ts';
+import { HANDOFF_SHUTDOWN_PATH, startServer } from '../src/server.ts';
+import { HANDOFF } from '../src/threads/handoff.ts';
+import { holdAccountTurns, echoThread, removeDir, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
 const FAKE = fileURLToPath(new URL('./fixtures/update-agent.ts', import.meta.url));
 
 let harness: TestCore | null = null;
+const HANDOFF_DEFAULTS = { ...HANDOFF };
 
 afterEach(async () => {
+  Object.assign(HANDOFF, HANDOFF_DEFAULTS);
   await harness?.stop();
   harness = null;
 });
@@ -157,6 +161,26 @@ function toolRunning(threadId: string): Promise<void> {
       resolve();
     });
   });
+}
+
+/** Stops the harness core the way `main` does after a handoff, then runs the next core on the same data directory. */
+async function restarted(run: (next: Core) => Promise<void>, beforeListen?: (next: Core) => void): Promise<void> {
+  const h = harness!;
+  harness = null;
+  await h.core.drain();
+  await h.server.stop();
+  await h.core.close();
+  const next = new Core({ dataDir: h.dataDir, token: h.token });
+  next.updates.only = new Set(['update-fake']);
+  beforeListen?.(next);
+  const server = startServer({ core: next, host: '127.0.0.1', port: 0 });
+  try { await run(next); }
+  finally {
+    await server.stop();
+    await next.close();
+    delete process.env['BOITE_DATA_DIR'];
+    await removeDir(h.dataDir);
+  }
 }
 
 function only(list: HarnessUpdate[]): HarnessUpdate {
@@ -895,6 +919,96 @@ describe('harness updates', () => {
     expect((core.journal.getSetting('restart-handoff') as { turns: { turnId: string; was: string }[] }).turns).toEqual([expect.objectContaining({ turnId: turn.id, was: 'running' })]);
     writeFileSync(`${state}.go`, '');
     await waitFor(() => harness?.core.procs.liveCount('update:update-fake') === 0, 20000);
+  }, 30000);
+
+  test.each([['asked by hand', false], ['automatic', true]])('a Boite update does not wait for an agent update that waits for a turn, and the next core runs that one first: %s', async (_, automatic) => {
+    HANDOFF.graceMs = 200;
+    let stops = 0;
+    const { client, state } = await start('command', 'update-gated', undefined, undefined, { onShutdown: () => { stops += 1; } });
+    const core = harness!.core;
+    if (automatic) await client.call('settings.set', { autoUpdateHarnesses: true });
+    await client.call('providers.updates', { refresh: true });
+    const project = await client.call('projects.add', { path: harness!.dataDir, name: 'updates' });
+    const account = await client.call('accounts.add', { providerId: 'update-fake', label: 'Fake', useDefaultLocation: true });
+    const long = await client.call('threads.create', { projectId: project.id, providerId: 'update-fake', accountId: account.id, title: 'long tool' });
+    const paused = await client.call('threads.create', { projectId: project.id, providerId: 'update-fake', accountId: account.id, title: 'paused' });
+    const inTool = toolRunning(long.id);
+    await client.call('turns.start', { threadId: long.id, prompt: '[tool:60000] long command' });
+    await inTool;
+    await client.call('turns.start', { threadId: paused.id, prompt: '[sleep:30000]never written' });
+    await waitFor(() => core.threads.runner.handles.has(paused.id), 20000);
+    await core.updates.update('update-fake', automatic);
+    await waitFor(() => core.threads.runner.isPaused(paused.id), 20000);
+    // A check meanwhile saves its readings without the row under update.
+    await client.call('providers.updates', { refresh: true });
+    expect(only(await core.updates.list())).toMatchObject({ state: 'updating', waitingFor: 1, waitingThreadIds: [long.id] });
+
+    expect(core.requestIdleShutdown()).toBe('busy');
+    expect(core.requestUpdateHandoff()).toBe('accepted');
+    await waitFor(() => stops === 1, 20000);
+    // Every turn ended, which is what the update waited for: a core on its way out starts no updater.
+    expect({ updating: core.updates.updating('update-fake'), installing: core.updates.installing }).toEqual({ updating: true, installing: false });
+    expect(existsSync(`${state}.running`)).toBe(false);
+    client.close();
+
+    await restarted(async (next) => {
+      await waitFor(() => existsSync(`${state}.running`), 20000);
+      // The turns the restart cut wait for the new version instead of starting on the old one.
+      await waitFor(() => [long, paused].every((thread) => next.journal.listTurns(thread.id).length === 2), 20000);
+      await Bun.sleep(100);
+      expect([long, paused].map((thread) => next.journal.lastTurn(thread.id)?.status)).toEqual(['queued', 'queued']);
+      writeFileSync(`${state}.go`, '');
+      await waitFor(() => [long, paused].every((thread) => next.journal.lastTurn(thread.id)?.status === 'done'), 20000);
+      expect(only(await next.updates.list())).toMatchObject({ state: 'idle', current: '1.2.0', pending: false });
+      expect(readFileSync(state, 'utf8')).toBe('1.2.0');
+    });
+  }, 45000);
+
+  test('a Boite update waits for an agent updater that runs, whichever way it asks', async () => {
+    let stops = 0;
+    const { client, state } = await start('command', 'update-gated', undefined, undefined, { onShutdown: () => { stops += 1; } });
+    const { core, token, url } = harness!;
+    const fromTheShell = async (): Promise<number> => (await fetch(`${url}${HANDOFF_SHUTDOWN_PATH}?pid=${process.pid}`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })).status;
+    await client.call('providers.updates', { refresh: true });
+    await client.call('providers.update', { providerId: 'update-fake' });
+    await waitFor(() => existsSync(`${state}.running`), 20000);
+    expect(core.requestUpdateHandoff()).toBe('busy');
+    expect(await fromTheShell()).toBe(409);
+    expect(core.stopping).toBe(false);
+
+    writeFileSync(`${state}.go`, '');
+    await waitFor(() => !core.updates.busy, 20000);
+    await waitFor(() => core.procs.liveCount('update:update-fake') === 0);
+    expect(await fromTheShell()).toBe(202);
+    await waitFor(() => stops === 1);
+    expect(readFileSync(state, 'utf8')).toBe('1.2.0');
+  }, 30000);
+
+  test.each(['skipped since', 'left over an hour ago'])('the next core does not run an agent update left waiting that no longer stands: %s', async (why) => {
+    const { client, state } = await start('command', 'update', undefined, undefined, { onShutdown: () => undefined });
+    const core = harness!.core;
+    await client.call('settings.set', { autoUpdateHarnesses: true });
+    await client.call('providers.updates', { refresh: true });
+    const { threadId } = await echoThread(harness!, client);
+    const project = core.threads.require(threadId).projectId!;
+    const account = await client.call('accounts.add', { providerId: 'update-fake', label: 'Fake', useDefaultLocation: true });
+    const thread = await client.call('threads.create', { projectId: project, providerId: 'update-fake', accountId: account.id, title: 'at rest' });
+    core.threads.agentState.noteBackground(thread.id, [{ id: 'bg', kind: 'shell', description: 'CI', toolId: null, startedAt: Date.now() }]);
+    await core.updates.update('update-fake', true);
+    expect(only(await core.updates.list()).waitingFor).toBe(1);
+    expect(core.requestUpdateHandoff()).toBe('accepted');
+    client.close();
+
+    await restarted(async (next) => {
+      await Bun.sleep(300);
+      expect(readFileSync(state, 'utf8')).toBe('1.0.0');
+      expect(next.updates.busy).toBe(false);
+      // The offer itself is still listed.
+      expect(only(await next.updates.list())).toMatchObject({ state: 'idle', current: '1.0.0', latest: '1.2.0' });
+    }, (next) => {
+      if (why === 'skipped since') next.updates.skip('update-fake', '1.2.0');
+      else HANDOFF.maxAgeMs = -1;
+    });
   }, 30000);
 
   test('a turn resumed on a fresh session reads its own work, and its resume note once', async () => {

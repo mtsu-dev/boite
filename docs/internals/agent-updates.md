@@ -59,7 +59,8 @@ each check reads Anthropic's release bucket, and the update downloads the
 release it names with the digest from its manifest. The old binary is never
 run to update itself, so a crash of an old release's own updater cannot stop
 it. Such a release only moves forward: after a restart, before the publisher is
-read again, the pin may be older than what is on disk, and it is not offered.
+read again, the pin may be older than what is on disk, and it is not offered. A
+newer release the publisher named before the restart stays offered.
 The self route invokes the installed program with its descriptor's updater
 arguments; the program owns the download. The exception is a global npm
 install of the very package `latestNpm` names: Boite already read the version
@@ -321,6 +322,20 @@ handoff gives a running tool call 30 seconds, since the core must exit; an
 agent update has no such deadline and waits for the tool call to end. A Boite
 restart during a pause stops the paused turn, which the handoff then resumes
 on the next core like any turn it cut.
+
+An update that still waits, for a tool call or for background work, does not
+hold a Boite restart: nothing of it has run yet, and the wait can last hours.
+The core that stops leaves it in the journal setting `agent-updates-waiting`
+(`packages/core/src/providers/update-drain.ts`), asked by hand or automatic,
+and the next core starts it before it resumes any turn. The turns the restart
+cut therefore wait in the queue for the updater and go on with the new
+version. When the agent's version must be read first, those turns can go on
+before that and then pause for the update like any other. An automatic update
+the owner turned off or skipped meanwhile is dropped, as is a record older than
+an hour. A Boite update never cuts an updater that runs:
+`POST /shutdown-for-update` answers 409 and a server's own update waits until
+it ends. A service manager's `SIGTERM`, Quit and the `core.restart` request do
+not wait for it.
 
 ## Rules
 
