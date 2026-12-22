@@ -1,7 +1,7 @@
 //! Files a client fetches over HTTP: a picture, a sound, anything that is not text. A ticket stands for one file and
 //! one caller who was allowed to read it, for a few minutes.
 
-use crate::{App, server::Body};
+use crate::{App, server::Body, token, words};
 use bytes::Bytes;
 use futures_util::stream;
 use http_body_util::{BodyExt, StreamBody};
@@ -15,7 +15,6 @@ use hyper::{
 };
 use std::{
     collections::HashMap,
-    fmt::Write,
     fs,
     io::SeekFrom,
     ops::Range,
@@ -86,7 +85,7 @@ pub fn renewed(app: &'static App, file: Given, held: Option<&str>) -> String {
 }
 
 fn issue(tickets: &mut Tickets, file: Given) -> String {
-    let id = String::from_utf8_lossy(&api::random::<32>("")).into_owned();
+    let id = token::id::<32>("");
     let now = Instant::now();
     tickets.retain(|_, ticket| ticket.until > now);
     let real = fs::canonicalize(&file.path).ok();
@@ -105,7 +104,7 @@ pub async fn given(app: &App, id: &str) -> Option<Given> {
 /// The file of a ticket, or the bytes of it a player asks for.
 pub async fn answer(app: &'static App, id: &str, headers: &HeaderMap) -> Option<Response<Body>> {
     let Given { path, mime, name } = given(app, id).await?;
-    let saved = format!("attachment; filename*=UTF-8''{}", escaped(&name));
+    let saved = format!("attachment; filename*=UTF-8''{}", words::escaped(&name));
     let own = [(CONTENT_DISPOSITION, &*saved), (CACHE_CONTROL, "private, max-age=600"), (VARY, "Origin")];
     send(&path, &mime, headers, &own).await
 }
@@ -157,18 +156,6 @@ fn read_range(range: &str, size: u64) -> Option<Range<u64>> {
         (Err(_), Ok(last)) if start.is_empty() => Some(size.saturating_sub(last)..size),
         _ => None,
     }
-}
-
-/// A name as part of an address.
-pub fn escaped(name: &str) -> String {
-    name.bytes().fold(String::new(), |mut text, byte| {
-        if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
-            text.push(byte.into());
-        } else {
-            let _ = write!(text, "%{byte:02X}");
-        }
-        text
-    })
 }
 
 #[cfg(test)]

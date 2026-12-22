@@ -6,6 +6,7 @@
 //! process.
 
 mod models;
+mod offer;
 mod opencode;
 pub mod quotas;
 

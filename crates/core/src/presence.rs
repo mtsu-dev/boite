@@ -9,6 +9,7 @@ use crate::{
     hub::ClientId,
     router::{Ctx, Routes},
     settings::experiments::{Build, build},
+    token,
     update::VERSION,
 };
 use api::presence::{Activity, Set, SetParams, Status, Target};
@@ -196,7 +197,7 @@ fn order(activity: Option<&Value>) -> Value {
     if let Some(activity) = activity {
         arguments["activity"] = activity.clone();
     }
-    json!({ "cmd": "SET_ACTIVITY", "args": arguments, "nonce": String::from_utf8_lossy(&api::random::<8>("")) })
+    json!({ "cmd": "SET_ACTIVITY", "args": arguments, "nonce": token::id::<8>("") })
 }
 
 /// `discord-ipc-0`, after the folder of an app that comes in a sandbox: `app/com.discordapp.Discord/discord-ipc-0`.

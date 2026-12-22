@@ -4,7 +4,7 @@ use crate::{
     error::{Result, refuse},
     goals,
     router::Routes,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
 };
 use api::{
     ThreadId, TurnId,
@@ -17,6 +17,16 @@ use api::{
 /// Nobody reads a longer list.
 const LONGEST: usize = 200;
 
+impl Document for Activity {
+    const NAME: &'static str = "activity";
+    type Id = ThreadId;
+}
+
+impl Document for Option<Suggestion> {
+    const NAME: &'static str = "suggestion";
+    type Id = ThreadId;
+}
+
 pub fn routes(routes: &mut Routes) {
     routes.read::<TasksGet>(|view, asked| Ok(activity(view, asked.thread_id)?.tasks));
     routes.write::<TasksSet>(|tx, asked| set(tx, asked.thread_id, asked.tasks));
@@ -24,7 +34,7 @@ pub fn routes(routes: &mut Routes) {
 }
 
 pub fn activity(db: &Db, thread: ThreadId) -> Result<Activity> {
-    db.document(&format!("activity/{thread}"))
+    Activity::of(db, thread)
 }
 
 pub fn set(tx: &mut Tx, thread: ThreadId, mut tasks: Vec<Task>) -> Result<Activity> {
@@ -38,7 +48,7 @@ pub fn save(tx: &mut Tx, thread_id: ThreadId, now: Activity) -> Result<Activity>
     if now == activity(tx, thread_id)? {
         return Ok(now);
     }
-    tx.put_document(&format!("activity/{thread_id}"), &now)?;
+    now.put(tx, thread_id)?;
     let controls = goals::controls(&now);
     if tx.get::<Thread>(thread_id)?.activity_controls != controls {
         tx.edit(thread_id, |thread: &mut Thread| thread.activity_controls = controls)?;
@@ -82,7 +92,7 @@ fn change(tx: &mut Tx, ChangeParams { thread_id, change }: ChangeParams) -> Resu
 }
 
 pub fn suggestion(db: &Db, thread: ThreadId) -> Result<Option<Suggestion>> {
-    db.document(&format!("suggestion/{thread}"))
+    Document::of(db, thread)
 }
 
 /// What the person might say after `turn`, for as long as nothing else is said.
@@ -91,7 +101,7 @@ pub fn suggest(tx: &mut Tx, thread_id: ThreadId, said: Option<(TurnId, String)>)
     let next = said.map(|(turn_id, text)| Suggestion { turn_id, text: text.trim().into(), at: now });
     let next = next.filter(|next| !next.text.is_empty());
     if next != suggestion(tx, thread_id)? {
-        tx.put_document(&format!("suggestion/{thread_id}"), &next)?;
+        next.put(tx, thread_id)?;
         tx.emit(&SuggestionChanged { thread_id, suggestion: next });
     }
     Ok(())

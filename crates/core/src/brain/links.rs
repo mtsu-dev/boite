@@ -12,12 +12,10 @@ use crate::{
     App,
     accounts::share::usual,
     error::{Result, refuse},
+    token,
 };
 use anyhow::{Context, bail, ensure};
-use api::{
-    brain::{Coverage, Entry, Harness, Link, LinkState, Remedy},
-    random,
-};
+use api::brain::{Coverage, Entry, Harness, Link, LinkState, Remedy};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -150,8 +148,7 @@ fn lead(app: &'static App, known: &mut Known, file: &Path, source: &Path) -> any
     }
     ensure!(!file.is_dir(), "expected a file; the folder stays as it is");
     fs::create_dir_all(file.parent().unwrap_or(file))?;
-    let id = random::<12>("");
-    let backup = format!("{}.boite-backup-{}", shown(file), String::from_utf8_lossy(&id));
+    let backup = format!("{}.boite-backup-{}", shown(file), token::id::<12>(""));
     let backup = is_there(file).then(|| PathBuf::from(backup));
     // Before the file moves: a core that stops right after it still knows where it is.
     known.links.push(Ours { path: file.into(), source: source.into(), backup: backup.clone() });

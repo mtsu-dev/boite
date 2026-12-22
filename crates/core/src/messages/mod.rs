@@ -52,6 +52,13 @@ pub struct Place {
     pub index: usize,
 }
 
+/// Adds a card: a message of the agent that is one part, and changes at its place.
+pub fn card(tx: &mut Tx, thread_id: ThreadId, turn_id: TurnId, part: Part) -> Result<Place> {
+    let (role, state) = (Role::Assistant, MessageState::Complete);
+    let head = Head { id: MessageId::new(), thread_id, turn_id, role, state, created_at: tx.now };
+    Ok(Place { message: add(tx, head, &[part])?, index: 0 })
+}
+
 /// Adds a message at the end of its conversation. Gives its place in the journal.
 pub fn add(tx: &mut Tx, head: Head, parts: &[Part]) -> Result<i64> {
     let message = tx.insert("INSERT INTO messages (data) VALUES (?1)", [serde_json::to_string(&head)?])?;

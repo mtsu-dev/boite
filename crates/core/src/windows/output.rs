@@ -3,6 +3,7 @@
 use crate::{
     App,
     error::{Error, Result, log, refuse},
+    token,
 };
 use api::{ThreadId, Time, projects::Project, threads::Thread};
 use std::{
@@ -21,12 +22,7 @@ pub fn place(app: &'static App, thread: &Thread, asked: Option<&Path>) -> Result
     let own = own(app, thread.id);
     host::private_folder(&own)?;
     let Some(asked) = asked else {
-        let letters = api::random::<6>("");
-        return Ok(own.canonicalize()?.join(format!(
-            "window-{}-{}.png",
-            Time::now().0,
-            String::from_utf8_lossy(&letters)
-        )));
+        return Ok(own.canonicalize()?.join(format!("window-{}-{}.png", Time::now().0, token::id::<6>(""))));
     };
     let is_png = asked.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
     let (true, true, Some(folder), Some(name)) = (asked.is_absolute(), is_png, asked.parent(), asked.file_name())

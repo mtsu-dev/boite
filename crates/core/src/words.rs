@@ -1,6 +1,8 @@
 //! What is done to a text all over the core: put it on one line, cut it, hold it to a length.
 
 use crate::error::{Result, refuse};
+use base64::prelude::{BASE64_STANDARD, Engine};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 /// What somebody typed in a field, if it has a length that the field holds.
 pub fn text(field: &str, text: &str, longest: usize, needed: bool) -> Result<String> {
@@ -50,6 +52,22 @@ pub fn cut(text: &str, most: usize) -> String {
 pub fn capped(text: &str, most: usize, rest: &str) -> String {
     let capped = start(text, most);
     if capped.len() < text.len() { format!("{capped}\n[Cut at {most} characters{rest}.]") } else { capped }
+}
+
+/// The ending of the name of a file, in small letters. One without a dot has none.
+pub fn extension(name: &str) -> String {
+    name.rsplit_once('.').map_or("", |(_, extension)| extension).to_lowercase()
+}
+
+/// It as a part of an address.
+pub fn escaped(text: &str) -> String {
+    const PLAIN: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+    utf8_percent_encode(text, PLAIN).to_string()
+}
+
+/// An address that is the file itself.
+pub fn data_url(mime: &str, bytes: &[u8]) -> String {
+    format!("data:{mime};base64,{}", BASE64_STANDARD.encode(bytes))
 }
 
 /// How many of these lines fit in so many characters. The first always does.

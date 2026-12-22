@@ -15,7 +15,7 @@ use crate::{
     router::Routes,
     settings::settings,
     store::{Db, Row, Tx, View},
-    token,
+    token, words,
 };
 use api::{
     DONE, Done, SessionId, Time, close,
@@ -185,10 +185,7 @@ fn focus(tx: &mut Tx, FocusParams { thread_id, attentive, idle_ms }: FocusParams
     if let Some(thread) = thread_id {
         tx.get::<Thread>(thread)?;
         if let Some(idle) = idle {
-            tx.execute(
-                "DELETE FROM news WHERE thread = ?1 AND at <= ?2",
-                (thread, tx.now.0 - idle.as_millis() as i64),
-            )?;
+            tx.execute("DELETE FROM news WHERE thread = ?1 AND at <= ?2", (thread, tx.now - idle))?;
         }
     }
     let looks = attentive && idle.is_none_or(|idle| idle < IDLE);
@@ -237,8 +234,8 @@ pub fn open(
     role: Role,
     through: Option<Through>,
 ) -> Result<Paired> {
-    let version = client.version.chars().take(40).collect();
-    let client = Program { name: name.chars().take(100).collect(), version };
+    let version = words::start(&client.version, 40);
+    let client = Program { name: words::start(name, 100), version };
     let id = SessionId::new();
     let session = Session { id, client, role, created_at: tx.now, last_seen_at: tx.now, current: false, group: false };
     let paired = Paired { session, key, through, push: None };

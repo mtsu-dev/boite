@@ -12,13 +12,14 @@ mod pages;
 mod profiles;
 mod viewers;
 
-pub use viewers::{ROUTE, upgrade};
+pub use viewers::upgrade;
 
 use crate::{
     App, Caller,
     error::{Error, Result, refuse},
     router::{Ctx, Routes},
     store::Tx,
+    token,
 };
 use ::browser::Tab;
 use api::{
@@ -89,7 +90,7 @@ impl Conversation {
     }
 
     fn add(&mut self, profile: &str, tab: Arc<Tab>) -> Held {
-        let name = format!("browser:{}", String::from_utf8_lossy(&api::random::<8>("")));
+        let name = format!("browser:{}", token::id::<8>(""));
         let held = Held { name: name.clone(), profile: profile.into(), tab, used: None, question: None };
         self.active = Some(name);
         self.tabs.push(held.clone());
@@ -152,10 +153,7 @@ async fn command(
     Ctx { app, caller, .. }: Ctx,
     CommandParams { thread_id, tab_id, mut action }: CommandParams,
 ) -> Result<Reply> {
-    let thread = app.read(|view| view.get::<Thread>(thread_id))?;
-    if thread.archived {
-        refuse!("This conversation is put away; its browser is closed.");
-    }
+    living(app, thread_id)?;
     if let (Action::Close { manual }, Caller::Agent(_)) = (&mut action, caller) {
         *manual = false;
     }
@@ -187,6 +185,14 @@ async fn command(
         }
     };
     Ok(Reply { value: Some(value), ..Reply::default() })
+}
+
+/// A conversation that is put away has no browser.
+fn living(app: &App, thread: ThreadId) -> Result<()> {
+    if app.read(|view| view.get::<Thread>(thread))?.archived {
+        refuse!("This conversation is put away; its browser is closed.");
+    }
+    Ok(())
 }
 
 /// What the browser could not do is for the agent to read, in the words of the browser.

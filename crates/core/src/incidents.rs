@@ -4,6 +4,8 @@
 //! assignee and every change come from the connection. An incident is never removed, so the next number is one more
 //! than the last.
 
+mod change;
+
 use crate::{
     Caller,
     devices::Paired,
@@ -13,17 +15,19 @@ use crate::{
     settings::settings,
     store::{Db, Row, Tx},
     veil::mask,
+    words,
 };
 use api::{
     ProjectId, ThreadId, Time,
     incidents::{
-        Action, Actor, ActorKind, Changed, Counts, Create, CreateParams, Created, Entry, HISTORY, Incident,
-        IncidentStatus, LEFT_OPEN, LISTED, LONGEST_BODY, LONGEST_NOTE, LONGEST_TITLE, List, ListParams, Listed,
-        Priority, Resolution, SHORTEST_RESOLUTION, Scope, TAGS, Update, UpdateParams,
+        Action, Actor, ActorKind, Changed, Counts, Create, CreateParams, Created, Incident, IncidentStatus, LEFT_OPEN,
+        LISTED, LONGEST_BODY, LONGEST_NOTE, LONGEST_TITLE, List, ListParams, Listed, Priority, SHORTEST_RESOLUTION,
+        Scope, TAGS, Update, UpdateParams,
     },
     projects::Project,
     threads::Thread,
 };
+use change::Change;
 use std::{
     cmp::Reverse,
     fmt::{self, Display, Formatter},
@@ -77,7 +81,7 @@ fn project(db: &Db, caller: Caller, Scope { thread_id, project_id }: Scope) -> R
     }
     let of_thread = match thread_id {
         Some(thread) => db.get::<Thread>(thread)?.project_id,
-        None if matches!(caller, Caller::Agent(_)) => refuse!("incidents: an agent names its own thread"),
+        None if caller.is_agent() => refuse!("incidents: an agent names its own thread"),
         None => None,
     };
     match (of_thread, project_id) {
@@ -167,14 +171,14 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Created> {
     let title = title(&asked.title)?;
     let body = asked.body.map_or_else(|| Ok(String::new()), |body| text(&body, "body", LONGEST_BODY))?;
     let tags = asked.tags.as_deref().map(tags).transpose()?.unwrap_or_default();
-    let fingerprint = asked.fingerprint.map(|it| words(&it, "fingerprint", LONGEST_FINGERPRINT)).transpose()?;
+    let fingerprint = asked.fingerprint.map(|it| needed(&it, "fingerprint", LONGEST_FINGERPRINT)).transpose()?;
     let priority = asked.priority.unwrap_or_default();
 
     let open = tx.rows::<Incident>("WHERE project = ?1 AND status <> 'resolved'", [project_id])?;
     let (count, wanted) = (open.len(), key(&title, fingerprint.as_deref()));
     if let Some(mut same) = open.into_iter().find(|it| key(&it.title, it.fingerprint.as_deref()) == wanted) {
         same.reports += 1;
-        let glimpse = Some(body.chars().take(GLIMPSE).collect()).filter(|body: &String| !body.is_empty());
+        let glimpse = Some(words::start(&body, GLIMPSE)).filter(|body| !body.is_empty());
         let mut change = Change { now, actor, incident: &mut same, last: None };
         change.add(Action::ReportedAgain, None, None, glimpse);
         if priority < change.incident.priority {
@@ -186,7 +190,7 @@ fn create(tx: &mut Tx, asked: CreateParams) -> Result<Created> {
         save(tx, &same, Action::ReportedAgain, true)?;
         return Ok(Created { incident: same, duplicate: true });
     }
-    if matches!(caller, Caller::Agent(_)) && count >= LEFT_OPEN {
+    if caller.is_agent() && count >= LEFT_OPEN {
         refuse!(
             "an agent reports an incident only while the project holds fewer than {LEFT_OPEN} open ones, this one has \
              {count}"
@@ -225,8 +229,8 @@ fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Incident> {
     let Some(mut incident) = tx.find::<Incident>(Name(project, asked.incident_id))? else {
         refuse!("no incident !{} in this project", asked.incident_id);
     };
-    let note = asked.note.as_deref().map(|note| words(note, "note", LONGEST_NOTE)).transpose()?;
-    let resolution = asked.resolution.as_deref().map(|why| words(why, "resolution", LONGEST_NOTE)).transpose()?;
+    let note = asked.note.as_deref().map(|note| needed(note, "note", LONGEST_NOTE)).transpose()?;
+    let resolution = asked.resolution.as_deref().map(|why| needed(why, "resolution", LONGEST_NOTE)).transpose()?;
     let was = incident.status;
     check(&incident, &asked, resolution.as_deref())?;
 
@@ -291,67 +295,6 @@ fn check(incident: &Incident, asked: &UpdateParams, resolution: Option<&str>) ->
     Ok(())
 }
 
-/// Changes to an incident, each with its line in the history.
-struct Change<'a> {
-    now: Time,
-    actor: Actor,
-    incident: &'a mut Incident,
-    last: Option<Action>,
-}
-
-impl Change<'_> {
-    fn add(&mut self, action: Action, from: Option<String>, to: Option<String>, note: Option<String>) {
-        let history = &mut self.incident.history;
-        history.push(Entry { at: self.now, actor: self.actor.clone(), action, from, to, note });
-        // The first one stays: it says who reported it.
-        if history.len() > HISTORY {
-            history.remove(1);
-        }
-        self.last = Some(action);
-    }
-
-    fn prioritise(&mut self, priority: Priority) {
-        let old = replace(&mut self.incident.priority, priority);
-        self.add(Action::Priority, Some(format!("{old:?}")), Some(format!("{priority:?}")), None);
-    }
-
-    fn assign(&mut self, taken: bool) {
-        // The same one, though its conversation may have another title by now.
-        let is_same = |other: &Actor| {
-            (other.kind, other.thread_id, &other.device_id)
-                == (self.actor.kind, self.actor.thread_id, &self.actor.device_id)
-        };
-        let old = self.incident.assignee.as_ref();
-        if old.is_some() == taken && old.is_none_or(is_same) {
-            return;
-        }
-        let old = replace(&mut self.incident.assignee, taken.then(|| self.actor.clone())).map(|actor| actor.label);
-        match taken {
-            true => self.add(Action::Assigned, old, Some(self.actor.label.clone()), None),
-            false => self.add(Action::Unassigned, old, None, None),
-        }
-    }
-
-    fn resolve(&mut self, text: String) {
-        let resolvers = &mut self.incident.resolver_thread_ids;
-        resolvers.extend(self.actor.thread_id.filter(|thread| !resolvers.contains(thread)));
-        self.incident.resolution = Some(Resolution { text: text.clone(), by: self.actor.clone(), at: self.now });
-        self.incident.resolved_at = Some(self.now);
-        self.turn(Action::Resolved, IncidentStatus::Resolved, Some(text));
-    }
-
-    fn go_on(&mut self, status: IncidentStatus, note: Option<String>) {
-        (self.incident.resolution, self.incident.resolved_at) = (None, None);
-        let was_over = self.incident.status == IncidentStatus::Resolved;
-        self.turn(if was_over { Action::Reopened } else { Action::Status }, status, note);
-    }
-
-    fn turn(&mut self, action: Action, status: IncidentStatus, note: Option<String>) {
-        let old = replace(&mut self.incident.status, status);
-        self.add(action, Some(old.to_string()), Some(status.to_string()), note);
-    }
-}
-
 /// `matters`: the change is one that calls for somebody, if the incident is urgent.
 fn save(tx: &mut Tx, incident: &Incident, change: Action, matters: bool) -> Result<()> {
     let critical = matters && incident.status != IncidentStatus::Resolved && incident.priority <= Priority::P1;
@@ -363,7 +306,7 @@ fn save(tx: &mut Tx, incident: &Incident, change: Action, matters: bool) -> Resu
 /// What makes two reports the same one.
 fn key(title: &str, fingerprint: Option<&str>) -> (bool, String) {
     let said = fingerprint.unwrap_or(title).to_lowercase();
-    (fingerprint.is_some(), said.split_whitespace().collect::<Vec<_>>().join(" "))
+    (fingerprint.is_some(), words::line(&said))
 }
 
 /// What somebody wrote, without a secret it may have.
@@ -376,7 +319,7 @@ fn text(said: &str, what: &str, most: usize) -> Result<String> {
     Ok(text)
 }
 
-fn words(said: &str, what: &str, most: usize) -> Result<String> {
+fn needed(said: &str, what: &str, most: usize) -> Result<String> {
     let text = text(said, what, most)?;
     if text.is_empty() {
         refuse!("incidents: {what} must not be empty");
@@ -385,7 +328,7 @@ fn words(said: &str, what: &str, most: usize) -> Result<String> {
 }
 
 fn title(said: &str) -> Result<String> {
-    Ok(words(said, "title", LONGEST_TITLE)?.split_whitespace().collect::<Vec<_>>().join(" "))
+    Ok(words::line(&needed(said, "title", LONGEST_TITLE)?))
 }
 
 fn tags(said: &[String]) -> Result<Vec<String>> {

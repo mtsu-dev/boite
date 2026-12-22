@@ -4,17 +4,18 @@
 //! The watches are in the row of the conversation. What its agent was told is in the document.
 
 use super::{
-    address,
-    github::{self, Address, Answer, Silence},
+    Pulls, active,
+    address::Address,
+    github::{self, Answer, Silence},
     learn, link,
     news::{self, Change, Memory, Reading, gather, news},
-    pulls, put, settled,
+    settled,
 };
 use crate::{
     App,
     error::{Result, log, refuse},
     router::Ctx,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     threads,
     timers::{self, Timer},
     turns,
@@ -46,17 +47,14 @@ pub struct Told {
 }
 
 pub async fn watch(ctx: Ctx, WatchParams { thread_id, url }: WatchParams) -> Result<PullRequestWatch> {
-    let pulls = ctx.app.read(|view| pulls(view, thread_id))?;
+    let pulls = ctx.app.read(|view| Pulls::of(view, thread_id))?;
     let address = target(&pulls.links, url.as_deref())?;
     let link = link(ctx, thread_id, &address).await?;
     let known = |db: &Db| {
-        let thread = db.get::<Thread>(thread_id)?;
+        let thread = active(db, thread_id)?;
         let known = thread.pull_request_watches.iter().find(|watch| watch.url == link.url).cloned();
         if known.is_none() && thread.pull_request_watches.len() >= WATCHES {
             refuse!("a conversation can watch at most {WATCHES} pull requests");
-        }
-        if thread.archived {
-            refuse!("a pull request needs an active conversation");
         }
         Ok(known)
     };
@@ -75,10 +73,10 @@ pub async fn watch(ctx: Ctx, WatchParams { thread_id, url }: WatchParams) -> Res
         let LinkedPullRequest { url, repository, number, .. } = link.clone();
         let watch =
             PullRequestWatch { url, repository, number, since: tx.now, seen: Some(reading.seen()), paused: None };
-        let mut pulls = super::pulls(tx, thread_id)?;
+        let mut pulls = Pulls::of(tx, thread_id)?;
         let told = Told { memory: Memory::of(&reading), ..Told::default() };
         pulls.told.insert(watch.url.clone(), told);
-        put(tx, thread_id, &pulls)?;
+        pulls.put(tx, thread_id)?;
         tx.edit(thread_id, |thread: &mut Thread| thread.pull_request_watches.push(watch.clone()))?;
         timers::set(tx, &Timer::Pull(watch.url.clone()), tx.now + PACE)?;
         Ok(watch)
@@ -90,13 +88,13 @@ fn target(links: &[LinkedPullRequest], named: Option<&str>) -> Result<Address> {
     let number = named.map(|named| named.trim_start_matches('#').parse::<u64>());
     let open = links.iter().filter(|link| link.state == PullState::Open);
     let found: Vec<_> = match number {
-        Some(Err(_)) => return address(named.unwrap_or_default()),
+        Some(Err(_)) => return Address::given(named.unwrap_or_default()),
         Some(Ok(number)) => links.iter().filter(|link| link.number == number).collect(),
         None if links.len() == 1 => links.iter().collect(),
         None => open.collect(),
     };
     match (&found[..], number) {
-        ([link], _) => address(&link.url),
+        ([link], _) => Address::given(&link.url),
         ([], Some(Ok(number))) => refuse!("no linked pull request is #{number}; name its URL to link and watch it"),
         (_, Some(Ok(number))) => refuse!("several linked pull requests are #{number}; name it by URL"),
         _ if links.is_empty() => {
@@ -133,13 +131,13 @@ pub fn unwatch(tx: &mut Tx, WatchParams { thread_id, url }: WatchParams) -> Resu
 
 /// Ends the watches that `which` picks, with what they had yet to say. Whether there were any.
 pub fn leave(tx: &mut Tx, thread: ThreadId, which: impl Fn(&str) -> bool) -> Result<bool> {
-    let mut pulls = pulls(tx, thread)?;
+    let mut pulls = Pulls::of(tx, thread)?;
     let known = pulls.told.len();
     pulls.told.retain(|url, _| !which(url));
     if pulls.told.len() == known {
         return Ok(false);
     }
-    put(tx, thread, &pulls)?;
+    pulls.put(tx, thread)?;
     tx.edit(thread, |thread: &mut Thread| thread.pull_request_watches.retain(|watch| !which(&watch.url)))?;
     Ok(true)
 }
@@ -176,7 +174,7 @@ async fn read(app: &'static App, url: &str) -> Result<()> {
     let has_more = |reading: &Reading| {
         app.read(|view| {
             let watchers = view.rows::<Thread>(WATCHERS, [url])?;
-            let known = watchers.iter().map(|thread| pulls(view, thread.id)).collect::<Result<Vec<_>>>()?;
+            let known = watchers.iter().map(|thread| Pulls::of(view, thread.id)).collect::<Result<Vec<_>>>()?;
             Ok(known.iter().filter_map(|pulls| pulls.told.get(url)).any(|told| told.memory.stamp != reading.stamp))
         })
     };
@@ -194,7 +192,7 @@ async fn read(app: &'static App, url: &str) -> Result<()> {
 /// What a reading says to one conversation.
 fn take(tx: &mut Tx, thread: Thread, url: &str, found: &Answer<Reading>) -> Result<()> {
     let id = thread.id;
-    let mut pulls = pulls(tx, id)?;
+    let mut pulls = Pulls::of(tx, id)?;
     let Some(told) = pulls.told.get_mut(url) else { return Ok(()) };
     let Some(watch) = thread.pull_request_watches.iter().find(|watch| watch.url == url) else { return Ok(()) };
     let before = (told.clone(), watch.clone());
@@ -231,7 +229,7 @@ fn take(tx: &mut Tx, thread: Thread, url: &str, found: &Answer<Reading>) -> Resu
         pulls.told.remove(url);
     }
     if !open || after.0 != before.0 {
-        put(tx, id, &pulls)?;
+        pulls.put(tx, id)?;
     }
     if !open || after.1 != before.1 {
         tx.edit(id, |thread: &mut Thread| {
@@ -271,7 +269,7 @@ fn at_work(db: &Db, thread: ThreadId, closed: Option<&str>) -> Result<bool> {
 /// Wakes the agent of a conversation that is at rest with what its watches found.
 pub fn tell(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let row = tx.get::<Thread>(thread)?;
-    let mut pulls = pulls(tx, thread)?;
+    let mut pulls = Pulls::of(tx, thread)?;
     let is_away = row.archived || row.snoozed_until.is_some() || row.retry.is_some();
     if is_away || pulls.told.values().all(|told| told.waiting.is_empty()) || threads::is_busy(tx, thread)? {
         return Ok(());
@@ -286,7 +284,7 @@ pub fn tell(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let known = pulls.told.len();
     pulls.told.retain(|url, _| row.pull_request_watches.iter().any(|watch| watch.url == *url));
     let hint = if pulls.told.len() < known { settled::hint(tx, &row, &mut pulls)? } else { None };
-    put(tx, thread, &pulls)?;
+    pulls.put(tx, thread)?;
     let (text, label) = news::message(&updates, hint.as_deref());
     turns::go_on(tx, thread, Operation::PullRequest, text, &label)
 }

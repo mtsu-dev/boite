@@ -91,6 +91,13 @@ pub struct Found {
     pub unsure: Option<Unsure>,
 }
 
+impl Found {
+    /// The version as its program says it.
+    pub fn says(&self) -> Option<&str> {
+        self.version.as_ref()?.text.as_deref()
+    }
+}
+
 pub struct Search<'a> {
     versions: &'a Versions,
     /// Where the package managers of Node keep what they install for every project.

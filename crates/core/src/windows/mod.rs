@@ -20,7 +20,7 @@ use crate::{
     error::{Error, Result, refuse},
     router::{Ctx, Routes},
     settings::settings,
-    store::{Db, Tx},
+    store::{Db, Document, Tx},
     waits::Waits,
 };
 use api::{
@@ -59,7 +59,7 @@ pub fn routes(routes: &mut Routes) {
     routes.write::<Revoke>(|tx, asked| {
         let mut apps = apps(tx, asked.project_id)?;
         apps.retain(|app| key(&app.path) != key(&asked.path));
-        tx.put_document(&allowlist(asked.project_id), &apps)?;
+        apps.put(tx, asked.project_id)?;
         Ok(Allowed { apps })
     });
 }
@@ -207,14 +207,15 @@ impl Rights {
     }
 }
 
-fn allowlist(project: ProjectId) -> String {
-    format!("windows/{project}")
+impl Document for Vec<AllowedApp> {
+    const NAME: &'static str = "windows";
+    type Id = ProjectId;
 }
 
 /// The programs a project allows.
 fn apps(db: &Db, project: ProjectId) -> Result<Vec<AllowedApp>> {
     db.get::<api::projects::Project>(project)?;
-    db.document(&allowlist(project))
+    Vec::of(db, project)
 }
 
 /// The file name of its program.

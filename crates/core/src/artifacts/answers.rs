@@ -7,6 +7,7 @@ use crate::{
     error::{Error, Result, log},
     files,
     store::{Db, View},
+    words,
 };
 use api::{
     Json, ThreadId, TurnId,
@@ -50,7 +51,7 @@ fn publish(app: &'static App, turn: TurnId) -> Result<()> {
     }
     let mut room = HEAVIEST;
     for (source, paths) in pictures {
-        let extension = source.rsplit('.').next().unwrap_or_default().to_lowercase();
+        let extension = words::extension(&source);
         if shown.len() == SHOWN || !matches!(&*extension, "png" | "jpg" | "jpeg" | "gif" | "webp") {
             continue;
         }

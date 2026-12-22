@@ -5,6 +5,7 @@
 //! and with no way to the core.
 
 mod check;
+mod document;
 mod page;
 
 use super::{artifact, say_now};
@@ -14,7 +15,7 @@ use crate::{
     files, markup,
     router::Ctx,
     server::{Body, whole},
-    tickets,
+    tickets, token, words,
 };
 use api::{
     ThreadId,
@@ -28,7 +29,6 @@ use hyper::{
         CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderValue, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
     },
 };
-use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 use tokio::task::spawn_blocking;
 
@@ -62,12 +62,11 @@ pub async fn view(ctx: Ctx, ViewParams { thread_id, path, title }: ViewParams) -
         return Err(not_ready("artifacts.view", &tried.errors));
     }
     let name = path.rsplit('/').next().unwrap_or_default().to_string();
-    let title =
-        title.map(|title| title.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|title| !title.is_empty());
+    let title = title.as_deref().map(words::line).filter(|title| !title.is_empty());
     let title = title.or(own).unwrap_or_else(|| name.rsplit_once('.').map_or("", |(name, _)| name).into());
     let heights = tried.as_ref().map(|tried| tried.heights);
     let view = InlineView {
-        title: title.chars().take(TITLE).collect(),
+        title: words::start(&title, TITLE),
         height: heights.map_or(HEIGHT, |[height, _]| height),
         narrow_height: heights.map(|[_, height]| height),
         source: Some(path),
@@ -114,7 +113,7 @@ async fn ready(app: &'static App, thread: ThreadId, path: String, method: &'stat
         if !built.problems.is_empty() {
             return Err(not_ready(method, &built.problems));
         }
-        let (title, whole) = (markup::title(&source), page::document(&built.html));
+        let (title, whole) = (markup::title(&source), document::whole(&built.html));
         if whole.len() > page::HEAVIEST {
             refuse!("{method} page is over 4 MB with its files embedded. Use smaller images.");
         }
@@ -133,10 +132,10 @@ pub fn block(ctx: Ctx, html: &str) -> Result<Address> {
     if html.trim().is_empty() || html.len() > BLOCK {
         return Err(Error::Invalid("html: expected the page of a view block, at most 512 KB".into()));
     }
-    let id: String = Sha256::digest(html).iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = token::hash(html);
     let mut blocks = ctx.app.blocks.lock();
     let held = blocks.iter().position(|(held, _)| *held == id).map(|at| blocks.remove(at));
-    let page = held.map_or_else(|| page::document(html).into(), |(_, page)| page);
+    let page = held.map_or_else(|| document::whole(html).into(), |(_, page)| page);
     let url = format!("{ROUTE}{id}");
     if blocks.len() == HELD {
         blocks.remove(0);
@@ -156,7 +155,7 @@ pub async fn answer(app: &'static App, id: &str) -> Option<Response<Body>> {
         }
     };
     let mut response = Response::new(whole(page));
-    let policy = format!("sandbox allow-scripts; {}", page::POLICY);
+    let policy = format!("sandbox allow-scripts; {}", document::POLICY);
     for (name, value) in [
         (CONTENT_TYPE, "text/html; charset=utf-8"),
         (CACHE_CONTROL, "no-store"),
