@@ -48,11 +48,11 @@ pub fn head(path: &str) -> &str {
 
 /// One step on its way from what was written to what it is.
 pub struct Reading<'a> {
-    at: &'a str,
-    id: &'a str,
-    ids: &'a HashSet<&'a str>,
+    pub at: &'a str,
+    pub id: &'a str,
+    pub ids: &'a HashSet<&'a str>,
     /// What it waits for, as far as it was read.
-    after: Vec<String>,
+    pub after: Vec<String>,
 }
 
 impl Reading<'_> {

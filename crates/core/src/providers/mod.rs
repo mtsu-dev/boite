@@ -25,7 +25,7 @@ use api::{
     installs::{Cancel, Install, Skip, Uninstall, Update, Updates},
     merge, providers,
 };
-pub use file::{AuthKind, Format, Install as Archive, InstallFile, Login};
+pub use file::{AuthKind, Format, HookSource, Install as Archive, InstallFile, Login};
 use file::{File, Kind, Profile};
 pub use find::behind;
 use find::{Found, Places, Program, Search, Unsure, Versions};

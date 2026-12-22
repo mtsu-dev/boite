@@ -4,7 +4,10 @@ mod install;
 
 pub use install::{Format, Install, InstallFile, is_digest, is_plain};
 
-use api::providers::{Model, Rejected};
+use api::{
+    hooks,
+    providers::{Model, Rejected},
+};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
@@ -20,7 +23,7 @@ const SYSTEMS: &str = "linux, macos, windows";
 /// What a file has to say its agent does or does not.
 const CAPABILITIES: [&str; 6] = ["approvals", "hooks", "checkpoint", "images", "planMode", "resume"];
 /// What a file may say that only a client, or a part of Boite still to come, reads.
-const PASSED: &str = "deprecated, experimental, hookSources, modelSources, quirks, roots, shortName";
+const PASSED: &str = "deprecated, experimental, modelSources, quirks, roots, shortName";
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +51,9 @@ pub struct File {
     /// Files an account of its own starts with, by path.
     #[serde(default)]
     pub seed_files: Values,
+    /// Where it reads the hooks of a person.
+    #[serde(default)]
+    pub hook_sources: Vec<HookSource>,
     /// By operating system, as Rust names it.
     pub profiles: BTreeMap<String, Profile>,
     #[serde(flatten)]
@@ -122,6 +128,14 @@ pub struct SharedKeys {
     /// Where the file is for someone who never set `variable`, when that is not in its folder.
     pub home: Option<String>,
     pub keys: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct HookSource {
+    /// Whose folder `path` is in. Without it, `path` starts with `~/`.
+    pub variable: Option<String>,
+    pub path: String,
+    pub format: hooks::Format,
 }
 
 #[derive(Default, Deserialize)]
@@ -267,6 +281,9 @@ impl File {
         if let Some(login) = logins.chain(&self.auth.session).find(|login| shared().any(|path| login.starts_with(path)))
         {
             return fault("shared", &format!("without {login}, which is the login"));
+        }
+        if self.hook_sources.iter().any(|from| from.variable.is_none() && !from.path.starts_with("~/")) {
+            return fault("hookSources", "a variable, or a path that starts with ~/");
         }
         for model in &self.models {
             let Some(effort) = &model.effort else { continue };
