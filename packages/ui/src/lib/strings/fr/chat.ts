@@ -86,7 +86,7 @@ export const fr: Translation = {
     findNext: 'Résultat suivant (Entrée)',
     findListShow: 'Voir tous les résultats',
     findListHide: 'Masquer les résultats',
-    findListLabel: 'Résultats dans ce fil',
+    findListLabel: 'Résultats dans cette conversation',
     findListMore: '{count} de plus : précisez la recherche pour les voir',
     findAuthor: { user: 'Vous', assistant: 'Agent', system: 'Boite' },
     findCancel: 'Fermer et revenir où vous lisiez (Échap)',

@@ -66,12 +66,14 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 ## Use it
 
-Open Conversations to switch between Projects and Recent. Tap a row to
-open the chat. The gear opens [Settings](images/phone/menu.png).
+Conversations lists the same projects as the desktop. To list by project or
+by recent activity, tap the filter button in its header and pick Projects or
+Recent under View, as in the desktop's Filter menu. Tap a row to open the
+chat. The gear opens [Settings](images/phone/menu.png).
 
 | Conversation list | Open conversation |
 | --- | --- |
-| ![Projects and recent conversations with the bottom bar](images/phone/conversations.png) | ![An open chat with Panels in the header](images/phone/chat.png) |
+| ![The conversation list with the bottom bar](images/phone/conversations.png) | ![An open chat with Panels in the header](images/phone/chat.png) |
 
 - The bottom bar holds Conversations, Limits, Activity and Mochis. Limits
   shows how much each account has left; a dot on it means an account runs

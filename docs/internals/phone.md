@@ -9,7 +9,7 @@ the phone itself in Termux.
 
 ## Settings on a phone
 
-The bottom bar opens Threads, Limits, Activity and Mochis.
+The bottom bar opens Conversations, Limits, Activity and Mochis.
 Contacts and Settings are pages, not tabs: the Contacts button and the gear at
 the end of every list's header open them, and their header Back (or the
 system's back gesture) returns to the list it came from. With several machines, or while the link is down, the gear
@@ -359,9 +359,11 @@ threads across connected machines. Activity lists waiting requests and unread
 interruptions ahead of finished work. Move to Done and a middle click on the
 desktop Activity button use `readableThreads` to call `threads.markRead` for
 finished conversations only, on their respective machines. Mark news as read
-dismisses announcements independently. Each list's header shows the machine,
-which opens its connection settings, over the screen's name, and the project
-the + starts in, whose sheet also adds a project for owners. A conversation, a mochi's
+dismisses announcements independently. Each list's header shows the
+screen's name, its tab's word. The conversation list adds the display menu
+(`DisplayOptions.svelte`, the desktop's own, with Projects or Recent under
+View), the search and New, whose menu starts a conversation or, for owners,
+adds a project. A conversation, a mochi's
 page and an open keyboard hide the bar; the conversation's header shows its
 title over its project, and its machine once there are two.
 

@@ -247,12 +247,17 @@ test('the header holds the search, opened in place, the new thread and the Setti
   contextMenu.current!.onpick('project'); contextMenu.current = null; await settle();
   expect(store.projectPickerOpen).toBe(true);
   store.projectPickerOpen = false; await settle();
-  // The header names the list's two views, the one on marked, a press switching them; the display menu is beside them.
+  // The header keeps one name, its tab's, in either view; the display menu beside it holds the views, as on the desktop.
   const views = () => [...id('mobile-view-switch')!.querySelectorAll('[role=radio]')].map(side => `${side.textContent?.trim()}:${side.getAttribute('aria-checked')}`);
+  expect([id('mobile-title')?.textContent, id('mobile-view-switch')]).toEqual(['Conversations', null]);
+  id('mobile-grouping-options')!.click();
+  await vi.waitFor(() => expect(id('mobile-view-switch')).not.toBeNull());
   expect(views()).toEqual(['Projects:true', 'Recent:false']);
-  id('mobile-view-switch')!.querySelector<HTMLButtonElement>('[data-value=recent]')!.click(); await settle();
-  expect([workspace.view, ...views()]).toEqual(['recent', 'Projects:false', 'Recent:true']);
-  workspace.setView('projects'); await settle();
+  id('mobile-view-switch')!.querySelector<HTMLButtonElement>('[data-value="view:recent"]')!.click(); await settle();
+  expect([workspace.view, id('mobile-title')?.textContent, ...views()]).toEqual(['recent', 'Conversations', 'Projects:false', 'Recent:true']);
+  id('mobile-view-switch')!.querySelector<HTMLButtonElement>('[data-value="view:projects"]')!.click(); await settle();
+  expect(workspace.view).toBe('projects');
+  id('mobile-grouping-options')!.click(); await settle();
   expect(id('mobile-title')?.querySelector('[data-testid=mobile-grouping-options]')).toBeNull();
   expect(id('mobile-grouping-options')).not.toBeNull();
   // Settings is the header's gear, a 44 px target named for a screen reader; it opens a page with no bar and an arrow back.
