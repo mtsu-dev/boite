@@ -47,6 +47,8 @@ struct Known {
     /// The version the person does not want, or that did not start.
     skipped: Option<String>,
     failed: Option<(Phase, String)>,
+    /// It was asked for, and nothing of it began yet.
+    waits: bool,
     /// The updater at work, which outlives a core.
     job: Option<own::Job>,
 }
@@ -65,9 +67,9 @@ pub fn is_held(app: &App, id: &str) -> bool {
     app.providers.doing.lock().get(id).is_some_and(|doing| *doing != Doing::Checking)
 }
 
-/// Whether nothing is done about any agent.
+/// Whether nothing about any agent is in the middle. What only waits goes on with the next core.
 pub fn are_done(app: &App) -> bool {
-    !installs::are_at_work(app) && app.providers.doing.lock().values().all(|doing| *doing == Doing::Checking)
+    !installs::are_at_work(app) && app.providers.doing.lock().values().all(|doing| *doing != Doing::Updating)
 }
 
 /// Starts the update of an agent, unless that is under way.
@@ -94,8 +96,10 @@ pub fn skip(tx: &mut Tx, SkipParams { provider_id, version }: SkipParams) -> Res
     Ok(row(tx.app, &provider, &known))
 }
 
-/// Checks from now on. The first time is soon, whenever the last one was.
+/// Goes on with what the last core left waiting, and checks from now on. The first time is soon, whenever the last one
+/// was.
 pub fn start(app: &'static App) -> Result<()> {
+    own::resume(app);
     app.write(|tx| {
         timers::set(tx, &Timer::Updates, tx.now + SOON)?;
         // An update that the last core did not see the end of held them.
@@ -201,11 +205,7 @@ async fn latest(app: &App, provider: &Provider) -> anyhow::Result<Option<String>
 }
 
 fn begin(app: &'static App, provider: &Arc<Provider>) -> Result<()> {
-    let policy = policy::read();
-    if policy.values.updates.agents == Some(UpdateRule::Off) {
-        let block = Block { policy: "updates.agents".into(), file: policy.file };
-        return Err(policy::refusal("Updating an agent", block));
-    }
+    allowed()?;
     match route(provider) {
         Some(Route::Managed) => installs::begin(app, &provider.id).map(drop),
         Some(Route::Own) => own::begin(app, provider),
@@ -214,6 +214,14 @@ fn begin(app: &'static App, provider: &Arc<Provider>) -> Result<()> {
             refuse!("Boite does not know how to update {}. Update it the way you installed it.", provider.name)
         }
     }
+}
+
+fn allowed() -> Result<()> {
+    let policy = policy::read();
+    if policy.values.updates.agents != Some(UpdateRule::Off) {
+        return Ok(());
+    }
+    Err(policy::refusal("Updating an agent", Block { policy: "updates.agents".into(), file: policy.file }))
 }
 
 /// `None` for an agent there is nothing to update of.

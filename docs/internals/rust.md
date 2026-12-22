@@ -437,9 +437,10 @@ serves is read, and nothing is served yet.
   journal changed, deleting its log. Nothing is copied, however large the journal.
 - What comes before `settle` in `server::run` must keep to that.
 - An update waits for the programs of agents being installed or updated, and for
-  nothing else. The host goes on with the turns. A release that speaks to another
-  host (`host::PROTOCOL`) also waits for turns and terminals to end, as that host
-  is replaced with all it runs.
+  nothing else. The update of an agent that has not begun goes on with the next
+  core (`Known::waits`), before anything of that agent starts. The host goes on
+  with the turns. A release that speaks to another host (`host::PROTOCOL`) also
+  waits for turns and terminals to end, as that host is replaced with all it runs.
 
 ## What a person sets by hand
 

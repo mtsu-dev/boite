@@ -99,22 +99,28 @@ async fn an_agent_of_the_person_is_updated_while_its_prompts_wait() {
 
     // One conversation works, and another asks for something meanwhile.
     let (at_work, waits) = (core.thread_with(&folder, "theirs").await, core.thread_with(&folder, "theirs").await);
-    let first = core.prompt(at_work.id, "/slow 300\none two three four five six").await;
+    core.prompt(at_work.id, "/slow 300\none two three four five six").await;
     core.hear::<Delta>(|_| true).await;
     core.call::<Update>(named("theirs")).await;
     let waiting = seen(&mut core, "theirs", |row| row.waiting_for.is_some()).await;
     assert_eq!((waiting.state, waiting.waiting_thread_ids), (UpdateState::Updating, Some(vec![at_work.id])));
     let second = core.prompt(waits.id, "and me").await;
     assert_eq!((second.status, log().as_str()), (TurnStatus::Queued, ""));
-    assert_eq!(core.finished(first.id).await.status, TurnStatus::Done);
+
+    // The core goes down meanwhile. The next one goes on waiting.
+    core.crash().await;
+    let core = start(&folder, &internet).await;
+    assert_eq!(row(&core.call::<Updates>(UpdatesParams::default()).await, "theirs").state, UpdateState::Updating);
     let started = async {
         while log().is_empty() {
             sleep(Duration::from_millis(10)).await;
         }
     };
     timeout(PATIENCE, started).await.expect("npm is started");
+    let schedule = core.call::<scheduler::Get>(Empty {}).await;
+    assert_eq!((schedule.running.len(), schedule.queued.len()), (0, 1));
 
-    // The core goes down in the middle. What npm does goes on, and so does what waits for it.
+    // It goes down in the middle. What npm does goes on, and so does what waits for it.
     core.crash().await;
     let mut core = start(&folder, &internet).await;
     let rows = core.call::<Updates>(UpdatesParams::default()).await;

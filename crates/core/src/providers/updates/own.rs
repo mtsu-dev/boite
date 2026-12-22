@@ -3,7 +3,7 @@
 //!
 //! The updater belongs to the host, so it goes on when the core restarts, and the next core sees its end.
 
-use super::{Doing, KNOWN, Known, known, latest, note, tell};
+use super::{Doing, KNOWN, Known, allowed, known, latest, note, tell};
 use crate::{
     App,
     accounts::logins::plain,
@@ -60,23 +60,38 @@ pub fn begin(app: &'static App, provider: &Arc<Provider>) -> Result<()> {
         }
         entry => drop(entry.insert_entry(Doing::Waiting(vec![]))),
     }
-    tell(app)?;
-    let provider = provider.clone();
+    app.write(|tx| note(tx, &provider.id, |known| known.waits = true))?;
+    go(app, provider.id.clone());
+    Ok(())
+}
+
+fn go(app: &'static App, id: String) {
     tokio::spawn(async move {
         let done = async {
-            let (job, child) = start(app, &provider).await?;
-            follow(app, &provider.id, &job, Some(child)).await
+            let (job, child) = start(app, &id).await?;
+            follow(app, &id, &job, Some(child)).await
         };
         let done = done.await;
-        finish(app, &provider.id, done);
+        finish(app, &id, done);
     });
-    Ok(())
+}
+
+/// Goes on with the updates that waited when the last core ended. [`recover`] held their agents.
+pub fn resume(app: &'static App) {
+    let doing = app.providers.doing.lock();
+    doing.iter().filter(|(_, doing)| matches!(doing, Doing::Waiting(_))).for_each(|(id, _)| go(app, id.clone()));
 }
 
 /// Goes on with the updaters that the last core left, and gives back the survivors that are none.
 pub fn recover(app: &'static App, mut survivors: Vec<Status>) -> Result<Vec<Status>> {
     let all: BTreeMap<String, Known> = app.read(|view| view.document(KNOWN))?;
-    for (id, job) in all.into_iter().filter_map(|(id, known)| Some((id, known.job?))) {
+    for (id, known) in all {
+        let Some(job) = known.job else {
+            if known.waits {
+                app.providers.doing.lock().insert(id, Doing::Waiting(vec![]));
+            }
+            continue;
+        };
         let at = survivors.iter().position(|status| status.child == job.child);
         let child = at.map(|at| app.host.adopt(job.child, 0, survivors.swap_remove(at).received));
         app.providers.doing.lock().insert(id.clone(), Doing::Updating);
@@ -96,7 +111,7 @@ fn finish(app: &'static App, id: &str, done: Result<()>) {
     app.providers.doing.lock().remove(id);
     let told = app.write(|tx| {
         note(tx, id, |known| {
-            known.job = None;
+            (known.waits, known.job) = (false, None);
             known.failed = failed.map(|why| (Phase::Install, why));
         })?;
         turns::begin_waiting(tx)
@@ -108,8 +123,7 @@ fn finish(app: &'static App, id: &str, done: Result<()>) {
 }
 
 /// Waits until nothing of the agent runs, and starts its updater.
-async fn start(app: &'static App, provider: &Provider) -> Result<(Job, Child)> {
-    let id = &provider.id;
+async fn start(app: &'static App, id: &str) -> Result<(Job, Child)> {
     loop {
         // Before looking, so that what ends right after is heard.
         let mut ended = pin!(app.providers.ended.notified());
@@ -118,14 +132,16 @@ async fn start(app: &'static App, provider: &Provider) -> Result<(Job, Child)> {
         if working.is_empty() && all == 0 {
             break;
         }
-        app.providers.doing.lock().insert(id.clone(), Doing::Waiting(working));
+        app.providers.doing.lock().insert(id.into(), Doing::Waiting(working));
         tell(app)?;
         ended.await;
     }
-    app.providers.doing.lock().insert(id.clone(), Doing::Updating);
+    allowed()?;
+    app.providers.doing.lock().insert(id.into(), Doing::Updating);
+    let provider = app.providers.get(id)?;
     let latest = match app.read(|view| known(view, id))?.latest {
         Some(latest) => Some(latest),
-        None => latest(app, provider).await?,
+        None => latest(app, &provider).await?,
     };
     let program = provider.installed()?;
     let package = latest.as_ref().and_then(|_| package(program, provider.profile.update.latest_npm.as_deref()?));
@@ -140,7 +156,7 @@ async fn start(app: &'static App, provider: &Provider) -> Result<(Job, Child)> {
     let job = Job { child: Host::new_child()?, before, latest, package };
     app.write(|tx| {
         note(tx, id, |known| {
-            known.failed = None;
+            (known.waits, known.failed) = (false, None);
             known.job = Some(job.clone());
         })
     })?;
