@@ -9,7 +9,7 @@ use crate::{
     aside::Seen,
     attachments, checkpoints, drafts,
     error::{Error, Result, log, refuse},
-    goals, messages,
+    goals, messages, moves,
     router::Ctx,
     snapshot::Undo,
     store::{Db, Tx},
@@ -87,6 +87,7 @@ fn editable(db: &Db, point: PointParams) -> Result<(Thread, i64)> {
     if thread.archived {
         refuse!("This conversation is archived. Bring it back to write in it.");
     }
+    moves::refuse_locked(&thread)?;
     refuse_busy(db, &thread)?;
     let (seq, head) = find(db, point)?;
     if head.role != Role::User {
@@ -147,6 +148,7 @@ pub async fn unrewind(ctx: Ctx, point: PointParams) -> Result<Unrewound> {
 /// What the last rewind of a conversation took out, if it was from this message on and nothing happened since.
 fn taken_out(db: &Db, PointParams { thread_id, message_id }: PointParams) -> Result<Held> {
     let thread = db.get::<Thread>(thread_id)?;
+    moves::refuse_locked(&thread)?;
     refuse_busy(db, &thread)?;
     let kept = db.document::<Rewind>(&held(thread_id))?.0;
     let kept = kept.filter(|kept| kept.first == message_id && kept.generation == thread.session_generation);
@@ -230,7 +232,8 @@ fn copied(db: &Db, point: PointParams) -> Result<(i64, Head)> {
 fn copy(tx: &mut Tx, point: PointParams, own: Option<&Made>) -> Result<Json<Thread>> {
     let (seq, head) = copied(tx, point)?;
     // An agent finds its conversation by the folder it was in.
-    let source = tx.get(point.thread_id)?;
+    let source: Thread = tx.get(point.thread_id)?;
+    moves::refuse_locked(&source)?;
     let checkpoint = if own.is_none() { checkpoint(tx, &source, seq + 1)? } else { None };
     let thread = copy_to(tx, source, (seq, head), checkpoint, own)?;
     created(tx, &thread)
@@ -242,6 +245,7 @@ pub fn fork_aside(tx: &mut Tx, id: ThreadId, seen: Seen, question: String, answe
     if source.archived {
         refuse!("This conversation is archived. Bring it back to go on from it.");
     }
+    moves::refuse_locked(&source)?;
     let place = find(tx, PointParams { thread_id: id, message_id: seen.last })?;
     // Its agent never heard the question: it is told everything.
     let thread = copy_to(tx, source, place, None, None)?;
@@ -310,6 +314,9 @@ fn copy_to(
         background_wait: None,
         subagent_questions: vec![],
         remote_subagents: None,
+        machine_move: None,
+        pending_move: None,
+        move_note: None,
         created_at: tx.now,
         updated_at: tx.now,
         ..source

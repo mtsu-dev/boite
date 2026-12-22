@@ -10,6 +10,7 @@ use crate::{
     context::{Asked, ContextMode},
     json::split,
     messages::Message,
+    moves::{MachineMove, Notice, PendingMove},
     none,
     permissions::Permission,
     pulls::PullRequestWatch,
@@ -131,6 +132,15 @@ pub struct Thread {
     /// Its subagents that work or ask on another machine, whose rows no client of this one has.
     #[serde(default)]
     pub remote_subagents: Option<Working>,
+    /// How far it is on its way to another machine. Once it left, nothing is said here any more.
+    #[serde(default)]
+    pub machine_move: Option<MachineMove>,
+    /// Where it goes once its turn is over.
+    #[serde(default)]
+    pub pending_move: Option<PendingMove>,
+    /// It works somewhere else than its agent knows, who is told with the next prompt.
+    #[serde(default)]
+    pub move_note: Option<Notice>,
     #[serde(default)]
     pub last_user_message_at: Option<Time>,
     pub created_at: Time,

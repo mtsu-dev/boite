@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     error::Result,
-    messages,
+    messages, moves,
     store::{Db, View},
 };
 use api::{
@@ -71,6 +71,7 @@ fn status(view: &View, mochi: &Mochi, routines: &[Routine], all_paused: bool, no
         today: today(view, mochi, now)?,
         memory: memory::last(view, mochi.profile.id)?,
         passes: pass::shown(&pass::of(view, mochi.profile.id)?),
+        leaving: moves::leaving(view, mochi.thread())?,
     })
 }
 

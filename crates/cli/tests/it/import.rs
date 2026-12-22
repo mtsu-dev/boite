@@ -705,3 +705,26 @@ async fn nothing_goes_on_by_itself() {
     assert!(idle(&folder));
     core.stop().await;
 }
+
+#[tokio::test]
+async fn a_conversation_that_left_leads_where_it_went() {
+    let folder = Folder::new();
+    let before = Before::new(&folder);
+    let (gone, going, came) = (before.thread(1, 900), before.thread(2, 800), before.thread(3, 700));
+    let target = json!({ "coreId": "core_far", "machine": "Far", "projectId": "prj_far", "project": "here" });
+    let link = json!({ "threadId": "thr_far", "title": "Before 1", "projectId": "prj_far", "project": "here",
+        "machine": "Far" });
+    let left = json!({ "status": "moved", "target": target, "thread": link });
+    before.keep(&format!("thread-machine-out:{gone}"), &json!({ "id": "tm_1", "view": left }));
+    let asked = json!({ "status": "confirming", "target": target, "reason": "it is off" });
+    before.keep(&format!("thread-machine-out:{going}"), &json!({ "id": "tm_2", "view": asked }));
+    let end = |name: &str| json!({ "projectId": "prj", "name": name, "cwd": "/" });
+    let note = json!({ "from": end("Far"), "to": end("here"), "note": "You came from Far.\n\n", "at": 1 });
+    before.keep(&format!("move-note:{came}"), &note);
+    let core = before.taken_over(&folder, came).await;
+    let rows = core.threads().await;
+    let row = |id: ThreadId| json!(rows.iter().find(|row| row.id == id).unwrap());
+    assert_eq!(row(gone)["machineMove"], left);
+    assert_eq!(row(going)["machineMove"]["status"], "failed");
+    assert_eq!(row(came)["moveNote"], note);
+}

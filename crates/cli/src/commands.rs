@@ -64,6 +64,8 @@ const COMMANDS: &[Command] = commands! {
     "thread recover" "<id> check|worktree|folder <project>" [] resident::recover, "give a thread whose folder is gone another one, for a mochi that leads it";
     "answer" "<thread-id> <question-id> <option or text ...> [--skip]" ["--skip"] resident::answer, "answer a question of a thread its mochi leads, or skip it";
     "thread model" "[<provider/model>] [--effort <level>] [--account <id>] [--thread <id>] [--now]" ["--effort" "--account" "--now"] talk::model, "what a thread runs on, or a switch from its next turn; --now for a subagent";
+    "thread move" "<project>" [] talk::go, "go on with this thread in another project once this turn is over (name, id or folder)";
+    "thread propose-move" "<reason>" [] talk::propose_move, "ask to go on with this thread on another machine; the user chooses which";
     "delegate models" "[--machine <name>] [--refresh]" ["--machine" "--refresh"] delegate::models, "the models, reasoning levels and speeds a subagent can use";
     "delegate spawn" "<brief> [--model <provider/model>] [--effort <level>] [--speed <tier>] [--profile <id>] [--title <t>] [--worktree] [--context light|neutral] [--keep|--drop <part,part>] [--tools <Tool,Tool>] [--rules <text>|--rules-file <path>] [--machine <name> [--project <name>]] [--request-id <id>]"
         ["--machine" "--project" "--model" "--effort" "--speed" "--profile" "--title" "--worktree" "--context" "--keep" "--drop" "--tools" "--rules" "--rules-file" "--request-id"]

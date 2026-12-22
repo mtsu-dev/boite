@@ -19,7 +19,7 @@ use crate::{
     hub::{ClientId, Live, Running},
     incognito,
     messages::pages::{self, At, Size},
-    mochis, projects,
+    mochis, moves, projects,
     router::{Ctx, Routes},
     snooze,
     store::{Db, Row, Tx, View},
@@ -80,10 +80,12 @@ pub fn routes(routes: &mut Routes) {
     routes.read::<PreviewAccountSwitch>(|view, asked| preview(view, asked));
     routes.write::<Archive>(archive);
     routes.write::<Snooze>(|tx, asked| {
+        moves::refuse_leaving(&tx.get(asked.thread_id)?)?;
         snooze::snooze(tx, asked)?;
         edit(tx, asked.thread_id, |_| {})
     });
     routes.write::<Pin>(|tx, PinParams { thread_id, pinned }| {
+        moves::refuse_leaving(&tx.get(thread_id)?)?;
         edit(tx, thread_id, |thread| thread.pinned = pinned.unwrap_or(true))
     });
     routes.write::<MarkRead>(|tx, MarkReadParams { thread_id, interruption_at }| match interruption_at {
@@ -327,6 +329,9 @@ pub fn blank(now: Time, account: &Account, cwd: String) -> Thread {
         background_wait: None,
         subagent_questions: vec![],
         remote_subagents: None,
+        machine_move: None,
+        pending_move: None,
+        move_note: None,
         last_user_message_at: None,
         created_at: now,
         updated_at: now,
@@ -361,6 +366,7 @@ pub fn edit(tx: &mut Tx, id: ThreadId, change: impl FnOnce(&mut Thread)) -> Resu
 
 pub fn update(tx: &mut Tx, asked: UpdateParams) -> Result<Json<Thread>> {
     let thread = tx.get::<Thread>(asked.thread_id)?;
+    moves::refuse_locked(&thread)?;
     if asked.expected_selection_version.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then choose again.");
     }

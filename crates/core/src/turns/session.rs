@@ -16,7 +16,7 @@ use super::{
 use crate::{
     App, accounts, agent, attachments, background, drafts,
     error::{Error, Result, log},
-    guide, mcp, memory,
+    guide, mcp, memory, moves,
     providers::updates,
     secrets::mask::Mask,
     settings::settings,
@@ -356,7 +356,7 @@ impl Agent {
             let thread = tx.get::<Thread>(run.thread)?;
             // Put away, without its folder, or gone back to before what this one knows.
             let moved = thread.session_generation != run.generation;
-            full = full || thread.archived || thread.worktree_removed.is_some() || moved;
+            full = full || thread.archived || moves::is_locked(&thread) || thread.worktree_removed.is_some() || moved;
             let rests = run.turn.is_none() && run.background.is_empty();
             // The update waits for a turn that began before it.
             full = full || rests && updates::is_held(tx.app, &thread.provider_id) && !is_waiting(tx, run.thread)?;

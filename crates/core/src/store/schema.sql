@@ -370,6 +370,22 @@ CREATE TABLE whips (
 );
 CREATE INDEX whips_at ON whips (at);
 
+-- Conversations on their way to another machine, and those that left: `moves/mod.rs`.
+CREATE TABLE moves (
+  id    TEXT PRIMARY KEY,
+  data  TEXT NOT NULL,
+  core  TEXT AS (data ->> '$.to.coreId'),
+  state TEXT AS (data ->> '$.state.is')
+);
+
+-- Those that another machine sent here. What was decided of one is kept for good, for whoever asks once more:
+-- `moves/arrivals.rs`.
+CREATE TABLE arrivals (
+  id    TEXT PRIMARY KEY,
+  data  TEXT NOT NULL,
+  stage TEXT AS (data ->> '$.stage.is')
+);
+
 -- What has to happen at some moment.
 CREATE TABLE timers (
   what TEXT PRIMARY KEY,

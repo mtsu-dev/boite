@@ -11,6 +11,7 @@ use crate::{
     accounts::logins,
     error::{Error, Result, refuse},
     hub::ClientId,
+    moves,
     router::{Ctx, Routes},
     secrets::mask::Mask,
     store::{Db, Row, Tx, View},
@@ -189,6 +190,7 @@ fn place(db: &Db, thread: ThreadId) -> Result<String> {
     if thread.archived {
         refuse!("This conversation is archived. Restore it to use its terminals.");
     }
+    moves::refuse_locked(&thread)?;
     if !Path::new(&thread.cwd).is_dir() {
         refuse!("The working directory {} does not exist any more.", thread.cwd);
     }

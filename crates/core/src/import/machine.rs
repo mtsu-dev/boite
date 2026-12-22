@@ -9,7 +9,7 @@ use crate::{
     brain,
     devices::{self, Paired},
     error::{Result, log},
-    gateway, group, limits, providers, settings,
+    gateway, group, limits, moves, providers, settings,
     store::Tx,
     token,
 };
@@ -104,7 +104,16 @@ impl Old {
     /// The group that the machine is in, which goes on with this core in its place.
     pub(super) fn group(&self) -> Result<()> {
         let Some(roster) = self.setting::<Option<group::Roster>>("group")? else { return Ok(()) };
-        self.app.write(|tx| if is_new(tx, "group")? { group::take_over(tx, &roster) } else { Ok(()) })
+        let answers = "SELECT json_array(key, json(value)) FROM settings
+            WHERE key LIKE 'thread-machine-receipt:%' OR key LIKE 'agents:moved-in:%'";
+        let answers = self.beside::<(String, Value)>("an answer to a machine", answers, [])?;
+        self.app.write(|tx| {
+            if !is_new(tx, "group")? {
+                return Ok(());
+            }
+            group::take_over(tx, &roster)?;
+            answers.into_iter().try_for_each(|(name, answer)| moves::answered(tx, &name, answer))
+        })
     }
 
     /// The settings that a person chose, and those of them that stay off.

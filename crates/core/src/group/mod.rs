@@ -19,6 +19,7 @@ pub mod seal;
 use crate::{
     App, Caller, devices,
     error::{Error, Result, log, refuse},
+    moves,
     router::{Ctx, Routes},
     server,
     settings::settings,
@@ -387,8 +388,10 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
             app.write(|tx| if self::member(tx, id).is_ok() { absorb(tx, id, &theirs).map(drop) } else { Ok(()) })?;
         }
     }
+    let moved = moves::confirm(app, member).await;
     let asked = abroad::hand_over(app, member).await?;
     far::news::hand_over(app, member).await?;
+    moved?;
     app.write(|tx| match again(tx, id, &asked)? {
         // The list changed meanwhile: the timer is set for that already.
         _ if !agrees(tx, app, id)? => Ok(()),
@@ -399,6 +402,9 @@ async fn tell(app: &'static App, member: &Member) -> Result<()> {
 
 /// When a machine is to be visited again, if something still waits for it after the letters that were `asked` about.
 fn again(tx: &Tx, id: &str, asked: &HashSet<String>) -> Result<Option<Time>> {
+    if moves::waits(tx, id)? {
+        return Ok(Some(tx.now));
+    }
     let news = far::news::again(tx, tx.now, id)?;
     Ok(abroad::again(tx, id, asked)?.into_iter().chain(news).min())
 }

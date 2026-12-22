@@ -5,7 +5,7 @@ use super::{advance, perform, words};
 use crate::{
     App,
     error::{Error, Result, refuse},
-    messages,
+    messages, moves,
     router::Ctx,
     store::{Db, Tx},
     team::{self, For, Ready, Wanted},
@@ -144,6 +144,7 @@ pub fn may_ask(db: &Db, parent: &Thread, what: &str) -> Result<()> {
     if parent.archived {
         refuse!("the thread that asks for {what} is archived");
     }
+    moves::refuse_locked(parent)?;
     if !team::is_on(db, parent.id)? {
         refuse!("{}", team::OFF);
     }

@@ -8,7 +8,7 @@ use crate::{
     artifacts::previews,
     asks, attachments, browser, checkpoints, council, desktop,
     error::{Error, Result, refuse},
-    goals, incognito, messages, secrets,
+    goals, incognito, messages, moves, secrets,
     settings::settings,
     store::{Tx, View},
     team::far,
@@ -35,6 +35,10 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
         all.iter().try_for_each(|id| refuse_busy(tx, &tx.get(*id)?))?;
     }
     let before = tx.get::<Thread>(thread_id)?;
+    if archived {
+        moves::refuse_leaving(&before)?;
+        moves::drop_wish(tx, thread_id)?;
+    }
     if archived && before.incognito {
         delete(tx, thread_id)?;
         return row(tx, &Thread { archived, archived_at: Some(now), ..before });
@@ -47,7 +51,7 @@ pub fn archive(tx: &mut Tx, asked: ArchiveParams) -> Result<Json<Thread>> {
             thread.done_at = (archived && only_if_idle).then(|| thread.done_at.unwrap_or(now));
             thread.archived = archived;
             thread.agent_done_at = None;
-            thread.snoozed_until = None;
+            (thread.snoozed_until, thread.pending_move) = (None, None);
         })?;
         if archived && thread.branch.is_some() {
             timers::set(tx, &Timer::Worktree(*id), now + worktrees::REGRET)?;
@@ -86,9 +90,11 @@ fn counted(tx: &mut Tx, thread: &Thread) {
 
 /// Hides a conversation and those it started, whose work ends here.
 pub fn remove(tx: &mut Tx, ThreadParams { thread_id }: ThreadParams) -> Result<Done> {
-    if tx.get::<Thread>(thread_id)?.parent_thread_id.is_some() {
+    let thread = tx.get::<Thread>(thread_id)?;
+    if thread.parent_thread_id.is_some() {
         refuse!("This conversation belongs to another one. Delete that one instead.");
     }
+    moves::refuse_leaving(&thread)?;
     delete(tx, thread_id)?;
     tidy(tx)?;
     Ok(DONE)
@@ -203,6 +209,7 @@ fn erase(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     super::branch::forget(tx, thread)?;
     far::forget(tx, thread)?;
     checkpoints::forget(tx, thread)?;
+    moves::forget(tx, thread)?;
     messages::remove_all(tx, thread)?;
     attachments::forget_thread(tx, thread)?;
     tx.execute("DELETE FROM drafts WHERE id LIKE '%/' || ?1", [thread])?;

@@ -6,7 +6,7 @@ mod model;
 mod projects;
 mod start;
 
-pub use done::{ended, read};
+pub use done::{ended, goes_on, read};
 pub use model::{answered, moved, rested};
 pub use start::{PROMPT, TITLE, answer, begin, note, note_letter, spawned, started_by};
 

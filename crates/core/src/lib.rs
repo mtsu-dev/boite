@@ -52,6 +52,7 @@ mod mcp;
 mod memory;
 mod messages;
 mod mochis;
+mod moves;
 mod origin;
 mod outside;
 mod panel;
@@ -288,6 +289,7 @@ impl App {
         push::start(app);
         team::recover(app).map_err(error::Error::into_anyhow)?;
         group::start(app).map_err(error::Error::into_anyhow)?;
+        moves::start(app).map_err(error::Error::into_anyhow)?;
         timers::start(app).map_err(error::Error::into_anyhow)?;
         old.map_or(Ok(()), import::Old::start).map_err(error::Error::into_anyhow)?;
         Ok(app)
@@ -325,6 +327,7 @@ fn routes() -> Routes {
     mcp::routes(&mut routes);
     messages::routes(&mut routes);
     mochis::routes(&mut routes);
+    moves::routes(&mut routes);
     outside::routes(&mut routes);
     panel::routes(&mut routes);
     policy::routes(&mut routes);

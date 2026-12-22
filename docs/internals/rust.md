@@ -178,6 +178,29 @@ one takes over from, so its words and its signed texts change in neither.
 - `boite thread new --machine` starts a conversation there that is no child
   (`far/threads.rs`). Its first answer comes back as a letter.
 
+## What goes to another machine
+
+One move is one row of `moves`, keyed by the conversation (`moves/`). At any
+moment one machine at most may run it, whatever is cut.
+
+- `state::next` alone says what follows from what happened. The step is written
+  before it is taken, so a core that starts again goes on from the row.
+- The source gives a conversation up as it starts to send it (`Sending`), and
+  takes it back if that fails. Once it has asked the other one to publish it
+  (`Confirming`), only a signed answer ends it: an answer that is lost, or a
+  machine that is off, leaves it read-only here until `Timer::Visit` hears more.
+- The destination keeps what it answered for good (`arrivals`), so the same
+  question gets the same answer. What comes is checked before a byte is written,
+  and what a move that ended there left goes away by `Timer::Arrival`.
+- `offer.rs`, `parcel.rs` and `brain.rs` say what crosses. The Boite before this
+  one speaks the same, so none of it changes.
+- The files of a conversation go as a bundle of git and three trees (`work.rs`).
+  Those of a mochi go by their prints (`nests.rs`), its folder takes its place in
+  one rename, and it leaves only once the receipt names the print of what is here
+  at that moment (`mochis.rs`).
+- A move to another project of the same machine is `project.rs`, and has no row:
+  `Thread.pendingMove` waits for the turn to end.
+
 ## A key for an agent
 
 An agent asks for a key on a card and gets a reference (`secrets/`). The value

@@ -7,7 +7,7 @@ use crate::{
     error::{Error, Result},
     goals, letters,
     mochis::{self, Former},
-    pulls,
+    moves, pulls,
     store::Tx,
     team::{self, far::former},
     workflows,
@@ -19,6 +19,7 @@ use api::{
     council::{Council, Post},
     letters::Letter,
     messages::Attachment,
+    moves::Notice,
     pulls::LinkedPullRequest,
     team::Config,
     threads::Thread,
@@ -66,6 +67,8 @@ const POSTS: &str = "
 
 pub struct Beside {
     mochi: Option<Former>,
+    moved: Option<moves::Former>,
+    move_note: Option<Notice>,
     links: Vec<LinkedPullRequest>,
     activity: Option<Activity>,
     config: Option<Config>,
@@ -84,6 +87,8 @@ impl Old {
         let id = thread.id;
         Ok(Beside {
             mochi: thread.agent_session_id.map(|session| self.mochi(session)).transpose()?.flatten(),
+            moved: self.kept("thread-machine-out", id)?,
+            move_note: self.kept("move-note", id)?,
             links: self.kept("linked-pull-requests", id)?,
             activity: self.kept("activity", id)?,
             config: self.kept("delegation", id)?,
@@ -140,6 +145,7 @@ impl Beside {
     /// In the change that brings in the row of the conversation.
     pub fn take_over(self, tx: &mut Tx, id: ThreadId) -> Result<()> {
         self.mochi.map_or(Ok(()), |mochi| mochis::take_over(tx, mochi))?;
+        moves::take_over(tx, id, self.moved, self.move_note, LEFT)?;
         pulls::take_over(tx, id, self.links)?;
         self.activity.map_or(Ok(()), |activity| goals::take_over(tx, id, activity, LEFT))?;
         team::take_over(tx, id, self.config, self.given)?;

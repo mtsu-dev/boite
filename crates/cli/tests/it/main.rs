@@ -41,6 +41,9 @@ mod mochis_cards;
 #[cfg(unix)]
 mod mochis_passes;
 #[cfg(unix)]
+mod moves;
+mod moves_mochis;
+#[cfg(unix)]
 mod muse;
 mod outside;
 mod policy;

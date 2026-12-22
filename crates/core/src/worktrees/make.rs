@@ -6,7 +6,7 @@ use crate::{
     error::{Error, Result, refuse},
     files,
     git::Git,
-    projects,
+    moves, projects,
     router::Ctx,
     settings::settings,
     store::{Db, Tx},
@@ -319,6 +319,7 @@ pub async fn recover(ctx: Ctx, asked: RecoverParams) -> Result<Json<Thread>> {
     if thread.folder_gone.is_none() {
         refuse!("The folder of this conversation is not gone.");
     }
+    moves::refuse_locked(&thread)?;
     let settle = |tx: &mut Tx, cwd: String, own: Option<&Made>| {
         threads::edit(tx, thread_id, |thread| {
             thread.project_id = Some(project.id);

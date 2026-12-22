@@ -26,7 +26,7 @@ use crate::{
     attachments::{for_agent, settle},
     background, checkpoints, drafts,
     error::{Result, log, refuse},
-    goals, guide, messages, mochis, origin,
+    goals, guide, messages, mochis, moves, origin,
     providers::{models, updates},
     pulls,
     router::Routes,
@@ -186,6 +186,7 @@ fn say_as(
     pastes::send(tx, &thread, turn.id, typed)?;
     let mut parts = messages::sent(asked.prompt, asked.attachments);
     origin::sign(&mut parts, from);
+    moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
     remember(tx, asked.client_request_id.as_deref(), turn.id)?;
@@ -220,6 +221,7 @@ pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
     }
+    moves::refuse_locked(thread)?;
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
@@ -299,6 +301,12 @@ pub fn add_done(tx: &mut Tx, thread: &Thread, Elsewhere { asked, answered, ended
         say_at(tx, &turn, Role::Assistant, &answered.1, answered.0)?;
     }
     tx.put(&turn)
+}
+
+/// A turn that was had elsewhere.
+pub fn add_past(tx: &mut Tx, thread: &Thread, id: TurnId, began: Time, ended: Time) -> Result<()> {
+    let new = new_turn(thread, began, None);
+    tx.put(&Turn { id, status: TurnStatus::Done, started_at: Some(began), finished_at: Some(ended), ..new })
 }
 
 /// The turn a request already made, when a client that lost the answer repeats it.
@@ -436,6 +444,10 @@ pub fn tell(tx: &mut Tx, thread: ThreadId, command: &Command) -> Result<()> {
     Ok(())
 }
 
+pub fn has_running(db: &Db, thread: ThreadId) -> Result<bool> {
+    Ok(active(db, thread)?.iter().any(|turn| turn.status == TurnStatus::Running))
+}
+
 /// Whether nothing runs in a conversation, nor waits to.
 pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
     Ok(active(db, thread)?.is_empty())
@@ -444,7 +456,7 @@ pub fn is_free(db: &Db, thread: ThreadId) -> Result<bool> {
 /// Begins the next turn of a conversation, unless one still runs, or its agent or Boite is being updated. When there is
 /// none, what a person queued makes one.
 pub fn pump(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    if tx.app.update.is_near() {
+    if tx.app.update.is_near() || moves::is_held(tx, thread)? {
         return Ok(());
     }
     let turns = active(tx, thread)?;
@@ -528,6 +540,7 @@ fn opening(tx: &mut Tx, turn: &Turn) -> Result<Command> {
     if turn.execution.operation == Some(Operation::Compact) {
         return Ok(Command::Compact);
     }
+    moves::begun(tx, turn)?;
     let (said, attachments) = messages::prompt(tx, turn.id)?;
     // A command of the agent has to come first.
     let guide = if said.starts_with('/') { String::new() } else { guide::before_prompt(tx, turn)? };

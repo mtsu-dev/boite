@@ -160,12 +160,9 @@ fn glance(
     if !is_ours(&past, folder) {
         return None;
     }
-    if about.len() > TAIL {
-        // It begins in the middle of a line, which says nothing.
-        file.seek(SeekFrom::End(-(TAIL as i64))).ok()?;
-        let end = read(protocol, &file, |_| false).ok()?;
-        past.title = end.title.or(past.title);
-    }
+    // The last title counts. The line that this begins in the middle of says nothing.
+    file.seek(SeekFrom::Start(about.len().saturating_sub(TAIL))).ok()?;
+    past.title = read(protocol, &file, |_| false).ok()?.title.or(past.title);
     let subject = past.subject()?;
     let title = titles.get(&kept.session).cloned().or(past.title.clone());
     Some(Importable {

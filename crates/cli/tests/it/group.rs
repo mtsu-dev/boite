@@ -33,7 +33,7 @@ use yawc::{Frame, Options, WebSocket};
 
 /// A method whose answer is read as it is on the wire: a machine that did not change yet has words that this one
 /// has not.
-struct AsItIs<M>(M);
+pub struct AsItIs<M>(M);
 
 impl<M: Method> Method for AsItIs<M> {
     const NAME: &'static str = M::NAME;

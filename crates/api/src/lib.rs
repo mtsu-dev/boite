@@ -54,6 +54,7 @@ pub mod mcp;
 pub mod messages;
 pub mod mochi_settings;
 pub mod mochis;
+pub mod moves;
 pub mod notebooks;
 pub mod panel;
 pub mod permissions;
