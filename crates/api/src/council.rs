@@ -5,7 +5,7 @@ use crate::{
     Audience::Everyone,
     CouncilId, DEVICE, ThreadId, Time,
     call::{events, methods},
-    none,
+    is_false, none,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -234,7 +234,7 @@ pub struct AgainParams {
     #[serde(default, skip_serializing_if = "none")]
     pub request: Option<String>,
     /// The members read what changed too.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub send_changes: bool,
     /// The conversation that asks.
     #[serde(default, skip_serializing_if = "none")]

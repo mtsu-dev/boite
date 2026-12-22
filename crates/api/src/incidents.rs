@@ -7,7 +7,7 @@ use crate::{
     DEVICE, ProjectId, ThreadId, Time,
     call::{events, methods},
     none,
-    threads::given,
+    rules::given,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -247,7 +247,7 @@ pub struct UpdateParams {
     #[serde(default, skip_serializing_if = "none")]
     pub tags: Option<Vec<String>>,
     /// Whoever asks takes it. Null lets it go.
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub assign: Option<Option<Oneself>>,
     /// Goes with `resolved`.
     #[serde(default, skip_serializing_if = "none")]

@@ -8,6 +8,7 @@ use crate::{
     branches::ForkOrigin,
     call::{events, methods},
     context::{Asked, ContextMode},
+    is_false,
     json::split,
     messages::Message,
     moves::{MachineMove, Notice, PendingMove},
@@ -15,12 +16,12 @@ use crate::{
     permissions::Permission,
     pulls::PullRequestWatch,
     questions::Question,
+    rules::given,
     team::Machine,
     turns::{Recovery, Retry, Turn},
     worktrees::{FolderGone, Start, WorktreeRemoved},
 };
 use serde::{Deserialize, Deserializer, Serialize};
-use std::ops::Not;
 
 /// A row of the sidebar. The journal keeps it as the JSON clients receive, so a list is read without being decoded.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,7 +117,7 @@ pub struct Thread {
     #[serde(default)]
     pub pull_request_watches: Vec<PullRequestWatch>,
     /// It leaves nothing behind once it is over, and no list shows it.
-    #[serde(default, skip_serializing_if = "Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub incognito: bool,
     /// The conversation it works for is: it leaves with that one, and no notification or search tells of it.
     #[serde(default)]
@@ -587,27 +588,14 @@ pub struct UpdateParams {
     /// The choices the person had on screen. The change is refused when they are no longer the current ones.
     #[serde(default, skip_serializing_if = "none")]
     pub expected_selection_version: Option<u64>,
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub model: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub effort: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "none", with = "given")]
+    #[serde(default, skip_serializing_if = "none", deserialize_with = "given")]
     pub speed: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "none")]
     pub permission_mode: Option<PermissionMode>,
-}
-
-/// Tells a field that is `null` from one that is absent.
-pub(crate) mod given {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<S: Serializer, T: Serialize>(value: &Option<Option<T>>, to: S) -> Result<S::Ok, S::Error> {
-        value.as_ref().unwrap_or(&None).serialize(to)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Option<Option<T>>, D::Error> {
-        Option::deserialize(from).map(Some)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

@@ -6,7 +6,7 @@ use crate::{
     DEVICE, OWNER, ProjectId, RunId, ThreadId, Time,
     call::{events, methods},
     context::{Asked, ContextMode},
-    none,
+    is_false, none,
     team::{OwnFolder, PauseOrigin},
     turns::Usage,
 };
@@ -91,9 +91,9 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "none")]
     pub repeat: Option<Repeat>,
     /// What comes after it waits for the conversation.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub checkpoint: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub worktree: bool,
 }
 

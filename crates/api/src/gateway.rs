@@ -27,7 +27,7 @@ events! {
 pub struct ConfigureParams {
     pub subscription_proxy: SubscriptionProxy,
     /// `null` forgets the key, and none at all keeps it.
-    #[serde(default, deserialize_with = "said", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "said", skip_serializing_if = "none")]
     pub key: Option<Option<String>>,
 }
 
