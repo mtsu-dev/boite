@@ -258,7 +258,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   id('mobile-view-switch')!.querySelector<HTMLButtonElement>('[data-value="view:projects"]')!.click(); await settle();
   expect(workspace.view).toBe('projects');
   id('mobile-grouping-options')!.click(); await settle();
-  expect(id('mobile-title')?.querySelector('[data-testid=mobile-grouping-options]')).toBeNull();
+  expect(id('mobile-grouping-options')?.getAttribute('aria-expanded')).toBe('false');
   expect(id('mobile-grouping-options')).not.toBeNull();
   // Settings is the header's gear, a 44 px target named for a screen reader; it opens a page with no bar and an arrow back.
   const gear = id('mobile-settings')!;

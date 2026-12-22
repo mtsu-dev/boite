@@ -55,7 +55,7 @@ export const fr: Translation = {
     kind: { permission: 'Permission', question: 'Question', request: 'Demande de contact', mail: 'Message retenu', failed: 'Échec', stopped: 'Arrêtée', done: 'Terminé', news: 'Nouvelle' },
     filter: { label: 'Afficher les demandes par type', all: 'Toutes', question: 'Questions', permission: 'Permissions', failed: 'Échecs', contacts: 'Contacts' },
     markFinished: 'Classer dans Terminés ({count})',
-    markFinishedHint: "Marque comme lus les conversations que leur agent a finies et les échecs : elles quittent Activité, les conversations finies vont dans Terminés. Rien n'est archivé. Un clic molette sur Activité fait de même.",
+    markFinishedHint: "Marque comme lus les conversations que leur agent a finies et les échecs : ils quittent Activité, les conversations finies vont dans Terminés. Rien n'est archivé. Un clic molette sur Activité fait de même.",
     textAll: 'Tout afficher',
     textLess: 'Afficher moins'
   }

@@ -117,7 +117,8 @@
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .contacts > .page:not(.contact-view) { padding: 20px 14px 40px; }
     .lead.headed { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; }
-    .lead.headed h1 { margin: 0; }
-    .lead.headed h1 .ui-label { display: none; }
+    /* Out of sight, still the heading's name to a screen reader: what .visually-hidden does (styles/controls.css). */
+    .lead.headed h1 { position: relative; margin: 0; }
+    .lead.headed h1 .ui-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
 </style>
