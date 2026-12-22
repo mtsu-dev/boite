@@ -1,4 +1,4 @@
-import { expect, spyOn } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { RpcErrorCode } from '@boite/contracts';
@@ -336,6 +336,16 @@ real('the desktop app on this machine hosts the agent tabs: the core drives them
   expect((await owner.call('browser.remoteStatus', { threadId })).tabs[0]!.view).toBeUndefined();
 }, 150_000);
 
+// Windows has no signal that freezes a process.
+(process.platform === 'win32' ? test.skip : real)('a desktop host whose browser answers nothing, not even SIGTERM, still closes', async () => {
+  const host = await fakeHost();
+  try {
+    host.process.kill('SIGSTOP');
+    await host.close();
+    expect(host.process.signalCode).toBe('SIGKILL');
+  } finally { host.process.kill('SIGKILL'); }
+}, 30_000);
+
 real('a desktop host that cannot connect to the core removes its browser and temporary profile', async () => {
   await browserFixture.harness.server.stop();
   let host: { process: Bun.Subprocess; dir: string } | undefined;
@@ -359,7 +369,7 @@ real('a desktop host that cannot connect to the core removes its browser and tem
     // The regression also cleans up the browser when run against the leaking fixture.
     if (host) {
       let socket: Cdp | undefined;
-      const stuck = setTimeout(() => host!.process.kill(), 10_000);
+      const stuck = setTimeout(() => host!.process.kill('SIGKILL'), 10_000);
       try {
         if (host.process.exitCode === null) {
           socket = await Cdp.connect(await waitForEndpoint(host.dir, host.process.exited));
