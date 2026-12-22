@@ -534,6 +534,7 @@ Restart=on-failure
 RestartSec=5
 KillMode=mixed
 TimeoutStopSec=60
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
@@ -547,7 +548,10 @@ leaves the group on purpose (a daemon calling `setsid`) escapes it, and a core
 killed hard leaves the groups it started running. Stopping the unit still reaps
 them: `KillMode=mixed` sends `SIGTERM` to the core alone, then ends whatever is
 left in the service's cgroup once the core exited or `TimeoutStopSec` passed.
-Never set `KillMode=process`, which leaves them running.
+Never set `KillMode=process`, which leaves them running. `OOMPolicy=continue`
+keeps the unit up when the kernel kills one of its processes for memory: with
+systemd's default, `stop`, the core and every agent outside the
+[keeper](keeper.md) would end with it.
 
 `systemctl --user restart boite` is how an update is installed: replace the
 files, then restart. On `SIGTERM` the core starts a

@@ -97,10 +97,14 @@ Restart=on-failure
 RestartSec=5
 KillMode=mixed
 TimeoutStopSec=60
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
 ```
+
+`OOMPolicy=continue` keeps the server and its other agents running when the
+system kills one process for lack of memory.
 
 `BOITE_MACHINE_NAME` is the name your devices see, else the host name. Data
 lives in `~/.local/share/boite2`, or `$XDG_DATA_HOME/boite2` when
