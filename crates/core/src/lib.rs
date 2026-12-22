@@ -102,7 +102,7 @@ mod workflows;
 mod worktrees;
 
 use accounts::logins::Logins;
-use api::{Callers, SessionId, ThreadId, devices::Role, gateway::Pools, git::GitStatus};
+use api::{ThreadId, gateway::Pools, git::GitStatus};
 use awake::Wake;
 use devices::Door;
 use error::{Error, Result};
@@ -377,32 +377,4 @@ fn routes() -> Routes {
     workflows::routes(&mut routes);
     worktrees::routes(&mut routes);
     routes
-}
-
-/// Who asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Caller {
-    /// The core itself.
-    Core,
-    /// Whoever holds the owner's token.
-    Owner,
-    /// A device the owner let in: a phone, a browser, or another computer that may do all the owner may.
-    Paired(SessionId, Role),
-    /// The agent of a conversation.
-    Agent(ThreadId),
-}
-
-impl Caller {
-    pub fn may(self, callers: Callers) -> bool {
-        match self {
-            Self::Core | Self::Owner | Self::Paired(_, Role::Owner) => true,
-            Self::Paired(_, Role::Device) => callers & api::DEVICE != 0,
-            Self::Agent(_) => callers & api::AGENT != 0,
-        }
-    }
-
-    /// Whether it is a device that may do less than the owner.
-    fn is_guest(self) -> bool {
-        matches!(self, Self::Paired(_, Role::Device))
-    }
 }
