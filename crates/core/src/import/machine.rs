@@ -11,7 +11,7 @@ use crate::{
     error::{Result, log},
     gateway, group, limits, moves, providers, settings,
     store::Tx,
-    token,
+    token, transcripts,
 };
 use api::{
     AccountId, Time,
@@ -81,6 +81,7 @@ impl Old {
         self.app.write(|tx| {
             if is_new(tx, "settings")? {
                 under(tx, settings::DOCUMENT, chosen.into())?;
+                transcripts::chosen(tx, transcripts::DAY)?;
                 under(tx, providers::SWITCHES, json!(switches))?;
                 under(tx, limits::OFF, json!(unasked))?;
                 under(tx, brain::KEPT, json!(folder))?;

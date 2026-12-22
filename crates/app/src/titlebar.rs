@@ -94,6 +94,7 @@ fn wait(ui: &Ui, view: &View, thread: &Thread, room: Rect) {
     let (what, since) = match (view.store.request(thread.id), row.state, row.since) {
         (Some(Request::Question(asked)), ..) => (asked.text.clone(), asked.created_at),
         (Some(Request::Permission(asked)), ..) => (asks::call(asked), asked.created_at),
+        (Some(asked @ Request::Window(..)), ..) => (asks::about(set.words, asked), asked.since()),
         (None, State::Awaits(Awaited::Crew), Some(since)) => (set.words.crew(row.crew, false), since),
         (None, State::Awaits(_), Some(since)) => (set.words.state(row.state).unwrap_or_default().into(), since),
         (None, ..) => return,

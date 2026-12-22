@@ -75,7 +75,8 @@ impl Folder {
                 }
                 Kind::Skill if entry.error.is_none() && entry.disable_model_invocation != Some(true) => {
                     let file = self.root.join(&entry.path);
-                    if !file.canonicalize().is_ok_and(|file| known.contains(&file)) {
+                    // A write waits for this: the system is asked for no path that says nothing.
+                    if known.is_empty() || !file.canonicalize().is_ok_and(|file| known.contains(&file)) {
                         skills.push(format!("{}: {}\nFile: {}", entry.name, entry.description, file.display()));
                     }
                 }
@@ -191,7 +192,7 @@ fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
         Kind::Plugin => {
             let about: Value = serde_json::from_str(&text)?;
             let value = |name: &str| Some((name.to_string(), about[name].as_str()?.to_string()));
-            (["name", "description"].iter().filter_map(|name| value(name)).collect(), String::new())
+            (["name", "description"].iter().filter_map(|name| value(name)).collect(), "")
         }
         Kind::Skill => heading(&text).context("expected YAML frontmatter with name and description")?,
     };
@@ -211,22 +212,25 @@ fn describe(entry: &mut Entry, text: String) -> anyhow::Result<String> {
     }
     entry.name = named.chars().take(NAME).collect();
     entry.description = description.unwrap_or_default().chars().take(DESCRIPTION).collect();
-    Ok(body)
+    Ok(body.into())
 }
 
 /// The `name: value` lines between the two `---` at the top of a text, and what follows them. It knows the few ways that
 /// YAML has to write a text, each of which comes out as one line.
-fn heading(text: &str) -> Option<(BTreeMap<String, String>, String)> {
+fn heading(text: &str) -> Option<(BTreeMap<String, String>, &str)> {
     let mut lines = text.split_inclusive('\n');
-    if lines.next()?.trim_end() != "---" {
+    let first = lines.next()?;
+    if first.trim_end() != "---" {
         return None;
     }
+    let mut at = first.len();
     let mut values = BTreeMap::<String, String>::new();
     let mut last = String::new();
-    for line in lines.by_ref() {
+    for line in lines {
+        at += line.len();
         if line.trim_end() == "---" {
             let values = values.into_iter().map(|(name, value)| (name, plain(&value))).collect();
-            return Some((values, lines.collect()));
+            return Some((values, &text[at..]));
         }
         match line.split_once(':').filter(|_| !line.starts_with([' ', '\t', '#', '-'])) {
             Some((name, value)) => {
@@ -269,9 +273,10 @@ mod tests {
             ("description: |\r\n  One\r\n\r\n  two\r", Some("One two")),
             ("tools:\n- a: b\n- c", None),
         ] {
-            let (values, body) = heading(&format!("---\nname: x\n{written}\n---\nThe rest\n---\n")).unwrap();
+            let text = format!("---\nname: x\n{written}\n---\nThe rest\n---\n");
+            let (values, body) = heading(&text).unwrap();
             assert_eq!(values.get("description").map(String::as_str), expected, "{written}");
-            assert_eq!((&*values["name"], &*body), ("x", "The rest\n---\n"));
+            assert_eq!((&*values["name"], body), ("x", "The rest\n---\n"));
         }
         for none in ["", "# A title\n---\n", "---\nname: x\n"] {
             assert!(heading(none).is_none(), "{none}");

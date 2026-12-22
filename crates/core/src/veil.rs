@@ -164,7 +164,9 @@ impl Veil {
         for user in ["USER", "USERNAME"].into_iter().filter_map(|name| env::var(name).ok()) {
             veil.word(&user, "<user>".into());
         }
-        veil.word(&server::hostname(), "<host>".into());
+        for name in [server::hostname(), server::machine_name()] {
+            veil.word(&name, "<host>".into());
+        }
         veil.names.values_mut().for_each(|names| names.sort_by_key(|(name, _)| std::cmp::Reverse(name.len())));
         Ok(veil)
     }

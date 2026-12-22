@@ -232,6 +232,11 @@ impl Rules {
         self.held.get(&rule) == Some(&strictest(rule).1)
     }
 
+    /// Whether the file says anything of it.
+    pub fn speaks_of(&self, rule: Rule) -> bool {
+        self.held.contains_key(&rule)
+    }
+
     /// How something is updated, if that is decided.
     pub fn update(&self, rule: Rule) -> Option<UpdateRule> {
         serde_json::from_value(self.held.get(&rule)?.clone()).ok()

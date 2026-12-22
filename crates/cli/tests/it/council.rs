@@ -8,7 +8,7 @@ use crate::{
     workspace::{ask, refused},
 };
 use api::{
-    ThreadId,
+    ThreadId, Time, accounts,
     council::{self, Again, Changed, CloseRound, Council, Member, Post, ReadOnly, Start, Status, Stop, Whole, Write},
     messages::Role,
     permissions::Requested,
@@ -18,6 +18,7 @@ use api::{
     turns::{self, Turn},
 };
 use serde_json::{Value, json};
+use std::{fs, path::Path};
 
 /// A core with an agent that has two models and a read-only mode, and one that has neither that nor permissions.
 async fn start(folder: &Folder) -> Core {
@@ -168,6 +169,63 @@ async fn an_agent_asks_several_models_and_reads_their_answers_and_scores_at_once
             &format!("council: {}\nstatus: done", council.id),
         ],
     );
+    core.stop().await;
+}
+
+#[tokio::test]
+async fn a_default_member_that_is_no_longer_listed_leaves_its_seat() {
+    let folder = Folder::new();
+    let at = |inside: &str| folder.path().join(inside);
+    // Agents that are there and signed in. What they list is written for them, and none of them answers.
+    for program in ["bin/claude", "bin/codex", "data/agents/antigravity/1.0.0/agy_acp_server.par"] {
+        crate::providers::script(&at(program), "");
+    }
+    fs::write(at("data/agents/antigravity/.in-use"), r#"{ "version": "1.0.0", "installedAt": 1 }"#).unwrap();
+    let sign_in = |login: &Path| {
+        fs::create_dir_all(login.parent().unwrap()).unwrap();
+        fs::write(login, "{}").unwrap();
+    };
+    sign_in(&at("home/.claude/.credentials.json"));
+    sign_in(&at("home/.codex/auth.json"));
+    let core = crate::providers::alone(&folder).await;
+    let accounts = ask::<accounts::List>(&core, json!({})).await;
+    for (provider, models) in [
+        ("claude", "claude-opus-5-5 claude-sonnet-9 claude-opus-9-1"),
+        ("codex", "gpt-6.3-astra gpt-9-astra"),
+        ("antigravity", "gemini-9-argon"),
+    ] {
+        let account = accounts.iter().find(|account| account.provider_id == provider).expect("it is there");
+        // This one keeps its login in a folder that Boite makes for it.
+        if let Some(own) = &account.isolation_dir {
+            sign_in(&Path::new(own).join("antigravity-acp/acp_token.json"));
+            ask::<accounts::Check>(&core, json!({ "accountId": account.id, "refresh": true })).await;
+        }
+        let row = |id: &str| {
+            let effort = json!({ "levels": [{ "id": "low", "label": "Low" }, { "id": "high", "label": "High" }] });
+            json!({ "id": id, "name": id.to_uppercase(), "effort": effort })
+        };
+        let models: Vec<_> = models.split(' ').map(row).collect();
+        let list = json!({ "catalog": { "models": models, "probedAt": Time::now() } }).to_string();
+        let sql = "INSERT INTO documents (id, data) VALUES ('models:' || ?1, ?2)";
+        folder.journal().execute(sql, [account.id.to_string(), list]).unwrap();
+    }
+    let id = core.thread(&folder).await.id;
+    let council = ask::<Start>(&core, json!({ "threadId": id, "request": "Is it good?" })).await;
+    let seats: Vec<_> = council.members.iter().map(|it| (&*it.model, it.effort.as_deref().unwrap())).collect();
+    assert_eq!(seats, [("claude-opus-9-1", "high"), ("gpt-6.3-astra", "low"), ("gemini-9-argon", "high")]);
+    let moved: Vec<_> = council.warnings.iter().filter(|warning| warning.contains("seat")).collect();
+    assert_eq!(
+        moved,
+        [
+            "claude/claude-opus-5-6 is not offered here, so CLAUDE-OPUS-9-1 takes its seat.",
+            "antigravity/gemini-4-neon is not offered here, so GEMINI-9-ARGON takes its seat.",
+        ]
+    );
+
+    let named = json!({ "threadId": id, "request": "?", "models": ["claude/claude-opus-5-6", "codex/gpt-9-astra"] });
+    let refusal = refused::<Start>(&core, named).await.message;
+    assert!(refusal.starts_with("models[0]: claude does not offer claude/claude-opus-5-6"), "{refusal}");
+    assert!(refusal.ends_with("A council member is never replaced."), "{refusal}");
     core.stop().await;
 }
 

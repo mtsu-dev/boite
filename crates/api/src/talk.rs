@@ -3,7 +3,7 @@
 use crate::{
     AGENT,
     Audience::Watchers,
-    DEVICE, Empty, OWNER, ThreadId, Time,
+    DEVICE, Done, Empty, OWNER, ThreadId, Time,
     call::{events, methods},
     letters::{Address, Letter, Mode},
     none,
@@ -57,6 +57,10 @@ methods! {
     Peers = "collaboration.peers" (Empty) -> Vec<Peer>, OWNER;
     /// Allows the agents of one to read the conversations of this one, or no longer.
     Trust = "collaboration.trust" (TrustParams) -> Peer, OWNER;
+    /// They read them no longer. The machine stays in the group.
+    Untrust = "collaboration.untrust" (PeerParams) -> Done, OWNER;
+    /// Whether one of them answers now.
+    Check = "collaboration.check" (PeerParams) -> Done, OWNER;
     /// The agent of a fork tells that of the conversation it came from what it found.
     MergeBack = "threads.mergeBack" (MergeBackParams) -> Letter, DEVICE | AGENT;
 }
@@ -82,6 +86,12 @@ pub struct Peer {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TrustParams {
     pub peer: Peer,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerParams {
+    pub core_id: String,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

@@ -21,6 +21,10 @@ methods! {
     /// Serves this core over HTTPS on the name this machine has in its tailnet, and makes that its public address.
     TailnetEnable = "tailscale.enable" (EnableParams) -> Tailnet, OWNER;
     TailnetDisable = "tailscale.disable" (Empty) -> Tailnet, OWNER;
+    /// Whether the firewall of the system lets other machines reach this core.
+    FirewallStatus = "firewall.status" (Empty) -> Firewall, OWNER;
+    /// Has it do so on private networks, after the system asked the person.
+    FirewallAllow = "firewall.allow" (Empty) -> Firewall, OWNER;
 }
 
 events! {
@@ -168,4 +172,47 @@ pub struct EnableParams {
     /// Takes the address from what it leads to now.
     #[serde(default)]
     pub replace: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Firewall {
+    pub state: FirewallState,
+    /// Of what kind the networks are that this machine is on. That of Tailscale is left out: it lets itself in.
+    pub networks: Vec<Network>,
+    pub allowed: Vec<Network>,
+    pub blocked: Vec<Network>,
+    #[serde(default, skip_serializing_if = "none")]
+    pub detail: Option<FirewallTrouble>,
+}
+
+/// Only private networks count: Boite opens on no other.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FirewallState {
+    /// This system has none that Boite looks at.
+    Unsupported,
+    Ready,
+    /// No rule says anything yet.
+    Unset,
+    Blocked,
+    /// No network here is private.
+    Public,
+    Error,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Network {
+    Public,
+    Private,
+    Domain,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FirewallTrouble {
+    /// Nobody gave the rights that the system asked for.
+    Cancelled,
+    Timeout,
+    Unknown,
 }

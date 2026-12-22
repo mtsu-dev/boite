@@ -12,6 +12,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--machine", true),
     ("--archived", false),
     ("--multiple", false),
+    ("--open", true),
     ("--decide", false),
     ("--not-done", true),
     ("--review", true),

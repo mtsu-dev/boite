@@ -24,6 +24,7 @@ rustix = { version = "1", features = ["fs", "process", "pty", "termios"] }
 x11rb = { version = "0.13", default-features = false, features = ["composite", "image", "res"] }
 
 [target.'cfg(windows)'.dependencies]
+base64.workspace = true
 windows-sys = { version = "0.61", features = [
   "Wdk_System_SystemServices",
   "Wdk_System_Threading",

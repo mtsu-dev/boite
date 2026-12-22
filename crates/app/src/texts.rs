@@ -55,6 +55,16 @@ texts! {
     changed_files: "Changes", "Modifications";
     explorer: "Files", "Fichiers";
     tasks: "Goal and tasks", "Objectif et tâches";
+    messages: "Messages", "Messages";
+    council: "Council", "Conseil";
+    trace: "Processes", "Processus";
+
+    no_letters: "No message with another agent yet", "Aucun message avec un autre agent pour le moment";
+    sent_to: "Sent to", "Envoyé à";
+    received_from: "Received from", "Reçu de";
+    no_council: "No council in this conversation", "Aucun conseil dans cette conversation";
+    close_round: "Close the round", "Clore le tour";
+    no_processes: "This conversation started no process.", "Cette conversation n'a lancé aucun processus.";
 
     no_subagents: "No subagents yet. The agent can hand part of a task to subagents, or run a workflow.", "Aucun sous-agent pour l'instant. L'agent peut confier une partie de la tâche à des sous-agents ou lancer un workflow.";
     at_work: "At work", "En cours";

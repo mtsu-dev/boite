@@ -35,10 +35,18 @@ pub struct Question {
     /// Its answer changes what a conversation runs on, and nobody but the owner gives it.
     #[serde(default, skip_serializing_if = "none")]
     pub model_switch: Option<bool>,
+    /// Where the person has to go before they can answer, such as a sign-in.
+    #[serde(default, skip_serializing_if = "none")]
+    pub open: Option<Page>,
     /// It is the card of a mochi that waits for a Go.
     #[serde(default, skip_serializing_if = "none")]
     pub decision: Option<DecisionAsk>,
     pub created_at: Time,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    pub url: String,
 }
 
 impl Question {
@@ -86,8 +94,8 @@ methods! {
     List = "questions.list" (ListParams) -> Vec<Question>, DEVICE | AGENT;
     Answer = "questions.answer" (AnswerParams) -> Done, DEVICE;
     Skip = "questions.skip" (SkipParams) -> Done, DEVICE;
-    /// Shows what the card of a decision has a person look at.
-    OpenPage = "questions.openPage" (SkipParams) -> Done, DEVICE;
+    /// Shows the page of a question, or what the card of a decision has a person look at first.
+    OpenPage = "questions.openPage" (SkipParams) -> Opened, DEVICE;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,9 +124,21 @@ pub struct AskParams {
     pub options: Vec<String>,
     #[serde(default)]
     pub multiple: bool,
+    #[serde(default, skip_serializing_if = "none")]
+    pub open: Option<String>,
     /// Makes the card of a decision, which only a mochi has.
     #[serde(default, skip_serializing_if = "none")]
     pub decision: Option<DecisionAsk>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    #[serde(flatten)]
+    pub done: Done,
+    /// The tab that a page is in.
+    #[serde(default, skip_serializing_if = "none")]
+    pub tab_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

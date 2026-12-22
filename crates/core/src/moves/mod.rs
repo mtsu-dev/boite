@@ -193,7 +193,8 @@ pub fn begun(tx: &mut Tx, turn: &Turn) -> Result<()> {
 
 /// A turn is over. What waits for the end of the last one goes before anything begins another.
 pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
-    let row = tx.get::<Thread>(thread)?;
+    // The one above may be gone, and those that worked for it end after it.
+    let Some(row) = tx.find::<Thread>(thread)? else { return Ok(()) };
     if project::rested(tx, &row)? {
         return Ok(());
     }
@@ -202,7 +203,7 @@ pub fn rested(tx: &mut Tx, thread: ThreadId) -> Result<()> {
         return rested(tx, above);
     }
     match tx.find::<Move>(thread)? {
-        Some(Move { request, mochi: Some(_), .. }) if mochis::is_at_rest(tx, thread)? => {
+        Some(Move { request, mochi: Some(_), .. }) if mochis::at_work(tx, thread)?.is_none() => {
             tell(tx, thread, &request, Event::Rested)
         }
         Some(Move { request, mochi: None, .. }) if turns::is_free(tx, thread)? => {

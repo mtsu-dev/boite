@@ -5,12 +5,13 @@
 use crate::{
     agents,
     app::{Order, Shown},
-    asks, mail, markdown,
+    asks, captured, mail, markdown,
     runs::{self, Fold, Piece},
     sheet::{Act, Look, Setter, Sheet, Sign, extent, meta},
     shown::file,
     store::{Conversation, Message, Request, Store},
     team::Team,
+    texts::Text,
     theme::{Face, LEADING_READING, RADIUS_BUBBLE, RADIUS_LG, TEXT_BODY, TEXT_META, TEXT_READING, Theme, icon},
     tiles::{self, tiles},
     times::local,
@@ -284,6 +285,9 @@ fn said(scene: &Scene, message: &Message, index: usize, bare: bool, laid: &mut L
         Part::Compaction { .. } => event(set, set.words.compacted, width),
         Part::Notice { detail, .. } => event(set, detail, width),
         Part::Error { message: why } => wrong(scene, message, why),
+        Part::WindowConsent(asked) => event(set, &asks::looked(set.words, asked)?, width),
+        Part::WindowCapture(taken) => captured::card(set, taken, from, width),
+        Part::Council { topic, .. } => event(set, &set.words.fill(COUNCIL, topic), width),
         Part::Question { answer: Some(_), .. } => {
             let about = tool::about(set.words, &message.parts, index);
             event(set, &format!("{} {}", about.name, about.detail), width)
@@ -408,6 +412,8 @@ fn foot(scene: &Scene, message: &Message, turn: Option<&Turn>, at: Pos2, ends: b
     sheet.aside(Rect::from_min_size(Pos2::ZERO, vec2(scene.width, at.y + 14.0)), more);
 }
 
+const COUNCIL: Text = Text("Started a council about {}", "A réuni un conseil sur {}");
+
 /// Something that happened, on a line.
 fn event(set: &Setter, text: &str, width: f32) -> Sheet {
     let mut sheet = Sheet::default();
@@ -476,9 +482,16 @@ pub fn tail(scene: &Scene, phase: Option<&str>) -> Sheet {
     }
     // The one that was asked first is on top.
     for asked in store.requests.iter().rev().filter(|asked| store.root(asked.thread()) == open.thread) {
-        let Request::Permission(asked) = asked else { continue };
+        let card = match asked {
+            Request::Permission(asked) => asks::permission(set, asked, width),
+            Request::Window(thread, asked) => {
+                let agent = store.thread(*thread).map_or("", |thread| store.agent(&thread.provider_id));
+                asks::window(set, agent, *thread, asked, width)
+            }
+            Request::Question(_) => continue,
+        };
         let top = sheet.size.y;
-        sheet.place(&asks::permission(set, asked, width), vec2(0.0, top));
+        sheet.place(&card, vec2(0.0, top));
         sheet.size.y += 12.0;
     }
     if let Some(back) = open.taken {

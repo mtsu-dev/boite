@@ -52,7 +52,7 @@ use api::{
 };
 use ends::{Again, End, end};
 use rusqlite::types::{FromSql, ToSql};
-use std::time::Duration;
+use std::{fmt::Display, time::Duration};
 
 /// How long a client may repeat a request whose answer it lost: a phone may be put away for days.
 pub const REPEATED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -170,7 +170,8 @@ fn say_as(
     choice: Option<&Choice>,
     from: Option<SentFrom>,
 ) -> Result<Turn> {
-    if let Some(turn) = made(tx, asked.client_request_id.as_deref())? {
+    let request = asked.client_request_id.map(|request| request_in(asked.thread_id, &request));
+    if let Some(turn) = made(tx, request.as_deref())? {
         return tx.get(turn);
     }
     let mut thread = tx.get::<Thread>(asked.thread_id)?;
@@ -189,7 +190,7 @@ fn say_as(
     moves::said(tx, &thread)?;
     say(tx, &turn, Role::User, &parts)?;
     tx.put(&turn)?;
-    remember(tx, asked.client_request_id.as_deref(), turn.id)?;
+    remember(tx, request.as_deref(), turn.id)?;
     pump(tx, thread.id)?;
     tx.get(turn.id)
 }
@@ -215,13 +216,14 @@ fn asked(tx: &mut Tx, thread: ThreadId, said: &str) -> Result<()> {
 
 /// Refuses a turn that could not run.
 pub fn check(db: &Tx, thread: &Thread, seen: Option<u64>) -> Result<()> {
+    // One that left is archived too, and nobody writes in it here if it is brought back.
+    moves::refuse_locked(thread)?;
     if thread.archived {
         refuse!("This conversation is archived. Bring it back to write in it.");
     }
     if thread.council_id.is_some() {
         refuse!("a council's salon runs no agent; post to it through council.post");
     }
-    moves::refuse_locked(thread)?;
     if seen.is_some_and(|seen| seen != thread.selection_version) {
         refuse!("The account or the model of this conversation has just changed. Check them, then send it again.");
     }
@@ -303,6 +305,11 @@ pub fn add_done(tx: &mut Tx, thread: &Thread, Elsewhere { asked, answered, ended
     tx.put(&turn)
 }
 
+/// What a request is remembered by when a client names it for one conversation. Another may have one of the same name.
+pub fn request_in(thread: impl Display, request: &str) -> String {
+    format!("{thread}/{request}")
+}
+
 /// A turn that was had elsewhere.
 pub fn add_past(tx: &mut Tx, thread: &Thread, id: TurnId, began: Time, ended: Time) -> Result<()> {
     let new = new_turn(thread, began, None);
@@ -334,7 +341,8 @@ pub fn forget_requests(tx: &mut Tx) -> Result<()> {
 }
 
 fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
-    if made::<TurnId>(tx, Some(&asked.client_request_id))?.is_some() {
+    let request = request_in(asked.thread_id, &asked.client_request_id);
+    if made::<TurnId>(tx, Some(&request))?.is_some() {
         return Ok(Steered { accepted: true });
     }
     let turn = tx.get::<Turn>(asked.turn_id)?;
@@ -343,7 +351,7 @@ fn steer(tx: &mut Tx, asked: SteerParams) -> Result<Steered> {
     }
     let from = origin::here(tx);
     say_in(tx, &turn, asked.prompt, asked.attachments, from)?;
-    remember(tx, Some(&asked.client_request_id), turn.id)?;
+    remember(tx, Some(&request), turn.id)?;
     Ok(Steered { accepted: true })
 }
 

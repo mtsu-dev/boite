@@ -41,7 +41,7 @@ pub async fn list(ctx: Ctx, asked: ModelsParams) -> Result<Models> {
 /// Everything a child could run on, by provider.
 fn catalog(view: &View, parent: &Thread) -> Result<Models> {
     let any_model = config(view, parent.parent_thread_id.unwrap_or(parent.id))?.any_model != Some(false);
-    let mut known = Models { any_model, choices: vec![], unavailable: vec![] };
+    let mut known = Models { any_model, choices: vec![], older: vec![], unavailable: vec![] };
     for (provider, account) in providers(view, parent)? {
         let listed =
             account.as_ref().map(|account| models::offered(view, &provider, account.id)).transpose()?.flatten();
@@ -52,12 +52,10 @@ fn catalog(view: &View, parent: &Thread) -> Result<Models> {
         };
         for model in listed {
             let current = parent.provider_id == provider.id && parent.model.as_ref() == Some(&model.id);
-            if model.legacy && !current {
-                continue;
-            }
+            let group = if model.legacy { &mut known.older } else { &mut known.choices };
             let (efforts, default_effort) =
                 model.effort.map(|effort| (effort.levels, effort.default)).unwrap_or_default();
-            known.choices.push(ModelChoice {
+            group.push(ModelChoice {
                 provider_id: provider.id.clone(),
                 provider_name: provider.name.clone(),
                 account_id: account.id,
@@ -139,19 +137,18 @@ pub async fn choose_for(
 }
 
 async fn choose_within(app: &'static App, config: &Config, parent: &Thread, wanted: &Wanted) -> Result<Chosen> {
-    let wants = |known: &Models| {
-        wanted.model.as_deref().is_none_or(|model| pick(&known.choices, &parent.provider_id, model).is_ok())
-    };
+    let wants =
+        |known: &Models| wanted.model.as_deref().is_none_or(|model| pick(known, &parent.provider_id, model).is_ok());
     let known = known(app, parent, wants).await?;
-    choose_among(config, parent, wanted, &known.choices)
+    choose_among(config, parent, wanted, &known)
 }
 
 /// The same among the models of this machine, or of another one.
-pub fn choose_among(config: &Config, parent: &Thread, wanted: &Wanted, choices: &[ModelChoice]) -> Result<Chosen> {
-    let mut chosen = route(config, parent, wanted, choices)?;
+pub fn choose_among(config: &Config, parent: &Thread, wanted: &Wanted, known: &Models) -> Result<Chosen> {
+    let mut chosen = route(config, parent, wanted, known)?;
     let model = chosen.model.clone();
     let choice =
-        choices.iter().find(|choice| choice.provider_id == chosen.provider_id && Some(&choice.model) == model.as_ref());
+        known.all().find(|choice| choice.provider_id == chosen.provider_id && Some(&choice.model) == model.as_ref());
     if let Some(effort) = &wanted.effort {
         chosen.effort = Some(effort_of(choice, model.as_deref(), effort.trim())?);
     }
@@ -169,9 +166,9 @@ pub fn choose_among(config: &Config, parent: &Thread, wanted: &Wanted, choices: 
 }
 
 /// The route of a request, before the effort and the speed it names.
-pub fn route(config: &Config, parent: &Thread, wanted: &Wanted, choices: &[ModelChoice]) -> Result<Chosen> {
+pub fn route(config: &Config, parent: &Thread, wanted: &Wanted, known: &Models) -> Result<Chosen> {
     if let Some(model) = &wanted.model {
-        let choice = pick(choices, &parent.provider_id, model)?;
+        let choice = pick(known, &parent.provider_id, model)?;
         let own = parent.effort.clone().filter(|effort| choice.current && choice.efforts.contains(effort));
         return Ok(Chosen {
             profile_id: label(choice),
@@ -208,17 +205,20 @@ pub fn route(config: &Config, parent: &Thread, wanted: &Wanted, choices: &[Model
     })
 }
 
-/// `provider/model`, then the name of a model, then a part of one that only one has.
-fn pick<'a>(choices: &'a [ModelChoice], own: &str, wanted: &str) -> Result<&'a ModelChoice> {
+/// `provider/model`, then the name of a model, then a part of one that only one has. An older model has it only when no
+/// other does.
+fn pick<'a>(known: &'a Models, own: &str, wanted: &str) -> Result<&'a ModelChoice> {
     let query = wanted.trim().to_lowercase();
-    if let Some(choice) = choices.iter().find(|choice| label(choice).to_lowercase() == query) {
+    if let Some(choice) = known.all().find(|choice| label(choice).to_lowercase() == query) {
         return Ok(choice);
     }
-    let exact: Vec<_> = choices.iter().filter(|choice| choice.model.to_lowercase() == query).collect();
+    let exact: Vec<_> = known.all().filter(|choice| choice.model.to_lowercase() == query).collect();
     let named = !exact.is_empty();
     let has = |text: &str| text.to_lowercase().contains(&query);
     let close = |choice: &&ModelChoice| has(&choice.name) || has(&label(choice));
-    let found: Vec<_> = if named { exact } else { choices.iter().filter(close).collect() };
+    let part = |choices: &'a [ModelChoice]| choices.iter().filter(close).collect::<Vec<_>>();
+    let found = [exact, part(&known.choices), part(&known.older)].into_iter().find(|found| !found.is_empty());
+    let found = found.unwrap_or_default();
     let mut same = found.iter().filter(|choice| choice.provider_id == own);
     match (&found[..], same.next(), same.next()) {
         ([], ..) => refuse!("model: no installed model matches \"{wanted}\"; run boite delegate models"),
@@ -297,7 +297,10 @@ pub fn check(db: &Db, provider: &Provider, profile: &Profile) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::pick;
-    use api::{AccountId, team::ModelChoice};
+    use api::{
+        AccountId,
+        team::{ModelChoice, Models},
+    };
 
     #[test]
     fn a_few_words_name_a_model_or_say_which_they_could_mean() {
@@ -312,21 +315,27 @@ mod tests {
             speeds: vec![],
             current: false,
         };
-        let choices = [
+        let choices = vec![
             choice("claude", "opus", "Opus 5"),
             choice("claude", "sonnet", "Sonnet 5"),
             choice("codex", "gpt-6", "GPT 6"),
             choice("other", "sonnet", "Sonnet elsewhere"),
         ];
+        let older = vec![choice("claude", "opus-4", "Opus 4"), choice("claude", "haiku-4", "Haiku 4")];
+        let known = Models { any_model: true, choices, older, unavailable: vec![] };
         for (wanted, expected) in [
             ("OTHER/Sonnet", Ok("other/sonnet")),
             // Two have it: that of the parent wins.
             ("sonnet", Ok("claude/sonnet")),
             ("gpt", Ok("codex/gpt-6")),
             ("5", Err("matches 2 models; name one of claude/opus, claude/sonnet")),
+            // An older one, by its name or because nothing else has it.
+            ("opus-4", Ok("claude/opus-4")),
+            ("opu", Ok("claude/opus")),
+            ("haiku", Ok("claude/haiku-4")),
             ("llama", Err("no installed model matches \"llama\"")),
         ] {
-            match (pick(&choices, "claude", wanted), expected) {
+            match (pick(&known, "claude", wanted), expected) {
                 (Ok(found), Ok(expected)) => assert_eq!(super::label(found), expected),
                 (Err(error), Err(expected)) => assert!(error.problem().message.contains(expected), "{wanted}"),
                 (found, _) => {

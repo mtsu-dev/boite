@@ -4,14 +4,17 @@ use crate::{
     app::Order,
     sheet::{Look, Setter, Sheet, meta},
     store::Request,
+    texts::Text,
     theme::{Face, RADIUS_LG, RADIUS_MD, RADIUS_SM, TEXT_BODY, TEXT_META, TEXT_TITLE, Theme, icon},
     tool,
     words::Words,
 };
 use api::{
+    ThreadId,
     messages::{Decision, Tool},
     permissions::{self, Permission},
     questions::{Question, SkipParams},
+    windows::{Answer, Ask, CaptureKind, Consent, ConsentParams},
 };
 use egui::{Align2, Color32, CornerRadius, Rect, Vec2, pos2, vec2};
 
@@ -25,14 +28,70 @@ pub fn about(words: &Words, asked: &Request) -> String {
     match asked {
         Request::Question(asked) => words.answer_what(&asked.text),
         Request::Permission(asked) => words.allow_what(&call(asked)),
+        Request::Window(_, asked) => words.allow_what(&asked.process),
     }
 }
 
 /// The call an agent waits to make, and the answers to it.
 pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
+    let title = asked.description.as_deref().unwrap_or(&asked.tool_name);
+    let answer = |decision, always| Order::Decide(permissions::AnswerParams { request_id: asked.id, decision, always });
+    let answers = [
+        (set.words.allow_once, Look::Primary, answer(Decision::Allow, false)),
+        (set.words.always_allow, Look::Outline, answer(Decision::Allow, true)),
+        (set.words.deny, Look::Outline, answer(Decision::Deny, false)),
+    ];
+    card(set, (icon::TERMINAL, title, &call(asked)), answers, width)
+}
+
+/// A program that an agent waits to look at, and the answers to it.
+pub fn window(set: &Setter, agent: &str, thread: ThreadId, asked: &Ask, width: f32) -> Sheet {
+    let title = set.words.say(CAPTURES).replacen("{}", agent, 1).replacen("{}", &asked.process, 1);
+    let kind = match asked.kind {
+        CaptureKind::Screenshot => Text("A screenshot", "Une capture d'écran"),
+        CaptureKind::Clip => Text("A short clip", "Une courte séquence"),
+        CaptureKind::Stream => Text("A live view in the Window panel", "Une vue en direct dans le panneau Fenêtre"),
+    };
+    let waits = set.words.fill(WAITS, set.words.moment(asked.expires_at));
+    let said = format!("{}\n{}\n{waits}", set.words.say(kind), asked.path);
+    let answers = looks(thread, asked).map(|(name, look, order)| (set.words.say(name), look, order));
+    card(set, (icon::MONITOR, &title, &said), answers, width)
+}
+
+/// What a person can answer to an agent that wants to look at a program.
+pub fn looks(thread_id: ThreadId, asked: &Ask) -> [(Text, Look, Order); 3] {
+    let answer = |answer| Order::tell::<Consent>(ConsentParams { thread_id, request_id: asked.request_id, answer });
+    [
+        (Text("Allow once", "Autoriser une fois"), Look::Primary, answer(Answer::Once)),
+        (Text("Always for this project", "Toujours pour ce projet"), Look::Outline, answer(Answer::Always)),
+        (Text("Refuse", "Refuser"), Look::Outline, answer(Answer::Refuse)),
+    ]
+}
+
+/// How the person answered, or that nobody did.
+pub fn looked(words: &Words, asked: &Ask) -> Option<String> {
+    let said = match asked.answer? {
+        Answer::Once => Text("Allowed once: {}", "Autorisé une fois : {}"),
+        Answer::Always => Text("Always allowed in this project: {}", "Toujours autorisé dans ce projet : {}"),
+        Answer::Refuse => Text("Refused: {}", "Refusé : {}"),
+        Answer::Expired => Text("Not answered in time: {}", "Délai de réponse dépassé : {}"),
+    };
+    Some(words.fill(said, &asked.process))
+}
+
+const CAPTURES: Text = Text("{} wants to capture {}", "{} veut capturer {}");
+const WAITS: Text = Text("The capture waits until {}.", "La capture attend votre réponse jusqu'à {}.");
+
+/// A card on which a person answers: its sign, its title and what it is about, then the answers from the right.
+fn card<'a>(
+    set: &Setter,
+    (sign, title, about): (char, &str, &str),
+    answers: impl IntoIterator<Item = (&'a str, Look, Order)>,
+    width: f32,
+) -> Sheet {
     let theme = set.theme;
-    let command = set.text(call(asked), Theme::text(Face::Mono, TEXT_META, theme.foreground), width - 48.0);
-    let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, command.size().y + 116.0));
+    let about = set.text(about, Theme::text(Face::Mono, TEXT_META, theme.foreground), width - 48.0);
+    let ground = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, about.size().y + 116.0));
     let foot = ground.bottom() - 47.0;
 
     let mut sheet = Sheet::default();
@@ -45,28 +104,21 @@ pub fn permission(set: &Setter, asked: &Permission, width: f32) -> Sheet {
 
     let tile = Rect::from_min_size(pos2(13.0, 8.0), Vec2::splat(26.0));
     sheet.fill(tile, RADIUS_SM, theme.live_soft, Color32::TRANSPARENT);
-    sheet.mark(Align2::CENTER_CENTER, tile.center(), set.icon(icon::TERMINAL, 15.0, theme.live));
+    sheet.mark(Align2::CENTER_CENTER, tile.center(), set.icon(sign, 15.0, theme.live));
     let state = meta(set, set.words.waiting_approval, theme.muted);
     let dot = pos2(width - 13.0 - state.size().x - 9.0, 20.5);
     sheet.fill(Rect::from_center_size(dot, Vec2::splat(6.0)), 3, theme.live, Color32::TRANSPARENT);
     sheet.mark(Align2::RIGHT_CENTER, pos2(width - 13.0, 20.5), state);
-    let title = asked.description.as_deref().unwrap_or(&asked.tool_name);
     let title = set.line(title, Theme::text(Face::Title, TEXT_BODY, theme.foreground), dot.x - 60.0);
     sheet.mark(Align2::LEFT_CENTER, pos2(47.0, 20.5), title);
 
     let well = Rect::from_min_max(pos2(13.0, 40.5), pos2(width - 13.0, foot - 12.0));
     sheet.fill(well, RADIUS_SM, theme.surface_2, theme.border);
-    sheet.text(well.min + vec2(11.0, 8.0), command);
+    sheet.text(well.min + vec2(11.0, 8.0), about);
 
-    let middle = foot + 24.0;
     let mut right = width - 13.0;
-    for (name, look, decision, always) in [
-        (set.words.allow_once, Look::Primary, Decision::Allow, false),
-        (set.words.always_allow, Look::Outline, Decision::Allow, true),
-        (set.words.deny, Look::Outline, Decision::Deny, false),
-    ] {
-        let answer = permissions::AnswerParams { request_id: asked.id, decision, always };
-        right = sheet.button(set, right, middle, name, look, Order::Decide(answer)) - 8.0;
+    for (name, look, order) in answers {
+        right = sheet.button(set, right, foot + 24.0, name, look, order) - 8.0;
     }
     sheet
 }

@@ -52,9 +52,10 @@ pub fn create(tx: &mut Tx, asked: FromPromptParams) -> Result<FromPrompt> {
             attachments: vec![],
             attachment_ids: vec![],
             expected_selection_version: None,
-            client_request_id: Some(asked.client_request_id),
+            client_request_id: Some(asked.client_request_id.clone()),
         },
     )?;
+    turns::remember(tx, Some(&asked.client_request_id), turn.id)?;
     let thread = super::row(tx, &tx.get(turn.thread_id)?)?;
     Ok(FromPrompt { thread, turn, project: project.name })
 }

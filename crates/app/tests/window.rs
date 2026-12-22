@@ -35,6 +35,12 @@ mod panel;
 #[cfg(unix)]
 #[path = "window/settings.rs"]
 mod settings;
+#[cfg(unix)]
+#[path = "window/terminal.rs"]
+mod terminal;
+#[cfg(target_os = "linux")]
+#[path = "window/windows.rs"]
+mod windows;
 #[path = "window/work.rs"]
 mod work;
 
@@ -50,10 +56,10 @@ struct Core {
     address: String,
 }
 
-/// The window, and the news that it wants a frame.
+/// The window, and the news that it wants a frame, with how long it can wait for it.
 struct Window<'a> {
     harness: Harness<'a, App>,
-    woken: Receiver<()>,
+    woken: Receiver<Duration>,
 }
 
 impl Core {
@@ -75,7 +81,9 @@ impl Core {
             return None;
         }
         let folder = std::env::temp_dir().join(format!("boite-app-{name}-{}", std::process::id()));
-        fs::create_dir_all(folder.join("site")).unwrap();
+        // Two tests with one name would stop each other's core.
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(folder.join("site")).unwrap();
         let env = put(&folder);
         let mut child = Command::new(program)
             .args(["core", "--port", "0"])
@@ -137,8 +145,8 @@ impl Core {
             .build_eframe(|cc| App::new(&cc.egui_ctx, folder, Words::of("en")).unwrap());
         let (wake, woken) = channel();
         // The news that came before this line woke nobody.
-        wake.send(()).unwrap();
-        harness.ctx.set_request_repaint_callback(move |_| wake.send(()).unwrap_or_default());
+        wake.send(Duration::ZERO).unwrap();
+        harness.ctx.set_request_repaint_callback(move |wish| wake.send(wish.delay).unwrap_or_default());
         Window { harness, woken }
     }
 }
@@ -264,8 +272,11 @@ fn a_person_looks_at_the_subagents_of_a_conversation() {
     let Some(core) = Core::paced("crew", 60) else { return };
     core.conversation("Count the bikes", "/run boite delegate spawn Count_the_station --title Station\nI wait for it");
     let mut window = core.window();
-    // Its chip opens them beside the conversation, where one says how it stands and opens.
+    // Its chip shows them under it, and its menu opens what the panel tells of each.
     window.click("1 subagent at work");
+    window.see("Station");
+    window.click("Conversation actions");
+    window.click("Subagents");
     window.see("Result");
     window.press("Station");
     window.see("You are a Boite subagent");

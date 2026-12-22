@@ -3,7 +3,7 @@
 //! It is told to those who are there, and kept nowhere: the answer says whether anybody was.
 
 use crate::{
-    App,
+    App, browser,
     error::{Error, Result, refuse},
     files,
     router::{Ctx, Routes},
@@ -23,8 +23,14 @@ pub fn routes(routes: &mut Routes) {
 
 async fn open(ctx: Ctx, OpenParams { thread_id, surface }: OpenParams) -> Result<Shown> {
     let cwd = files::folder(ctx.app, thread_id).await?;
-    let surface = spawn_blocking(move || checked(&cwd, surface)).await??;
-    Ok(Shown { shown: show(ctx.app, thread_id, surface) })
+    let shown = match spawn_blocking(move || checked(&cwd, surface)).await?? {
+        Surface::Browser { url, .. } => {
+            browser::show(ctx, thread_id, url).await?;
+            ctx.app.hub.lock().is_watched(Audience::Watchers(thread_id))
+        }
+        surface => show(ctx.app, thread_id, surface),
+    };
+    Ok(Shown { shown })
 }
 
 /// Shows something in the panel of a conversation. Says whether anybody has it open.
@@ -75,7 +81,7 @@ pub fn checked(cwd: &Path, surface: Surface) -> Result<Surface> {
     })
 }
 
-fn is_web(url: &str) -> bool {
+pub fn is_web(url: &str) -> bool {
     let host = url.split_once("://").filter(|(scheme, _)| matches!(&*scheme.to_lowercase(), "http" | "https"));
     host.is_some_and(|(_, host)| host.starts_with(|letter: char| letter.is_alphanumeric() || letter == '['))
         && !url.contains(|letter: char| letter.is_whitespace() || letter.is_control())

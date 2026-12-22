@@ -308,14 +308,17 @@ impl Core {
     }
 
     pub async fn messages(&self, thread_id: ThreadId) -> Vec<Message> {
-        let params = messages::ListParams {
-            thread_id,
-            before: None,
-            after: None,
-            from: None,
-            limit: Some(100),
-            max_bytes: None,
-        };
+        self.page(thread_id, None).await
+    }
+
+    /// The first ones, asked for as a Boite that did not change yet wants it: from where on.
+    pub async fn first_messages(&self, thread_id: ThreadId) -> Vec<Message> {
+        self.page(thread_id, Some(0)).await
+    }
+
+    async fn page(&self, thread_id: ThreadId, from: Option<usize>) -> Vec<Message> {
+        let params =
+            messages::ListParams { thread_id, before: None, after: None, from, limit: Some(100), max_bytes: None };
         self.call::<messages::List>(params).await.messages.iter().map(|message| message.read().unwrap()).collect()
     }
 

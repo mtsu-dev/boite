@@ -16,7 +16,7 @@ mod servers;
 use crate::{
     App,
     error::{Error, Result, log, refuse},
-    incidents, projects,
+    incidents, projects, speech,
     store::{Db, Tx},
     todos, turns,
 };
@@ -165,6 +165,7 @@ impl Old {
             old.group()?;
         }
         old.servers()?;
+        speech::take_over(app, folder)?;
         Ok(old)
     }
 

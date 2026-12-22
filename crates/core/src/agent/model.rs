@@ -92,10 +92,15 @@ pub async fn set(ctx: Ctx, asked: SetModelParams) -> Result<ModelSet> {
         return Ok(said(&thread, &account, picked(&thread), Applies::Current));
     }
     let provider = app.providers.get(&account.provider_id)?;
-    let listed = match app.read(|view| models::offered(view, &provider, account.id))? {
+    let mut listed = match app.read(|view| models::offered(view, &provider, account.id))? {
         Some(listed) => listed,
         None => models::read(app, account.clone(), false).await?.models.read()?,
     };
+    if let (Some(own), Some(_), true) = (&thread.model, &effort, account.id == thread.account_id)
+        && let Some(held) = models::hold(app, &account, own).await?
+    {
+        listed = held.models.read()?;
+    }
     let pick = pick(&thread, &account, &listed, model.as_deref(), effort)?;
     app.write_for(ctx.caller, Some(ctx.client), |tx| change(tx, source, target, &account, pick, now))
 }
@@ -164,10 +169,12 @@ fn pick(
         Some(asked) => asked.split_once('/') == Some((&*account.provider_id, &*known.id)),
         None => thread.model.as_ref().map_or(known.default, |own| *own == known.id),
     };
-    let Some(model) = listed.iter().find(is_it).filter(|model| !model.legacy) else {
+    let is_own = |model: &Model| account.id == thread.account_id && thread.model.as_ref() == Some(&model.id);
+    // An older model is only for the conversation that is on it.
+    let Some(model) = listed.iter().find(is_it).filter(|model| !model.legacy || is_own(model)) else {
         refuse!("{UNLISTED}");
     };
-    let same = account.id == thread.account_id && thread.model.as_ref() == Some(&model.id);
+    let same = is_own(model);
     let effort = effort.or_else(|| thread.effort.clone().filter(|_| same));
     let levels = model.effort.iter().flat_map(|effort| &effort.levels);
     if effort.is_some() && !levels.into_iter().any(|level| Some(&level.id) == effort.as_ref()) {

@@ -76,6 +76,7 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
         Ok((may_start(view, source, Some(project.id))?, project))
     })?;
     let chosen = team::choose_for(app, &from, asked.model, asked.effort, asked.speed).await?;
+    let is_same = (&chosen.provider_id, &chosen.model) == (&from.provider_id, &from.model);
     app.providers.get(&chosen.provider_id)?.runnable()?;
     let new = CreateParams {
         project_id: project.id,
@@ -86,7 +87,7 @@ pub async fn start(ctx: Ctx, asked: SpawnThreadParams) -> Result<Spawned> {
         worktree: (asked.worktree == Some(true)).then(NewWorktree::default),
         model: chosen.model,
         effort: chosen.effort,
-        speed: chosen.speed,
+        speed: chosen.speed.or_else(|| from.speed.clone().filter(|_| is_same)),
         permission_mode: Some(from.permission_mode),
         incognito: false,
         context: asked.context,

@@ -18,13 +18,14 @@ use crate::{
     link::Link,
     mochis::{Here, Sheet},
     pages::{Page, Pages},
-    panel::Panel,
+    panel::{self, Panel},
     pictures::{self, Picture},
     portraits,
     search::Search,
     sheet::{Setter, icon_button},
     sidebar::Sidebar,
     store::{News, Request, Store},
+    terminal::Drawer,
     theme::{COLUMN, FRAME_GAP, Face, RADIUS_LG, SIDEBAR, TEXT_META, TITLEBAR, Theme, icon},
     titlebar,
     words::Words,
@@ -97,6 +98,7 @@ pub struct App {
     timeline: Timeline,
     composer: Composer,
     panel: Panel,
+    drawer: Drawer,
     /// What covers the conversation of a mochi.
     sheet: Option<Sheet>,
     folders: Option<Folders>,
@@ -122,6 +124,7 @@ impl App {
             timeline: Timeline::default(),
             composer: Composer::default(),
             panel: Panel::default(),
+            drawer: Drawer::default(),
             sheet: None,
             folders: None,
             search: None,
@@ -130,6 +133,7 @@ impl App {
             given: words,
             folder,
         };
+        app.store.shells = app.link.shells.clone();
         app.wear(ctx);
         app.try_out();
         Ok(app)
@@ -152,8 +156,16 @@ impl App {
             }
             News::Picture(picture, image) => image.into_iter().for_each(|image| picture.keep(ctx, image)),
             News::Portrait(name, image) => portraits::keep(ctx, name, image),
+            News::Shells(thread, list) => self.drawer.listed(&mut self.sidebar.kept.shells, thread, list),
             News::Panel(heard) => self.panel.hear((&self.link, &self.store), heard),
-            News::Told(told) => self.panel.told((&self.link, &self.store), &told),
+            News::Told(told) => {
+                let here = panel::brings(&told).filter(|(thread, _)| self.thread() == Some(*thread));
+                if let Some((thread, surface)) = here {
+                    let (layout, on) = (&mut self.sidebar.kept.panel, (&self.link, &self.store));
+                    self.panel.grant(panel::Wish::Show(surface), layout, on, thread);
+                }
+                self.panel.told((&self.link, &self.store), &told);
+            }
             News::Browsed(folder) => self.folders.iter_mut().for_each(|folders| folders.found(folder.clone())),
             News::Found(found) => self.search.iter_mut().for_each(|search| search.hear(found.clone())),
             news => return Some(news),
@@ -168,6 +180,8 @@ impl App {
             News::Connected(_) => {
                 self.composer.drafts.again();
                 self.panel.again();
+                self.drawer.again();
+                self.store.shells.again(&self.link);
                 self.greet();
             }
             News::Created(thread, prompt) => {
@@ -287,6 +301,11 @@ impl App {
     /// The conversation on screen.
     const fn thread(&self) -> Option<ThreadId> {
         if let Shown::Thread(thread) = self.shown { Some(thread) } else { None }
+    }
+
+    /// The same, unless it was put away: it has no shell then.
+    fn open_thread(&self) -> Option<ThreadId> {
+        self.thread().filter(|thread| self.store.thread(*thread).is_some_and(|thread| !thread.archived))
     }
 
     fn wave(&self) -> bool {
@@ -415,8 +434,9 @@ impl eframe::App for App {
         ui.painter().rect_filled(all, 0, set.theme.frame);
         let left = if self.sidebar.kept.hidden { FRAME_GAP } else { SIDEBAR + FRAME_GAP };
         let page = Rect::from_min_max(pos2(left, TITLEBAR), all.max - vec2(FRAME_GAP, FRAME_GAP));
-        let place = self.panel.place(&ctx, &self.sidebar.kept.panel, self.thread(), page);
-        let page = place.page;
+        let mut place = self.panel.place(&ctx, &self.sidebar.kept.panel, self.thread(), page);
+        let (page, foot, drawer) = self.drawer.place(&ctx, &self.sidebar.kept.shells, self.open_thread(), place.page);
+        (place.page, place.laid) = (page, place.laid.with_max_y(foot));
         ui.painter().rect_filled(page, RADIUS_LG, set.theme.background);
         ui.painter().rect_stroke(page, RADIUS_LG, Theme::hairline(set.theme.frame_edge), StrokeKind::Inside);
         self.column(ui, &set, page, &mut orders);
@@ -450,9 +470,14 @@ impl eframe::App for App {
             }
         }
         let view = View { set: &set, store: &self.store, shown: self.shown, wave: self.wave() };
-        if self.panel.show(ui, &view, &self.link, &mut self.sidebar.kept.panel, &place, &mut orders) {
+        let kept = &mut self.sidebar.kept;
+        let mut changed =
+            drawer.is_some_and(|drawer| self.drawer.show(ui, &view, &mut kept.shells, drawer, &mut orders));
+        changed |= self.panel.show(ui, &view, &self.link, &mut kept.panel, &place, &mut orders);
+        if changed {
             self.remember();
         }
+        self.store.shells.sweep();
         self.over(ui, &set, &mut orders);
         self.problem(ui, &set, page);
         for order in orders {

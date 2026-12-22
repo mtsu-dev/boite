@@ -47,6 +47,8 @@ mod moves_mochis;
 mod muse;
 mod outside;
 mod policy;
+#[cfg(unix)]
+mod presence;
 mod projects;
 mod providers;
 #[cfg(unix)]
@@ -57,6 +59,7 @@ mod search;
 mod secrets;
 mod settings;
 mod small;
+mod speech;
 mod stage;
 mod steps;
 mod talk;

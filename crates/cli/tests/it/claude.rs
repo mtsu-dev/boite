@@ -11,7 +11,7 @@ use crate::{
 use api::{
     branches::Memory,
     messages::{Attachment, Decision, Delta, Document, Kind, Part, PartChanged, Role, Tool, ToolStatus},
-    permissions, questions, settings,
+    permissions, providers, questions, settings,
     threads::{self, Thread, ThreadStatus},
     turns::{self, Turn, TurnStatus},
 };
@@ -247,6 +247,54 @@ async fn it_stops_and_goes_on_in_the_same_process() {
     let asked = scene.stage.asked();
     assert_ne!(asked[1]["model"], asked[2]["model"]);
     assert_eq!((&asked[2]["model"], &asked[2]["output_config"]["effort"]), (&json!("claude-opus-5-6"), &json!("low")));
+    scene.core.stop().await;
+}
+
+/// The models of the account, once `more` is asked with them.
+async fn listed(scene: &Scene, more: Value) -> Vec<(String, bool)> {
+    let mut asked = json!({ "providerId": "claude", "accountId": scene.thread.account_id });
+    asked.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    let catalog = scene.core.call::<providers::Probe>(serde_json::from_value(asked).unwrap()).await;
+    let models = catalog.models.read().unwrap().into_iter().filter(|model| model.id.contains("stage"));
+    models
+        .map(|model| {
+            assert!(model.effort.unwrap().levels.iter().any(|level| level.id == "max"), "{} has its levels", model.id);
+            (model.id, model.legacy)
+        })
+        .collect()
+}
+
+/// Claude Code runs a model that its list dropped, and says what it takes only when it starts on it.
+#[tokio::test]
+async fn a_conversation_stays_on_a_model_that_is_no_longer_listed() {
+    let change = || bash("boite thread model --effort max");
+    let script = [vec![Say::Text("Hello.")], vec![change()], vec![Say::Text("Asked.")], vec![Say::Text("Bye.")]];
+    let Some(mut scene) = scene(script).await else { return };
+    let choice = json!({ "model": "claude-stage-4", "effort": "low", "permissionMode": "bypassPermissions" });
+    scene.choose(choice).await;
+    assert_eq!(listed(&scene, json!({})).await, []);
+    // Its conversation lists it as it starts, which does not mean that it is on offer. Nobody is on the other one.
+    scene.said("hello").await;
+    assert_eq!(listed(&scene, json!({ "refresh": false })).await, []);
+    assert_eq!(listed(&scene, json!({ "model": "claude-stage-9" })).await, []);
+
+    assert_eq!(scene.said("think harder").await.status, TurnStatus::Done);
+    let asked = scene.core.hear::<questions::Asked>(|_| true).await.0;
+    assert!(asked.text.contains("Change effort from low to max"), "{}", asked.text);
+    scene.reply(&asked, &["allow"], None).await;
+    scene.said("bye").await;
+    let request = scene.stage.asked().pop().unwrap();
+    let ran = (&request["model"], &request["output_config"]["effort"]);
+    assert_eq!(ran, (&json!("claude-stage-4"), &json!("max")));
+    let held = [("claude-stage-4".to_string(), true)];
+    assert_eq!(listed(&scene, json!({})).await, held);
+    assert_eq!(listed(&scene, json!({ "refresh": true })).await, held);
+
+    let other = scene.core.thread_with(&scene.folder, "claude").await;
+    let choice = json!({ "threadId": other.id, "model": "claude-stage-5" });
+    scene.core.call::<threads::Update>(serde_json::from_value(choice).unwrap()).await;
+    let both = [held[0].clone(), ("claude-stage-5".to_string(), true)];
+    assert_eq!(listed(&scene, json!({ "model": "claude-stage-5" })).await, both);
     scene.core.stop().await;
 }
 

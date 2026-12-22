@@ -70,6 +70,7 @@ impl Window<'_> {
 #[test]
 fn a_person_talks_to_a_mochi() {
     let Some(core) = Core::start("mochi") else { return };
+    core.conversation("A garden", "Hello");
     let mut window = core.window();
     // The window hears of the one that comes while it is open.
     core.mochi("Olive", Some(RED));
@@ -82,6 +83,9 @@ fn a_person_talks_to_a_mochi() {
     window.see("Copy");
     window.write("/ask Thursday or Friday?");
     window.see("Olive, Needs you, Answer: Thursday or Friday?");
+    // What a mochi may do is no choice for the next conversation.
+    window.click("New conversation");
+    window.see("Permission: Ask first");
 }
 
 #[test]

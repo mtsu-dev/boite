@@ -23,7 +23,7 @@ use crate::{
     router::{Ctx, Routes},
     snooze,
     store::{Db, Row, Tx, View},
-    stub, tasks, team, titles, turns,
+    stub, tasks, team, titles, turns, windows,
     worktrees::{self, Made, New},
 };
 use api::{
@@ -472,7 +472,9 @@ pub fn count_asks(tx: &mut Tx, thread: ThreadId) -> Result<()> {
     let aside = tx.one::<u32>("SELECT count(*) FROM questions WHERE thread = ?1 AND data ->> 'async'", [thread])?;
     let cards = "SELECT count(*) FROM secret_requests WHERE thread = ?1 AND data ->> 'status' = 'pending'";
     let cards = tx.one::<u32>(cards, [thread])?.unwrap_or(0);
-    let waits = questions + permissions + cards > aside.unwrap_or(0);
+    // One that a program in the background asks for stops nobody.
+    let windows = if is_busy(tx, thread)? { windows::waiting(tx, thread)? } else { 0 };
+    let waits = questions + permissions + cards > aside.unwrap_or(0) || windows > 0;
     let thread = tx.edit(thread, |thread: &mut Thread| {
         thread.open_questions = questions;
         if waits {

@@ -1,8 +1,9 @@
 //! The lines of a menu, and the menu of a conversation, the same in the list and in the title bar.
 
 use crate::{
-    app::{Order, View},
+    app::{Order, Shown, View},
     naming::Named,
+    panel::{Surface, Wish},
     sheet::{Look, Setter, press},
     theme::{Face, TEXT_BODY, TEXT_META, Theme, icon},
 };
@@ -120,6 +121,11 @@ pub fn conversation(ui: &mut Ui, view: &View, thread: &Thread, named: Named, ord
     {
         let point = PointParams { thread_id, message_id: last.head.id };
         orders.push(Order::Fork(ForkParams { point, worktree: false }));
+    }
+    let has_crew = view.store.threads.iter().any(|other| other.parent_thread_id == Some(thread_id));
+    if has_crew && item(ui, set, icon::BOT, words.crew_of()) {
+        orders.push(Order::Show(Shown::Thread(thread_id)));
+        orders.push(Order::Panel(Wish::Show(Surface::Agents)));
     }
     rule(ui, set);
     place(ui, set, thread, view.store.pull(thread_id), orders);

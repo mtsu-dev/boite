@@ -70,6 +70,21 @@ impl App {
         client: Option<ClientId>,
         change: impl FnOnce(&mut Tx) -> Result<T>,
     ) -> Result<T> {
+        let (mut change, mut made) = (Some(change), None);
+        self.transact(caller, client, &mut |tx| {
+            made = change.take().map(|change| change(tx)).transpose()?;
+            Ok(())
+        })?;
+        Ok(made.expect("a change runs once"))
+    }
+
+    /// The same for every change, so that the program holds it once and not hundreds of times.
+    fn transact(
+        &'static self,
+        caller: Caller,
+        client: Option<ClientId>,
+        change: &mut dyn FnMut(&mut Tx) -> Result<()>,
+    ) -> Result<()> {
         let db = self.store.writer.lock();
         let mut tx = Tx {
             app: self,
@@ -87,12 +102,12 @@ impl App {
             mochis: false,
             answer: None,
         };
-        let made = change(&mut tx)?;
+        change(&mut tx)?;
         let effects = tx.commit()?;
         drop(tx);
         drop(db);
         effects.into_iter().for_each(|effect| effect(self));
-        Ok(made)
+        Ok(())
     }
 }
 

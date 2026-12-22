@@ -2,7 +2,7 @@
 //! where it is installed: the machines of a group do not change on the same day.
 
 use crate::{
-    core::{Core, Folder},
+    core::{Core, Folder, words},
     devices::{Browser, Phone, delivery, knock, set},
     workspace::{ask, fetch, refused},
 };
@@ -21,7 +21,10 @@ use api::{
     messages::Part,
     push::{self, Kind},
     settings,
-    talk::{self, Changed, Identity, ListContacts, Peer, Read, Search, SendParams, Trust, TrustParams},
+    talk::{
+        self, Changed, Check, Identity, ListContacts, Peer, PeerParams, Read, Search, SendParams, Trust, TrustParams,
+        Untrust,
+    },
     threads::{self, ThreadParams},
     turns::Finished,
 };
@@ -67,6 +70,7 @@ impl End {
 async fn settled(core: &mut Core, from: &End, letter: &str) -> Value {
     loop {
         let talk = core.call::<AsItIs<talk::Get>>(talk::Of { thread_id: from.thread }).await;
+        assert_eq!(talk["self"]["coreId"], from.core, "an app knows each machine by its id");
         let found = talk["messages"].as_array().unwrap().iter().find(|it| it["id"] == letter).unwrap().clone();
         if !["queued", "received", "uncertain"].contains(&found["status"].as_str().unwrap()) {
             return found;
@@ -104,12 +108,13 @@ async fn write((near, from): (&mut Core, &End), (far, to): (&mut Core, &End), te
     };
     let sent = near.call::<AsItIs<talk::Send>>(params.clone()).await;
     far.hear::<Finished>(|event| event.0.thread_id == to.thread).await;
-    let heard = far.last_words(to.thread).await;
+    let heard = words(&far.first_messages(to.thread).await.last().unwrap().parts);
     assert!(heard.contains(text) && heard.contains("\"relation\":\"another machine\""), "{heard}");
     let again = near.call::<AsItIs<talk::Send>>(params).await;
     assert_eq!(again["id"], sent["id"], "the same request is the same letter");
     let sent = settled(near, from, sent["id"].as_str().unwrap()).await;
     assert_eq!((&sent["status"], &sent["relation"]), (&json!("delivered"), &json!("machine")));
+    assert_eq!((&sent["from"]["coreId"], &sent["to"]["coreId"]), (&json!(from.core), &json!(to.core)));
 }
 
 /// What a machine answers to a client that says hello to it through another one.
@@ -213,6 +218,10 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     let ends = [End::new(&mut host, &folders[0], &host_id).await, End::new(&mut guest, &folders[1], &guest_id).await];
     write((&mut host, &ends[0]), (&mut guest, &ends[1]), "Is the shed blue?").await;
     write((&mut guest, &ends[1]), (&mut host, &ends[0]), "It is green.").await;
+    // One that may not read any more is still in the group, and answers.
+    guest.call::<Untrust>(PeerParams { core_id: host_id.clone() }).await;
+    refused::<Read>(&host, json!({ "threadId": ends[0].thread, "target": ends[1].address() })).await;
+    host.call::<Check>(PeerParams { core_id: guest_id.clone() }).await;
 
     guest.call::<Rename>(NameParams { name: "House".into() }).await;
     until(&mut host, |group| group.as_ref().unwrap().name == "House").await;
@@ -251,6 +260,19 @@ async fn live(mut host: Core, mut guest: Core, folders: &[Folder; 2]) {
     guest.call::<Join>(JoinParams { invite }).await;
     guest.call::<Leave>(Empty {}).await;
     until(&mut host, |group| group.as_ref().unwrap().cores.len() == 1).await;
+}
+
+#[tokio::test]
+async fn a_machine_goes_by_the_name_its_owner_gave_it() {
+    let folder = Folder::new();
+    let named = [("BOITE_MACHINE_NAME", " Build server ".to_string())];
+    let core = Core::start_with(&folder, named).await;
+    let (_, welcome, _) = Client::connect(&core.url, &core.token, "test").await.unwrap();
+    assert_eq!(welcome.core.hostname, "Build server", "to the apps");
+    assert_eq!(core.call::<Identity>(Empty {}).await.name, "Build server", "to the agents of the others");
+    let group = core.call::<Create>(NameParams { name: "Home".into() }).await;
+    assert_eq!(group.cores[0].name, "Build server", "to the group");
+    core.stop().await;
 }
 
 #[tokio::test]
@@ -298,6 +320,7 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     let near = End::new(&mut host, &folders[0], &host_id).await;
     let far = End::new(&mut guest, &folders[1], &guest_id).await;
     guest.crash().await;
+    refused::<Check>(&host, json!({ "coreId": guest_id })).await;
 
     let letter = json!({ "threadId": near.thread, "to": far.address(), "text": "Are you up?", "requestId": "1" });
     let sent = ask::<talk::Send>(&host, letter).await.id;
@@ -318,7 +341,7 @@ async fn a_letter_waits_for_a_machine_that_is_off() {
     std::fs::write(folders[1].path().join("project/film.mp4"), film).unwrap();
     let turn = guest.prompt(far.thread, "/run boite attach film.mp4").await.id;
     guest.finished(turn).await;
-    let messages = guest.messages(far.thread).await;
+    let messages = guest.first_messages(far.thread).await;
     let letters = messages.iter().filter(|message| message.head.role == api::messages::Role::System).count();
     assert_eq!(letters, 1, "it came once");
     let film = messages.iter().find_map(|message| match message.parts.last()?.read().ok()? {

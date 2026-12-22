@@ -4,6 +4,7 @@
 //! device leaves its own key with it, which lets it in at every machine of the [group](group), or is told a token if it
 //! has none. Either way it is a row of `sessions`, and whoever removes the row ends its connections.
 
+pub mod firewall;
 pub mod tailscale;
 
 use crate::{

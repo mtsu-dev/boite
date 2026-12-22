@@ -76,7 +76,7 @@ pub struct Run {
     /// The context its conversation shows.
     context_shown: u64,
     /// What it is busy with, and since when.
-    phase: Option<(Phase, Time)>,
+    phase: Option<(Phase, Option<String>, Time)>,
     resume_at: Option<String>,
     /// The last call that ended while no other ran, as the clients name it: this is when an agent takes what is added to
     /// its turn. The next call can have begun since.
@@ -224,9 +224,20 @@ impl Run {
         // Between two turns there is no message to say the rest in.
         let Some(turn) = self.turn else { return Ok(()) };
         match event {
-            Event::Text(text) => self.write(tx, false, text)?,
-            Event::Thinking(text) => self.write(tx, true, text)?,
-            Event::Tool(tool) => self.call(tx, *tool)?,
+            Event::Text(text) => {
+                self.shows(tx, Phase::Working, None);
+                self.write(tx, false, text)?;
+            }
+            Event::Thinking(text) => {
+                self.shows(tx, Phase::Thinking, None);
+                self.write(tx, true, text)?;
+            }
+            Event::Tool(tool) => {
+                let runs = tool.status == ToolStatus::Running;
+                let phase = if runs { Phase::Tool } else { Phase::Working };
+                self.shows(tx, phase, runs.then(|| tool.name.clone()));
+                self.call(tx, *tool)?;
+            }
             Event::Input { tool_id, text } => self.input(tx, &tool_id, text)?,
             Event::Output { tool_id, text } => self.output(&tx.app.secrets.known, tool_id, text),
             Event::Part(part) => {
@@ -253,9 +264,7 @@ impl Run {
                 if phase == Phase::Thinking && open.is_some_and(|open| !open.thinking) {
                     self.settle(tx)?;
                 }
-                let since = self.phase.filter(|(before, _)| *before == phase).map_or(tx.now, |(_, since)| since);
-                self.phase = Some((phase, since));
-                progress(tx, self.thread, turn, phase, detail, since);
+                self.is_at(tx, phase, detail);
             }
             Event::Usage(usage) => self.usage = Some(usage),
             Event::Context { tokens, window } => {
@@ -270,7 +279,8 @@ impl Run {
             }
             Event::Models(offered) => {
                 let account = account(tx, turn)?;
-                models::keep(tx, &account, offered, false)?;
+                let on = tx.get::<Turn>(turn)?.execution.model;
+                models::heard(tx, &account, offered, on.as_deref())?;
             }
             Event::Limits(used) => {
                 let account = account(tx, turn)?;
@@ -380,6 +390,21 @@ impl Run {
         tx.emit(&PartChanged { thread_id, message_id, part_index, part: Json::new(&part) });
         tx.live(move |live| drop(live.edit(thread_id).parts.insert((message_id, part_index), part)));
         Ok(())
+    }
+
+    /// What its words and its tools say it is at, for few agents tell it themselves.
+    fn shows(&mut self, tx: &mut Tx, phase: Phase, detail: Option<String>) {
+        if self.phase.as_ref().is_none_or(|(before, known, _)| (before, known) != (&phase, &detail)) {
+            self.is_at(tx, phase, detail);
+        }
+    }
+
+    fn is_at(&mut self, tx: &mut Tx, phase: Phase, detail: Option<String>) {
+        let since = self.phase.as_ref().filter(|(before, ..)| *before == phase).map_or(tx.now, |(.., since)| *since);
+        self.phase = Some((phase, detail.clone(), since));
+        if let Some(turn) = self.turn {
+            progress(tx, self.thread, turn, phase, detail, since);
+        }
     }
 
     fn write(&mut self, tx: &mut Tx, thinking: bool, text: String) -> Result<()> {

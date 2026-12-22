@@ -3,6 +3,7 @@
 mod awake;
 mod changes;
 pub mod desktop;
+mod firewall;
 mod group;
 pub mod machine;
 mod processes;
@@ -11,6 +12,7 @@ pub mod view;
 
 pub use awake::Awake;
 pub use changes::Changes;
+pub use firewall::Firewall;
 pub use group::{Group, Orphans, Table};
 pub use machine::room;
 pub use processes::{FOLLOWS, end_process};
@@ -111,6 +113,16 @@ pub fn succeeded_by(_pid: u32) -> io::Result<()> {
 /// Pipes live in one namespace for the whole machine, so the name says which data folder this one serves.
 fn pipe(dir: &Path) -> io::Result<String> {
     Ok(format!(r"\\.\pipe\boite-host-{}", short_name(dir)?))
+}
+
+/// Where the chat apps of this machine listen for what a person is doing.
+pub fn chat_apps() -> Vec<PathBuf> {
+    (0..10).map(|number| format!(r"\\.\pipe\discord-ipc-{number}").into()).collect()
+}
+
+/// Speaks to a program that listens at a path of its own.
+pub async fn dial(path: &Path) -> io::Result<Stream> {
+    ClientOptions::new().open(path)
 }
 
 pub async fn connect(dir: &Path) -> io::Result<Stream> {

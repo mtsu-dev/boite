@@ -135,10 +135,9 @@ impl Manifest {
             return Err(format!("{path} is there twice"));
         }
         let mut folders = HashMap::new();
-        for path in paths() {
-            let is_file = files.contains(&fold(path));
-            let own = if is_file { path.rsplit_once('/').map_or("", |(above, _)| above) } else { path };
-            let ends = own.match_indices('/').map(|(at, _)| at).chain([own.len()]).filter(|end| *end > 0);
+        let holders = self.files.iter().filter_map(|(path, ..)| Some(path.rsplit_once('/')?.0));
+        for own in self.folders.iter().map(String::as_str).chain(holders) {
+            let ends = own.match_indices('/').map(|(at, _)| at).chain([own.len()]);
             for above in ends.map(|end| &own[..end]) {
                 if files.contains(&fold(above)) || *folders.entry(fold(above)).or_insert(above) != above {
                     return Err(format!("{above} is there twice"));

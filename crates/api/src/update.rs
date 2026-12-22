@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 methods! {
     Get = "core.updateStatus" (StatusParams) -> Status, OWNER;
-    /// Brings the release that the owner was shown, and goes on as that one.
+    /// Brings the release that the owner was shown, or a newer one that the channel has since, and goes on as that one.
     Install = "core.updateInstall" (InstallParams) -> Status, OWNER;
     Cancel = "core.updateCancel" (Empty) -> Status, OWNER;
     /// Answers with what the other channel offers.

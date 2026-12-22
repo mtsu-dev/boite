@@ -101,8 +101,8 @@ const COMMANDS: &[Command] = commands! {
     "workflow retry" "<run-id> [step]" [] workflow::retry, "run again what failed, of one step or of all";
     "workflow output" "<json>" [] workflow::output, "a step's structured result, checked on the spot";
     "send" "<to> <text> [--wait] [--timeout <seconds>] [--request-id <id>]" ["--wait" "--timeout" "--request-id"] delegate::send, "write to a thread you can reach, to a subagent, to your parent, or to whoever wrote a message";
-    "ask" "<question> [option ...] [--multiple], or for a mochi <title> <line> ... --decide --not-done <text> [--review diff[:<path>]|<file>[:line]|<url>]"
-        ["--multiple" "--decide" "--not-done" "--review"] ask::ask, "ask while you work: the answer arrives as a message; --decide shows exactly what goes, and waits for a Go";
+    "ask" "<question> [option ...] [--multiple] [--open <url>], or for a mochi <title> <line> ... --decide --not-done <text> [--review diff[:<path>]|<file>[:line]|<url>]"
+        ["--multiple" "--open" "--decide" "--not-done" "--review"] ask::ask, "ask while you work: the answer arrives as a message; --open adds a button for a sign-in in your browser; --decide shows exactly what goes, and waits for a Go";
     "ask list" "" [] ask::list, "the questions of this thread that wait";
     "show" "<file>[:line]" [] show::file, "open a file in the panel, at a line";
     "diff" "[file]" [] show::diff, "open the changes, or one file's diff";
@@ -157,7 +157,7 @@ const COMMANDS: &[Command] = commands! {
     "todo add" "<text>" [] todos::add, "add a card for the user";
     "todo claim" "<id>" [] todos::claim, "mark a card finished, awaiting the user";
     "settings" "[key|page]" [] settings::list, "the settings of Boite and their values: for an agent, those it may ask about";
-    "settings request" "<key> <value> --why <reason>" ["--why"] settings::request, "ask the user to change one on a card: the outcome arrives as a message";
+    "settings request" "<key> <value> --why <reason> [--machine <name>]" ["--why" "--machine"] settings::request, "ask the user to change one on a card: the outcome arrives as a message";
     "settings open" "<page>[#card] --why <reason>" ["--why"] settings::open, "point the user at a page of the settings";
     "settings mochi" "[key] [--mochi <name>]" ["--mochi"] mochi::settings, "the settings of a mochi, yours without --mochi";
     "settings mochi request" "<key> <value> --why <reason> [--mochi <name>]" ["--why" "--mochi"] mochi::request, "ask the user to change one on a card: the outcome arrives as a message";

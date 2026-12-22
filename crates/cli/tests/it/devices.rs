@@ -7,8 +7,9 @@ use api::{
     code,
     core::{DeviceHello, Hello, Named, Principal},
     devices::{
-        EnableParams, Focus, FocusParams, List, NetworkChanged, Pair, PairParams, Revoke, RevokeParams, Role,
-        SessionState, SessionsUpdated, TailnetDisable, TailnetEnable, TailnetState, TailnetStatus,
+        EnableParams, FirewallState, FirewallStatus, Focus, FocusParams, List, NetworkChanged, Pair, PairParams,
+        Revoke, RevokeParams, Role, SessionState, SessionsUpdated, TailnetDisable, TailnetEnable, TailnetState,
+        TailnetStatus,
     },
     push::{self, Keys, Kind, Label, Notification, Subscription, Wanted},
     questions::{self, AnswerParams, Ask, AskParams, Asked, QuestionAnswer},
@@ -64,7 +65,8 @@ async fn an_agent_speaks_for_its_conversation_as_long_as_it_lives() {
     let mut core = Core::start(&folder).await;
     let (agent, _, mut events) = Client::connect(&core.url, &token, "boite").await.unwrap();
     let options = vec!["Blue".into(), "Red".into()];
-    let aside = AskParams { thread_id, text: "Which one?".into(), options, multiple: false, decision: None };
+    let aside =
+        AskParams { thread_id, text: "Which one?".into(), options, multiple: false, open: None, decision: None };
     let question_id = agent.call::<Ask>(&aside).await.unwrap().question_id;
 
     let said = QuestionAnswer { text: Some("yes".into()), ..QuestionAnswer::default() };
@@ -349,6 +351,7 @@ esac
     assert_eq!(core.call::<TailnetDisable>(Empty {}).await.state, TailnetState::Off);
     assert!(core.call::<Pair>(PairParams::default()).await.url.starts_with(&core.url));
     assert!(!core.call::<TailnetStatus>(Empty {}).await.public_url_matches);
+    assert_eq!(core.call::<FirewallStatus>(Empty {}).await.state, FirewallState::Unsupported, "only Windows is asked");
     core.stop().await;
 }
 

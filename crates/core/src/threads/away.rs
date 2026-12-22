@@ -137,6 +137,7 @@ fn delete(tx: &mut Tx, root: ThreadId) -> Result<()> {
         tx.then(move |app| incognito::erase(app, cwd));
     } else {
         tx.emit(&DeletionsUpdated {});
+        transcripts::deleted(tx)?;
     }
     Ok(())
 }
@@ -197,9 +198,6 @@ pub fn tidy(tx: &mut Tx) -> Result<()> {
         }
         let oldest = tx.one::<Option<Time>>(&format!("SELECT min(at) FROM ({kind})"), [])?.flatten();
         next = next.into_iter().chain(oldest.map(|at| at + DAY * days)).min();
-    }
-    if is_packed {
-        transcripts::consider(tx, false)?;
     }
     next.map_or(Ok(()), |at| timers::set(tx, &Timer::Tidy, at))
 }

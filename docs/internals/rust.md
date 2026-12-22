@@ -281,8 +281,8 @@ at the next start with `--import`. What cannot be read stays there, and the log
 says what and how many.
 
 - What comes: conversations with their turns, messages, files, pull requests
-  and drafts, mochis, MCP servers with what opens them, teams with their tasks and letters and their children on other
-  machines, workflows, councils
+  and drafts, mochis, MCP servers with what opens them, the choice of dictation with its keys, teams with their tasks
+  and letters and their children on other machines, workflows, councils
   with what was said in them, goals and loops, to-dos, incidents, settings, the agents a person described, the
   devices that were let in, and what was spent, in deleted conversations too.
 - Nothing starts by itself. A turn, a workflow or a round of a council that ran there is stopped here, a goal or a
@@ -500,6 +500,14 @@ merges.
 - A launcher that starts a versioned program beside it, as Muse Code has, is
   followed at each start (`find::behind`): an update removes the program that was
   there before.
+- The models of an account are what its agent lists when it starts on none in
+  particular (`providers/models.rs`). Claude Code still runs a model that its list
+  dropped, and describes it only when it starts on it: `models::hold` reads the
+  one that a conversation is on, which stays as an older one through later lists.
+- What Boite sets in Codex goes with each conversation, over what the person set
+  (`codex/settings.rs`): the keys that its command line takes are frozen. A Codex
+  does not open a conversation with a key it cannot read, so a new one waits for
+  the release that `initialize` says it is.
 - `policy::read` is asked at the door of every start, never kept: an
   administrator's edit counts at once.
 
@@ -514,13 +522,17 @@ serves is read, and nothing is served yet.
 - An offer is a signed file (`release.rs`): the channel, the target, the size and
   digest of the archive, the journals it reads and the host it speaks to. It is
   believed for its signature, never for its address.
+- An install asks the channel again when its offer is more than a minute old, for ten
+  seconds at most, and brings the newest. The one that was offered stands when the
+  channel says nothing better. Two releases in a row would stop Boite twice.
 - The core writes `update.json`, leaves its port and becomes `boite change`, which
   turns the link, starts the new core and waits for its first line. The process id
   stays, or systemd is told the new one.
 - The new core removes the note in `update::settle`. Before that line it gives the
   host no order and moves nothing from the log into the journal's file. So a core
   that ends or hangs before it is undone by turning the link back and, if the
-  journal changed, deleting its log. Nothing is copied, however large the journal.
+  journal changed, deleting its log. Nothing is copied, however large the journal, so
+  there is no backup to keep either.
 - What comes before `settle` in `server::run` must keep to that.
 - An update waits for the programs of agents being installed or updated, and for
   nothing else. The update of an agent that has not begun goes on with the next
@@ -542,6 +554,26 @@ serves is read, and nothing is served yet.
   itself first, and comes back when the link goes (`brain/links.rs`).
 - `announcements.rs` reads one public file at most every six hours, while a client
   is there to show it.
+
+## Conversations had elsewhere, and old ones
+
+- `outside.rs` lists what the agents keep on the disk of conversations that no
+  Boite holds, and brings one in as if it had been had here. Each agent's crate
+  half reads its own files (`agents/src/<agent>/past.rs`), a line at a time.
+- `transcripts/` packs the files of old conversations, then erases them, as the
+  person chose. It looks once a day (`Timer::Pack`) and touches only files that
+  an account of this core made for one conversation at rest. A file leaves once
+  its pack was read back and it did not change since.
+
+## Dictation
+
+`speech/` turns a recording into text and keeps neither. Who listens is a
+program the person named, `whisper-server` or `whisper-cli` (`local.rs`), or a
+service that has a key (`cloud.rs`). The sound reaches a program in memory, and
+leaves the machine in one function, `cloud::hear`, which asks the rule
+`dictation` of the administrator first. The choice and the keys are in
+`speech.json` alone. A server keeps its model for two and a half minutes after
+the last request.
 
 ## What it cost and what went wrong
 
