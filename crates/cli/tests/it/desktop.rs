@@ -10,7 +10,7 @@ use api::{
     desktop::{Ran, Run, RunParams, Session, Start, StartParams, Status, Stop, Tool},
     threads::{Archive, ArchiveParams, Thread, ThreadParams},
 };
-use std::{fs, os::unix::fs::PermissionsExt as _, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, time::Duration};
 
 /// Whether this machine can make a desktop. A test that cannot run says so.
 fn is_here(more: &[&str]) -> bool {
