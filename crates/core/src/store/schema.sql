@@ -374,8 +374,8 @@ CREATE INDEX whips_at ON whips (at);
 CREATE TABLE moves (
   id    TEXT PRIMARY KEY,
   data  TEXT NOT NULL,
-  core  TEXT AS (data ->> '$.to.coreId'),
-  state TEXT AS (data ->> '$.state.is')
+  core  TEXT AS (data ->> '$.state.target.coreId'),
+  state TEXT AS (data ->> '$.state.status')
 );
 
 -- Those that another machine sent here. What was decided of one is kept for good, for whoever asks once more:

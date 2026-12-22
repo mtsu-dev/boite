@@ -1,13 +1,15 @@
 //! The moves of the Boite before this one. One that was done leads where it led, and a machine that asks again for what
 //! came here gets the same answer. One that was under way is over: nobody goes on with it here.
 
-use super::{Move, arrivals, nests, put, state::State};
-use crate::{error::Result, store::Tx};
-use api::{
-    ThreadId,
-    moves::{MachineMove, Notice},
-    threads::Thread,
+use super::{
+    Answer, Move,
+    arrivals::{self, Stage},
+    brain::Manifest,
+    put,
+    state::State,
 };
+use crate::{error::Result, store::Tx};
+use api::{ThreadId, moves::Notice, threads::Thread};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -15,7 +17,7 @@ use serde_json::Value;
 pub struct Former {
     /// What the other machine knows it by.
     id: String,
-    view: MachineMove,
+    view: State,
 }
 
 /// In the change that brings in the row of the conversation.
@@ -24,24 +26,30 @@ pub fn take_over(tx: &mut Tx, id: ThreadId, former: Option<Former>, note: Option
         tx.edit(id, |thread: &mut Thread| thread.move_note = note)?;
     }
     let Some(Former { id: request, view }) = former else { return Ok(()) };
-    let (state, to) = match view {
-        MachineMove::Proposed { reason } => (State::Proposed { reason }, None),
-        MachineMove::Moved { target, thread } => (State::Moved { thread }, Some(target)),
-        MachineMove::Failed { target, reason } => (State::Failed { reason }, Some(target)),
-        MachineMove::Waiting { target } | MachineMove::Moving { target } | MachineMove::Confirming { target, .. } => {
-            (State::Failed { reason: why.into() }, Some(target))
+    let state = match view {
+        State::Waiting { target } | State::Moving { target } | State::Confirming { target, .. } => {
+            State::Failed { target, reason: why.into() }
         }
+        over => over,
     };
-    put(tx, &Move { thread: id, to, request, state, mochi: None, at: tx.now })
+    put(tx, &Move { thread: id, request, state, mochi: None, at: tx.now })
 }
 
-/// What was answered to a machine that sent something, under the name it has there.
+/// What was answered to a machine that sent something, under the name it has there. What a mochi was made of is not
+/// known here, so all of it is new if that machine asks again.
 pub fn answered(tx: &mut Tx, name: &str, answer: Value) -> Result<()> {
-    if let Some(id) = name.strip_prefix("thread-machine-receipt:") {
-        arrivals::answered(tx, id.replacen(':', "/", 1), answer)
+    let (id, stage) = if let Some(id) = name.strip_prefix("thread-machine-receipt:") {
+        let stage = match serde_json::from_value(answer)? {
+            Answer::Thread { thread } => Stage::Here { thread },
+            Answer::Refused { refused } => Stage::Refused { reason: refused },
+            _ => return Ok(()),
+        };
+        (id.replacen(':', "/", 1), stage)
     } else if let Some(id) = name.strip_prefix("agents:moved-in:") {
-        nests::answered(tx, id.replacen(':', "/bot/", 1), answer)
+        let receipt = serde_json::from_value(answer)?;
+        (id.replacen(':', "/bot/", 1), Stage::Lives { receipt, before: None, list: Manifest::default() })
     } else {
-        Ok(())
-    }
+        return Ok(());
+    };
+    arrivals::put(tx, &id, stage)
 }
