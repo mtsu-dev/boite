@@ -34,7 +34,8 @@ impl Core {
     }
 }
 
-/// What this thread had of a processor. The clock also counts what the machine does for others.
+/// What this thread had of a processor, in steps of a tick (4 ms here): enough to tell a slow frame from one that waited
+/// for the machine, and too coarse for a median.
 fn worked() -> Duration {
     let read = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
     Duration::from_nanos(read.split(' ').next().and_then(|spent| spent.parse().ok()).unwrap_or_default())
